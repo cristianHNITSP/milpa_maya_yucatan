@@ -1,0 +1,28 @@
+# Web framework
+Flask==3.0.3
+flask-jwt-extended==4.6.0
+Flask-CORS==4.0.1
+
+# Database
+Flask-SQLAlchemy==3.1.1
+Flask-Migrate==4.0.7       # Alembic wrapper
+SQLAlchemy==2.0.30
+GeoAlchemy2==0.15.1
+psycopg2-binary==2.9.9     # PostgreSQL driver
+
+# GIS / Spatial analysis
+geopandas==0.14.4
+shapely==2.0.4
+pyproj==3.6.1
+fiona==1.9.6
+
+# Validation / Serialization
+marshmallow==3.21.3
+marshmallow-geojson==1.0.0
+
+# Server (producción)
+gunicorn==22.0.0
+
+# Utilities
+python-dotenv==1.0.1
+Werkzeug==3.0.3

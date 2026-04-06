@@ -1,0 +1,4 @@
+/* Global resets handled by Ionic */
+* { box-sizing: border-box; }
+::-webkit-scrollbar       { width: 3px; height: 3px; }
+::-webkit-scrollbar-thumb { background: #2d4a35; border-radius: 3px; }

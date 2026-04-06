@@ -1,0 +1,136 @@
+# Environment variables
+.env
+.env.local
+.env.*.local
+.env.test
+.env.production 
+.env.development
+.env.dev
+.env.prod
+.envrc
+.envrc.local
+.envrc.*.local
+.envrc.test
+.envrc.production
+.envrc.development
+.envrc.dev
+.envrc.prod
+.env.example
+.env.example.local
+.env.example.*.local
+.env.example.test
+.env.example.production
+.env.example.development
+.env.example.dev
+.env.example.prod
+.env.example.*
+.env.example.*.local
+.env.*.example
+.env.example.*
+.envrc.example
+.envrc.example.local
+.envrc.example.*.local 
+.envrc.example.test
+.envrc.example.production
+.envrc.example.development
+.envrc.example.dev
+.envrc.example.prod 
+.env
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+.pytest_cache/
+.coverage
+.tox/
+.venv
+
+# Node
+node_modules/
+dist/
+*.tgz
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+yarn.lock
+
+# Frontend build
+frontend/dist/
+frontend/.vite/
+
+# Editor & IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+*.sublime-project
+*.sublime-workspace
+.vim/
+.netrwhist
+
+# OS
+Thumbs.db
+.AppleDouble
+.LSOverride
+
+# Claude & AI related
+CLAUDE.md
+.cursor/
+.continue/
+.github/copilot/
+
+# Logs
+logs/
+*.log
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+~*
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+instance/
+
+# OS specific
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+
+# Docker volumes (optional - uncomment if needed)
+# db-data/
+# media/

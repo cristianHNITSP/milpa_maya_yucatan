@@ -1,0 +1,69 @@
+# Uso:
+#   Dev:  docker compose --profile dev up --build
+#   Prod: docker compose --profile prod up --build
+
+services:
+
+  # ─────────────────────────────────────────────
+  # Base de datos PostgreSQL + PostGIS (compartida)
+  # ─────────────────────────────────────────────
+  db:
+    image: postgis/postgis:16-3.4-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-milpa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-milpa_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-milpa_dev}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-milpa}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # La DB no se expone fuera del stack Docker (sin ports)
+
+  # ─────────────────────────────────────────────
+  # API — Desarrollo (Flask dev server + hot reload)
+  # ─────────────────────────────────────────────
+  api-dev:
+    profiles: ["dev"]
+    build:
+      context: ./backend
+      target: dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5000:5000"   # Solo accesible desde localhost
+    env_file:
+      - ./backend/.env.dev
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-milpa}:${POSTGRES_PASSWORD:-milpa_secret}@db:5432/${POSTGRES_DB:-milpa_dev}
+      FLASK_APP: run.py
+    volumes:
+      - ./backend:/app           # Hot reload: cambios locales se reflejan al instante
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ─────────────────────────────────────────────
+  # API — Producción (Gunicorn, sin volúmenes)
+  # ─────────────────────────────────────────────
+  api-prod:
+    profiles: ["prod"]
+    build:
+      context: ./backend
+      target: prod
+    restart: always
+    ports:
+      - "127.0.0.1:5000:5000"   # Solo accesible desde localhost (Nginx hace de proxy)
+    env_file:
+      - ./backend/.env.prod
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-milpa}:${POSTGRES_PASSWORD:-milpa_secret}@db:5432/${POSTGRES_DB:-milpa_prod}
+      FLASK_APP: run.py
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
