@@ -29,7 +29,7 @@ def calcular_area_ha(geojson_geometry: dict) -> float:
     geom = shape(geojson_geometry)
     gdf = gpd.GeoDataFrame(geometry=[geom], crs="EPSG:4326")
     gdf_utm = _to_utm(gdf)
-    area_m2 = gdf_utm.geometry.iloc[0].area
+    area_m2 = gdf_utm.geometry.iloc[0].area  # type: ignore[union-attr]
     return round(area_m2 / 10_000, 4)
 
 
@@ -46,23 +46,43 @@ def parcelas_a_geodataframe(parcelas: list[dict]) -> gpd.GeoDataFrame:
 
 def analizar_superposicion(parcelas: list[dict]) -> list[dict]:
     """
-    Detecta superposiciones entre parcelas.
-    Retorna pares (id_a, id_b) que se intersectan con el área solapada en ha.
+    Detecta superposiciones entre parcelas usando sjoin vectorizado.
+    Retorna pares (id_a, id_b) que se solapan con el área solapada en ha.
     """
     gdf = parcelas_a_geodataframe(parcelas)
+    gdf_utm = _to_utm(gdf)
+    gdf_utm["_idx"] = range(len(gdf_utm))
+
+    # sjoin vectorizado: encuentra todos los pares que se superponen
+    joined = gpd.sjoin(
+        gdf_utm.reset_index(drop=True),
+        gdf_utm.reset_index(drop=True),
+        how="inner",
+        predicate="overlaps",
+    )
+
     conflictos = []
-    for i in range(len(gdf)):
-        for j in range(i + 1, len(gdf)):
-            if gdf.geometry.iloc[i].intersects(gdf.geometry.iloc[j]):
-                interseccion = gdf.geometry.iloc[i].intersection(gdf.geometry.iloc[j])
-                area_ha = calcular_area_ha(mapping(interseccion))
-                conflictos.append(
-                    {
-                        "parcela_a": gdf.iloc[i].get("id"),
-                        "parcela_b": gdf.iloc[j].get("id"),
-                        "area_solapada_ha": area_ha,
-                    }
-                )
+    vistos = set()
+    for _, row in joined.iterrows():
+        id_a = row.get("id_left") or row.get("id")
+        id_b = row.get("id_right")
+        if id_a is None or id_b is None or id_a == id_b:
+            continue
+        par = tuple(sorted([id_a, id_b]))
+        if par in vistos:
+            continue
+        vistos.add(par)
+
+        geom_a = gdf_utm[gdf_utm["id"] == id_a].geometry.iloc[0]
+        geom_b = gdf_utm[gdf_utm["id"] == id_b].geometry.iloc[0]
+        interseccion_utm = geom_a.intersection(geom_b)
+        area_ha = round(interseccion_utm.area / 10_000, 4)
+        conflictos.append({
+            "parcela_a": id_a,
+            "parcela_b": id_b,
+            "area_solapada_ha": area_ha,
+        })
+
     return conflictos
 
 
@@ -76,7 +96,7 @@ def buffer_parcela(geojson_geometry: dict, distancia_m: float) -> dict:
     gdf_utm = _to_utm(gdf)
     gdf_utm["geometry"] = gdf_utm.geometry.buffer(distancia_m)
     gdf_wgs = gdf_utm.to_crs(epsg=4326)
-    return mapping(gdf_wgs.geometry.iloc[0])
+    return mapping(gdf_wgs.geometry.iloc[0])  # type: ignore[arg-type]
 
 
 def estadisticas_cultivo(parcelas: list[dict]) -> dict:

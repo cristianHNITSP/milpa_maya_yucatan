@@ -1,5 +1,5 @@
 import {
-  IonSplitPane, IonMenu, IonContent,
+  IonSplitPane, IonMenu, IonContent, IonPage,
   IonTabs, IonTabBar, IonTabButton, IonLabel,
   IonRouterOutlet,
 } from '@ionic/react';
@@ -28,24 +28,27 @@ export function MainLayout() {
         </IonContent>
       </IonMenu>
 
-      <IonTabs>
-        <IonRouterOutlet id="main-content">
-          <Route path="/tabs/map"      component={MapPage}      exact />
-          <Route path="/tabs/parcelas" component={ParcelasPage} exact />
-          <Route path="/tabs/admin"    component={AdminPage}    exact />
-          <Route path="/tabs/profile"  component={ProfilePage}  exact />
-          <Redirect exact from="/tabs" to="/tabs/map" />
-        </IonRouterOutlet>
+      {/* IonPage con id="main-content" debe ser hijo directo de IonSplitPane */}
+      <IonPage id="main-content">
+        <IonTabs>
+          <IonRouterOutlet>
+            <Route path="/tabs/map"      component={MapPage}      exact />
+            <Route path="/tabs/parcelas" component={ParcelasPage} exact />
+            <Route path="/tabs/admin"    component={AdminPage}    exact />
+            <Route path="/tabs/profile"  component={ProfilePage}  exact />
+            <Redirect exact from="/tabs" to="/tabs/map" />
+          </IonRouterOutlet>
 
-        <IonTabBar slot="bottom">
-          {TABS.map(t => (
-            <IonTabButton key={t.path} tab={t.path} href={t.path}>
-              {t.icon}
-              <IonLabel>{t.label}</IonLabel>
-            </IonTabButton>
-          ))}
-        </IonTabBar>
-      </IonTabs>
+          <IonTabBar slot="bottom">
+            {TABS.map(t => (
+              <IonTabButton key={t.path} tab={t.path} href={t.path}>
+                {t.icon}
+                <IonLabel>{t.label}</IonLabel>
+              </IonTabButton>
+            ))}
+          </IonTabBar>
+        </IonTabs>
+      </IonPage>
     </IonSplitPane>
   );
 }

@@ -8,6 +8,7 @@ services:
   # Base de datos PostgreSQL + PostGIS (compartida)
   # ─────────────────────────────────────────────
   db:
+    container_name: db
     image: postgis/postgis:16-3.4-alpine
     restart: unless-stopped
     environment:
@@ -28,6 +29,7 @@ services:
   # ─────────────────────────────────────────────
   api-dev:
     profiles: ["dev"]
+    container_name: api-dev
     build:
       context: ./backend
       target: dev
@@ -65,5 +67,26 @@ services:
       db:
         condition: service_healthy
 
+  # ─────────────────────────────────────────────
+  # pgAdmin 4 — gestor web para PostgreSQL/PostGIS
+  # Acceso: http://localhost:5050
+  # ─────────────────────────────────────────────
+  pgadmin:
+    container_name: pgadmin
+    profiles: ["dev"]
+    image: dpage/pgadmin4:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5050:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@milpa.mx
+      PGADMIN_DEFAULT_PASSWORD: admin123
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  pgadmin_data:

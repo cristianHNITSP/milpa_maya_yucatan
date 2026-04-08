@@ -1,0 +1,311 @@
+"""
+Calculadora raster — interpolación IDW sobre grilla regular de Yucatán.
+
+Genera un GeoJSON FeatureCollection de celdas poligonales, cada una con
+el valor interpolado de irradiación, evaporación o nivel freático.
+
+No usa scipy — implementa IDW vectorizado con numpy puro.
+"""
+
+import numpy as np
+from sqlalchemy import text
+
+from app import db
+from app.gis._helpers import (
+    LON_MIN, LON_MAX, LAT_MIN, LAT_MAX,
+    MES_IRRAD, MES_EVAP, NOMBRES_MES,
+    idw, make_grid,
+)
+from app.gis.analisis import clip_raster_yucatan
+
+
+def _cell_polygon(cx: float, cy: float, res: float) -> list:
+    """GeoJSON coordinates para una celda cuadrada centrada en (cx, cy)."""
+    h = res / 2
+    return [[
+        [cx - h, cy - h],
+        [cx + h, cy - h],
+        [cx + h, cy + h],
+        [cx - h, cy + h],
+        [cx - h, cy - h],
+    ]]
+
+
+def _build_geojson(
+    grid_lon: np.ndarray,
+    grid_lat: np.ndarray,
+    values: np.ndarray,
+    res: float,
+    prop_key: str,
+    extra_props: dict | None = None,
+) -> dict:
+    """Construye el GeoJSON FeatureCollection de la grilla."""
+    features = []
+    for cx, cy, val in zip(grid_lon, grid_lat, values):
+        if np.isnan(val):
+            continue
+        props = {prop_key: round(float(val), 3)}
+        if extra_props:
+            props.update(extra_props)
+        features.append({
+            "type": "Feature",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": _cell_polygon(float(cx), float(cy), res),
+            },
+            "properties": props,
+        })
+    return {
+        "type": "FeatureCollection",
+        "features": features,
+        "metadata": {
+            "resolucion_grados": res,
+            "num_celdas": len(features),
+            "bbox": [LON_MIN, LAT_MIN, LON_MAX, LAT_MAX],
+        },
+    }
+
+
+# ── Rasters públicos ─────────────────────────────────────────────────────────
+
+def raster_irradiacion(mes: int, res: float = 0.1) -> dict:
+    """
+    Grilla IDW de irradiación solar (HSP/día) para el mes indicado.
+
+    Args:
+        mes: 1-12
+        res: resolución en grados (default 0.1 ≈ 11 km)
+
+    Returns GeoJSON FeatureCollection con propiedad 'irradiacion_hsp'.
+    """
+    col = MES_IRRAD.get(mes)
+    if col is None:
+        raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
+
+    rows = db.session.execute(text(f"""
+        SELECT x, y, {col}::float AS val
+        FROM gis.irradiacion_municipio
+        WHERE {col} IS NOT NULL
+    """)).fetchall()
+
+    if not rows:
+        return {"type": "FeatureCollection", "features": []}
+
+    src_lon = np.array([r.x   for r in rows])
+    src_lat = np.array([r.y   for r in rows])
+    src_val = np.array([r.val for r in rows])
+
+    grid_lon, grid_lat = make_grid(res)
+    values = idw(src_lon, src_lat, src_val, grid_lon, grid_lat)
+
+    geojson = _build_geojson(
+        grid_lon, grid_lat, values, res,
+        prop_key="irradiacion_hsp",
+        extra_props={"mes": mes, "nombre_mes": NOMBRES_MES.get(mes, "")},
+    )
+    return clip_raster_yucatan(geojson)
+
+
+def raster_evaporacion(mes: int, res: float = 0.1) -> dict:
+    """
+    Grilla IDW de evaporación mensual (mm) para el mes indicado.
+
+    Returns GeoJSON FeatureCollection con propiedad 'evaporacion_mm'.
+    """
+    col = MES_EVAP.get(mes)
+    if col is None:
+        raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
+
+    rows = db.session.execute(text(f"""
+        SELECT x, y, {col}::float AS val
+        FROM gis.evaporacion_municipio
+        WHERE {col} IS NOT NULL
+    """)).fetchall()
+
+    if not rows:
+        return {"type": "FeatureCollection", "features": []}
+
+    src_lon = np.array([r.x   for r in rows])
+    src_lat = np.array([r.y   for r in rows])
+    src_val = np.array([r.val for r in rows])
+
+    grid_lon, grid_lat = make_grid(res)
+    values = idw(src_lon, src_lat, src_val, grid_lon, grid_lat)
+
+    geojson = _build_geojson(
+        grid_lon, grid_lat, values, res,
+        prop_key="evaporacion_mm",
+        extra_props={"mes": mes, "nombre_mes": NOMBRES_MES.get(mes, "")},
+    )
+    return clip_raster_yucatan(geojson)
+
+
+def raster_aptitud(
+    mes: int,
+    res: float = 0.1,
+    pesos: dict | None = None,
+) -> dict:
+    """
+    Raster compuesto de aptitud agrícola (índice 0–100) para el mes indicado.
+
+    Combina tres capas normalizadas:
+        - Irradiación solar   → mayor = mejor (más energía para el cultivo)
+        - Evaporación         → menor = mejor (menos pérdida de agua)
+        - Nivel freático      → menor profundidad = mejor (agua más accesible)
+
+    Cada capa se normaliza min-max → [0, 1] y se pondera por `pesos`.
+    El índice final se escala a [0, 100].
+
+    Args:
+        mes:   1-12
+        res:   resolución en grados (default 0.1 ≈ 11 km)
+        pesos: {"irradiacion": 0.4, "evaporacion": 0.3, "nivel_freatico": 0.3}
+               Si no hay datos de pozos se redistribuyen los pesos entre irrad/evap.
+
+    Returns:
+        GeoJSON FeatureCollection con propiedad 'aptitud' (float 0–100).
+    """
+    if pesos is None:
+        pesos = {"irradiacion": 0.4, "evaporacion": 0.3, "nivel_freatico": 0.3}
+
+    col_irrad = MES_IRRAD.get(mes)
+    col_evap  = MES_EVAP.get(mes)
+    if col_irrad is None:
+        raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
+
+    # ── Cargar fuentes ───────────────────────────────────────────────────────
+    rows_irrad = db.session.execute(text(f"""
+        SELECT x, y, {col_irrad}::float AS val
+        FROM gis.irradiacion_municipio
+        WHERE {col_irrad} IS NOT NULL
+    """)).fetchall()
+
+    rows_evap = db.session.execute(text(f"""
+        SELECT x, y, {col_evap}::float AS val
+        FROM gis.evaporacion_municipio
+        WHERE {col_evap} IS NOT NULL
+    """)).fetchall()
+
+    rows_freatico = db.session.execute(text("""
+        WITH ultima AS (
+            SELECT pozo_id, nivel_estatico_m::float AS val,
+                   ROW_NUMBER() OVER (PARTITION BY pozo_id ORDER BY fecha_medicion DESC) AS rn
+            FROM gis.pozo_medicion
+            WHERE nivel_estatico_m IS NOT NULL
+        )
+        SELECT ST_X(p.ubicacion::geometry) AS x,
+               ST_Y(p.ubicacion::geometry) AS y,
+               u.val
+        FROM gis.pozo p
+        JOIN ultima u ON u.pozo_id = p.id AND u.rn = 1
+        WHERE p.activo = true
+    """)).fetchall()
+
+    if not rows_irrad or not rows_evap:
+        return {"type": "FeatureCollection", "features": []}
+
+    # ── IDW sobre grilla ─────────────────────────────────────────────────────
+    grid_lon, grid_lat = make_grid(res)
+
+    irrad_vals = idw(
+        np.array([r.x for r in rows_irrad]),
+        np.array([r.y for r in rows_irrad]),
+        np.array([r.val for r in rows_irrad]),
+        grid_lon, grid_lat,
+    )
+    evap_vals = idw(
+        np.array([r.x for r in rows_evap]),
+        np.array([r.y for r in rows_evap]),
+        np.array([r.val for r in rows_evap]),
+        grid_lon, grid_lat,
+    )
+
+    # ── Normalización min-max ─────────────────────────────────────────────────
+    def _norm(arr: np.ndarray) -> np.ndarray:
+        mn, mx = arr.min(), arr.max()
+        return (arr - mn) / (mx - mn) if mx > mn else np.zeros_like(arr)
+
+    irrad_norm  = _norm(irrad_vals)          # alto = bueno
+    evap_norm   = 1.0 - _norm(evap_vals)    # bajo = bueno (menos estrés hídrico)
+
+    # ── Combinación ponderada ────────────────────────────────────────────────
+    if rows_freatico:
+        freatico_vals = idw(
+            np.array([r.x for r in rows_freatico]),
+            np.array([r.y for r in rows_freatico]),
+            np.array([r.val for r in rows_freatico]),
+            grid_lon, grid_lat,
+        )
+        freatico_norm = 1.0 - _norm(freatico_vals)  # poco profundo = mejor
+        w_total = pesos["irradiacion"] + pesos["evaporacion"] + pesos["nivel_freatico"]
+        aptitud = (
+            pesos["irradiacion"]   * irrad_norm +
+            pesos["evaporacion"]   * evap_norm +
+            pesos["nivel_freatico"] * freatico_norm
+        ) / w_total * 100.0
+        capas_usadas = ["irradiacion", "evaporacion", "nivel_freatico"]
+    else:
+        # Sin datos de pozos: redistribuir pesos entre irrad y evap
+        w_total = pesos["irradiacion"] + pesos["evaporacion"]
+        aptitud = (
+            pesos["irradiacion"] * irrad_norm +
+            pesos["evaporacion"] * evap_norm
+        ) / w_total * 100.0
+        capas_usadas = ["irradiacion", "evaporacion"]
+
+    geojson = _build_geojson(
+        grid_lon, grid_lat, aptitud, res,
+        prop_key="aptitud",
+        extra_props={
+            "mes":          mes,
+            "nombre_mes":   NOMBRES_MES.get(mes, ""),
+            "pesos":        pesos,
+            "capas_usadas": capas_usadas,
+            "descripcion":  "Índice de aptitud agrícola (0 = menor, 100 = mayor)",
+        },
+    )
+    return clip_raster_yucatan(geojson)
+
+
+def raster_nivel_freatico(res: float = 0.1) -> dict:
+    """
+    Grilla IDW de nivel freático estático (m profundidad).
+    Usa el último registro de nivel_estatico_m de cada pozo activo.
+
+    Returns GeoJSON FeatureCollection con propiedad 'nivel_freatico_m'.
+    """
+    rows = db.session.execute(text("""
+        WITH ultima AS (
+            SELECT pozo_id,
+                   nivel_estatico_m::float AS nivel,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY pozo_id ORDER BY fecha_medicion DESC
+                   ) AS rn
+            FROM gis.pozo_medicion
+            WHERE nivel_estatico_m IS NOT NULL
+        )
+        SELECT
+            ST_X(p.ubicacion::geometry) AS x,
+            ST_Y(p.ubicacion::geometry) AS y,
+            u.nivel AS val
+        FROM gis.pozo p
+        JOIN ultima u ON u.pozo_id = p.id AND u.rn = 1
+        WHERE p.activo = true
+    """)).fetchall()
+
+    if not rows:
+        return {"type": "FeatureCollection", "features": []}
+
+    src_lon = np.array([r.x   for r in rows])
+    src_lat = np.array([r.y   for r in rows])
+    src_val = np.array([r.val for r in rows])
+
+    grid_lon, grid_lat = make_grid(res)
+    values = idw(src_lon, src_lat, src_val, grid_lon, grid_lat)
+
+    geojson = _build_geojson(
+        grid_lon, grid_lat, values, res,
+        prop_key="nivel_freatico_m",
+        extra_props={"descripcion": "Nivel freático estático interpolado (IDW)"},
+    )
+    return clip_raster_yucatan(geojson)

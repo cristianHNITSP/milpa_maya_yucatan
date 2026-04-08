@@ -1,12 +1,12 @@
 import { useState, useRef, useCallback } from 'react';
 import {
-  IonPage, IonContent, IonFab, IonFabButton,
-  IonModal, IonButtons, IonMenuButton,
+  IonPage, IonHeader, IonToolbar, IonButtons, IonMenuButton,
+  IonContent, IonFab, IonFabButton, IonModal,
   useIonToast, useIonActionSheet,
 } from '@ionic/react';
 import {
   Search, Pencil, Layers, Crosshair, Ruler, Sun, Droplets, Zap,
-  Plus, Edit2, X, ChevronLeft, Check, Square, MapPin, Save, FileText,
+  Plus, Edit2, X, ChevronLeft, Check, Square,
 } from 'lucide-react';
 import { T } from '../../tokens/theme';
 import { useWindowSize } from '../../hooks/useWindowSize';
@@ -40,8 +40,8 @@ export function MapPage() {
   const [showProp, setShowProp]   = useState(false);
   const [chip, setChip]           = useState('solar');
 
-  const [presentToast]         = useIonToast();
-  const [presentActionSheet]   = useIonActionSheet();
+  const [presentToast]       = useIonToast();
+  const [presentActionSheet] = useIonActionSheet();
 
   const getSVGPt = useCallback((e) => {
     const el = svgRef.current;
@@ -74,12 +74,12 @@ export function MapPage() {
     setPts([...next]);
   }, [closePoly]);
 
-  const undoPoint  = (e) => { e.stopPropagation(); const next = ptsRef.current.slice(0, -1); ptsRef.current = next; setPts([...next]); };
-  const resetDraw  = () => { ptsRef.current = []; setPts([]); setCursor(null); setMode('view'); setNewParcel(null); };
+  const undoPoint = (e) => { e.stopPropagation(); const next = ptsRef.current.slice(0, -1); ptsRef.current = next; setPts([...next]); };
+  const resetDraw = () => { ptsRef.current = []; setPts([]); setCursor(null); setMode('view'); setNewParcel(null); };
 
-  const onSVGClick      = (e) => { if (mode !== 'drawing') return; e.stopPropagation(); const pt = getSVGPt(e); if (pt) addPoint(pt); };
-  const onSVGMouseMove  = (e) => { if (mode !== 'drawing') return; const pt = getSVGPt(e); if (pt) setCursor(pt); };
-  const onFirstPtClick  = (e) => { e.stopPropagation(); if (mode === 'drawing' && ptsRef.current.length >= 3) closePoly(ptsRef.current); };
+  const onSVGClick     = (e) => { if (mode !== 'drawing') return; e.stopPropagation(); const pt = getSVGPt(e); if (pt) addPoint(pt); };
+  const onSVGMouseMove = (e) => { if (mode !== 'drawing') return; const pt = getSVGPt(e); if (pt) setCursor(pt); };
+  const onFirstPtClick = (e) => { e.stopPropagation(); if (mode === 'drawing' && ptsRef.current.length >= 3) closePoly(ptsRef.current); };
 
   const openParcelActions = (p, e) => {
     e.stopPropagation();
@@ -89,7 +89,7 @@ export function MapPage() {
       header:    p.name,
       subHeader: `${p.area} · ${p.perim} · ${p.status}`,
       buttons: [
-        { text: 'Editar / Completar Cuestionario', icon: 'create-outline',   handler: () => { setNewParcel(p); setShowQ(true); } },
+        { text: 'Editar / Completar Cuestionario', icon: 'create-outline',        handler: () => { setNewParcel(p); setShowQ(true); } },
         ...(p.proposal ? [{ text: 'Ver Propuesta Guardada', icon: 'document-text-outline', handler: () => { setNewParcel(p); setShowProp(true); } }] : []),
         { text: 'Ver en el Mapa', icon: 'map-outline', handler: () => {} },
         { text: 'Cancelar', role: 'cancel' },
@@ -99,12 +99,38 @@ export function MapPage() {
 
   const showSavedToast = () => presentToast({ message: 'Propuesta guardada', duration: 2600, color: 'success', position: 'top', icon: 'checkmark-circle-outline' });
 
-  const stats     = calcPolygon(pts);
-  const centroid  = pts.length >= 3 ? { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length } : null;
+  const stats    = calcPolygon(pts);
+  const centroid = pts.length >= 3 ? { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length } : null;
   const nearFirst = pts.length >= 3 && cursor && (() => { const dx = cursor.x - pts[0].x, dy = cursor.y - pts[0].y; return Math.sqrt(dx * dx + dy * dy) <= SNAP_RADIUS * 1.5; })();
 
   return (
     <IonPage>
+      {/* Header con búsqueda y chips — IonMenuButton dentro de IonToolbar */}
+      <IonHeader>
+        <IonToolbar style={{ '--background': 'rgba(11,28,16,.97)', '--border-color': T.border }}>
+          <IonButtons slot="start">
+            <IonMenuButton style={{ color: T.muted }}/>
+          </IonButtons>
+          <div style={{ display: 'flex', alignItems: 'center', background: 'rgba(0,0,0,.3)', border: `1px solid ${T.border2}`, borderRadius: 10, padding: '0 12px', gap: 7, margin: '6px 8px 6px 0' }}>
+            <Search size={13} color={T.muted}/>
+            <input
+              className="j"
+              style={{ flex: 1, background: 'none', border: 'none', outline: 'none', color: T.text, fontSize: 13, padding: '8px 0' }}
+              placeholder="Buscar parcelas o coordenadas..."
+            />
+          </div>
+        </IonToolbar>
+        <IonToolbar style={{ '--background': T.surf, '--border-color': T.border, '--min-height': '44px' }}>
+          <div style={{ display: 'flex', gap: 6, padding: '6px 12px', flexWrap: 'wrap' }}>
+            {MAP_CHIPS.map(c => (
+              <button key={c.k} className={`chip${chip === c.k ? ' on' : ''}`} onClick={() => setChip(c.k)}>
+                {c.icon}{c.label}
+              </button>
+            ))}
+          </div>
+        </IonToolbar>
+      </IonHeader>
+
       <IonContent scrollY={false} style={{ '--background': T.bg }}>
         <div style={{ position: 'relative', width: '100%', height: '100%' }} className="page-in">
 
@@ -176,34 +202,16 @@ export function MapPage() {
             <text x={SVG_W/2} y={SVG_H-16} textAnchor="middle" fill="rgba(255,255,255,.3)" fontSize="8" fontFamily="'JetBrains Mono',monospace">20.6898°N, 88.2023°W — Yucatán, México</text>
           </svg>
 
-          {/* Search + Chips */}
-          <div style={{ position: 'absolute', top: 12, left: 12, right: mob ? 12 : (mode==='view' ? 58 : 12), zIndex: 20, display: 'flex', flexDirection: 'column', gap: 8, pointerEvents: 'none' }}>
-            <div style={{ display: 'flex', gap: 8, pointerEvents: 'all' }}>
-              <IonButtons slot="start" style={{ pointerEvents: 'all', background: 'none' }}>
-                <IonMenuButton style={{ color: T.muted }}/>
-              </IonButtons>
-              <div style={{ flex: 1, background: 'rgba(11,28,16,.97)', backdropFilter: 'blur(12px)', border: `1px solid ${T.border2}`, borderRadius: 10, display: 'flex', alignItems: 'center', padding: '0 12px', gap: 7 }}>
-                <Search size={13} color={T.muted}/>
-                <input className="j" style={{ flex: 1, background: 'none', border: 'none', outline: 'none', color: T.text, fontSize: 13, padding: '9px 0' }} placeholder="Buscar parcelas o coordenadas..."/>
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', pointerEvents: 'all' }}>
-              {MAP_CHIPS.map(c => (
-                <button key={c.k} className={`chip${chip===c.k?' on':''}`} onClick={(e) => { e.stopPropagation(); setChip(c.k); }}>{c.icon}{c.label}</button>
-              ))}
-            </div>
-          </div>
-
-          {/* Tool column */}
+          {/* Herramientas (desktop, modo view) */}
           {!mob && mode === 'view' && (
-            <div style={{ position: 'absolute', top: 70, right: 12, zIndex: 20, display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <div style={{ position: 'absolute', top: 12, right: 12, zIndex: 20, display: 'flex', flexDirection: 'column', gap: 7 }}>
               <button className="btn-icon" style={{ width: 36, height: 36 }}><Layers size={14}/></button>
               <button className="btn-icon" style={{ width: 36, height: 36 }}><Crosshair size={14}/></button>
               <button className="btn-icon" style={{ width: 36, height: 36 }}><Ruler size={14}/></button>
             </div>
           )}
 
-          {/* Mode controls */}
+          {/* Controles de modo dibujo */}
           <div style={{ position: 'absolute', top: mob?12:14, right: mob?12:58, zIndex: 25, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end' }}>
             {mode === 'view' && (
               <button className="btn-primary" style={{ padding: '9px 14px', fontSize: 12, boxShadow: '0 4px 18px rgba(0,77,110,.55)' }} onClick={(e) => { e.stopPropagation(); setMode('drawing'); }}>
@@ -218,7 +226,11 @@ export function MapPage() {
                     <span className="j" style={{ color: '#5ec8f2', fontSize: 12, fontWeight: 800 }}>Delimitar parcela</span>
                   </div>
                   <div className="j" style={{ color: T.muted, fontSize: 11, lineHeight: 1.6, marginBottom: pts.length < 3 ? 10 : 0 }}>
-                    {pts.length === 0 ? 'Haz clic para agregar el primer vértice' : pts.length < 3 ? `${pts.length} punto${pts.length>1?'s':''} — agrega al menos 3` : <span>Clic en el punto <span style={{ color: '#4cda7e', fontWeight: 700 }}>verde ①</span> para cerrar</span>}
+                    {pts.length === 0
+                      ? 'Haz clic para agregar el primer vértice'
+                      : pts.length < 3
+                        ? `${pts.length} punto${pts.length>1?'s':''} — agrega al menos 3`
+                        : <span>Clic en el punto <span style={{ color: '#4cda7e', fontWeight: 700 }}>verde ①</span> para cerrar</span>}
                   </div>
                   {pts.length >= 2 && (
                     <div style={{ background: 'rgba(0,0,0,.3)', borderRadius: 8, padding: '8px 10px', margin: '10px 0', display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
@@ -240,7 +252,7 @@ export function MapPage() {
             )}
           </div>
 
-          {/* Closed polygon card */}
+          {/* Tarjeta polígono cerrado */}
           {mode === 'closed' && centroid && newParcel && (
             <div style={{ position: 'absolute', left: `${(centroid.x/SVG_W)*100}%`, top: `${(centroid.y/SVG_H)*100}%`, transform: 'translate(-50%,-50%)', zIndex: 30 }}>
               <div style={{ background: 'rgba(11,28,16,.97)', backdropFilter: 'blur(14px)', border: `1px solid ${T.border2}`, borderRadius: 14, padding: 16, minWidth: 230, boxShadow: '0 14px 44px rgba(0,0,0,.65)', display: 'flex', flexDirection: 'column', gap: 11 }}>

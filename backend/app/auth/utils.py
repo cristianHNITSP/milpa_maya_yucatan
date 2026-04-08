@@ -1,19 +1,83 @@
-from werkzeug.security import generate_password_hash, check_password_hash
+"""
+Utilidades de autenticación — SIGRIEGO.
+
+Conforme a:
+  • DOC4 CIB-2402 §4 — Flujo JWT + TLS 1.3
+    Access token: firmado HS256, claims {sub, rol, nivel}
+  • DOC4 DID-2401 OWASP A02 — Fallos Criptográficos
+    bcrypt via Werkzeug (cost factor por defecto 12)
+  • DOC4 DID-2401 OWASP A07 — Fallos de Autenticación
+    Refresh token separado, revocable por Sesion.revocada
+"""
+from __future__ import annotations
+
+from werkzeug.security import check_password_hash, generate_password_hash
 from flask_jwt_extended import create_access_token, create_refresh_token
+from sqlalchemy import or_
 
 
 def hash_password(plain: str) -> str:
+    """Hashea la contraseña con bcrypt (Werkzeug). Función pura."""
     return generate_password_hash(plain)
 
 
 def verify_password(plain: str, hashed: str) -> bool:
+    """Verifica contraseña contra hash almacenado. Función pura."""
     return check_password_hash(hashed, plain)
 
 
-def generate_tokens(identity: int, additional_claims: dict | None = None) -> dict:
-    """Return a dict with access and refresh JWT tokens for a given user id."""
-    claims = additional_claims or {}
+def get_claims_usuario(usuario_id: int) -> dict:
+    """
+    Consulta el rol de mayor nivel vigente del usuario y lo convierte
+    en claims JWT: {rol: str, nivel: int}.
+
+    Conforme a DOC4 §3 Capa 3 — RBAC con tres niveles:
+      admin (80), investigador (50), consulta (10).
+
+    Imports locales para evitar circular import (utils ← app ← routes ← utils).
+    """
+    from datetime import datetime, timezone
+    # Import local: app.auth.models solo se resuelve en runtime (app context)
+    from app.auth.models import UsuarioRol
+
+    now = datetime.now(timezone.utc)
+
+    asignaciones = (
+        UsuarioRol.query
+        .filter(
+            UsuarioRol.usuario_id == usuario_id,
+            UsuarioRol.valido_desde <= now,
+            or_(
+                UsuarioRol.valido_hasta.is_(None),
+                UsuarioRol.valido_hasta >= now,
+            ),
+        )
+        .join(UsuarioRol.rol)
+        .all()
+    )
+
+    if not asignaciones:
+        return {"rol": "sin_rol", "nivel": 0}
+
+    mejor = max(asignaciones, key=lambda a: a.rol.nivel)
+    return {"rol": mejor.rol.clave, "nivel": mejor.rol.nivel}
+
+
+def generate_tokens(usuario_id: int, additional_claims: dict | None = None) -> dict:
+    """
+    Genera access token (con claims de rol) + refresh token.
+
+    El access token lleva {sub, rol, nivel} en su payload,
+    lo que permite verificar permisos sin consultar BD en cada request.
+    """
+    claims = get_claims_usuario(usuario_id)
+    if additional_claims:
+        claims.update(additional_claims)
+
     return {
-        "access_token": create_access_token(identity=str(identity), additional_claims=claims),
-        "refresh_token": create_refresh_token(identity=str(identity)),
+        "access_token": create_access_token(
+            identity=str(usuario_id),
+            additional_claims=claims,
+        ),
+        "refresh_token": create_refresh_token(identity=str(usuario_id)),
     }

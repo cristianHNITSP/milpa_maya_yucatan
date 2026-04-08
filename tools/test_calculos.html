@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <title>Test Cálculos — SIGRIEGO</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:system-ui,sans-serif;background:#f0f4f8;color:#212121}
+    header{background:#0d47a1;color:#fff;padding:12px 20px}
+    header h1{font-size:15px;font-weight:700}
+    header p{font-size:11px;opacity:.8;margin-top:2px}
+    main{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:16px;max-width:1200px;margin:0 auto}
+    .card{background:#fff;border-radius:10px;border:1px solid #e0e0e0;padding:18px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+    .card h2{font-size:12px;font-weight:700;color:#0d47a1;margin-bottom:14px;text-transform:uppercase;letter-spacing:.5px;border-bottom:2px solid #e3f2fd;padding-bottom:6px}
+    .card h3{font-size:12px;color:#1565c0;margin:14px 0 8px;font-weight:600}
+    label{display:block;font-size:11px;color:#616161;margin-bottom:2px;margin-top:8px}
+    input,select{width:100%;padding:7px 9px;border:1px solid #ccc;border-radius:5px;font-size:12px}
+    input:focus,select:focus{outline:2px solid #42a5f5;border-color:#42a5f5}
+    button{margin-top:14px;width:100%;padding:10px;background:#0d47a1;color:#fff;border:none;border-radius:6px;font-size:13px;cursor:pointer;font-weight:600}
+    button:hover{background:#1565c0}
+    button.sub{background:#455a64;margin-top:8px;font-size:12px;padding:7px}
+    .param-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+    /* Tabla mensual */
+    table{width:100%;border-collapse:collapse;font-size:12px}
+    th{background:#e3f2fd;color:#1565c0;padding:6px 8px;text-align:left;font-weight:600;position:sticky;top:0}
+    td{padding:5px 8px;border-bottom:1px solid #f0f0f0}
+    tr:hover td{background:#f9f9f9}
+    td input{padding:3px 5px;font-size:11px}
+    .num{text-align:right;font-family:monospace}
+    .ok{color:#2e7d32;font-weight:600}
+    .warn{color:#e65100;font-weight:600}
+
+    /* Resultados */
+    .kpi-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+    .kpi{text-align:center;padding:12px 8px;border-radius:8px;background:#e3f2fd}
+    .kpi .val{font-size:20px;font-weight:700;color:#0d47a1}
+    .kpi .lbl{font-size:10px;color:#546e7a;margin-top:2px}
+
+    /* Selector lógico */
+    .comp-card{border:1px solid #e0e0e0;border-radius:8px;padding:12px;margin-bottom:10px}
+    .comp-card h4{font-size:12px;font-weight:700;color:#212121;margin-bottom:6px}
+    .comp-card .clave{font-family:monospace;font-size:11px;color:#1565c0;background:#e3f2fd;padding:2px 6px;border-radius:4px}
+    .comp-card .price{font-size:13px;font-weight:700;color:#2e7d32;float:right}
+    .clausula{font-size:11px;color:#388e3c;padding:2px 0}
+    .clausula.fail{color:#c62828}
+    .clausula::before{content:'✓ '}
+    .clausula.fail::before{content:'✗ '}
+
+    .paradigma-tag{display:inline-block;padding:2px 8px;border-radius:12px;font-size:10px;font-weight:700;margin-bottom:10px}
+    .func{background:#e8f5e9;color:#1b5e20}
+    .logic{background:#e3f2fd;color:#0d47a1}
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🧮 SIGRIEGO — Test Módulo Cálculos</h1>
+  <p>Verifica calculos/engine.py (Paradigma Funcional) y calculos/selector.py (Paradigma Lógico) — DOC1 SCC-1019</p>
+</header>
+
+<main>
+
+  <!-- PANEL IZQUIERDO: Parámetros del proyecto -->
+  <div style="display:flex;flex-direction:column;gap:16px">
+
+    <div class="card">
+      <h2>Parámetros del proyecto</h2>
+      <div class="param-grid">
+        <div>
+          <label>Área (ha)</label>
+          <input id="p-area" type="number" value="0.5" step="0.1" min="0.1"/>
+        </div>
+        <div>
+          <label>Kc cultivo</label>
+          <input id="p-kc" type="number" value="0.85" step="0.05" min="0.1" max="2"/>
+        </div>
+        <div>
+          <label>CDT / Altura bombeo (m)</label>
+          <input id="p-cdt" type="number" value="12" step="1" min="1"/>
+        </div>
+        <div>
+          <label>η Bomba</label>
+          <input id="p-eta-bomba" type="number" value="0.70" step="0.05" min="0.3" max="0.95"/>
+        </div>
+        <div>
+          <label>η Riego</label>
+          <input id="p-eta-riego" type="number" value="0.85" step="0.05" min="0.5" max="1"/>
+        </div>
+        <div>
+          <label>η Sistema FV</label>
+          <input id="p-eta-fv" type="number" value="0.90" step="0.05" min="0.5" max="1"/>
+        </div>
+      </div>
+      <button onclick="calcular()">▶ Calcular proyecto</button>
+      <button class="sub" onclick="resetMeses()">↺ Restaurar datos Yucatán</button>
+    </div>
+
+    <div class="card">
+      <h2>Serie mensual (editable)</h2>
+      <p style="font-size:11px;color:#90a4ae;margin-bottom:8px">Datos de evaporación e irradiación por mes</p>
+      <table>
+        <thead>
+          <tr><th>Mes</th><th>Evap (mm/día)</th><th>HSP</th></tr>
+        </thead>
+        <tbody id="mes-tbody"></tbody>
+      </table>
+    </div>
+
+  </div>
+
+  <!-- PANEL DERECHO: Resultados -->
+  <div style="display:flex;flex-direction:column;gap:16px">
+
+    <!-- Engine — Paradigma Funcional -->
+    <div class="card">
+      <span class="paradigma-tag func">Paradigma Funcional — engine.py</span>
+      <h2>Resultados del proyecto</h2>
+      <div class="kpi-grid" id="kpi-grid">
+        <div class="kpi"><div class="val" id="kpi-ph">—</div><div class="lbl">Potencia Hidráulica (W)</div></div>
+        <div class="kpi"><div class="val" id="kpi-pfv">—</div><div class="lbl">Potencia FV (kWp)</div></div>
+        <div class="kpi"><div class="val" id="kpi-q">—</div><div class="lbl">Déficit máx. (m³/día)</div></div>
+      </div>
+
+      <h3>Serie mensual — generador lazy (12 valores)</h3>
+      <div style="overflow-x:auto">
+        <table id="result-table">
+          <thead>
+            <tr>
+              <th>Mes</th><th>ETo (mm/día)</th><th>Demanda (m³)</th>
+              <th>Ph (W)</th><th>Pfv (kWp)</th><th>Balance (kWh)</th>
+            </tr>
+          </thead>
+          <tbody id="result-tbody">
+            <tr><td colspan="6" style="color:#aaa;padding:20px;text-align:center">Presiona Calcular</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Selector — Paradigma Lógico -->
+    <div class="card">
+      <span class="paradigma-tag logic">Paradigma Lógico — selector.py</span>
+      <h2>Selección de componentes</h2>
+      <p style="font-size:11px;color:#90a4ae;margin-bottom:12px">
+        Resolución SLD sobre el catálogo simulado — cláusulas de Horn por tipo de componente
+      </p>
+      <div id="selector-result">
+        <p style="color:#aaa;font-size:13px">Calcula el proyecto primero.</p>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+<script>
+// ── Datos climáticos Yucatán (valores típicos) ────────────────
+const MESES_DEFAULT = [
+  {mes:1,  nombre:'Enero',      evap:5.2, hsp:5.1},
+  {mes:2,  nombre:'Febrero',    evap:5.8, hsp:5.6},
+  {mes:3,  nombre:'Marzo',      evap:6.9, hsp:6.3},
+  {mes:4,  nombre:'Abril',      evap:7.5, hsp:6.5},
+  {mes:5,  nombre:'Mayo',       evap:6.8, hsp:5.9},
+  {mes:6,  nombre:'Junio',      evap:5.1, hsp:5.0},
+  {mes:7,  nombre:'Julio',      evap:5.4, hsp:5.3},
+  {mes:8,  nombre:'Agosto',     evap:5.3, hsp:5.2},
+  {mes:9,  nombre:'Septiembre', evap:4.8, hsp:4.7},
+  {mes:10, nombre:'Octubre',    evap:4.5, hsp:4.6},
+  {mes:11, nombre:'Noviembre',  evap:4.7, hsp:4.8},
+  {mes:12, nombre:'Diciembre',  evap:5.0, hsp:5.0},
+];
+
+// ── Catálogo simulado (mirrors BD catalogo.*) ─────────────────
+const BOMBAS = [
+  {id:1, clave:'SQE3-65', marca:'Grundfos', modelo:'SQE3-65', fv_min_kwp:0.3, fv_max_kwp:1.5, precio_mxn:14500, activo:true},
+  {id:2, clave:'SP3A-9N', marca:'Grundfos', modelo:'SP3A-9N', fv_min_kwp:0.8, fv_max_kwp:2.5, precio_mxn:22000, activo:true},
+  {id:3, clave:'4SR2/7-PD', marca:'Franklin', modelo:'4SR2/7-PD', fv_min_kwp:0.5, fv_max_kwp:2.0, precio_mxn:18000, activo:true},
+];
+const PANELES = [
+  {id:1, marca:'Jinko', modelo:'JKM400M-72H', potencia_w:400, eficiencia_pct:20.4, precio_mxn:3800, activo:true},
+  {id:2, marca:'Canadian Solar', modelo:'CS3W-450P', potencia_w:450, eficiencia_pct:20.9, precio_mxn:4200, activo:true},
+  {id:3, marca:'Risen', modelo:'RSM120-8-380M', potencia_w:380, eficiencia_pct:19.8, precio_mxn:3500, activo:true},
+];
+const CONTROLADORES = [
+  {id:1, marca:'Schneider', modelo:'ATV12H037F1', tipo:'vfd', potencia_max_w:370, precio_mxn:4200, activo:true},
+  {id:2, marca:'Grundfos', modelo:'CU301', tipo:'mppt', potencia_max_w:900, precio_mxn:5800, activo:true},
+  {id:3, marca:'ABB', modelo:'ACS180-04S-09A8-4', tipo:'vfd', potencia_max_w:4000, precio_mxn:7500, activo:true},
+];
+
+// ── Puerto el motor Python a JS (mirrors engine.py) ──────────
+// Funciones puras — mismo comportamiento que las funciones Python
+const DENSIDAD = 1000.0, G = 9.81, HORAS_DIA = 24.0;
+
+function calcularETO(evap_mm_dia) {
+  return +(evap_mm_dia * 0.75).toFixed(3);
+}
+function calcularDemanda(eto, kc, area_ha, eta_riego=0.85, dias=30) {
+  return +((eto/1000) * kc * (area_ha*10000) / eta_riego * dias).toFixed(2);
+}
+function calcularPH(q_m3, h_m, eta_bomba=0.70, horas=6.0) {
+  if(horas<=0) return 0;
+  const q_m3s = q_m3 / (horas*3600);
+  return +(q_m3s * DENSIDAD * G * h_m / eta_bomba).toFixed(2);
+}
+function calcularPFV(ph_w, hsp, eta_fv=0.90) {
+  if(hsp<=0||eta_fv<=0) return 0;
+  return +((ph_w/1000 * HORAS_DIA) / (hsp * eta_fv)).toFixed(3);
+}
+function calcularBalance(e_disp, e_req) {
+  return +(e_disp - e_req).toFixed(3);
+}
+
+// Generador simulado (función lazy equivalente a serie_mensual())
+function* serieMensual(datos, kc, area_ha, h_m, eta_bomba, eta_riego) {
+  for(const d of datos) {
+    const hsp = parseFloat(d.hsp);
+    const eto = calcularETO(parseFloat(d.evap));
+    const demanda = calcularDemanda(eto, kc, area_ha, eta_riego, 30);
+    const ph = calcularPH(demanda, h_m, eta_bomba, hsp);
+    const pfv = calcularPFV(ph, hsp);
+    const e_disp = +(hsp * pfv).toFixed(3);
+    const e_req = +(ph/1000 * 30).toFixed(3);
+    yield {mes:d.mes, nombre:d.nombre, eto, demanda, ph, pfv,
+           e_disp, e_req, balance: calcularBalance(e_disp, e_req)};
+  }
+}
+
+// ── Selector lógico (mirrors selector.py) ─────────────────────
+const REGLAS_BOMBA = [
+  {nombre:'bomba_activa',        test:(b,c)=>b.activo},
+  {nombre:'potencia_fv_en_rango', test:(b,c)=> b.fv_min_kwp<=c.pfv && c.pfv<=b.fv_max_kwp},
+];
+const REGLAS_PANEL = [
+  {nombre:'panel_activo',                    test:(p,c)=>p.activo},
+  {nombre:'potencia_cubre_pfv_con_16_paneles', test:(p,c)=>(p.potencia_w/1000)*16 >= c.pfv},
+];
+const REGLAS_CTRL = [
+  {nombre:'controlador_activo',       test:(c,ctx)=>c.activo},
+  {nombre:'potencia_max_suficiente',  test:(c,ctx)=>c.potencia_max_w >= ctx.ph},
+];
+
+function resolver(candidatos, reglas, ctx) {
+  return candidatos.filter(c=>reglas.every(r=>r.test(c,ctx)));
+}
+function minimoCosto(lista) {
+  return lista.reduce((a,b)=>(!a||b.precio_mxn<a.precio_mxn)?b:a, null);
+}
+
+function seleccionarComponentes(ph, pfv) {
+  const ctx = {ph, pfv};
+  const bomba = minimoCosto(resolver(BOMBAS, REGLAS_BOMBA, ctx));
+  const panel = minimoCosto(resolver(PANELES, REGLAS_PANEL, ctx));
+  const ctrl = minimoCosto(resolver(CONTROLADORES, REGLAS_CTRL, ctx));
+  const nPaneles = panel ? Math.ceil((pfv*1000)/panel.potencia_w) : null;
+  const costo = (bomba?.precio_mxn||0) + (panel?.precio_mxn||0)*(nPaneles||0) + (ctrl?.precio_mxn||0);
+  return {bomba, panel, ctrl, nPaneles, costo, ph, pfv};
+}
+
+// ── Render tabla meses ────────────────────────────────────────
+function resetMeses() {
+  const tbody = document.getElementById('mes-tbody');
+  tbody.innerHTML = MESES_DEFAULT.map((m,i)=>`
+    <tr>
+      <td>${m.nombre}</td>
+      <td><input type="number" id="evap-${i}" value="${m.evap}" step="0.1" min="0.1" style="width:70px"/></td>
+      <td><input type="number" id="hsp-${i}"  value="${m.hsp}"  step="0.1" min="0.1" style="width:70px"/></td>
+    </tr>
+  `).join('');
+}
+
+function getMeses() {
+  return MESES_DEFAULT.map((m,i)=>({
+    ...m,
+    evap: parseFloat(document.getElementById(`evap-${i}`).value)||m.evap,
+    hsp:  parseFloat(document.getElementById(`hsp-${i}`).value)||m.hsp,
+  }));
+}
+
+// ── Calcular ──────────────────────────────────────────────────
+function calcular() {
+  const area_ha  = parseFloat(document.getElementById('p-area').value);
+  const kc       = parseFloat(document.getElementById('p-kc').value);
+  const cdt_m    = parseFloat(document.getElementById('p-cdt').value);
+  const eta_bomba= parseFloat(document.getElementById('p-eta-bomba').value);
+  const eta_riego= parseFloat(document.getElementById('p-eta-riego').value);
+
+  const datos = getMeses();
+
+  // Evalúa generador lazy (equivalente a list(serie_mensual(...)) en Python)
+  const resultados = [...serieMensual(datos, kc, area_ha, cdt_m, eta_bomba, eta_riego)];
+
+  // Mes crítico
+  const critico = resultados.reduce((a,b)=>b.demanda>a.demanda?b:a);
+  const hspProm = datos.reduce((s,d)=>s+d.hsp,0)/datos.length;
+  const pfv = calcularPFV(critico.ph, hspProm);
+
+  // KPIs
+  document.getElementById('kpi-ph').textContent  = critico.ph.toFixed(0);
+  document.getElementById('kpi-pfv').textContent = pfv.toFixed(2);
+  document.getElementById('kpi-q').textContent   = (critico.demanda/30).toFixed(2);
+
+  // Tabla mensual
+  const tbody = document.getElementById('result-tbody');
+  tbody.innerHTML = resultados.map(r=>`
+    <tr>
+      <td>${r.nombre}</td>
+      <td class="num">${r.eto}</td>
+      <td class="num">${r.demanda}</td>
+      <td class="num">${r.ph.toFixed(0)}</td>
+      <td class="num">${r.pfv.toFixed(3)}</td>
+      <td class="num ${r.balance>=0?'ok':'warn'}">${r.balance>=0?'+':''}${r.balance.toFixed(2)}</td>
+    </tr>
+  `).join('');
+
+  // Selector lógico
+  renderSelector(critico.ph, pfv);
+}
+
+// ── Render selector ───────────────────────────────────────────
+function renderSelector(ph, pfv) {
+  const sel = seleccionarComponentes(ph, pfv);
+  const ctx = {ph, pfv};
+
+  function renderComp(titulo, comp, reglas, extra='') {
+    if(!comp) return `<div class="comp-card"><h4>${titulo}</h4><p style="color:#c62828;font-size:12px">⚠ Sin componente compatible</p></div>`;
+    const clausulas = reglas.map(r=>`<div class="clausula ${r.test(comp,ctx)?'':'fail'}">${r.nombre}</div>`).join('');
+    return `
+      <div class="comp-card">
+        <h4>${titulo} <span class="price">$${comp.precio_mxn?.toLocaleString('es-MX')}</span></h4>
+        <span class="clave">${comp.marca} ${comp.modelo}</span>
+        <div style="margin-top:8px;color:#757575;font-size:11px">Cláusulas evaluadas:</div>
+        ${clausulas}
+        ${extra}
+      </div>`;
+  }
+
+  const nPaneles = sel.nPaneles ? `<div style="margin-top:6px;font-size:11px;color:#1565c0">× ${sel.nPaneles} paneles necesarios → ${(sel.nPaneles*(sel.panel?.potencia_w||0)/1000).toFixed(2)} kWp total</div>` : '';
+
+  document.getElementById('selector-result').innerHTML = `
+    ${renderComp('Bomba', sel.bomba, REGLAS_BOMBA)}
+    ${renderComp('Panel Solar', sel.panel, REGLAS_PANEL, nPaneles)}
+    ${renderComp('Controlador', sel.ctrl, REGLAS_CTRL)}
+    <div style="background:#e8f5e9;border-radius:8px;padding:12px;text-align:center;margin-top:4px">
+      <div style="font-size:18px;font-weight:700;color:#1b5e20">
+        $${sel.costo.toLocaleString('es-MX', {minimumFractionDigits:2})} MXN
+      </div>
+      <div style="font-size:11px;color:#388e3c;margin-top:2px">Costo total estimado del sistema</div>
+    </div>
+  `;
+}
+
+// ── Init ──────────────────────────────────────────────────────
+resetMeses();
+</script>
+
+<!-- ══════════════════════════════════════════════════════════
+     SECCIÓN API REAL — POST /api/calculos/dimensionar
+     ══════════════════════════════════════════════════════════ -->
+<div style="max-width:1200px;margin:0 auto 24px;padding:0 16px">
+  <div style="background:#fff;border-radius:10px;border:1px solid #e0e0e0;padding:18px;box-shadow:0 1px 4px rgba(0,0,0,.06)">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;border-bottom:2px solid #e8eaf6;padding-bottom:8px">
+      <span style="background:#3949ab;color:#fff;font-size:10px;font-weight:700;padding:2px 8px;border-radius:12px">API REAL</span>
+      <span style="font-size:12px;font-weight:700;color:#3949ab;text-transform:uppercase;letter-spacing:.5px">POST /api/calculos/dimensionar</span>
+    </div>
+    <div style="display:grid;grid-template-columns:280px 1fr;gap:16px">
+      <div>
+        <p style="font-size:11px;color:#90a4ae;margin-bottom:10px">Requiere token JWT. Haz login en <a href="test_auth.html" style="color:#3949ab">test_auth.html</a> y pega el access token.</p>
+        <label style="font-size:11px;color:#616161;display:block;margin-bottom:3px">Access Token</label>
+        <textarea id="api-token" rows="3" style="width:100%;font-size:10px;font-family:monospace;border:1px solid #ccc;border-radius:5px;padding:6px;resize:vertical" placeholder="eyJ..."></textarea>
+        <label style="font-size:11px;color:#616161;display:block;margin-top:8px;margin-bottom:3px">parcela_id</label>
+        <input id="api-parcela" type="number" value="1" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:5px;font-size:12px"/>
+        <label style="font-size:11px;color:#616161;display:block;margin-top:8px;margin-bottom:3px">Kc cultivo</label>
+        <input id="api-kc" type="number" value="0.85" step="0.05" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:5px;font-size:12px"/>
+        <label style="font-size:11px;color:#616161;display:block;margin-top:8px;margin-bottom:3px">Altura total CDT (m)</label>
+        <input id="api-altura" type="number" value="12" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:5px;font-size:12px"/>
+        <label style="font-size:11px;color:#616161;display:block;margin-top:8px;margin-bottom:3px">
+          <input type="checkbox" id="api-guardar"/> Guardar proyecto en BD
+        </label>
+        <button onclick="callDimensionar()" style="margin-top:12px;width:100%;padding:10px;background:#3949ab;color:#fff;border:none;border-radius:6px;font-size:13px;cursor:pointer;font-weight:600">▶ POST /dimensionar</button>
+        <button onclick="callCatalogo()" style="margin-top:8px;width:100%;padding:8px;background:#455a64;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer">GET /catalogo/bombas+paneles+controladores</button>
+        <button onclick="callProyectos()" style="margin-top:8px;width:100%;padding:8px;background:#455a64;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer">GET /proyectos</button>
+      </div>
+      <div>
+        <div style="font-size:11px;color:#616161;margin-bottom:6px">Respuesta:</div>
+        <pre id="api-result" style="background:#f9f9f9;border:1px solid #e0e0e0;border-radius:6px;padding:12px;font-size:11px;overflow-y:auto;max-height:400px;white-space:pre-wrap;color:#212121">
+Presiona un botón para llamar al endpoint.</pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const API2 = 'http://localhost:5000/api';
+
+function getToken() { return document.getElementById('api-token').value.trim(); }
+function showAPI(data, ok) {
+  const el = document.getElementById('api-result');
+  el.style.color = ok ? '#1b5e20' : '#c62828';
+  el.textContent = JSON.stringify(data, null, 2);
+}
+
+async function callDimensionar() {
+  const body = {
+    parcela_id: parseInt(document.getElementById('api-parcela').value),
+    kc: parseFloat(document.getElementById('api-kc').value),
+    altura_total_m: parseFloat(document.getElementById('api-altura').value),
+    guardar: document.getElementById('api-guardar').checked,
+  };
+  try {
+    const r = await fetch(`${API2}/calculos/dimensionar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}` },
+      body: JSON.stringify(body),
+    });
+    showAPI(await r.json(), r.ok);
+  } catch(e) { showAPI({error: e.message}, false); }
+}
+
+async function callCatalogo() {
+  const hdrs = { Authorization: `Bearer ${getToken()}` };
+  try {
+    const [b, p, c] = await Promise.all([
+      fetch(`${API2}/calculos/catalogo/bombas`, {headers: hdrs}).then(r=>r.json()),
+      fetch(`${API2}/calculos/catalogo/paneles`, {headers: hdrs}).then(r=>r.json()),
+      fetch(`${API2}/calculos/catalogo/controladores`, {headers: hdrs}).then(r=>r.json()),
+    ]);
+    showAPI({bombas: b.bombas?.length, paneles: p.paneles?.length, controladores: c.controladores?.length, detalle: {b, p, c}}, true);
+  } catch(e) { showAPI({error: e.message}, false); }
+}
+
+async function callProyectos() {
+  try {
+    const r = await fetch(`${API2}/calculos/proyectos`, {headers:{Authorization:`Bearer ${getToken()}`}});
+    showAPI(await r.json(), r.ok);
+  } catch(e) { showAPI({error: e.message}, false); }
+}
+</script>
+
+</body>
+</html>

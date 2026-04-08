@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <title>Test Auth — SIGRIEGO</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:system-ui,sans-serif;background:#f5f5f5;color:#212121;min-height:100vh}
+    header{background:#1b5e20;color:#fff;padding:12px 20px;display:flex;align-items:center;gap:12px}
+    header h1{font-size:15px;font-weight:700}
+    #health-badge{margin-left:auto;font-size:12px;padding:4px 10px;border-radius:20px;background:#388e3c;cursor:pointer}
+    #health-badge.error{background:#c62828}
+    main{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px;max-width:1100px;margin:0 auto}
+    .card{background:#fff;border-radius:10px;border:1px solid #e0e0e0;padding:18px;box-shadow:0 1px 4px rgba(0,0,0,.06);min-width:0;overflow:hidden}
+    .card h2{font-size:13px;font-weight:700;color:#2e7d32;margin-bottom:14px;text-transform:uppercase;letter-spacing:.5px}
+    label{display:block;font-size:12px;color:#616161;margin-bottom:3px;margin-top:10px}
+    input{width:100%;padding:8px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px}
+    input:focus{outline:2px solid #66bb6a;border-color:#66bb6a}
+    button{margin-top:12px;width:100%;padding:9px;background:#2e7d32;color:#fff;border:none;border-radius:6px;font-size:13px;cursor:pointer;font-weight:600}
+    button:hover{background:#1b5e20}
+    button.secondary{background:#455a64;margin-top:8px}
+    button.secondary:hover{background:#263238}
+    button.danger{background:#c62828;margin-top:8px}
+    .result{margin-top:12px;background:#f9f9f9;border:1px solid #e0e0e0;border-radius:6px;padding:10px;font-size:12px;font-family:monospace;white-space:pre;max-height:260px;overflow:auto;color:#212121;scrollbar-width:thin}
+    .result.ok{border-color:#a5d6a7;background:#f1f8e9}
+    .result.err{border-color:#ef9a9a;background:#fff5f5;color:#c62828}
+    /* JWT decoder */
+    .jwt-part{margin-bottom:8px}
+    .jwt-part h3{font-size:11px;color:#888;text-transform:uppercase;margin-bottom:4px}
+    .tag{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600;margin-bottom:6px}
+    .tag.admin{background:#1b5e20;color:#fff}
+    .tag.investigador{background:#1565c0;color:#fff}
+    .tag.consulta{background:#455a64;color:#fff}
+    .tag.sin_rol{background:#ef9a9a;color:#333}
+    .nivel-bar{height:8px;border-radius:4px;background:#e0e0e0;margin:4px 0}
+    .nivel-fill{height:100%;border-radius:4px;background:#2e7d32;transition:width .4s}
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🔐 SIGRIEGO — Test Auth + JWT Inspector</h1>
+  <button id="health-badge" onclick="checkHealth()">● Health: —</button>
+</header>
+
+<main>
+
+  <!-- LOGIN -->
+  <div class="card">
+    <h2>Login</h2>
+    <label>Email</label>
+    <input id="login-email" type="email" value="admin@milpa.mx"/>
+    <label>Password</label>
+    <input id="login-pass" type="password" value="admin123"/>
+    <button onclick="doLogin()">POST /api/auth/login</button>
+    <div id="login-result" class="result" style="display:none"></div>
+  </div>
+
+  <!-- REGISTRO -->
+  <div class="card">
+    <h2>Registro</h2>
+    <label>Email</label>
+    <input id="reg-email" type="email" placeholder="nuevo@milpa.mx"/>
+    <label>Username</label>
+    <input id="reg-user" type="text" placeholder="nuevo_usuario"/>
+    <label>Password (≥8 chars)</label>
+    <input id="reg-pass" type="password" placeholder="••••••••"/>
+    <button onclick="doRegister()">POST /api/auth/register</button>
+    <!-- Casos que deben fallar (OWASP A03) -->
+    <button class="secondary" onclick="testInvalidEmail()">Test: email inválido → 400</button>
+    <button class="secondary" onclick="testShortPass()">Test: contraseña corta → 400</button>
+    <div id="reg-result" class="result" style="display:none"></div>
+  </div>
+
+  <!-- JWT INSPECTOR -->
+  <div class="card" style="grid-column:1/-1">
+    <h2>JWT Inspector — Claims decodificados</h2>
+    <div id="jwt-display" style="color:#aaa;font-size:13px;padding:8px 0">
+      Haz login para ver los claims del token.
+    </div>
+  </div>
+
+  <!-- /ME + REFRESH -->
+  <div class="card">
+    <h2>Endpoints protegidos</h2>
+    <button onclick="doMe()">GET /api/auth/me</button>
+    <button class="secondary" onclick="doRefresh()">POST /api/auth/refresh</button>
+    <button class="danger" onclick="clearToken()">Borrar token (simular expirado)</button>
+    <div id="me-result" class="result" style="display:none"></div>
+  </div>
+
+  <!-- RBAC TEST -->
+  <div class="card">
+    <h2>Test RBAC — Respuesta según nivel</h2>
+    <p style="font-size:12px;color:#757575;margin-bottom:8px">
+      Estos endpoints requieren distintos niveles de rol (decoradores del módulo common/decorators.py)
+    </p>
+    <button onclick="testEndpoint('/api/gis/raster/irradiacion?mes=3&res=0.1')">
+      GET /gis/raster/irradiacion (jwt_required)
+    </button>
+    <button class="secondary" onclick="testEndpoint('/api/gis/analisis/score-raster?mes=3')">
+      GET /gis/analisis/score-raster
+    </button>
+    <button class="secondary" onclick="testEndpoint('/api/gis/analisis/correlacion-clima')">
+      GET /gis/analisis/correlacion-clima
+    </button>
+    <div id="rbac-result" class="result" style="display:none"></div>
+  </div>
+
+</main>
+
+<script>
+const API = 'http://localhost:5000';
+let accessToken = null;
+let refreshToken = null;
+
+// ── Health ────────────────────────────────────────────────────
+async function checkHealth() {
+  const badge = document.getElementById('health-badge');
+  try {
+    const r = await fetch(`${API}/api/health`);
+    const d = await r.json();
+    badge.textContent = `● Health: ${r.ok ? 'OK' : 'ERROR'} — DB: ${d.db}`;
+    badge.className = r.ok ? '' : 'error';
+  } catch(e) {
+    badge.textContent = '● API sin conexión';
+    badge.className = 'error';
+  }
+}
+
+// ── Utils ─────────────────────────────────────────────────────
+function showResult(id, data, ok) {
+  const el = document.getElementById(id);
+  el.style.display = 'block';
+  el.className = `result ${ok ? 'ok' : 'err'}`;
+  el.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+}
+
+function decodeJWT(token) {
+  try {
+    const [, payload] = token.split('.');
+    return JSON.parse(atob(payload.replace(/-/g,'+').replace(/_/g,'/')));
+  } catch { return null; }
+}
+
+function renderJWT(access, refresh) {
+  const claims = decodeJWT(access);
+  if (!claims) return;
+
+  const rol = claims.rol || 'sin_rol';
+  const nivel = claims.nivel ?? 0;
+  const exp = claims.exp ? new Date(claims.exp * 1000).toLocaleString('es-MX') : '—';
+  const sub = claims.sub;
+
+  const tagClass = ['admin','investigador','consulta'].includes(rol) ? rol : 'sin_rol';
+
+  document.getElementById('jwt-display').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;min-width:0">
+      <div class="jwt-part">
+        <h3>Identity</h3>
+        <b>sub (usuario_id):</b> ${sub}<br>
+        <b>Expira:</b> ${exp}
+      </div>
+      <div class="jwt-part">
+        <h3>RBAC Claims (DOC4 §3)</h3>
+        <span class="tag ${tagClass}">${rol.toUpperCase()}</span><br>
+        <b>nivel:</b> ${nivel} / 100
+        <div class="nivel-bar"><div class="nivel-fill" style="width:${nivel}%"></div></div>
+        <small style="color:#757575">
+          consulta ≥10 · investigador ≥50 · admin ≥80
+        </small>
+      </div>
+      <div class="jwt-part" style="min-width:0;overflow:hidden">
+        <h3>Tokens</h3>
+        <b>Access token</b>
+        <div style="position:relative;margin-top:4px">
+          <div id="token-box" style="
+            overflow-x:auto;white-space:nowrap;font-size:10px;
+            font-family:monospace;color:#424242;
+            background:#f5f5f5;border:1px solid #e0e0e0;border-radius:5px;
+            padding:6px 36px 6px 8px;scrollbar-width:thin;max-width:100%;
+          ">${access}</div>
+          <button onclick="copyToken()" title="Copiar token" style="
+            position:absolute;top:50%;right:4px;transform:translateY(-50%);
+            margin:0;width:28px;padding:4px;font-size:14px;line-height:1;
+            background:#e8f5e9;border:1px solid #a5d6a7;border-radius:5px;
+            color:#2e7d32;cursor:pointer;
+          ">⎘</button>
+        </div>
+        <span id="copy-ok" style="font-size:11px;color:#388e3c;display:none">¡Copiado!</span>
+        <br><b>Refresh:</b> ${refresh ? '✓ presente' : '—'}
+      </div>
+    </div>
+    <details style="margin-top:10px">
+      <summary style="font-size:12px;cursor:pointer;color:#388e3c">Ver payload completo</summary>
+      <pre style="font-size:11px;margin-top:6px;color:#424242">${JSON.stringify(claims, null, 2)}</pre>
+    </details>
+  `;
+}
+
+// ── Login ─────────────────────────────────────────────────────
+async function doLogin() {
+  const body = {
+    email: document.getElementById('login-email').value,
+    password: document.getElementById('login-pass').value,
+  };
+  try {
+    const r = await fetch(`${API}/api/auth/login`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    showResult('login-result', d, r.ok);
+    if (r.ok) {
+      accessToken = d.access_token;
+      refreshToken = d.refresh_token;
+      renderJWT(accessToken, refreshToken);
+    }
+  } catch(e) { showResult('login-result', e.message, false); }
+}
+
+// ── Register ──────────────────────────────────────────────────
+async function doRegister() {
+  const body = {
+    email: document.getElementById('reg-email').value,
+    username: document.getElementById('reg-user').value,
+    password: document.getElementById('reg-pass').value,
+  };
+  try {
+    const r = await fetch(`${API}/api/auth/register`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    showResult('reg-result', d, r.ok);
+    if (r.ok) {
+      accessToken = d.access_token;
+      refreshToken = d.refresh_token;
+      renderJWT(accessToken, refreshToken);
+    }
+  } catch(e) { showResult('reg-result', e.message, false); }
+}
+
+// Test casos inválidos (deben dar 400 — OWASP A03)
+async function testInvalidEmail() {
+  const r = await fetch(`${API}/api/auth/register`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({email:'no-es-email', username:'test', password:'12345678'}),
+  });
+  showResult('reg-result', await r.json(), r.ok);
+}
+async function testShortPass() {
+  const r = await fetch(`${API}/api/auth/register`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({email:'x@test.com', username:'test', password:'123'}),
+  });
+  showResult('reg-result', await r.json(), r.ok);
+}
+
+// ── /me ───────────────────────────────────────────────────────
+async function doMe() {
+  if (!accessToken) return showResult('me-result', 'Sin token. Haz login primero.', false);
+  const r = await fetch(`${API}/api/auth/me`, {headers:{Authorization:`Bearer ${accessToken}`}});
+  showResult('me-result', await r.json(), r.ok);
+}
+
+// ── Refresh ───────────────────────────────────────────────────
+async function doRefresh() {
+  if (!refreshToken) return showResult('me-result', 'Sin refresh token.', false);
+  const r = await fetch(`${API}/api/auth/refresh`, {
+    method:'POST', headers:{Authorization:`Bearer ${refreshToken}`},
+  });
+  const d = await r.json();
+  showResult('me-result', d, r.ok);
+  if (r.ok) {
+    accessToken = d.access_token;
+    renderJWT(accessToken, refreshToken);
+  }
+}
+
+function clearToken() {
+  accessToken = null;
+  showResult('me-result', 'Token borrado. El próximo request dará 401.', true);
+}
+
+// ── RBAC test ─────────────────────────────────────────────────
+async function testEndpoint(path) {
+  const headers = accessToken ? {Authorization:`Bearer ${accessToken}`} : {};
+  const el = document.getElementById('rbac-result');
+  el.style.display = 'block';
+  el.className = 'result';
+  el.textContent = 'Cargando…';
+  try {
+    const r = await fetch(`${API}${path}`, {headers});
+    const d = await r.json();
+    // Resumir arrays grandes para no congelar el DOM
+    const resumen = summarize(d);
+    showResult('rbac-result', { 'HTTP': r.status, ...resumen }, r.ok);
+  } catch(e) { showResult('rbac-result', e.message, false); }
+}
+
+function summarize(obj, depth = 0) {
+  if (Array.isArray(obj)) {
+    if (obj.length > 5) return `[ … ${obj.length} elementos … ]`;
+    return obj.map(v => summarize(v, depth + 1));
+  }
+  if (obj && typeof obj === 'object' && depth < 2) {
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) {
+      out[k] = summarize(v, depth + 1);
+    }
+    return out;
+  }
+  return obj;
+}
+
+// ── Copy token ────────────────────────────────────────────────
+async function copyToken() {
+  const text = document.getElementById('token-box')?.textContent?.trim();
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Fallback para contextos sin permisos de clipboard
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  }
+  const ok = document.getElementById('copy-ok');
+  ok.style.display = 'inline';
+  setTimeout(() => { ok.style.display = 'none'; }, 1800);
+}
+
+// ── Init ──────────────────────────────────────────────────────
+checkHealth();
+</script>
+</body>
+</html>

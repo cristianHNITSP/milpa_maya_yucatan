@@ -11,7 +11,7 @@ import '@ionic/react/css/padding.css';
 import '@ionic/react/css/flex-utils.css';
 import '@ionic/react/css/display.css';
 
-/* App theme & custom styles */
+/* App theme & custom styles — temporarily disabled, use Ionic native UI */
 import './theme/variables.css';
 import './index.css';
 import './styles/custom.css';

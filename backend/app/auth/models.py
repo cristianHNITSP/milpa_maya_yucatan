@@ -1,31 +1,233 @@
-from app import db
+import uuid as _uuid
 from datetime import datetime, timezone
 
+from geoalchemy2 import Geometry
+from sqlalchemy.dialects.postgresql import INET, UUID
 
-class User(db.Model):
-    __tablename__ = "users"
+from app import db
 
-    id = db.Column(db.Integer, primary_key=True)
-    email = db.Column(db.String(120), unique=True, nullable=False, index=True)
-    username = db.Column(db.String(80), unique=True, nullable=False)
-    password_hash = db.Column(db.String(256), nullable=False)
-    role = db.Column(db.String(20), nullable=False, default="user")  # "user" | "admin"
-    is_active = db.Column(db.Boolean, default=True, nullable=False)
+
+class Rol(db.Model):
+    __tablename__ = "rol"
+    __table_args__ = (
+        db.CheckConstraint("nivel BETWEEN 0 AND 100", name="ck_rol_nivel"),
+        db.Index("ix_rol_nivel", "nivel"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(50), unique=True, nullable=False)
+    nombre = db.Column(db.String(100), nullable=False)
+    descripcion = db.Column(db.Text, nullable=True)
+    nivel = db.Column(db.SmallInteger, nullable=False, default=0)
+    es_sistema = db.Column(db.Boolean, nullable=False, default=False)
     created_at = db.Column(
         db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
         nullable=False,
+        default=lambda: datetime.now(timezone.utc),
     )
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    permisos = db.relationship("Permiso", secondary="rol_permiso", backref="roles", lazy="dynamic")
+    asignaciones = db.relationship("UsuarioRol", back_populates="rol")
+
+    def __repr__(self):
+        return f"<Rol {self.clave}>"
+
+
+class Permiso(db.Model):
+    __tablename__ = "permiso"
+    __table_args__ = (db.Index("ix_permiso_modulo", "modulo"),)
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(100), unique=True, nullable=False)
+    nombre = db.Column(db.String(150), nullable=False)
+    modulo = db.Column(db.String(50), nullable=False)
+    descripcion = db.Column(db.Text, nullable=True)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    def __repr__(self):
+        return f"<Permiso {self.clave}>"
+
+
+class RolPermiso(db.Model):
+    __tablename__ = "rol_permiso"
+    __table_args__ = (
+        db.UniqueConstraint("rol_id", "permiso_id", name="uq_rol_permiso"),
+        db.Index("ix_rol_permiso_rol_id", "rol_id"),
+        db.Index("ix_rol_permiso_permiso_id", "permiso_id"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    rol_id = db.Column(db.Integer, db.ForeignKey("rol.id", ondelete="CASCADE"), nullable=False)
+    permiso_id = db.Column(db.Integer, db.ForeignKey("permiso.id", ondelete="CASCADE"), nullable=False)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+
+class Usuario(db.Model):
+    __tablename__ = "usuario"
+    __table_args__ = (
+        db.Index("ix_usuario_activo", "activo"),
+        db.Index("ix_usuario_deleted_at", "deleted_at"),
+        db.Index("ix_usuario_pais_id", "pais_id"),
+        db.Index("ix_usuario_estado_id", "estado_id"),
+        db.Index("ix_usuario_municipio_id", "municipio_id"),
+        db.Index("ix_usuario_ubicacion", "ubicacion", postgresql_using="gist"),
+    )
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    uuid = db.Column(
+        UUID(as_uuid=True), unique=True, nullable=False, default=_uuid.uuid4
+    )
+    username = db.Column(db.String(150), unique=True, nullable=False)
+    email = db.Column(db.String(254), unique=True, nullable=False)
+    email_verificado = db.Column(db.Boolean, nullable=False, default=False)
+    password_hash = db.Column(db.String(255), nullable=False)
+    nombre = db.Column(db.String(150), nullable=True)
+    apellido_paterno = db.Column(db.String(100), nullable=True)
+    apellido_materno = db.Column(db.String(100), nullable=True)
+    telefono = db.Column(db.String(20), nullable=True)
+    organizacion = db.Column(db.String(200), nullable=True)
+    pais_id = db.Column(
+        db.Integer, db.ForeignKey("gis.pais.id"), nullable=False, default=1
+    )
+    estado_id = db.Column(
+        db.Integer, db.ForeignKey("gis.estado.id"), nullable=True
+    )
+    municipio_id = db.Column(
+        db.Integer, db.ForeignKey("gis.municipio.id"), nullable=True
+    )
+    ubicacion = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
+    avatar_url = db.Column(db.String(500), nullable=True)
+    idioma = db.Column(db.String(10), nullable=False, default="es-MX")
+    zona_horaria = db.Column(db.String(50), nullable=False, default="America/Merida")
+    activo = db.Column(db.Boolean, nullable=False, default=True)
+    bloqueado_hasta = db.Column(db.DateTime(timezone=True), nullable=True)
+    ultimo_login = db.Column(db.DateTime(timezone=True), nullable=True)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    pais = db.relationship("Pais", foreign_keys=[pais_id])
+    estado = db.relationship("Estado", foreign_keys=[estado_id])
+    municipio = db.relationship("Municipio", foreign_keys=[municipio_id])
+    roles = db.relationship("UsuarioRol", foreign_keys="UsuarioRol.usuario_id", back_populates="usuario")
+    sesiones = db.relationship("Sesion", back_populates="usuario")
 
     def to_dict(self) -> dict:
         return {
             "id": self.id,
-            "email": self.email,
+            "uuid": str(self.uuid),
             "username": self.username,
-            "role": self.role,
-            "is_active": self.is_active,
+            "email": self.email,
+            "email_verificado": self.email_verificado,
+            "nombre": self.nombre,
+            "apellido_paterno": self.apellido_paterno,
+            "apellido_materno": self.apellido_materno,
+            "telefono": self.telefono,
+            "organizacion": self.organizacion,
+            "idioma": self.idioma,
+            "zona_horaria": self.zona_horaria,
+            "activo": self.activo,
+            "ultimo_login": self.ultimo_login.isoformat() if self.ultimo_login else None,
             "created_at": self.created_at.isoformat(),
         }
 
-    def __repr__(self) -> str:
-        return f"<User {self.username}>"
+    def __repr__(self):
+        return f"<Usuario {self.username}>"
+
+
+class UsuarioRol(db.Model):
+    __tablename__ = "usuario_rol"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "usuario_id", "rol_id", "estado_id", "municipio_id",
+            name="uq_usuario_rol_ambito",
+        ),
+        db.Index("ix_usuario_rol_usuario_id", "usuario_id"),
+        db.Index("ix_usuario_rol_rol_id", "rol_id"),
+        db.Index("ix_usuario_rol_estado_id", "estado_id"),
+        db.Index("ix_usuario_rol_municipio_id", "municipio_id"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    usuario_id = db.Column(
+        db.BigInteger, db.ForeignKey("usuario.id", ondelete="CASCADE"), nullable=False
+    )
+    rol_id = db.Column(
+        db.Integer, db.ForeignKey("rol.id", ondelete="CASCADE"), nullable=False
+    )
+    estado_id = db.Column(
+        db.Integer, db.ForeignKey("gis.estado.id", ondelete="SET NULL"), nullable=True
+    )
+    municipio_id = db.Column(
+        db.Integer, db.ForeignKey("gis.municipio.id", ondelete="SET NULL"), nullable=True
+    )
+    asignado_por = db.Column(
+        db.BigInteger, db.ForeignKey("usuario.id", ondelete="SET NULL"), nullable=True
+    )
+    valido_desde = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    valido_hasta = db.Column(db.DateTime(timezone=True), nullable=True)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    usuario = db.relationship("Usuario", foreign_keys=[usuario_id], back_populates="roles")
+    rol = db.relationship("Rol", back_populates="asignaciones")
+    estado = db.relationship("Estado", foreign_keys=[estado_id])
+    municipio = db.relationship("Municipio", foreign_keys=[municipio_id])
+
+
+class Sesion(db.Model):
+    __tablename__ = "sesion"
+    __table_args__ = (
+        db.Index("ix_sesion_usuario_id", "usuario_id"),
+        db.Index("ix_sesion_expira_en", "expira_en"),
+    )
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    usuario_id = db.Column(
+        db.BigInteger, db.ForeignKey("usuario.id", ondelete="CASCADE"), nullable=False
+    )
+    refresh_token_hash = db.Column(db.String(255), unique=True, nullable=False)
+    ip_origen = db.Column(INET, nullable=True)
+    user_agent = db.Column(db.Text, nullable=True)
+    expira_en = db.Column(db.DateTime(timezone=True), nullable=False)
+    revocada = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    usuario = db.relationship("Usuario", back_populates="sesiones")
+
+    def __repr__(self):
+        return f"<Sesion usuario={self.usuario_id} expira={self.expira_en}>"
