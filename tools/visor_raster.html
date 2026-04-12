@@ -2,7 +2,8 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8"/>
-  <title>Visor Raster — Milpa Maya Yucatán</title>
+  <title>Mapa Climático — Milpa Maya</title>
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -13,7 +14,9 @@
       padding: 10px 16px; background: #ffffff; border-bottom: 1px solid #e0e0e0;
       box-shadow: 0 1px 4px rgba(0,0,0,.08);
     }
-    #toolbar h1 { font-size: 14px; font-weight: 700; color: #2e7d32; white-space: nowrap; }
+    #toolbar h1 { font-size: 14px; font-weight: 700; color: #2e7d32; white-space: nowrap; display:flex;align-items:center;gap:6px; }
+    .back-link{color:#2e7d32;text-decoration:none;font-size:13px;display:flex;align-items:center;gap:4px;opacity:0.9;margin-right:8px}
+    .back-link:hover{opacity:1}
     select, button {
       background: #f5f5f5; color: #212121; border: 1px solid #bdbdbd;
       padding: 6px 12px; border-radius: 6px; font-size: 13px; cursor: pointer;
@@ -36,13 +39,14 @@
 <body>
 
 <div id="toolbar">
-  <h1>🌿 Milpa Maya — Visor Raster</h1>
+  <a href="index.html" class="back-link"><span class="material-icons" style="font-size:18px">arrow_back</span> Panel</a>
+  <h1><span class="material-icons">eco</span> Mapa de Datos Climáticos</h1>
 
   <select id="capa">
-    <option value="irradiacion">☀️ Irradiación (HSP)</option>
-    <option value="evaporacion">💧 Evaporación (mm)</option>
-    <option value="nivel_freatico">🪣 Nivel Freático (m)</option>
-    <option value="aptitud">🌱 Aptitud Agrícola (0-100)</option>
+    <option value="irradiacion">Irradiación Solar</option>
+    <option value="evaporacion">Evaporación</option>
+    <option value="nivel_freatico">Nivel del Agua Subterránea</option>
+    <option value="aptitud">Aptitud Agrícola</option>
   </select>
 
   <select id="mes">
@@ -55,19 +59,19 @@
   </select>
 
   <select id="res">
-    <option value="0.05">Alta (0.05° ~5km)</option>
-    <option value="0.1" selected>Media (0.1° ~11km)</option>
-    <option value="0.2">Baja (0.2° ~22km)</option>
+    <option value="0.05">Alta resolución (~5km)</option>
+    <option value="0.1" selected>Media resolución (~11km)</option>
+    <option value="0.2">Baja resolución (~22km)</option>
   </select>
 
-  <button id="btnCargar">▶ Cargar</button>
+  <button id="btnCargar">▶ Cargar mapa</button>
   <span id="status">Listo</span>
 </div>
 
 <div id="map"></div>
 
 <div id="legend">
-  <h3 id="legend-title">Irradiación HSP</h3>
+  <h3 id="legend-title">Irradiación Solar</h3>
   <div class="legend-bar" id="legend-bar"></div>
   <div class="legend-labels">
     <span id="legend-min">–</span>
@@ -85,7 +89,6 @@ let token = null;
 let map = null;
 let rasterLayer = null;
 
-// ── Paletas de colores ────────────────────────────────────────
 const PALETTES = {
   irradiacion:    ['#1a237e','#1565c0','#0288d1','#00acc1','#26a69a','#66bb6a','#d4e157','#ffca28','#ef6c00','#b71c1c'],
   evaporacion:    ['#fff9f0','#fde8c8','#fcc58a','#f99c4a','#f46d25','#d94701','#a33100','#7a1f5e','#4a148c','#1a237e'],
@@ -107,7 +110,6 @@ const PROP_KEY = {
   aptitud: 'aptitud',
 };
 
-// ── Interpolación de color ────────────────────────────────────
 function lerp(a, b, t) { return a + (b - a) * t; }
 
 function valToColor(val, min, max, palette) {
@@ -131,19 +133,17 @@ function hexToRgb(hex) {
   return { r, g, b };
 }
 
-// ── Auth ──────────────────────────────────────────────────────
 async function login() {
   const res = await fetch(`${API}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(CREDS),
   });
-  if (!res.ok) throw new Error('Login fallido');
+  if (!res.ok) throw new Error('No se pudo iniciar sesión');
   const data = await res.json();
   token = data.access_token;
 }
 
-// ── Fetch raster ──────────────────────────────────────────────
 async function fetchRaster(capa, mes, res) {
   let url;
   if (capa === 'nivel_freatico') {
@@ -162,7 +162,6 @@ async function fetchRaster(capa, mes, res) {
   return r.json();
 }
 
-// ── Renderizar capa ───────────────────────────────────────────
 function renderLayer(geojson, capa) {
   if (rasterLayer) map.removeLayer(rasterLayer);
 
@@ -187,27 +186,24 @@ function renderLayer(geojson, capa) {
     },
   }).addTo(map);
 
-  // Leyenda
   const bar = document.getElementById('legend-bar');
   bar.style.background = `linear-gradient(to right, ${palette.join(',')})`;
   document.getElementById('legend-min').textContent = min.toFixed(1);
   document.getElementById('legend-max').textContent = max.toFixed(1);
   document.getElementById('legend-unit').textContent = UNITS[capa];
   document.getElementById('legend-title').textContent = {
-    irradiacion: 'Irradiación HSP',
+    irradiacion: 'Irradiación Solar',
     evaporacion: 'Evaporación',
-    nivel_freatico: 'Nivel Freático',
+    nivel_freatico: 'Nivel del Agua',
     aptitud: 'Aptitud Agrícola',
   }[capa];
 }
 
-// ── Control mes (ocultar si es nivel_freatico) ────────────────
 document.getElementById('capa').addEventListener('change', () => {
   const capa = document.getElementById('capa').value;
   document.getElementById('mes').disabled = capa === 'nivel_freatico';
 });
 
-// ── Cargar ────────────────────────────────────────────────────
 async function cargar() {
   const capa = document.getElementById('capa').value;
   const mes  = document.getElementById('mes').value;
@@ -221,7 +217,7 @@ async function cargar() {
     const geojson = await fetchRaster(capa, mes, res);
     renderLayer(geojson, capa);
     const n = geojson.features?.length ?? 0;
-    status.textContent = `✓ ${n} celdas cargadas`;
+    status.textContent = `✓ ${n} zonas cargadas`;
     status.style.color = '#7fb97f';
   } catch (e) {
     status.textContent = `✗ ${e.message}`;
@@ -231,7 +227,6 @@ async function cargar() {
 
 document.getElementById('btnCargar').addEventListener('click', cargar);
 
-// ── Inicializar mapa ──────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', () => {
   map = L.map('map').setView([20.6, -89.2], 8);
 
@@ -240,7 +235,6 @@ window.addEventListener('DOMContentLoaded', () => {
     subdomains: 'abcd',
   }).addTo(map);
 
-  // Carga automática al abrir
   cargar();
 });
 </script>

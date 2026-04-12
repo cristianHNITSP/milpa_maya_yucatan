@@ -134,3 +134,4 @@ ehthumbs.db
 # Docker volumes (optional - uncomment if needed)
 # db-data/
 # media/
+.aider*

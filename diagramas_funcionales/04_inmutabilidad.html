@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inmutabilidad — ResultadoMes — SIGRIEGO</title>
+  <link rel="stylesheet" href="_base.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<nav class="navbar">
+  <a href="index.html" class="brand">🌽 <span>Milpa Maya Yucatán</span></a>
+  <span class="sep">/</span>
+  <span class="page-title">Inmutabilidad — ResultadoMes NamedTuple</span>
+  <div class="navbar-right">
+    <span class="badge-paradigm badge-funcional">Funcional</span>
+  </div>
+</nav>
+
+<div class="hero">
+  <h1>Diagrama de Flujo — <span class="highlight">Inmutabilidad ResultadoMes</span></h1>
+  <p>Ciclo de vida del <code>NamedTuple ResultadoMes</code>: creación dentro del generador, intentos de modificación (que Python rechaza), acceso de solo lectura, agregación con max/sum y serialización final a dict.</p>
+  <div class="hero-meta">
+    <div class="meta-chip"><span class="dot dot-green"></span>engine.py:69</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>NamedTuple → frozen por definición</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>7 campos inmutables</div>
+  </div>
+</div>
+
+<div class="container">
+
+  <div class="info-grid">
+    <div class="info-box green"><h4>Tipo base</h4><span class="value">tuple</span><p>NamedTuple hereda de tuple — inmutable por definición del lenguaje</p></div>
+    <div class="info-box green"><h4>Modificación</h4><span class="value">AttributeError</span><p>Python lanza excepción en tiempo de ejecución si se intenta reasignar</p></div>
+    <div class="info-box yellow"><h4>Acceso</h4><span class="value">Solo lectura</span><p>r.mes, r.demanda_m3, r[0], r[2] — siempre válido</p></div>
+    <div class="info-box purple"><h4>Serialización</h4><span class="value">_asdict()</span><p>Convierte a OrderedDict → JSON response al frontend</p></div>
+  </div>
+
+  <!-- DIAGRAMA 1: CICLO DE VIDA -->
+  <div class="diagram-card">
+    <div class="diagram-card-header">
+      <div class="section-icon icon-green">🔒</div>
+      <h3>Diagrama de flujo — ciclo de vida de un ResultadoMes</h3>
+      <span class="file-ref">engine.py:69–301</span>
+    </div>
+    <div class="diagram-body">
+      <div class="mermaid">
+flowchart TD
+    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
+    classDef error    fill:#1e0f0f,stroke:#f85149,color:#e6edf3
+    classDef frozen   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+
+    INICIO(["🟢 INICIO"]):::terminal
+
+    CALC[/"Cálculos del pipeline:\neto · demanda · ph · pfv · e_disp · e_req · balance"/]:::io_in
+
+    CREAR["yield ResultadoMes(\n  mes = int(d['mes']),\n  eto_mm_dia = eto,\n  demanda_m3 = demanda,\n  potencia_hidraulica_w = ph,\n  energia_req_kwh = e_req,\n  energia_disp_kwh = e_disp,\n  balance_kwh = balance\n)"]:::proceso
+
+    INMUTABLE["Objeto inmutable en RAM:\nr: ResultadoMes\nTodos los campos fijados\nNinguno puede reasignarse"]:::frozen
+
+    DEC_USO{"¿Qué operación\nse realiza?"}:::decision
+
+    READ["Acceso de lectura:\nr.mes → int\nr.demanda_m3 → float\nr[0] → int (por índice)\n\n✅ Siempre permitido"]:::proceso
+
+    MOD["Intento de modificación:\nr.mes = 5\nr.demanda_m3 = 0.0"]:::error
+
+    EXCEP[/"🔴 AttributeError:\n'ResultadoMes' no permite\nasignación de atributos"/]:::error
+
+    FIN_ERR(["🔴 FIN — error en runtime"]):::terminal
+
+    AGG["Uso en agregación:\nmax(results, key=lambda r: r.demanda_m3)\nsum(r.balance_kwh for r in results)"]:::proceso
+
+    ASDICT["Serialización:\nr._asdict()\n→ {'mes':1, 'eto_mm_dia':4.8, ...}\n→ dict para JSON response"]:::proceso
+
+    S_READ[/"Valor: int / float / dict"/]:::io_out
+    S_AGG[/"Resultado: mes crítico o suma"/]:::io_out
+    S_DICT[/"OrderedDict listo para JSON"/]:::io_out
+
+    FIN(["🔴 FIN"]):::terminal
+
+    INICIO --> CALC --> CREAR --> INMUTABLE --> DEC_USO
+    DEC_USO -->|"Leer campo"| READ --> S_READ --> FIN
+    DEC_USO -->|"Modificar campo"| MOD --> EXCEP --> FIN_ERR
+    DEC_USO -->|"Agregar con max/sum"| AGG --> S_AGG --> FIN
+    DEC_USO -->|"Serializar a JSON"| ASDICT --> S_DICT --> FIN
+      </div>
+    </div>
+  </div>
+
+  <!-- DIAGRAMA 2: MATERIALIZACIÓN LAZY→EAGER -->
+  <div class="diagram-card">
+    <div class="diagram-card-header">
+      <div class="section-icon icon-yellow">⚡</div>
+      <h3>Diagrama de flujo — materialización Lazy → Eager con list()</h3>
+      <span class="file-ref">engine.py:277–299</span>
+    </div>
+    <div class="diagram-body">
+      <div class="mermaid">
+flowchart TD
+    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
+
+    I(["🟢 INICIO"]):::terminal
+    GEN[/"gen = serie_mensual(...)\nObjeto generador en RAM (perezoso)"/]:::io_in
+    LIST["resultados = list(gen)\n→ Consume TODO el generador\n→ Llama next() 12 veces\n→ Crea lista de 12 ResultadoMes"]:::proceso
+    DEC{"¿resultados\nes vacío?"}:::decision
+    EMPTY[/"Retornar dict\n{ area_ha, resultados_mensuales:[] }"/]:::io_out
+    FE(["🔴 FIN"]):::terminal
+    MAX["mes_critico = max(\n  resultados,\n  key = lambda r: r.demanda_m3\n)\n→ ResultadoMes con mayor demanda"]:::proceso
+    HSP["hsp_prom = sum(hsp para cada mes)\n         / len(datos_mensuales)\n→ Promedio anual de HSP"]:::proceso
+    PFV["pfv = calcular_potencia_fv(\n  mes_critico.potencia_hidraulica_w,\n  hsp_prom\n)"]:::proceso
+    SERIAL["[r._asdict() for r in resultados]\n→ 12 dicts para JSON"]:::proceso
+    OUT[/"Retornar dict completo:\narea_ha · deficit_max_m3_dia\ncdt_m · potencia_hidraulica_w\npotencia_fv_kwp · hsp_promedio\nresultados_mensuales"/]:::io_out
+    F(["🔴 FIN"]):::terminal
+
+    I --> GEN --> LIST --> DEC
+    DEC -->|"Sí"| EMPTY --> FE
+    DEC -->|"No"| MAX --> HSP --> PFV --> SERIAL --> OUT --> F
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  SIGRIEGO — Milpa Maya Yucatán &nbsp;·&nbsp;
+  <a href="index.html">← Índice</a> &nbsp;·&nbsp;
+  <a href="05_clausulas_horn.html">Siguiente: Cláusulas de Horn →</a>
+</footer>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'dark',
+    themeVariables: {
+      background: '#0d1117', primaryColor: '#1c2128',
+      primaryTextColor: '#e6edf3', primaryBorderColor: '#30363d',
+      lineColor: '#58a6ff', secondaryColor: '#161b22',
+      tertiaryColor: '#0d1117', edgeLabelBackground: '#161b22',
+      fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: '13px',
+    },
+    flowchart: { curve: 'linear', padding: 24, nodeSpacing: 50, rankSpacing: 55 },
+  });
+</script>
+<script src="https://cdn.jsdelivr.net/npm/panzoom@9.4.3/dist/panzoom.min.js"></script>
+<script src="_controls.js"></script>
+</body>
+</html>

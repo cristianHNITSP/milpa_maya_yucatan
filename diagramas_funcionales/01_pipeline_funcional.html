@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pipeline Funcional — calcular_proyecto_completo — SIGRIEGO</title>
+  <link rel="stylesheet" href="_base.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<nav class="navbar">
+  <a href="index.html" class="brand">🌽 <span>Milpa Maya Yucatán</span></a>
+  <span class="sep">/</span>
+  <span class="page-title">Pipeline Funcional — calcular_proyecto_completo()</span>
+  <div class="navbar-right">
+    <span class="badge-paradigm badge-funcional">Funcional</span>
+  </div>
+</nav>
+
+<div class="hero">
+  <h1>Diagrama de Flujo — <span class="highlight">calcular_proyecto_completo()</span></h1>
+  <p>Flujo completo del pipeline de composición funcional: desde la recepción de datos climáticos mensuales hasta el dict de resultados con potencia hidráulica y fotovoltaica.</p>
+  <div class="hero-meta">
+    <div class="meta-chip"><span class="dot dot-green"></span>engine.py:256</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>Composición f∘g∘h</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>Paradigma Funcional</div>
+  </div>
+</div>
+
+<div class="container">
+
+  <div class="info-grid">
+    <div class="info-box green"><h4>Entrada</h4><span class="value">6 params</span><p>datos_mensuales, kc, area_ha, altura, η_bomba, η_riego</p></div>
+    <div class="info-box green"><h4>Funciones puras</h4><span class="value">6</span><p>ETo → Q → Ph → Pfv → E_disp → Balance</p></div>
+    <div class="info-box green"><h4>Evaluación</h4><span class="value">Lazy→Eager</span><p>Generador serie_mensual() materializado con list()</p></div>
+    <div class="info-box green"><h4>Salida</h4><span class="value">dict</span><p>Ph, Pfv, hsp_prom, deficit_max, resultados_mensuales</p></div>
+  </div>
+
+  <div class="diagram-card">
+    <div class="diagram-card-header">
+      <div class="section-icon icon-green">⚙️</div>
+      <h3>Diagrama de flujo — calcular_proyecto_completo()</h3>
+      <span class="file-ref">engine.py:256–301</span>
+    </div>
+    <div class="diagram-body">
+      <div class="mermaid">
+flowchart TD
+    classDef terminal  fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io_in     fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef io_out    fill:#1a472a,stroke:#3fb950,color:#e6edf3
+
+    INICIO(["🟢 INICIO\ncalcular_proyecto_completo()"]):::terminal
+
+    ENTRADA[/"ENTRADA:\ndatos_mensuales: list de dict\nkc · area_ha · altura_total_m\neficiencia_bomba · eficiencia_riego"/]:::io_in
+
+    GEN["Llamar serie_mensual(\n  datos_mensuales, kc, area_ha,\n  altura_total_m, eff_bomba, eff_riego\n)\n→ Devuelve objeto generador perezoso"]:::proceso
+
+    MATERIALIZE["Materializar generador:\nresultados = list( serie_mensual(...) )\n→ Ejecuta todas las iteraciones\n→ Produce lista de ResultadoMes"]:::proceso
+
+    DEC1{"¿resultados\nes lista vacía?"}:::decision
+
+    EMPTY[/"SALIDA:\n{ area_ha, resultados_mensuales: [] }"/]:::io_out
+
+    FIN_EMPTY(["🔴 FIN"]):::terminal
+
+    MES_CRITICO["Buscar mes crítico:\nmes_critico = max(\n  resultados,\n  key = lambda r: r.demanda_m3\n)"]:::proceso
+
+    HSP_PROM["Calcular HSP promedio anual:\nhsp_prom = sum( d.get('hsp',0)\n             for d in datos )\n           / len(datos)"]:::proceso
+
+    PFV_FINAL["Calcular Pfv del diseño final:\npfv = calcular_potencia_fv(\n  mes_critico.potencia_hidraulica_w,\n  hsp_prom\n)"]:::proceso
+
+    DEFICIT["Calcular déficit máximo diario:\ndeficit = mes_critico.demanda_m3 / 30.0"]:::proceso
+
+    SERIALIZAR["Serializar resultados mensuales:\n[r._asdict() for r in resultados]\n→ Convierte NamedTuples a dicts JSON"]:::proceso
+
+    SALIDA[/"SALIDA dict:\narea_ha · deficit_max_m3_dia\ncdt_m · potencia_hidraulica_w\npotencia_fv_kwp · hsp_promedio\nresultados_mensuales: list de dict"/]:::io_out
+
+    FIN(["🔴 FIN"]):::terminal
+
+    INICIO --> ENTRADA --> GEN --> MATERIALIZE --> DEC1
+    DEC1 -->|"Sí\n(sin datos)"| EMPTY --> FIN_EMPTY
+    DEC1 -->|"No\n(hay meses)"| MES_CRITICO
+    MES_CRITICO --> HSP_PROM --> PFV_FINAL --> DEFICIT --> SERIALIZAR --> SALIDA --> FIN
+      </div>
+    </div>
+  </div>
+
+  <div class="diagram-card">
+    <div class="diagram-card-header">
+      <div class="section-icon icon-green">🔗</div>
+      <h3>Diagrama de flujo — una iteración interna del pipeline</h3>
+      <span class="file-ref">engine.py:213–225 — dentro de serie_mensual()</span>
+    </div>
+    <div class="diagram-body">
+      <div class="mermaid">
+flowchart TD
+    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
+    classDef pura     fill:#0d2137,stroke:#3fb950,color:#3fb950
+
+    INICIO(["🟢 INICIO — iteración mes d"]):::terminal
+
+    EXTRAE[/"Lee del dict d:\nevaporacion_mm · hsp · dias"/]:::io_in
+
+    P1["① calcular_eto_simplificada(\n     evaporacion_mm\n   )\n   ETo = evap × 0.75\n   → eto_mm_dia"]:::pura
+
+    P2["② calcular_demanda_hidrica(\n     eto_mm_dia, kc, area_ha,\n     eficiencia_riego, dias\n   )\n   Q = ETo[m/d] × Kc × A[m²] / η × días\n   → demanda_m3"]:::pura
+
+    P3["③ calcular_potencia_hidraulica(\n     demanda_m3, altura_total_m,\n     eficiencia_bomba, hsp\n   )\n   P = (Q[m³/s] × ρ × g × H) / η\n   → potencia_hidraulica_w"]:::pura
+
+    DEC_PH{"¿horas_bombeo\n> 0?"}:::decision
+
+    P3_CERO["potencia_hidraulica_w = 0.0"]:::proceso
+
+    P4["④ calcular_potencia_fv(\n     potencia_hidraulica_w, hsp\n   )\n   Pfv = (Ph[kW]×24h)/(HSP×η_sis)\n   → potencia_fv_kwp"]:::pura
+
+    DEC_HSP{"¿hsp > 0 y\nη_sis > 0?"}:::decision
+
+    P4_CERO["potencia_fv_kwp = 0.0"]:::proceso
+
+    P5["⑤ calcular_energia_disponible(\n     hsp, potencia_fv_kwp\n   )\n   E_disp = HSP × Pfv\n   → energia_disp_kwh"]:::pura
+
+    P6["⑥ e_req = Ph[kW] × dias\n   → energia_req_kwh"]:::pura
+
+    P7["⑦ calcular_balance_energetico(\n     energia_disp_kwh, energia_req_kwh\n   )\n   Balance = E_disp − E_req\n   → balance_kwh"]:::pura
+
+    YIELD[/"yield ResultadoMes(\n  mes, eto_mm_dia, demanda_m3,\n  potencia_hidraulica_w, energia_req_kwh,\n  energia_disp_kwh, balance_kwh\n)\n⏸️ SUSPENDE hasta next()"/]:::io_out
+
+    FIN(["🔴 FIN — iteración"]):::terminal
+
+    INICIO --> EXTRAE --> P1 --> P2 --> P3 --> DEC_PH
+    DEC_PH -->|"No"| P3_CERO
+    DEC_PH -->|"Sí"| P4
+    P3_CERO --> P4
+    P4 --> DEC_HSP
+    DEC_HSP -->|"No"| P4_CERO
+    DEC_HSP -->|"Sí (calcular)"| P5
+    P4_CERO --> P5
+    P5 --> P6 --> P7 --> YIELD --> FIN
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  SIGRIEGO — Milpa Maya Yucatán &nbsp;·&nbsp;
+  <a href="index.html">← Índice</a> &nbsp;·&nbsp;
+  <a href="02_generador_lazy.html">Siguiente: Generador Lazy →</a>
+</footer>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'dark',
+    themeVariables: {
+      background: '#0d1117', primaryColor: '#1c2128',
+      primaryTextColor: '#e6edf3', primaryBorderColor: '#30363d',
+      lineColor: '#58a6ff', secondaryColor: '#161b22',
+      tertiaryColor: '#0d1117', edgeLabelBackground: '#161b22',
+      fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: '13px',
+    },
+    flowchart: { curve: 'linear', padding: 24, nodeSpacing: 50, rankSpacing: 60 },
+  });
+</script>
+<script src="https://cdn.jsdelivr.net/npm/panzoom@9.4.3/dist/panzoom.min.js"></script>
+<script src="_controls.js"></script>
+</body>
+</html>

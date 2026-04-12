@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Generador Lazy — serie_mensual — SIGRIEGO</title>
+  <link rel="stylesheet" href="_base.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<nav class="navbar">
+  <a href="index.html" class="brand">🌽 <span>Milpa Maya Yucatán</span></a>
+  <span class="sep">/</span>
+  <span class="page-title">Evaluación Perezosa — serie_mensual()</span>
+  <div class="navbar-right">
+    <span class="badge-paradigm badge-funcional">Funcional</span>
+  </div>
+</nav>
+
+<div class="hero">
+  <h1>Diagrama de Flujo — <span class="highlight">Generador serie_mensual()</span></h1>
+  <p>Flujo del generador Python con <code>yield</code>: evaluación perezosa que produce un <code>ResultadoMes</code> por iteración. Muestra el ciclo de suspensión/reanudación y el control del bucle externo.</p>
+  <div class="hero-meta">
+    <div class="meta-chip"><span class="dot dot-green"></span>engine.py:189</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>O(1) memoria / iteración</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>yield — suspende ejecución</div>
+  </div>
+</div>
+
+<div class="container">
+
+  <div class="info-grid">
+    <div class="info-box green"><h4>Tipo de función</h4><span class="value">Generator</span><p>Contiene yield — devuelve objeto generador al ser llamada</p></div>
+    <div class="info-box green"><h4>Memoria</h4><span class="value">O(1)</span><p>Solo un ResultadoMes en RAM por iteración</p></div>
+    <div class="info-box yellow"><h4>Iteraciones máx.</h4><span class="value">1 272</span><p>106 municipios × 12 meses</p></div>
+    <div class="info-box green"><h4>Suspensión</h4><span class="value">yield</span><p>Detiene ejecución y entrega valor; reanuda con next()</p></div>
+  </div>
+
+  <!-- DIAGRAMA 1: FLUJO DEL GENERADOR -->
+  <div class="diagram-card">
+    <div class="diagram-card-header">
+      <div class="section-icon icon-green">🔄</div>
+      <h3>Diagrama de flujo — serie_mensual() con bucle y yield</h3>
+      <span class="file-ref">engine.py:189–233</span>
+    </div>
+    <div class="diagram-body">
+      <div class="mermaid">
+flowchart TD
+    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
+    classDef yield_   fill:#1e0f0f,stroke:#f85149,color:#e6edf3
+    classDef suspend  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+
+    INICIO(["🟢 INICIO — llamada a serie_mensual()"]):::terminal
+
+    ENTRADA[/"ENTRADA:\ndatos_mensuales: list de dict\nkc · area_ha · altura_total_m\neficiencia_bomba · eficiencia_riego"/]:::io_in
+
+    NOTE["⚠️ NOTA: El cuerpo NO se ejecuta aquí.\nPython devuelve un objeto generator.\nLa ejecución inicia solo cuando\nse solicita el primer valor."]:::proceso
+
+    DEVUELVE[/"Devuelve: objeto generator\n(aún sin ResultadoMes en RAM)"/]:::io_out
+
+    ESPERA(["⏸️ SUSPENDIDO\nEsperando primera llamada\na next() o iteración for"]):::terminal
+
+    NEXT["Llamada externa:\nnext(gen)  o  for r in gen\no  list(gen)"]:::proceso
+
+    REANUDA["Reanuda ejecución desde\nel punto de suspensión anterior\n(primera vez: desde el for)"]:::proceso
+
+    DEC_FOR{"¿Quedan elementos\nen datos_mensuales?"}:::decision
+
+    STOPITER[/"Lanza StopIteration\n→ Señal de fin de generador"/]:::io_out
+
+    FIN_GEN(["🔴 FIN — generador agotado"]):::terminal
+
+    TOMAR["Tomar siguiente dict d:\nd = datos_mensuales[i]"]:::proceso
+
+    ETO["eto = calcular_eto_simplificada(\n  float(d['evaporacion_mm'])\n)"]:::proceso
+
+    DEM["demanda = calcular_demanda_hidrica(\n  eto, kc, area_ha, eff_riego, dias\n)"]:::proceso
+
+    PH["ph = calcular_potencia_hidraulica(\n  demanda, altura_total_m, eff_bomba, hsp\n)"]:::proceso
+
+    PFV["pfv = calcular_potencia_fv(ph, hsp)"]:::proceso
+
+    EDISP["e_disp = calcular_energia_disponible(hsp, pfv)"]:::proceso
+
+    EREQ["e_req = round(ph / 1_000.0 * dias, 3)"]:::proceso
+
+    BAL["balance = calcular_balance_energetico(\n  e_disp, e_req\n)"]:::proceso
+
+    YIELD[/"yield ResultadoMes(\n  mes = int(d['mes']),\n  eto_mm_dia = eto,\n  demanda_m3 = demanda,\n  potencia_hidraulica_w = ph,\n  energia_req_kwh = e_req,\n  energia_disp_kwh = e_disp,\n  balance_kwh = balance\n)\n→ Entrega valor al llamador"/]:::io_out
+
+    SUSPEND(["⏸️ SUSPENDIDO\nEjecución detenida aquí\nResultadoMes entregado\nEspera siguiente next()"]):::suspend
+
+    INICIO --> ENTRADA --> NOTE --> DEVUELVE --> ESPERA
+    ESPERA --> NEXT --> REANUDA --> DEC_FOR
+    DEC_FOR -->|"No — lista agotada"| STOPITER --> FIN_GEN
+    DEC_FOR -->|"Sí — hay más meses"| TOMAR
+    TOMAR --> ETO --> DEM --> PH --> PFV --> EDISP --> EREQ --> BAL --> YIELD --> SUSPEND
+    SUSPEND -->|"Siguiente next()"| NEXT
+      </div>
+    </div>
+  </div>
+
+  <!-- DIAGRAMA 2: LAZY VS EAGER -->
+  <div class="diagram-card">
+    <div class="diagram-card-header">
+      <div class="section-icon icon-yellow">⚖️</div>
+      <h3>Diagrama de flujo — comparativa Lazy vs Eager en memoria</h3>
+      <span class="file-ref">engine.py:277 — materialización con list()</span>
+    </div>
+    <div class="diagram-body">
+      <div class="mermaid">
+flowchart TD
+    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef malo     fill:#1e0f0f,stroke:#f85149,color:#e6edf3
+    classDef bueno    fill:#1a472a,stroke:#3fb950,color:#e6edf3
+    classDef io_out   fill:#162032,stroke:#bc8cff,color:#e6edf3
+
+    INC(["🟢 INICIO"]):::terminal
+
+    DEC_TIPO{"¿Estrategia\nde evaluación?"}:::decision
+
+    subgraph EAGER ["❌  ENFOQUE EAGER — sin generador"]
+        E1["Crear lista vacía resultados = []"]:::malo
+        E2["Iterar TODOS los meses (1–12)"]:::malo
+        E3["Calcular pipeline completo para mes i"]:::malo
+        E4["Agregar ResultadoMes a lista"]:::malo
+        DECC{"¿i <= 12?"}:::decision
+        E5["Retornar lista completa\n1272 objetos en RAM\n(106 municipios × 12 meses)\n⚠️ O(n×12) memoria"]:::malo
+    end
+
+    subgraph LAZY ["✅  ENFOQUE LAZY — con yield"]
+        L1["Crear objeto generator\n(sin calcular nada aún)"]:::bueno
+        L2["Solicitar next() / for / list()"]:::bueno
+        DECL{"¿Se solicitó\nvalor?"}:::decision
+        L3["Calcular pipeline\npara UN solo mes"]:::bueno
+        L4["yield ResultadoMes\n(un objeto en RAM)\nO(1) memoria"]:::bueno
+        L5["⏸️ Suspender hasta\nproxima solicitud"]:::bueno
+        DECF{"¿Más meses?"}:::decision
+        L6["StopIteration\nGenerador agotado"]:::bueno
+    end
+
+    FIN(["🔴 FIN"]):::terminal
+
+    INC --> DEC_TIPO
+    DEC_TIPO -->|"Eager"| E1
+    DEC_TIPO -->|"Lazy"| L1
+    E1 --> E2 --> E3 --> E4 --> DECC
+    DECC -->|"Sí"| E2
+    DECC -->|"No"| E5 --> FIN
+    L1 --> L2 --> DECL
+    DECL -->|"Sí"| L3 --> L4 --> L5 --> DECF
+    DECF -->|"Sí"| L2
+    DECF -->|"No"| L6 --> FIN
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  SIGRIEGO — Milpa Maya Yucatán &nbsp;·&nbsp;
+  <a href="index.html">← Índice</a> &nbsp;·&nbsp;
+  <a href="03_funciones_puras.html">Siguiente: Funciones Puras →</a>
+</footer>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'dark',
+    themeVariables: {
+      background: '#0d1117', primaryColor: '#1c2128',
+      primaryTextColor: '#e6edf3', primaryBorderColor: '#30363d',
+      lineColor: '#58a6ff', secondaryColor: '#161b22',
+      tertiaryColor: '#0d1117', edgeLabelBackground: '#161b22',
+      clusterBkg: '#0a0f16', clusterBorder: '#3fb950',
+      fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: '13px',
+    },
+    flowchart: { curve: 'linear', padding: 24, nodeSpacing: 50, rankSpacing: 55 },
+  });
+</script>
+<script src="https://cdn.jsdelivr.net/npm/panzoom@9.4.3/dist/panzoom.min.js"></script>
+<script src="_controls.js"></script>
+</body>
+</html>
