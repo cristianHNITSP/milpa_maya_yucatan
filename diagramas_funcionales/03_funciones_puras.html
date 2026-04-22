@@ -3,198 +3,222 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Funciones Puras — engine.py — SIGRIEGO</title>
+  <title>Los 6 Cálculos Clave — Hidrología y Energía — SIGRIEGO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="_base.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    body, .navbar, .hero, .info-box, .diagram-card, footer {
+      font-family: 'Outfit', 'Inter', 'Segoe UI', sans-serif !important;
+    }
+    .info-box .value { font-family: 'Outfit', sans-serif !important; font-weight: 700; }
+  </style>
 </head>
 <body>
 
 <nav class="navbar">
-  <a href="index.html" class="brand">🌽 <span>Milpa Maya Yucatán</span></a>
+  <a href="index.html" class="brand"><i class="fa-solid fa-seedling"></i> <span>Milpa Maya Yucatán</span></a>
   <span class="sep">/</span>
-  <span class="page-title">Funciones Puras — Hidrología y Energía</span>
+  <span class="page-title">Los 6 Cálculos Clave — Hidrología y Energía Solar</span>
   <div class="navbar-right">
-    <span class="badge-paradigm badge-funcional">Funcional</span>
+    <span class="badge-paradigm badge-funcional">Cálculos Deterministas</span>
   </div>
 </nav>
 
 <div class="hero">
-  <h1>Diagramas de Flujo — <span class="highlight">5 Funciones Puras</span></h1>
-  <p>Cada función <code>calcular_*</code> es determinista y sin efectos secundarios. Se diagrama su flujo individual mostrando entradas, cálculos, condiciones de borde y salida.</p>
+  <h1>Cálculos Independientes — <span class="highlight">Hidrología y Energía Solar</span></h1>
+  <p>Cada cálculo recibe datos precisos y siempre entrega el mismo resultado para los mismos datos de entrada. Son confiables, verificables y reutilizables en cualquier municipio.</p>
   <div class="hero-meta">
-    <div class="meta-chip"><span class="dot dot-green"></span>engine.py:87–170</div>
-    <div class="meta-chip"><span class="dot dot-green"></span>Sin efectos secundarios</div>
-    <div class="meta-chip"><span class="dot dot-green"></span>Determinismo total</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>Resultados reproducibles</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>Sin dependencias externas</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>Verificables de forma independiente</div>
   </div>
 </div>
 
-<div class="container">
+  <div class="nav-menu">
+    <a href="index.html"><i class="fa-solid fa-home"></i> Inicio</a>
+    <a href="diagrama_flujo_algoritmos.html"><i class="fa-solid fa-microchip"></i> Diagrama Maestro</a>
+    <span class="nav-divider">|</span>
+    <a href="01_pipeline_funcional.html"><i class="fa-solid fa-gear"></i> Pipeline Funcional</a>
+    <a href="02_generador_lazy.html"><i class="fa-solid fa-sync-alt"></i> Generador Lazy</a>
+    <a href="03_funciones_puras.html" class="active"><i class="fa-solid fa-calculator"></i> Funciones Puras</a>
+    <a href="04_inmutabilidad.html"><i class="fa-solid fa-lock"></i> Inmutabilidad</a>
+    <a href="05_clausulas_horn.html"><i class="fa-solid fa-brain"></i> Cláusulas Horn</a>
+    <a href="06_resolucion_sld.html"><i class="fa-solid fa-magnifying-glass"></i> Resolución SLD</a>
+    <a href="07_selector_completo.html"><i class="fa-solid fa-target"></i> Motor Selección</a>
+    <a href="08_idw_interpolacion.html"><i class="fa-solid fa-map"></i> IDW Interpolación</a>
+  </div>
 
-  <!-- FN 1 -->
+  <div class="container">
+
+  <!-- CÁLCULO 1 -->
   <div class="diagram-card">
     <div class="diagram-card-header">
       <div class="section-icon icon-green">①</div>
-      <h3>calcular_eto_simplificada(evaporacion_mm_dia)</h3>
-      <span class="file-ref">engine.py:87–94</span>
+      <h3>Estimar la evapotranspiración del cultivo (ETo)</h3>
+      <span class="file-ref">engine.py:138–145</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
+    classDef terminal  fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
 
-    I(["🟢 INICIO"]):::terminal
-    E[/"ENTRADA:\nevaporacion_mm_dia: float\n(mm/día — medición de bandeja)"/]:::io_in
-    C["Aplicar factor de bandeja FAO:\neto = evaporacion_mm_dia × 0.75"]:::proceso
-    R["Redondear a 3 decimales:\nresultado = round(eto, 3)"]:::proceso
-    S[/"SALIDA:\neto_mm_dia: float\n(mm/día — ETo simplificada)"/]:::io_out
-    F(["🔴 FIN"]):::terminal
+    I(["Inicio"]):::terminal
+    E[/"Entrada:<br>evaporacion_mm_dia — float"/]:::io
+    C[["ETo = evaporación × 0.75<br>Factor FAO-56 bandeja → cultivo"]]:::subrutina
+    R["round resultado, 3"]:::proceso
+    S[/"Salida:<br>ETo mm/día — float"/]:::io
+    F(["Fin"]):::terminal
 
     I --> E --> C --> R --> S --> F
       </div>
     </div>
   </div>
 
-  <!-- FN 2 -->
+  <!-- CÁLCULO 2 -->
   <div class="diagram-card">
     <div class="diagram-card-header">
       <div class="section-icon icon-green">②</div>
-      <h3>calcular_demanda_hidrica(eto, kc, area_ha, eficiencia_riego, dias_mes)</h3>
-      <span class="file-ref">engine.py:97–115</span>
+      <h3>Calcular la demanda total de agua del campo (m³/mes)</h3>
+      <span class="file-ref">engine.py:148–166</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
+    classDef terminal  fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
 
-    I(["🟢 INICIO"]):::terminal
-    E[/"ENTRADA:\neto_mm_dia: float — mm/día\nkc: float — coef. cultivo\narea_ha: float — hectáreas\neficiencia_riego: float (default 0.85)\ndias_mes: int (default 30)"/]:::io_in
-    C1["Convertir unidades:\neto_m_dia = eto_mm_dia / 1_000.0"]:::proceso
-    C2["Convertir área:\narea_m2 = area_ha × 10_000.0"]:::proceso
-    C3["Calcular demanda diaria:\ndemanda_m3_dia = eto_m_dia × kc\n               × area_m2\n               / eficiencia_riego\n→ Fórmula FAO-56"]:::proceso
-    C4["Calcular demanda mensual:\ndemanda_mensual = demanda_m3_dia × dias_mes"]:::proceso
-    R["Redondear a 2 decimales:\nresultado = round(demanda_mensual, 2)"]:::proceso
-    S[/"SALIDA:\ndemanda_m3: float\n(m³ totales del mes)"/]:::io_out
-    F(["🔴 FIN"]):::terminal
+    I(["Inicio"]):::terminal
+    E[/"Entrada:<br>ETo mm/día · Kc · Área ha<br>η riego 0.85 · Días del mes"/]:::io
+    C1[["ETo mm → m/día<br>evaporación / 1 000"]]:::subrutina
+    C2[["Área ha → m²<br>hectáreas × 10 000"]]:::subrutina
+    C3[["Q diario = ETo × Kc × Área<br>/ η riego"]]:::subrutina
+    C4[["Q mensual = Q diario × días"]]:::subrutina
+    R["round resultado, 2"]:::proceso
+    S[/"Salida:<br>Demanda hídrica m³/mes — float"/]:::io
+    F(["Fin"]):::terminal
 
     I --> E --> C1 --> C2 --> C3 --> C4 --> R --> S --> F
       </div>
     </div>
   </div>
 
-  <!-- FN 3 -->
+  <!-- CÁLCULO 3 -->
   <div class="diagram-card">
     <div class="diagram-card-header">
       <div class="section-icon icon-green">③</div>
-      <h3>calcular_potencia_hidraulica(caudal, altura, eficiencia_bomba, horas)</h3>
-      <span class="file-ref">engine.py:118–138</span>
+      <h3>Calcular la potencia eléctrica que necesita la bomba (Watts)</h3>
+      <span class="file-ref">engine.py:169–189</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef borde    fill:#1e0f0f,stroke:#f85149,color:#e6edf3
+    classDef terminal  fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
+    classDef decision  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef borde     fill:#1e0f0f,stroke:#f85149,color:#e6edf3
 
-    I(["🟢 INICIO"]):::terminal
-    E[/"ENTRADA:\ncaudal_m3_dia: float — m³/día\naltura_total_m: float — m (CDT)\neficiencia_bomba: float (default 0.70)\nhoras_bombeo_dia: float (default 6.0)"/]:::io_in
-    DEC{"¿horas_bombeo_dia\n<= 0?"}:::decision
-    BORDE["Condición de borde:\nhoras de bombeo = 0\n→ No hay consumo eléctrico"]:::borde
-    S0[/"SALIDA: 0.0 Watts"/]:::io_out
-    F0(["🔴 FIN"]):::terminal
-    C1["Convertir caudal a m³/s:\ncaudal_m3_s = caudal_m3_dia\n            / (horas × 3_600.0)"]:::proceso
-    C2["Aplicar fórmula potencia hidráulica:\nP = (caudal_m3_s × ρ × g × H)\n    / eficiencia_bomba\n\nρ = 1_000 kg/m³\ng = 9.81 m/s²\nH = altura_total_m"]:::proceso
-    R["Redondear a 2 decimales:\nresultado = round(P, 2)"]:::proceso
-    S[/"SALIDA:\npotencia_hidraulica_w: float\n(Watts requeridos)"/]:::io_out
-    F(["🔴 FIN"]):::terminal
+    I(["Inicio"]):::terminal
+    E[/"Entrada:<br>caudal m³/día · Altura m<br>η bomba 0.70 · Horas/día 6.0"/]:::io
+    DEC{"¿horas_bombeo<br>> 0?"}:::decision
+    CERO["return 0.0<br>Sin consumo eléctrico"]:::borde
+    S0[/"Salida: 0 Watts"/]:::io
+    F0(["Fin"]):::terminal
+    C1[["Q m³/s = caudal_día<br>/ horas × 3 600"]]:::subrutina
+    C2[["P = Q × ρ_agua × g × H<br>/ η bomba<br>ρ=1000 kg/m³ · g=9.81 m/s²"]]:::subrutina
+    R["round resultado, 2"]:::proceso
+    S[/"Salida:<br>Potencia hidráulica Watts — float"/]:::io
+    F(["Fin"]):::terminal
 
     I --> E --> DEC
-    DEC -->|"Sí — borde"| BORDE --> S0 --> F0
-    DEC -->|"No — calcular"| C1 --> C2 --> R --> S --> F
+    DEC -->|"No"| CERO --> S0 --> F0
+    DEC -->|"Sí"| C1 --> C2 --> R --> S --> F
       </div>
     </div>
   </div>
 
-  <!-- FN 4 -->
+  <!-- CÁLCULO 4 -->
   <div class="diagram-card">
     <div class="diagram-card-header">
       <div class="section-icon icon-green">④</div>
-      <h3>calcular_potencia_fv(potencia_hidraulica_w, hsp, eficiencia_sistema)</h3>
-      <span class="file-ref">engine.py:141–157</span>
+      <h3>Calcular el tamaño del sistema fotovoltaico (kWp)</h3>
+      <span class="file-ref">engine.py:192–208</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef borde    fill:#1e0f0f,stroke:#f85149,color:#e6edf3
+    classDef terminal  fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
+    classDef decision  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef borde     fill:#1e0f0f,stroke:#f85149,color:#e6edf3
 
-    I(["🟢 INICIO"]):::terminal
-    E[/"ENTRADA:\npotencia_hidraulica_w: float — Watts\nhsp: float — kWh/m²/día\neficiencia_sistema: float (default 0.90)"/]:::io_in
-    DEC{"¿hsp <= 0\no eficiencia <= 0?"}:::decision
-    BORDE["Condición de borde:\nDivisión por cero imposible\n→ Sin irradiación o sin eficiencia"]:::borde
-    S0[/"SALIDA: 0.0 kWp"/]:::io_out
-    F0(["🔴 FIN"]):::terminal
-    C1["Convertir a kilowatts:\nph_kw = potencia_hidraulica_w / 1_000.0"]:::proceso
-    C2["Calcular potencia FV:\nPfv = (ph_kw × 24h)\n      / (hsp × eficiencia_sistema)\n\n24h = _HORAS_DIA (constante módulo)"]:::proceso
-    R["Redondear a 3 decimales:\nresultado = round(Pfv, 3)"]:::proceso
-    S[/"SALIDA:\npotencia_fv_kwp: float\n(kWp del arreglo FV requerido)"/]:::io_out
-    F(["🔴 FIN"]):::terminal
+    I(["Inicio"]):::terminal
+    E[/"Entrada:<br>Ph Watts · HSP kWh/m²/día<br>η sistema 0.90"/]:::io
+    DEC{"¿HSP > 0 y<br>η > 0?"}:::decision
+    CERO["return 0.0<br>Sin irradiación"]:::borde
+    S0[/"Salida: 0 kWp"/]:::io
+    F0(["Fin"]):::terminal
+    C1[["Ph kW = Ph Watts / 1 000"]]:::subrutina
+    C2[["Pfv = Ph kW × 24 h<br>/ HSP × η sistema"]]:::subrutina
+    R["round resultado, 3"]:::proceso
+    S[/"Salida:<br>Potencia fotovoltaica kWp — float"/]:::io
+    F(["Fin"]):::terminal
 
     I --> E --> DEC
-    DEC -->|"Sí — borde"| BORDE --> S0 --> F0
-    DEC -->|"No — calcular"| C1 --> C2 --> R --> S --> F
+    DEC -->|"No"| CERO --> S0 --> F0
+    DEC -->|"Sí"| C1 --> C2 --> R --> S --> F
       </div>
     </div>
   </div>
 
-  <!-- FN 5 y 6 -->
+  <!-- CÁLCULOS 5 y 6 -->
   <div class="diagram-card">
     <div class="diagram-card-header">
       <div class="section-icon icon-green">⑤⑥</div>
-      <h3>calcular_energia_disponible() y calcular_balance_energetico()</h3>
-      <span class="file-ref">engine.py:160–170</span>
+      <h3>Energía solar disponible y balance mensual del sistema</h3>
+      <span class="file-ref">engine.py:211–221</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart LR
-    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
+    classDef terminal  fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
+    classDef decision  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
 
-    subgraph FN5 ["calcular_energia_disponible()"]
-        I5(["🟢 INICIO"]):::terminal
-        E5[/"hsp: float\npotencia_fv_kwp: float"/]:::io_in
-        C5["E_disp = hsp × potencia_fv_kwp"]:::proceso
-        R5["round(E_disp, 3)"]:::proceso
-        S5[/"energia_disp_kwh: float\n(kWh disponibles/día)"/]:::io_out
-        F5(["🔴 FIN"]):::terminal
+    subgraph FN5 ["⑤ Energía solar disponible por día"]
+        I5(["Inicio"]):::terminal
+        E5[/"Entrada:<br>HSP · Pfv kWp"/]:::io
+        C5[["E_disp = HSP × Pfv"]]:::subrutina
+        R5["round resultado, 3"]:::proceso
+        S5[/"Salida:<br>kWh/día"/]:::io
+        F5(["Fin"]):::terminal
         I5 --> E5 --> C5 --> R5 --> S5 --> F5
     end
 
-    subgraph FN6 ["calcular_balance_energetico()"]
-        I6(["🟢 INICIO"]):::terminal
-        E6[/"energia_disponible_kwh: float\nenergia_requerida_kwh: float"/]:::io_in
-        C6["Balance = E_disponible − E_requerida\n(+) Superávit → sistema sobredimensionado\n(−) Déficit  → sistema insuficiente"]:::proceso
-        R6["round(Balance, 3)"]:::proceso
-        S6[/"balance_kwh: float\n(kWh — positivo o negativo)"/]:::io_out
-        DEC6{"¿balance\n>= 0?"}:::decision
-        OK["✅ Sistema cubre\ndemanda del mes"]:::proceso
-        NOK["⚠️ Déficit energético\nen este mes"]:::proceso
-        F6(["🔴 FIN"]):::terminal
+    subgraph FN6 ["⑥ Balance energético del mes"]
+        I6(["Inicio"]):::terminal
+        E6[/"Entrada:<br>E_disp kWh · E_req kWh"/]:::io
+        C6[["Balance = E_disp − E_req"]]:::subrutina
+        R6["round resultado, 3"]:::proceso
+        S6[/"Salida: Balance kWh<br>Positivo = superávit<br>Negativo = déficit"/]:::io
+        DEC6{"¿Balance<br>>= 0?"}:::decision
+        OK["El sistema cubre<br>la demanda"]:::proceso
+        NOK["Déficit energético<br>Necesita más potencia"]:::proceso
+        F6(["Fin"]):::terminal
         I6 --> E6 --> C6 --> R6 --> S6 --> DEC6
         DEC6 -->|"Sí"| OK --> F6
         DEC6 -->|"No"| NOK --> F6
@@ -214,16 +238,20 @@ flowchart LR
 <script>
   mermaid.initialize({
     startOnLoad: true,
-    theme: 'dark',
+    theme: 'base',
     themeVariables: {
-      background: '#0d1117', primaryColor: '#1c2128',
-      primaryTextColor: '#e6edf3', primaryBorderColor: '#30363d',
-      lineColor: '#58a6ff', secondaryColor: '#161b22',
-      tertiaryColor: '#0d1117', edgeLabelBackground: '#161b22',
-      clusterBkg: '#0a0f16', clusterBorder: '#3fb950',
-      fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: '13px',
+      background: 'transparent',
+      primaryColor: 'var(--bg-card2)',
+      primaryTextColor: 'var(--text-primary)',
+      primaryBorderColor: 'var(--border)',
+      lineColor: 'var(--accent-blue)',
+      secondaryColor: 'var(--bg-card)',
+      tertiaryColor: 'var(--bg-dark)',
+      edgeLabelBackground: 'var(--bg-card)',
+      fontFamily: 'Outfit, Inter, Segoe UI, sans-serif',
+      fontSize: '14px',
     },
-    flowchart: { curve: 'linear', padding: 24, nodeSpacing: 50, rankSpacing: 55 },
+    flowchart: { curve: 'basis', padding: 28, nodeSpacing: 55, rankSpacing: 65 },
   });
 </script>
 <script src="https://cdn.jsdelivr.net/npm/panzoom@9.4.3/dist/panzoom.min.js"></script>

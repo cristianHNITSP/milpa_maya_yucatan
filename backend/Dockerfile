@@ -22,7 +22,14 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+# ── Principio de menor privilegio (OWASP / NIST CSF PR.AC-6) ─────────────────
+# El proceso de la aplicación nunca corre como root dentro del contenedor.
+# UID/GID 1001 — no-login, sin home directory, sin shell interactivo.
+RUN groupadd --system --gid 1001 appgroup && \
+    useradd  --system --uid 1001 --gid appgroup --no-create-home --shell /bin/false appuser && \
+    chown -R appuser:appgroup /app
+
+COPY --chown=appuser:appgroup . .
 
 # ─────────────────────────────────────────────
 # DEV — Flask dev server con recarga automática
@@ -34,6 +41,7 @@ ENV FLASK_ENV=development \
 
 EXPOSE 5000
 
+USER appuser
 CMD ["flask", "run", "--host=0.0.0.0", "--port=5000", "--reload"]
 
 # ─────────────────────────────────────────────
@@ -45,6 +53,7 @@ ENV FLASK_ENV=production
 
 EXPOSE 5000
 
+USER appuser
 CMD ["gunicorn", "run:app", \
      "--bind", "0.0.0.0:5000", \
      "--workers", "4", \

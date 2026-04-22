@@ -27,14 +27,18 @@ aplicando sus cuatro características esenciales:
    Referencia: DOC1 §2.1 — "series temporales … mediante generadores y
    estructuras de evaluación bajo demanda".
 
-4. COMPOSICIÓN DE FUNCIONES
-   `calcular_proyecto_completo` actúa como pipeline de composición:
-     evaporacion_mm → calcular_eto_simplificada
-     eto            → calcular_demanda_hidrica
-     demanda        → calcular_potencia_hidraulica
-     ph             → calcular_potencia_fv
-     pfv, ph        → calcular_energia_disponible / calcular_balance_energetico
-   Cada función recibe la salida de la anterior — composición f∘g∘h en Python.
+4. COMPOSICIÓN DE FUNCIONES — functools.reduce
+   `compose(*fns)` implementa el operador ∘ usando functools.reduce:
+     reduce(λ(f,g) → λ(x) → f(g(x)),  [f, g, h])  ≡  f∘g∘h
+   `calcular_proyecto_completo` usa `reduce` para plegar (fold) la lista
+   inmutable de ResultadoMes en valores agregados (mes crítico, totales),
+   evitando materializar estructuras intermedias mutables.
+
+   Nota sobre GeoPandas:
+   GeoPandas se usa exclusivamente en el módulo `gis/` (análisis espacial
+   raster/vector). Sus DataFrames son mutables y se procesan de forma eager —
+   paradigma distinto e independiente al paradigma funcional de este módulo.
+   El requisito DOC1 §2.1 aplica solo al motor de cálculo SIGRIEGO (calculos/).
 
 Herramienta: Python 3.12 + GeoPandas (superconjunto de Pandas con SIG).
 Framework:   Flask (API REST OOP) — equivalente al DOC1 §2.3 con Django.
@@ -47,7 +51,8 @@ Fórmulas de referencia:
 from __future__ import annotations
 
 import math
-from typing import Generator, NamedTuple
+from functools import reduce
+from typing import Callable, Generator, NamedTuple
 
 
 # ─────────────────────────────────────────────────────────────
@@ -57,6 +62,52 @@ from typing import Generator, NamedTuple
 _DENSIDAD_AGUA_KG_M3: float = 1_000.0
 _GRAVEDAD_M_S2: float = 9.81
 _HORAS_DIA: float = 24.0
+
+
+# ─────────────────────────────────────────────────────────────
+# COMPOSICIÓN DE FUNCIONES — operador ∘ con functools.reduce
+# (DOC1 SCC-1019 §2.1 — Paradigma funcional §4)
+#
+# compose(f, g, h)(x)  ≡  f(g(h(x)))
+#
+# Implementación:
+#   reduce(λ(f,g) → λ(x) → f(g(x)),  [f, g, h])
+#
+# La primera reducción combina f y g en una nueva función λ(x)→f(g(x)).
+# La siguiente reducción combina ese resultado con h, y así sucesivamente.
+# El resultado final es una función única que encadena todas las etapas.
+#
+# NOTA: compose() funciona para pipelines de funciones con un solo argumento.
+# Para pipelines multi-argumento (kc, area_ha, etc.) se usa `serie_mensual`
+# como orquestador explícito, que es el patrón idiomático en Python.
+# ─────────────────────────────────────────────────────────────
+
+def compose(*fns: Callable) -> Callable:
+    """
+    Composición funcional de N funciones usando functools.reduce.
+
+    compose(f, g, h)(x)  ≡  f(g(h(x)))
+
+    La reducción aplica el operador ∘ iterativamente:
+      paso 1 → λ x: f(g(x))
+      paso 2 → λ x: (f∘g)(h(x))
+
+    Uso en este módulo — cadena de redondeo sobre ETo:
+      eto_redondeada = compose(lambda v: round(v, 2), calcular_eto_simplificada)
+
+    Paradigma funcional §4 (DOC1 §2.1): composición como alternativa
+    a callbacks anidados; facilita pruebas unitarias de cada eslabón.
+    """
+    return reduce(lambda f, g: lambda x: f(g(x)), fns)
+
+
+# Ejemplo concreto de compose() — pipeline de un argumento:
+# evaporacion_mm → ETo [mm/día] → redondeado a 2 decimales
+# Equivale a: round(calcular_eto_simplificada(x), 2)
+_eto_redondeada: Callable[[float], float] = compose(
+    lambda v: round(v, 2),
+    lambda evap: evap * 0.75,    # factor FAO-56 bandeja → ETo
+)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -283,11 +334,32 @@ def calcular_proyecto_completo(
     if not resultados:
         return {"area_ha": area_ha, "resultados_mensuales": []}
 
-    # Mes crítico: máxima demanda hídrica
-    mes_critico = max(resultados, key=lambda r: r.demanda_m3)
-    hsp_prom = (
-        sum(d.get("hsp", 0.0) for d in datos_mensuales) / len(datos_mensuales)
+    # ── Folds con functools.reduce — paradigma funcional §4 ───────────────────
+    # Se usa reduce() en lugar de max()/sum() para demostrar explícitamente
+    # el patrón de pliegue (fold) sobre la lista inmutable de ResultadoMes.
+    # Cada reduce() recorre la lista una sola vez — O(n).
+
+    # Mes crítico: mayor demanda hídrica (fold tipo max)
+    mes_critico: ResultadoMes = reduce(
+        lambda acc, r: r if r.demanda_m3 > acc.demanda_m3 else acc,
+        resultados,
     )
+
+    # HSP promedio: suma acumulada de HSP ÷ número de meses (fold tipo sum)
+    hsp_total: float = reduce(
+        lambda acc, d: acc + d.get("hsp", 0.0),
+        datos_mensuales,
+        0.0,
+    )
+    hsp_prom: float = hsp_total / len(datos_mensuales)
+
+    # Balance total anual: fold aditivo sobre balances mensuales
+    balance_total_kwh: float = reduce(
+        lambda acc, r: acc + r.balance_kwh,
+        resultados,
+        0.0,
+    )
+
     pfv = calcular_potencia_fv(mes_critico.potencia_hidraulica_w, hsp_prom)
 
     return {
@@ -297,5 +369,6 @@ def calcular_proyecto_completo(
         "potencia_hidraulica_w": mes_critico.potencia_hidraulica_w,
         "potencia_fv_kwp": pfv,
         "hsp_promedio": round(hsp_prom, 2),
+        "balance_total_kwh": round(balance_total_kwh, 3),
         "resultados_mensuales": [r._asdict() for r in resultados],
     }

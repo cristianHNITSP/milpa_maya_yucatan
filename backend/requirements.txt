@@ -3,6 +3,8 @@ Flask==3.0.3
 flask-jwt-extended==4.6.0
 Flask-CORS==4.0.1
 Flask-Caching==2.3.0
+flask-talisman==1.1.0      # OWASP: headers de seguridad (HSTS, CSP, X-Frame, nosniff)
+Flask-Limiter==3.8.0       # OWASP: rate limiting contra brute-force y DoS
 
 # Database
 Flask-SQLAlchemy==3.1.1
@@ -27,3 +29,12 @@ gunicorn==22.0.0
 # Utilities
 python-dotenv==1.0.1
 Werkzeug==3.0.3
+
+# Observabilidad — FCAPS-P Desempeño (SCA-1002 §3)
+prometheus-flask-exporter==0.23.1   # métricas HTTP: latencia, req/s, errores por endpoint
+
+# Seguridad de dependencias — OWASP A06 (Componentes Vulnerables)
+pip-audit==2.7.3                    # escanea CVEs en dependencias instaladas; correr en CI/CD
+
+# Documentación — OpenAPI / Swagger UI (RF-07)
+flasgger==0.9.7.1                   # Generación automática de Swagger UI a partir de docstrings

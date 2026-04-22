@@ -12,17 +12,7 @@ LAT_MIN, LAT_MAX = 19.5, 21.7
 KM_PER_DEG_LAT = 111.0
 KM_PER_DEG_LON = 111.0 * np.cos(np.radians(20.5))  # ≈ 104 km
 
-# ── Columnas por mes ─────────────────────────────────────────────────────────
-MES_IRRAD: dict[int, str] = {
-    1: "iene", 2: "ifeb", 3: "imar",  4: "iabr",
-    5: "imay", 6: "ijun", 7: "ijul",  8: "iago",
-    9: "isep", 10: "ioct", 11: "inov", 12: "idic",
-}
-MES_EVAP: dict[int, str] = {
-    1: "eene", 2: "efeb", 3: "emar",  4: "eabr",
-    5: "emay", 6: "ejun", 7: "ejul",  8: "eago",
-    9: "esep", 10: "eoct", 11: "enov", 12: "edic",
-}
+# ── Nombres de meses ─────────────────────────────────────────────────────────
 NOMBRES_MES: dict[int, str] = {
     1: "Enero",    2: "Febrero",   3: "Marzo",    4: "Abril",
     5: "Mayo",     6: "Junio",     7: "Julio",    8: "Agosto",

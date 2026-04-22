@@ -15,19 +15,7 @@ from sqlalchemy import text
 
 from app import db
 
-# ── Mapeo mes (1-12) → columna en BD ────────────────────────────────────────
-
-_MES_IRRAD = {
-    1: "iene", 2: "ifeb", 3: "imar",  4: "iabr",
-    5: "imay", 6: "ijun", 7: "ijul",  8: "iago",
-    9: "isep", 10: "ioct", 11: "inov", 12: "idic",
-}
-
-_MES_EVAP = {
-    1: "eene", 2: "efeb", 3: "emar",  4: "eabr",
-    5: "emay", 6: "ejun", 7: "ejul",  8: "eago",
-    9: "esep", 10: "eoct", 11: "enov", 12: "edic",
-}
+# ── Mapeo de meses ────────────────────────────────────────────────────────────
 
 NOMBRES_MES = {
     1: "Enero",    2: "Febrero",   3: "Marzo",
@@ -69,22 +57,21 @@ def interpolar_irradiacion(lat: float, lon: float, mes: int, n: int = 6) -> floa
     IDW de irradiación solar (HSP/día) para el mes indicado.
     Usa los N municipios más cercanos al punto (lat, lon).
     """
-    col = _MES_IRRAD.get(mes)
-    if col is None:
+    if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
-    sql = text(f"""
-        SELECT {col}::float AS valor,
+    sql = text("""
+        SELECT valor::float AS valor,
                ST_Distance(
                    ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
                    ubicacion::geography
                ) AS dist_m
         FROM gis.irradiacion_municipio
-        WHERE {col} IS NOT NULL
+        WHERE valor IS NOT NULL AND mes = :mes
         ORDER BY dist_m
         LIMIT :n
     """)
-    rows = db.session.execute(sql, {"lat": lat, "lon": lon, "n": n}).fetchall()
+    rows = db.session.execute(sql, {"lat": lat, "lon": lon, "n": n, "mes": mes}).fetchall()
     return _idw([(r.valor, r.dist_m) for r in rows])
 
 
@@ -93,22 +80,21 @@ def interpolar_evaporacion(lat: float, lon: float, mes: int, n: int = 6) -> floa
     IDW de evaporación mensual (mm) para el mes indicado.
     Usa los N municipios más cercanos con datos de evaporación.
     """
-    col = _MES_EVAP.get(mes)
-    if col is None:
+    if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
-    sql = text(f"""
-        SELECT {col}::float AS valor,
+    sql = text("""
+        SELECT valor::float AS valor,
                ST_Distance(
                    ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
                    ubicacion::geography
                ) AS dist_m
         FROM gis.evaporacion_municipio
-        WHERE {col} IS NOT NULL
+        WHERE valor IS NOT NULL AND mes = :mes
         ORDER BY dist_m
         LIMIT :n
     """)
-    rows = db.session.execute(sql, {"lat": lat, "lon": lon, "n": n}).fetchall()
+    rows = db.session.execute(sql, {"lat": lat, "lon": lon, "n": n, "mes": mes}).fetchall()
     return _idw([(r.valor, r.dist_m) for r in rows])
 
 
@@ -184,23 +170,21 @@ def layer_irradiacion_geojson(mes: int) -> dict:
     Devuelve un GeoJSON FeatureCollection con un punto por municipio
     y el valor de irradiación HSP para el mes indicado.
     """
-    col = _MES_IRRAD.get(mes)
-    if col is None:
+    if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
-    sql = text(f"""
+    sql = text("""
         SELECT
             m.nomgeo,
             m.cvegeo,
-            i.{col}::float        AS valor_hsp,
-            i.promedio_anual::float AS promedio_anual,
+            i.valor::float        AS valor_hsp,
             ST_AsGeoJSON(i.ubicacion)::json AS geom
         FROM gis.irradiacion_municipio i
         JOIN gis.municipio m ON m.id = i.municipio_id
-        WHERE i.{col} IS NOT NULL
+        WHERE i.valor IS NOT NULL AND i.mes = :mes
         ORDER BY m.nomgeo
     """)
-    rows = db.session.execute(sql).fetchall()
+    rows = db.session.execute(sql, {"mes": mes}).fetchall()
 
     features = [
         {
@@ -210,7 +194,6 @@ def layer_irradiacion_geojson(mes: int) -> dict:
                 "nomgeo": r.nomgeo,
                 "cvegeo": r.cvegeo,
                 "valor_hsp": r.valor_hsp,
-                "promedio_anual": r.promedio_anual,
                 "mes": mes,
                 "nombre_mes": NOMBRES_MES.get(mes, ""),
             },

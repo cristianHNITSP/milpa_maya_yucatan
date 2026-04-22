@@ -24,7 +24,7 @@ from shapely import wkt as shapely_wkt
 from sqlalchemy import text
 
 from app import db
-from app.gis._helpers import MES_IRRAD, MES_EVAP, NOMBRES_MES, idw
+from app.gis._helpers import NOMBRES_MES, idw
 
 
 # ── Utilitario: convierte NaN/None → None (sin pandas) ──────────────────────
@@ -284,26 +284,24 @@ def parcelas_con_clima(mes: int) -> list[dict]:
             irradiacion_hsp (float | None),
             evaporacion_mm  (float | None)
     """
-    col_irrad = MES_IRRAD.get(mes)
-    col_evap  = MES_EVAP.get(mes)
-    if col_irrad is None:
+    if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
     base = sjoin_parcelas_municipios()
     if not base:
         return []
 
-    irrad_rows = db.session.execute(text(f"""
-        SELECT municipio_id, {col_irrad}::float AS valor
+    irrad_rows = db.session.execute(text("""
+        SELECT municipio_id, valor::float AS valor
         FROM gis.irradiacion_municipio
-        WHERE municipio_id IS NOT NULL AND {col_irrad} IS NOT NULL
-    """)).fetchall()
+        WHERE municipio_id IS NOT NULL AND valor IS NOT NULL AND mes = :mes
+    """), {"mes": mes}).fetchall()
 
-    evap_rows = db.session.execute(text(f"""
-        SELECT municipio_id, {col_evap}::float AS valor
+    evap_rows = db.session.execute(text("""
+        SELECT municipio_id, valor::float AS valor
         FROM gis.evaporacion_municipio
-        WHERE municipio_id IS NOT NULL AND {col_evap} IS NOT NULL
-    """)).fetchall()
+        WHERE municipio_id IS NOT NULL AND valor IS NOT NULL AND mes = :mes
+    """), {"mes": mes}).fetchall()
 
     irrad_map = {r.municipio_id: float(r.valor) for r in irrad_rows}
     evap_map  = {r.municipio_id: float(r.valor) for r in evap_rows}
@@ -343,9 +341,7 @@ def score_parcelas_en_raster(mes: int) -> list[dict]:
             parcela_id, nombre_parcela, lat, lon,
             irradiacion_hsp, evaporacion_mm, nivel_freatico_m
     """
-    col_irrad = MES_IRRAD.get(mes)
-    col_evap  = MES_EVAP.get(mes)
-    if col_irrad is None:
+    if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
     parcelas = db.session.execute(text("""
@@ -362,17 +358,17 @@ def score_parcelas_en_raster(mes: int) -> list[dict]:
     target_lon = np.array([r.lon for r in parcelas])
     target_lat = np.array([r.lat for r in parcelas])
 
-    rows_irrad = db.session.execute(text(f"""
-        SELECT x, y, {col_irrad}::float AS val
+    rows_irrad = db.session.execute(text("""
+        SELECT x, y, valor::float AS val
         FROM gis.irradiacion_municipio
-        WHERE {col_irrad} IS NOT NULL
-    """)).fetchall()
+        WHERE valor IS NOT NULL AND mes = :mes
+    """), {"mes": mes}).fetchall()
 
-    rows_evap = db.session.execute(text(f"""
-        SELECT x, y, {col_evap}::float AS val
+    rows_evap = db.session.execute(text("""
+        SELECT x, y, valor::float AS val
         FROM gis.evaporacion_municipio
-        WHERE {col_evap} IS NOT NULL
-    """)).fetchall()
+        WHERE valor IS NOT NULL AND mes = :mes
+    """), {"mes": mes}).fetchall()
 
     rows_freatico = db.session.execute(text("""
         WITH ultima AS (
@@ -446,17 +442,19 @@ def correlacion_clima() -> dict:
             "correlacion_por_municipio": [ {municipio_id, correlacion}, ... ]
         }
     """
-    irrad_cols  = list(MES_IRRAD.values())
-    evap_cols   = list(MES_EVAP.values())
     meses_label = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"]
 
-    irrad_rows = db.session.execute(text(
-        f"SELECT municipio_id, {', '.join(irrad_cols)} FROM gis.irradiacion_municipio WHERE municipio_id IS NOT NULL"
-    )).fetchall()
+    irrad_rows = db.session.execute(text("""
+        SELECT municipio_id, mes, valor::float AS valor 
+        FROM gis.irradiacion_municipio 
+        WHERE municipio_id IS NOT NULL AND valor IS NOT NULL
+    """)).fetchall()
 
-    evap_rows = db.session.execute(text(
-        f"SELECT municipio_id, {', '.join(evap_cols)} FROM gis.evaporacion_municipio WHERE municipio_id IS NOT NULL"
-    )).fetchall()
+    evap_rows = db.session.execute(text("""
+        SELECT municipio_id, mes, valor::float AS valor 
+        FROM gis.evaporacion_municipio 
+        WHERE municipio_id IS NOT NULL AND valor IS NOT NULL
+    """)).fetchall()
 
     if not irrad_rows or not evap_rows:
         return {}
@@ -464,23 +462,17 @@ def correlacion_clima() -> dict:
     # {municipio_id: {mes (1-12): float}}
     irrad_by_mun: dict[int, dict[int, float]] = {}
     for r in irrad_rows:
-        vals = r._mapping
-        mun_id = vals["municipio_id"]
-        irrad_by_mun[mun_id] = {
-            i + 1: float(vals[col])
-            for i, col in enumerate(irrad_cols)
-            if vals[col] is not None
-        }
+        mun_id = r.municipio_id
+        if mun_id not in irrad_by_mun:
+            irrad_by_mun[mun_id] = {}
+        irrad_by_mun[mun_id][r.mes] = float(r.valor)
 
     evap_by_mun: dict[int, dict[int, float]] = {}
     for r in evap_rows:
-        vals = r._mapping
-        mun_id = vals["municipio_id"]
-        evap_by_mun[mun_id] = {
-            i + 1: float(vals[col])
-            for i, col in enumerate(evap_cols)
-            if vals[col] is not None
-        }
+        mun_id = r.municipio_id
+        if mun_id not in evap_by_mun:
+            evap_by_mun[mun_id] = {}
+        evap_by_mun[mun_id][r.mes] = float(r.valor)
 
     # Pares (irradiacion, evaporacion) globales y por municipio
     pairs_global: list[tuple[float, float]] = []

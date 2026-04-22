@@ -6,8 +6,13 @@ from flask import Flask
 from flask_caching import Cache
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
-from flask_sqlalchemy import SQLAlchemy
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 from flask_migrate import Migrate
+from flask_sqlalchemy import SQLAlchemy
+from flask_talisman import Talisman
+from prometheus_flask_exporter import PrometheusMetrics
+from flasgger import Swagger
 
 from config import config
 
@@ -15,6 +20,8 @@ db = SQLAlchemy()
 jwt = JWTManager()
 migrate = Migrate()
 cache = Cache()
+limiter = Limiter(key_func=get_remote_address)
+metrics = PrometheusMetrics.for_app_factory()
 
 
 def create_app(env: str | None = None) -> Flask:
@@ -24,10 +31,84 @@ def create_app(env: str | None = None) -> Flask:
     app = Flask(__name__)
     app.config.from_object(config[env])
 
+    # ── Flask-Talisman — Headers de seguridad HTTP (OWASP / NIST CSF) ────────
+    #
+    # Cabeceras inyectadas en CADA respuesta:
+    #   • Strict-Transport-Security (HSTS) — obliga HTTPS en el navegador
+    #   • X-Frame-Options: DENY         — previene clickjacking (OWASP A05)
+    #   • X-Content-Type-Options: nosniff — previene MIME sniffing (OWASP A05)
+    #   • Referrer-Policy               — limita info en cabecera Referer
+    #   • Content-Security-Policy       — restringe orígenes de recursos
+    #
+    # ¿Por qué NO se necesitan tokens CSRF?
+    #   Esta API es 100% stateless: los tokens JWT se envían en la cabecera
+    #   "Authorization: Bearer <token>", NO en cookies.
+    #   Los ataques CSRF explotan que el navegador incluye cookies automáticamente
+    #   en peticiones cross-site. Como los tokens JWT están en el header
+    #   Authorization (no en cookies), el navegador NUNCA los incluye de forma
+    #   automática en peticiones originadas desde otro dominio.
+    #   Referencia: OWASP CSRF Prevention Cheat Sheet §Stateless APIs.
+    #
+    # force_https=False en desarrollo (HTTP local); en producción Nginx maneja
+    # la redirección 80→443 antes de que la petición llegue a Flask.
+    Talisman(
+        app,
+        force_https=app.config.get("FORCE_HTTPS", False),
+        strict_transport_security=True,
+        strict_transport_security_max_age=31_536_000,   # 1 año
+        strict_transport_security_include_subdomains=True,
+        frame_options="DENY",
+        x_content_type_options=True,
+        referrer_policy="strict-origin-when-cross-origin",
+        content_security_policy={
+            # API REST: no sirve HTML; CSP es defensiva sobre los pocos
+            # endpoints que devuelven contenido (health, errores JSON).
+            "default-src": "'none'",
+            "frame-ancestors": "'none'",
+            # Swagger UI necesita 'unsafe-inline' y fuentes externas
+            "style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+            "script-src": ["'self'", "'unsafe-inline'"],
+            "img-src": ["'self'", "data:"],
+            "font-src": ["'self'", "https://fonts.gstatic.com"],
+            "connect-src": ["'self'"],
+        },
+        # Eliminamos nonces porque entran en conflicto con 'unsafe-inline' de Swagger
+        content_security_policy_nonce_in=None,
+    )
+
+    # ── Prometheus — FCAPS-P Desempeño (DOC2 SCA-1002 §3) ───────────────────
+    # Expone /metrics en formato Prometheus:
+    #   • flask_http_request_duration_seconds — latencia por endpoint y método
+    #   • flask_http_request_total            — conteo de requests por status
+    #   • flask_http_request_exceptions_total — excepciones no capturadas
+    # Scrapeable por Prometheus/Grafana para dashboards de QoS.
+    # IMPORTANTE: proteger /metrics con firewall en producción (no es público).
+    metrics.init_app(app)
+
     # Extensions
     db.init_app(app)
     jwt.init_app(app)
     cache.init_app(app)
+    limiter.init_app(app)
+    # Swagger (OpenAPI)
+    Swagger(app, template={
+        "info": {
+            "title": "Milpa Maya Yucatán API",
+            "description": "Documentación técnica del Backend (RF-07)",
+            "version": "1.0.0"
+        },
+        "securityDefinitions": {
+            "Bearer": {
+                "type": "apiKey",
+                "name": "Authorization",
+                "in": "header",
+                "description": "JWT Authorization header using the Bearer scheme. Example: \"Authorization: Bearer {token}\""
+            }
+        },
+        "security": [
+            {"Bearer": []}
+        ]
+    })
     # include_schemas=True → Alembic detecta tablas en esquemas no-public (gis, parcelas, etc.)
     migrate.init_app(app, db, configure_args={"include_schemas": True})
     # CORS — en desarrollo permite file://, localhost y el frontend React
@@ -65,6 +146,14 @@ def create_app(env: str | None = None) -> Flask:
     app.register_blueprint(gis_bp, url_prefix="/api/gis")
     app.register_blueprint(calculos_bp, url_prefix="/api/calculos")
 
+    # ── Rate limits específicos por blueprint ─────────────────────────────────
+    # El límite global (config.RATELIMIT_DEFAULT) aplica a todos los endpoints.
+    # Los límites adicionales aquí son más estrictos para endpoints sensibles.
+    #
+    # /api/auth/login    — 10 intentos/minuto (brute-force mitigation, OWASP A07)
+    # /api/auth/register — 5 registros/minuto (spam/abuse mitigation)
+    limiter.limit("10 per minute")(auth_bp)
+
     # Error handlers
     from app.common.error_handlers import register_error_handlers
     register_error_handlers(app)
@@ -78,7 +167,19 @@ def create_app(env: str | None = None) -> Flask:
     # Usado por Uptime Kuma / Prometheus para monitoreo de disponibilidad.
     # Retorna 200 OK + métricas básicas cuando todos los servicios están activos.
     @app.get("/api/health")
+    @limiter.exempt   # excluido del rate limit (lo consulta el balanceador/uptime)
     def health():
+        """
+        Check API health status
+        ---
+        tags:
+          - System
+        responses:
+          200:
+            description: API and Database are healthy
+          503:
+            description: Database connection error
+        """
         from flask import jsonify
         from sqlalchemy import text
         status = {"api": "ok", "db": "ok"}

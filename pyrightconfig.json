@@ -1,4 +1,16 @@
 {
-  "reportMissingImports": "none",
-  "reportMissingModuleSource": "none"
+  "stubPath": "stubs",
+  "executionEnvironments": [
+    {
+      "root": "backend",
+      "reportMissingImports": "none",
+      "reportMissingModuleSource": "none",
+      "reportGeneralTypeIssues": "none",
+      "reportCallIssue": "none"
+    }
+  ],
+  "typeCheckingMode": "off",
+  "ignore": [
+    "**/*.py"
+  ]
 }

@@ -3,105 +3,124 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Cláusulas de Horn — selector.py — SIGRIEGO</title>
+  <title>Reglas de Selección de Equipos — SIGRIEGO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="_base.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    body, .navbar, .hero, .info-box, .diagram-card, footer {
+      font-family: 'Outfit', 'Inter', 'Segoe UI', sans-serif !important;
+    }
+    .info-box .value { font-family: 'Outfit', sans-serif !important; font-weight: 700; }
+  </style>
 </head>
 <body>
 
 <nav class="navbar">
-  <a href="index.html" class="brand">🌽 <span>Milpa Maya Yucatán</span></a>
+  <a href="index.html" class="brand"><i class="fa-solid fa-seedling"></i> <span>Milpa Maya Yucatán</span></a>
   <span class="sep">/</span>
-  <span class="page-title">Cláusulas de Horn — Base de Conocimiento</span>
+  <span class="page-title">Reglas de Selección de Equipos</span>
   <div class="navbar-right">
-    <span class="badge-paradigm badge-logico">Lógico</span>
+    <span class="badge-paradigm badge-logico">Base de Conocimiento</span>
   </div>
 </nav>
 
 <div class="hero">
-  <h1>Diagrama de Flujo — <span class="highlight">Evaluación de Cláusulas de Horn</span></h1>
-  <p>Flujo de cómo se define la base de conocimiento (hechos + reglas) y cómo un componente del catálogo pasa por cada cláusula de Horn hasta ser aceptado o rechazado.</p>
+  <h1>Base de Reglas — <span class="highlight">Criterios de Selección del Catálogo</span></h1>
+  <p>El sistema define las condiciones que cada equipo debe cumplir para ser seleccionado. Estas reglas son inmutables: se definen al inicio del proceso y no pueden alterarse durante la ejecución.</p>
   <div class="hero-meta">
-    <div class="meta-chip"><span class="dot dot-purple"></span>selector.py:67–151</div>
-    <div class="meta-chip"><span class="dot dot-purple"></span>6 cláusulas de Horn</div>
-    <div class="meta-chip"><span class="dot dot-purple"></span>Paradigma Lógico</div>
+    <div class="meta-chip"><span class="dot dot-purple"></span>Reglas declarativas</div>
+    <div class="meta-chip"><span class="dot dot-purple"></span>Inmutables — frozen=True</div>
+    <div class="meta-chip"><span class="dot dot-purple"></span>3 conjuntos — Bomba · Panel · Controlador</div>
   </div>
 </div>
+
+  <div class="nav-menu">
+    <a href="index.html"><i class="fa-solid fa-home"></i> Inicio</a>
+    <a href="diagrama_flujo_algoritmos.html"><i class="fa-solid fa-microchip"></i> Diagrama Maestro</a>
+    <span class="nav-divider">|</span>
+    <a href="01_pipeline_funcional.html"><i class="fa-solid fa-gear"></i> Pipeline Funcional</a>
+    <a href="02_generador_lazy.html"><i class="fa-solid fa-sync-alt"></i> Generador Lazy</a>
+    <a href="03_funciones_puras.html"><i class="fa-solid fa-calculator"></i> Funciones Puras</a>
+    <a href="04_inmutabilidad.html"><i class="fa-solid fa-lock"></i> Inmutabilidad</a>
+    <a href="05_clausulas_horn.html" class="active"><i class="fa-solid fa-brain"></i> Cláusulas Horn</a>
+    <a href="06_resolucion_sld.html"><i class="fa-solid fa-magnifying-glass"></i> Resolución SLD</a>
+    <a href="07_selector_completo.html"><i class="fa-solid fa-target"></i> Motor Selección</a>
+    <a href="08_idw_interpolacion.html"><i class="fa-solid fa-map"></i> IDW Interpolación</a>
+  </div>
 
 <div class="container">
 
   <div class="info-grid">
-    <div class="info-box purple"><h4>Paradigma</h4><span class="value">Lógico</span><p>Implementado en Python sin pyDatalog — transparencia académica</p></div>
-    <div class="info-box purple"><h4>Tipos componente</h4><span class="value">3</span><p>Bomba, Panel FV, Controlador de bombeo</p></div>
-    <div class="info-box purple"><h4>Cláusulas por tipo</h4><span class="value">2</span><p>Activación + Compatibilidad técnica</p></div>
-    <div class="info-box purple"><h4>Inmutabilidad</h4><span class="value">frozen=True</span><p>Las reglas no cambian en tiempo de ejecución</p></div>
+    <div class="info-box purple"><h4>Estructura de una regla</h4><span class="value">Clausula</span><p>Cada regla tiene un nombre y un predicado que evalúa si un equipo cumple la condición.</p></div>
+    <div class="info-box purple"><h4>Total de reglas</h4><span class="value">6 cláusulas</span><p>2 por bomba, 2 por panel y 2 por controlador en la base de conocimiento.</p></div>
+    <div class="info-box purple"><h4>Protección</h4><span class="value">frozen=True</span><p>Las cláusulas son dataclass inmutables. No pueden modificarse en tiempo de ejecución.</p></div>
+    <div class="info-box green"><h4>Resultado</h4><span class="value">Base lista</span><p>3 conjuntos de criterios ensamblados para el motor de selección.</p></div>
   </div>
 
-  <!-- DIAGRAMA 1: DEFINICIÓN DE CLAUSULAS -->
+  <!-- DIAGRAMA 1: CONSTRUCCIÓN DE REGLAS -->
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-purple">📋</div>
-      <h3>Diagrama de flujo — Definición de la Base de Conocimiento</h3>
+      <div class="section-icon icon-purple"><i class="fa-solid fa-book"></i></div>
+      <h3>Construcción de la base de reglas — Clausula dataclass frozen</h3>
       <span class="file-ref">selector.py:67–151</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#1a1a2e,stroke:#bc8cff,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef regla    fill:#1a1a2e,stroke:#bc8cff,color:#e6edf3
+    classDef terminal  fill:#1a1a2e,stroke:#bc8cff,color:#e6edf3,rx:20
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef regla     fill:#1a1a2e,stroke:#bc8cff,color:#e6edf3
+    classDef db        fill:#1c2128,stroke:#8b949e,color:#8b949e
+    classDef error     fill:#1e0f0f,stroke:#f85149,color:#e6edf3
 
-    INICIO(["🟢 INICIO — inicialización del módulo"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    DATACLASS["Definir clase Clausula:\n@dataclass(frozen=True)\nclass Clausula:\n  nombre: str\n  predicado: Callable"]:::proceso
+    DATACLASS["Definir la estructura Clausula<br>dataclass frozen=True<br>Campos: nombre str, predicado Callable"]:::proceso
 
-    FROZEN{"¿Puede modificarse\nuna Clausula\ndespués de creada?"}:::decision
+    SELLADO["Cada regla queda sellada al crearse<br>No puede modificarse en ejecución"]:::proceso
 
-    ERROR[/"🔴 AttributeError — frozen=True\nLas reglas son inmutables en runtime"/]:::io_out
+    DEC_MOD{"¿Intento de<br>modificar una regla?"}:::decision
 
-    FIN_ERR(["🔴 FIN — error"]):::terminal
+    ERROR[/"Error — FrozenInstanceError:<br>Las reglas son inmutables"/]:::error
+    FIN_ERR(["Fin"]):::terminal
 
-    B1["Crear Clausula('bomba_activa',\n  lambda b, _: bool(b.get('activo', True))\n)\n→ Regla: bomba debe estar activa en catálogo"]:::regla
+    B1["Regla bomba 1 — Disponibilidad:<br>bomba_activa: activo == True"]:::regla
+    B2["Regla bomba 2 — Compatibilidad FV:<br>fv_min ≤ Pfv ≤ fv_max"]:::regla
 
-    B2["Crear Clausula('potencia_fv_en_rango',\n  lambda b, ctx:\n    b['fv_min_kwp'] <= ctx['pfv_kwp']\n                   <= b['fv_max_kwp']\n)\n→ Regla: Pfv del proyecto en rango de la bomba"]:::regla
+    P1["Regla panel 1 — Disponibilidad:<br>panel_activo: activo == True"]:::regla
+    P2["Regla panel 2 — Cobertura:<br>potencia_w / 1000 × N ≥ Pfv"]:::regla
 
-    LISTA_B["REGLAS_BOMBA = [Clausula_B1, Clausula_B2]\n→ Base de conocimiento para bombas"]:::proceso
+    C1["Regla controlador 1 — Disponibilidad:<br>controlador_activo: activo == True"]:::regla
+    C2["Regla controlador 2 — Capacidad:<br>potencia_max_w ≥ Ph"]:::regla
 
-    P1["Crear Clausula('panel_activo',\n  lambda p, _: bool(p.get('activo', True))\n)"]:::regla
+    KB_BOMBA[("REGLAS_BOMBA<br>2 cláusulas de Horn")]:::db
+    KB_PANEL[("REGLAS_PANEL<br>2 cláusulas de Horn")]:::db
+    KB_CTRL[("REGLAS_CONTROLADOR<br>2 cláusulas de Horn")]:::db
 
-    P2["Crear Clausula('potencia_cubre_pfv',\n  lambda p, ctx:\n    (p['potencia_w'] / 1000) * N_max >= ctx['pfv_kwp']\n)"]:::regla
+    FIN(["Fin"]):::terminal
 
-    LISTA_P["REGLAS_PANEL = [Clausula_P1, Clausula_P2]"]:::proceso
-
-    C1["Crear Clausula('controlador_activo',\n  lambda c, _: bool(c.get('activo', True))\n)"]:::regla
-
-    C2["Crear Clausula('potencia_max_suficiente',\n  lambda c, ctx:\n    c['potencia_max_w'] >= ctx['potencia_hidraulica_w']\n)"]:::regla
-
-    LISTA_C["REGLAS_CONTROLADOR = [Clausula_C1, Clausula_C2]"]:::proceso
-
-    KB_LISTA["Base de conocimiento completa:\n3 listas de cláusulas listas para resolución SLD"]:::proceso
-
-    FIN(["🔴 FIN — módulo inicializado"]):::terminal
-
-    INICIO --> DATACLASS --> FROZEN
-    FROZEN -->|"Sí (intento de modificar)"| ERROR --> FIN_ERR
-    FROZEN -->|"No (solo definición)"| B1 --> B2 --> LISTA_B
-    LISTA_B --> P1 --> P2 --> LISTA_P
-    LISTA_P --> C1 --> C2 --> LISTA_C
-    LISTA_C --> KB_LISTA --> FIN
+    INICIO --> DATACLASS --> SELLADO --> DEC_MOD
+    DEC_MOD -->|"Sí — intento de modificación"| ERROR --> FIN_ERR
+    DEC_MOD -->|"No — uso normal"| B1
+    B1 --> B2 --> KB_BOMBA
+    KB_BOMBA --> P1 --> P2 --> KB_PANEL
+    KB_PANEL --> C1 --> C2 --> KB_CTRL --> FIN
       </div>
     </div>
   </div>
 
-  <!-- DIAGRAMA 2: EVALUACIÓN DE UNA CLÁUSULA -->
+  <!-- DIAGRAMA 2: EVALUACIÓN DE UNA REGLA -->
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-purple">🔍</div>
-      <h3>Diagrama de flujo — Evaluación de una cláusula contra un componente</h3>
-      <span class="file-ref">selector.py:67–81 — Clausula.predicado()</span>
+      <div class="section-icon icon-purple"><i class="fa-solid fa-gavel"></i></div>
+      <h3>Cómo se evalúa una cláusula de Horn — predicado componente, contexto → bool</h3>
+      <span class="file-ref">selector.py:81–82</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
@@ -109,38 +128,43 @@ flowchart TD
     classDef terminal fill:#1a1a2e,stroke:#bc8cff,color:#e6edf3,rx:20
     classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
     classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef io       fill:#162032,stroke:#bc8cff,color:#e6edf3
     classDef verdad   fill:#1a472a,stroke:#3fb950,color:#e6edf3
     classDef falso    fill:#1e0f0f,stroke:#f85149,color:#e6edf3
 
-    INICIO(["🟢 INICIO"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    ENTRADA[/"ENTRADA:\ncl: Clausula (nombre + predicado)\nc: dict (componente del catálogo)\nctx: dict (pfv_kwp, potencia_hidraulica_w)"/]:::io_in
+    ENTRADA[/"Evaluar Clausula:<br>componente dict del catálogo<br>contexto dict Ph, Pfv"/]:::io
 
-    EVALUAR["Ejecutar:\nresultado = cl.predicado(c, ctx)\n→ Llama a la función lambda\n→ Recibe componente c y contexto ctx"]:::proceso
+    EVALUAR["Invocar clausula.predicado<br>con componente y contexto"]:::proceso
 
-    DEC_TIPO{"¿Qué cláusula\nse evalúa?"}:::decision
+    DEC_TIPO{"¿Tipo de regla?"}:::decision
 
-    EVAL_ACT["Cláusula de activación:\nbool(c.get('activo', True))\n→ ¿Está activo en catálogo?"]:::proceso
+    EVAL_ACT{"¿componente<br>activo == True?"}:::decision
+    EVAL_FV{"¿fv_min ≤ Pfv<br>≤ fv_max?"}:::decision
+    EVAL_COB{"¿potencia_w × N<br>≥ Pfv × 1000?"}:::decision
+    EVAL_CAP{"¿potencia_max_w<br>≥ Ph?"}:::decision
 
-    EVAL_RANGO["Cláusula de rango FV:\nc['fv_min_kwp'] <= ctx['pfv_kwp']\n             <= c['fv_max_kwp']\n→ ¿Pfv del proyecto en rango bomba?"]:::proceso
+    VERDAD[/"True — El equipo<br>SUPERA esta prueba"/]:::verdad
+    FALSO[/"False — El equipo<br>NO cumple esta regla"/]:::falso
 
-    EVAL_POT["Cláusula de potencia máx:\nc['potencia_max_w'] >= ctx['potencia_hidraulica_w']\n→ ¿Controlador aguanta la Ph?"]:::proceso
-
-    DEC_RES{"¿predicado\nretorna True?"}:::decision
-
-    VERDAD[/"Retornar: True\n→ Componente SATISFACE esta cláusula"/]:::verdad
-    FALSO[/"Retornar: False\n→ Componente NO satisface esta cláusula"/]:::falso
-
-    FIN(["🔴 FIN"]):::terminal
+    FIN(["Fin"]):::terminal
 
     INICIO --> ENTRADA --> EVALUAR --> DEC_TIPO
-    DEC_TIPO -->|"activo"| EVAL_ACT
-    DEC_TIPO -->|"rango FV"| EVAL_RANGO
-    DEC_TIPO -->|"potencia máx"| EVAL_POT
-    EVAL_ACT & EVAL_RANGO & EVAL_POT --> DEC_RES
-    DEC_RES -->|"Sí"| VERDAD --> FIN
-    DEC_RES -->|"No"| FALSO --> FIN
+    DEC_TIPO -->|"Disponibilidad"| EVAL_ACT
+    DEC_TIPO -->|"Compatibilidad FV"| EVAL_FV
+    DEC_TIPO -->|"Cobertura paneles"| EVAL_COB
+    DEC_TIPO -->|"Capacidad ctrl"| EVAL_CAP
+    EVAL_ACT -->|"Sí"| VERDAD
+    EVAL_ACT -->|"No"| FALSO
+    EVAL_FV -->|"Sí"| VERDAD
+    EVAL_FV -->|"No"| FALSO
+    EVAL_COB -->|"Sí"| VERDAD
+    EVAL_COB -->|"No"| FALSO
+    EVAL_CAP -->|"Sí"| VERDAD
+    EVAL_CAP -->|"No"| FALSO
+    VERDAD --> FIN
+    FALSO --> FIN
       </div>
     </div>
   </div>
@@ -156,16 +180,20 @@ flowchart TD
 <script>
   mermaid.initialize({
     startOnLoad: true,
-    theme: 'dark',
+    theme: 'base',
     themeVariables: {
-      background: '#0d1117', primaryColor: '#1c2128',
-      primaryTextColor: '#e6edf3', primaryBorderColor: '#30363d',
-      lineColor: '#bc8cff', secondaryColor: '#161b22',
-      tertiaryColor: '#0d1117', edgeLabelBackground: '#161b22',
-      clusterBkg: '#0a0f16', clusterBorder: '#bc8cff',
-      fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: '13px',
+      background: 'transparent',
+      primaryColor: 'var(--bg-card2)',
+      primaryTextColor: 'var(--text-primary)',
+      primaryBorderColor: 'var(--border)',
+      lineColor: 'var(--accent-blue)',
+      secondaryColor: 'var(--bg-card)',
+      tertiaryColor: 'var(--bg-dark)',
+      edgeLabelBackground: 'var(--bg-card)',
+      fontFamily: 'Outfit, Inter, Segoe UI, sans-serif',
+      fontSize: '14px',
     },
-    flowchart: { curve: 'linear', padding: 24, nodeSpacing: 50, rankSpacing: 55 },
+    flowchart: { curve: 'basis', padding: 28, nodeSpacing: 55, rankSpacing: 65 },
   });
 </script>
 <script src="https://cdn.jsdelivr.net/npm/panzoom@9.4.3/dist/panzoom.min.js"></script>

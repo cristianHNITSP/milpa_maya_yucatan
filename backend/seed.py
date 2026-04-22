@@ -415,132 +415,92 @@ DATOS_REF = \
 # (clave_ref, marca, modelo, tipo, voltaje_entrada_v, voltaje_salida_v)
 # tipo ∈ ('inversor','vfd','mppt','directo_dc')
 CONTROLADORES = [
-    ('INV-120V',  None,              'Inversor senoidal 120V',              'inversor',    'VDC variable', '120 VAC'),
-    ('INV-127V',  None,              'Inversor senoidal 127V',              'inversor',    'VDC variable', '127 VAC'),
-    ('INV-220V',  None,              'Inversor senoidal 220V',              'inversor',    'VDC variable', '220 VAC'),
-    ('INV-230V',  None,              'Inversor senoidal 230V',              'inversor',    'VDC variable', '230 VAC'),
-    ('VFD-220T',  'INVT/VEICHI',     'VFD solar 220V trifásico',            'vfd',         '200–800 VDC',  '220 VAC 3φ'),
-    ('VFD-230T',  None,              'VFD solar 230V trifásico',            'vfd',         '200–800 VDC',  '230 VAC 3φ'),
-    ('MPPT-24V',  'EPEVER/Lorentz',  'Controlador MPPT 24VDC',              'mppt',        '30–60 VDC',    '24 VDC'),
-    ('GF-CU200',  'Grundfos',        'CU200/CU202',                         'mppt',        '30–300 VDC',   'N/A (interno)'),
-    ('SP-PCA30',  'Sun Pumps',       'PCA-30M1D',                           'mppt',        '12–48 VDC',    '12–30 VDC'),
-    ('KOL-72V',   'Kolosal/Connera', 'Controlador Kolosal/Connera 72V MPPT','mppt',        '72–144 VDC',   '72 VDC'),
-    ('KOL-48V',   'Kolosal/Connera', 'Controlador Kolosal/Connera 48V MPPT','mppt',        '48–96 VDC',    '48 VDC'),
-    ('EVN-INT',   'EVANS',           'Drive/controlador integrado EVANS',   'directo_dc',  '90–360 VDC',   '90–240 VAC'),
-    ('VICT-120V', 'Victron',         'Victron Phoenix 120V',                'inversor',    'VDC variable', '120 VAC'),
+    ('INV-120V',  None,              'Inversor senoidal 120V',              'inversor',    'VDC variable', '120 VAC', 4500.0),
+    ('INV-127V',  None,              'Inversor senoidal 127V',              'inversor',    'VDC variable', '127 VAC', 4800.0),
+    ('INV-220V',  None,              'Inversor senoidal 220V',              'inversor',    'VDC variable', '220 VAC', 6500.0),
+    ('INV-230V',  None,              'Inversor senoidal 230V',              'inversor',    'VDC variable', '230 VAC', 6800.0),
+    ('VFD-220T',  'INVT/VEICHI',     'VFD solar 220V trifásico',            'vfd',         '200–800 VDC',  '220 VAC 3φ', 9500.0),
+    ('VFD-230T',  None,              'VFD solar 230V trifásico',            'vfd',         '200–800 VDC',  '230 VAC 3φ', 9800.0),
+    ('MPPT-24V',  'EPEVER/Lorentz',  'Controlador MPPT 24VDC',              'mppt',        '30–60 VDC',    '24 VDC', 3200.0),
+    ('GF-CU200',  'Grundfos',        'CU200/CU202',                         'mppt',        '30–300 VDC',   'N/A (interno)', 8500.0),
+    ('SP-PCA30',  'Sun Pumps',       'PCA-30M1D',                           'mppt',        '12–48 VDC',    '12–30 VDC', 5500.0),
+    ('KOL-72V',   'Kolosal/Connera', 'Controlador Kolosal/Connera 72V MPPT','mppt',        '72–144 VDC',   '72 VDC', 6800.0),
+    ('KOL-48V',   'Kolosal/Connera', 'Controlador Kolosal/Connera 48V MPPT','mppt',        '48–96 VDC',    '48 VDC', 5500.0),
+    ('EVN-INT',   'EVANS',           'Drive/controlador integrado EVANS',   'directo_dc',  '90–360 VDC',   '90–240 VAC', 0.0),
+    ('VICT-120V', 'Victron',         'Victron Phoenix 120V',                'inversor',    'VDC variable', '120 VAC', 5800.0),
 ]
 
 # ─── Catálogo: Bombas (Fuente: Selector_Automatico_Bombas.xlsx / BaseDatos)
 # (clave, marca, modelo, alimentacion, tipo_motor, controlador_recomendado,
 #  controlador_ref, fv_min_kwp, fv_max_kwp, protecciones, observaciones)
 BOMBAS = [
-    ('AQUA PAK | 05N-H/111522F',    'AQUA PAK',          '05N-H/111522F',    '115 VAC',
-     'AC monofásico',       'Inversor senoidal 120V',                 'VICT-120V', 1.0,  2.0,
-     'Termomagnético, DPS, flotador',       'Bomba AC convencional; no solar nativo, requiere inversor.'),
-    ('AQUA PAK | 1 HP',             'AQUA PAK',          '1 HP',             '127 VAC',
-     'AC monofásico',       'Inversor senoidal 127V',                 'INV-127V',  1.5,  2.5,
-     'Protección térmica + sensor de nivel','Úsese con banco DC estable; menor eficiencia que bomba solar nativa.'),
-    ('AQUA PAK | MAX15-H/12303H',   'AQUA PAK',          'MAX15-H/12303H',   '230 VAC',
-     'AC por confirmar',    'Inversor 220V o VFD solar',              'INV-220V',  2.0,  4.0,
-     'DPS + protección bomba',             'Confirmar si el motor es monofásico o trifásico antes de comprar el controlador.'),
-    ('EVANS | AQUA-60W',            'EVANS',             'AQUA-60W',         '127 VAC',
-     'AC monofásico',       'Inversor pequeño 120/127V',              'INV-127V',  0.5,  1.0,
-     'Fusible + flotador',                 'Uso doméstico/ligero; no óptimo para riego agrícola continuo.'),
-    ('EVANS | SD4100ME300G3',       'EVANS',             'SD4100ME300G3',    '90–360 VDC / 90–240 VAC',
-     'Híbrido DC/AC',       'Drive/controlador integrado EVANS',      'EVN-INT',   1.5,  2.5,
-     'Sensor de nivel + protección por trabajo en seco','Muy buena opción para riego solar directo; acepta DC y AC.'),
-    ('EVANS | 5 HP',                'EVANS',             '5 HP',             '220 VAC',
-     'AC trifásico (probable)','VFD solar 220V trifásico',            'VFD-220T',  4.0,  7.0,
-     'VFD + protección térmica + DPS',     'Ideal si se confirma motor trifásico; si no, usar inversor adecuado.'),
-    ('EVANS | AQUA-7457W',          'EVANS',             'AQUA-7457W',       '220 VAC',
-     'AC alta potencia',    'VFD solar 220V trifásico',               'VFD-220T',  6.0,  10.0,
-     'Sobrecarga + presión + DPS',         'Confirmar tipo de motor antes de dimensionar el controlador.'),
-    ('FRANKLIN ELECTRIC | C1',      'FRANKLIN ELECTRIC', 'C1',               '127 VAC',
-     'AC monofásico',       'Inversor senoidal 127V',                 'INV-127V',  1.0,  2.0,
-     'Protección térmica',                 'Bomba AC convencional, no solar nativa.'),
-    ('HYUNDAI | HYW500G',           'HYUNDAI',           'HYW500G',          '110 VAC',
-     'AC monofásico',       'Inversor senoidal 120V',                 'INV-120V',  1.0,  1.5,
-     'Fusible + flotador',                 'Uso ligero; revisar arranque de motor.'),
-    ('HYUNDAI | HYWSA1000',         'HYUNDAI',           'HYWSA1000',        '115 VAC',
-     'AC monofásico',       'Inversor senoidal 120V',                 'INV-120V',  1.0,  2.0,
-     'Protección térmica',                 'No recomendable para solar directo si hay opción de bomba DC.'),
-    ('HYUNDAI | HYWP1500',          'HYUNDAI',           'HYWP1500',         '220 VAC',
-     'AC por confirmar',    'Inversor/VFD según tipo de motor',       'INV-220V',  2.0,  3.0,
-     'DPS + térmico',                      'Verificar tipo de motor antes de compra.'),
-    ('HYUNDAI | HYWP3020',          'HYUNDAI',           'HYWP3020',         '220 VAC',
-     'AC trifásico',        'VFD solar 220V trifásico',               'VFD-220T',  3.0,  5.0,
-     'Protección VFD + DPS',               'Buen candidato para bombeo solar si el motor es trifásico.'),
-    ('IGOTO | TBA69',               'IGOTO',             'TBA69',            '110 VAC',
-     'AC monofásico',       'Inversor senoidal 120V',                 'INV-120V',  1.0,  1.5,
-     'Fusible + sensor de nivel',          'Uso básico; no solar nativo.'),
-    ('IUSA | XKS-750PW',            'IUSA',              'XKS-750PW',        '127 VAC',
-     'AC monofásico',       'Inversor senoidal 127V',                 'INV-127V',  1.0,  2.0,
-     'Protección térmica',                 'Menor eficiencia que una bomba solar dedicada.'),
-    ('RENOVABLES DEL SUR | RS2460', 'Renovables del Sur','RS2460',           '24 VDC',
-     'DC 24V',              'Controlador MPPT 24VDC',                 'MPPT-24V',  0.3,  0.8,
-     'Control de nivel + fusible',         'Sistema solar puro; muy adecuado para pequeña escala.'),
-    ('TRUPER | BOS-1-1/2SP',        'Truper',            'BOS-1-1/2SP',      '120 VAC',
-     'AC monofásico',       'Inversor senoidal 120V',                 'INV-120V',  1.0,  2.0,
-     'Protección térmica',                 'Comercial, no solar nativo.'),
-    ('GRUNDFOS | 3 SQF-3',          'GRUNDFOS',          '3 SQF-3',          '30–300 VDC',
-     'DC brushless + inversor interno',  'Grundfos CU200/CU202',       'GF-CU200',  0.5,  2.5,
-     'Sensor de nivel + seco',            'La bomba integra electrónica; no requiere inversor externo.'),
-    ('GRUNDFOS | 6 SQF-3',          'GRUNDFOS',          '6 SQF-3',          '30–300 VDC',
-     'DC brushless + inversor interno',  'Grundfos CU200/CU202',       'GF-CU200',  0.5,  2.5,
-     'Sensor de nivel + seco',            'La bomba integra electrónica; no requiere inversor externo.'),
-    ('GRUNDFOS | 11 SQF 2',         'GRUNDFOS',          '11 SQF 2',         '30–300 VDC',
-     'DC brushless + inversor interno',  'Grundfos CU200/CU202',       'GF-CU200',  0.5,  2.5,
-     'Sensor de nivel + seco',            'La bomba integra electrónica; no requiere inversor externo.'),
-    ('GRUNDFOS | 25 SQF 3',         'GRUNDFOS',          '25 SQF 3',         '30–300 VDC',
-     'DC brushless + inversor interno',  'Grundfos CU200/CU202',       'GF-CU200',  0.5,  2.5,
-     'Sensor de nivel + seco',            'La bomba integra electrónica; no requiere inversor externo.'),
-    ('GRUNDFOS | 40 SQF 5',         'GRUNDFOS',          '40 SQF 5',         '30–300 VDC',
-     'DC brushless + inversor interno',  'Grundfos CU200/CU202',       'GF-CU200',  0.5,  2.5,
-     'Sensor de nivel + seco',            'La bomba integra electrónica; no requiere inversor externo.'),
-    ('SUN PUMPS | SDS SERIES',      'SUN PUMPS',         'SDS SERIES',       '12–30 VDC',
-     'DC brushless',        'Sun Pumps PCA-30M1D',                    'SP-PCA30',  0.2,  0.6,
-     'Control seco + fusible',            'Sistema optimizado para solar.'),
-    ('SUN PUMPS | SDS-T SERIES',    'SUN PUMPS',         'SDS-T SERIES',     '12–30 VDC',
-     'DC brushless',        'Sun Pumps PCA-30M1D',                    'SP-PCA30',  0.2,  0.6,
-     'Control seco + fusible',            'Sistema optimizado para solar.'),
-    ('ALTAMIRA | KOR4.5',           'ALTAMIRA',          'KOR4.5',           '230 VAC',
-     'AC por confirmar',    'VFD solar 230V si trifásico',            'VFD-230T',  3.0,  6.0,
-     'Protección VFD + DPS',               'Muy usada en México; confirmar tipo de motor.'),
-    ('ALTAMIRA | KOR2',             'ALTAMIRA',          'KOR2',             '230 VAC',
-     'AC por confirmar',    'Inversor o VFD 230V',                    'VFD-230T',  2.0,  4.0,
-     'Térmico + DPS',                      'Verificar tipo de motor antes de compra.'),
-    ('KOLOSAL | KOLOS3-95-75-7',    'KOLOSAL',           'KOLOS3-95-75-7',   '72 VDC',
-     'DC 72V',              'Controlador Kolosal/Connera 72V MPPT',   'KOL-72V',   1.5,  3.0,
-     'Protección DC + nivel',              'Sistema solar directo.'),
-    ('KOLOSAL | KOLOS3-80-60-7',    'KOLOSAL',           'KOLOS3-80-60-7',   '72 VDC',
-     'DC 72V',              'Controlador Kolosal/Connera 72V MPPT',   'KOL-72V',   1.0,  2.5,
-     'Protección DC + nivel',              'Buen rendimiento para pequeña/mediana parcela.'),
-    ('KOLOSAL | KOLOS3-47-40-4',    'KOLOSAL',           'KOLOS3-47-40-4',   '48 VDC',
-     'DC 48V',              'Controlador Kolosal/Connera 48V MPPT',   'KOL-48V',   0.8,  2.0,
-     'Fusible + flotador',                 'Ideal para pequeña parcela.'),
+    # (clave, marca, modelo, alimentacion, tipo_motor, controlador_recomendado, controlador_ref, fv_min_kwp, fv_max_kwp, protecciones, observaciones, precio)
+    ('AQUA PAK | 05N-H/111522F', 'AQUA PAK', '05N-H/111522F', '115 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'VICT-120V', 1.0, 2.0, 'Termomagnético, DPS, flotador', 'Bomba AC convencional.', 6399.0),
+    ('AQUA PAK | 1 HP', 'AQUA PAK', '1 HP', '127 VAC', 'AC monofásico', 'Inversor senoidal 127V', 'INV-127V', 1.5, 2.5, 'Protección térmica + nivel', 'Úsese con banco DC estable.', 8999.0),
+    ('AQUA PAK | MAX15-H/12303H', 'AQUA PAK', 'MAX15-H/12303H', '230 VAC', 'AC por confirmar', 'Inversor 220V o VFD solar', 'INV-220V', 2.0, 4.0, 'DPS + protección bomba', 'Confirmar motor monofásico/trifásico.', 8799.0),
+    ('EVANS | AQUA-60W', 'EVANS', 'AQUA-60W', '127 VAC', 'AC monofásico', 'Inversor pequeño 120/127V', 'INV-127V', 0.5, 1.0, 'Fusible + flotador', 'Uso doméstico/ligero.', 8690.0),
+    ('EVANS | SD4100ME300G3', 'EVANS', 'SD4100ME300G3', '90–360 VDC / 90–240 VAC', 'Híbrido DC/AC', 'Controlador integrado', 'EVN-INT', 1.5, 2.5, 'Sensor de nivel + seco', 'Acepta DC y AC.', 12965.0),
+    ('EVANS | 5 HP', 'EVANS', '5 HP', '220 VAC', 'AC trifásico', 'VFD solar para bombeo', 'VFD-220T', 4.0, 7.0, 'VFD + térmica + DPS', 'Ideal para motor trifásico.', 10988.0),
+    ('EVANS | AQUA-7457W', 'EVANS', 'AQUA-7457W', '220 VAC', 'AC alta potencia', 'VFD solar 220V trifásico', 'VFD-220T', 6.0, 10.0, 'Sobrecarga + presión + DPS', 'Confirmar motor antes de dimensionar.', 20689.0),
+    ('FRANKLIN ELECTRIC | C1', 'FRANKLIN ELECTRIC', 'C1', '127 VAC', 'AC monofásico', 'Inversor senoidal 127V', 'INV-127V', 1.0, 2.0, 'Protección térmica', 'Bomba AC convencional.', 4499.0),
+    ('HYUNDAI | HYW500G', 'HYUNDAI', 'HYW500G', '110 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 1.5, 'Fusible + flotador', 'Uso ligero.', 2682.0),
+    ('HYUNDAI | HYWSA1000', 'HYUNDAI', 'HYWSA1000', '115 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 2.0, 'Protección térmica', 'No recomendable para solar directo.', 3362.0),
+    ('HYUNDAI | HYWP1500', 'HYUNDAI', 'HYWP1500', '220 VAC', 'AC por confirmar', 'Inversor/VFD según motor', 'INV-220V', 2.0, 3.0, 'DPS + térmico', 'Verificar tipo de motor.', 4540.0),
+    ('HYUNDAI | HYWP3020', 'HYUNDAI', 'HYWP3020', '220 VAC', 'AC trifásico', 'VFD solar 220V', 'VFD-220T', 3.0, 5.0, 'Protección VFD + DPS', 'Bombeo solar trifásico.', 6090.0),
+    ('IGOTO | TBA69', 'IGOTO', 'TBA69', '110 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 1.5, 'Fusible + nivel', 'Uso básico.', 3199.0),
+    ('IUSA | XKS-750PW', 'IUSA', 'XKS-750PW', '127 VAC', 'AC monofásico', 'Inversor senoidal 127V', 'INV-127V', 1.0, 2.0, 'Protección térmica', 'Baja eficiencia solar.', 1799.0),
+    ('Renovables del Sur | RS2460', 'Renovables del Sur', 'RS2460', '24 VDC', 'DC 24V', 'Controlador MPPT 24V', 'MPPT-24V', 0.3, 0.8, 'Nivel + fusible', 'Sistema solar puro pequeña escala.', 4669.0),
+    ('Truper | BOS-1-1/2SP', 'Truper', 'BOS-1-1/2SP', '120 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 2.0, 'Protección térmica', 'Comercial.', 1735.0),
+    ('GRUNDFOS | 3 SQF-3', 'GRUNDFOS', '3 SQF-3', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada.', 45630.0),
+    ('GRUNDFOS | 6 SQF-3', 'GRUNDFOS', '6 SQF-3', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada.', 45630.0),
+    ('GRUNDFOS | 11 SQF 2', 'GRUNDFOS', '11 SQF 2', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada.', 45630.0),
+    ('GRUNDFOS | 25 SQF 3', 'GRUNDFOS', '25 SQF 3', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada.', 45630.0),
+    ('GRUNDFOS | 40 SQF 5', 'GRUNDFOS', '40 SQF 5', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada.', 45630.0),
+    ('SUN PUMPS | SDS SERIES', 'SUN PUMPS', 'SDS SERIES', '12–30 VDC', 'DC brushless', 'PCA-30M1D', 'SP-PCA30', 0.2, 0.6, 'Seco + fusible', 'Optimizado para solar.', 18000.0),
+    ('SUN PUMPS | SDS-T SERIES', 'SUN PUMPS', 'SDS-T SERIES', '12–30 VDC', 'DC brushless', 'PCA-30M1D', 'SP-PCA30', 0.2, 0.6, 'Seco + fusible', 'Optimizado para solar.', 18000.0),
+    ('ALTAMIRA | KOR4.5', 'ALTAMIRA', 'KOR4.5', '230 VAC', 'AC por confirmar', 'VFD solar si 3φ', 'VFD-230T', 3.0, 6.0, 'VFD + DPS', 'Muy usada en México.', 7600.0),
+    ('ALTAMIRA | KOR2', 'ALTAMIRA', 'KOR2', '230 VAC', 'AC por confirmar', 'Inversor o VFD', 'VFD-230T', 2.0, 4.0, 'Térmico + DPS', 'Verificar motor.', 5400.0),
+    ('KOLOSAL | KOLOS3-95-75-7', 'KOLOSAL', 'KOLOS3-95-75-7', '72 VDC', 'DC 72V', 'Controlador Connera 72V', 'KOL-72V', 1.5, 3.0, 'DC + nivel', 'Solar directo.', 12143.5),
+    ('KOLOSAL | KOLOS3-80-60-7', 'KOLOSAL', 'KOLOS3-80-60-7', '72 VDC', 'DC 72V', 'Controlador Connera 72V', 'KOL-72V', 1.0, 2.5, 'DC + nivel', 'Buen rendimiento.', 11130.2),
+    ('KOLOSAL | KOLOS3-47-40-4', 'KOLOSAL', 'KOLOS3-47-40-4', '48 VDC', 'DC 48V', 'Controlador Connera 48V', 'KOL-48V', 0.8, 2.0, 'Fusible + nivel', 'Ideal pequeña parcela.', 10436.98),
 ]
 
 # ─── Catálogo: Paneles solares de referencia
 # (marca, modelo, potencia_w, tipo_celda, voltaje_mpp_v, corriente_mpp_a,
 #  voltaje_oc_v, corriente_sc_a, eficiencia_pct, area_m2)
 PANELES_SOLARES = [
-    ('Genérico', 'Monocristalino 200W', 200,  'Monocristalino', 20.0, 10.0, 24.5, 10.5, 18.5, 1.08),
-    ('Genérico', 'Monocristalino 330W', 330,  'Monocristalino', 34.5, 9.57, 41.2, 10.1, 20.2, 1.64),
-    ('Genérico', 'Monocristalino 400W', 400,  'Monocristalino', 37.8, 10.6, 45.6, 11.2, 20.8, 1.92),
-    ('Genérico', 'Monocristalino 530W', 530,  'Monocristalino', 41.8, 12.7, 50.0, 13.5, 21.3, 2.49),
-    ('Genérico', 'Monocristalino 550W', 550,  'Monocristalino', 42.8, 12.9, 51.3, 13.7, 21.4, 2.58),
+    # (marca, modelo, potencia_w, tipo_celda, vmpp, impp, voc, isc, eff, area, precio)
+    ('PERLIGTH', 'PLM-160PT', 160, 'Policristalinas', 18.5, 8.65, 22.5, 9.2, 16.5, 1.0, 2469.51),
+    ('Trinasolar', 'ALLMAX TSM-270PT', 270, 'Policristalinas', 31.2, 8.66, 38.4, 9.18, 16.5, 1.64, 3757.04),
+    ('Trinasolar', 'TSM-330PT', 330, 'Policristalinas', 37.1, 8.89, 45.5, 9.39, 17.0, 1.94, 3036.00),
+    ('CSUN', 'Policristalina 275W', 275, 'Policristalinas', 31.5, 8.73, 38.2, 9.25, 16.8, 1.64, 2701.00),
+    ('JASOLAR', 'Policristalina 275W', 275, 'Policristalinas', 31.3, 8.79, 38.3, 9.32, 16.8, 1.64, 2701.69),
+    ('CANADIAN', 'Policristalina 355W', 355, 'Policristalinas', 39.4, 9.02, 46.8, 9.53, 17.9, 1.98, 4158.07),
+    ('JASOLAR', 'Monocristalina 375W', 375, 'Monocristalinas', 40.2, 9.33, 48.5, 9.85, 19.3, 1.94, 4516.89),
+    ('PERLIGTH', 'PLM-280MT', 280, 'Monocristalinas', 31.5, 8.89, 38.6, 9.41, 17.1, 1.64, 2828.33),
+    ('JASOLAR', 'Monocristalina 385W', 385, 'Monocristalinas', 40.5, 9.51, 48.9, 10.0, 19.8, 1.94, 4326.69),
+    ('ERDM', '400W MONOCRISTALINO 72CELDAS', 400, 'Monocristalinas', 41.5, 9.64, 49.5, 10.1, 20.2, 1.98, 3021.35),
+    ('ERDM', '310W POLI', 310, 'Policristalinas', 35.58, 8.47, 42.5, 9.0, 16.0, 1.94, 1837.70),
+    ('TRINA', 'VERTEX 505W', 505, 'Monocristalinas', 43.5, 11.6, 51.5, 12.3, 21.1, 2.4, 5219.42),
+    ('TRINA', 'VERTEX 545W', 545, 'Monocristalinas', 44.5, 12.25, 52.5, 13.0, 21.4, 2.58, 5599.07),
+    ('Inessa', 'FV Certificación UL 380W', 380, 'Monocristalinas', 40.0, 9.5, 48.0, 10.0, 19.5, 1.95, 3200.00),
+    ('JASolar', 'Mono de 540W', 540, 'Monocristalinas', 41.8, 12.92, 50.0, 13.7, 21.0, 2.58, 6600.00),
+    ('Jinko', 'Mono 465w', 465, 'Monocristalinas', 43.1, 10.8, 51.2, 11.4, 20.5, 2.27, 5400.00),
+    ('SOLARSOL', 'Monocristalina 460W', 460, 'Monocristalinas', 42.5, 10.8, 50.5, 11.5, 20.3, 2.27, 5000.00),
+    ('Seraphim', '530 STC', 530, 'Monocristalino', 43.5, 12.2, 51.8, 12.9, 21.0, 2.5, 4992.00),
 ]
 
 # ─── Catálogo: Tuberías PVC (estándar para riego)
 # (clave, nombre, diametro_mm, coef_hazen_williams, presion_max_bar)
 TUBERIAS = [
-    ('PVC-1/2',   'PVC 1/2"',    15.88,  150.0,  16.0),
-    ('PVC-3/4',   'PVC 3/4"',    22.22,  150.0,  16.0),
-    ('PVC-1',     'PVC 1"',      28.58,  150.0,  12.0),
-    ('PVC-1-1/4', 'PVC 1-1/4"', 34.93,  150.0,  12.0),
-    ('PVC-1-1/2', 'PVC 1-1/2"', 41.28,  150.0,  10.0),
-    ('PVC-2',     'PVC 2"',      53.98,  150.0,  10.0),
-    ('PVC-3',     'PVC 3"',      80.96,  150.0,   8.0),
+    # (clave, nombre, diametro_mm, coef_hazen_williams, presion_max_bar, precio_m_mxn)
+    ('PVC-1/2',   'PVC 1/2"',    15.88,  150.0,  16.0, 18.50),
+    ('PVC-3/4',   'PVC 3/4"',    22.22,  150.0,  16.0, 24.00),
+    ('PVC-1',     'PVC 1"',      28.58,  150.0,  12.0, 38.50),
+    ('PVC-1-1/4', 'PVC 1-1/4"', 34.93,  150.0,  12.0, 55.00),
+    ('PVC-1-1/2', 'PVC 1-1/2"', 41.28,  150.0,  10.0, 72.00),
+    ('PVC-2',     'PVC 2"',      53.98,  150.0,  10.0, 110.00),
+    ('PVC-3',     'PVC 3"',      80.96,  150.0,   8.0, 220.00),
 ]
 # fmt: on
 
@@ -633,15 +593,15 @@ def seed():
             continue
         if IrradiacionMunicipio.query.filter_by(municipio_id=mun_id, fuente_id=fuente_irrad, anio=None).first():
             continue
-        obj = IrradiacionMunicipio(
-            municipio_id=mun_id, fuente_id=fuente_irrad, anio=None, x=x, y=y,
-            ubicacion=f"SRID=4326;POINT({x} {y})",
-            iene=iene, ifeb=ifeb, imar=imar, iabr=iabr, imay=imay, ijun=ijun,
-            ijul=ijul, iago=iago, isep=isep, ioct=ioct, inov=inov, idic=idic,
-            promedio_anual=prom,
-        )
-        db.session.add(obj)
-        irrad_created += 1
+        valores = [iene, ifeb, imar, iabr, imay, ijun, ijul, iago, isep, ioct, inov, idic]
+        for mes, valor in enumerate(valores, start=1):
+            obj = IrradiacionMunicipio(
+                municipio_id=mun_id, fuente_id=fuente_irrad, anio=None, x=x, y=y,
+                ubicacion=f"SRID=4326;POINT({x} {y})",
+                mes=mes, valor=valor
+            )
+            db.session.add(obj)
+            irrad_created += 1
     print(f"[4] Irradiación: {irrad_created} registros creados")
 
     # ── 5. Evaporación (~46) ─────────────────────────────────────
@@ -654,14 +614,15 @@ def seed():
             continue
         if EvaporacionMunicipio.query.filter_by(municipio_id=mun_id, fuente_id=fuente_evap, anio=None).first():
             continue
-        obj = EvaporacionMunicipio(
-            municipio_id=mun_id, fuente_id=fuente_evap, anio=None, x=x, y=y,
-            ubicacion=f"SRID=4326;POINT({x} {y})",
-            eene=eene, efeb=efeb, emar=emar, eabr=eabr, emay=emay,
-            ejun=ejun, ejul=ejul, eago=eago, esep=esep, eoct=eoct, enov=enov, edic=edic,
-        )
-        db.session.add(obj)
-        evap_created += 1
+        valores = [eene, efeb, emar, eabr, emay, ejun, ejul, eago, esep, eoct, enov, edic]
+        for mes, valor in enumerate(valores, start=1):
+            obj = EvaporacionMunicipio(
+                municipio_id=mun_id, fuente_id=fuente_evap, anio=None, x=x, y=y,
+                ubicacion=f"SRID=4326;POINT({x} {y})",
+                mes=mes, valor=valor
+            )
+            db.session.add(obj)
+            evap_created += 1
     print(f"[5] Evaporación: {evap_created} registros creados")
 
     # ── 6. Pozos + mediciones ────────────────────────────────────
@@ -697,6 +658,14 @@ def seed():
 
     print(f"[6] Pozos: {pozos_created} | Mediciones: {mediciones_created}")
 
+    # ── 7.5 Limpieza del catálogo ───────────────────────────────
+    # Borramos equipos previos para asegurar que el catálogo sea el real
+    print("[7.5] Limpiando catálogo previo...")
+    Bomba.query.delete()
+    PanelSolar.query.delete()
+    Controlador.query.delete()
+    db.session.commit()
+
     # ── 7. DatoReferenciaMensual (Valladolid) ────────────────────
     valladolid = Municipio.query.filter(
         Municipio.nomgeo.ilike("%valladolid%"),
@@ -718,15 +687,25 @@ def seed():
         ref_created += 1
     print(f"[7] DatoReferenciaMensual (Valladolid): {ref_created} meses")
 
+    # ── 7.5 Limpieza del catálogo ───────────────────────────────
+    print("[7.5] Limpiando catálogo previo...")
+    Bomba.query.delete()
+    PanelSolar.query.delete()
+    Controlador.query.delete()
+    Tuberia.query.delete()
+    db.session.commit()
+
     # ── 8. Controladores ─────────────────────────────────────────
     ctrl_id_map: dict[str, int] = {}  # clave_ref → id
     ctrl_created = 0
-    for clave_ref, marca, modelo, tipo, volt_in, volt_out in CONTROLADORES:
+    for row in CONTROLADORES:
+        clave_ref, marca, modelo, tipo, volt_in, volt_out, precio = row
         obj = Controlador.query.filter_by(modelo=modelo).first()
         if not obj:
             obj = Controlador(
                 marca=marca, modelo=modelo, tipo=tipo,
                 voltaje_entrada_v=volt_in, voltaje_salida_v=volt_out,
+                precio_mxn=precio,
                 activo=True,
             )
             db.session.add(obj)
@@ -738,7 +717,12 @@ def seed():
     # ── 9. Bombas (28 modelos) ───────────────────────────────────
     bombas_created = 0
     for row in BOMBAS:
-        clave, marca, modelo, alim, tipo_motor, ctrl_rec, ctrl_ref, fv_min, fv_max, protec, obs = row
+        if len(row) == 12:
+            clave, marca, modelo, alim, tipo_motor, ctrl_rec, ctrl_ref, fv_min, fv_max, protec, obs, precio = row
+        else:
+            clave, marca, modelo, alim, tipo_motor, ctrl_rec, ctrl_ref, fv_min, fv_max, protec, obs = row
+            precio = 0.0
+
         if Bomba.query.filter_by(clave=clave).first():
             continue
         obj = Bomba(
@@ -748,6 +732,7 @@ def seed():
             controlador_id=ctrl_id_map.get(ctrl_ref),
             fv_min_kwp=fv_min, fv_max_kwp=fv_max,
             protecciones=protec, observaciones=obs,
+            precio_mxn=precio,
             activo=True,
         )
         db.session.add(obj)
@@ -756,14 +741,15 @@ def seed():
 
     # ── 10. Paneles solares ──────────────────────────────────────
     paneles_created = 0
-    for marca, modelo, potencia_w, tipo_celda, vmpp, impp, voc, isc, eff, area in PANELES_SOLARES:
+    for row in PANELES_SOLARES:
+        marca, modelo, potencia_w, tipo_celda, vmpp, impp, voc, isc, eff, area, precio = row
         if PanelSolar.query.filter_by(modelo=modelo).first():
             continue
         obj = PanelSolar(
             marca=marca, modelo=modelo, potencia_w=potencia_w,
             tipo_celda=tipo_celda, voltaje_mpp_v=vmpp, corriente_mpp_a=impp,
             voltaje_oc_v=voc, corriente_sc_a=isc,
-            eficiencia_pct=eff, area_m2=area, activo=True,
+            eficiencia_pct=eff, area_m2=area, precio_mxn=precio, activo=True,
         )
         db.session.add(obj)
         paneles_created += 1
@@ -771,13 +757,13 @@ def seed():
 
     # ── 11. Tuberías PVC ─────────────────────────────────────────
     tuberias_created = 0
-    for clave, nombre, diam, hazen, pmax in TUBERIAS:
+    for clave, nombre, diam, hazen, pmax, precio in TUBERIAS:
         if Tuberia.query.filter_by(clave=clave).first():
             continue
         obj = Tuberia(
             clave=clave, nombre=nombre,
             diametro_mm=diam, coef_hazen_williams=hazen,
-            presion_max_bar=pmax, activo=True,
+            presion_max_bar=pmax, precio_m_mxn=precio, activo=True,
         )
         db.session.add(obj)
         tuberias_created += 1

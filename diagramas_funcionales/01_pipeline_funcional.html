@@ -3,45 +3,69 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Pipeline Funcional — calcular_proyecto_completo — SIGRIEGO</title>
+  <title>Cálculo Completo del Proyecto — SIGRIEGO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="_base.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    body, .navbar, .hero, .info-box, .diagram-card, footer {
+      font-family: 'Outfit', 'Inter', 'Segoe UI', sans-serif !important;
+    }
+    .info-box .value { font-family: 'Outfit', sans-serif !important; font-weight: 700; }
+  </style>
 </head>
 <body>
 
 <nav class="navbar">
-  <a href="index.html" class="brand">🌽 <span>Milpa Maya Yucatán</span></a>
+  <a href="index.html" class="brand"><i class="fa-solid fa-seedling"></i> <span>Milpa Maya Yucatán</span></a>
   <span class="sep">/</span>
-  <span class="page-title">Pipeline Funcional — calcular_proyecto_completo()</span>
+  <span class="page-title">Cálculo Completo del Proyecto de Riego</span>
   <div class="navbar-right">
-    <span class="badge-paradigm badge-funcional">Funcional</span>
+    <span class="badge-paradigm badge-funcional">Pipeline de Cálculo</span>
   </div>
 </nav>
 
 <div class="hero">
-  <h1>Diagrama de Flujo — <span class="highlight">calcular_proyecto_completo()</span></h1>
-  <p>Flujo completo del pipeline de composición funcional: desde la recepción de datos climáticos mensuales hasta el dict de resultados con potencia hidráulica y fotovoltaica.</p>
+  <h1>Flujo del Proyecto — <span class="highlight">Cálculo Completo de Riego Solar</span></h1>
+  <p>Desde los datos climáticos históricos de cada mes hasta la recomendación final: potencia de la bomba, tamaño del sistema fotovoltaico y el mes de mayor demanda de agua.</p>
   <div class="hero-meta">
-    <div class="meta-chip"><span class="dot dot-green"></span>engine.py:256</div>
-    <div class="meta-chip"><span class="dot dot-green"></span>Composición f∘g∘h</div>
-    <div class="meta-chip"><span class="dot dot-green"></span>Paradigma Funcional</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>6 datos de entrada</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>6 pasos de cálculo encadenados</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>Procesamiento mes a mes</div>
   </div>
 </div>
+
+  <div class="nav-menu">
+    <a href="index.html"><i class="fa-solid fa-home"></i> Inicio</a>
+    <a href="diagrama_flujo_algoritmos.html"><i class="fa-solid fa-microchip"></i> Diagrama Maestro</a>
+    <span class="nav-divider">|</span>
+    <a href="01_pipeline_funcional.html" class="active"><i class="fa-solid fa-gear"></i> Pipeline Funcional</a>
+    <a href="02_generador_lazy.html"><i class="fa-solid fa-sync-alt"></i> Generador Lazy</a>
+    <a href="03_funciones_puras.html"><i class="fa-solid fa-calculator"></i> Funciones Puras</a>
+    <a href="04_inmutabilidad.html"><i class="fa-solid fa-lock"></i> Inmutabilidad</a>
+    <a href="05_clausulas_horn.html"><i class="fa-solid fa-brain"></i> Cláusulas Horn</a>
+    <a href="06_resolucion_sld.html"><i class="fa-solid fa-magnifying-glass"></i> Resolución SLD</a>
+    <a href="07_selector_completo.html"><i class="fa-solid fa-target"></i> Motor Selección</a>
+    <a href="08_idw_interpolacion.html"><i class="fa-solid fa-map"></i> IDW Interpolación</a>
+  </div>
 
 <div class="container">
 
   <div class="info-grid">
-    <div class="info-box green"><h4>Entrada</h4><span class="value">6 params</span><p>datos_mensuales, kc, area_ha, altura, η_bomba, η_riego</p></div>
-    <div class="info-box green"><h4>Funciones puras</h4><span class="value">6</span><p>ETo → Q → Ph → Pfv → E_disp → Balance</p></div>
-    <div class="info-box green"><h4>Evaluación</h4><span class="value">Lazy→Eager</span><p>Generador serie_mensual() materializado con list()</p></div>
-    <div class="info-box green"><h4>Salida</h4><span class="value">dict</span><p>Ph, Pfv, hsp_prom, deficit_max, resultados_mensuales</p></div>
+    <div class="info-box green"><h4>Datos de entrada</h4><span class="value">6 parámetros</span><p>Clima mensual, coeficiente del cultivo, superficie, altura de bombeo y eficiencias del sistema.</p></div>
+    <div class="info-box green"><h4>Pasos de cálculo</h4><span class="value">6 etapas</span><p>Evapotranspiración → Demanda de agua → Potencia hidráulica → Potencia solar → Energía disponible → Balance.</p></div>
+    <div class="info-box green"><h4>Estrategia de procesamiento</h4><span class="value">Mes a mes</span><p>El sistema calcula cada mes de forma independiente y al final consolida todos los resultados.</p></div>
+    <div class="info-box green"><h4>Resultado final</h4><span class="value">Informe</span><p>Potencia hidráulica, potencia fotovoltaica, irradiación promedio, déficit máximo y detalle mensual.</p></div>
   </div>
 
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-green">⚙️</div>
-      <h3>Diagrama de flujo — calcular_proyecto_completo()</h3>
-      <span class="file-ref">engine.py:256–301</span>
+      <div class="section-icon icon-green"><i class="fa-solid fa-gear"></i></div>
+      <h3>Proceso general — calcular_proyecto_completo()</h3>
+      <span class="file-ref">engine.py:307–374</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
@@ -49,100 +73,97 @@ flowchart TD
     classDef terminal  fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
     classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
     classDef decision  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
-    classDef io_in     fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out    fill:#1a472a,stroke:#3fb950,color:#e6edf3
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
 
-    INICIO(["🟢 INICIO\ncalcular_proyecto_completo()"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    ENTRADA[/"ENTRADA:\ndatos_mensuales: list de dict\nkc · area_ha · altura_total_m\neficiencia_bomba · eficiencia_riego"/]:::io_in
+    ENTRADA[/"Datos de entrada:<br>Registros climáticos mensuales<br>Kc · Área ha · Altura bombeo<br>η bomba · η riego"/]:::io
 
-    GEN["Llamar serie_mensual(\n  datos_mensuales, kc, area_ha,\n  altura_total_m, eff_bomba, eff_riego\n)\n→ Devuelve objeto generador perezoso"]:::proceso
+    GEN[["serie_mensual()<br>Generador lazy — produce<br>un ResultadoMes por iteración"]]:::subrutina
 
-    MATERIALIZE["Materializar generador:\nresultados = list( serie_mensual(...) )\n→ Ejecuta todas las iteraciones\n→ Produce lista de ResultadoMes"]:::proceso
+    MATERIALIZE["list — materialización eager<br>Se evalúan todos los meses<br>y se almacenan como lista"]:::proceso
 
-    DEC1{"¿resultados\nes lista vacía?"}:::decision
+    DEC1{"¿Se obtuvieron<br>resultados?"}:::decision
 
-    EMPTY[/"SALIDA:\n{ area_ha, resultados_mensuales: [] }"/]:::io_out
+    EMPTY[/"Sin datos disponibles<br>Se devuelve informe vacío"/]:::io
+    FIN_EMPTY(["Fin"]):::terminal
 
-    FIN_EMPTY(["🔴 FIN"]):::terminal
+    FOLD_CRIT[["reduce λ — mes crítico<br>El mes con mayor demanda_m3"]]:::subrutina
 
-    MES_CRITICO["Buscar mes crítico:\nmes_critico = max(\n  resultados,\n  key = lambda r: r.demanda_m3\n)"]:::proceso
+    FOLD_HSP[["reduce λ — HSP promedio<br>Suma de HSP de todos los meses<br>dividido entre 12"]]:::subrutina
 
-    HSP_PROM["Calcular HSP promedio anual:\nhsp_prom = sum( d.get('hsp',0)\n             for d in datos )\n           / len(datos)"]:::proceso
+    PFV_FINAL[["calcular_potencia_fv()<br>Redimensionar Pfv para el<br>mes crítico con HSP promedio"]]:::subrutina
 
-    PFV_FINAL["Calcular Pfv del diseño final:\npfv = calcular_potencia_fv(\n  mes_critico.potencia_hidraulica_w,\n  hsp_prom\n)"]:::proceso
+    DEFICIT[["Déficit diario máximo<br>demanda_m3 del mes crítico / 30"]]:::subrutina
 
-    DEFICIT["Calcular déficit máximo diario:\ndeficit = mes_critico.demanda_m3 / 30.0"]:::proceso
+    SERIAL["Serializar resultados<br>r._asdict para cada mes<br>→ lista de dicts para JSON"]:::proceso
 
-    SERIALIZAR["Serializar resultados mensuales:\n[r._asdict() for r in resultados]\n→ Convierte NamedTuples a dicts JSON"]:::proceso
+    SALIDA[/"Informe del proyecto:<br>area_ha · deficit_max_m3_dia<br>potencia_hidraulica_w · potencia_fv_kwp<br>hsp_promedio · resultados_mensuales"/]:::io
 
-    SALIDA[/"SALIDA dict:\narea_ha · deficit_max_m3_dia\ncdt_m · potencia_hidraulica_w\npotencia_fv_kwp · hsp_promedio\nresultados_mensuales: list de dict"/]:::io_out
-
-    FIN(["🔴 FIN"]):::terminal
+    FIN(["Fin"]):::terminal
 
     INICIO --> ENTRADA --> GEN --> MATERIALIZE --> DEC1
-    DEC1 -->|"Sí\n(sin datos)"| EMPTY --> FIN_EMPTY
-    DEC1 -->|"No\n(hay meses)"| MES_CRITICO
-    MES_CRITICO --> HSP_PROM --> PFV_FINAL --> DEFICIT --> SERIALIZAR --> SALIDA --> FIN
+    DEC1 -->|"No — sin datos"| EMPTY --> FIN_EMPTY
+    DEC1 -->|"Sí — hay meses"| FOLD_CRIT
+    FOLD_CRIT --> FOLD_HSP --> PFV_FINAL --> DEFICIT --> SERIAL --> SALIDA --> FIN
       </div>
     </div>
   </div>
 
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-green">🔗</div>
-      <h3>Diagrama de flujo — una iteración interna del pipeline</h3>
-      <span class="file-ref">engine.py:213–225 — dentro de serie_mensual()</span>
+      <div class="section-icon icon-green"><i class="fa-solid fa-link"></i></div>
+      <h3>Detalle del cálculo para un mes — las 6 subrutinas encadenadas</h3>
+      <span class="file-ref">engine.py:240–284</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef pura     fill:#0d2137,stroke:#3fb950,color:#3fb950
+    classDef terminal  fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
+    classDef inmutable fill:#0d2137,stroke:#58a6ff,color:#e6edf3
 
-    INICIO(["🟢 INICIO — iteración mes d"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    EXTRAE[/"Lee del dict d:\nevaporacion_mm · hsp · dias"/]:::io_in
+    EXTRAE[/"Datos del mes:<br>evaporacion_mm · hsp · dias"/]:::io
 
-    P1["① calcular_eto_simplificada(\n     evaporacion_mm\n   )\n   ETo = evap × 0.75\n   → eto_mm_dia"]:::pura
+    P1[["calcular_eto_simplificada()<br>ETo = evaporación × 0.75<br>Factor FAO-56 bandeja → cultivo"]]:::subrutina
 
-    P2["② calcular_demanda_hidrica(\n     eto_mm_dia, kc, area_ha,\n     eficiencia_riego, dias\n   )\n   Q = ETo[m/d] × Kc × A[m²] / η × días\n   → demanda_m3"]:::pura
+    P2[["calcular_demanda_hidrica()<br>Q = ETo m/día × Kc × Área m²<br>/ η_riego × días"]]:::subrutina
 
-    P3["③ calcular_potencia_hidraulica(\n     demanda_m3, altura_total_m,\n     eficiencia_bomba, hsp\n   )\n   P = (Q[m³/s] × ρ × g × H) / η\n   → potencia_hidraulica_w"]:::pura
+    P3[["calcular_potencia_hidraulica()<br>P = Q m³/s × ρ × g × H<br>/ η_bomba"]]:::subrutina
 
-    DEC_PH{"¿horas_bombeo\n> 0?"}:::decision
+    DEC_PH{"¿horas_bombeo<br>> 0?"}:::decision
 
-    P3_CERO["potencia_hidraulica_w = 0.0"]:::proceso
+    P3_CERO["Potencia hidráulica = 0 W<br>Sin horas de operación"]:::proceso
 
-    P4["④ calcular_potencia_fv(\n     potencia_hidraulica_w, hsp\n   )\n   Pfv = (Ph[kW]×24h)/(HSP×η_sis)\n   → potencia_fv_kwp"]:::pura
+    P4[["calcular_potencia_fv()<br>Pfv = Ph kW × 24<br>/ HSP × η_sistema"]]:::subrutina
 
-    DEC_HSP{"¿hsp > 0 y\nη_sis > 0?"}:::decision
+    DEC_HSP{"¿HSP > 0?"}:::decision
 
-    P4_CERO["potencia_fv_kwp = 0.0"]:::proceso
+    P4_CERO["Pfv = 0 kWp<br>Sin datos de irradiación"]:::proceso
 
-    P5["⑤ calcular_energia_disponible(\n     hsp, potencia_fv_kwp\n   )\n   E_disp = HSP × Pfv\n   → energia_disp_kwh"]:::pura
+    P5[["calcular_energia_disponible()<br>E_disp = HSP × Pfv kWp"]]:::subrutina
 
-    P6["⑥ e_req = Ph[kW] × dias\n   → energia_req_kwh"]:::pura
+    P6_REQ[["Energía requerida<br>E_req = Ph kW × días"]]:::subrutina
 
-    P7["⑦ calcular_balance_energetico(\n     energia_disp_kwh, energia_req_kwh\n   )\n   Balance = E_disp − E_req\n   → balance_kwh"]:::pura
+    P7[["calcular_balance_energetico()<br>Balance = E_disp − E_req"]]:::subrutina
 
-    YIELD[/"yield ResultadoMes(\n  mes, eto_mm_dia, demanda_m3,\n  potencia_hidraulica_w, energia_req_kwh,\n  energia_disp_kwh, balance_kwh\n)\n⏸️ SUSPENDE hasta next()"/]:::io_out
+    YIELD[/"yield ResultadoMes:<br>mes · eto_mm_dia · demanda_m3<br>potencia_hidraulica_w · energia_req_kwh<br>energia_disp_kwh · balance_kwh"/]:::io
 
-    FIN(["🔴 FIN — iteración"]):::terminal
+    FIN(["Fin"]):::terminal
 
     INICIO --> EXTRAE --> P1 --> P2 --> P3 --> DEC_PH
-    DEC_PH -->|"No"| P3_CERO
+    DEC_PH -->|"No"| P3_CERO --> P4
     DEC_PH -->|"Sí"| P4
-    P3_CERO --> P4
     P4 --> DEC_HSP
-    DEC_HSP -->|"No"| P4_CERO
-    DEC_HSP -->|"Sí (calcular)"| P5
-    P4_CERO --> P5
-    P5 --> P6 --> P7 --> YIELD --> FIN
+    DEC_HSP -->|"No"| P4_CERO --> P5
+    DEC_HSP -->|"Sí"| P5
+    P5 --> P6_REQ --> P7 --> YIELD --> FIN
       </div>
     </div>
   </div>
@@ -158,15 +179,20 @@ flowchart TD
 <script>
   mermaid.initialize({
     startOnLoad: true,
-    theme: 'dark',
+    theme: 'base',
     themeVariables: {
-      background: '#0d1117', primaryColor: '#1c2128',
-      primaryTextColor: '#e6edf3', primaryBorderColor: '#30363d',
-      lineColor: '#58a6ff', secondaryColor: '#161b22',
-      tertiaryColor: '#0d1117', edgeLabelBackground: '#161b22',
-      fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: '13px',
+      background: 'transparent',
+      primaryColor: 'var(--bg-card2)',
+      primaryTextColor: 'var(--text-primary)',
+      primaryBorderColor: 'var(--border)',
+      lineColor: 'var(--accent-blue)',
+      secondaryColor: 'var(--bg-card)',
+      tertiaryColor: 'var(--bg-dark)',
+      edgeLabelBackground: 'var(--bg-card)',
+      fontFamily: 'Outfit, Inter, Segoe UI, sans-serif',
+      fontSize: '14px',
     },
-    flowchart: { curve: 'linear', padding: 24, nodeSpacing: 50, rankSpacing: 60 },
+    flowchart: { curve: 'basis', padding: 28, nodeSpacing: 55, rankSpacing: 65 },
   });
 </script>
 <script src="https://cdn.jsdelivr.net/npm/panzoom@9.4.3/dist/panzoom.min.js"></script>

@@ -3,183 +3,192 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>IDW — Interpolación Espacial — SIGRIEGO</title>
+  <title>Estimación Climática por Proximidad — IDW — SIGRIEGO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="_base.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    body, .navbar, .hero, .info-box, .diagram-card, footer {
+      font-family: 'Outfit', 'Inter', 'Segoe UI', sans-serif !important;
+    }
+    .info-box .value { font-family: 'Outfit', sans-serif !important; font-weight: 700; }
+  </style>
 </head>
 <body>
 
 <nav class="navbar">
-  <a href="index.html" class="brand">🌽 <span>Milpa Maya Yucatán</span></a>
+  <a href="index.html" class="brand"><i class="fa-solid fa-seedling"></i> <span>Milpa Maya Yucatán</span></a>
   <span class="sep">/</span>
-  <span class="page-title">Algoritmo IDW — Interpolación Espacial</span>
+  <span class="page-title">Estimación Climática por Proximidad — IDW</span>
   <div class="navbar-right">
-    <span class="badge-paradigm badge-gis">GIS</span>
+    <span class="badge-paradigm badge-funcional">Interpolación Espacial</span>
   </div>
 </nav>
 
 <div class="hero">
-  <h1>Diagrama de Flujo — <span class="highlight">Algoritmo IDW</span></h1>
-  <p>Flujo del algoritmo Inverse Distance Weighting: validación de entrada, detección de coincidencia exacta, cálculo de pesos 1/d², suma ponderada y retorno del valor interpolado. Más el pipeline completo de <code>clima_punto()</code>.</p>
+  <h1>Interpolación IDW — <span class="highlight">Estimar Clima en Cualquier Punto del Mapa</span></h1>
+  <p>Cuando no hay una estación meteorológica exacta en el punto de interés, el sistema consulta los municipios vecinos más cercanos en la base de datos PostGIS y estima el valor climático ponderando por la distancia inversa.</p>
   <div class="hero-meta">
-    <div class="meta-chip"><span class="dot dot-blue"></span>interpolacion.py:42</div>
-    <div class="meta-chip"><span class="dot dot-blue"></span>V̂(p) = Σ(vᵢ/dᵢ²) / Σ(1/dᵢ²)</div>
-    <div class="meta-chip"><span class="dot dot-blue"></span>PostGIS ST_Distance</div>
+    <div class="meta-chip"><span class="dot dot-blue"></span>Irradiación solar HSP</div>
+    <div class="meta-chip"><span class="dot dot-blue"></span>Evaporación mm</div>
+    <div class="meta-chip"><span class="dot dot-blue"></span>Nivel freático m</div>
+    <div class="meta-chip"><span class="dot dot-blue"></span>Cruce geográfico parcelas ↔ municipios</div>
   </div>
 </div>
+
+  <div class="nav-menu">
+    <a href="index.html"><i class="fa-solid fa-home"></i> Inicio</a>
+    <a href="diagrama_flujo_algoritmos.html"><i class="fa-solid fa-microchip"></i> Diagrama Maestro</a>
+    <span class="nav-divider">|</span>
+    <a href="01_pipeline_funcional.html"><i class="fa-solid fa-gear"></i> Pipeline Funcional</a>
+    <a href="02_generador_lazy.html"><i class="fa-solid fa-sync-alt"></i> Generador Lazy</a>
+    <a href="03_funciones_puras.html"><i class="fa-solid fa-calculator"></i> Funciones Puras</a>
+    <a href="04_inmutabilidad.html"><i class="fa-solid fa-lock"></i> Inmutabilidad</a>
+    <a href="05_clausulas_horn.html"><i class="fa-solid fa-brain"></i> Cláusulas Horn</a>
+    <a href="06_resolucion_sld.html"><i class="fa-solid fa-magnifying-glass"></i> Resolución SLD</a>
+    <a href="07_selector_completo.html"><i class="fa-solid fa-target"></i> Motor Selección</a>
+    <a href="08_idw_interpolacion.html" class="active"><i class="fa-solid fa-map"></i> IDW Interpolación</a>
+  </div>
 
 <div class="container">
 
   <div class="info-grid">
-    <div class="info-box blue"><h4>Algoritmo</h4><span class="value">IDW</span><p>Inverse Distance Weighting, exponente p=2 estándar</p></div>
-    <div class="info-box blue"><h4>Vecinos N</h4><span class="value">6 – 8</span><p>Irradiación/Evap: N=6 · Nivel freático: N=8</p></div>
-    <div class="info-box blue"><h4>Distancia</h4><span class="value">geography</span><p>ST_Distance con tipo geography — metros reales</p></div>
-    <div class="info-box blue"><h4>Edge case</h4><span class="value">d &lt; 1 m</span><p>Si coincide exactamente, retorna el valor directo</p></div>
+    <div class="info-box blue"><h4>Algoritmo</h4><span class="value">IDW — Inverse Distance Weighting</span><p>Los municipios más cercanos tienen más peso en la estimación final.</p></div>
+    <div class="info-box blue"><h4>Motor geográfico</h4><span class="value">PostGIS + ST_Distance</span><p>Cálculo de distancias reales en metros usando geography type.</p></div>
+    <div class="info-box yellow"><h4>N vecinos</h4><span class="value">6 por defecto</span><p>Se consultan los 6 municipios más cercanos al punto de interés.</p></div>
+    <div class="info-box green"><h4>Cruce espacial</h4><span class="value">sjoin GeoPandas</span><p>Asigna municipio a cada parcela vía spatial join within.</p></div>
   </div>
 
-  <!-- DIAGRAMA 1: ALGORITMO _idw() -->
+  <!-- DIAGRAMA 1: _idw() -->
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-blue">🧮</div>
-      <h3>Diagrama de flujo — _idw() con bucle de pesos</h3>
+      <div class="section-icon icon-blue">①</div>
+      <h3>Algoritmo _idw — Estimación ponderada por distancia inversa</h3>
       <span class="file-ref">interpolacion.py:42–62</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#0d1b2a,stroke:#58a6ff,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#162032,stroke:#8b949e,color:#e6edf3
-    classDef io_in    fill:#0d1b2a,stroke:#58a6ff,color:#58a6ff
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef borde    fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef none_    fill:#1e0f0f,stroke:#f85149,color:#e6edf3
+    classDef terminal  fill:#0d1b2a,stroke:#58a6ff,color:#e6edf3,rx:20
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision  fill:#162032,stroke:#8b949e,color:#e6edf3
+    classDef io        fill:#0d1b2a,stroke:#58a6ff,color:#58a6ff
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
+    classDef none_     fill:#1e0f0f,stroke:#f85149,color:#e6edf3
+    classDef borde     fill:#1a472a,stroke:#3fb950,color:#e6edf3
 
-    INICIO(["🟢 INICIO\n_idw()"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    ENTRADA[/"ENTRADA:\npuntos: list de (valor, distancia_m)\npoder: int = 2 (exponente IDW)"/]:::io_in
+    ENTRADA[/"Datos de entrada:<br>puntos: lista valor, distancia_m<br>poder: 2 por defecto"/]:::io
 
-    DEC_VACIO{"¿puntos\nes lista vacía?"}:::decision
+    DEC_VACIO{"¿La lista de<br>puntos está vacía?"}:::decision
 
-    RET_NONE[/"Retornar: None\n→ Sin datos para interpolar"/]:::none_
-    FIN_NONE(["🔴 FIN"]):::terminal
+    RET_NONE[/"None — Sin datos disponibles<br>para esta zona"/]:::none_
+    FIN_NONE(["Fin"]):::terminal
 
-    INIT_LOOP["i = 0\n(índice del punto actual)"]:::proceso
+    INIT_LOOP["Recorrer cada municipio vecino<br>buscando coincidencia exacta"]:::proceso
 
-    DEC_LOOP{"¿i < len(puntos)?"}:::decision
+    DEC_EXACTO{"¿Algún municipio a<br>menos de 1 metro<br>del punto consultado?"}:::decision
 
-    TOMAR["Tomar punto actual:\n(v, d) = puntos[i]"]:::proceso
+    RET_EXACTO[/"Coincidencia exacta:<br>Se devuelve el valor registrado<br>directamente — round 4"/]:::borde
+    FIN_EXACTO(["Fin"]):::terminal
 
-    DEC_EXACTO{"¿d < 1.0 metros?\n(coincidencia\nexacta de ubicación)"}:::decision
+    PESOS[["Calcular pesos por distancia<br>w_i = 1 / d_i^poder<br>para cada municipio vecino"]]:::subrutina
 
-    RET_EXACTO[/"Retornar: round(v, 4)\n→ El punto consultado coincide\ncon un municipio conocido"/]:::borde
-    FIN_EXACTO(["🔴 FIN"]):::terminal
+    SUMA[["Sumar todos los pesos<br>total = Σ w_i"]]:::subrutina
 
-    NEXT_I["i += 1"]:::proceso
+    IDW_CALC[["Promedio ponderado<br>valor = Σ v_i × w_i / total"]]:::subrutina
 
-    CALC_PESOS["Calcular pesos para TODOS los puntos:\npesos = [\n  1.0 / (d ** poder)\n  for (_, d) in puntos\n]\n→ ωᵢ = 1 / dᵢ²"]:::proceso
+    REDONDEAR["round resultado, 4"]:::proceso
 
-    SUM_PESOS["Sumar pesos:\ntotal = sum(pesos)\n= Σ ωᵢ   (denominador IDW)"]:::proceso
-
-    POND["Calcular promedio ponderado:\nvalor = sum(\n  v × w\n  for (v, _), w in zip(puntos, pesos)\n) / total\n= Σ(vᵢ × ωᵢ) / Σ ωᵢ"]:::proceso
-
-    REDONDEAR["Redondear:\nresultado = round(valor, 4)"]:::proceso
-
-    RET_IDW[/"Retornar: resultado (float)\n→ Valor interpolado en el punto"/]:::io_out
-    FIN(["🔴 FIN"]):::terminal
+    RET_IDW[/"Valor climático estimado<br>para el punto del mapa"/]:::io
+    FIN(["Fin"]):::terminal
 
     INICIO --> ENTRADA --> DEC_VACIO
     DEC_VACIO -->|"Sí — sin datos"| RET_NONE --> FIN_NONE
-    DEC_VACIO -->|"No — hay puntos"| INIT_LOOP --> DEC_LOOP
-    DEC_LOOP -->|"Sí — quedan puntos"| TOMAR --> DEC_EXACTO
-    DEC_EXACTO -->|"Sí — coincidencia exacta"| RET_EXACTO --> FIN_EXACTO
-    DEC_EXACTO -->|"No — d >= 1 m"| NEXT_I --> DEC_LOOP
-    DEC_LOOP -->|"No — todos revisados\n(ninguno < 1 m)"| CALC_PESOS
-    CALC_PESOS --> SUM_PESOS --> POND --> REDONDEAR --> RET_IDW --> FIN
+    DEC_VACIO -->|"No — hay datos"| INIT_LOOP --> DEC_EXACTO
+    DEC_EXACTO -->|"Sí — d < 1 m"| RET_EXACTO --> FIN_EXACTO
+    DEC_EXACTO -->|"No — interpolar"| PESOS --> SUMA --> IDW_CALC --> REDONDEAR --> RET_IDW --> FIN
       </div>
     </div>
   </div>
 
-  <!-- DIAGRAMA 2: interpolar_irradiacion() -->
+  <!-- DIAGRAMA 2: interpolar_irradiacion -->
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-blue">☀️</div>
-      <h3>Diagrama de flujo — interpolar_irradiacion() con PostGIS</h3>
+      <div class="section-icon icon-blue">②</div>
+      <h3>interpolar_irradiacion — IDW de HSP Solar para un mes</h3>
       <span class="file-ref">interpolacion.py:67–88</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#0d1b2a,stroke:#58a6ff,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#162032,stroke:#8b949e,color:#e6edf3
-    classDef io_in    fill:#0d1b2a,stroke:#58a6ff,color:#58a6ff
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef db       fill:#162032,stroke:#8b949e,color:#e6edf3
-    classDef error    fill:#1e0f0f,stroke:#f85149,color:#e6edf3
+    classDef terminal  fill:#0d1b2a,stroke:#58a6ff,color:#e6edf3,rx:20
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision  fill:#162032,stroke:#8b949e,color:#e6edf3
+    classDef io        fill:#0d1b2a,stroke:#58a6ff,color:#58a6ff
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
+    classDef db        fill:#1c2128,stroke:#8b949e,color:#8b949e
+    classDef error     fill:#1e0f0f,stroke:#f85149,color:#e6edf3
 
-    INICIO(["🟢 INICIO\ninterpolar_irradiacion()"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    ENTRADA[/"ENTRADA:\nlat: float\nlon: float\nmes: int (1–12)\nn: int = 6  (vecinos)"/]:::io_in
+    ENTRADA[/"Datos de entrada:<br>lat, lon WGS84<br>mes 1-12 · N vecinos 6"/]:::io
 
-    DEC_MES{"¿mes está\nen rango 1–12?"}:::decision
+    DEC_MES{"¿Mes válido<br>1-12?"}:::decision
 
-    ERROR_MES[/"🔴 ValueError:\n'mes debe ser 1-12'"/]:::error
-    FIN_ERR(["🔴 FIN — error"]):::terminal
+    ERROR_MES[/"ValueError:<br>mes debe ser 1-12"/]:::error
+    FIN_ERR(["Fin"]):::terminal
 
-    COL["Resolver columna de BD:\ncol = _MES_IRRAD.get(mes)\n→ ej: mes=1 → 'iene'\n   mes=6 → 'ijun'"]:::proceso
+    COL["Identificar columna de BD:<br>mes → iene, ifeb, imar..."]:::proceso
 
-    SQL["Consulta PostGIS:\nSELECT {col}::float AS valor,\n  ST_Distance(\n    ST_MakePoint(lon, lat)::geography,\n    ubicacion::geography\n  ) AS dist_m\nFROM gis.irradiacion_municipio\nWHERE {col} IS NOT NULL\nORDER BY dist_m\nLIMIT :n"]:::db
+    DB_QUERY[("PostGIS: SELECT col, ST_Distance<br>FROM gis.irradiacion_municipio<br>ORDER BY dist LIMIT N")]:::db
 
-    EXEC["Ejecutar consulta:\nrows = db.session.execute(sql,\n  {lat, lon, n}).fetchall()\n→ N municipios más cercanos\ncon su distancia real en metros"]:::proceso
+    IDW_CALL[["_idw puntos, poder=2<br>Interpolación ponderada por distancia"]]:::subrutina
 
-    PARES["Construir lista de pares:\n[(r.valor, r.dist_m) for r in rows]"]:::proceso
-
-    IDW_CALL["Llamar _idw(pares, poder=2)\n→ Aplica algoritmo IDW\n→ Retorna valor interpolado"]:::proceso
-
-    SALIDA[/"SALIDA:\nfloat | None\n(kWh/m²/día — irradiación en el punto)"/]:::io_out
-    FIN(["🔴 FIN"]):::terminal
+    SALIDA[/"Resultado:<br>Irradiación HSP kWh/m²/día"/]:::io
+    FIN(["Fin"]):::terminal
 
     INICIO --> ENTRADA --> DEC_MES
-    DEC_MES -->|"No — fuera de rango"| ERROR_MES --> FIN_ERR
-    DEC_MES -->|"Sí"| COL --> SQL --> EXEC --> PARES --> IDW_CALL --> SALIDA --> FIN
+    DEC_MES -->|"No — inválido"| ERROR_MES --> FIN_ERR
+    DEC_MES -->|"Sí"| COL --> DB_QUERY --> IDW_CALL --> SALIDA --> FIN
       </div>
     </div>
   </div>
 
-  <!-- DIAGRAMA 3: clima_punto() -->
+  <!-- DIAGRAMA 3: clima_punto -->
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-blue">🌡️</div>
-      <h3>Diagrama de flujo — clima_punto() — consulta combinada</h3>
+      <div class="section-icon icon-blue">③</div>
+      <h3>clima_punto — Consulta climática completa para un punto del mapa</h3>
       <span class="file-ref">interpolacion.py:154–177</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#0d1b2a,stroke:#58a6ff,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#162032,stroke:#8b949e,color:#e6edf3
-    classDef io_in    fill:#0d1b2a,stroke:#58a6ff,color:#58a6ff
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
+    classDef terminal  fill:#0d1b2a,stroke:#58a6ff,color:#e6edf3,rx:20
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef io        fill:#0d1b2a,stroke:#58a6ff,color:#58a6ff
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
 
-    INICIO(["🟢 INICIO\nclima_punto()"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    ENTRADA[/"ENTRADA:\nlat: float\nlon: float\nmes: int (1–12)"/]:::io_in
+    ENTRADA[/"Datos de entrada:<br>lat, lon WGS84<br>mes 1-12"/]:::io
 
-    IRRAD["Calcular irradiación:\nirradiacion_hsp =\n  interpolar_irradiacion(lat, lon, mes)\n→ IDW sobre irradiacion_municipio\n→ N=6 vecinos más cercanos"]:::proceso
+    IRRAD[["interpolar_irradiacion()<br>IDW de HSP solar"]]:::subrutina
+    EVAP[["interpolar_evaporacion()<br>IDW de evaporación mm"]]:::subrutina
+    FREATICO[["interpolar_nivel_freatico()<br>IDW del nivel estático m"]]:::subrutina
 
-    EVAP["Calcular evaporación:\nevaporacion_mm =\n  interpolar_evaporacion(lat, lon, mes)\n→ IDW sobre evaporacion_municipio\n→ N=6 vecinos más cercanos"]:::proceso
+    NOMBRE["Agregar nombre del mes<br>NOMBRES_MES.get mes"]:::proceso
 
-    FREATICO["Calcular nivel freático:\nnivel_freatico_m =\n  interpolar_nivel_freatico(lat, lon)\n→ IDW sobre última medición de pozos\n→ N=8 pozos activos más cercanos"]:::proceso
+    ARMAR["Ensamblar dict de respuesta<br>lat, lon, mes, nombre_mes<br>+ 3 valores interpolados"]:::proceso
 
-    NOMBRE["Resolver nombre del mes:\nnombre_mes = NOMBRES_MES.get(mes, '')"]:::proceso
+    SALIDA[/"Respuesta climática:<br>irradiacion_hsp<br>evaporacion_mm<br>nivel_freatico_m"/]:::io
 
-    ARMAR["Armar dict de respuesta:\n{\n  'lat': lat,\n  'lon': lon,\n  'mes': mes,\n  'nombre_mes': nombre_mes,\n  'irradiacion_hsp': irradiacion_hsp,\n  'evaporacion_mm': evaporacion_mm,\n  'nivel_freatico_m': nivel_freatico_m\n}"]:::proceso
-
-    SALIDA[/"SALIDA dict:\nlos 3 valores climáticos\ninterpolados para el punto"/]:::io_out
-
-    FIN(["🔴 FIN"]):::terminal
+    FIN(["Fin"]):::terminal
 
     INICIO --> ENTRADA --> IRRAD --> EVAP --> FREATICO --> NOMBRE --> ARMAR --> SALIDA --> FIN
       </div>
@@ -189,55 +198,55 @@ flowchart TD
   <!-- DIAGRAMA 4: sjoin_parcelas_municipios -->
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-blue">🗺️</div>
-      <h3>Diagrama de flujo — sjoin_parcelas_municipios() con GeoPandas</h3>
+      <div class="section-icon icon-green">④</div>
+      <h3>Cruce geográfico — Asignar municipio a cada parcela via sjoin</h3>
       <span class="file-ref">analisis.py:124–208</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#0d1b2a,stroke:#58a6ff,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#162032,stroke:#8b949e,color:#e6edf3
-    classDef io_in    fill:#0d1b2a,stroke:#58a6ff,color:#58a6ff
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef db       fill:#162032,stroke:#8b949e,color:#e6edf3
-    classDef cache    fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef terminal  fill:#0d1b2a,stroke:#58a6ff,color:#e6edf3,rx:20
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision  fill:#162032,stroke:#8b949e,color:#e6edf3
+    classDef io        fill:#0d1b2a,stroke:#58a6ff,color:#58a6ff
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
+    classDef db        fill:#1c2128,stroke:#8b949e,color:#8b949e
+    classDef cache     fill:#2d1b00,stroke:#e3b341,color:#e6edf3
 
-    INICIO(["🟢 INICIO\nsjoin_parcelas_municipios()"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    DEC_CACHE{"¿Resultado ya\ncacheado en\nflask.g?"}:::decision
+    ENTRADA[/"Solicitud de cruce geográfico<br>parcelas ↔ municipios"/]:::io
 
-    RET_CACHE[/"Retornar: g._sjoin_parcelas\n→ Caché del request actual\n(evita re-cálculo en el mismo request)"/]:::cache
-    FIN_CACHE(["🔴 FIN"]):::terminal
+    DEC_CACHE{"¿Resultado en<br>flask.g cache?"}:::decision
 
-    SQL_PARC["Query parcelas:\nSELECT id, nombre, area_m2,\n  estado_parcela,\n  ST_AsText(geom) AS geom_wkt\nFROM parcelas.parcela\nWHERE deleted_at IS NULL"]:::db
+    RET_CACHE[/"Resultado disponible<br>desde cache del request"/]:::cache
+    FIN_CACHE(["Fin"]):::terminal
 
-    DEC_PARC{"¿parcela_rows\nvacío?"}:::decision
+    DB_PARC[("PostGIS: SELECT id, nombre,<br>area_m2, ST_AsText geom<br>FROM parcelas.parcela<br>WHERE deleted_at IS NULL")]:::db
 
-    RET_EMPTY[/"Retornar: []"/]:::io_out
-    FIN_EMPTY(["🔴 FIN"]):::terminal
+    DEC_PARC{"¿Hay parcelas<br>activas?"}:::decision
 
-    GDF_PARC["Construir GeoDataFrame de parcelas:\ngpd.GeoDataFrame(\n  [...atributos...],\n  geometry=[shapely_wkt.loads(r.geom_wkt)\n            for r in parcela_rows],\n  crs='EPSG:4326'\n)"]:::proceso
+    RET_EMPTY[/"Lista vacía — sin parcelas"/]:::io
+    FIN_EMPTY(["Fin"]):::terminal
 
-    SQL_MUN["Query municipios:\nSELECT id, cvegeo, nomgeo,\n  ST_AsText(geom) AS geom_wkt\nFROM gis.municipio"]:::db
+    GDF_PARC["Construir GeoDataFrame<br>de parcelas desde WKT<br>CRS EPSG:4326"]:::proceso
 
-    GDF_MUN["Construir GeoDataFrame de municipios:\ngpd.GeoDataFrame(\n  [...atributos...],\n  geometry=[shapely_wkt.loads(r.geom_wkt)\n            for r in municipio_rows],\n  crs='EPSG:4326'\n)"]:::proceso
+    DB_MUN[("PostGIS: SELECT id, cvegeo,<br>nomgeo, ST_AsText geom<br>FROM gis.municipio")]:::db
 
-    SJOIN["Spatial Join:\njoined = gpd.sjoin(\n  parcelas, municipios,\n  how='left',\n  predicate='within'\n)\n→ Asigna municipio a cada parcela\n  si está contenida geométricamente"]:::proceso
+    GDF_MUN["Construir GeoDataFrame<br>de municipios desde WKT"]:::proceso
 
-    BUILD["Construir lista de dicts:\n[{\n  parcela_id, nombre_parcela,\n  area_ha, estado_parcela,\n  municipio_id, municipio_nombre,\n  cvegeo\n} for row in joined]"]:::proceso
+    SJOIN[["gpd.sjoin parcelas, municipios<br>how=left predicate=within<br>Asigna municipio a cada parcela"]]:::subrutina
 
-    CACHEAR["Guardar en caché del request:\ng._sjoin_parcelas = result"]:::cache
+    CACHEAR["Guardar resultado en flask.g<br>Para reutilizar en el mismo request"]:::cache
 
-    SALIDA[/"SALIDA: list de dict\n(parcelas con municipio asignado)"/]:::io_out
-    FIN(["🔴 FIN"]):::terminal
+    SALIDA[/"Resultado por parcela:<br>parcela_id · nombre · area_ha<br>municipio_id · municipio_nombre · cvegeo"/]:::io
+    FIN(["Fin"]):::terminal
 
-    INICIO --> DEC_CACHE
-    DEC_CACHE -->|"Sí"| RET_CACHE --> FIN_CACHE
-    DEC_CACHE -->|"No"| SQL_PARC --> DEC_PARC
-    DEC_PARC -->|"Sí"| RET_EMPTY --> FIN_EMPTY
-    DEC_PARC -->|"No"| GDF_PARC --> SQL_MUN --> GDF_MUN --> SJOIN --> BUILD --> CACHEAR --> SALIDA --> FIN
+    INICIO --> ENTRADA --> DEC_CACHE
+    DEC_CACHE -->|"Sí — en cache"| RET_CACHE --> FIN_CACHE
+    DEC_CACHE -->|"No — calcular"| DB_PARC --> DEC_PARC
+    DEC_PARC -->|"No — vacío"| RET_EMPTY --> FIN_EMPTY
+    DEC_PARC -->|"Sí — hay parcelas"| GDF_PARC --> DB_MUN --> GDF_MUN --> SJOIN --> CACHEAR --> SALIDA --> FIN
       </div>
     </div>
   </div>
@@ -247,22 +256,26 @@ flowchart TD
 <footer>
   SIGRIEGO — Milpa Maya Yucatán &nbsp;·&nbsp;
   <a href="index.html">← Índice</a> &nbsp;·&nbsp;
-  Fin de la serie — <a href="index.html">Ver todos los diagramas</a>
+  <a href="diagrama_flujo_algoritmos.html">Diagrama Maestro →</a>
 </footer>
 
 <script>
   mermaid.initialize({
     startOnLoad: true,
-    theme: 'dark',
+    theme: 'base',
     themeVariables: {
-      background: '#0d1117', primaryColor: '#1c2128',
-      primaryTextColor: '#e6edf3', primaryBorderColor: '#30363d',
-      lineColor: '#58a6ff', secondaryColor: '#161b22',
-      tertiaryColor: '#0d1117', edgeLabelBackground: '#161b22',
-      clusterBkg: '#0a0f16', clusterBorder: '#58a6ff',
-      fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: '13px',
+      background: 'transparent',
+      primaryColor: 'var(--bg-card2)',
+      primaryTextColor: 'var(--text-primary)',
+      primaryBorderColor: 'var(--border)',
+      lineColor: 'var(--accent-blue)',
+      secondaryColor: 'var(--bg-card)',
+      tertiaryColor: 'var(--bg-dark)',
+      edgeLabelBackground: 'var(--bg-card)',
+      fontFamily: 'Outfit, Inter, Segoe UI, sans-serif',
+      fontSize: '14px',
     },
-    flowchart: { curve: 'linear', padding: 24, nodeSpacing: 50, rankSpacing: 55 },
+    flowchart: { curve: 'basis', padding: 28, nodeSpacing: 55, rankSpacing: 65 },
   });
 </script>
 <script src="https://cdn.jsdelivr.net/npm/panzoom@9.4.3/dist/panzoom.min.js"></script>

@@ -76,6 +76,37 @@ def register():
 
 @auth_bp.post("/login")
 def login():
+    """
+    User login
+    ---
+    tags:
+      - Authentication
+    parameters:
+      - name: body
+        in: body
+        required: true
+        schema:
+          id: Login
+          required:
+            - email
+            - password
+          properties:
+            email:
+              type: string
+              format: email
+              example: user@example.com
+            password:
+              type: string
+              format: password
+              example: password123
+    responses:
+      200:
+        description: Login successful
+      401:
+        description: Invalid credentials
+      423:
+        description: Account locked
+    """
     data = request.get_json(silent=True) or {}
 
     # A03 — Validación de entrada

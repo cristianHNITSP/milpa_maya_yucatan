@@ -130,6 +130,7 @@ def generar_buffer():
 
 
 @gis_bp.post("/analysis/superposicion")
+@jwt_required()
 @admin_required
 def detectar_superposicion():
     data = request.get_json(silent=True) or {}
@@ -141,6 +142,7 @@ def detectar_superposicion():
 
 
 @gis_bp.get("/analysis/estadisticas")
+@jwt_required()
 @admin_required
 def estadisticas():
     parcelas = Parcela.query.with_entities(
@@ -337,6 +339,7 @@ def raster_evap():
 # ---------------------------------------------------------------------------
 
 @gis_bp.get("/analisis/parcelas-municipios")
+@jwt_required()
 @admin_required
 def analisis_parcelas_municipios():
     """
@@ -452,6 +455,7 @@ def analisis_parcelas_clima():
 
 
 @gis_bp.get("/analisis/stats-municipio")
+@jwt_required()
 @admin_required
 def analisis_stats_municipio():
     """
@@ -556,6 +560,7 @@ def analisis_score_raster():
 
 
 @gis_bp.get("/analisis/correlacion-clima")
+@jwt_required()
 @admin_required
 def analisis_correlacion_clima():
     """

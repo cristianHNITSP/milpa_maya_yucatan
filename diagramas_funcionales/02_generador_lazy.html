@@ -3,114 +3,129 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Generador Lazy — serie_mensual — SIGRIEGO</title>
+  <title>Procesamiento Mes a Mes — SIGRIEGO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="_base.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    body, .navbar, .hero, .info-box, .diagram-card, footer {
+      font-family: 'Outfit', 'Inter', 'Segoe UI', sans-serif !important;
+    }
+    .info-box .value { font-family: 'Outfit', sans-serif !important; font-weight: 700; }
+  </style>
 </head>
 <body>
 
 <nav class="navbar">
-  <a href="index.html" class="brand">🌽 <span>Milpa Maya Yucatán</span></a>
+  <a href="index.html" class="brand"><i class="fa-solid fa-seedling"></i> <span>Milpa Maya Yucatán</span></a>
   <span class="sep">/</span>
-  <span class="page-title">Evaluación Perezosa — serie_mensual()</span>
+  <span class="page-title">Procesamiento Eficiente Mes a Mes</span>
   <div class="navbar-right">
-    <span class="badge-paradigm badge-funcional">Funcional</span>
+    <span class="badge-paradigm badge-funcional">Procesamiento Progresivo</span>
   </div>
 </nav>
 
 <div class="hero">
-  <h1>Diagrama de Flujo — <span class="highlight">Generador serie_mensual()</span></h1>
-  <p>Flujo del generador Python con <code>yield</code>: evaluación perezosa que produce un <code>ResultadoMes</code> por iteración. Muestra el ciclo de suspensión/reanudación y el control del bucle externo.</p>
+  <h1>Flujo de Cálculo — <span class="highlight">Procesamiento Progresivo de Meses</span></h1>
+  <p>El sistema calcula un mes a la vez y entrega el resultado antes de pasar al siguiente. Así trabaja de forma eficiente sin necesitar tener todos los datos en memoria al mismo tiempo.</p>
   <div class="hero-meta">
-    <div class="meta-chip"><span class="dot dot-green"></span>engine.py:189</div>
-    <div class="meta-chip"><span class="dot dot-green"></span>O(1) memoria / iteración</div>
-    <div class="meta-chip"><span class="dot dot-green"></span>yield — suspende ejecución</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>Muy eficiente en memoria</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>Hasta 1 272 cálculos (106 municipios × 12 meses)</div>
+    <div class="meta-chip"><span class="dot dot-green"></span>Un resultado a la vez</div>
   </div>
 </div>
+
+  <div class="nav-menu">
+    <a href="index.html"><i class="fa-solid fa-home"></i> Inicio</a>
+    <a href="diagrama_flujo_algoritmos.html"><i class="fa-solid fa-microchip"></i> Diagrama Maestro</a>
+    <span class="nav-divider">|</span>
+    <a href="01_pipeline_funcional.html"><i class="fa-solid fa-gear"></i> Pipeline Funcional</a>
+    <a href="02_generador_lazy.html" class="active"><i class="fa-solid fa-sync-alt"></i> Generador Lazy</a>
+    <a href="03_funciones_puras.html"><i class="fa-solid fa-calculator"></i> Funciones Puras</a>
+    <a href="04_inmutabilidad.html"><i class="fa-solid fa-lock"></i> Inmutabilidad</a>
+    <a href="05_clausulas_horn.html"><i class="fa-solid fa-brain"></i> Cláusulas Horn</a>
+    <a href="06_resolucion_sld.html"><i class="fa-solid fa-magnifying-glass"></i> Resolución SLD</a>
+    <a href="07_selector_completo.html"><i class="fa-solid fa-target"></i> Motor Selección</a>
+    <a href="08_idw_interpolacion.html"><i class="fa-solid fa-map"></i> IDW Interpolación</a>
+  </div>
 
 <div class="container">
 
   <div class="info-grid">
-    <div class="info-box green"><h4>Tipo de función</h4><span class="value">Generator</span><p>Contiene yield — devuelve objeto generador al ser llamada</p></div>
-    <div class="info-box green"><h4>Memoria</h4><span class="value">O(1)</span><p>Solo un ResultadoMes en RAM por iteración</p></div>
-    <div class="info-box yellow"><h4>Iteraciones máx.</h4><span class="value">1 272</span><p>106 municipios × 12 meses</p></div>
-    <div class="info-box green"><h4>Suspensión</h4><span class="value">yield</span><p>Detiene ejecución y entrega valor; reanuda con next()</p></div>
+    <div class="info-box green"><h4>Modo de operación</h4><span class="value">Progresivo</span><p>Entrega un resultado por mes sin necesitar calcular todos a la vez.</p></div>
+    <div class="info-box green"><h4>Uso de memoria</h4><span class="value">Mínimo</span><p>Solo almacena el resultado del mes actual mientras lo procesa.</p></div>
+    <div class="info-box yellow"><h4>Capacidad máxima</h4><span class="value">1 272</span><p>106 municipios × 12 meses de datos procesables.</p></div>
+    <div class="info-box green"><h4>Entrega de resultados</h4><span class="value">Uno a uno</span><p>Produce un resultado, lo entrega y espera antes de continuar.</p></div>
   </div>
 
   <!-- DIAGRAMA 1: FLUJO DEL GENERADOR -->
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-green">🔄</div>
-      <h3>Diagrama de flujo — serie_mensual() con bucle y yield</h3>
-      <span class="file-ref">engine.py:189–233</span>
+      <div class="section-icon icon-green"><i class="fa-solid fa-sync-alt"></i></div>
+      <h3>Cómo serie_mensual() procesa los meses uno a uno</h3>
+      <span class="file-ref">engine.py:240–284</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef yield_   fill:#1e0f0f,stroke:#f85149,color:#e6edf3
-    classDef suspend  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef terminal  fill:#1a472a,stroke:#3fb950,color:#e6edf3,rx:20
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef subrutina fill:#0d2818,stroke:#3fb950,color:#3fb950
+    classDef suspend   fill:#2d1b00,stroke:#e3b341,color:#e6edf3
 
-    INICIO(["🟢 INICIO — llamada a serie_mensual()"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    ENTRADA[/"ENTRADA:\ndatos_mensuales: list de dict\nkc · area_ha · altura_total_m\neficiencia_bomba · eficiencia_riego"/]:::io_in
+    ENTRADA[/"Parámetros de entrada:<br>datos_mensuales list of dict<br>Kc · Área ha · Altura m<br>η bomba · η riego"/]:::io
 
-    NOTE["⚠️ NOTA: El cuerpo NO se ejecuta aquí.\nPython devuelve un objeto generator.\nLa ejecución inicia solo cuando\nse solicita el primer valor."]:::proceso
+    PREP["Preparar secuencia de iteración<br>Sin calcular todavía<br>El generador queda en espera"]:::proceso
 
-    DEVUELVE[/"Devuelve: objeto generator\n(aún sin ResultadoMes en RAM)"/]:::io_out
+    DEVUELVE[/"Objeto Generator devuelto<br>Aún no se ha evaluado nada"/]:::io
 
-    ESPERA(["⏸️ SUSPENDIDO\nEsperando primera llamada\na next() o iteración for"]):::terminal
+    ESPERA(["En espera"]):::terminal
 
-    NEXT["Llamada externa:\nnext(gen)  o  for r in gen\no  list(gen)"]:::proceso
+    NEXT["Se invoca next — solicitar<br>el resultado del siguiente mes"]:::proceso
 
-    REANUDA["Reanuda ejecución desde\nel punto de suspensión anterior\n(primera vez: desde el for)"]:::proceso
+    REANUDA["El generador retoma desde<br>donde se suspendió"]:::proceso
 
-    DEC_FOR{"¿Quedan elementos\nen datos_mensuales?"}:::decision
+    DEC_FOR{"¿Quedan meses<br>por procesar?"}:::decision
 
-    STOPITER[/"Lanza StopIteration\n→ Señal de fin de generador"/]:::io_out
+    STOPITER[/"StopIteration:<br>Todos los meses procesados"/]:::io
+    FIN_GEN(["Fin"]):::terminal
 
-    FIN_GEN(["🔴 FIN — generador agotado"]):::terminal
+    TOMAR["Tomar dict del mes actual<br>Extraer evaporacion_mm, hsp, dias"]:::proceso
 
-    TOMAR["Tomar siguiente dict d:\nd = datos_mensuales[i]"]:::proceso
+    ETO[["calcular_eto_simplificada()"]]:::subrutina
+    DEM[["calcular_demanda_hidrica()"]]:::subrutina
+    PH[["calcular_potencia_hidraulica()"]]:::subrutina
+    PFV[["calcular_potencia_fv()"]]:::subrutina
+    EDISP[["calcular_energia_disponible()"]]:::subrutina
+    EREQ[["Energía requerida:<br>Ph kW × días"]]:::subrutina
+    BAL[["calcular_balance_energetico()"]]:::subrutina
 
-    ETO["eto = calcular_eto_simplificada(\n  float(d['evaporacion_mm'])\n)"]:::proceso
+    YIELD[/"yield ResultadoMes:<br>NamedTuple inmutable — 7 campos<br>Ejecución se suspende aquí"/]:::io
 
-    DEM["demanda = calcular_demanda_hidrica(\n  eto, kc, area_ha, eff_riego, dias\n)"]:::proceso
+    SUSPEND(["Suspendido — esperando<br>siguiente next"]):::suspend
 
-    PH["ph = calcular_potencia_hidraulica(\n  demanda, altura_total_m, eff_bomba, hsp\n)"]:::proceso
-
-    PFV["pfv = calcular_potencia_fv(ph, hsp)"]:::proceso
-
-    EDISP["e_disp = calcular_energia_disponible(hsp, pfv)"]:::proceso
-
-    EREQ["e_req = round(ph / 1_000.0 * dias, 3)"]:::proceso
-
-    BAL["balance = calcular_balance_energetico(\n  e_disp, e_req\n)"]:::proceso
-
-    YIELD[/"yield ResultadoMes(\n  mes = int(d['mes']),\n  eto_mm_dia = eto,\n  demanda_m3 = demanda,\n  potencia_hidraulica_w = ph,\n  energia_req_kwh = e_req,\n  energia_disp_kwh = e_disp,\n  balance_kwh = balance\n)\n→ Entrega valor al llamador"/]:::io_out
-
-    SUSPEND(["⏸️ SUSPENDIDO\nEjecución detenida aquí\nResultadoMes entregado\nEspera siguiente next()"]):::suspend
-
-    INICIO --> ENTRADA --> NOTE --> DEVUELVE --> ESPERA
+    INICIO --> ENTRADA --> PREP --> DEVUELVE --> ESPERA
     ESPERA --> NEXT --> REANUDA --> DEC_FOR
-    DEC_FOR -->|"No — lista agotada"| STOPITER --> FIN_GEN
+    DEC_FOR -->|"No — todos calculados"| STOPITER --> FIN_GEN
     DEC_FOR -->|"Sí — hay más meses"| TOMAR
     TOMAR --> ETO --> DEM --> PH --> PFV --> EDISP --> EREQ --> BAL --> YIELD --> SUSPEND
-    SUSPEND -->|"Siguiente next()"| NEXT
+    SUSPEND -->|"Siguiente next"| NEXT
       </div>
     </div>
   </div>
 
-  <!-- DIAGRAMA 2: LAZY VS EAGER -->
+  <!-- DIAGRAMA 2: COMPARATIVA -->
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-yellow">⚖️</div>
-      <h3>Diagrama de flujo — comparativa Lazy vs Eager en memoria</h3>
-      <span class="file-ref">engine.py:277 — materialización con list()</span>
+      <div class="section-icon icon-yellow"><i class="fa-solid fa-balance-scale"></i></div>
+      <h3>Comparativa — ¿Calcular todo de una vez o mes a mes?</h3>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
@@ -120,38 +135,37 @@ flowchart TD
     classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
     classDef malo     fill:#1e0f0f,stroke:#f85149,color:#e6edf3
     classDef bueno    fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef io_out   fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef io       fill:#162032,stroke:#bc8cff,color:#e6edf3
 
-    INC(["🟢 INICIO"]):::terminal
+    INC(["Inicio"]):::terminal
 
-    DEC_TIPO{"¿Estrategia\nde evaluación?"}:::decision
+    DEC_TIPO{"¿Cómo se procesan<br>los meses?"}:::decision
 
-    subgraph EAGER ["❌  ENFOQUE EAGER — sin generador"]
-        E1["Crear lista vacía resultados = []"]:::malo
-        E2["Iterar TODOS los meses (1–12)"]:::malo
-        E3["Calcular pipeline completo para mes i"]:::malo
-        E4["Agregar ResultadoMes a lista"]:::malo
-        DECC{"¿i <= 12?"}:::decision
-        E5["Retornar lista completa\n1272 objetos en RAM\n(106 municipios × 12 meses)\n⚠️ O(n×12) memoria"]:::malo
+    subgraph EAGER ["Enfoque tradicional — calcular todo primero"]
+        E1["Crear lista vacía de resultados"]:::malo
+        E2[["Calcular mes actual completo"]]:::malo
+        E3["Guardar resultado en la lista"]:::malo
+        DECC{"¿Faltan meses?"}:::decision
+        E5["Devolver los 1 272 resultados<br>Todos en memoria al mismo tiempo<br>Mayor consumo de recursos"]:::malo
     end
 
-    subgraph LAZY ["✅  ENFOQUE LAZY — con yield"]
-        L1["Crear objeto generator\n(sin calcular nada aún)"]:::bueno
-        L2["Solicitar next() / for / list()"]:::bueno
-        DECL{"¿Se solicitó\nvalor?"}:::decision
-        L3["Calcular pipeline\npara UN solo mes"]:::bueno
-        L4["yield ResultadoMes\n(un objeto en RAM)\nO(1) memoria"]:::bueno
-        L5["⏸️ Suspender hasta\nproxima solicitud"]:::bueno
-        DECF{"¿Más meses?"}:::decision
-        L6["StopIteration\nGenerador agotado"]:::bueno
+    subgraph LAZY ["Enfoque progresivo — serie_mensual()"]
+        L1["Preparar la secuencia<br>Sin calcular nada todavía"]:::bueno
+        L2["Solicitar el siguiente mes"]:::bueno
+        DECL{"¿Se solicitó<br>un mes?"}:::decision
+        L3[["Calcular solo ese mes"]]:::bueno
+        L4[/"yield ResultadoMes<br>Mínimo uso de memoria"/]:::bueno
+        L5["Suspendido — esperando solicitud"]:::bueno
+        DECF{"¿Quedan meses?"}:::decision
+        L6["Secuencia terminada"]:::bueno
     end
 
-    FIN(["🔴 FIN"]):::terminal
+    FIN(["Fin"]):::terminal
 
     INC --> DEC_TIPO
-    DEC_TIPO -->|"Eager"| E1
-    DEC_TIPO -->|"Lazy"| L1
-    E1 --> E2 --> E3 --> E4 --> DECC
+    DEC_TIPO -->|"Todo a la vez"| E1
+    DEC_TIPO -->|"Mes a mes"| L1
+    E1 --> E2 --> E3 --> DECC
     DECC -->|"Sí"| E2
     DECC -->|"No"| E5 --> FIN
     L1 --> L2 --> DECL
@@ -173,16 +187,20 @@ flowchart TD
 <script>
   mermaid.initialize({
     startOnLoad: true,
-    theme: 'dark',
+    theme: 'base',
     themeVariables: {
-      background: '#0d1117', primaryColor: '#1c2128',
-      primaryTextColor: '#e6edf3', primaryBorderColor: '#30363d',
-      lineColor: '#58a6ff', secondaryColor: '#161b22',
-      tertiaryColor: '#0d1117', edgeLabelBackground: '#161b22',
-      clusterBkg: '#0a0f16', clusterBorder: '#3fb950',
-      fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: '13px',
+      background: 'transparent',
+      primaryColor: 'var(--bg-card2)',
+      primaryTextColor: 'var(--text-primary)',
+      primaryBorderColor: 'var(--border)',
+      lineColor: 'var(--accent-blue)',
+      secondaryColor: 'var(--bg-card)',
+      tertiaryColor: 'var(--bg-dark)',
+      edgeLabelBackground: 'var(--bg-card)',
+      fontFamily: 'Outfit, Inter, Segoe UI, sans-serif',
+      fontSize: '14px',
     },
-    flowchart: { curve: 'linear', padding: 24, nodeSpacing: 50, rankSpacing: 55 },
+    flowchart: { curve: 'basis', padding: 28, nodeSpacing: 55, rankSpacing: 65 },
   });
 </script>
 <script src="https://cdn.jsdelivr.net/npm/panzoom@9.4.3/dist/panzoom.min.js"></script>

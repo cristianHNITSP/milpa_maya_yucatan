@@ -13,7 +13,7 @@ from sqlalchemy import text
 from app import db
 from app.gis._helpers import (
     LON_MIN, LON_MAX, LAT_MIN, LAT_MAX,
-    MES_IRRAD, MES_EVAP, NOMBRES_MES,
+    NOMBRES_MES,
     idw, make_grid,
 )
 from app.gis.analisis import clip_raster_yucatan
@@ -78,15 +78,14 @@ def raster_irradiacion(mes: int, res: float = 0.1) -> dict:
 
     Returns GeoJSON FeatureCollection con propiedad 'irradiacion_hsp'.
     """
-    col = MES_IRRAD.get(mes)
-    if col is None:
+    if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
-    rows = db.session.execute(text(f"""
-        SELECT x, y, {col}::float AS val
+    rows = db.session.execute(text("""
+        SELECT x, y, valor::float AS val
         FROM gis.irradiacion_municipio
-        WHERE {col} IS NOT NULL
-    """)).fetchall()
+        WHERE valor IS NOT NULL AND mes = :mes
+    """), {"mes": mes}).fetchall()
 
     if not rows:
         return {"type": "FeatureCollection", "features": []}
@@ -112,15 +111,14 @@ def raster_evaporacion(mes: int, res: float = 0.1) -> dict:
 
     Returns GeoJSON FeatureCollection con propiedad 'evaporacion_mm'.
     """
-    col = MES_EVAP.get(mes)
-    if col is None:
+    if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
-    rows = db.session.execute(text(f"""
-        SELECT x, y, {col}::float AS val
+    rows = db.session.execute(text("""
+        SELECT x, y, valor::float AS val
         FROM gis.evaporacion_municipio
-        WHERE {col} IS NOT NULL
-    """)).fetchall()
+        WHERE valor IS NOT NULL AND mes = :mes
+    """), {"mes": mes}).fetchall()
 
     if not rows:
         return {"type": "FeatureCollection", "features": []}
@@ -168,23 +166,21 @@ def raster_aptitud(
     if pesos is None:
         pesos = {"irradiacion": 0.4, "evaporacion": 0.3, "nivel_freatico": 0.3}
 
-    col_irrad = MES_IRRAD.get(mes)
-    col_evap  = MES_EVAP.get(mes)
-    if col_irrad is None:
+    if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
     # ── Cargar fuentes ───────────────────────────────────────────────────────
-    rows_irrad = db.session.execute(text(f"""
-        SELECT x, y, {col_irrad}::float AS val
+    rows_irrad = db.session.execute(text("""
+        SELECT x, y, valor::float AS val
         FROM gis.irradiacion_municipio
-        WHERE {col_irrad} IS NOT NULL
-    """)).fetchall()
+        WHERE valor IS NOT NULL AND mes = :mes
+    """), {"mes": mes}).fetchall()
 
-    rows_evap = db.session.execute(text(f"""
-        SELECT x, y, {col_evap}::float AS val
+    rows_evap = db.session.execute(text("""
+        SELECT x, y, valor::float AS val
         FROM gis.evaporacion_municipio
-        WHERE {col_evap} IS NOT NULL
-    """)).fetchall()
+        WHERE valor IS NOT NULL AND mes = :mes
+    """), {"mes": mes}).fetchall()
 
     rows_freatico = db.session.execute(text("""
         WITH ultima AS (

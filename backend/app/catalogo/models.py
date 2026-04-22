@@ -45,6 +45,7 @@ class Controlador(db.Model):
             "tipo": self.tipo,
             "potencia_max_w": self.potencia_max_w,
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
+            "activo": self.activo,
         }
 
     def __repr__(self):
@@ -108,6 +109,8 @@ class Bomba(db.Model):
             "fv_min_kwp": float(self.fv_min_kwp) if self.fv_min_kwp else None,
             "fv_max_kwp": float(self.fv_max_kwp) if self.fv_max_kwp else None,
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
+            "controlador_id": self.controlador_id,
+            "activo": self.activo,
         }
 
     def __repr__(self):
@@ -155,6 +158,7 @@ class PanelSolar(db.Model):
             "tipo_celda": self.tipo_celda,
             "eficiencia_pct": float(self.eficiencia_pct) if self.eficiencia_pct else None,
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
+            "activo": self.activo,
         }
 
     def __repr__(self):
@@ -195,6 +199,7 @@ class Tuberia(db.Model):
             "coef_hazen_williams": float(self.coef_hazen_williams) if self.coef_hazen_williams else None,
             "presion_max_bar": float(self.presion_max_bar) if self.presion_max_bar else None,
             "precio_m_mxn": float(self.precio_m_mxn) if self.precio_m_mxn else None,
+            "activo": self.activo,
         }
 
     def __repr__(self):

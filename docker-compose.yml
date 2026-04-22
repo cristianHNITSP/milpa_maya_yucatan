@@ -1,94 +1,133 @@
 # Uso:
-#   Dev:  docker compose --profile dev up --build
-#   Prod: docker compose --profile prod up --build
+#   Levantar (Dev):  docker compose --profile dev up --build -d
+#   Levantar (Prod): docker compose --profile prod up --build -d
+#   Detener:         docker compose --profile dev stop
+#   Bajar/Limpiar:   docker compose --profile dev down -v
+#   Ver Logs:        docker compose --profile dev logs -f [simdes-api|simdes-db]
+#   Shell (API):     docker compose exec simdes-api sh
+#   DB (PSQL):       docker compose exec simdes-db psql -U simdes_root -d simdes_db
+#   Bajar y levanta todo: docker compose --profile dev down && docker compose --profile dev up
+# ══════════════════════════════════════════════════════════════════════════════
+# SIMDES — Sistema de Milpas Dinámicas, Ecológicas y Seguras
+# Combina configuración local de desarrollo (pgadmin, puertos)
+# con los estándares de producción / healthchecks del backend.
+# ══════════════════════════════════════════════════════════════════════════════
+# 
+# 
+# Correr entorno de pruebas tools (HTML/JS local):
+#   Comando: python3 tools/serve.py
+#   URL:     http://localhost:8080
+# 
 
 services:
 
-  # ─────────────────────────────────────────────
-  # Base de datos PostgreSQL + PostGIS (compartida)
-  # ─────────────────────────────────────────────
-  db:
-    container_name: db
+  # ────────────────────────────────────────────────────────────────────────────
+  # Base de datos — PostgreSQL 16 + PostGIS 3.4
+  # ────────────────────────────────────────────────────────────────────────────
+  simdes-db:
+    container_name: simdes-db
     image: postgis/postgis:16-3.4-alpine
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5432:5432" # <-- Exponer solo en localhost para seguridad (no accesible desde fuera del host)
+      - "127.0.0.1:5432:5432"  # <-- Exponer solo en localhost para seguridad y desarrollo
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-milpa}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-milpa_secret}
-      POSTGRES_DB: ${POSTGRES_DB:-milpa_dev}
+      POSTGRES_USER:     ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB:       ${POSTGRES_DB}
     volumes:
       - pgdata:/var/lib/postgresql/data
+    networks:
+      - internal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-milpa}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 5
-    # La DB no se expone fuera del stack Docker (sin ports)
+      start_period: 30s
 
-  # ─────────────────────────────────────────────
-  # API — Desarrollo (Flask dev server + hot reload)
-  # ─────────────────────────────────────────────
-  api-dev:
-    profiles: ["dev"]
-    container_name: api-dev
+  # ────────────────────────────────────────────────────────────────────────────
+  # API — Flask (dev) / Gunicorn (prod)
+  # ────────────────────────────────────────────────────────────────────────────
+  simdes-api:
+    container_name: simdes-api
     build:
       context: ./backend
-      target: dev
+      target: ${DOCKER_TARGET}
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5000:5000"   # Solo accesible desde localhost
+      - "127.0.0.1:5000:5000"   # Accesible localmente para desarrollo
     env_file:
-      - ./backend/.env.dev
+      - ./backend/.env.${FLASK_ENV}
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-milpa}:${POSTGRES_PASSWORD:-milpa_secret}@db:5432/${POSTGRES_DB:-milpa_dev}
+      DATABASE_URL: ${DATABASE_URL}
       FLASK_APP: run.py
     volumes:
-      - ./backend:/app           # Hot reload: cambios locales se reflejan al instante
+      # Dev: monta el código fuente para hot-reload
+      - ${CODE_VOLUME}:/app
+    networks:
+      - internal
     depends_on:
-      db:
+      simdes-db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/api/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
 
-  # ─────────────────────────────────────────────
-  # API — Producción (Gunicorn, sin volúmenes)
-  # ─────────────────────────────────────────────
-  api-prod:
+  # ────────────────────────────────────────────────────────────────────────────
+  # Nginx — Reverse proxy + TLS 1.3 + headers de seguridad
+  # Activar solo en producción: docker compose --profile prod up
+  # ────────────────────────────────────────────────────────────────────────────
+  simdes-nginx:
+    image: nginx:1.27-alpine
+    container_name: simdes-nginx
+    restart: unless-stopped
     profiles: ["prod"]
-    build:
-      context: ./backend
-      target: prod
-    restart: always
     ports:
-      - "127.0.0.1:5000:5000"   # Solo accesible desde localhost (Nginx hace de proxy)
-    env_file:
-      - ./backend/.env.prod
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-milpa}:${POSTGRES_PASSWORD:-milpa_secret}@db:5432/${POSTGRES_DB:-milpa_prod}
-      FLASK_APP: run.py
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./backend/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./backend/nginx/certs:/etc/nginx/certs:ro      # Let's Encrypt via Certbot
+      - nginx_logs:/var/log/nginx
+    networks:
+      - internal
     depends_on:
-      db:
+      simdes-api:
         condition: service_healthy
 
-  # ─────────────────────────────────────────────
-  # pgAdmin 4 — gestor web para PostgreSQL/PostGIS
+  # ────────────────────────────────────────────────────────────────────────────
+  # pgAdmin 4 — gestor web para PostgreSQL/PostGIS (Desarrollo)
   # Acceso: http://localhost:5050
-  # ─────────────────────────────────────────────
-  pgadmin:
-    container_name: pgadmin
+  # ────────────────────────────────────────────────────────────────────────────
+  simdes-pgadmin:
+    container_name: simdes-pgadmin
     profiles: ["dev"]
     image: dpage/pgadmin4:latest
     restart: unless-stopped
     ports:
       - "127.0.0.1:5050:80"
     environment:
-      PGADMIN_DEFAULT_EMAIL: admin@milpa.mx
-      PGADMIN_DEFAULT_PASSWORD: admin123
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
     volumes:
       - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - internal
     depends_on:
-      db:
+      simdes-db:
         condition: service_healthy
 
+# ── Redes ─────────────────────────────────────────────────────────────────────
+networks:
+  internal:
+    driver: bridge
+    internal: false
+
+# ── Volúmenes ─────────────────────────────────────────────────────────────────
 volumes:
   pgdata:
   pgadmin_data:
+  nginx_logs:

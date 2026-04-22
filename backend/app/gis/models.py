@@ -123,12 +123,13 @@ class IrradiacionMunicipio(db.Model):
     __tablename__ = "irradiacion_municipio"
     __table_args__ = (
         db.UniqueConstraint(
-            "municipio_id", "fuente_id", "anio",
-            name="uq_irradiacion_mun_fuente_anio",
+            "municipio_id", "fuente_id", "anio", "mes",
+            name="uq_irradiacion_mun_fuente_anio_mes",
         ),
         db.Index("ix_irradiacion_municipio_id", "municipio_id"),
         db.Index("ix_irradiacion_fuente_id", "fuente_id"),
         db.Index("ix_irradiacion_anio", "anio"),
+        db.Index("ix_irradiacion_mes", "mes"),
         db.Index("ix_irradiacion_ubicacion", "ubicacion", postgresql_using="gist"),
         {"schema": "gis"},
     )
@@ -144,19 +145,8 @@ class IrradiacionMunicipio(db.Model):
     x = db.Column(db.Float, nullable=False)
     y = db.Column(db.Float, nullable=False)
     ubicacion = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
-    iene = db.Column(db.Numeric(5, 2), nullable=True)
-    ifeb = db.Column(db.Numeric(5, 2), nullable=True)
-    imar = db.Column(db.Numeric(5, 2), nullable=True)
-    iabr = db.Column(db.Numeric(5, 2), nullable=True)
-    imay = db.Column(db.Numeric(5, 2), nullable=True)
-    ijun = db.Column(db.Numeric(5, 2), nullable=True)
-    ijul = db.Column(db.Numeric(5, 2), nullable=True)
-    iago = db.Column(db.Numeric(5, 2), nullable=True)
-    isep = db.Column(db.Numeric(5, 2), nullable=True)
-    ioct = db.Column(db.Numeric(5, 2), nullable=True)
-    inov = db.Column(db.Numeric(5, 2), nullable=True)
-    idic = db.Column(db.Numeric(5, 2), nullable=True)
-    promedio_anual = db.Column(db.Numeric(5, 2), nullable=True)
+    mes = db.Column(db.SmallInteger, nullable=False)
+    valor = db.Column(db.Numeric(5, 2), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -167,7 +157,7 @@ class IrradiacionMunicipio(db.Model):
     fuente = db.relationship("FuenteDatoClimatico")
 
     def __repr__(self):
-        return f"<IrradiacionMunicipio mun={self.municipio_id} anio={self.anio}>"
+        return f"<IrradiacionMunicipio mun={self.municipio_id} anio={self.anio} mes={self.mes}>"
 
 
 # ─────────────────────────────────────────────────────────────
@@ -178,12 +168,13 @@ class EvaporacionMunicipio(db.Model):
     __tablename__ = "evaporacion_municipio"
     __table_args__ = (
         db.UniqueConstraint(
-            "municipio_id", "fuente_id", "anio",
-            name="uq_evaporacion_mun_fuente_anio",
+            "municipio_id", "fuente_id", "anio", "mes",
+            name="uq_evaporacion_mun_fuente_anio_mes",
         ),
         db.Index("ix_evaporacion_municipio_id", "municipio_id"),
         db.Index("ix_evaporacion_fuente_id", "fuente_id"),
         db.Index("ix_evaporacion_anio", "anio"),
+        db.Index("ix_evaporacion_mes", "mes"),
         db.Index("ix_evaporacion_ubicacion", "ubicacion", postgresql_using="gist"),
         {"schema": "gis"},
     )
@@ -199,18 +190,8 @@ class EvaporacionMunicipio(db.Model):
     x = db.Column(db.Float, nullable=False)
     y = db.Column(db.Float, nullable=False)
     ubicacion = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
-    eene = db.Column(db.Numeric(6, 1), nullable=True)
-    efeb = db.Column(db.Numeric(6, 1), nullable=True)
-    emar = db.Column(db.Numeric(6, 1), nullable=True)
-    eabr = db.Column(db.Numeric(6, 1), nullable=True)
-    emay = db.Column(db.Numeric(6, 1), nullable=True)
-    ejun = db.Column(db.Numeric(6, 1), nullable=True)
-    ejul = db.Column(db.Numeric(6, 1), nullable=True)
-    eago = db.Column(db.Numeric(6, 1), nullable=True)
-    esep = db.Column(db.Numeric(6, 1), nullable=True)
-    eoct = db.Column(db.Numeric(6, 1), nullable=True)
-    enov = db.Column(db.Numeric(6, 1), nullable=True)
-    edic = db.Column(db.Numeric(6, 1), nullable=True)
+    mes = db.Column(db.SmallInteger, nullable=False)
+    valor = db.Column(db.Numeric(6, 1), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -221,7 +202,7 @@ class EvaporacionMunicipio(db.Model):
     fuente = db.relationship("FuenteDatoClimatico")
 
     def __repr__(self):
-        return f"<EvaporacionMunicipio mun={self.municipio_id} anio={self.anio}>"
+        return f"<EvaporacionMunicipio mun={self.municipio_id} anio={self.anio} mes={self.mes}>"
 
 
 # ─────────────────────────────────────────────────────────────

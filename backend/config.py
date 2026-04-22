@@ -23,9 +23,24 @@ class BaseConfig:
     CACHE_TYPE = "SimpleCache"       # in-memory, sin dependencias extra
     CACHE_DEFAULT_TIMEOUT = 3600     # 1 hora
 
+    # ── Rate Limiting — OWASP A07 (Fallos de Autenticación) ──────────────────
+    # Flask-Limiter almacena contadores en memoria (dev) o Redis (prod).
+    # Ver LIMITER_STORAGE_URI en ProductionConfig para Redis.
+    RATELIMIT_DEFAULT = "200 per day;50 per hour"
+    RATELIMIT_STORAGE_URI = os.getenv("LIMITER_STORAGE_URI", "memory://")
+    RATELIMIT_HEADERS_ENABLED = True          # expone X-RateLimit-* en respuesta
+    RATELIMIT_STRATEGY = "fixed-window"
+
+    # ── Seguridad de transporte — OWASP A02 / NIST CSF PR.DS-2 ───────────────
+    # FORCE_HTTPS=False en dev (HTTP local).
+    # En producción Nginx ya redirige 80→443; Talisman solo agrega el header HSTS.
+    FORCE_HTTPS = os.getenv("FORCE_HTTPS", "false").lower() == "true"
+
 
 class DevelopmentConfig(BaseConfig):
     DEBUG = True
+    # Aumentamos límites en dev para ráfagas del simulador (12 meses x click)
+    RATELIMIT_DEFAULT = "2000 per day;500 per hour"
     SQLALCHEMY_DATABASE_URI = os.getenv(
         "DATABASE_URL",
         "postgresql://postgres:postgres@localhost:5432/milpa_dev",
@@ -37,7 +52,10 @@ class ProductionConfig(BaseConfig):
     SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL")
     # En producción CORS solo permite el dominio del frontend
     CORS_ORIGINS = [o for o in os.getenv("CORS_ORIGINS", "").split(",") if o]
-    # En producción usa Redis: CACHE_TYPE = "RedisCache", CACHE_REDIS_URL = os.getenv("REDIS_URL")
+    # Rate limiting con Redis en producción (persistente entre reinicios del contenedor)
+    # LIMITER_STORAGE_URI = "redis://redis:6379/0"  # habilitar si se agrega Redis
+    # CACHE_TYPE = "RedisCache"
+    # CACHE_REDIS_URL = os.getenv("REDIS_URL")
 
 
 config = {

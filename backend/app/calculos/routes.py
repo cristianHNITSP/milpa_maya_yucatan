@@ -247,6 +247,14 @@ def listar_controladores():
     return jsonify({"controladores": [c.to_dict() for c in ctrl]}), 200
 
 
+@calculos_bp.get("/catalogo/tuberias")
+@jwt_required()
+def listar_tuberias():
+    from app.catalogo.models import Tuberia
+    tubs = Tuberia.query.filter_by(activo=True).order_by(Tuberia.diametro_mm).all()
+    return jsonify({"tuberias": [t.to_dict() for t in tubs]}), 200
+
+
 # ─────────────────────────────────────────────────────────────
 # GET /api/calculos/proyectos  — proyectos del usuario
 # ─────────────────────────────────────────────────────────────

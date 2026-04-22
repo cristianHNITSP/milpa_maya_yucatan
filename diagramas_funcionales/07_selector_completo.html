@@ -3,143 +3,147 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Motor de Selección Completo — SIGRIEGO</title>
+  <title>Selector Completo del Sistema — SIGRIEGO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="_base.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    body, .navbar, .hero, .info-box, .diagram-card, footer {
+      font-family: 'Outfit', 'Inter', 'Segoe UI', sans-serif !important;
+    }
+    .info-box .value { font-family: 'Outfit', sans-serif !important; font-weight: 700; }
+  </style>
 </head>
 <body>
 
 <nav class="navbar">
-  <a href="index.html" class="brand">🌽 <span>Milpa Maya Yucatán</span></a>
+  <a href="index.html" class="brand"><i class="fa-solid fa-seedling"></i> <span>Milpa Maya Yucatán</span></a>
   <span class="sep">/</span>
-  <span class="page-title">Motor de Selección Completo — seleccionar_componentes()</span>
+  <span class="page-title">Selección Completa de Equipos del Sistema</span>
   <div class="navbar-right">
-    <span class="badge-paradigm badge-logico">Lógico</span>
+    <span class="badge-paradigm badge-logico">Selector Completo</span>
   </div>
 </nav>
 
 <div class="hero">
-  <h1>Diagrama de Flujo — <span class="highlight">seleccionar_componentes()</span></h1>
-  <p>Flujo completo del motor de selección lógica: construcción del contexto, tres resoluciones SLD independientes, cálculo del número de paneles necesarios, estimación de costo total y retorno del dict de selección.</p>
+  <h1>Selección Integrada — <span class="highlight">Bomba, Paneles y Controlador</span></h1>
+  <p>El motor recibe las potencias requeridas del proyecto y busca la mejor combinación de equipos del catálogo: bomba, panel solar y controlador de bombeo, optimizando por menor costo total.</p>
   <div class="hero-meta">
-    <div class="meta-chip"><span class="dot dot-purple"></span>selector.py:240</div>
-    <div class="meta-chip"><span class="dot dot-purple"></span>3 resoluciones SLD</div>
-    <div class="meta-chip"><span class="dot dot-purple"></span>Figura 3 DOC1 SCC-1019</div>
+    <div class="meta-chip"><span class="dot dot-purple"></span>3 selecciones en paralelo</div>
+    <div class="meta-chip"><span class="dot dot-purple"></span>Cálculo de paneles necesarios</div>
+    <div class="meta-chip"><span class="dot dot-purple"></span>Costo total estimado MXN</div>
   </div>
 </div>
 
-<div class="container">
-
-  <div class="info-grid">
-    <div class="info-box purple"><h4>Entradas clave</h4><span class="value">Ph + Pfv</span><p>Potencia hidráulica y FV calculadas por engine.py</p></div>
-    <div class="info-box purple"><h4>Resoluciones</h4><span class="value">3</span><p>Bomba · Panel FV · Controlador — independientes</p></div>
-    <div class="info-box purple"><h4>Paneles</h4><span class="value">ceil()</span><p>math.ceil asegura siempre cubrir Pfv requerida</p></div>
-    <div class="info-box yellow"><h4>Resultado</h4><span class="value">dict</span><p>bomba · panel · controlador · num_paneles · costo_mxn</p></div>
+  <div class="nav-menu">
+    <a href="index.html"><i class="fa-solid fa-home"></i> Inicio</a>
+    <a href="diagrama_flujo_algoritmos.html"><i class="fa-solid fa-microchip"></i> Diagrama Maestro</a>
+    <span class="nav-divider">|</span>
+    <a href="01_pipeline_funcional.html"><i class="fa-solid fa-gear"></i> Pipeline Funcional</a>
+    <a href="02_generador_lazy.html"><i class="fa-solid fa-sync-alt"></i> Generador Lazy</a>
+    <a href="03_funciones_puras.html"><i class="fa-solid fa-calculator"></i> Funciones Puras</a>
+    <a href="04_inmutabilidad.html"><i class="fa-solid fa-lock"></i> Inmutabilidad</a>
+    <a href="05_clausulas_horn.html"><i class="fa-solid fa-brain"></i> Cláusulas Horn</a>
+    <a href="06_resolucion_sld.html"><i class="fa-solid fa-magnifying-glass"></i> Resolución SLD</a>
+    <a href="07_selector_completo.html" class="active"><i class="fa-solid fa-target"></i> Motor Selección</a>
+    <a href="08_idw_interpolacion.html"><i class="fa-solid fa-map"></i> IDW Interpolación</a>
   </div>
 
-  <!-- DIAGRAMA PRINCIPAL -->
+<div class="container">
+
+  <!-- DIAGRAMA 1: seleccionar_componentes -->
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-purple">🎯</div>
-      <h3>Diagrama de flujo — seleccionar_componentes()</h3>
+      <div class="section-icon icon-purple"><i class="fa-solid fa-cubes"></i></div>
+      <h3>seleccionar_componentes — Motor de selección lógica completo</h3>
       <span class="file-ref">selector.py:240–289</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#1a1a2e,stroke:#bc8cff,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
-    classDef sld      fill:#1a1a2e,stroke:#bc8cff,color:#bc8cff
-    classDef none_    fill:#1e0f0f,stroke:#f85149,color:#e6edf3
+    classDef terminal  fill:#1a1a2e,stroke:#bc8cff,color:#e6edf3,rx:20
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef decision  fill:#2d1b00,stroke:#e3b341,color:#e6edf3
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef subrutina fill:#2b1b3d,stroke:#bc8cff,color:#bc8cff
+    classDef db        fill:#1c2128,stroke:#8b949e,color:#8b949e
+    classDef none_     fill:#1e0f0f,stroke:#f85149,color:#e6edf3
 
-    INICIO(["🟢 INICIO\nseleccionar_componentes()"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    ENTRADA[/"ENTRADA:\nbombas: list de dict\npaneles: list de dict\ncontroladores: list de dict\npotencia_hidraulica_w: float (W)\npotencia_fv_kwp: float (kWp)"/]:::io_in
+    ENTRADA[/"Datos de entrada:<br>bombas, paneles, controladores — listas de dicts<br>potencia_hidraulica_w — float<br>potencia_fv_kwp — float"/]:::io
 
-    CTX["Construir contexto de diseño:\ncontexto = {\n  'pfv_kwp': potencia_fv_kwp,\n  'potencia_hidraulica_w': potencia_hidraulica_w\n}"]:::proceso
+    CTX["Construir contexto de diseño<br>ctx = pfv_kwp, potencia_hidraulica_w"]:::proceso
 
-    SLD_B["Resolución SLD — BOMBAS:\nseleccionar_bomba(bombas, contexto)\n→ _resolver(bombas, REGLAS_BOMBA, ctx)\n→ _minimo_costo(compatibles)"]:::sld
+    DB_B[("Catálogo de Bombas<br>bombas activas del inventario")]:::db
+    DB_P[("Catálogo de Paneles<br>paneles activos del inventario")]:::db
+    DB_C[("Catálogo de Controladores<br>controladores activos")]:::db
 
-    SLD_P["Resolución SLD — PANELES:\nctx_panel = {**contexto, 'num_paneles_max': 16}\nseleccionar_panel(paneles, contexto)\n→ _resolver(paneles, REGLAS_PANEL, ctx)\n→ _minimo_costo(compatibles)"]:::sld
+    SLD_B[["seleccionar_bomba()<br>_resolver REGLAS_BOMBA, ctx<br>→ _minimo_costo"]]:::subrutina
 
-    SLD_C["Resolución SLD — CONTROLADORES:\nseleccionar_controlador(controladores, contexto)\n→ _resolver(ctrls, REGLAS_CONTROLADOR, ctx)\n→ _minimo_costo(compatibles)"]:::sld
+    SLD_P[["seleccionar_panel()<br>_resolver REGLAS_PANEL, ctx<br>→ _minimo_costo"]]:::subrutina
 
-    DEC_PANEL{"¿panel != None\ny panel tiene\n'potencia_w'?"}:::decision
+    SLD_C[["seleccionar_controlador()<br>_resolver REGLAS_CONTROLADOR, ctx<br>→ _minimo_costo"]]:::subrutina
 
-    CALC_N["Calcular número de paneles:\nnum_paneles = math.ceil(\n  (potencia_fv_kwp × 1_000.0)\n  / float(panel['potencia_w'])\n)\n→ Redondeo hacia arriba\n→ Siempre cubre Pfv"]:::proceso
+    DEC_PANEL{"¿Se seleccionó panel<br>con potencia_w?"}:::decision
 
-    N_NONE["num_paneles = None\n(no se encontró panel compatible)"]:::none_
+    CEIL[["math.ceil num_paneles<br>Pfv kWp × 1000<br>/ potencia_w del panel"]]:::subrutina
 
-    COSTO_B["precio_bomba = float(\n  bomba.get('precio_mxn') or 0\n) if bomba else 0.0"]:::proceso
+    COSTO[["Costo total = precio_bomba<br>+ precio_panel × num_paneles<br>+ precio_controlador"]]:::subrutina
 
-    COSTO_P["precio_paneles = float(\n  panel.get('precio_mxn') or 0\n) × num_paneles if panel else 0.0"]:::proceso
+    SALIDA[/"Resultado de selección:<br>bomba · panel · controlador<br>num_paneles · costo_estimado_mxn<br>potencia_fv_kwp · potencia_hidraulica_w"/]:::io
 
-    COSTO_C["precio_controlador = float(\n  controlador.get('precio_mxn') or 0\n) if controlador else 0.0"]:::proceso
-
-    TOTAL["costo_total = sum([\n  precio_bomba,\n  precio_paneles,\n  precio_controlador\n])"]:::proceso
-
-    SALIDA[/"SALIDA dict:\nbomba: dict | None\npanel: dict | None\ncontrolador: dict | None\nnum_paneles: int | None\ncosto_estimado_mxn: float\npotencia_fv_kwp: float\npotencia_hidraulica_w: float"/]:::io_out
-
-    FIN(["🔴 FIN"]):::terminal
+    FIN(["Fin"]):::terminal
 
     INICIO --> ENTRADA --> CTX
-    CTX --> SLD_B
-    CTX --> SLD_P
-    CTX --> SLD_C
+    CTX --> DB_B --> SLD_B
+    CTX --> DB_P --> SLD_P
+    CTX --> DB_C --> SLD_C
     SLD_B --> DEC_PANEL
     SLD_P --> DEC_PANEL
     SLD_C --> DEC_PANEL
-    DEC_PANEL -->|"Sí — hay panel con potencia"| CALC_N
-    DEC_PANEL -->|"No — sin panel"| N_NONE
-    CALC_N --> COSTO_B
-    N_NONE --> COSTO_B
-    COSTO_B --> COSTO_P --> COSTO_C --> TOTAL --> SALIDA --> FIN
+    DEC_PANEL -->|"Sí"| CEIL --> COSTO
+    DEC_PANEL -->|"No — sin panel"| COSTO
+    COSTO --> SALIDA --> FIN
       </div>
     </div>
   </div>
 
-  <!-- DIAGRAMA: NUM PANELES -->
+  <!-- DIAGRAMA 2: cálculo de paneles -->
   <div class="diagram-card">
     <div class="diagram-card-header">
-      <div class="section-icon icon-yellow">🔢</div>
-      <h3>Diagrama de flujo — Cálculo de número de paneles con math.ceil</h3>
-      <span class="file-ref">selector.py:268–271</span>
+      <div class="section-icon icon-yellow"><i class="fa-solid fa-solar-panel"></i></div>
+      <h3>Cálculo del número de paneles solares necesarios</h3>
+      <span class="file-ref">selector.py:267–272</span>
     </div>
     <div class="diagram-body">
       <div class="mermaid">
 flowchart TD
-    classDef terminal fill:#1a1a2e,stroke:#bc8cff,color:#e6edf3,rx:20
-    classDef proceso  fill:#0d2137,stroke:#58a6ff,color:#e6edf3
-    classDef decision fill:#2d1b00,stroke:#e3b341,color:#e6edf3
-    classDef io_in    fill:#162032,stroke:#bc8cff,color:#e6edf3
-    classDef io_out   fill:#1a472a,stroke:#3fb950,color:#e6edf3
+    classDef terminal  fill:#1a1a2e,stroke:#bc8cff,color:#e6edf3,rx:20
+    classDef proceso   fill:#0d2137,stroke:#58a6ff,color:#e6edf3
+    classDef io        fill:#162032,stroke:#bc8cff,color:#e6edf3
+    classDef subrutina fill:#2b1b3d,stroke:#bc8cff,color:#bc8cff
 
-    INICIO(["🟢 INICIO"]):::terminal
+    INICIO(["Inicio"]):::terminal
 
-    ENTRADA[/"ENTRADA:\npotencia_fv_kwp: float (kWp requeridos)\npanel['potencia_w']: float (W por panel)"/]:::io_in
+    ENTRADA[/"Datos de entrada:<br>potencia_fv_kwp necesaria<br>potencia_w de cada panel"/]:::io
 
-    CONV["Convertir kWp a Watts:\npfv_w = potencia_fv_kwp × 1_000.0"]:::proceso
+    CONV[["Convertir Pfv a Watts<br>Pfv kWp × 1 000"]]:::subrutina
 
-    DIV["Calcular paneles teóricos:\nteórico = pfv_w / panel['potencia_w']\n→ Resultado decimal (ej: 6.578)"]:::proceso
+    DIV[["Dividir Pfv_W entre potencia<br>del panel individual"]]:::subrutina
 
-    CEIL["Redondear hacia arriba:\nnum_paneles = math.ceil(teórico)\n→ Resultado entero (ej: 7)\n→ Garantiza cubrir Pfv siempre"]:::proceso
+    CEIL[["math.ceil — redondear arriba<br>Siempre un número entero de paneles<br>suficiente para cubrir la demanda"]]:::subrutina
 
-    DEC_EJEMPLO{"¿Ejemplo:\nPfv = 2.5 kWp\nPanel = 380 W?"}:::decision
+    EJEMPLO["Ejemplo numérico:<br>Si Pfv = 2.5 kWp y panel = 450 W<br>N = ceil 2500 / 450 = ceil 5.55 = 6"]:::proceso
 
-    EJEMPLO["2500 / 380 = 6.578...\nceil(6.578) = 7 paneles\n7 × 380 W = 2660 W = 2.66 kWp\n≥ 2.5 kWp ✅"]:::proceso
+    SALIDA[/"Resultado:<br>num_paneles — int<br>mínimo para cubrir Pfv"/]:::io
 
-    SALIDA[/"SALIDA:\nnum_paneles: int\n(entero — número de paneles del arreglo)"/]:::io_out
+    FIN(["Fin"]):::terminal
 
-    FIN(["🔴 FIN"]):::terminal
-
-    INICIO --> ENTRADA --> CONV --> DIV --> CEIL
-    CEIL --> DEC_EJEMPLO
-    DEC_EJEMPLO -->|"Sí (ilustración)"| EJEMPLO --> SALIDA
-    DEC_EJEMPLO -->|"No"| SALIDA
-    SALIDA --> FIN
+    INICIO --> ENTRADA --> CONV --> DIV --> CEIL --> EJEMPLO --> SALIDA --> FIN
       </div>
     </div>
   </div>
@@ -149,21 +153,26 @@ flowchart TD
 <footer>
   SIGRIEGO — Milpa Maya Yucatán &nbsp;·&nbsp;
   <a href="index.html">← Índice</a> &nbsp;·&nbsp;
-  <a href="08_idw_interpolacion.html">Siguiente: IDW Interpolación →</a>
+  <a href="08_idw_interpolacion.html">Siguiente: Interpolación IDW →</a>
 </footer>
 
 <script>
   mermaid.initialize({
     startOnLoad: true,
-    theme: 'dark',
+    theme: 'base',
     themeVariables: {
-      background: '#0d1117', primaryColor: '#1c2128',
-      primaryTextColor: '#e6edf3', primaryBorderColor: '#30363d',
-      lineColor: '#bc8cff', secondaryColor: '#161b22',
-      tertiaryColor: '#0d1117', edgeLabelBackground: '#161b22',
-      fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: '13px',
+      background: 'transparent',
+      primaryColor: 'var(--bg-card2)',
+      primaryTextColor: 'var(--text-primary)',
+      primaryBorderColor: 'var(--border)',
+      lineColor: 'var(--accent-blue)',
+      secondaryColor: 'var(--bg-card)',
+      tertiaryColor: 'var(--bg-dark)',
+      edgeLabelBackground: 'var(--bg-card)',
+      fontFamily: 'Outfit, Inter, Segoe UI, sans-serif',
+      fontSize: '14px',
     },
-    flowchart: { curve: 'linear', padding: 24, nodeSpacing: 50, rankSpacing: 55 },
+    flowchart: { curve: 'basis', padding: 28, nodeSpacing: 55, rankSpacing: 65 },
   });
 </script>
 <script src="https://cdn.jsdelivr.net/npm/panzoom@9.4.3/dist/panzoom.min.js"></script>
