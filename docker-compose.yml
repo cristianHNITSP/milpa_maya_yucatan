@@ -75,7 +75,7 @@ services:
     expose:
       - "5000"
     env_file:
-      - ./backend/.env.${FLASK_ENV}
+      - .env
     environment:
       DATABASE_URL: ${DATABASE_URL}
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
@@ -108,7 +108,7 @@ services:
     restart: unless-stopped
     command: celery -A app.tasks.celery_app worker --loglevel=info
     env_file:
-      - ./backend/.env.${FLASK_ENV}
+      - .env
     environment:
       DATABASE_URL: ${DATABASE_URL}
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
@@ -134,7 +134,7 @@ services:
     restart: unless-stopped
     command: celery -A app.tasks.celery_app beat --loglevel=info -s /tmp/celerybeat-schedule
     env_file:
-      - ./backend/.env.${FLASK_ENV}
+      - .env
     environment:
       DATABASE_URL: ${DATABASE_URL}
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
