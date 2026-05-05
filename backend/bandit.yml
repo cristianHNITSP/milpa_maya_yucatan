@@ -1,0 +1,11 @@
+# Configuración de Bandit para SIMDES
+targets:
+    - "app"
+exclude_dirs:
+    - "tests"
+    - "migrations"
+    - "__pycache__"
+
+# Opcional: ignorar ciertos tests de seguridad si hay falsos positivos conocidos
+# skips:
+#    - B101 # assert_used (útil si usas asserts solo para validaciones internas no críticas)

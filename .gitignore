@@ -136,10 +136,13 @@ ehthumbs.db
 # media/
 .aider*
 
+/diagramas_funcionales
+
 # Project specific
+diagramas_topo_infra_seg/
+diagramas_infra_seguridad/
 diagramas_funcionales/
-tools/
-Informe_Tecnico_Backend_Real_v2.pdf
+
 diagramas_funcionales/01_pipeline_funcional.html
 diagramas_funcionales/01_pipeline_funcional.html
 diagramas_funcionales/02_generador_lazy.html
@@ -152,4 +155,5 @@ diagramas_funcionales/08_idw_interpolacion.html
 diagramas_funcionales/index.html
 diagramas_funcionales/_base.css
 diagramas_funcionales/_controls.js
-devcontainer.json
+informes/
+

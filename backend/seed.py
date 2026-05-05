@@ -490,19 +490,8 @@ PANELES_SOLARES = [
     ('Seraphim', '530 STC', 530, 'Monocristalino', 43.5, 12.2, 51.8, 12.9, 21.0, 2.5, 4992.00),
 ]
 
-# ─── Catálogo: Tuberías PVC (estándar para riego)
-# (clave, nombre, diametro_mm, coef_hazen_williams, presion_max_bar)
-TUBERIAS = [
-    # (clave, nombre, diametro_mm, coef_hazen_williams, presion_max_bar, precio_m_mxn)
-    ('PVC-1/2',   'PVC 1/2"',    15.88,  150.0,  16.0, 18.50),
-    ('PVC-3/4',   'PVC 3/4"',    22.22,  150.0,  16.0, 24.00),
-    ('PVC-1',     'PVC 1"',      28.58,  150.0,  12.0, 38.50),
-    ('PVC-1-1/4', 'PVC 1-1/4"', 34.93,  150.0,  12.0, 55.00),
-    ('PVC-1-1/2', 'PVC 1-1/2"', 41.28,  150.0,  10.0, 72.00),
-    ('PVC-2',     'PVC 2"',      53.98,  150.0,  10.0, 110.00),
-    ('PVC-3',     'PVC 3"',      80.96,  150.0,   8.0, 220.00),
-]
 # fmt: on
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -516,7 +505,7 @@ def seed():
         IrradiacionMunicipio, EvaporacionMunicipio,
         Pozo, PozoMedicion,
     )
-    from app.catalogo.models import Controlador, Bomba, PanelSolar, Tuberia
+    from app.catalogo.models import Controlador, Bomba, PanelSolar
     from app.calculos.models import DatoReferenciaMensual
     from datetime import date as _date
 
@@ -692,7 +681,6 @@ def seed():
     Bomba.query.delete()
     PanelSolar.query.delete()
     Controlador.query.delete()
-    Tuberia.query.delete()
     db.session.commit()
 
     # ── 8. Controladores ─────────────────────────────────────────
@@ -755,19 +743,8 @@ def seed():
         paneles_created += 1
     print(f"[10] Paneles solares: {paneles_created} creados")
 
-    # ── 11. Tuberías PVC ─────────────────────────────────────────
-    tuberias_created = 0
-    for clave, nombre, diam, hazen, pmax, precio in TUBERIAS:
-        if Tuberia.query.filter_by(clave=clave).first():
-            continue
-        obj = Tuberia(
-            clave=clave, nombre=nombre,
-            diametro_mm=diam, coef_hazen_williams=hazen,
-            presion_max_bar=pmax, precio_m_mxn=precio, activo=True,
-        )
-        db.session.add(obj)
-        tuberias_created += 1
-    print(f"[11] Tuberías: {tuberias_created} creadas")
+    print(f"[10] Paneles solares: {paneles_created} creados")
+
 
     # ── 12. Roles base ───────────────────────────────────────────
     from app.auth.models import Rol, Usuario, UsuarioRol

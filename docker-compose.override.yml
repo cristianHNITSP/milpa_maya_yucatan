@@ -1,0 +1,9 @@
+# docker-compose.override.yml — sólo desarrollo local (Docker Compose la carga
+# automáticamente junto con docker-compose.yml). Publica el API en localhost
+# para que las tools/HTML y los tests directos puedan llegar al backend sin
+# pasar por Nginx. En producción, NO copiar este archivo al servidor.
+
+services:
+  simdes-api:
+    ports:
+      - "127.0.0.1:5000:5000"

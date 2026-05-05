@@ -1,0 +1,8 @@
+openapi: "3.0.0"
+info:
+  title: "Milpa Maya Yucatán API"
+  description: "Documentación técnica del Backend (RF-07). Framework: Flask + OpenAPI 3.0"
+  version: "1.0.0"
+
+# Este archivo es principalmente informativo para exportar.
+# Para el API en vivo, visite /api/swagger.json

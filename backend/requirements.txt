@@ -1,7 +1,7 @@
 # Web framework
-Flask==3.0.3
+Flask==3.1.3
 flask-jwt-extended==4.6.0
-Flask-CORS==4.0.1
+Flask-CORS==6.0.0
 Flask-Caching==2.3.0
 flask-talisman==1.1.0      # OWASP: headers de seguridad (HSTS, CSP, X-Frame, nosniff)
 Flask-Limiter==3.8.0       # OWASP: rate limiting contra brute-force y DoS
@@ -14,21 +14,21 @@ GeoAlchemy2==0.15.1
 psycopg2-binary==2.9.9     # PostgreSQL driver
 
 # GIS / Spatial analysis
-geopandas==0.14.4
+geopandas==1.0.1
 shapely==2.0.4
 pyproj==3.6.1
-fiona==1.9.6
+fiona==1.10.1
 
 # Validation / Serialization
-marshmallow==3.21.3
+marshmallow==3.26.2
 marshmallow-geojson==1.0.0
 
 # Server (producción)
 gunicorn==22.0.0
 
 # Utilities
-python-dotenv==1.0.1
-Werkzeug==3.0.3
+python-dotenv==1.2.2
+Werkzeug==3.1.6
 
 # Observabilidad — FCAPS-P Desempeño (SCA-1002 §3)
 prometheus-flask-exporter==0.23.1   # métricas HTTP: latencia, req/s, errores por endpoint
@@ -38,3 +38,8 @@ pip-audit==2.7.3                    # escanea CVEs en dependencias instaladas; c
 
 # Documentación — OpenAPI / Swagger UI (RF-07)
 flasgger==0.9.7.1                   # Generación automática de Swagger UI a partir de docstrings
+
+# Background tasks & External APIs
+celery==5.4.0
+redis==5.0.4
+requests==2.32.4

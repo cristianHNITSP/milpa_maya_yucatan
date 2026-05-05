@@ -46,6 +46,21 @@ services:
       start_period: 30s
 
   # ────────────────────────────────────────────────────────────────────────────
+  # Redis — Broker para Celery y Caché
+  # ────────────────────────────────────────────────────────────────────────────
+  simdes-redis:
+    container_name: simdes-redis
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ────────────────────────────────────────────────────────────────────────────
   # API — Flask (dev) / Gunicorn (prod)
   # ────────────────────────────────────────────────────────────────────────────
   simdes-api:
@@ -54,20 +69,26 @@ services:
       context: ./backend
       target: ${DOCKER_TARGET}
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:5000:5000"   # Accesible localmente para desarrollo
+    # SEGURIDAD: en prod, el tráfico entra exclusivamente por Nginx vía red
+    # interna `internal`. NO se publican puertos al host. Para acceso directo
+    # en desarrollo, usar docker-compose.override.yml (carga automática).
+    expose:
+      - "5000"
     env_file:
       - ./backend/.env.${FLASK_ENV}
     environment:
       DATABASE_URL: ${DATABASE_URL}
+      CELERY_BROKER_URL: redis://simdes-redis:6379/0
+      CELERY_RESULT_BACKEND: redis://simdes-redis:6379/0
       FLASK_APP: run.py
     volumes:
-      # Dev: monta el código fuente para hot-reload
       - ${CODE_VOLUME}:/app
     networks:
       - internal
     depends_on:
       simdes-db:
+        condition: service_healthy
+      simdes-redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/api/health')\""]
@@ -75,6 +96,55 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Celery Worker — Procesamiento asíncrono (ETL Penman-Monteith)
+  # ────────────────────────────────────────────────────────────────────────────
+  simdes-worker:
+    container_name: simdes-worker
+    build:
+      context: ./backend
+      target: ${DOCKER_TARGET}
+    restart: unless-stopped
+    command: celery -A app.tasks.celery_app worker --loglevel=info
+    env_file:
+      - ./backend/.env.${FLASK_ENV}
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      CELERY_BROKER_URL: redis://simdes-redis:6379/0
+      CELERY_RESULT_BACKEND: redis://simdes-redis:6379/0
+    volumes:
+      - ${CODE_VOLUME}:/app
+    networks:
+      - internal
+    depends_on:
+      simdes-db:
+        condition: service_healthy
+      simdes-redis:
+        condition: service_healthy
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Celery Beat — Programador de tareas (Actualización mensual)
+  # ────────────────────────────────────────────────────────────────────────────
+  simdes-beat:
+    container_name: simdes-beat
+    build:
+      context: ./backend
+      target: ${DOCKER_TARGET}
+    restart: unless-stopped
+    command: celery -A app.tasks.celery_app beat --loglevel=info -s /tmp/celerybeat-schedule
+    env_file:
+      - ./backend/.env.${FLASK_ENV}
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      CELERY_BROKER_URL: redis://simdes-redis:6379/0
+    volumes:
+      - ${CODE_VOLUME}:/app
+    networks:
+      - internal
+    depends_on:
+      simdes-redis:
+        condition: service_healthy
 
   # ────────────────────────────────────────────────────────────────────────────
   # Nginx — Reverse proxy + TLS 1.3 + headers de seguridad

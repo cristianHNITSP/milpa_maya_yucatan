@@ -8,6 +8,14 @@ class BaseConfig:
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "jwt-change-me")
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=1)
     JWT_REFRESH_TOKEN_EXPIRES = timedelta(days=30)
+    
+    # ── JWT Cookies & CSRF (Seguridad Owasp A01/A07) ─────────────────────────
+    JWT_TOKEN_LOCATION = ["cookies"]
+    JWT_COOKIE_CSRF_PROTECT = True
+    JWT_CSRF_IN_COOKIES = True
+    # Por defecto para dev local (HTTP)
+    JWT_COOKIE_SECURE = False
+    JWT_COOKIE_SAMESITE = "Lax"
 
     # ── Pool de conexiones PostgreSQL ─────────────────────────────────────────
     # pool_pre_ping: descarta conexiones muertas antes de usarlas
@@ -39,6 +47,7 @@ class BaseConfig:
 
 class DevelopmentConfig(BaseConfig):
     DEBUG = True
+    ENABLE_SWAGGER = True
     # Aumentamos límites en dev para ráfagas del simulador (12 meses x click)
     RATELIMIT_DEFAULT = "2000 per day;500 per hour"
     SQLALCHEMY_DATABASE_URI = os.getenv(
@@ -49,9 +58,20 @@ class DevelopmentConfig(BaseConfig):
 
 class ProductionConfig(BaseConfig):
     DEBUG = False
-    SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL")
+    # Secretos: en prod NO hay default. Si la env no está, fallar al arrancar.
+    SECRET_KEY = os.environ["SECRET_KEY"]
+    JWT_SECRET_KEY = os.environ["JWT_SECRET_KEY"]
+    SQLALCHEMY_DATABASE_URI = os.environ["DATABASE_URL"]
     # En producción CORS solo permite el dominio del frontend
     CORS_ORIGINS = [o for o in os.getenv("CORS_ORIGINS", "").split(",") if o]
+    if not CORS_ORIGINS:
+        raise RuntimeError("CORS_ORIGINS no configurado en producción")
+
+    # En producción (Cross-Origin), las cookies deben ser Secure y SameSite=None
+    JWT_COOKIE_SECURE = True
+    JWT_COOKIE_SAMESITE = "None"
+    # Swagger desactivado salvo opt-in explícito
+    ENABLE_SWAGGER = os.getenv("ENABLE_SWAGGER", "false").lower() == "true"
     # Rate limiting con Redis en producción (persistente entre reinicios del contenedor)
     # LIMITER_STORAGE_URI = "redis://redis:6379/0"  # habilitar si se agrega Redis
     # CACHE_TYPE = "RedisCache"

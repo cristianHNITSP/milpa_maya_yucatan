@@ -90,25 +90,19 @@ def create_app(env: str | None = None) -> Flask:
     jwt.init_app(app)
     cache.init_app(app)
     limiter.init_app(app)
-    # Swagger (OpenAPI)
-    Swagger(app, template={
-        "info": {
-            "title": "Milpa Maya Yucatán API",
-            "description": "Documentación técnica del Backend (RF-07)",
-            "version": "1.0.0"
-        },
-        "securityDefinitions": {
-            "Bearer": {
-                "type": "apiKey",
-                "name": "Authorization",
-                "in": "header",
-                "description": "JWT Authorization header using the Bearer scheme. Example: \"Authorization: Bearer {token}\""
-            }
-        },
-        "security": [
-            {"Bearer": []}
-        ]
-    })
+
+    # ── JWT Blocklist — OWASP A07 ─────────────────────────────────────────────
+    # Permite revocar access tokens al instante (logout, cambio de password).
+    # El callback se consulta en cada request protegido por @jwt_required.
+    @jwt.token_in_blocklist_loader
+    def _check_blocklist(jwt_header, jwt_payload):
+        from app.auth.models import TokenBlocklist
+        jti = jwt_payload["jti"]
+        return db.session.query(TokenBlocklist.id).filter_by(jti=jti).first() is not None
+    # Swagger (OpenAPI 3.0) — sólo si está habilitado (Dev=True, Prod=opt-in)
+    if app.config.get("ENABLE_SWAGGER", app.config.get("DEBUG", False)):
+        from .swagger_spec import swagger_template, swagger_config
+        Swagger(app, config=swagger_config, template=swagger_template)
     # include_schemas=True → Alembic detecta tablas en esquemas no-public (gis, parcelas, etc.)
     migrate.init_app(app, db, configure_args={"include_schemas": True})
     # CORS — en desarrollo permite file://, localhost y el frontend React
@@ -121,7 +115,10 @@ def create_app(env: str | None = None) -> Flask:
         "http://127.0.0.1:3000",
         "http://localhost:5173",   # Vite default port
     ])
-    CORS(app, resources={r"/api/*": {"origins": _cors_origins}})
+    CORS(app, resources={r"/api/*": {
+        "origins": _cors_origins,
+        "supports_credentials": True
+    }})
 
     # Registrar todos los modelos en metadata de SQLAlchemy (necesario para Flask-Migrate)
     # Usamos importlib para no re-bindear el nombre local `app` (que apuntaría al módulo)
@@ -153,6 +150,9 @@ def create_app(env: str | None = None) -> Flask:
     # /api/auth/login    — 10 intentos/minuto (brute-force mitigation, OWASP A07)
     # /api/auth/register — 5 registros/minuto (spam/abuse mitigation)
     limiter.limit("10 per minute")(auth_bp)
+    # Límite específico más estricto en /register (anti-abuso)
+    if "auth.register" in app.view_functions:
+        limiter.limit("5 per minute")(app.view_functions["auth.register"])
 
     # Error handlers
     from app.common.error_handlers import register_error_handlers
