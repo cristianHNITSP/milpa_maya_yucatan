@@ -16,6 +16,7 @@ class BaseConfig:
     # Por defecto para dev local (HTTP)
     JWT_COOKIE_SECURE = False
     JWT_COOKIE_SAMESITE = "Lax"
+    JWT_COOKIE_PARTITIONED = False  # Requiere Secure=True
 
     # ── Pool de conexiones PostgreSQL ─────────────────────────────────────────
     # pool_pre_ping: descarta conexiones muertas antes de usarlas
@@ -69,6 +70,7 @@ class ProductionConfig(BaseConfig):
     # En producción (Cross-Origin), las cookies deben ser Secure y SameSite=None
     JWT_COOKIE_SECURE = True
     JWT_COOKIE_SAMESITE = "None"
+    JWT_COOKIE_PARTITIONED = True   # OWASP: CHIPS (Cookies Having Independent Partitioned State)
     # Swagger desactivado salvo opt-in explícito
     ENABLE_SWAGGER = os.getenv("ENABLE_SWAGGER", "false").lower() == "true"
     # Rate limiting con Redis en producción (persistente entre reinicios del contenedor)

@@ -48,14 +48,15 @@ def create_app(env: str | None = None) -> Flask:
     #   • Referrer-Policy               — limita info en cabecera Referer
     #   • Content-Security-Policy       — restringe orígenes de recursos
     #
-    # ¿Por qué NO se necesitan tokens CSRF?
-    #   Esta API es 100% stateless: los tokens JWT se envían en la cabecera
-    #   "Authorization: Bearer <token>", NO en cookies.
-    #   Los ataques CSRF explotan que el navegador incluye cookies automáticamente
-    #   en peticiones cross-site. Como los tokens JWT están en el header
-    #   Authorization (no en cookies), el navegador NUNCA los incluye de forma
-    #   automática en peticiones originadas desde otro dominio.
-    #   Referencia: OWASP CSRF Prevention Cheat Sheet §Stateless APIs.
+    # ¿Cómo se maneja la seguridad de sesión y CSRF? (OWASP A01/A07)
+    #   Esta API utiliza cookies HttpOnly para almacenar los tokens JWT.
+    #   Para mitigar ataques CSRF (Cross-Site Request Forgery):
+    #     1. Las cookies se configuran con SameSite=Lax (dev) o None (prod).
+    #     2. Se utiliza el patrón "Double Submit Cookie": el backend envía un
+    #        token CSRF en una cookie no-HttpOnly y el cliente lo reenvía en
+    #        la cabecera X-CSRF-TOKEN en cada petición que muta estado.
+    #     3. En producción, se activa el atributo 'Partitioned' (CHIPS) para
+    #        compatibilidad con las nuevas políticas de cookies de Chrome.
     #
     # force_https=False en desarrollo (HTTP local); en producción Nginx maneja
     # la redirección 80→443 antes de que la petición llegue a Flask.
@@ -98,6 +99,28 @@ def create_app(env: str | None = None) -> Flask:
     jwt.init_app(app)
     cache.init_app(app)
     limiter.init_app(app)
+
+    @app.after_request
+    def handle_cookies_security(response):
+        """
+        Asegura que las cookies de JWT cumplan con CHIPS (Partitioned) en producción.
+        Esto previene que Chrome las rechace en contextos cross-site (como GitHub Pages).
+        """
+        if app.config.get("JWT_COOKIE_SAMESITE") == "None" and app.config.get("JWT_COOKIE_PARTITIONED"):
+            # Recorremos los headers de Set-Cookie y añadimos Partitioned si falta
+            cookies = response.headers.getlist("Set-Cookie")
+            if cookies:
+                response.headers.remove("Set-Cookie")
+                for cookie in cookies:
+                    # Solo aplicamos a cookies de acceso o CSRF para no afectar otras
+                    if any(x in cookie for x in ["token", "csrf"]):
+                        if "Partitioned" not in cookie:
+                            # Aseguramos que termine en punto y coma si no lo tiene
+                            if not cookie.strip().endswith(";"):
+                                cookie += ";"
+                            cookie += " Partitioned"
+                    response.headers.add("Set-Cookie", cookie)
+        return response
 
     # ── JWT Blocklist — OWASP A07 ─────────────────────────────────────────────
     # Permite revocar access tokens al instante (logout, cambio de password).

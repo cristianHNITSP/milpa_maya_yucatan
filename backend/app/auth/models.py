@@ -137,6 +137,21 @@ class Usuario(db.Model):
     sesiones = db.relationship("Sesion", back_populates="usuario")
 
     def to_dict(self) -> dict:
+        # Determinar rol y nivel actual para la UI
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        
+        # Obtenemos el rol de mayor nivel que esté vigente
+        rol_info = {"rol": "sin_rol", "nivel": 0}
+        if self.roles:
+            vigentes = [
+                ur for ur in self.roles 
+                if ur.valido_desde <= now and (ur.valido_hasta is None or ur.valido_hasta >= now)
+            ]
+            if vigentes:
+                mejor = max(vigentes, key=lambda a: a.rol.nivel)
+                rol_info = {"rol": mejor.rol.clave, "nivel": mejor.rol.nivel}
+
         return {
             "id": self.id,
             "uuid": str(self.uuid),
@@ -150,6 +165,8 @@ class Usuario(db.Model):
             "organizacion": self.organizacion,
             "idioma": self.idioma,
             "zona_horaria": self.zona_horaria,
+            "rol": rol_info["rol"],
+            "nivel": rol_info["nivel"],
             "activo": self.activo,
             "ultimo_login": self.ultimo_login.isoformat() if self.ultimo_login else None,
             "created_at": self.created_at.isoformat(),
