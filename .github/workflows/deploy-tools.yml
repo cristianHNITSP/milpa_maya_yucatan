@@ -5,6 +5,7 @@ on:
     branches: [ main ]
     paths:
       - 'tools/**'
+      - '.github/workflows/deploy-tools.yml'
   workflow_dispatch:
 
 permissions:
