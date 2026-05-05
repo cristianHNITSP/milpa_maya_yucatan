@@ -1,5 +1,5 @@
 """
-Helper de auditoría — SIGRIEGO.
+Helper de auditoría — SIMDES.
 
 Conforme a:
   • OWASP A09 — Logging y Monitoreo insuficiente (DOC4 CIB-2402)

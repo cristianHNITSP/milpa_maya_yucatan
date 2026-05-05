@@ -87,6 +87,7 @@ class Municipio(db.Model):
     geom = db.Column(Geometry(geometry_type="MULTIPOLYGON", srid=4326), nullable=True)
     centroide = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
     area_km2 = db.Column(db.Numeric(10, 2), nullable=True)
+    et0_anual = db.Column(db.Numeric(10, 2), nullable=True)  # ET0 acumulada anual (mm)
 
     estado = db.relationship("Estado", back_populates="municipios")
 
@@ -294,3 +295,55 @@ class PozoMedicion(db.Model):
 
     def __repr__(self):
         return f"<PozoMedicion pozo={self.pozo_id} fecha={self.fecha_medicion}>"
+
+
+# ─────────────────────────────────────────────────────────────
+# gis.historico_et0_municipio
+# ─────────────────────────────────────────────────────────────
+
+class HistoricoET0(db.Model):
+    __tablename__ = "historico_et0_municipio"
+    __table_args__ = (
+        db.Index("ix_historico_et0_municipio_id", "municipio_id"),
+        {"schema": "gis"},
+    )
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    municipio_id = db.Column(
+        db.Integer, db.ForeignKey("gis.municipio.id", ondelete="CASCADE"), nullable=False
+    )
+    valor_et0_anual = db.Column(db.Numeric(10, 2), nullable=False)
+    anio_referencia = db.Column(db.SmallInteger, nullable=False)
+    configuracion_calculo = db.Column(db.JSON, nullable=True)  # Metadata de la fórmula
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    municipio = db.relationship("Municipio")
+
+# ─────────────────────────────────────────────────────────────
+# gis.climatologia_et0_municipio
+# ─────────────────────────────────────────────────────────────
+
+class ClimatologiaET0(db.Model):
+    __tablename__ = "climatologia_et0_municipio"
+    __table_args__ = (
+        db.UniqueConstraint("municipio_id", "mes", name="uq_climatologia_et0_mes"),
+        db.Index("ix_climatologia_eto_municipio_id", "municipio_id"),
+        {"schema": "gis"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    municipio_id = db.Column(
+        db.Integer, db.ForeignKey("gis.municipio.id", ondelete="CASCADE"), nullable=False
+    )
+    mes = db.Column(db.SmallInteger, nullable=False)  # 1-12
+    valor = db.Column(db.Numeric(6, 2), nullable=False) # mm/mes (ET0)
+    precipitacion = db.Column(db.Numeric(6, 2), nullable=True) # mm/mes (Lluvia)
+    
+    municipio = db.relationship("Municipio")
+
+    def __repr__(self):
+        return f"<ClimatologiaET0 mun={self.municipio_id} mes={self.mes} val={self.valor}>"

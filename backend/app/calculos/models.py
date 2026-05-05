@@ -24,7 +24,7 @@ class ProyectoDimensionamiento(db.Model):
         db.Index("ix_proyecto_bomba_id", "bomba_id"),
         db.Index("ix_proyecto_panel_id", "panel_id"),
         db.Index("ix_proyecto_controlador_id", "controlador_id"),
-        db.Index("ix_proyecto_tuberia_id", "tuberia_id"),
+        db.Index("ix_proyecto_controlador_id", "controlador_id"),
         {"schema": "calculos"},
     )
 
@@ -55,9 +55,7 @@ class ProyectoDimensionamiento(db.Model):
     controlador_id = db.Column(
         db.Integer, db.ForeignKey("catalogo.controlador.id", ondelete="SET NULL"), nullable=True
     )
-    tuberia_id = db.Column(
-        db.Integer, db.ForeignKey("catalogo.tuberia.id", ondelete="SET NULL"), nullable=True
-    )
+
     calibre_cable_awg = db.Column(db.SmallInteger, nullable=True)
     costo_total_mxn = db.Column(db.Numeric(12, 2), nullable=True)
     estado_proyecto = db.Column(db.String(20), nullable=False, default="borrador")
@@ -79,7 +77,7 @@ class ProyectoDimensionamiento(db.Model):
     bomba = db.relationship("Bomba")
     panel = db.relationship("PanelSolar")
     controlador = db.relationship("Controlador")
-    tuberia = db.relationship("Tuberia")
+
     resultados = db.relationship("ResultadoCalculo", back_populates="proyecto")
 
     def to_dict(self) -> dict:

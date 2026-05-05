@@ -1,6 +1,15 @@
-from flask import jsonify
+from flask import jsonify, current_app
 from flask_jwt_extended.exceptions import NoAuthorizationError, InvalidHeaderError
 from jwt.exceptions import ExpiredSignatureError, DecodeError
+
+
+def safe_500(context: str):
+    """Loguea la excepción internamente y devuelve un JSON genérico 500.
+    Evita filtrar stacktraces o mensajes internos al cliente (OWASP A05/A09).
+    Debe llamarse desde un bloque ``except`` activo.
+    """
+    current_app.logger.exception("Error interno: %s", context)
+    return jsonify({"error": "Error interno del servidor"}), 500
 
 
 def register_error_handlers(app):

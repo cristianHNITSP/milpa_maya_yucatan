@@ -1,5 +1,5 @@
 """
-Decoradores de autorización — SIGRIEGO.
+Decoradores de autorización — SIMDES.
 
 Implementa RBAC (Role-Based Access Control) conforme a:
   • DOC4 CIB-2402 §3 Capa 3 — Autenticación y Autorización

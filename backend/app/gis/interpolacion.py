@@ -98,6 +98,54 @@ def interpolar_evaporacion(lat: float, lon: float, mes: int, n: int = 6) -> floa
     return _idw([(r.valor, r.dist_m) for r in rows])
 
 
+def interpolar_precipitacion(lat: float, lon: float, mes: int, n: int = 6) -> float | None:
+    """
+    IDW de precipitación mensual (mm) para el mes indicado.
+    Usa los N municipios más cercanos con datos de precipitación.
+    """
+    if not (1 <= mes <= 12):
+        raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
+
+    sql = text("""
+        SELECT precipitacion::float AS valor,
+               ST_Distance(
+                   ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
+                   m.centroide::geography
+               ) AS dist_m
+        FROM gis.climatologia_et0_municipio c
+        JOIN gis.municipio m ON m.id = c.municipio_id
+        WHERE c.precipitacion IS NOT NULL AND c.mes = :mes
+        ORDER BY dist_m
+        LIMIT :n
+    """)
+    rows = db.session.execute(sql, {"lat": lat, "lon": lon, "n": n, "mes": mes}).fetchall()
+    return _idw([(r.valor, r.dist_m) for r in rows])
+
+
+def interpolar_et0(lat: float, lon: float, mes: int, n: int = 6) -> float | None:
+    """
+    IDW de ET0 mensual (mm) para el mes indicado.
+    Usa los N municipios más cercanos con datos de ET0.
+    """
+    if not (1 <= mes <= 12):
+        raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
+
+    sql = text("""
+        SELECT valor::float AS valor,
+               ST_Distance(
+                   ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
+                   m.centroide::geography
+               ) AS dist_m
+        FROM gis.climatologia_et0_municipio c
+        JOIN gis.municipio m ON m.id = c.municipio_id
+        WHERE c.valor IS NOT NULL AND c.mes = :mes
+        ORDER BY dist_m
+        LIMIT :n
+    """)
+    rows = db.session.execute(sql, {"lat": lat, "lon": lon, "n": n, "mes": mes}).fetchall()
+    return _idw([(r.valor, r.dist_m) for r in rows])
+
+
 def interpolar_nivel_freatico(lat: float, lon: float, n: int = 8) -> float | None:
     """
     IDW del nivel estático freático (m) usando la última medición de cada pozo.
@@ -139,7 +187,7 @@ def interpolar_nivel_freatico(lat: float, lon: float, n: int = 8) -> float | Non
 
 def clima_punto(lat: float, lon: float, mes: int) -> dict:
     """
-    Devuelve los tres valores climáticos interpolados para un punto y mes dados.
+    Devuelve los cinco valores climáticos interpolados para un punto y mes dados.
 
     Returns:
         {
@@ -149,6 +197,8 @@ def clima_punto(lat: float, lon: float, mes: int) -> dict:
             "nombre_mes": str,
             "irradiacion_hsp": float | None,   # kWh/m²/día
             "evaporacion_mm": float | None,     # mm/mes
+            "precipitacion_mm": float | None,   # mm/mes
+            "et0_mm": float | None,             # mm/mes
             "nivel_freatico_m": float | None,   # metros de profundidad
         }
     """
@@ -159,6 +209,8 @@ def clima_punto(lat: float, lon: float, mes: int) -> dict:
         "nombre_mes": NOMBRES_MES.get(mes, ""),
         "irradiacion_hsp": interpolar_irradiacion(lat, lon, mes),
         "evaporacion_mm": interpolar_evaporacion(lat, lon, mes),
+        "precipitacion_mm": interpolar_precipitacion(lat, lon, mes),
+        "et0_mm": interpolar_et0(lat, lon, mes),
         "nivel_freatico_m": interpolar_nivel_freatico(lat, lon),
     }
 

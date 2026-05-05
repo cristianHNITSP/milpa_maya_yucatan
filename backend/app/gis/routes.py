@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 
 from app import cache
@@ -21,6 +21,8 @@ from app.gis.raster import (
     raster_evaporacion,
     raster_nivel_freatico,
     raster_aptitud,
+    raster_precipitacion,
+    raster_et0,
 )
 from app.gis.analisis import (
     sjoin_parcelas_municipios,
@@ -31,6 +33,9 @@ from app.gis.analisis import (
     correlacion_clima,
 )
 from app.common.decorators import admin_required, NIVEL_ADMIN
+from app.common.maintenance import check_maintenance
+from app.common.error_handlers import safe_500
+from app.gis.schemas import validar_geometry
 
 gis_bp = Blueprint("gis", __name__)
 
@@ -42,6 +47,27 @@ gis_bp = Blueprint("gis", __name__)
 @gis_bp.get("/parcelas")
 @jwt_required()
 def listar_parcelas():
+    """
+    Lista las parcelas del usuario actual (o todas si es admin).
+    ---
+    get:
+      summary: Lista parcelas
+      tags: [Parcelas]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  parcelas:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ParcelaSchema'
+    """
     claims = get_jwt()
     identity = int(get_jwt_identity())
 
@@ -56,6 +82,33 @@ def listar_parcelas():
 @gis_bp.post("/parcelas")
 @jwt_required()
 def crear_parcela():
+    """
+    Crea una nueva parcela.
+    ---
+    post:
+      summary: Crea parcela
+      tags: [Parcelas]
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParcelaInputSchema'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  parcela:
+                    $ref: '#/components/schemas/ParcelaSchema'
+        '400':
+          description: Request inválido
+    """
     identity = int(get_jwt_identity())
     data = request.get_json(silent=True) or {}
 
@@ -64,6 +117,10 @@ def crear_parcela():
 
     if not geojson_geom or not nombre:
         return jsonify({"error": "nombre y geometry (GeoJSON) son requeridos"}), 400
+
+    err = validar_geometry(geojson_geom)
+    if err:
+        return jsonify({"error": "GeoJSON inválido", "detalle": err}), 400
 
     area_ha = calcular_area_ha(geojson_geom)
 
@@ -87,6 +144,29 @@ def crear_parcela():
 @gis_bp.delete("/parcelas/<int:parcela_id>")
 @jwt_required()
 def eliminar_parcela(parcela_id: int):
+    """
+    Elimina una parcela.
+    ---
+    delete:
+      summary: Eliminar parcela
+      tags: [Parcelas]
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: parcela_id
+          schema:
+            type: integer
+          required: true
+          description: ID de la parcela
+      responses:
+        '200':
+          description: Parcela eliminada exitosamente
+        '403':
+          description: Sin permisos para eliminar
+        '404':
+          description: Parcela no encontrada
+    """
     claims = get_jwt()
     identity = int(get_jwt_identity())
 
@@ -109,10 +189,44 @@ def eliminar_parcela(parcela_id: int):
 @gis_bp.post("/analysis/area")
 @jwt_required()
 def calcular_area():
+    """
+    Calcula el área en hectáreas de una geometría GeoJSON.
+    ---
+    post:
+      summary: Calcular área
+      tags: [Análisis GIS]
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                geometry:
+                  type: object
+                  description: GeoJSON Geometry
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  area_ha:
+                    type: number
+        '400':
+          description: geometry requerida
+    """
     data = request.get_json(silent=True) or {}
     geojson_geom = data.get("geometry")
     if not geojson_geom:
         return jsonify({"error": "geometry requerida"}), 400
+    err = validar_geometry(geojson_geom)
+    if err:
+        return jsonify({"error": "GeoJSON inválido", "detalle": err}), 400
     area = calcular_area_ha(geojson_geom)
     return jsonify({"area_ha": area}), 200
 
@@ -120,11 +234,50 @@ def calcular_area():
 @gis_bp.post("/analysis/buffer")
 @jwt_required()
 def generar_buffer():
+    """
+    Genera un buffer alrededor de una geometría.
+    ---
+    post:
+      summary: Generar buffer
+      tags: [Análisis GIS]
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                geometry:
+                  type: object
+                  description: GeoJSON Geometry
+                distancia_m:
+                  type: number
+                  default: 50
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  buffer_geometry:
+                    type: object
+                    description: GeoJSON Geometry resultante
+        '400':
+          description: geometry requerida
+    """
     data = request.get_json(silent=True) or {}
     geojson_geom = data.get("geometry")
     distancia_m = float(data.get("distancia_m", 50))
     if not geojson_geom:
         return jsonify({"error": "geometry requerida"}), 400
+    err = validar_geometry(geojson_geom)
+    if err:
+        return jsonify({"error": "GeoJSON inválido", "detalle": err}), 400
+    distancia_m = max(0.0, min(distancia_m, 100_000.0))   # clamp anti-DoS
     buffer_geom = buffer_parcela(geojson_geom, distancia_m)
     return jsonify({"buffer_geometry": buffer_geom}), 200
 
@@ -133,10 +286,56 @@ def generar_buffer():
 @jwt_required()
 @admin_required
 def detectar_superposicion():
+    """
+    Detecta superposiciones entre múltiples parcelas.
+    ---
+    post:
+      summary: Detectar superposiciones
+      tags: [Análisis GIS]
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                parcelas:
+                  type: array
+                  items:
+                    type: object
+                    description: Objeto de parcela con geometry
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  conflictos:
+                    type: array
+                    items:
+                      type: object
+                  total:
+                    type: integer
+        '400':
+          description: Se necesitan al menos 2 parcelas
+    """
     data = request.get_json(silent=True) or {}
     parcelas = data.get("parcelas", [])
     if len(parcelas) < 2:
         return jsonify({"error": "Se necesitan al menos 2 parcelas"}), 400
+    if len(parcelas) > 500:
+        return jsonify({"error": "Demasiadas parcelas (máx 500)"}), 400
+    for i, p in enumerate(parcelas):
+        geom = p.get("geometry") if isinstance(p, dict) else None
+        if not geom:
+            return jsonify({"error": f"Parcela #{i}: geometry faltante"}), 400
+        err = validar_geometry(geom)
+        if err:
+            return jsonify({"error": f"Parcela #{i}: GeoJSON inválido", "detalle": err}), 400
     conflictos = analizar_superposicion(parcelas)
     return jsonify({"conflictos": conflictos, "total": len(conflictos)}), 200
 
@@ -145,6 +344,23 @@ def detectar_superposicion():
 @jwt_required()
 @admin_required
 def estadisticas():
+    """
+    Calcula estadísticas de los cultivos en la base de datos (sólo admin).
+    ---
+    get:
+      summary: Estadísticas de cultivos
+      tags: [Análisis GIS]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Stats result
+    """
     parcelas = Parcela.query.with_entities(
         Parcela.cultivo, Parcela.area_ha
     ).all()
@@ -160,11 +376,16 @@ def estadisticas():
 @gis_bp.get("/layers/parcelas")
 @jwt_required()
 def layer_parcelas():
-    """Devuelve todas las parcelas como GeoJSON FeatureCollection."""
+    """Devuelve las parcelas del usuario actual como GeoJSON FeatureCollection (todas si admin)."""
     from geoalchemy2.shape import to_shape
     from shapely.geometry import mapping
 
-    parcelas = Parcela.query.all()
+    claims = get_jwt()
+    identity = int(get_jwt_identity())
+    if claims.get("nivel", 0) >= NIVEL_ADMIN:
+        parcelas = Parcela.query.all()
+    else:
+        parcelas = Parcela.query.filter_by(usuario_id=identity).all()
     features = []
     for p in parcelas:
         geom = to_shape(p.geom)
@@ -184,25 +405,47 @@ def layer_parcelas():
 
 @gis_bp.get("/interpolacion/clima")
 @jwt_required()
+@check_maintenance
 def interpolacion_clima():
     """
-    Interpola irradiación, evaporación y nivel freático para un punto.
-
-    Query params:
-        lat  (float, requerido) — latitud WGS84
-        lon  (float, requerido) — longitud WGS84
-        mes  (int 1-12, requerido) — mes del año
-
-    Response 200:
-        {
-            "lat": float,
-            "lon": float,
-            "mes": int,
-            "nombre_mes": str,
-            "irradiacion_hsp": float,    // kWh/m²/día
-            "evaporacion_mm": float,     // mm/mes
-            "nivel_freatico_m": float    // m de profundidad
-        }
+    Interpolación climática puntual (IDW)
+    ---
+    get:
+      summary: Interpolar clima en un punto
+      tags: [GIS - Interpolación]
+      parameters:
+        - in: query
+          name: lat
+          required: true
+          schema: {type: number, format: float}
+          description: Latitud WGS84
+        - in: query
+          name: lon
+          required: true
+          schema: {type: number, format: float}
+          description: Longitud WGS84
+        - in: query
+          name: mes
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 12}
+          description: Mes del año
+      responses:
+        '200':
+          description: Resultado de la interpolación
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lat: {type: number}
+                  lon: {type: number}
+                  mes: {type: integer}
+                  nombre_mes: {type: string}
+                  irradiacion_hsp: {type: number, description: "kWh/m²/día"}
+                  evaporacion_mm: {type: number, description: "mm/mes"}
+                  nivel_freatico_m: {type: number, description: "m profundidad"}
+        '400':
+          description: Parímetros inválidos o fuera de Yucatán
     """
     try:
         lat = float(request.args["lat"])
@@ -221,7 +464,7 @@ def interpolacion_clima():
     try:
         resultado = clima_punto(lat, lon, mes)
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
 
     return jsonify(resultado), 200
 
@@ -232,12 +475,26 @@ def interpolacion_clima():
 
 @gis_bp.get("/layers/irradiacion")
 @jwt_required()
+@check_maintenance
 def layer_irradiacion():
     """
-    GeoJSON FeatureCollection con un punto por municipio y su valor HSP.
-
-    Query params:
-        mes (int 1-12, requerido)
+    Capa de Irradiación Solar (GeoJSON)
+    ---
+    get:
+      summary: Capa de irradiación por municipios
+      tags: [GIS - Capas]
+      parameters:
+        - in: query
+          name: mes
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 12}
+      responses:
+        '200':
+          description: GeoJSON FeatureCollection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeatureCollection'
     """
     try:
         mes = int(request.args["mes"])
@@ -250,7 +507,7 @@ def layer_irradiacion():
     try:
         geojson = layer_irradiacion_geojson(mes)
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
 
     return jsonify(geojson), 200
 
@@ -259,13 +516,23 @@ def layer_irradiacion():
 @jwt_required()
 def layer_pozos():
     """
-    GeoJSON FeatureCollection con todos los pozos activos y su último
-    nivel freático estático registrado.
+    Capa de Pozos y Niveles Freáticos (GeoJSON)
+    ---
+    get:
+      summary: Listado de pozos con último nivel estático
+      tags: [GIS - Capas]
+      responses:
+        '200':
+          description: GeoJSON FeatureCollection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeatureCollection'
     """
     try:
         geojson = layer_pozos_geojson()
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
 
     return jsonify(geojson), 200
 
@@ -276,14 +543,27 @@ def layer_pozos():
 
 @gis_bp.get("/raster/irradiacion")
 @jwt_required()
+@check_maintenance
 @cache.cached(timeout=3600, query_string=True)
 def raster_irrad():
     """
-    Grilla IDW de irradiación solar (HSP/día).
-
-    Query params:
-        mes  (int 1-12, requerido)
-        res  (float, opcional, default=0.1) — resolución en grados (~11 km)
+    Grilla IDW de Irradiación Solar
+    ---
+    get:
+      summary: Raster de irradiación (HSP/día)
+      tags: [GIS - Raster]
+      parameters:
+        - in: query
+          name: mes
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 12}
+        - in: query
+          name: res
+          schema: {type: number, default: 0.1}
+          description: Resolución en grados (~11km default)
+      responses:
+        '200':
+          description: GeoJSON con polígonos de la grilla
     """
     try:
         mes = int(request.args["mes"])
@@ -299,21 +579,33 @@ def raster_irrad():
     try:
         geojson = raster_irradiacion(mes, res)
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
 
     return jsonify(geojson), 200
 
 
 @gis_bp.get("/raster/evaporacion")
 @jwt_required()
+@check_maintenance
 @cache.cached(timeout=3600, query_string=True)
 def raster_evap():
     """
-    Grilla IDW de evaporación mensual (mm).
-
-    Query params:
-        mes  (int 1-12, requerido)
-        res  (float, opcional, default=0.1)
+    Grilla IDW de Evaporación Mensual
+    ---
+    get:
+      summary: Raster de evaporación (mm)
+      tags: [GIS - Raster]
+      parameters:
+        - in: query
+          name: mes
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 12}
+        - in: query
+          name: res
+          schema: {type: number, default: 0.1}
+      responses:
+        '200':
+          description: GeoJSON con polígonos de la grilla
     """
     try:
         mes = int(request.args["mes"])
@@ -329,7 +621,7 @@ def raster_evap():
     try:
         geojson = raster_evaporacion(mes, res)
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
 
     return jsonify(geojson), 200
 
@@ -343,28 +635,35 @@ def raster_evap():
 @admin_required
 def analisis_parcelas_municipios():
     """
-    Spatial join: asigna municipio a cada parcela.
-
-    Response 200:
-        {
-            "parcelas": [
-                {
-                    "parcela_id": int,
-                    "nombre_parcela": str,
-                    "area_ha": float,
-                    "estado_parcela": str,
-                    "municipio_id": int | null,
-                    "municipio_nombre": str | null,
-                    "cvegeo": str | null
-                }, ...
-            ],
-            "total": int
-        }
+    Spatial Join: Parcelas + Municipios
+    ---
+    get:
+      summary: Asignar municipio a cada parcela mediante cruce espacial
+      tags: [GIS - Análisis]
+      security:
+        - Bearer: []
+      responses:
+        '200':
+          description: Listado de parcelas con su municipio detectado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  parcelas:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        parcela_id: {type: integer}
+                        nombre_parcela: {type: string}
+                        municipio_nombre: {type: string}
+                  total: {type: integer}
     """
     try:
         resultado = sjoin_parcelas_municipios()
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
     return jsonify({"parcelas": resultado, "total": len(resultado)}), 200
 
 
@@ -372,33 +671,34 @@ def analisis_parcelas_municipios():
 @jwt_required()
 def analisis_pozos_cercanos():
     """
-    Parcelas cuyo centroide está dentro de `distancia_m` metros de algún pozo activo.
-
-    Query params:
-        distancia_m (float, opcional, default=500) — radio en metros (50–10 000)
-
-    Response 200:
-        {
-            "distancia_m": float,
-            "total": int,
-            "parcelas": [
-                {
-                    "parcela_id": int,
-                    "nombre_parcela": str,
-                    "pozo_id": int,
-                    "localidad_pozo": str,
-                    "tipo_pozo": str,
-                    "distancia_m": float
-                }, ...
-            ]
-        }
+    Análisis de Proximidad a Pozos
+    ---
+    get:
+      summary: Buscar parcelas cerca de pozos activos
+      tags: [GIS - Análisis]
+      parameters:
+        - in: query
+          name: distancia_m
+          schema: {type: number, default: 500}
+          description: Radio de búsqueda en metros
+      responses:
+        '200':
+          description: OK
     """
     distancia_m = float(request.args.get("distancia_m", 500))
     distancia_m = max(50.0, min(distancia_m, 10_000.0))
     try:
         resultado = parcelas_cerca_pozos(distancia_m)
-    except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+    except Exception:
+        return safe_500("analisis_pozos_cercanos")
+
+    # Filtrar por usuario si no es admin (mismo patrón que /analisis/parcelas-clima)
+    claims = get_jwt()
+    identity = int(get_jwt_identity())
+    if claims.get("nivel", 0) < NIVEL_ADMIN:
+        ids_usuario = {p.id for p in Parcela.query.filter_by(usuario_id=identity).all()}
+        resultado = [r for r in resultado if r.get("parcela_id") in ids_usuario]
+
     return jsonify({"distancia_m": distancia_m, "total": len(resultado), "parcelas": resultado}), 200
 
 
@@ -406,29 +706,19 @@ def analisis_pozos_cercanos():
 @jwt_required()
 def analisis_parcelas_clima():
     """
-    Enriquece las parcelas del usuario con datos climáticos de su municipio.
-
-    Query params:
-        mes (int 1-12, requerido) — mes del año
-
-    Response 200:
-        {
-            "mes": int,
-            "total": int,
-            "parcelas": [
-                {
-                    "parcela_id": int,
-                    "nombre_parcela": str,
-                    "area_ha": float | null,
-                    "estado_parcela": str,
-                    "municipio_id": int | null,
-                    "municipio_nombre": str | null,
-                    "cvegeo": str | null,
-                    "irradiacion_hsp": float | null,
-                    "evaporacion_mm": float | null
-                }, ...
-            ]
-        }
+    Enriquecimiento Climático por Municipio
+    ---
+    get:
+      summary: Obtener datos climáticos del municipio para cada parcela
+      tags: [GIS - Análisis]
+      parameters:
+        - in: query
+          name: mes
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 12}
+      responses:
+        '200':
+          description: OK
     """
     try:
         mes = int(request.args["mes"])
@@ -441,7 +731,7 @@ def analisis_parcelas_clima():
     try:
         resultado = parcelas_con_clima(mes)
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
 
     # Filtrar por usuario si no es admin
     claims = get_jwt()
@@ -459,25 +749,21 @@ def analisis_parcelas_clima():
 @admin_required
 def analisis_stats_municipio():
     """
-    Estadísticas de parcelas agrupadas por municipio.
-
-    Response 200:
-        {
-            "stats": [
-                {
-                    "cvegeo": str,
-                    "municipio": str,
-                    "num_parcelas": int,
-                    "area_total_ha": float,
-                    "area_promedio_ha": float
-                }, ...
-            ]
-        }
+    Estadísticas por Municipio
+    ---
+    get:
+      summary: Agrupación de parcelas y áreas por municipio (Admin)
+      tags: [GIS - Análisis]
+      security:
+        - Bearer: []
+      responses:
+        '200':
+          description: Estadísticas agrupadas
     """
     try:
         resultado = stats_por_municipio()
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
     return jsonify({"stats": resultado}), 200
 
 
@@ -486,15 +772,31 @@ def analisis_stats_municipio():
 @cache.cached(timeout=3600, query_string=True)
 def raster_aptitud_view():
     """
-    Raster de aptitud agrícola compuesto (índice 0–100).
-    Combina irradiación, evaporación y nivel freático via IDW.
-
-    Query params:
-        mes          (int 1-12, requerido)
-        res          (float, opcional, default=0.1)
-        w_irrad      (float, opcional, default=0.4) — peso irradiación
-        w_evap       (float, opcional, default=0.3) — peso evaporación
-        w_freatico   (float, opcional, default=0.3) — peso nivel freático
+    Raster de Aptitud Agrícola Compuesto
+    ---
+    get:
+      summary: Generar mapa de aptitud (0-100) combinando variables
+      tags: [GIS - Raster]
+      parameters:
+        - in: query
+          name: mes
+          required: true
+          schema: {type: integer}
+        - in: query
+          name: res
+          schema: {type: number, default: 0.1}
+        - in: query
+          name: w_irrad
+          schema: {type: number, default: 0.4}
+        - in: query
+          name: w_evap
+          schema: {type: number, default: 0.3}
+        - in: query
+          name: w_freatico
+          schema: {type: number, default: 0.3}
+      responses:
+        '200':
+          description: Capa GeoJSON de aptitud
     """
     try:
         mes = int(request.args["mes"])
@@ -518,7 +820,7 @@ def raster_aptitud_view():
     try:
         geojson = raster_aptitud(mes, res, pesos)
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
 
     return jsonify(geojson), 200
 
@@ -527,14 +829,19 @@ def raster_aptitud_view():
 @jwt_required()
 def analisis_score_raster():
     """
-    Evalúa el valor IDW exacto (irradiación, evaporación, nivel freático)
-    en el centroide de cada parcela, para el mes indicado.
-
-    A diferencia de /analisis/parcelas-clima, usa el punto exacto de la parcela
-    en lugar del promedio del municipio.
-
-    Query params:
-        mes (int 1-12, requerido)
+    Scoring Climático por Parcela (IDW Exacto)
+    ---
+    get:
+      summary: Evaluar variables climáticas en el punto exacto de la parcela
+      tags: [GIS - Análisis]
+      parameters:
+        - in: query
+          name: mes
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 12}
+      responses:
+        '200':
+          description: OK
     """
     try:
         mes = int(request.args["mes"])
@@ -547,7 +854,7 @@ def analisis_score_raster():
     try:
         resultado = score_parcelas_en_raster(mes)
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
 
     # Filtrar por usuario si no es admin
     claims = get_jwt()
@@ -564,24 +871,26 @@ def analisis_score_raster():
 @admin_required
 def analisis_correlacion_clima():
     """
-    Correlación mensual Pearson entre irradiación solar y evaporación,
-    calculada por municipio y para toda la muestra.
-
-    Útil para entender si los meses con más sol son también los que
-    más evaporan (balance hídrico).
-
-    Response 200:
-        {
-            "correlacion_global": float,
-            "interpretacion": str,
-            "promedio_mensual": [ {mes, mes_nombre, irradiacion_hsp, evaporacion_mm}, ... ],
-            "correlacion_por_municipio": [ {municipio_id, correlacion}, ... ]
-        }
+    Correlación Climática (Pearson)
+    ---
+    get:
+      summary: Análisis de correlación entre Irradiación y Evaporación (Admin)
+      tags: [GIS - Análisis]
+      responses:
+        '200':
+          description: Estadísticas de correlación global y por municipio
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  correlacion_global: {type: number}
+                  interpretacion: {type: string}
     """
     try:
         resultado = correlacion_clima()
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
 
     if not resultado:
         return jsonify({"error": "Sin datos suficientes para calcular correlación"}), 404
@@ -594,10 +903,18 @@ def analisis_correlacion_clima():
 @cache.cached(timeout=3600, query_string=True)
 def raster_freatico():
     """
-    Grilla IDW de nivel freático estático (m profundidad).
-
-    Query params:
-        res  (float, opcional, default=0.1)
+    Grilla IDW de Nivel Freático
+    ---
+    get:
+      summary: Raster de profundidad acuífero (m)
+      tags: [GIS - Raster]
+      parameters:
+        - in: query
+          name: res
+          schema: {type: number, default: 0.1}
+      responses:
+        '200':
+          description: GeoJSON con polígonos del acuífero
     """
     res = float(request.args.get("res", 0.1))
     res = max(0.02, min(res, 0.5))
@@ -605,6 +922,90 @@ def raster_freatico():
     try:
         geojson = raster_nivel_freatico(res)
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return safe_500("GIS endpoint")
+
+    return jsonify(geojson), 200
+
+
+@gis_bp.get("/raster/precipitacion")
+@jwt_required()
+@check_maintenance
+@cache.cached(timeout=3600, query_string=True)
+def raster_precip():
+    """
+    Grilla IDW de Precipitación Mensual
+    ---
+    get:
+      summary: Raster de lluvia (mm)
+      tags: [GIS - Raster]
+      parameters:
+        - in: query
+          name: mes
+          required: true
+          schema: {type: integer}
+        - in: query
+          name: res
+          schema: {type: number, default: 0.1}
+      responses:
+        '200':
+          description: Capa de lluvia GeoJSON
+    """
+    try:
+        mes = int(request.args["mes"])
+    except (KeyError, ValueError):
+        return jsonify({"error": "Parámetro requerido: mes (1-12)"}), 400
+
+    if not (1 <= mes <= 12):
+        return jsonify({"error": "mes debe estar entre 1 y 12"}), 400
+
+    res = float(request.args.get("res", 0.1))
+    res = max(0.02, min(res, 0.5))
+
+    try:
+        geojson = raster_precipitacion(mes, res)
+    except Exception as exc:
+        return safe_500("GIS endpoint")
+
+    return jsonify(geojson), 200
+
+
+@gis_bp.get("/raster/et0")
+@jwt_required()
+@check_maintenance
+@cache.cached(timeout=3600, query_string=True)
+def raster_et0_view():
+    """
+    Grilla IDW de Evapotranspiración (ET0)
+    ---
+    get:
+      summary: Raster de ET0 mensual (mm)
+      tags: [GIS - Raster]
+      parameters:
+        - in: query
+          name: mes
+          required: true
+          schema: {type: integer}
+        - in: query
+          name: res
+          schema: {type: number, default: 0.1}
+      responses:
+        '200':
+          description: Capa de ET0 GeoJSON
+    """
+    try:
+        mes = int(request.args["mes"])
+    except (KeyError, ValueError):
+        return jsonify({"error": "Parámetro requerido: mes (1-12)"}), 400
+
+    if not (1 <= mes <= 12):
+        return jsonify({"error": "mes debe estar entre 1 y 12"}), 400
+
+    res = float(request.args.get("res", 0.1))
+    res = max(0.02, min(res, 0.5))
+
+    try:
+        geojson = raster_et0(mes, res)
+    except Exception as exc:
+        return safe_500("GIS endpoint")
 
     return jsonify(geojson), 200

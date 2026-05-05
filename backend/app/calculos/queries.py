@@ -1,0 +1,119 @@
+"""
+Capa de acceso a datos GIS para el motor de cálculo SIMDES.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+from typing import Optional
+
+from sqlalchemy import func
+from app import db
+from app.gis.models import (
+    Municipio, ClimatologiaET0, IrradiacionMunicipio,
+    Pozo, PozoMedicion,
+)
+
+
+@dataclass(frozen=True)
+class DatoClimatico:
+    """Estructura de datos para inyectar al engine puro."""
+    mes: int
+    et0_mm_mes: float          # mm/mes (ET0 NASA Penman)
+    precipitacion_mm_mes: float # mm/mes (NASA PRECTOTCORR)
+    hsp: float                  # kWh/m2/día (Horas Solar Pico)
+
+
+def obtener_clima_municipio(municipio_id: int) -> list[DatoClimatico]:
+    """
+    Recupera la climatología mensual (12 meses) para un municipio.
+    Une ET0 y Precipitación de NASA con HSP de la base de datos.
+    """
+    # 1. Clima NASA (ET0 + Precipitación)
+    clima = (
+        ClimatologiaET0.query
+        .filter_by(municipio_id=municipio_id)
+        .order_by(ClimatologiaET0.mes)
+        .all()
+    )
+    if not clima or len(clima) < 12:
+        return []
+
+    # 2. Irradiación (HSP) — fallback a 5.5 si no existe
+    irrad = (
+        IrradiacionMunicipio.query
+        .filter_by(municipio_id=municipio_id)
+        .order_by(IrradiacionMunicipio.mes)
+        .all()
+    )
+    hsp_map: dict[int, float] = {
+        r.mes: float(r.valor) for r in irrad
+    } if irrad else {}
+
+    return [
+        DatoClimatico(
+            mes=c.mes,
+            et0_mm_mes=float(c.valor),
+            precipitacion_mm_mes=float(c.precipitacion or 0.0),
+            hsp=hsp_map.get(c.mes, 5.5),
+        )
+        for c in clima
+    ]
+
+
+def obtener_clima_coordenadas(lat: float, lon: float) -> list[DatoClimatico]:
+    """
+    Estima el clima mensual interpolando datos de los puntos conocidos más cercanos.
+    """
+    from app.gis.interpolacion import (
+        interpolar_et0, interpolar_precipitacion, interpolar_irradiacion
+    )
+    
+    resultados = []
+    for mes in range(1, 13):
+        et0 = interpolar_et0(lat, lon, mes) or 100.0
+        precip = interpolar_precipitacion(lat, lon, mes) or 0.0
+        hsp = interpolar_irradiacion(lat, lon, mes) or 5.5
+        
+        resultados.append(DatoClimatico(
+            mes=mes,
+            et0_mm_mes=et0,
+            precipitacion_mm_mes=precip,
+            hsp=hsp
+        ))
+    return resultados
+
+
+def obtener_profundidad_pozo(municipio_id: int) -> Optional[float]:
+    """
+    Estima la profundidad del pozo (nivel estático) promediando las 
+    mediciones de la CNA para ese municipio.
+    """
+    # Subconsulta para obtener la medición más reciente por pozo
+    subq = (
+        db.session.query(
+            PozoMedicion.pozo_id,
+            func.max(PozoMedicion.fecha_medicion).label("ultima_fecha")
+        )
+        .group_by(PozoMedicion.pozo_id)
+        .subquery()
+    )
+
+    resultado = (
+        db.session.query(
+            func.avg(PozoMedicion.nivel_estatico_m)
+        )
+        .join(Pozo, Pozo.id == PozoMedicion.pozo_id)
+        .join(subq, (PozoMedicion.pozo_id == subq.c.pozo_id) & 
+                    (PozoMedicion.fecha_medicion == subq.c.ultima_fecha))
+        .filter(Pozo.municipio_id == municipio_id)
+        .scalar()
+    )
+
+    return float(resultado) if resultado else None
+
+
+def obtener_profundidad_coordenadas(lat: float, lon: float) -> Optional[float]:
+    """
+    Estima la profundidad del pozo interpolando mediciones de pozos cercanos.
+    """
+    from app.gis.interpolacion import interpolar_nivel_freatico
+    return interpolar_nivel_freatico(lat, lon)

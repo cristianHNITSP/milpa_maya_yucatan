@@ -138,6 +138,74 @@ def raster_evaporacion(mes: int, res: float = 0.1) -> dict:
     return clip_raster_yucatan(geojson)
 
 
+def raster_precipitacion(mes: int, res: float = 0.1) -> dict:
+    """
+    Grilla IDW de precipitación mensual (mm) para el mes indicado.
+    """
+    if not (1 <= mes <= 12):
+        raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
+
+    rows = db.session.execute(text("""
+        SELECT ST_X(m.centroide::geometry) AS x,
+               ST_Y(m.centroide::geometry) AS y,
+               c.precipitacion::float AS val
+        FROM gis.climatologia_et0_municipio c
+        JOIN gis.municipio m ON m.id = c.municipio_id
+        WHERE c.precipitacion IS NOT NULL AND c.mes = :mes
+    """), {"mes": mes}).fetchall()
+
+    if not rows:
+        return {"type": "FeatureCollection", "features": []}
+
+    src_lon = np.array([r.x   for r in rows])
+    src_lat = np.array([r.y   for r in rows])
+    src_val = np.array([r.val for r in rows])
+
+    grid_lon, grid_lat = make_grid(res)
+    values = idw(src_lon, src_lat, src_val, grid_lon, grid_lat)
+
+    geojson = _build_geojson(
+        grid_lon, grid_lat, values, res,
+        prop_key="precipitacion_mm",
+        extra_props={"mes": mes, "nombre_mes": NOMBRES_MES.get(mes, "")},
+    )
+    return clip_raster_yucatan(geojson)
+
+
+def raster_et0(mes: int, res: float = 0.1) -> dict:
+    """
+    Grilla IDW de ET0 mensual (mm) para el mes indicado.
+    """
+    if not (1 <= mes <= 12):
+        raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
+
+    rows = db.session.execute(text("""
+        SELECT ST_X(m.centroide::geometry) AS x,
+               ST_Y(m.centroide::geometry) AS y,
+               c.valor::float AS val
+        FROM gis.climatologia_et0_municipio c
+        JOIN gis.municipio m ON m.id = c.municipio_id
+        WHERE c.valor IS NOT NULL AND c.mes = :mes
+    """), {"mes": mes}).fetchall()
+
+    if not rows:
+        return {"type": "FeatureCollection", "features": []}
+
+    src_lon = np.array([r.x   for r in rows])
+    src_lat = np.array([r.y   for r in rows])
+    src_val = np.array([r.val for r in rows])
+
+    grid_lon, grid_lat = make_grid(res)
+    values = idw(src_lon, src_lat, src_val, grid_lon, grid_lat)
+
+    geojson = _build_geojson(
+        grid_lon, grid_lat, values, res,
+        prop_key="et0_mm",
+        extra_props={"mes": mes, "nombre_mes": NOMBRES_MES.get(mes, "")},
+    )
+    return clip_raster_yucatan(geojson)
+
+
 def raster_aptitud(
     mes: int,
     res: float = 0.1,

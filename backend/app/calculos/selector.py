@@ -1,5 +1,5 @@
 """
-Motor de selección lógica de componentes — SIGRIEGO.
+Motor de selección lógica de componentes — SIMDES.
 
 Paradigma Lógico (DOC1 SCC-1019 §2.2)
 =======================================
@@ -134,21 +134,7 @@ REGLAS_PANEL: list[Clausula] = [
     ),
 ]
 
-REGLAS_CONTROLADOR: list[Clausula] = [
-    # Regla 1 — controlador_activo(C) :- activo(C).
-    Clausula(
-        "controlador_activo",
-        lambda c, _: bool(c.get("activo", True)),
-    ),
-    # Regla 2 — capacidad suficiente:
-    #   potencia_suficiente(C) :- potencia_max(C) ≥ Ph.
-    Clausula(
-        "potencia_max_suficiente",
-        lambda c, ctx: (
-            float(c.get("potencia_max_w") or 0) >= ctx["potencia_hidraulica_w"]
-        ),
-    ),
-]
+
 
 
 # ─────────────────────────────────────────────────────────────
@@ -224,13 +210,7 @@ def seleccionar_panel(
     return _minimo_costo(compatibles)
 
 
-def seleccionar_controlador(
-    controladores: list[dict],
-    contexto: dict,
-) -> dict | None:
-    """Resuelve las cláusulas de controlador."""
-    compatibles = _resolver(controladores, REGLAS_CONTROLADOR, contexto)
-    return _minimo_costo(compatibles)
+
 
 
 # ─────────────────────────────────────────────────────────────
@@ -243,17 +223,10 @@ def seleccionar_componentes(
     controladores: list[dict],
     potencia_hidraulica_w: float,
     potencia_fv_kwp: float,
+    profundidad_pozo_m: float,
 ) -> dict:
     """
-    Motor de selección lógica completo.
-
-    Dado Ph y Pfv del proyecto, resuelve la base de conocimiento para
-    cada tipo de componente y retorna la combinación óptima
-    (mínimo costo total, máxima compatibilidad).
-
-    Returns:
-      bomba, panel, controlador seleccionados,
-      num_paneles, costo_estimado_mxn
+    Motor de selección lógica y comercial completo.
     """
     contexto: dict = {
         "pfv_kwp": potencia_fv_kwp,
@@ -262,28 +235,37 @@ def seleccionar_componentes(
 
     bomba = seleccionar_bomba(bombas, contexto)
     panel = seleccionar_panel(paneles, contexto)
-    controlador = seleccionar_controlador(controladores, contexto)
 
-    # Número de paneles necesarios para cubrir Pfv
+    # 1. Selección Relacional del Controlador
+    controlador = None
+    if bomba and bomba.get("controlador_id"):
+        ref = bomba.get("controlador_id")
+        for c in controladores:
+            if str(c.get("id")) == str(ref) or c.get("modelo") == ref:
+                controlador = c
+                break
+
+    # 2. Número de paneles
     num_paneles: int | None = None
     if panel and panel.get("potencia_w"):
         num_paneles = math.ceil(
             (potencia_fv_kwp * 1_000.0) / float(panel["potencia_w"])
         )
 
-    # Costo total estimado
-    costo_total = sum([
-        float(bomba.get("precio_mxn") or 0) if bomba else 0.0,
-        float(panel.get("precio_mxn") or 0) * (num_paneles or 1) if panel else 0.0,
-        float(controlador.get("precio_mxn") or 0) if controlador else 0.0,
-    ])
+    # 3. Cálculo de Costos
+    costo_bomba = float(bomba.get("precio_mxn") or 0) if bomba else 0.0
+    costo_paneles = float(panel.get("precio_mxn") or 0) * (num_paneles or 1) if panel else 0.0
+    costo_controlador = float(controlador.get("precio_mxn") or 0) if controlador else 0.0
+
+    costo_total_mxn = costo_bomba + costo_paneles + costo_controlador
 
     return {
         "bomba": bomba,
         "panel": panel,
-        "controlador": controlador,
         "num_paneles": num_paneles,
-        "costo_estimado_mxn": round(costo_total, 2),
+        "controlador": controlador,
+        "costo_equipos_mxn": round(costo_total_mxn, 2),
+        "costo_total_mxn": round(costo_total_mxn, 2),
         "potencia_fv_kwp": potencia_fv_kwp,
         "potencia_hidraulica_w": potencia_hidraulica_w,
     }
