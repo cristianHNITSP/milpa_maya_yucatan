@@ -157,3 +157,4 @@ diagramas_funcionales/_base.css
 diagramas_funcionales/_controls.js
 informes/
 
+docker-compose.override.yml
