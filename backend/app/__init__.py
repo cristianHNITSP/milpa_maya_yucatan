@@ -36,6 +36,8 @@ def create_app(env: str | None = None) -> Flask:
         for secret in ["SECRET_KEY", "JWT_SECRET_KEY", "SQLALCHEMY_DATABASE_URI"]:
             if not app.config.get(secret) or app.config[secret] in ["change-me", "jwt-change-me"]:
                 raise RuntimeError(f"FALTA SECRETO CRÍTICO EN PRODUCCIÓN: {secret}")
+        if not app.config.get("CORS_ORIGINS"):
+            raise RuntimeError("CORS_ORIGINS no configurado en producción")
 
     # ── Flask-Talisman — Headers de seguridad HTTP (OWASP / NIST CSF) ────────
     #

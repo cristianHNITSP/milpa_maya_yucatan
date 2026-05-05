@@ -63,9 +63,8 @@ class ProductionConfig(BaseConfig):
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
     SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL")
     # En producción CORS solo permite el dominio del frontend
+    # La validación de que no esté vacío se hace en create_app()
     CORS_ORIGINS = [o for o in os.getenv("CORS_ORIGINS", "").split(",") if o]
-    if not CORS_ORIGINS:
-        raise RuntimeError("CORS_ORIGINS no configurado en producción")
 
     # En producción (Cross-Origin), las cookies deben ser Secure y SameSite=None
     JWT_COOKIE_SECURE = True
