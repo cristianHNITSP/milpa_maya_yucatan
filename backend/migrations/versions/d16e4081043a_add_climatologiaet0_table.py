@@ -21,12 +21,10 @@ def upgrade():
     with op.batch_alter_table('climatologia_et0_municipio', schema='gis') as batch_op:
         batch_op.create_index('ix_climatologia_eto_municipio_id', ['municipio_id'], unique=False)
 
-    # 2. Índices adicionales para optimizar dimensionamiento
     with op.batch_alter_table('proyecto_dimensionamiento', schema='calculos') as batch_op:
         batch_op.create_index('ix_proyecto_bomba_id', ['bomba_id'], unique=False)
         batch_op.create_index('ix_proyecto_controlador_id', ['controlador_id'], unique=False)
         batch_op.create_index('ix_proyecto_panel_id', ['panel_id'], unique=False)
-        batch_op.create_index('ix_proyecto_tuberia_id', ['tuberia_id'], unique=False)
 
 def downgrade():
     try:
