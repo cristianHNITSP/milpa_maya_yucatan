@@ -31,6 +31,12 @@ def create_app(env: str | None = None) -> Flask:
     app = Flask(__name__)
     app.config.from_object(config[env])
 
+    # Validación estricta para producción (Evita fallos silenciosos por falta de secretos)
+    if env == "production":
+        for secret in ["SECRET_KEY", "JWT_SECRET_KEY", "SQLALCHEMY_DATABASE_URI"]:
+            if not app.config.get(secret) or app.config[secret] in ["change-me", "jwt-change-me"]:
+                raise RuntimeError(f"FALTA SECRETO CRÍTICO EN PRODUCCIÓN: {secret}")
+
     # ── Flask-Talisman — Headers de seguridad HTTP (OWASP / NIST CSF) ────────
     #
     # Cabeceras inyectadas en CADA respuesta:

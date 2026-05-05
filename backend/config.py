@@ -58,10 +58,10 @@ class DevelopmentConfig(BaseConfig):
 
 class ProductionConfig(BaseConfig):
     DEBUG = False
-    # Secretos: en prod NO hay default. Si la env no está, fallar al arrancar.
-    SECRET_KEY = os.environ["SECRET_KEY"]
-    JWT_SECRET_KEY = os.environ["JWT_SECRET_KEY"]
-    SQLALCHEMY_DATABASE_URI = os.environ["DATABASE_URL"]
+    # Secretos: en prod NO hay default. Se validarán en create_app al arrancar.
+    SECRET_KEY = os.getenv("SECRET_KEY")
+    JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+    SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL")
     # En producción CORS solo permite el dominio del frontend
     CORS_ORIGINS = [o for o in os.getenv("CORS_ORIGINS", "").split(",") if o]
     if not CORS_ORIGINS:
