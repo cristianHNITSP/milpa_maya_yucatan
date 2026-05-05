@@ -1,0 +1,12 @@
+{
+  "name": "simdes-tools",
+  "version": "1.0.0",
+  "description": "Herramientas de ingeniería SIMDES",
+  "scripts": {
+    "obfuscate": "javascript-obfuscator ./js --output ./js/dist --compact true --self-defending true",
+    "build": "npm run obfuscate"
+  },
+  "devDependencies": {
+    "javascript-obfuscator": "^4.1.1"
+  }
+}

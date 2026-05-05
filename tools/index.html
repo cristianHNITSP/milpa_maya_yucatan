@@ -5,158 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SIMDES — Panel de Control</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
-    <style>
-        :root {
-            --primary: #3949ab;
-            --primary-light: #6f74dd;
-            --secondary: #00897b;
-            --accent: #ffb300;
-            --bg: #f0f2f5;
-            --card-bg: rgba(255, 255, 255, 0.8);
-            --text: #263238;
-        }
-
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        
-        body {
-            font-family: 'Outfit', sans-serif;
-            background: linear-gradient(135deg, #e3f2fd 0%, #f1f8e9 100%);
-            background-attachment: fixed;
-            color: var(--text);
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            padding: 40px 20px;
-        }
-
-        .container {
-            max-width: 1000px;
-            width: 100%;
-        }
-
-        header {
-            text-align: center;
-            margin-bottom: 50px;
-        }
-
-        header h1 {
-            font-size: 42px;
-            font-weight: 700;
-            color: var(--primary);
-            letter-spacing: -1px;
-            margin-bottom: 10px;
-        }
-
-        header p {
-            color: #546e7a;
-            font-size: 18px;
-        }
-
-        .grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 25px;
-        }
-
-        .card {
-            background: var(--card-bg);
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
-            border: 1px solid rgba(255, 255, 255, 0.3);
-            border-radius: 20px;
-            padding: 30px;
-            text-align: left;
-            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-            text-decoration: none;
-            color: inherit;
-            display: flex;
-            flex-direction: column;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.05);
-        }
-
-        .card:hover {
-            transform: translateY(-8px);
-            box-shadow: 0 20px 40px rgba(57, 73, 171, 0.15);
-            border-color: var(--primary-light);
-        }
-
-        .icon {
-            font-size: 40px;
-            margin-bottom: 20px;
-            width: 70px;
-            height: 70px;
-            background: #fff;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: 18px;
-            box-shadow: 0 8px 16px rgba(0,0,0,0.05);
-        }
-
-        .card h3 {
-            font-size: 22px;
-            font-weight: 600;
-            margin-bottom: 12px;
-            color: var(--primary);
-        }
-
-        .card p {
-            font-size: 15px;
-            color: #607d8b;
-            line-height: 1.6;
-            margin-bottom: 25px;
-            flex-grow: 1;
-        }
-
-        .btn {
-            display: inline-block;
-            padding: 10px 20px;
-            background: var(--primary);
-            color: white;
-            border-radius: 12px;
-            font-weight: 600;
-            font-size: 14px;
-            transition: background 0.2s;
-            text-align: center;
-        }
-
-        .card:hover .btn {
-            background: var(--primary-light);
-        }
-
-        .status-bar {
-            margin-top: 60px;
-            padding: 15px 30px;
-            background: rgba(255, 255, 255, 0.5);
-            border-radius: 30px;
-            font-size: 14px;
-            display: flex;
-            gap: 20px;
-            align-items: center;
-            color: #78909c;
-        }
-
-        .dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            display: inline-block;
-            margin-right: 5px;
-        }
-        .dot.online { background: #4caf50; box-shadow: 0 0 8px #4caf50; }
-
-        footer {
-            margin-top: auto;
-            padding-top: 50px;
-            font-size: 13px;
-            color: #90a4ae;
-        }
-    </style>
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+    <link rel="stylesheet" href="css/shared.css">
+    <link rel="stylesheet" href="css/index.css">
 </head>
 <body>
 
-    <div class="container">
+    <div class="container panel-container">
         <header>
             <h1>SIMDES</h1>
             <p>Sistema de Inteligencia para la Milpa Maya</p>
@@ -164,27 +19,33 @@
 
         <div class="grid">
             <!-- Autenticación -->
-            <a href="test_auth.html" class="card">
-                <div class="icon">🔑</div>
-                <h3>Seguridad y Acceso</h3>
-                <p>Gestiona el inicio de sesión, registro de técnicos y obtén el token de acceso necesario para las herramientas.</p>
-                <div class="btn">Entrar a Auth</div>
+            <a href="test_auth.html" class="card-link">
+                <article class="tool-card">
+                    <div class="icon-wrapper"><span class="material-icons" style="font-size: 40px; color: var(--primary)">security</span></div>
+                    <h3>Seguridad y Acceso</h3>
+                    <p>Gestiona el inicio de sesión, registro de técnicos y obtén el token de acceso necesario para las herramientas.</p>
+                    <div class="btn">Entrar a Auth</div>
+                </article>
             </a>
 
             <!-- Simulador -->
-            <a href="test_calculos.html" class="card">
-                <div class="icon">☀️</div>
-                <h3>Simulador de Riego</h3>
-                <p>Calcula demanda hídrica, selecciona bombas y paneles con el nuevo catálogo real y obtén presupuestos.</p>
-                <div class="btn">Iniciar Simulación</div>
+            <a href="test_calculos.html" class="card-link">
+                <article class="tool-card">
+                    <div class="icon-wrapper"><span class="material-icons" style="font-size: 40px; color: var(--accent)">solar_power</span></div>
+                    <h3>Simulador de Riego</h3>
+                    <p>Calcula demanda hídrica, selecciona bombas y paneles con el nuevo catálogo real y obtén presupuestos.</p>
+                    <div class="btn">Iniciar Simulación</div>
+                </article>
             </a>
 
             <!-- GIS -->
-            <a href="visor_raster.html" class="card">
-                <div class="icon">🗺️</div>
-                <h3>Visor Geográfico</h3>
-                <p>Explora las capas de irradiación, evaporación y nivel freático de Yucatán mediante el motor GIS.</p>
-                <div class="btn">Ver Mapas</div>
+            <a href="visor_raster.html" class="card-link">
+                <article class="tool-card">
+                    <div class="icon-wrapper"><span class="material-icons" style="font-size: 40px; color: var(--secondary)">map</span></div>
+                    <h3>Visor Geográfico</h3>
+                    <p>Explora las capas de irradiación, evaporación y nivel freático de Yucatán mediante el motor GIS.</p>
+                    <div class="btn">Ver Mapas</div>
+                </article>
             </a>
         </div>
 
@@ -200,40 +61,6 @@
 
     <script src="config.js"></script>
     <script src="auth.js"></script>
-    <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            const statusText = document.getElementById('api-status-text');
-            const userStatus = document.getElementById('user-status');
-            const dot = statusText.previousElementSibling;
-            
-            // Check API Health
-            fetch(`${CONFIG.API_URL}/api/health`)
-                .then(r => r.json())
-                .then(d => {
-                    statusText.innerHTML = `Backend API: <b>Activo</b> (v${d.version || '1.0'})`;
-                    dot.className = 'dot online';
-                })
-                .catch(() => {
-                    statusText.innerHTML = `Backend API: <b style="color:#f44336">Sin conexión</b>`;
-                    dot.className = 'dot';
-                    dot.style.background = '#f44336';
-                    dot.style.boxShadow = '0 0 8px #f44336';
-                });
-
-            // Check Auth status
-            if (AUTH.isAuthenticated()) {
-                const user = AUTH.getUserInfo();
-                if (user) {
-                    userStatus.innerHTML = `Usuario: <b>${user.sub || user.username || 'Activo'}</b> <span style="opacity:0.6; font-size:11px">[${(user.rol || '').toUpperCase()}]</span>`;
-                } else {
-                    userStatus.innerHTML = `Sesión: <b>Activa</b>`;
-                }
-            } else {
-                userStatus.innerHTML = `Sesión: <a href="test_auth.html" style="color:var(--primary);text-decoration:none"><b>Iniciar Sesión</b></a>`;
-            }
-        });
-    </script>
+    <script src="js/main.js"></script>
 </body>
 </html>
-
-

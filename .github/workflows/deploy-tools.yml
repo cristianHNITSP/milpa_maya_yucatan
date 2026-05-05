@@ -1,0 +1,43 @@
+name: Deploy Tools to GitHub Pages
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'tools/**'
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout 🛎️
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ⚙️
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Dependencies 📦
+        run: |
+          cd tools
+          npm install
+
+      - name: Obfuscate and Prepare 🛡️
+        run: |
+          cd tools
+          mkdir -p dist/js
+          mkdir -p dist/css
+          npx javascript-obfuscator ./js --output ./dist/js --compact true --self-defending true
+          npx javascript-obfuscator ./auth.js --output ./dist/auth.js
+          npx javascript-obfuscator ./config.js --output ./dist/config.js
+          cp -r css/* dist/css/
+          cp *.html dist/
+
+      - name: Deploy to GitHub Pages 🚀
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          folder: tools/dist
+          branch: gh-pages
+          clean: true

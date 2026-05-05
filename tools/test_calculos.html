@@ -1,307 +1,131 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8"/>
-  <title>Simulador de Cálculo — Milpa Maya</title>
-  <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <style>
-    *{box-sizing:border-box;margin:0;padding:0}
-    body{font-family:system-ui,sans-serif;background:#f0f4f8;color:#212121}
-    header{background:#0d47a1;color:#fff;padding:12px 20px;display:flex;align-items:center;gap:12px}
-    header h1{font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
-    header p{font-size:11px;opacity:.8;margin-top:2px}
-    .back-link{color:#fff;text-decoration:none;font-size:13px;display:flex;align-items:center;gap:4px;opacity:0.9}
-    .back-link:hover{opacity:1}
-    main{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:16px;max-width:1200px;margin:0 auto}
-    .card{background:#fff;border-radius:10px;border:1px solid #e0e0e0;padding:18px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
-    .card h2{font-size:12px;font-weight:700;color:#0d47a1;margin-bottom:14px;text-transform:uppercase;letter-spacing:.5px;border-bottom:2px solid #e3f2fd;padding-bottom:6px;display:flex;align-items:center;gap:6px}
-    .card h3{font-size:12px;color:#1565c0;margin:14px 0 8px;font-weight:600}
-    label{display:block;font-size:11px;color:#616161;margin-bottom:2px;margin-top:8px}
-    input,select{width:100%;padding:7px 9px;border:1px solid #ccc;border-radius:5px;font-size:12px}
-    input:focus,select:focus{outline:2px solid #42a5f5;border-color:#42a5f5}
-    button{margin-top:14px;width:100%;padding:10px;background:#0d47a1;color:#fff;border:none;border-radius:6px;font-size:13px;cursor:pointer;font-weight:600}
-    button:hover{background:#1565c0}
-    button.sub{background:#455a64;margin-top:8px;font-size:12px;padding:7px}
-    .param-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-
-    table{width:100%;border-collapse:collapse;font-size:12px}
-    th{background:#e3f2fd;color:#1565c0;padding:6px 8px;text-align:left;font-weight:600;position:sticky;top:0}
-    td{padding:5px 8px;border-bottom:1px solid #f0f0f0}
-    tr:hover td{background:#f9f9f9}
-    td input{padding:3px 5px;font-size:11px}
-    .num{text-align:right;font-family:monospace}
-    .ok{color:#2e7d32;font-weight:600}
-    .warn{color:#e65100;font-weight:600}
-
-    .kpi-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
-    .kpi{text-align:center;padding:12px 8px;border-radius:8px;background:#e3f2fd}
-    .kpi .val{font-size:20px;font-weight:700;color:#0d47a1}
-    .kpi .lbl{font-size:10px;color:#546e7a;margin-top:2px}
-
-    .comp-card{border:1px solid #e0e0e0;border-radius:8px;padding:12px;margin-bottom:10px}
-    .comp-card h4{font-size:12px;font-weight:700;color:#212121;margin-bottom:6px}
-    .comp-card .clave{font-family:monospace;font-size:11px;color:#1565c0;background:#e3f2fd;padding:2px 6px;border-radius:4px}
-    .comp-card .price{font-size:13px;font-weight:700;color:#2e7d32;float:right}
-    .clausula{font-size:11px;color:#388e3c;padding:2px 0}
-    .clausula.fail{color:#c62828}
-    .clausula::before{content:'✓ '}
-    .clausula.fail::before{content:'✗ '}
-
-    .paradigma-tag{display:inline-block;padding:2px 8px;border-radius:12px;font-size:10px;font-weight:700;margin-bottom:10px}
-    .func{background:#e8f5e9;color:#1b5e20}
-    .logic{background:#e3f2fd;color:#0d47a1}
-  </style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador de Cálculo — Milpa Maya</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="css/shared.css">
+    <link rel="stylesheet" href="css/calculos.css">
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body>
 
-<header>
-  <a href="index.html" class="back-link"><span class="material-icons" style="font-size:18px">arrow_back</span> Volver al panel</a>
-  <h1><span class="material-icons">calculate</span> Simulador de Cálculo de Riego</h1>
-  <p>Calcula automáticamente la demanda de agua y selecciona los equipos solares necesarios.</p>
-</header>
-
-<main>
-  <div style="display:flex;flex-direction:column;gap:16px">
-    <div class="card">
-      <h2><span class="material-icons">tune</span> Configuración del proyecto</h2>
-      <div class="param-grid" style="grid-template-columns:1fr 1fr">
-        <div>
-          <label>Área (hectáreas)</label>
-          <input id="p-area" type="number" value="0.5" step="0.1" min="0.1"/>
+<div class="container">
+    <header class="tool-header glass">
+        <a href="index.html" class="back-btn">
+            <span class="material-icons">arrow_back</span>
+            Panel
+        </a>
+        <div style="flex-grow: 1">
+            <h1>Simulador de Cálculo de Riego</h1>
+            <p style="font-size: 14px; opacity: 0.7">Optimización hidrodinámica y agronómica</p>
         </div>
-        <div>
-          <label>Factor de cultivo (Kc)</label>
-          <input id="p-kc" type="number" value="1.00" step="0.05" min="0.1" max="2"/>
+    </header>
+
+    <main>
+        <div class="sidebar">
+            <section class="card glass">
+                <h2><span class="material-icons">tune</span> Configuración</h2>
+                <div class="param-grid">
+                    <div class="form-group">
+                        <label>Área (ha)</label>
+                        <input id="p-area" type="number" value="0.5" step="0.1" min="0.1"/>
+                    </div>
+                    <div class="form-group">
+                        <label>Factor Cultivo (Kc)</label>
+                        <input id="p-kc" type="number" value="1.00" step="0.05" min="0.1" max="2"/>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Sistema de Riego</label>
+                    <select id="p-riego">
+                        <option value="goteo" selected>Riego por Goteo (Ef: 85%)</option>
+                        <option value="aspersion">Riego por Aspersión (Ef: 70%)</option>
+                    </select>
+                </div>
+                <button class="btn" onclick="calcularAsync()" style="width: 100%">
+                    <span class="material-icons">play_arrow</span>
+                    Calcular Dimensionamiento
+                </button>
+            </section>
+
+            <section class="card glass">
+                <h2><span class="material-icons">location_on</span> Ubicación</h2>
+                <button class="btn btn-secondary" onclick="goToValladolid()" style="width: 100%; margin-bottom: 15px; font-size: 13px">
+                    📍 Ir a Valladolid (UNO)
+                </button>
+                <div id="map"></div>
+                
+                <h3>Datos Climáticos Mensuales</h3>
+                <div style="max-height: 200px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px">
+                    <table id="clima-table">
+                        <thead>
+                            <tr><th>Mes</th><th>Evap</th><th>Prec</th><th>HSP</th></tr>
+                        </thead>
+                        <tbody id="mes-tbody">
+                            <tr><td colspan="4" style="text-align:center; color:#999; padding: 20px">Selecciona un punto</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
         </div>
-      </div>
-      <div style="margin-top:8px">
-        <label>Sistema de Riego</label>
-        <select id="p-riego">
-          <option value="goteo" selected>Riego por Goteo (Ef: 85%)</option>
-          <option value="aspersion">Riego por Aspersión (Ef: 70%)</option>
-        </select>
-      </div>
-      <div style="margin-top:10px;font-size:11px;color:#757575">
-        <span class="material-icons" style="font-size:12px;vertical-align:middle">info</span>
-        <em>Cálculos hidrodinámicos y agronómicos procesados en tiempo real por el Backend.</em>
-      </div>
-      <button onclick="calcularAsync()" style="margin-top:12px">▶ Calcular con API SIMDES</button>
-    </div>
 
-    <div class="card">
-      <h2><span class="material-icons">map</span> Ubicación del Proyecto</h2>
-      <p style="font-size:11px;color:#90a4ae;margin-bottom:8px">Haz clic en el mapa para cargar datos climáticos reales de Yucatán.</p>
-      <button class="sub" onclick="goToValladolid()" style="margin-top:0;margin-bottom:8px;background:#0288d1">📍 Ir a UNO Valladolid</button>
-      <div id="map" style="height: 250px; width: 100%; border-radius: 8px; margin-bottom: 12px; z-index: 1;"></div>
-      
-      <h3 style="margin-top:0">Datos Climáticos Mensuales</h3>
-      <table id="clima-table">
-        <thead>
-          <tr><th>Mes</th><th>Evap (mm/d)</th><th>Prec (mm/d)</th><th>HSP</th></tr>
-        </thead>
-        <tbody id="mes-tbody">
-          <tr><td colspan="4" style="text-align:center;color:#aaa">Selecciona un punto en el mapa</td></tr>
-        </tbody>
-      </table>
-    </div>
+        <div class="results-area">
+            <section class="card glass">
+                <span class="paradigma-tag func">Procesamiento en Backend</span>
+                <h2><span class="material-icons">insights</span> Análisis de Resultados</h2>
+                <div class="kpi-grid">
+                    <div class="kpi">
+                        <div class="val" id="kpi-ph">—</div>
+                        <div class="lbl">Potencia Hid. (W)</div>
+                    </div>
+                    <div class="kpi">
+                        <div class="val" id="kpi-pfv">—</div>
+                        <div class="lbl">Potencia FV (kWp)</div>
+                    </div>
+                    <div class="kpi">
+                        <div class="val" id="kpi-q">—</div>
+                        <div class="lbl">Déficit (m³/día)</div>
+                    </div>
+                </div>
 
-    <div class="card" style="margin-top:0">
-       <label>API Token (JWT)</label>
-       <input id="api-token" type="password" placeholder="Pega tu token aquí"/>
-    </div>
-  </div>
+                <h3>Desglose Hídrico-Energético</h3>
+                <div style="overflow-x: auto">
+                    <table id="result-table">
+                        <thead>
+                            <tr>
+                                <th>Mes</th><th>ETo (mm)</th><th>Demanda (m³)</th>
+                                <th>Pot. Hid (W)</th><th>Solar (kWp)</th><th>Balance</th>
+                            </tr>
+                        </thead>
+                        <tbody id="result-tbody">
+                            <tr><td colspan="6" style="color:#999; padding:40px; text-align:center">Presiona "Calcular" para ver resultados</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
 
-  <div style="display:flex;flex-direction:column;gap:16px">
-    <div class="card">
-      <span class="paradigma-tag func">Lógica Centralizada en Backend</span>
-      <h2><span class="material-icons">analytics</span> Resultados del proyecto</h2>
-      <div class="kpi-grid" id="kpi-grid">
-        <div class="kpi"><div class="val" id="kpi-ph">—</div><div class="lbl">Potencia hidráulica (W)</div></div>
-        <div class="kpi"><div class="val" id="kpi-pfv">—</div><div class="lbl">Potencia solar (kWp)</div></div>
-        <div class="kpi"><div class="val" id="kpi-q">—</div><div class="lbl">Déficit máx. (m³/día)</div></div>
-      </div>
+            <section class="card glass">
+                <span class="paradigma-tag logic">Optimización de Equipos</span>
+                <h2><span class="material-icons">shopping_basket</span> Equipamiento Sugerido</h2>
+                <div id="selector-result">
+                    <p style="color:#999; text-align: center; padding: 20px">Esperando simulación...</p>
+                </div>
+                <button id="btn-reporte" class="btn btn-accent" onclick="generarReporte()" style="display:none; margin-top:20px; width: 100%">
+                    <span class="material-icons">description</span>
+                    Generar Reporte PDF
+                </button>
+            </section>
+        </div>
+    </main>
+</div>
 
-      <h3>Desglose hídrico-energético mensual</h3>
-      <div style="overflow-x:auto">
-        <table id="result-table">
-          <thead>
-            <tr>
-              <th>Mes</th><th>ETo (mm)</th><th>Demanda (m³)</th>
-              <th>Potencia (W)</th><th>Solar (kWp)</th><th>Balance (kWh)</th>
-            </tr>
-          </thead>
-          <tbody id="result-tbody">
-            <tr><td colspan="6" style="color:#aaa;padding:20px;text-align:center">Presiona Calcular</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <div class="card">
-      <span class="paradigma-tag logic">Selector Inteligente</span>
-      <h2><span class="material-icons">inventory_2</span> Equipamiento Sugerido</h2>
-      <p style="font-size:11px;color:#90a4ae;margin-bottom:12px">
-        Componentes seleccionados por el algoritmo de optimización de costos de la API.
-      </p>
-      <div id="selector-result">
-        <p style="color:#aaa;font-size:13px">Esperando simulación...</p>
-      </div>
-      <button id="btn-reporte" onclick="generarReporte()" style="margin-top:16px;background:#e65100;display:none;align-items:center;justify-content:center;gap:6px"><span class="material-icons" style="font-size:18px">picture_as_pdf</span> Generar Reporte Técnico</button>
-    </div>
-  </div>
-</main>
-
-  <script src="config.js"></script>
-  <script src="auth.js"></script>
-  <script>
-    const API_BASE = `${CONFIG.API_URL}/api`;
-
-    let currentClimateData = [];
-    let map = null;
-    let marker = null;
-    let ultimaSimulacion = null;
-
-    function initMap() {
-      // Verificar sesión al inicio
-      if (!AUTH.isAuthenticated()) {
-        alert("Debes iniciar sesión para usar esta herramienta.");
-        window.location.href = 'test_auth.html';
-        return;
-      }
-
-      const yucatanBounds = [[19.5, -91.0], [21.7, -87.4]];
-      map = L.map('map', { maxBounds: yucatanBounds, maxBoundsViscosity: 1.0, minZoom: 8 }).setView([20.8, -89.0], 8);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
-      map.on('click', async (e) => {
-        const lat = e.latlng.lat;
-        const lon = e.latlng.lng;
-        if(marker) map.removeLayer(marker);
-        marker = L.marker([lat, lon]).addTo(map);
-        await fetchClimateData(lat, lon);
-      });
-    }
-
-    function goToValladolid() {
-      const lat = 20.6903; const lon = -88.2017;
-      map.setView([lat, lon], 12);
-      if(marker) map.removeLayer(marker);
-      marker = L.marker([lat, lon]).addTo(map);
-      fetchClimateData(lat, lon);
-    }
-
-    async function fetchClimateData(lat, lon) {
-      document.getElementById('mes-tbody').innerHTML = '<tr><td colspan="4" style="text-align:center">Cargando datos...</td></tr>';
-      currentClimateData = [];
-      try {
-        for(let mes = 1; mes <= 12; mes++) {
-          const res = await AUTH.fetch(`/api/gis/interpolacion/clima?lat=${lat}&lon=${lon}&mes=${mes}`);
-          if(!res.ok) throw new Error(await res.text());
-          const data = await res.json();
-          currentClimateData.push(data);
-        }
-        updateMesesTable();
-      } catch(e) {
-        alert("Error clima: " + e.message);
-        document.getElementById('mes-tbody').innerHTML = '<tr><td colspan="4" style="text-align:center;color:red">Error</td></tr>';
-      }
-    }
-
-    function updateMesesTable() {
-      const tbody = document.getElementById('mes-tbody');
-      tbody.innerHTML = currentClimateData.map(m => `
-        <tr>
-          <td>${m.nombre_mes}</td>
-          <td class="num">${(m.evaporacion_mm/30).toFixed(2)}</td>
-          <td class="num">${(m.precipitacion_mm/30).toFixed(2)}</td>
-          <td class="num">${m.irradiacion_hsp.toFixed(2)}</td>
-        </tr>
-      `).join('');
-    }
-
-    async function calcularAsync() {
-      if(!marker) { alert("Selecciona un punto en el mapa."); return; }
-
-      const lat = marker.getLatLng().lat;
-      const lng = marker.getLatLng().lng;
-      const area_ha = document.getElementById('p-area').value;
-      const kc = document.getElementById('p-kc').value;
-      const tipo_riego = document.getElementById('p-riego').value;
-
-      try {
-        const res = await AUTH.fetch(`/api/calculos/dimensionar?lat=${lat}&lng=${lng}&area_ha=${area_ha}&kc=${kc}&tipo_riego=${tipo_riego}`);
-        if(!res.ok) { const err = await res.json(); throw new Error(err.error || "Error en simulación"); }
-        const data = await res.json();
-        ultimaSimulacion = data.simulacion;
-        renderResultados(data.simulacion);
-      } catch(e) { alert("Error: " + e.message); }
-    }
-
-    function renderResultados(sim) {
-      const ing = sim.ingenieria; const sel = sim.seleccion; const agr = sim.agronomia;
-      document.getElementById('kpi-ph').textContent  = Math.round(ing.potencia_hidraulica_w);
-      document.getElementById('kpi-pfv').textContent = ing.potencia_fv_kwp.toFixed(2);
-      document.getElementById('kpi-q').textContent   = ing.demanda_max_m3_dia.toFixed(1);
-
-      const tbody = document.getElementById('result-tbody');
-      tbody.innerHTML = agr.desglose_mensual.map(r => `
-        <tr>
-          <td>${r.nombre_mes || r.mes}</td>
-          <td class="num">${r.et0_mm.toFixed(2)}</td>
-          <td class="num">${r.demanda_m3.toFixed(1)}</td>
-          <td class="num">${Math.round(r.potencia_hidraulica_w)}</td>
-          <td class="num">${r.potencia_fv_kwp.toFixed(3)}</td>
-          <td class="num ${r.balance_kwh>=0?'ok':'warn'}">${r.balance_kwh>=0?'+':''}${r.balance_kwh.toFixed(1)}</td>
-        </tr>
-      `).join('');
-
-      const resDiv = document.getElementById('selector-result');
-      resDiv.innerHTML = '';
-      function renderComp(titulo, comp, specs, extra='', cantidad=1) {
-        if(!comp) return `<div class="comp-card"><h4>${titulo}</h4><p style="color:#c62828;font-size:12px">⚠ No disponible</p></div>`;
-        const price = comp.precio_mxn || 0;
-        return `
-          <div class="comp-card">
-            <div style="display:flex;justify-content:space-between">
-              <h4 style="margin:0">${titulo}</h4>
-              <div class="price">$${(price*cantidad).toLocaleString('es-MX', {minimumFractionDigits:2})}</div>
-            </div>
-            <span class="clave">${comp.marca} — ${comp.modelo}</span>
-            <div style="margin:8px 0; font-size:11px; background:#f5f5f5; padding:6px; border-radius:4px; color:#455a64">${specs}</div>
-            ${extra}
-          </div>`;
-      }
-
-      resDiv.innerHTML += renderComp('Bomba de agua', sel.bomba, `Alimentación: ${sel.bomba.alimentacion}<br>Motor: ${sel.bomba.tipo_motor}`);
-      resDiv.innerHTML += renderComp('Controlador', sel.controlador, `Tipo: ${sel.controlador.tipo}<br>Salida: ${sel.controlador.voltaje_salida_v}`);
-      const panelsExtra = `<div style="font-size:11px;color:#1565c0;font-weight:600">Arreglo: ${sel.num_paneles} paneles (${(sel.num_paneles*sel.panel.potencia_w/1000).toFixed(2)} kWp)</div>`;
-      resDiv.innerHTML += renderComp('Panel Solar', sel.panel, `Potencia: ${sel.panel.potencia_w}W<br>Eficiencia: ${sel.panel.eficiencia_pct}%`, panelsExtra, sel.num_paneles);
-
-      resDiv.innerHTML += `
-        <div style="background:#e8f5e9;border:1px solid #c8e6c9; border-radius:8px;padding:16px;text-align:center;margin-top:8px">
-          <div style="font-size:11px;color:#388e3c;text-transform:uppercase;font-weight:600">Inversión total (MXN)</div>
-          <div style="font-size:22px;font-weight:800;color:#1b5e20;margin:4px 0">$${sel.costo_total_mxn.toLocaleString('es-MX', {minimumFractionDigits:2})}</div>
-          <div style="font-size:10px;color:#66bb6a">Resultados 100% calculados por la API SIMDES.</div>
-        </div>`;
-      document.getElementById('btn-reporte').style.display = 'flex';
-    }
-
-    function generarReporte() {
-      if(!ultimaSimulacion) return;
-      const sim = ultimaSimulacion;
-      const ventana = window.open('', '_blank');
-      const html = `<html><head><title>Reporte SIMDES</title><style>body{font-family:sans-serif;padding:40px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:8px;text-align:left}th{background:#f4f4f4}.num{text-align:right}</style></head>
-        <body><h1>Expediente Técnico SIMDES</h1><p><strong>Ubicación:</strong> \${sim.agronomia.municipio || 'Yucatán'} (\${sim.ingenieria.lat}, \${sim.ingenieria.lng})</p><p><strong>Área:</strong> \${sim.agronomia.area_ha} ha | <strong>Kc:</strong> \${sim.agronomia.kc}</p>
-        <h2>Resultados de Ingeniería</h2><table><tr><th>Potencia Hidráulica</th><td>\${sim.ingenieria.potencia_hidraulica_w.toFixed(0)} W</td></tr><tr><th>Potencia Solar Nec.</th><td>\${sim.ingenieria.potencia_fv_kwp.toFixed(2)} kWp</td></tr><tr><th>Demanda Máxima</th><td>\${sim.ingenieria.demanda_max_m3_dia.toFixed(2)} m³/día</td></tr><tr><th>Carga Total (CDT)</th><td>\${sim.hidraulica.cdt_calculada_m.toFixed(1)} m</td></tr></table>
-        <h2>Equipamiento Seleccionado</h2><ul><li><strong>Bomba:</strong> \${sim.seleccion.bomba.marca} \${sim.seleccion.bomba.modelo}</li><li><strong>Controlador:</strong> \${sim.seleccion.controlador.marca} \${sim.seleccion.controlador.modelo}</li><li><strong>Paneles:</strong> \${sim.seleccion.num_paneles} x \${sim.seleccion.panel.potencia_w}W (\${sim.seleccion.panel.marca})</li></ul>
-        <h3>Inversión Estimada: $\${sim.seleccion.costo_total_mxn.toLocaleString('es-MX')} MXN</h3>
-        <p style="margin-top:40px; font-size:10px; color:#666">Generado automáticamente por el motor de cálculo SIMDES via REST API.</p><script>window.print();<\/script></body></html>`;
-      ventana.document.write(html);
-      ventana.document.close();
-    }
-    window.onload = initMap;
-  </script>
+<script src="config.js"></script>
+<script src="auth.js"></script>
+<script src="js/calculos.js"></script>
 
 </body>
 </html>
