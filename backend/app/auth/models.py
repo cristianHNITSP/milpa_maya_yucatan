@@ -115,6 +115,7 @@ class Usuario(db.Model):
     zona_horaria = db.Column(db.String(50), nullable=False, default="America/Merida")
     activo = db.Column(db.Boolean, nullable=False, default=True)
     bloqueado_hasta = db.Column(db.DateTime(timezone=True), nullable=True)
+    intentos_fallidos = db.Column(db.SmallInteger, nullable=False, default=0, server_default="0")
     ultimo_login = db.Column(db.DateTime(timezone=True), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -231,3 +232,31 @@ class Sesion(db.Model):
 
     def __repr__(self):
         return f"<Sesion usuario={self.usuario_id} expira={self.expira_en}>"
+
+
+class TokenBlocklist(db.Model):
+    """Lista de revocación de access tokens JWT.
+
+    Cuando un usuario hace logout, su `jti` (JWT ID) se inserta aquí; el
+    callback ``token_in_blocklist_loader`` lo consulta en cada request y
+    rechaza tokens revocados aunque la firma siga siendo válida.
+
+    Una tarea Celery (``app.tasks.purgar_token_blocklist``) limpia entradas
+    cuyo ``expira_en`` ya pasó, evitando que la tabla crezca sin control.
+    """
+
+    __tablename__ = "token_blocklist"
+    __table_args__ = (
+        db.Index("ix_token_blocklist_jti", "jti", unique=True),
+        db.Index("ix_token_blocklist_expira_en", "expira_en"),
+    )
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    jti = db.Column(db.String(36), nullable=False, unique=True)
+    usuario_id = db.Column(db.BigInteger, nullable=True)
+    expira_en = db.Column(db.DateTime(timezone=True), nullable=False)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )

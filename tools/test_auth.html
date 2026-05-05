@@ -106,220 +106,199 @@
 
 </main>
 
-<script>
-const API = 'http://localhost:5000';
-let accessToken = null;
-let refreshToken = null;
+  <script src="config.js"></script>
+  <script src="auth.js"></script>
+  <script>
+    // Usar la URL de la configuración global
+    const API = CONFIG.API_URL;
 
-async function checkHealth() {
-  const badge = document.getElementById('health-badge');
-  try {
-    const r = await fetch(`${API}/api/health`);
-    const d = await r.json();
-    badge.innerHTML = `<span class="material-icons" style="font-size:14px">circle</span> Estado: ${r.ok ? 'OK' : 'ERROR'} — BD: ${d.db}`;
-    badge.className = r.ok ? '' : 'error';
-  } catch(e) {
-    badge.innerHTML = `<span class="material-icons" style="font-size:14px">error</span> API sin conexión`;
-    badge.className = 'error';
-  }
-}
+    async function checkHealth() {
+      const badge = document.getElementById('health-badge');
+      try {
+        const r = await fetch(`${API}/api/health`);
+        const d = await r.json();
+        badge.innerHTML = `<span class="material-icons" style="font-size:14px">circle</span> Estado: ${r.ok ? 'OK' : 'ERROR'} — BD: ${d.db}`;
+        badge.className = r.ok ? '' : 'error';
+      } catch(e) {
+        badge.innerHTML = `<span class="material-icons" style="font-size:14px">error</span> API sin conexión`;
+        badge.className = 'error';
+      }
+    }
 
-function showResult(id, data, ok) {
-  const el = document.getElementById(id);
-  el.style.display = 'block';
-  el.className = `result ${ok ? 'ok' : 'err'}`;
-  el.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
-}
+    function showResult(id, data, ok) {
+      const el = document.getElementById(id);
+      el.style.display = 'block';
+      el.className = `result ${ok ? 'ok' : 'err'}`;
+      el.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+    }
 
-function decodeJWT(token) {
-  try {
-    const [, payload] = token.split('.');
-    return JSON.parse(atob(payload.replace(/-/g,'+').replace(/_/g,'/')));
-  } catch { return null; }
-}
+    function renderUserInfo() {
+      const user = AUTH.getUserInfo();
+      const csrf = AUTH.getCSRFToken();
+      
+      if (!user) {
+        document.getElementById('jwt-display').innerHTML = 'Inicia sesión para ver la información de tu cuenta.';
+        return;
+      }
 
-function renderJWT(access, refresh) {
-  const claims = decodeJWT(access);
-  if (!claims) return;
+      const rol = user.rol || 'sin_rol';
+      const nivel = user.nivel ?? 0;
+      const sub = user.id || user.username;
 
-  const rol = claims.rol || 'sin_rol';
-  const nivel = claims.nivel ?? 0;
-  const exp = claims.exp ? new Date(claims.exp * 1000).toLocaleString('es-MX') : '—';
-  const sub = claims.sub;
+      const tagClass = ['admin','investigador','consulta'].includes(rol) ? rol : 'sin_rol';
 
-  const tagClass = ['admin','investigador','consulta'].includes(rol) ? rol : 'sin_rol';
-
-  document.getElementById('jwt-display').innerHTML = `
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;min-width:0">
-      <div class="jwt-part">
-        <h3>Identidad</h3>
-        <b>Usuario ID:</b> ${sub}<br>
-        <b>Expira:</b> ${exp}
-      </div>
-      <div class="jwt-part">
-        <h3>Permisos y Rol</h3>
-        <span class="tag ${tagClass}">${rol.toUpperCase()}</span><br>
-        <b>Nivel de acceso:</b> ${nivel} / 100
-        <div class="nivel-bar"><div class="nivel-fill" style="width:${nivel}%"></div></div>
-        <small style="color:#757575">
-          consulta ≥10 · investigador ≥50 · admin ≥80
-        </small>
-      </div>
-      <div class="jwt-part" style="min-width:0;overflow:hidden">
-        <h3>Tokens</h3>
-        <b>Token de acceso</b>
-        <div style="position:relative;margin-top:4px">
-          <div id="token-box" style="
-            overflow-x:auto;white-space:nowrap;font-size:10px;
-            font-family:monospace;color:#424242;
-            background:#f5f5f5;border:1px solid #e0e0e0;border-radius:5px;
-            padding:6px 36px 6px 8px;scrollbar-width:thin;max-width:100%;
-          ">${access}</div>
-          <button onclick="copyToken()" title="Copiar token" style="
-            position:absolute;top:50%;right:4px;transform:translateY(-50%);
-            margin:0;width:28px;padding:4px;font-size:14px;line-height:1;
-            background:#e8f5e9;border:1px solid #a5d6a7;border-radius:5px;
-            color:#2e7d32;cursor:pointer;
-          "><span class="material-icons" style="font-size:16px">content_copy</span></button>
+      document.getElementById('jwt-display').innerHTML = `
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;min-width:0">
+          <div class="jwt-part">
+            <h3>Identidad</h3>
+            <b>Usuario:</b> ${sub}<br>
+            <b>Email:</b> ${user.email}
+          </div>
+          <div class="jwt-part">
+            <h3>Permisos y Rol</h3>
+            <span class="tag ${tagClass}">${rol.toUpperCase()}</span><br>
+            <b>Nivel de acceso:</b> ${nivel} / 100
+            <div class="nivel-bar"><div class="nivel-fill" style="width:${nivel}%"></div></div>
+            <small style="color:#757575">
+              consulta ≥10 · investigador ≥50 · admin ≥80
+            </small>
+          </div>
+          <div class="jwt-part" style="min-width:0;overflow:hidden">
+            <h3>Seguridad de Sesión</h3>
+            <b>Estado de Tokens:</b>
+            <div style="margin-top:4px; font-size:11px; color:#388e3c; background:#e8f5e9; padding:6px; border-radius:4px; border:1px solid #a5d6a7;">
+               <span class="material-icons" style="font-size:12px;vertical-align:middle">shield</span> HttpOnly Cookies: <b>Activas e Invisibles</b><br>
+               <span class="material-icons" style="font-size:12px;vertical-align:middle">security</span> CSRF Token: <b>${csrf ? 'Protegido ✓' : 'Faltante ✗'}</b>
+            </div>
+            <p style="margin-top:6px; font-size:10px; color:#757575;">El token real ya no se puede copiar porque el navegador lo protege contra XSS.</p>
+          </div>
         </div>
-        <span id="copy-ok" style="font-size:11px;color:#388e3c;display:none">¡Copiado!</span>
-        <br><b>Token de renovación:</b> ${refresh ? '✓ Activo' : '—'}
-      </div>
-    </div>
-    <details style="margin-top:10px">
-      <summary style="font-size:12px;cursor:pointer;color:#388e3c">Ver información completa</summary>
-      <pre style="font-size:11px;margin-top:6px;color:#424242">${JSON.stringify(claims, null, 2)}</pre>
-    </details>
-  `;
-}
-
-async function doLogin() {
-  const body = {
-    email: document.getElementById('login-email').value,
-    password: document.getElementById('login-pass').value,
-  };
-  try {
-    const r = await fetch(`${API}/api/auth/login`, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body),
-    });
-    const d = await r.json();
-    showResult('login-result', d, r.ok);
-    if (r.ok) {
-      accessToken = d.access_token;
-      refreshToken = d.refresh_token;
-      renderJWT(accessToken, refreshToken);
+      `;
     }
-  } catch(e) { showResult('login-result', e.message, false); }
-}
 
-async function doRegister() {
-  const body = {
-    email: document.getElementById('reg-email').value,
-    username: document.getElementById('reg-user').value,
-    password: document.getElementById('reg-pass').value,
-  };
-  try {
-    const r = await fetch(`${API}/api/auth/register`, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body),
-    });
-    const d = await r.json();
-    showResult('reg-result', d, r.ok);
-    if (r.ok) {
-      accessToken = d.access_token;
-      refreshToken = d.refresh_token;
-      renderJWT(accessToken, refreshToken);
+    async function doLogin() {
+      const body = {
+        email: document.getElementById('login-email').value,
+        password: document.getElementById('login-pass').value,
+      };
+      try {
+        const r = await AUTH.fetch('/api/auth/login', {
+          method:'POST', body: JSON.stringify(body),
+        });
+        const d = await r.json();
+        showResult('login-result', d, r.ok);
+        if (r.ok) {
+          AUTH.setUserInfo(d.user);
+          renderUserInfo();
+        }
+      } catch(e) { showResult('login-result', e.message, false); }
     }
-  } catch(e) { showResult('reg-result', e.message, false); }
-}
 
-async function testInvalidEmail() {
-  const r = await fetch(`${API}/api/auth/register`, {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({email:'no-es-email', username:'test', password:'12345678'}),
-  });
-  showResult('reg-result', await r.json(), r.ok);
-}
-async function testShortPass() {
-  const r = await fetch(`${API}/api/auth/register`, {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({email:'x@test.com', username:'test', password:'123'}),
-  });
-  showResult('reg-result', await r.json(), r.ok);
-}
-
-async function doMe() {
-  if (!accessToken) return showResult('me-result', 'Sin sesión activa. Inicia sesión primero.', false);
-  const r = await fetch(`${API}/api/auth/me`, {headers:{Authorization:`Bearer ${accessToken}`}});
-  showResult('me-result', await r.json(), r.ok);
-}
-
-async function doRefresh() {
-  if (!refreshToken) return showResult('me-result', 'Sin token de renovación.', false);
-  const r = await fetch(`${API}/api/auth/refresh`, {
-    method:'POST', headers:{Authorization:`Bearer ${refreshToken}`},
-  });
-  const d = await r.json();
-  showResult('me-result', d, r.ok);
-  if (r.ok) {
-    accessToken = d.access_token;
-    renderJWT(accessToken, refreshToken);
-  }
-}
-
-function clearToken() {
-  accessToken = null;
-  showResult('me-result', 'Sesión cerrada. El próximo intento pedirá iniciar sesión de nuevo.', true);
-}
-
-async function testEndpoint(path) {
-  const headers = accessToken ? {Authorization:`Bearer ${accessToken}`} : {};
-  const el = document.getElementById('rbac-result');
-  el.style.display = 'block';
-  el.className = 'result';
-  el.textContent = 'Cargando…';
-  try {
-    const r = await fetch(`${API}${path}`, {headers});
-    const d = await r.json();
-    const resumen = summarize(d);
-    showResult('rbac-result', { 'Respuesta HTTP': r.status, ...resumen }, r.ok);
-  } catch(e) { showResult('rbac-result', e.message, false); }
-}
-
-function summarize(obj, depth = 0) {
-  if (Array.isArray(obj)) {
-    if (obj.length > 5) return `[ … ${obj.length} elementos … ]`;
-    return obj.map(v => summarize(v, depth + 1));
-  }
-  if (obj && typeof obj === 'object' && depth < 2) {
-    const out = {};
-    for (const [k, v] of Object.entries(obj)) {
-      out[k] = summarize(v, depth + 1);
+    async function doRegister() {
+      const body = {
+        email: document.getElementById('reg-email').value,
+        username: document.getElementById('reg-user').value,
+        password: document.getElementById('reg-pass').value,
+      };
+      try {
+        const r = await AUTH.fetch('/api/auth/register', {
+          method:'POST', body: JSON.stringify(body),
+        });
+        const d = await r.json();
+        showResult('reg-result', d, r.ok);
+        if (r.ok) {
+          AUTH.setUserInfo(d.user);
+          renderUserInfo();
+        }
+      } catch(e) { showResult('reg-result', e.message, false); }
     }
-    return out;
-  }
-  return obj;
-}
 
-async function copyToken() {
-  const text = document.getElementById('token-box')?.textContent?.trim();
-  if (!text) return;
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.cssText = 'position:fixed;opacity:0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-  }
-  const ok = document.getElementById('copy-ok');
-  ok.style.display = 'inline';
-  setTimeout(() => { ok.style.display = 'none'; }, 1800);
-}
+    async function testInvalidEmail() {
+      const r = await AUTH.fetch('/api/auth/register', {
+        method:'POST',
+        body: JSON.stringify({email:'no-es-email', username:'test', password:'12345678'}),
+      });
+      showResult('reg-result', await r.json(), r.ok);
+    }
+    async function testShortPass() {
+      const r = await AUTH.fetch('/api/auth/register', {
+        method:'POST',
+        body: JSON.stringify({email:'x@test.com', username:'test', password:'123'}),
+      });
+      showResult('reg-result', await r.json(), r.ok);
+    }
 
-checkHealth();
-</script>
+    async function doMe() {
+      try {
+        const r = await AUTH.fetch('/api/auth/me');
+        const d = await r.json();
+        if (r.ok) AUTH.setUserInfo(d.user);
+        showResult('me-result', d, r.ok);
+      } catch(e) { showResult('me-result', e.message, false); }
+    }
+
+    async function doRefresh() {
+      try {
+        const success = await AUTH.refreshSession();
+        if (success) {
+          showResult('me-result', 'Token renovado con éxito', true);
+          renderUserInfo();
+        } else {
+          showResult('me-result', 'Error al renovar token. Probablemente necesites iniciar sesión.', false);
+        }
+      } catch(e) { showResult('me-result', e.message, false); }
+    }
+
+    async function clearToken() {
+      await AUTH.clearSession();
+      renderUserInfo();
+      showResult('me-result', 'Sesión cerrada. Las cookies HttpOnly han sido destruidas.', true);
+    }
+
+    async function testEndpoint(path) {
+      const el = document.getElementById('rbac-result');
+      el.style.display = 'block';
+      el.className = 'result';
+      el.textContent = 'Cargando…';
+      try {
+        const r = await AUTH.fetch(path);
+        const d = await r.json();
+        const resumen = summarize(d);
+        showResult('rbac-result', { 'Respuesta HTTP': r.status, ...resumen }, r.ok);
+      } catch(e) { showResult('rbac-result', e.message, false); }
+    }
+
+    function summarize(obj, depth = 0) {
+      if (Array.isArray(obj)) {
+        if (obj.length > 5) return `[ … ${obj.length} elementos … ]`;
+        return obj.map(v => summarize(v, depth + 1));
+      }
+      if (obj && typeof obj === 'object' && depth < 2) {
+        const out = {};
+        for (const [k, v] of Object.entries(obj)) {
+          out[k] = summarize(v, depth + 1);
+        }
+        return out;
+      }
+      return obj;
+    }
+
+    // Inicialización
+    checkHealth();
+    
+    // Si tenemos CSRF token, intentamos recuperar info del usuario en carga
+    if (AUTH.getCSRFToken()) {
+        doMe().then(() => renderUserInfo());
+    } else {
+        renderUserInfo();
+    }
+
+    // Revisar si venimos de una redirección por sesión expirada
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('msg') === 'session_expired') {
+      showResult('me-result', 'Tu sesión ha expirado por seguridad. Ingresa de nuevo.', false);
+    }
+  </script>
+
 </body>
 </html>

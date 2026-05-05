@@ -1,5 +1,5 @@
 """
-Utilidades de autenticación — SIGRIEGO.
+Utilidades de autenticación — SIMDES.
 
 Conforme a:
   • DOC4 CIB-2402 §4 — Flujo JWT + TLS 1.3

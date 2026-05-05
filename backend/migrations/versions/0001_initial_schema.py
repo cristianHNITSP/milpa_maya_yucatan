@@ -10,7 +10,7 @@ Tablas (en orden de dependencia FK):
   gis:    pais, estado, municipio, fuente_dato_climatico,
           irradiacion_municipio, evaporacion_municipio, pozo, pozo_medicion
   parcelas: cultivo, parcela
-  catalogo: controlador, bomba, panel_solar, tuberia
+  catalogo: controlador, bomba, panel_solar
   calculos: proyecto_dimensionamiento, resultado_calculo, dato_referencia_mensual
   reportes: reporte
   audit:    auditoria
@@ -501,23 +501,7 @@ def upgrade():
     op.create_index("ix_panel_solar_potencia_w", "panel_solar", ["potencia_w"], schema="catalogo")
     op.create_index("ix_panel_solar_activo", "panel_solar", ["activo"], schema="catalogo")
 
-    # ── catalogo.tuberia ──────────────────────────────────────
-    op.create_table(
-        "tuberia",
-        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
-        sa.Column("clave", sa.String(20), nullable=False),
-        sa.Column("nombre", sa.String(50), nullable=False),
-        sa.Column("diametro_mm", sa.Numeric(6, 2), nullable=True),
-        sa.Column("coef_hazen_williams", sa.Numeric(5, 1), nullable=True),
-        sa.Column("presion_max_bar", sa.Numeric(5, 2), nullable=True),
-        sa.Column("precio_m_mxn", sa.Numeric(8, 2), nullable=True),
-        sa.Column("activo", sa.Boolean(), nullable=False, server_default="true"),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("NOW()")),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("clave"),
-        schema="catalogo",
-    )
-    op.create_index("ix_tuberia_diametro_mm", "tuberia", ["diametro_mm"], schema="catalogo")
+
 
     # ── calculos.proyecto_dimensionamiento ────────────────────
     op.create_table(
@@ -539,7 +523,7 @@ def upgrade():
         sa.Column("bomba_id", sa.Integer(), nullable=True),
         sa.Column("panel_id", sa.Integer(), nullable=True),
         sa.Column("controlador_id", sa.Integer(), nullable=True),
-        sa.Column("tuberia_id", sa.Integer(), nullable=True),
+
         sa.Column("calibre_cable_awg", sa.SmallInteger(), nullable=True),
         sa.Column("costo_total_mxn", sa.Numeric(12, 2), nullable=True),
         sa.Column("estado_proyecto", sa.String(20), nullable=False, server_default="'borrador'"),
@@ -553,7 +537,7 @@ def upgrade():
         sa.ForeignKeyConstraint(["bomba_id"], ["catalogo.bomba.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["panel_id"], ["catalogo.panel_solar.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["controlador_id"], ["catalogo.controlador.id"], ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["tuberia_id"], ["catalogo.tuberia.id"], ondelete="SET NULL"),
+
         sa.CheckConstraint(
             "estado_proyecto IN ('borrador','calculado','aprobado','instalado')",
             name="ck_proyecto_estado",
@@ -684,7 +668,7 @@ def downgrade():
     op.drop_table("dato_referencia_mensual", schema="calculos")
     op.drop_table("resultado_calculo", schema="calculos")
     op.drop_table("proyecto_dimensionamiento", schema="calculos")
-    op.drop_table("tuberia", schema="catalogo")
+
     op.drop_table("panel_solar", schema="catalogo")
     op.drop_table("bomba", schema="catalogo")
     op.drop_table("controlador", schema="catalogo")
