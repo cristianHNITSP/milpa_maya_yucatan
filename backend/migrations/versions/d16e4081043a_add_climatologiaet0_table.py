@@ -22,14 +22,11 @@ def upgrade():
         batch_op.create_index('ix_climatologia_eto_municipio_id', ['municipio_id'], unique=False)
 
     # 2. Índices adicionales para optimizar dimensionamiento
-    try:
-        with op.batch_alter_table('proyecto_dimensionamiento', schema='calculos') as batch_op:
-            batch_op.create_index('ix_proyecto_bomba_id', ['bomba_id'], unique=False)
-            batch_op.create_index('ix_proyecto_controlador_id', ['controlador_id'], unique=False)
-            batch_op.create_index('ix_proyecto_panel_id', ['panel_id'], unique=False)
-            batch_op.create_index('ix_proyecto_tuberia_id', ['tuberia_id'], unique=False)
-    except Exception:
-        pass
+    with op.batch_alter_table('proyecto_dimensionamiento', schema='calculos') as batch_op:
+        batch_op.create_index('ix_proyecto_bomba_id', ['bomba_id'], unique=False)
+        batch_op.create_index('ix_proyecto_controlador_id', ['controlador_id'], unique=False)
+        batch_op.create_index('ix_proyecto_panel_id', ['panel_id'], unique=False)
+        batch_op.create_index('ix_proyecto_tuberia_id', ['tuberia_id'], unique=False)
 
 def downgrade():
     try:
