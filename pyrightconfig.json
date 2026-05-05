@@ -1,12 +1,12 @@
 {
-  "stubPath": "stubs",
   "executionEnvironments": [
     {
       "root": "backend",
-      "reportMissingImports": "none",
-      "reportMissingModuleSource": "none",
-      "reportGeneralTypeIssues": "none",
-      "reportCallIssue": "none"
+      "reportMissingImports": "none"
+    },
+    {
+      "root": "informes",
+      "reportMissingImports": "none"
     }
   ],
   "typeCheckingMode": "off",

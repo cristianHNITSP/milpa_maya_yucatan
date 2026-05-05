@@ -1,0 +1,26 @@
+{
+    "name": "Milpa Maya - Backend Dev",
+    // Usa tu archivo docker-compose actual
+    "dockerComposeFile": [
+        "../docker-compose.yml"
+    ],
+    // Indica cuál es el servicio principal de desarrollo (el que aparece en tu imagen)
+    "service": "api-dev",
+    "workspaceFolder": "/home/app/backend", // Ajusta esta ruta a donde se monte tu código dentro del contenedor
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "ms-python.python",
+                "ms-python.vscode-pylance"
+            ],
+            "settings": {
+                "python.analysis.extraPaths": [
+                    "/home/app/backend"
+                ],
+                "python.languageServer": "Pylance"
+            }
+        }
+    },
+    // Esto evita que el contenedor se apague al cerrar VS Code
+    "shutdownAction": "none"
+}

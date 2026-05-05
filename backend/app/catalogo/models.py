@@ -165,42 +165,4 @@ class PanelSolar(db.Model):
         return f"<PanelSolar {self.marca} {self.modelo} {self.potencia_w}W>"
 
 
-# ─────────────────────────────────────────────────────────────
-# catalogo.tuberia
-# ─────────────────────────────────────────────────────────────
 
-class Tuberia(db.Model):
-    __tablename__ = "tuberia"
-    __table_args__ = (
-        db.Index("ix_tuberia_diametro_mm", "diametro_mm"),
-        {"schema": "catalogo"},
-    )
-
-    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    clave = db.Column(db.String(20), unique=True, nullable=False)
-    nombre = db.Column(db.String(50), nullable=False)
-    diametro_mm = db.Column(db.Numeric(6, 2), nullable=True)
-    coef_hazen_williams = db.Column(db.Numeric(5, 1), nullable=True)
-    presion_max_bar = db.Column(db.Numeric(5, 2), nullable=True)
-    precio_m_mxn = db.Column(db.Numeric(8, 2), nullable=True)
-    activo = db.Column(db.Boolean, nullable=False, default=True)
-    created_at = db.Column(
-        db.DateTime(timezone=True),
-        nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-    )
-
-    def to_dict(self) -> dict:
-        return {
-            "id": self.id,
-            "clave": self.clave,
-            "nombre": self.nombre,
-            "diametro_mm": float(self.diametro_mm) if self.diametro_mm else None,
-            "coef_hazen_williams": float(self.coef_hazen_williams) if self.coef_hazen_williams else None,
-            "presion_max_bar": float(self.presion_max_bar) if self.presion_max_bar else None,
-            "precio_m_mxn": float(self.precio_m_mxn) if self.precio_m_mxn else None,
-            "activo": self.activo,
-        }
-
-    def __repr__(self):
-        return f"<Tuberia {self.clave}>"
