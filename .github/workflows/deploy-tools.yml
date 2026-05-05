@@ -3,9 +3,6 @@ name: Deploy Tools to GitHub Pages
 on:
   push:
     branches: [ main ]
-    paths:
-      - 'tools/**'
-      - '.github/workflows/deploy-tools.yml'
   workflow_dispatch:
 
 permissions:
