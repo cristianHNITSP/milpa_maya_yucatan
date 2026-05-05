@@ -214,8 +214,17 @@ def login():
     )
     db.session.commit()
 
+    from flask_jwt_extended import decode_token
     tokens = generate_tokens(usuario.id)
-    response = jsonify({"user": usuario.to_dict(), "message": "Login exitoso"})
+    access_csrf = decode_token(tokens["access_token"]).get("csrf")
+    refresh_csrf = decode_token(tokens["refresh_token"]).get("csrf")
+    
+    response = jsonify({
+        "user": usuario.to_dict(), 
+        "message": "Login exitoso",
+        "csrf_access_token": access_csrf,
+        "csrf_refresh_token": refresh_csrf
+    })
     set_access_cookies(response, tokens["access_token"])
     set_refresh_cookies(response, tokens["refresh_token"])
     return response, 200
@@ -255,8 +264,14 @@ def refresh():
         return jsonify({"error": "Usuario no encontrado o inactivo"}), 404
 
     # Re-emite access token con claims de rol actualizados
+    from flask_jwt_extended import decode_token
     tokens = generate_tokens(usuario.id)
-    response = jsonify({"message": "Token renovado exitosamente"})
+    access_csrf = decode_token(tokens["access_token"]).get("csrf")
+    
+    response = jsonify({
+        "message": "Token renovado exitosamente",
+        "csrf_access_token": access_csrf
+    })
     set_access_cookies(response, tokens["access_token"])
     return response, 200
 

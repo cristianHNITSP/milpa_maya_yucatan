@@ -10,14 +10,7 @@ const AUTH = {
      * Flask-JWT-Extended usa 'csrf_access_token' por defecto.
      */
     getCSRFToken: () => {
-        const nameEQ = "csrf_access_token=";
-        const ca = document.cookie.split(';');
-        for (let i = 0; i < ca.length; i++) {
-            let c = ca[i];
-            while (c.charAt(0) === ' ') c = c.substring(1, c.length);
-            if (c.indexOf(nameEQ) === 0) return decodeURIComponent(c.substring(nameEQ.length, c.length));
-        }
-        return null;
+        return localStorage.getItem('simdes_csrf_access_token');
     },
 
     /**
@@ -25,11 +18,15 @@ const AUTH = {
      * Como el token real está en una cookie HttpOnly, no podemos leerlo directamente.
      * Almacenamos temporalmente la información del usuario devuelta por el servidor.
      */
-    setUserInfo: (info) => {
+    setUserInfo: (info, csrf_access = null, csrf_refresh = null) => {
         if (info) {
             localStorage.setItem('simdes_user_info', JSON.stringify(info));
+            if (csrf_access) localStorage.setItem('simdes_csrf_access_token', csrf_access);
+            if (csrf_refresh) localStorage.setItem('simdes_csrf_refresh_token', csrf_refresh);
         } else {
             localStorage.removeItem('simdes_user_info');
+            localStorage.removeItem('simdes_csrf_access_token');
+            localStorage.removeItem('simdes_csrf_refresh_token');
         }
     },
 
@@ -116,16 +113,7 @@ const AUTH = {
     },
 
     refreshSession: async () => {
-        // Obtenemos el CSRF token de refresh.
-        // Flask-JWT usa csrf_refresh_token por defecto para el endpoint de refresh.
-        const nameEQ = "csrf_refresh_token=";
-        const ca = document.cookie.split(';');
-        let csrfRefresh = '';
-        for (let i = 0; i < ca.length; i++) {
-            let c = ca[i];
-            while (c.charAt(0) === ' ') c = c.substring(1, c.length);
-            if (c.indexOf(nameEQ) === 0) csrfRefresh = decodeURIComponent(c.substring(nameEQ.length, c.length));
-        }
+        const csrfRefresh = localStorage.getItem('simdes_csrf_refresh_token') || '';
 
         try {
             const response = await fetch(`${CONFIG.API_URL}/api/auth/refresh`, {
@@ -136,7 +124,14 @@ const AUTH = {
                 }
             });
 
-            return response.ok;
+            if (response.ok) {
+                const data = await response.json();
+                if (data.csrf_access_token) {
+                    localStorage.setItem('simdes_csrf_access_token', data.csrf_access_token);
+                }
+                return true;
+            }
+            return false;
         } catch (e) {
             return false;
         }

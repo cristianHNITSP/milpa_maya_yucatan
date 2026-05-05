@@ -74,7 +74,7 @@ async function doLogin() {
         const d = await r.json();
         showResult('login-result', d, r.ok);
         if (r.ok) {
-            AUTH.setUserInfo(d.user);
+            AUTH.setUserInfo(d.user, d.csrf_access_token, d.csrf_refresh_token);
             renderUserInfo();
         }
     } catch(e) { showResult('login-result', e.message, false); }
@@ -93,7 +93,7 @@ async function doRegister() {
         const d = await r.json();
         showResult('reg-result', d, r.ok);
         if (r.ok) {
-            AUTH.setUserInfo(d.user);
+            AUTH.setUserInfo(d.user, d.csrf_access_token, d.csrf_refresh_token);
             renderUserInfo();
         }
     } catch(e) { showResult('reg-result', e.message, false); }
