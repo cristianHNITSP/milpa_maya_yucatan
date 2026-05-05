@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mapa Climático — Milpa Maya</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <link rel="stylesheet" href="css/shared.css">
+    <link rel="stylesheet" href="css/raster.css">
+</head>
+<body>
+
+<div id="toolbar" class="toolbar-glass glass">
+    <a href="index.html" class="back-btn">
+        <span class="material-icons">arrow_back</span>
+        Panel
+    </a>
+    <h1><span class="material-icons">eco</span> Capas GIS</h1>
+
+    <div class="controls">
+        <select id="capa">
+            <option value="irradiacion">Irradiación Solar</option>
+            <option value="evaporacion">Evaporación</option>
+            <option value="precipitacion">Precipitación</option>
+            <option value="et0">Evapotranspiración (ET0)</option>
+            <option value="nivel_freatico">Nivel Freático</option>
+            <option value="aptitud">Aptitud Agrícola</option>
+        </select>
+
+        <select id="mes">
+            <option value="1">Enero</option><option value="2">Febrero</option>
+            <option value="3" selected>Marzo</option><option value="4">Abril</option>
+            <option value="5">Mayo</option><option value="6">Junio</option>
+            <option value="7">Julio</option><option value="8">Agosto</option>
+            <option value="9">Septiembre</option><option value="10">Octubre</option>
+            <option value="11">Noviembre</option><option value="12">Diciembre</option>
+        </select>
+
+        <select id="res">
+            <option value="0.05">Alta Res (~5km)</option>
+            <option value="0.1" selected>Media Res (~11km)</option>
+            <option value="0.2">Baja Res (~22km)</option>
+        </select>
+
+        <button id="btnCargar" class="btn">
+            <span class="material-icons">refresh</span>
+            Cargar
+        </button>
+    </div>
+
+    <span id="status">Listo</span>
+</div>
+
+<div id="map"></div>
+
+<div id="legend" class="legend-glass glass">
+    <h3 id="legend-title">Irradiación Solar</h3>
+    <div class="legend-bar" id="legend-bar"></div>
+    <div class="legend-labels">
+        <span id="legend-min">–</span>
+        <span id="legend-max">–</span>
+    </div>
+    <div class="legend-unit" id="legend-unit">kWh/m²/día</div>
+</div>
+
+<script src="config.js"></script>
+<script src="auth.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="js/raster.js"></script>
+
+</body>
+</html>

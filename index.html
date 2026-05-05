@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SIMDES — Panel de Control</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+    <link rel="stylesheet" href="css/shared.css">
+    <link rel="stylesheet" href="css/index.css">
+</head>
+<body>
+
+    <div class="container panel-container">
+        <header>
+            <h1>SIMDES</h1>
+            <p>Sistema de Inteligencia para la Milpa Maya</p>
+        </header>
+
+        <div class="grid">
+            <!-- Autenticación -->
+            <a href="test_auth.html" class="card-link">
+                <article class="tool-card">
+                    <div class="icon-wrapper"><span class="material-icons" style="font-size: 40px; color: var(--primary)">security</span></div>
+                    <h3>Seguridad y Acceso</h3>
+                    <p>Gestiona el inicio de sesión, registro de técnicos y obtén el token de acceso necesario para las herramientas.</p>
+                    <div class="btn">Entrar a Auth</div>
+                </article>
+            </a>
+
+            <!-- Simulador -->
+            <a href="test_calculos.html" class="card-link">
+                <article class="tool-card">
+                    <div class="icon-wrapper"><span class="material-icons" style="font-size: 40px; color: var(--accent)">solar_power</span></div>
+                    <h3>Simulador de Riego</h3>
+                    <p>Calcula demanda hídrica, selecciona bombas y paneles con el nuevo catálogo real y obtén presupuestos.</p>
+                    <div class="btn">Iniciar Simulación</div>
+                </article>
+            </a>
+
+            <!-- GIS -->
+            <a href="visor_raster.html" class="card-link">
+                <article class="tool-card">
+                    <div class="icon-wrapper"><span class="material-icons" style="font-size: 40px; color: var(--secondary)">map</span></div>
+                    <h3>Visor Geográfico</h3>
+                    <p>Explora las capas de irradiación, evaporación y nivel freático de Yucatán mediante el motor GIS.</p>
+                    <div class="btn">Ver Mapas</div>
+                </article>
+            </a>
+        </div>
+
+        <div class="status-bar">
+            <span><span class="dot"></span> <span id="api-status-text">Backend API: <b>Cargando...</b></span></span>
+            <span id="user-status" style="margin-left: auto">Verificando sesión...</span>
+        </div>
+
+        <footer>
+            © 2026 Proyecto Milpa Maya — Herramientas de Validación de Ingeniería
+        </footer>
+    </div>
+
+    <script src="config.js"></script>
+    <script src="auth.js"></script>
+    <script src="js/main.js"></script>
+</body>
+</html>
