@@ -3,7 +3,8 @@
 #   Levantar (Prod): docker compose --profile prod up --build -d
 #   Detener:         docker compose --profile dev stop
 #   Bajar/Limpiar:   docker compose --profile dev down -v
-#   Ver Logs:        docker compose --profile dev logs -f [simdes-api|simdes-db]
+#   Ver Logs (Dev):  docker compose --profile dev logs -f simdes-api
+#   Ver Logs (Prod): docker compose --profile prod logs -f simdes-api simdes-db
 #   Shell (API):     docker compose exec simdes-api sh
 #   DB (PSQL):       docker compose exec simdes-db psql -U simdes_root -d simdes_db
 #   Bajar y levanta todo: docker compose --profile dev down && docker compose --profile dev up

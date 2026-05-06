@@ -59,6 +59,7 @@ class DevelopmentConfig(BaseConfig):
 
 class ProductionConfig(BaseConfig):
     DEBUG = False
+    RATELIMIT_DEFAULT = "5000 per day;1000 per hour"
     # Secretos: en prod NO hay default. Se validarán en create_app al arrancar.
     SECRET_KEY = os.getenv("SECRET_KEY")
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")

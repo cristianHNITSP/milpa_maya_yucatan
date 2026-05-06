@@ -4,6 +4,7 @@ let currentClimateData = [];
 let map = null;
 let marker = null;
 let ultimaSimulacion = null;
+let currentAbortController = null;
 
 function initMap() {
     // Verificar sesión al inicio
@@ -43,18 +44,34 @@ function goToValladolid() {
 }
 
 async function fetchClimateData(lat, lon) {
+    // Si hay una petición anterior en curso, la cancelamos
+    if (currentAbortController) {
+        currentAbortController.abort();
+    }
+    currentAbortController = new AbortController();
+    const signal = currentAbortController.signal;
+
     const tbody = document.getElementById('mes-tbody');
     tbody.innerHTML = '<tr><td colspan="4" style="text-align:center">Cargando datos...</td></tr>';
-    currentClimateData = [];
+    
+    // Usamos un array local para no corromper los datos si hay clics muy rápidos
+    let tempData = [];
     try {
         for(let mes = 1; mes <= 12; mes++) {
-            const res = await AUTH.fetch(`/api/gis/interpolacion/clima?lat=${lat}&lon=${lon}&mes=${mes}`);
+            // Pasamos la señal de aborto a la petición fetch (AUTH.fetch debe aceptarla si usa fetch nativo, 
+            // pero para asegurar pasamos el signal en las opciones)
+            const res = await AUTH.fetch(`/api/gis/interpolacion/clima?lat=${lat}&lon=${lon}&mes=${mes}`, { signal });
             if(!res.ok) throw new Error(await res.text());
             const data = await res.json();
-            currentClimateData.push(data);
+            tempData.push(data);
         }
+        currentClimateData = tempData;
         updateMesesTable();
     } catch(e) {
+        if (e.name === 'AbortError') {
+            console.log("Petición climática cancelada por un nuevo clic.");
+            return; // Salimos sin mostrar error porque fue cancelado a propósito
+        }
         console.error("Error clima:", e);
         tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:red">Error al cargar datos climáticos</td></tr>';
     }
@@ -127,12 +144,14 @@ function renderResultados(sim) {
     function renderComp(titulo, comp, specs, extra='', cantidad=1) {
         if(!comp) return `<div class="comp-card"><h4>${titulo}</h4><p style="color:#c62828;font-size:12px">⚠ No disponible</p></div>`;
         const price = comp.precio_mxn || 0;
+        const marca = comp.marca || 'Genérica';
+        const modelo = comp.modelo || 'Estándar';
         return `
             <div class="comp-card">
                 <div style="display:flex;justify-content:space-between; align-items: flex-start">
                     <div>
                         <h4 style="margin:0">${titulo}</h4>
-                        <span class="clave">${comp.marca} — ${comp.modelo}</span>
+                        <span class="clave">${marca} — ${modelo}</span>
                     </div>
                     <div class="price">$${(price*cantidad).toLocaleString('es-MX', {minimumFractionDigits:2})}</div>
                 </div>
@@ -143,15 +162,22 @@ function renderResultados(sim) {
             </div>`;
     }
 
-    resDiv.innerHTML += renderComp('Bomba de agua', sel.bomba, `<b>Alimentación:</b> ${sel.bomba.alimentacion}<br><b>Motor:</b> ${sel.bomba.tipo_motor}`);
-    resDiv.innerHTML += renderComp('Controlador', sel.controlador, `<b>Tipo:</b> ${sel.controlador.tipo}<br><b>Salida:</b> ${sel.controlador.voltaje_salida_v}V`);
+    const alim = sel.bomba?.alimentacion || 'N/A';
+    const motor = sel.bomba?.tipo_motor || 'N/A';
+    resDiv.innerHTML += renderComp('Bomba de agua', sel.bomba, `<b>Alimentación:</b> ${alim}<br><b>Motor:</b> ${motor}`);
+    
+    const tipoCtrl = sel.controlador?.tipo || 'N/A';
+    const voltSalida = sel.controlador?.voltaje_salida_v != null ? `${sel.controlador.voltaje_salida_v}V` : 'N/A';
+    resDiv.innerHTML += renderComp('Controlador', sel.controlador, `<b>Tipo:</b> ${tipoCtrl}<br><b>Salida:</b> ${voltSalida}`);
     
     const panelsExtra = `
         <div style="font-size:12px; color:var(--primary); font-weight:700; background: #eef2ff; padding: 8px; border-radius: 6px; display: inline-block">
-            Configuración: ${sel.num_paneles} paneles en serie/paralelo
+            Configuración: ${sel.num_paneles || 0} paneles en serie/paralelo
         </div>
     `;
-    resDiv.innerHTML += renderComp('Panel Solar', sel.panel, `<b>Potencia:</b> ${sel.panel.potencia_w}W<br><b>Eficiencia:</b> ${sel.panel.eficiencia_pct}%`, panelsExtra, sel.num_paneles);
+    const potPanel = sel.panel?.potencia_w ? `${sel.panel.potencia_w}W` : 'N/A';
+    const efPanel = sel.panel?.eficiencia_pct ? `${sel.panel.eficiencia_pct}%` : 'N/A';
+    resDiv.innerHTML += renderComp('Panel Solar', sel.panel, `<b>Potencia:</b> ${potPanel}<br><b>Eficiencia:</b> ${efPanel}`, panelsExtra, sel.num_paneles);
 
     resDiv.innerHTML += `
         <div style="background: linear-gradient(135deg, #e8f5e9 0%, #c8e6c9 100%); border-radius:16px; padding:24px; text-align:center; margin-top:15px; box-shadow: 0 10px 20px rgba(0,0,0,0.05)">

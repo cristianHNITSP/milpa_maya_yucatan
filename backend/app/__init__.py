@@ -100,6 +100,11 @@ def create_app(env: str | None = None) -> Flask:
     cache.init_app(app)
     limiter.init_app(app)
 
+    # ── Evitar rate-limiting en preflight de CORS ─────────────────────────────
+    @limiter.request_filter
+    def exempt_options():
+        from flask import request
+        return request.method == "OPTIONS"
     @app.after_request
     def handle_cookies_security(response):
         """
