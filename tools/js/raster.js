@@ -137,7 +137,13 @@ async function cargar() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    map = L.map('map', { zoomControl: false }).setView([20.6, -89.2], 8);
+    const yucatanBounds = [[19.5, -91.0], [21.7, -87.4]];
+    map = L.map('map', {
+        zoomControl: false,
+        maxBounds: yucatanBounds,
+        maxBoundsViscosity: 1.0,
+        minZoom: 7,
+    }).setView([20.6, -89.2], 8);
     L.control.zoom({ position: 'bottomleft' }).addTo(map);
 
     L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
