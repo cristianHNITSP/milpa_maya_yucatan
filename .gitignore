@@ -1,3 +1,8 @@
+# Local agent / tooling state (no versionar)
+.claude/
+scratch/
+cookies.txt
+
 # Environment variables
 .env
 .env.local
@@ -137,6 +142,7 @@ ehthumbs.db
 .aider*
 
 /diagramas_funcionales
+/backend/figuras_metodologia
 
 # Project specific
 diagramas_topo_infra_seg/

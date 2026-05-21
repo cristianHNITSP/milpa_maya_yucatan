@@ -13,12 +13,12 @@
 # Combina configuración local de desarrollo (pgadmin, puertos)
 # con los estándares de producción / healthchecks del backend.
 # ══════════════════════════════════════════════════════════════════════════════
-# 
-# 
+#
+#
 # Correr entorno de pruebas tools (HTML/JS local):
 #   Comando: python3 tools/serve.py
 #   URL:     http://localhost:8080
-# 
+#
 
 services:
 
@@ -30,17 +30,17 @@ services:
     image: postgis/postgis:16-3.4-alpine
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5432:5432"  # <-- Exponer solo en localhost para seguridad y desarrollo
+      - "127.0.0.1:5432:5432" # <-- Exponer solo en localhost para seguridad y desarrollo
     environment:
-      POSTGRES_USER:     ${POSTGRES_USER}
+      POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB:       ${POSTGRES_DB}
+      POSTGRES_DB: ${POSTGRES_DB}
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
       - internal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -56,7 +56,7 @@ services:
     networks:
       - internal
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -92,7 +92,7 @@ services:
       simdes-redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/api/health')\""]
+      test: [ "CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/api/health')\"" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -155,13 +155,13 @@ services:
     image: nginx:1.27-alpine
     container_name: simdes-nginx
     restart: unless-stopped
-    profiles: ["prod"]
+    profiles: [ "prod" ]
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ./backend/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./backend/nginx/certs:/etc/nginx/certs:ro      # Let's Encrypt via Certbot
+      - ./backend/nginx/certs:/etc/nginx/certs:ro # Let's Encrypt via Certbot
       - nginx_logs:/var/log/nginx
     networks:
       - internal
@@ -170,12 +170,58 @@ services:
         condition: service_healthy
 
   # ────────────────────────────────────────────────────────────────────────────
+  # Prometheus — Scrape de /metrics vía túnel SSH del servidor remoto
+  # Túnel previo (en host, en cualquier interfaz local):
+  #   ssh -f -N -L 9090:127.0.0.1:443 root@167.71.173.172
+  # Usamos network_mode: host porque UFW del host bloquea el tráfico
+  # bridge→host, lo que impide al contenedor alcanzar el túnel SSH.
+  # Levantar:  docker compose --profile monitoring up -d simdes-prometheus simdes-grafana
+  # Acceso:    http://localhost:9095
+  # ────────────────────────────────────────────────────────────────────────────
+  simdes-prometheus:
+    container_name: simdes-prometheus
+    profiles: [ "monitoring" ]
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.listen-address=:9095"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Grafana — Dashboards apuntando a Prometheus local (que scrapea el túnel)
+  # Acceso: http://localhost:3030  (admin / admin en primer login)
+  # network_mode: host por el mismo motivo que Prometheus.
+  # ────────────────────────────────────────────────────────────────────────────
+  simdes-grafana:
+    container_name: simdes-grafana
+    profiles: [ "monitoring" ]
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_HTTP_PORT: "3030"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - simdes-prometheus
+
+  # ────────────────────────────────────────────────────────────────────────────
   # pgAdmin 4 — gestor web para PostgreSQL/PostGIS (Desarrollo)
   # Acceso: http://localhost:5050
   # ────────────────────────────────────────────────────────────────────────────
   simdes-pgadmin:
     container_name: simdes-pgadmin
-    profiles: ["dev"]
+    profiles: [ "dev" ]
     image: dpage/pgadmin4:latest
     restart: unless-stopped
     ports:
@@ -202,3 +248,5 @@ volumes:
   pgdata:
   pgadmin_data:
   nginx_logs:
+  prometheus_data:
+  grafana_data:

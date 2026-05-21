@@ -82,6 +82,7 @@ class ProductionConfig(BaseConfig):
 
 config = {
     "development": DevelopmentConfig,
+    "dev": DevelopmentConfig,
     "production": ProductionConfig,
     "default": DevelopmentConfig,
 }

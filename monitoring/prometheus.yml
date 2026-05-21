@@ -1,0 +1,19 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: 'simdes-remote-tunnel'
+    scheme: https
+    metrics_path: /metrics
+    tls_config:
+      insecure_skip_verify: true
+    static_configs:
+      - targets: ['127.0.0.1:9090']
+        labels:
+          source: 'ssh-tunnel'
+          remote_host: '167.71.173.172'
+
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['127.0.0.1:9095']
