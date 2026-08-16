@@ -6,11 +6,11 @@ import {
     IonButtons,
     IonButton,
     IonIcon,
+    IonProgressBar,
     useIonActionSheet,
 } from '@ionic/react';
 import { menuController } from '@ionic/core/components';
 import {
-    personCircle,
     search,
     ellipsisHorizontal,
     ellipsisVertical,
@@ -20,7 +20,18 @@ import {
 } from 'ionicons/icons';
 import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 
-const AppHeader = ({ title }) => {
+/**
+ * Barra de navegación superior (móvil).
+ *
+ * @param {string}  title
+ * @param {boolean} loading  muestra la barra de progreso indeterminada pegada
+ *                           al borde inferior de la barra de navegación, que es
+ *                           donde la ponen tanto iOS como Material. Es el sitio
+ *                           nativo: colgada de un toolbar de contenido (el de
+ *                           los segmentos) se leía como si estuviera cargando
+ *                           ese control, no la pantalla.
+ */
+const AppHeader = ({ title, loading = false }) => {
 
     const { isIOS } = usePlatform();
 
@@ -36,7 +47,7 @@ const AppHeader = ({ title }) => {
                 handler: () => menuController.open('preferencias')
             },
             {
-                text: 'Cerrar sesión',
+                text: 'Salir',
                 icon: exit,
                 role: 'destructive',
                 handler: () => confirmLogout(),
@@ -49,7 +60,7 @@ const AppHeader = ({ title }) => {
     });
 
     return (
-    <IonHeader>
+    <IonHeader className="app-header">
         <IonToolbar>
             <IonButtons slot="start">
                 <IonButton>
@@ -64,6 +75,17 @@ const AppHeader = ({ title }) => {
                     <IonIcon slot="icon-only" ios={ellipsisHorizontal} md={ellipsisVertical} />
                 </IonButton>
             </IonButtons>
+
+            {/* Dentro del IonToolbar, Ionic la ancla en absoluto a su borde
+                inferior — por eso no desplaza nada al aparecer. Se mantiene
+                SIEMPRE montada y solo se cruza la opacidad: montarla y
+                desmontarla provoca un salto de un frame en el trazo. */}
+            <IonProgressBar
+                type="indeterminate"
+                color="primary"
+                aria-hidden={!loading}
+                style={{ opacity: loading ? 1 : 0, transition: 'opacity 150ms ease' }}
+            />
         </IonToolbar>
     </IonHeader>
     );

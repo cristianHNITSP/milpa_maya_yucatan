@@ -1,0 +1,114 @@
+/* Chips de lectura del mapa (elevación y coordenadas).
+   -----------------------------------------------------------------------------
+   Caso especial dentro del sistema: viven sobre imagen satelital, un fondo
+   fotográfico impredecible que NO cambia con el tema. Por eso:
+
+   - No usan un color de marca como relleno (un chip gris o verde pleno sobre
+     el mapa se lee como un elemento del mapa, no de la interfaz).
+   - No usan --surface-overlay: ese translúcido está calculado contra el fondo
+     de la app; sobre una foto clara, en modo oscuro, dejaría texto claro sobre
+     imagen clara.
+   - Usan superficie SÓLIDA + borde + sombra: la misma caja mate que las cards,
+     que se lee siempre y ancla los chips como UI flotante.
+
+   El color vive en el icono (§1.2), no en el relleno. */
+
+.map-chip {
+    flex-shrink: 0;
+    --background: var(--surface-solid);
+    --color: var(--text-primary);
+    height: auto;
+    min-height: 0;
+    padding: 0.3rem 0.7rem;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-pill);
+    box-shadow: var(--shadow-sm);
+    font-size: 0.8rem;
+}
+
+/* Un solo punto de color por chip: el icono. */
+.map-chip__ic {
+    font-size: 1rem;
+    margin-inline-end: 0.35rem;
+}
+
+.map-chip__ic--primary {
+    color: var(--ion-color-primary);
+}
+
+.map-chip__ic--tertiary {
+    color: var(--ion-color-tertiary);
+}
+
+.map-chip__ic--success {
+    color: var(--ion-color-success);
+}
+
+.map-chip__ic--medium {
+    color: var(--text-muted);
+}
+
+/* El valor numérico en mono tabular (no baila al cambiar de cifra); la unidad
+   en secundario, para que el dato pese más que su etiqueta. */
+.map-chip__val {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.map-chip__unit {
+    margin-inline-start: 0.3rem;
+    color: var(--text-muted);
+}
+
+/* Estado inicial: una sola pastilla a todo el ancho, centrada. */
+.map-chip--full {
+    width: 100%;
+    justify-content: center;
+    margin: 0;
+}
+
+/* Único chip que ES un botón (ChipCopiar): relleno de acento sutil para que
+   se lea como acción, no como otro dato de lectura — mismo criterio de "un
+   solo punto de color" que el resto, solo que aquí es el chip entero. */
+.map-chip--accion {
+    --background: var(--tint-primary);
+    --color: var(--ion-color-primary);
+    font-weight: 600;
+}
+
+.map-chip--accion .map-chip__ic {
+    margin-inline-end: 0.3rem;
+}
+
+/* Alto contraste: sin sombra y con borde marcado (el token de sombra ya es
+   `none` ahí, pero el borde debe subir de peso). */
+.ion-palette-high-contrast .map-chip {
+    border-color: var(--border-strong);
+    border-width: 2px;
+}
+
+/* Pista de scroll (ver CoordinateChips.jsx): degradado a la derecha que
+   solo se enciende cuando de verdad hay chips cortados. */
+.chip-scroll-wrap {
+    position: relative;
+}
+
+.chip-scroll-wrap::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 2rem;
+    border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+    background: linear-gradient(to right, transparent, rgba(0, 0, 0, 0.22));
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    pointer-events: none;
+}
+
+.chip-scroll-wrap--mas::after {
+    opacity: 1;
+}

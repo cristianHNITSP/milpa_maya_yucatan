@@ -1,0 +1,169 @@
+/* Mi perfil — solo lo que Ionic no cubre: cabecera de identidad, rejilla de
+   KPIs y barra de guardado anclada. Todo con tokens (variables.css). */
+
+/* ── Cabecera de identidad ───────────────────────────────────────────────── */
+.perfil-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 1.25rem 1rem 0.5rem;
+}
+
+.perfil-head__avatar {
+    position: relative;
+    width: 6rem;
+    height: 6rem;
+}
+
+.perfil-avatar {
+    width: 100%;
+    height: 100%;
+    box-shadow: var(--shadow-md);
+    border: 2px solid var(--surface-solid);
+}
+
+/* Botón de cámara anclado a la esquina del avatar. */
+.perfil-avatar__btn {
+    position: absolute;
+    right: -0.35rem;
+    bottom: -0.35rem;
+    margin: 0;
+    --padding-start: 0.5rem;
+    --padding-end: 0.5rem;
+    --box-shadow: var(--shadow-sm);
+    /* Objetivo táctil cómodo aunque el botón se vea pequeño (§12). */
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+}
+
+.perfil-head__nombre {
+    margin: 0.65rem 0 0;
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.perfil-head__meta {
+    justify-content: center;
+    margin-top: 0.5rem;
+}
+
+/* ── Rejilla de resumen de la cuenta ─────────────────────────────────────── */
+.perfil-resumen {
+    display: grid;
+    /* auto-fit + minmax: 3 columnas en móvil ancho, 2 en pantallas estrechas
+       o con la escala de texto al 140%, sin media queries propias. */
+    grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
+    gap: 0.6rem;
+    margin: 1rem 16px;
+}
+
+.perfil-kpi {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.85rem 0.5rem;
+    text-align: center;
+}
+
+.perfil-kpi__valor {
+    font-size: 1.35rem;
+    font-weight: 600;
+    line-height: 1.1;
+    color: var(--text-strong);
+}
+
+.perfil-kpi__label {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+/* ── Notas legales / ayudas ──────────────────────────────────────────────── */
+.perfil-nota {
+    display: block;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-muted);
+    white-space: normal;
+}
+
+.perfil-legal {
+    text-align: center;
+}
+
+/* Aire extra al final para que la barra de guardado nunca tape el último
+   contenido cuando aparece. */
+.perfil-legal {
+    padding-bottom: 6rem;
+}
+
+/* ── Barra de guardado anclada ───────────────────────────────────────────────
+   Va dentro del IonContent con position: sticky (no fixed): así respeta el
+   contenedor del router y no se pelea con la tab bar ni con ancestros que
+   tengan transform. */
+.perfil-guardar {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0 16px;
+    margin-bottom: calc(0.75rem + var(--ion-safe-area-bottom, 0px));
+    padding: 0.6rem 0.75rem;
+
+    background: var(--surface-overlay);
+    backdrop-filter: blur(calc(var(--fx-blur, 10px) * 1.4)) saturate(1.4);
+    -webkit-backdrop-filter: blur(calc(var(--fx-blur, 10px) * 1.4)) saturate(1.4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+}
+
+/* En alto contraste el cristal desaparece: superficie sólida y borde marcado. */
+.ion-palette-high-contrast .perfil-guardar {
+    background: var(--surface-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-color: var(--border-strong);
+}
+
+.perfil-guardar__info {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    min-width: 0;
+}
+
+.perfil-guardar__info ion-icon {
+    color: var(--tint-warning-fg);
+    font-size: 1.05rem;
+    flex: 0 0 auto;
+}
+
+.perfil-guardar__acciones {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-inline-start: auto;
+}
+
+/* ── Escritorio: el contenido no debe estirarse a todo el monitor (§8) ───── */
+@media (min-width: 992px) {
+    .perfil-head,
+    .perfil-resumen,
+    .perfil-guardar {
+        max-width: 720px;
+        margin-inline: auto;
+    }
+
+    .perfil-resumen {
+        margin-block: 1rem;
+    }
+}

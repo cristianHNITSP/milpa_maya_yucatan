@@ -1,0 +1,255 @@
+/* =============================================================================
+   SIMDES · Piel Material 3 (Android)
+   -----------------------------------------------------------------------------
+   TODA regla de este archivo está acotada a `html.md`. Ionic escribe esa clase
+   (y el atributo `mode="md"`) en el <html> al arrancar, según lo que resuelva
+   theme/uiMode.js. Consecuencia práctica:
+
+     · En modo iOS este archivo no aplica NADA. El diseño iOS queda intacto.
+     · Aquí no se inventan colores: los tokens de variables.css son los mismos
+       en ambos modos. Lo que cambia es la FORMA (radio, elevación, densidad,
+       jerarquía), que es donde iOS y Material de verdad se diferencian.
+
+   Qué se cambia respecto de lo que ya trae el modo `md` de Ionic, y por qué:
+
+     1. Escala de forma MD3 — Material usa radios mayores que iOS.
+     2. Superficies por elevación, no por borde — iOS separa con hairlines,
+        Material con sombras y "surface containers".
+     3. Listas a ancho completo con divisores — el `inset` redondeado es un
+        patrón iOS; en Android las listas van de borde a borde.
+     4. Cabeceras de sección como "overline" en color de marca.
+     5. Barra de navegación con píldora indicadora bajo el icono activo.
+     6. Botones y FAB con la forma de MD3.
+
+   Contrato completo: docs/SISTEMA-DE-DISENO-REFERENCIA.md §1.6 y §14.
+   ========================================================================== */
+
+/* ── 1. Escala de forma de Material 3 ────────────────────────────────────────
+   MD3 usa esquinas notablemente más redondeadas que iOS. Como los radios son
+   tokens, basta redefinirlos para que TODO el sistema (cards, chips, paneles,
+   sheets, mini-mapas) siga la nueva escala sin tocar un solo componente. */
+html.md {
+    --radius-sm: 12px;
+    --radius-md: 16px;
+    --radius-lg: 20px;
+    /* --radius-pill se queda en 999px: la píldora es igual en ambos. */
+}
+
+/* ── 2. Superficies: elevación en vez de borde ───────────────────────────────
+   El hairline de 1px es el recurso de iOS. Material separa por sombra y por
+   tono de superficie. Sin radio (0), a propósito: esquina cuadrada en Android
+   en toda la app — mismo criterio que ya se aplicó al fondo del toolbar del
+   segmento (index.css/material.css §7.b). No usar --radius-* aquí. */
+html.md ion-card,
+html.md .card-mate,
+html.md .panel {
+    border: 0;
+    border-radius: 0;
+    box-shadow: var(--shadow-sm);
+}
+
+/* Hover sigue siendo SOLO sombra (§1.4): nada de translate. */
+html.md ion-card:hover,
+html.md .card-mate:hover {
+    box-shadow: var(--shadow-md);
+}
+
+/* En alto contraste la sombra vale `none`, así que el borde vuelve a ser la
+   única separación posible. */
+html.ion-palette-high-contrast.md ion-card,
+html.ion-palette-high-contrast.md .card-mate,
+html.ion-palette-high-contrast.md .panel {
+    border: 1px solid var(--border-strong);
+}
+
+/* ── 3. Listas a ancho completo ──────────────────────────────────────────────
+   `ion-list[inset]` está forzado a 16px de margen en index.css (§5.4) porque
+   en iOS la lista es una tarjeta redondeada. En Material la lista va de borde
+   a borde y se separa de la siguiente por espacio, no por margen lateral.
+   El !important es necesario para ganarle a esa regla global. */
+html.md ion-list[inset] {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    margin-top: 0;
+    margin-bottom: 0.5rem;
+    border-radius: 0;
+    background: var(--surface-solid);
+    /* Bordes arriba y abajo: delimitan el bloque sin encerrarlo como card. */
+    border-top: 1px solid var(--border-light);
+    border-bottom: 1px solid var(--border-light);
+}
+
+/* Los ítems ya no necesitan el margen interno del inset iOS. */
+html.md ion-list[inset] ion-item {
+    --padding-start: 16px;
+    --inner-padding-end: 16px;
+}
+
+/* ── 4. Cabecera de sección: "overline" de Material ──────────────────────────
+   MD3 no usa el título grande y grueso de iOS para las secciones de una lista,
+   sino una etiqueta pequeña en color de marca. Esto además elimina el problema
+   de alineación del badge que sí existe en iOS (ver info-patterns.css): aquí
+   la caja es simétrica desde el principio. */
+html.md ion-list-header {
+    align-items: center;
+    min-height: 0;
+    padding-top: 1.25rem;
+    padding-bottom: 0.5rem;
+    padding-inline-start: 16px;
+    padding-inline-end: 16px;
+}
+
+html.md ion-list-header > ion-label {
+    margin: 0;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--ion-color-primary);
+}
+
+/* ── 5. Barra de navegación inferior ─────────────────────────────────────────
+   Se deja el comportamiento NATIVO del modo `md` de Ionic: ripple al pulsar,
+   capa de estado al focus/hover y color al seleccionar, todo suyo. NO se le
+   pone píldora ni transiciones propias — cualquier personalización aquí se
+   sentía como una animación pegada encima de la nativa.
+
+   Lo único que se toca es el COLOR, con las variables que Ionic expone para
+   eso, y el fondo/borde de la barra. Nada más. */
+html.md ion-tab-bar {
+    /* Vía el token de la paleta, no directo a --surface-solid: así el tema Deep
+       (que pone navy en --ion-tab-bar-background) también manda aquí. */
+    --background: var(--ion-tab-bar-background);
+    --color: var(--text-muted);
+    --color-selected: var(--ion-color-primary);
+    border-top: 1px solid var(--border-light);
+}
+
+/* ── 6. Botones y FAB ────────────────────────────────────────────────────────
+   MD3: botones en forma de píldora completa, sin mayúsculas (Material 2 las
+   usaba; MD3 las abandonó y en español se leen peor). */
+html.md ion-button {
+    --border-radius: var(--radius-pill);
+    text-transform: none;
+    letter-spacing: 0.01em;
+    font-weight: 600;
+}
+
+/* El FAB de MD3 NO es un círculo: es un cuadrado de esquinas redondeadas. */
+html.md ion-fab-button {
+    --border-radius: var(--radius-md);
+    --box-shadow: var(--shadow-md);
+}
+
+/* ── 7. Barra superior (MD3 Top App Bar) ─────────────────────────────────────
+   Sin borde inferior; la separación la da la elevación. El título va a la
+   izquierda, que es lo que el modo `md` de Ionic ya hace por defecto. */
+html.md ion-header ion-toolbar {
+    --border-width: 0;
+}
+
+html.md ion-header {
+    box-shadow: var(--shadow-xs);
+}
+
+/* Ionic pinta una sombra propia en el header de MD; la nuestra ya la sustituye
+   y sumar las dos oscurece de más. */
+html.md ion-header.header-md::after {
+    display: none;
+}
+
+/* El título grande colapsable (IonHeader collapse="condense", ver
+   AppLayout.jsx) es 100% nativo de iOS: el propio código de Ionic corta la
+   animación si el modo no es "ios" (`checkCollapsibleHeader` en el paquete
+   @ionic/core). En Material eso deja el header simplemente ahí, sin colapsar
+   — un título grande estático y duplicado encima del título chico del
+   AppHeader. Se oculta entero: no hay nada que "arreglar", Ionic no ofrece
+   una versión Material de este patrón. */
+html.md ion-header[collapse="condense"] {
+    display: none;
+}
+
+/* ── 7.b Segmento (Mi Resumen / Admin) ───────────────────────────────────────
+   Se probó el patrón "auténtico" de Material (pestañas a sangre completa, sin
+   radio, con línea divisoria) — es lo nativo de Android, pero NO integra con
+   el resto de la app: todas las demás secciones (cards KPI, listas) son
+   tarjetas flotantes con 16px de margen y esquinas redondeadas, así que una
+   barra a ancho completo se veía pegada/cuadrada al lado de eso. Se prioriza
+   la CONSISTENCIA VISUAL entre plataformas sobre la convención nativa de
+   Material: mismo patrón de tarjeta flotante que iOS, con radio `md` (más
+   chico que el `lg` de iOS — Material tiende a radios menores) y manteniendo
+   el SUBRAYADO (no la píldora) como indicador de activo, que sí es Material.
+
+   Ionic ya trae la animación del subrayado (`--indicator-transition:
+   transform 250ms cubic-bezier(0.4, 0, 0.2, 1)`) y el ripple al pulsar. Lo
+   único que hacía falta era dejar de pintarle encima los valores pensados
+   para el pill de iOS: `--ion-toolbar-segment-indicator-color: var(--surface-
+   solid)` teñía el subrayado de BLANCO sobre fondo blanco (la animación
+   corría, pero era invisible), y `--ion-toolbar-segment-color-checked:
+   var(--text-strong)` ensuciaba la capa de estado, porque Material la usa
+   también para el focus (12%) y el hover (4%): salía un lavado gris en vez
+   del tinte de marca. */
+html.md ion-toolbar.toolbar-segment {
+    /* Mismo sangrado que iOS (16px), para que la tarjeta quede alineada con
+       las cards KPI y las listas de abajo. */
+    --padding-start: 16px;
+    --padding-end: 16px;
+    --background: var(--surface-solid);
+    --ion-toolbar-segment-indicator-color: var(--ion-color-primary);
+    --ion-toolbar-segment-color-checked: var(--ion-color-primary);
+}
+
+/* Achicado 16px por lado (igual que iOS, para alinear con las cards KPI),
+   PERO sin redondear — a diferencia de iOS, en Android se prefirió la esquina
+   cuadrada (0). Confirmado a ojo: con cualquier radio (--radius-sm incluido)
+   se veía "de más" acá; sin radio es lo que se pidió. Solo aplica a Android
+   (html.md), iOS conserva su radio `lg` en la regla de arriba en index.css. */
+html.md ion-toolbar.toolbar-segment::part(background) {
+    left: 16px;
+    right: 16px;
+    border-radius: 0;
+}
+
+/* MD3 usa un subrayado de 3px (Ionic trae 2px por defecto). */
+html.md ion-toolbar.toolbar-segment ion-segment-button {
+    --indicator-height: 3px;
+
+    /* Feedback coherente al pulsar. El problema que se veía: Ionic marca la
+       pestaña activa con DOS cosas a la vez — un rectángulo de estado al 12%
+       que cubre todo el botón, MÁS el subrayado. Con ratón el foco persiste
+       tras el clic, así que el activo queda con rectángulo relleno Y subrayado:
+       dos indicadores para un mismo estado, con formas distintas, que se leen
+       como animaciones que compiten.
+
+       Material real usa uno solo: el subrayado marca el activo, y el press se
+       siente con el ripple (que Ionic ya trae). Así que se apaga el rectángulo
+       de estado — presionado (`activated`) ya venía a 0 — y el foco de teclado
+       se resuelve aparte, con un anillo real (§12), no con un bloque relleno. */
+    --background-hover-opacity: 0.04; /* solo un roce sutil con puntero */
+    --background-focused-opacity: 0;  /* nada de rectángulo: manda el subrayado */
+}
+
+/* Ripple del color de marca (Ionic lo toma de --color-checked, que ya es
+   primary). Es el único feedback de pulsación, y emana del punto tocado hacia
+   donde se desliza el subrayado: los dos apuntan al mismo sitio, coherentes. */
+
+/* Foco de teclado: anillo real en vez del rectángulo relleno, para no duplicar
+   el marcado del activo y mantener la accesibilidad (§12). */
+html.md ion-toolbar.toolbar-segment ion-segment-button.ion-focused {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: -2px;
+}
+
+/* ── 8. Sheets y overlays ────────────────────────────────────────────────────
+   Mismo criterio que cards/paneles (§2) y el toolbar del segmento (§7.b):
+   esquina cuadrada en Android, sin --radius-*. */
+html.md ion-modal {
+    --border-radius: 0;
+}
+
+/* ── 9. Chips ────────────────────────────────────────────────────────────────
+   Los chips de MD3 son algo más cuadrados que la píldora de iOS. Se aplica
+   solo a los chips de datos; los `.chip-tint` de estado siguen siendo píldora
+   porque ahí la forma es la que comunica "esto es una etiqueta". */
+html.md ion-chip:not(.chip-tint):not(.map-chip) {
+    --border-radius: var(--radius-sm);
+}

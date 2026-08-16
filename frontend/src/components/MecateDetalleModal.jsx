@@ -20,30 +20,29 @@ import {
     leafOutline,
     locationOutline,
     resizeOutline,
-    calendarOutline,
-    timeOutline,
+    waterOutline,
     sunnyOutline,
-    pricetagOutline,
+    flashOutline,
+    gridOutline,
+    hardwareChipOutline,
+    cashOutline,
+    buildOutline,
+    trendingUpOutline,
 } from 'ionicons/icons';
 import MapView from './MapView';
-import { estadoColor } from '../pages/data/mecates.data';
+import { estadoProyectoColor } from '../pages/data/mecates.data';
 
-const fmtFecha = (iso) =>
-    new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
-const diasDesde = (iso) => Math.max(0, Math.floor((Date.now() - new Date(iso)) / 86400000));
-
-const solidChip = (color) => ({ '--background': `var(--ion-color-${color})`, '--color': '#fff' });
-
-const MecateDetalleModal = ({ mecate, isOpen, onDidDismiss }) => {
-    if (!mecate) return null;
-    const [lng, lat] = mecate.coords;
-    const cultivos = mecate.cultivo.split('·').map((c) => c.trim());
+const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
+    if (!parcela) return null;
+    const [lng, lat] = parcela.coords;
+    const p = parcela.propuesta;
+    const hectareas = (parcela.areaM2 / 10000).toFixed(2);
 
     return (
         <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
             <IonHeader>
                 <IonToolbar>
-                    <IonTitle>{mecate.nombre}</IonTitle>
+                    <IonTitle>{parcela.nombre}</IonTitle>
                     <IonButtons slot="end">
                         <IonButton onClick={onDidDismiss}>
                             <IonIcon slot="icon-only" icon={close} />
@@ -52,88 +51,109 @@ const MecateDetalleModal = ({ mecate, isOpen, onDidDismiss }) => {
                 </IonToolbar>
             </IonHeader>
 
-            <IonContent color="light">
-                {/* Mapa de la parcela (interactivo en el detalle) */}
+            <IonContent>
+                {/* Ubicación (mapa estático) */}
                 <div style={{ position: 'relative', height: 220 }}>
-                    <MapView
-                        center={mecate.coords}
-                        zoom={13}
-                        marker={mecate.coords}
-                        style={{ position: 'absolute', inset: 0 }}
-                    />
+                    <MapView center={parcela.coords} zoom={13} interactive={false} marker={parcela.coords} style={{ position: 'absolute', inset: 0 }} />
                     <div style={{ position: 'absolute', top: 8, right: 8 }}>
-                        <IonBadge color="dark">#{mecate.id.split('-')[1]}</IonBadge>
+                        <IonBadge color="dark">#{parcela.id.split('-')[1]}</IonBadge>
                     </div>
                 </div>
 
-                {/* Identificación */}
+                {/* Parcela */}
                 <IonList inset>
+                    <IonListHeader>
+                        <IonLabel>Parcela</IonLabel>
+                    </IonListHeader>
                     <IonItem>
-                        <IonIcon slot="start" icon={pricetagOutline} color="medium" />
-                        <IonLabel>Identificador</IonLabel>
-                        <IonNote slot="end">{mecate.id}</IonNote>
+                        <IonIcon slot="start" icon={leafOutline} color="success" />
+                        <IonLabel>Cultivo</IonLabel>
+                        <IonNote slot="end">{parcela.cultivo}</IonNote>
                     </IonItem>
                     <IonItem>
                         <IonIcon slot="start" icon={locationOutline} color="primary" />
-                        <IonLabel>Localidad</IonLabel>
-                        <IonNote slot="end">{mecate.localidad}</IonNote>
+                        <IonLabel>Municipio</IonLabel>
+                        <IonNote slot="end">{parcela.municipio}</IonNote>
                     </IonItem>
-                    <IonItem lines="none">
-                        <IonIcon slot="start" icon={locationOutline} color="primary" />
-                        <IonLabel>Coordenadas</IonLabel>
-                        <IonNote slot="end">
-                            {lat.toFixed(5)}, {lng.toFixed(5)}
-                        </IonNote>
-                    </IonItem>
-                </IonList>
-
-                {/* Estado y cultivos */}
-                <IonList inset>
-                    <IonListHeader>
-                        <IonLabel>Estado y cultivos</IonLabel>
-                    </IonListHeader>
-                    <IonItem lines="none">
-                        <IonLabel>Estado</IonLabel>
-                        <IonChip slot="end" style={solidChip(estadoColor[mecate.estado] ?? 'descanso')}>
-                            <IonLabel>{mecate.estado}</IonLabel>
-                        </IonChip>
-                    </IonItem>
-                    <IonItem lines="none">
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: '4px 0' }}>
-                            {cultivos.map((c) => (
-                                <IonChip key={c} style={solidChip('milpa')}>
-                                    <IonIcon icon={leafOutline} style={{ color: '#fff' }} />
-                                    <IonLabel>{c}</IonLabel>
-                                </IonChip>
-                            ))}
-                        </div>
-                    </IonItem>
-                </IonList>
-
-                {/* Métricas */}
-                <IonList inset>
-                    <IonListHeader>
-                        <IonLabel>Métricas</IonLabel>
-                    </IonListHeader>
                     <IonItem>
                         <IonIcon slot="start" icon={resizeOutline} color="primary" />
                         <IonLabel>Superficie</IonLabel>
-                        <IonNote slot="end">{mecate.superficie} m²</IonNote>
+                        <IonNote slot="end">{hectareas} ha</IonNote>
+                    </IonItem>
+                    <IonItem>
+                        <IonIcon slot="start" icon={waterOutline} color="primary" />
+                        <IonLabel>Riego</IonLabel>
+                        <IonNote slot="end">{parcela.cicloRiego}</IonNote>
+                    </IonItem>
+                    <IonItem lines="none">
+                        <IonLabel>Estado del proyecto</IonLabel>
+                        {/* El contraste sale del propio color (no blanco fijo):
+                            en modo oscuro varios tonos de la paleta son claros. */}
+                        <IonChip
+                            slot="end"
+                            style={{
+                                '--background': `var(--ion-color-${estadoProyectoColor[parcela.estadoProyecto]})`,
+                                '--color': `var(--ion-color-${estadoProyectoColor[parcela.estadoProyecto]}-contrast)`,
+                            }}
+                        >
+                            <IonLabel>{parcela.estadoProyecto}</IonLabel>
+                        </IonChip>
+                    </IonItem>
+                </IonList>
+
+                {/* Propuesta de dimensionamiento */}
+                <IonList inset>
+                    <IonListHeader>
+                        <IonLabel>Propuesta de dimensionamiento</IonLabel>
+                    </IonListHeader>
+                    <IonItem>
+                        <IonIcon slot="start" icon={waterOutline} color="primary" />
+                        <IonLabel>Déficit hídrico</IonLabel>
+                        <IonNote slot="end">{p.deficitM3Dia} m³/día</IonNote>
+                    </IonItem>
+                    <IonItem>
+                        <IonIcon slot="start" icon={trendingUpOutline} color="medium" />
+                        <IonLabel>Carga dinámica total (CDT)</IonLabel>
+                        <IonNote slot="end">{p.cdtM} m</IonNote>
                     </IonItem>
                     <IonItem>
                         <IonIcon slot="start" icon={sunnyOutline} color="warning" />
-                        <IonLabel>Generación</IonLabel>
-                        <IonNote slot="end">{mecate.kwh} kWh/día</IonNote>
+                        <IonLabel>HSP promedio</IonLabel>
+                        <IonNote slot="end">{parcela.hsp} h/día</IonNote>
                     </IonItem>
                     <IonItem>
-                        <IonIcon slot="start" icon={calendarOutline} color="medium" />
-                        <IonLabel>Fecha de siembra</IonLabel>
-                        <IonNote slot="end">{fmtFecha(mecate.fechaSiembra)}</IonNote>
+                        <IonIcon slot="start" icon={flashOutline} color="warning" />
+                        <IonLabel>Potencia fotovoltaica</IonLabel>
+                        <IonNote slot="end">{p.potenciaFvKwp} kWp</IonNote>
+                    </IonItem>
+                    <IonItem>
+                        <IonIcon slot="start" icon={gridOutline} color="primary" />
+                        <IonLabel>Paneles</IonLabel>
+                        <IonNote slot="end">{p.numPaneles} uds</IonNote>
                     </IonItem>
                     <IonItem lines="none">
-                        <IonIcon slot="start" icon={timeOutline} color="medium" />
-                        <IonLabel>Antigüedad</IonLabel>
-                        <IonNote slot="end">{diasDesde(mecate.fechaSiembra)} días</IonNote>
+                        <IonIcon slot="start" icon={hardwareChipOutline} color="medium" />
+                        <IonLabel>Bomba recomendada</IonLabel>
+                        <IonNote slot="end">{p.bomba}</IonNote>
+                    </IonItem>
+                </IonList>
+
+                {/* Inversión + mantenimiento estimado por clima */}
+                <IonList inset>
+                    <IonItem>
+                        <IonIcon slot="start" icon={cashOutline} color="success" />
+                        <IonLabel>Inversión estimada</IonLabel>
+                        <IonNote slot="end" color="success" style={{ fontWeight: 700 }}>
+                            ${p.costoMxn.toLocaleString('es-MX')} MXN
+                        </IonNote>
+                    </IonItem>
+                    <IonItem lines="none">
+                        <IonIcon slot="start" icon={buildOutline} color="medium" />
+                        <IonLabel className="ion-text-wrap">
+                            Limpieza de paneles sugerida
+                            <IonNote> (estimada por clima)</IonNote>
+                        </IonLabel>
+                        <IonNote slot="end">cada {parcela.mantenimientoDias} días</IonNote>
                     </IonItem>
                 </IonList>
             </IonContent>

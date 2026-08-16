@@ -1,0 +1,367 @@
+/* =============================================================================
+   SIMDES · Patrones de contraste de información
+   -----------------------------------------------------------------------------
+   Implementa §3 y §5 de docs/SISTEMA-DE-DISENO-REFERENCIA.md: separar y
+   jerarquizar datos SIN caracteres decorativos (· — | +), usando chips,
+   cápsulas mono, divisores reales y espaciado.
+
+   Todo sale de tokens (variables.css). Cero hex.
+   ========================================================================== */
+
+/* ── .chain · cadena de datos, un chip por segmento ──────────────────────── */
+.chain {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  margin: 0;
+}
+
+.chain--grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chain__seg {
+  display: inline-flex;
+  align-items: center;
+  background: var(--surface-overlay);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  padding: 0.15rem 0.55rem;
+  white-space: nowrap;
+}
+
+/* Chip secundario, más marcado: para UN dato extra que sí debe destacar. */
+.chain__tag {
+  display: inline-flex;
+  align-items: center;
+  background: var(--tint-primary);
+  color: var(--tint-primary-fg);
+  border-radius: var(--radius-pill);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+  padding: 0.15rem 0.55rem;
+  white-space: nowrap;
+}
+
+/* ── .id-tag · identificador/folio embebido en texto ─────────────────────── */
+.id-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  vertical-align: middle;
+}
+
+.id-tag__lbl {
+  color: var(--text-muted);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.id-tag__val {
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  padding: 0.1rem 0.4rem;
+}
+
+/* ── .meta-tags · grupo de chips de meta, aparte de la descripción ───────── */
+.meta-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  align-items: center;
+}
+
+/* ── Chips tintados por rol semántico ────────────────────────────────────────
+   Se aplican sobre ion-chip / ion-badge. El color VIVE aquí, no en franjas. */
+.chip-tint {
+  --background: var(--surface-overlay);
+  --color: var(--text-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+}
+
+.chip-tint--primary   { --background: var(--tint-primary);   --color: var(--tint-primary-fg);   border-color: transparent; }
+.chip-tint--secondary { --background: var(--tint-secondary); --color: var(--tint-secondary-fg); border-color: transparent; }
+.chip-tint--tertiary  { --background: var(--tint-tertiary);  --color: var(--tint-tertiary-fg);  border-color: transparent; }
+.chip-tint--success   { --background: var(--tint-success);   --color: var(--tint-success-fg);   border-color: transparent; }
+.chip-tint--warning   { --background: var(--tint-warning);   --color: var(--tint-warning-fg);   border-color: transparent; }
+.chip-tint--danger    { --background: var(--tint-danger);    --color: var(--tint-danger-fg);    border-color: transparent; }
+
+/* ── .panel · marco de sección (título + hint + acciones) ────────────────── */
+.panel {
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  margin: 16px;
+  overflow: hidden;
+}
+
+.panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.panel__title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.panel__title ion-icon {
+  color: var(--text-muted);
+  font-size: 1.1rem;
+}
+
+.panel__hint {
+  display: block;
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.panel__body {
+  padding: 0.5rem 0;
+}
+
+.panel__body--pad {
+  padding: 1rem;
+}
+
+/* Variante en dos filas: cuando el badge/acciones son largos. */
+.panel__head--stack {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* ── IonListHeader: cabecera de sección con acciones (SOLO iOS) ──────────────
+   Acotado a `html.ios` a propósito: el problema del margin-top: 29px es del
+   CSS iOS de Ionic. En Material el list-header tiene otra caja y su propio
+   tratamiento, en theme/material.css.
+
+   El CSS de iOS de Ionic tiene dos problemas para este uso:
+
+   1. `padding-right: var(--ion-safe-area-right)` — o sea 0 en escritorio,
+      mientras que el lado izquierdo sí lleva `+ 16px`. Cualquier cosa en el
+      extremo (badge, botón) queda pegada al borde de la tarjeta.
+   2. El aire del título lo da un `margin-top: 29px` aplicado por
+      `::slotted(ion-button), ::slotted(ion-label)` — y **ion-badge no está en
+      esa lista**, así que no lo recibe y se descuadra del texto.
+
+   En vez de parchear cada hermano, se normaliza: el espaciado pasa al padding
+   del propio header (una sola caja) y el contenido se centra. Así funciona
+   igual con label, badge, botones o chips. Los valores van en rem para que
+   acompañen la escala de texto de Accesibilidad. */
+html.ios ion-list-header {
+    align-items: center;
+    /* Simétrico con el padding-left de Ionic (16px + safe area). */
+    padding-inline-end: calc(var(--ion-safe-area-right, 0px) + 16px);
+    /* Reemplaza el margin-top: 29px / margin-bottom: 6px del ion-label. */
+    padding-top: 1.75rem;
+    padding-bottom: 0.375rem;
+}
+
+/* Los márgenes que Ionic inyecta vía ::slotted pierden contra una regla del
+   documento sobre el propio elemento, así que basta con anularlos aquí. */
+html.ios ion-list-header > ion-label,
+html.ios ion-list-header > ion-button {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+/* Cabecera de sección con acción (p. ej. Preferencias → Accesibilidad, que
+   lleva "Restablecer"). Con la escala de texto grande de Accesibilidad, o en
+   pantallas estrechas, el botón se salía por la derecha de la tarjeta.
+
+   La solución NO es truncar el título: se probó con ellipsis y "Accesibilidad"
+   quedaba en "Acc…", que es peor que el desbordamiento — el usuario pierde el
+   nombre de la sección. Aquí el título manda y, cuando los dos no caben en una
+   línea, la acción BAJA a la suya, pegada a la derecha.
+
+   Aplica en los dos modos: el reparto es de flex, no de la piel.
+
+   OJO con el objetivo del selector: `ion-list-header` es `display: flex` pero
+   tiene UN SOLO hijo — el `div.list-header-inner` de su shadow DOM, que es
+   donde de verdad se reparten el título y el botón. Poner `flex-wrap` en el
+   host no hace nada (verificado en navegador). Hay que ir por `::part(inner)`,
+   que Ionic expone justo para esto. */
+ion-list-header::part(inner) {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+}
+
+/* El título conserva su `min-width: auto` (= min-content) A PROPÓSITO: eso
+   impide que flex lo estreche por debajo de su palabra más larga, así que
+   cuando no hay sitio el que salta de línea es el BOTÓN, no el título.
+   Con `min-width: 0` aquí, "Accesibilidad" se partía en "Accesi / bilidad" —
+   probado, y es peor que el problema original. */
+ion-list-header > ion-label {
+    flex: 1 1 auto;
+}
+
+/* La acción no se encoge ni parte su etiqueta —o cabe entera o no sirve—, y
+   `margin-inline-start: auto` la mantiene a la derecha tanto si comparte línea
+   con el título como si baja a la suya. */
+ion-list-header > ion-button {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+    white-space: nowrap;
+}
+
+/* El badge es un contador: no debe encogerse ni bailar de ancho al cambiar
+   de cifra. */
+ion-list-header > ion-badge {
+    /* Este sí aplica en los dos modos. */
+    flex: 0 0 auto;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── Avatar de identidad (círculo tintado con icono) ─────────────────────── */
+.ident-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: 0 0 auto;
+  border-radius: var(--radius-pill);
+  background: var(--tint-primary);
+  color: var(--tint-primary-fg);
+  font-size: 1.15rem;
+}
+
+.ident-ic--secondary { background: var(--tint-secondary); color: var(--tint-secondary-fg); }
+.ident-ic--tertiary  { background: var(--tint-tertiary);  color: var(--tint-tertiary-fg); }
+.ident-ic--success   { background: var(--tint-success);   color: var(--tint-success-fg); }
+.ident-ic--warning   { background: var(--tint-warning);   color: var(--tint-warning-fg); }
+.ident-ic--danger    { background: var(--tint-danger);    color: var(--tint-danger-fg); }
+
+/* ── Estado vacío ────────────────────────────────────────────────────────── */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.5rem;
+  padding: 2.5rem 1.5rem;
+}
+
+.empty__ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 4rem;
+  height: 4rem;
+  border-radius: var(--radius-pill);
+  background: var(--tint-primary);
+  color: var(--tint-primary-fg);
+  font-size: 1.9rem;
+  margin-bottom: 0.25rem;
+}
+
+.empty__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.empty__sub {
+  margin: 0;
+  max-width: 30ch;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+/* ── Etiquetas de IonToggle: que envuelvan ───────────────────────────────────
+   Ionic pone `white-space: nowrap` + `text-overflow: ellipsis` en el envoltorio
+   de la etiqueta del toggle (`.label-text-wrapper`, dentro de su shadow DOM).
+   Con textos cortos en inglés se nota poco; en español, con títulos como
+   "Mostrar capa de datos" o "Reducir movimiento", el título se cortaba a media
+   palabra mientras la descripción de debajo sí envolvía — porque `.prefs-hint`
+   ya traía `white-space: normal` por su cuenta. Quedaba un bloque incoherente.
+
+   Se llega por `::part(label)`, que es la parte que Ionic expone justo para
+   esto (junto con `track` y `handle`). No hay otra forma desde fuera.
+
+   Global y no acotado a un archivo: es el mismo problema en cualquier toggle
+   con etiqueta larga, y todas las de esta app lo son. Vale para las dos pieles
+   — el `nowrap` viene del CSS común de Ionic, no de una piel. */
+ion-toggle::part(label) {
+    white-space: normal;
+}
+
+/* ── Valores numéricos / coordenadas: siempre tabular ────────────────────── */
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Mini-card de métrica (dato recuadrado dentro de otra card) ──────────────
+   Superficie HUNDIDA respecto de la card que la contiene, correcta en ambos
+   modos (con color="light" se invertía en oscuro). Se aplica sobre un IonCard
+   para no reinventar el componente (§1.5). */
+.metric-card {
+  --background: var(--surface-sunken);
+  box-shadow: none;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+}
+
+.metric-card__label {
+  margin: 0;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.metric-card__value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.375rem;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+/* ── Elevación de card: SOLO sombra, nunca translate (§1.4) ──────────────── */
+.card-mate {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-xs);
+  transition: box-shadow 0.15s ease;
+}
+
+.card-mate:hover {
+  box-shadow: var(--shadow-sm);
+}

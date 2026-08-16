@@ -164,3 +164,21 @@ diagramas_funcionales/_controls.js
 informes/
 
 docker-compose.override.yml
+
+# Dependencias de Python vendorizadas para backend/scripts. Es un árbol de
+# ~1460 archivos (numpy, rasterio, attrs…) que se regenera con pip: no tiene
+# nada que hacer en el control de versiones, y era lo que disparaba la cuenta
+# de archivos sin rastrear a más de 1600.
+backend/scripts/.vendor/
+backend/scripts/.vendor-bin/
+
+# Datos crudos de origen para los scripts de backend/scripts/ (GeoTIFFs de
+# dosel/DEM, .mbtiles intermedios, el .zip descargado de INEGI) — 14GB en
+# total. Son insumos para GENERAR los .pmtiles que sí se sirven (ver
+# generar_relieve_offline.py, dosel_canopy.py, inegi_cem.py), no algo que la
+# app necesite en git: se descargan/regeneran aparte, nunca versionados.
+backend/scripts/data/
+
+# Caché de Vite cuando el servidor se arranca desde la raíz del repo en vez de
+# desde frontend/ (el proyecto vive en frontend/, esto solo aparece por error).
+.vite/

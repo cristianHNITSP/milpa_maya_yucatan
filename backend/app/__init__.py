@@ -1,5 +1,6 @@
 import importlib
 import os
+import re
 import sys
 
 from flask import Flask
@@ -141,15 +142,20 @@ def create_app(env: str | None = None) -> Flask:
         Swagger(app, config=swagger_config, template=swagger_template)
     # include_schemas=True → Alembic detecta tablas en esquemas no-public (gis, parcelas, etc.)
     migrate.init_app(app, db, configure_args={"include_schemas": True})
-    # CORS — en desarrollo permite file://, localhost y el frontend React
+    # CORS — en desarrollo permite file://, localhost y el frontend React.
     # "null" cubre Origin: null que envían archivos abiertos desde file://
+    #
+    # El PUERTO de Vite no es fijo: si 5173 ya está ocupado (otro proyecto,
+    # otra instancia), Vite sube solo a 5174, 5175... — pasó de verdad en
+    # pruebas. Enumerar puertos exactos es perseguir la cola: cada vez que
+    # tocara otro puerto libre, esto volvía a bloquear todo con CORS sin
+    # avisar por qué (el error queda en la consola del navegador, no en
+    # ningún log del backend). Con el regex, cualquier puerto de
+    # localhost/127.0.0.1 pasa, así que deja de importar cuál elija Vite.
+    _LOCALHOST_CUALQUIER_PUERTO = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$")
     _cors_origins = app.config.get("CORS_ORIGINS", [
         "null",                    # file:// (tools HTML en dev)
-        "http://localhost:8080",   # servidor tools (python -m http.server)
-        "http://127.0.0.1:8080",
-        "http://localhost:3000",   # Vite / React dev
-        "http://127.0.0.1:3000",
-        "http://localhost:5173",   # Vite default port
+        _LOCALHOST_CUALQUIER_PUERTO,
     ])
     CORS(app, resources={r"/api/*": {
         "origins": _cors_origins,
@@ -174,10 +180,12 @@ def create_app(env: str | None = None) -> Flask:
     from app.auth.routes import auth_bp
     from app.gis.routes import gis_bp
     from app.calculos.routes import calculos_bp
+    from app.relieve.routes import relieve_bp
 
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(gis_bp, url_prefix="/api/gis")
     app.register_blueprint(calculos_bp, url_prefix="/api/calculos")
+    app.register_blueprint(relieve_bp, url_prefix="/api/relieve")
 
     # ── Rate limits específicos por blueprint ─────────────────────────────────
     # El límite global (config.RATELIMIT_DEFAULT) aplica a todos los endpoints.
@@ -189,6 +197,16 @@ def create_app(env: str | None = None) -> Flask:
     # Límite específico más estricto en /register (anti-abuso)
     if "auth.register" in app.view_functions:
         limiter.limit("5 per minute")(app.view_functions["auth.register"])
+
+    # /api/relieve/ — exento del límite global (igual criterio que /api/health
+    # abajo): son archivos estáticos de solo lectura (DEM/dosel), sin nada que
+    # abusar, y un solo render de mapa con terreno pide cientos de tiles por
+    # sesión — el límite global (pensado para endpoints de negocio) se
+    # agotaba en minutos y tumbaba el mapa con 429. En producción esto ni
+    # aplica: Nginx sirve /api/relieve/ directo desde disco, sin pasar por
+    # este Flask (ver backend/nginx/nginx.conf) — este exempt solo importa
+    # para dev local sin Docker.
+    limiter.exempt(relieve_bp)
 
     # Error handlers
     from app.common.error_handlers import register_error_handlers

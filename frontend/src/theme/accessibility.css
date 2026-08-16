@@ -1,0 +1,36 @@
+/* Ajustes de accesibilidad activados desde Preferencias (AccessibilityContext). */
+
+/* Reducir movimiento: neutraliza animaciones y transiciones. */
+.ax-reduce-motion,
+.ax-reduce-motion *,
+.ax-reduce-motion *::before,
+.ax-reduce-motion *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+}
+
+/* Los tab buttons usan tamaños en px por defecto, así que el escalado de la
+   raíz (rem) no les llega. Los pasamos a rem para que también crezcan.
+   0.8rem/1.5rem ≈ los tamaños por defecto con base 16px (sin cambio a escala 1). */
+ion-tab-button ion-label {
+    font-size: 0.8rem;
+}
+ion-tab-button ion-icon {
+    font-size: 1.5rem;
+}
+
+/* Texto en negrita: refuerza el peso del texto de la interfaz. */
+.ax-bold ion-label,
+.ax-bold ion-note,
+.ax-bold ion-title,
+.ax-bold ion-card-title,
+.ax-bold ion-card-subtitle,
+.ax-bold ion-select,
+.ax-bold p,
+.ax-bold h1,
+.ax-bold h2,
+.ax-bold h3 {
+    font-weight: 700 !important;
+}

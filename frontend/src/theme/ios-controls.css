@@ -1,0 +1,68 @@
+/* =============================================================================
+   SIMDES · Controles de formulario nativos de iOS
+   -----------------------------------------------------------------------------
+   Acotado a `html.ios`. En Material los controles conservan el color de marca,
+   que es lo correcto allí: MD3 tiñe switches y sliders con el color primario de
+   la app, mientras que iOS los pinta con colores FIJOS del sistema.
+
+   Mismo criterio que ya siguen theme/ios-overlays.css (bar buttons en azul del
+   sistema) y theme/ios-tabbar.css (pestaña activa en azul): en iOS, los
+   controles que el usuario reconoce como "del sistema" no llevan la marca.
+
+   Concretamente, en iOS:
+     · el switch encendido es VERDE (systemGreen), no el color de la app;
+     · el slider tiene la pista recorrida en AZUL (systemBlue) y el pomo blanco
+       con sombra;
+     · la pista sin recorrer es un gris fijo, no un tinte del primario.
+
+   Los valores van literales, como los #007aff de ios-overlays.css: son
+   constantes de la plataforma, no tokens del tema. Si el tema cambia de paleta,
+   estos NO deben moverse.
+   ========================================================================== */
+
+/* ── Switch ──────────────────────────────────────────────────────────────── */
+
+/* OJO con los nombres: Ionic 8 usa `--track-background(-checked)`. Las
+   `--background(-checked)` de Ionic 6/7 ya no existen y se ignoran en silencio
+   — se probó con ellas y el switch seguía saliendo del color de marca aunque
+   `getComputedStyle` devolviera el verde. Comprobado contra el CSS de la
+   versión instalada, no de memoria. */
+html.ios ion-toggle {
+    --track-background: #78788029;          /* pista apagada: fill terciario */
+    --track-background-checked: #34c759;    /* systemGreen */
+    --handle-background: #ffffff;
+    --handle-background-checked: #ffffff;
+}
+
+html.ios.ion-palette-dark ion-toggle {
+    --track-background: #7878805c;
+    --track-background-checked: #30d158;    /* systemGreen (oscuro) */
+}
+
+/* ── Slider ──────────────────────────────────────────────────────────────── */
+
+html.ios ion-range {
+    --bar-background: #78788029;      /* pista pendiente */
+    --bar-background-active: #007aff; /* systemBlue */
+    --knob-background: #ffffff;
+    --knob-box-shadow: 0 0 1px rgba(0, 0, 0, 0.10), 0 3px 8px rgba(0, 0, 0, 0.15);
+}
+
+html.ios.ion-palette-dark ion-range {
+    --bar-background: #7878805c;
+    --bar-background-active: #0a84ff; /* systemBlue (oscuro) */
+}
+
+/* ── Alto contraste ──────────────────────────────────────────────────────────
+   Manda por encima de los colores del sistema, igual que en ios-overlays.css:
+   si el usuario pidió alto contraste, se respeta la paleta de accesibilidad de
+   Ionic aunque deje de parecer nativo. La legibilidad va primero. */
+html.ios.ion-palette-high-contrast ion-toggle {
+    --track-background: var(--ion-color-step-300);
+    --track-background-checked: var(--ion-color-success);
+}
+
+html.ios.ion-palette-high-contrast ion-range {
+    --bar-background: var(--ion-color-step-300);
+    --bar-background-active: var(--ion-color-primary);
+}

@@ -1,0 +1,32 @@
+/* =============================================================================
+   SIMDES · Rejilla de parcelas
+   -----------------------------------------------------------------------------
+   El problema que resuelve, con las medidas reales (iPhone, 390px):
+
+     título "Mis Parcelas" ..... 16px del borde
+     card ...................... 26px del borde   ← 10px de más
+
+   Los 10px salían de apilar TRES insets sobre el mismo borde:
+     5px  padding del ion-grid
+   + 5px  padding del ion-col   (--ion-grid-column-padding)
+   + 16px margen propio de ion-card
+   = 26px
+
+   El inset canónico de la app es 16px — el mismo de `ion-list[inset]` y el que
+   usan los grids de KPI (§5.3–5.4 del sistema de diseño). Como `ion-card` YA
+   trae exactamente esos 16px por su cuenta, la rejilla no debe aportar nada:
+   se anulan sus dos paddings y el margen de la card queda como única fuente
+   del inset. Así no hay dos números que mantener en sincronía.
+
+   OJO en multi-columna (sizeMd/sizeLg): al quitar el gutter, la separación
+   entre cards vecinas la dan sus propios márgenes (16 + 16 = 32px). Es
+   deliberado; no "arregles" esto devolviendo el padding al col, porque
+   volverías a desalinear la primera columna con el título.
+   ========================================================================== */
+
+.mecates-grid {
+    /* Anula el padding del propio ion-grid... */
+    padding-inline: 0;
+    /* ...y el de cada ion-col, que Ionic lee de esta variable. */
+    --ion-grid-column-padding: 0;
+}

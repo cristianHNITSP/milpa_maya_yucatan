@@ -1,10 +1,86 @@
-import { IonContent, IonPage } from '@ionic/react';
+import { IonContent, IonPage, IonSearchbar, IonRefresher, IonRefresherContent, IonHeader, IonToolbar, IonTitle } from '@ionic/react';
 import AppHeader from './AppHeader';
 
-const AppLayout = ({ title, children, scrollY = true }) => (
+// scrollY / fullscreen: pasan a IonContent.
+// search: muestra un IonSearchbar en el encabezado de escritorio (por defecto sí).
+// pageHead: encabezado de página (título + búsqueda) en escritorio. Las páginas
+// a pantalla completa (p. ej. el mapa) lo desactivan con pageHead={false}.
+// loading: barra de progreso indeterminada en la barra de NAVEGACIÓN (ver
+// AppHeader). Ojo: la prop ya se pasaba desde alguna página pero AppLayout no
+// la declaraba, así que se ignoraba en silencio.
+// onRefresh: si se pasa, activa pull-to-refresh nativo de Ionic (IonRefresher).
+// Recibe el evento y debe llamar a event.detail.complete() al terminar de recargar.
+// largeTitle: título grande dentro del contenido que colapsa en el título chico
+// del AppHeader al hacer scroll — el "Collapsible Large Title" nativo de iOS
+// (UINavigationController). Por defecto sigue a `pageHead`: si una página no
+// quiere encabezado grande en escritorio (p. ej. el mapa, pageHead={false}),
+// tampoco lo quiere en móvil. Es 100% nativo de Ionic (IonHeader
+// collapse="condense" + IonTitle size="large"): Ionic mismo detecta que no
+// está en modo iOS y no hace nada — por eso se oculta aparte en Android
+// (theme/material.css) para no dejarlo como un título grande duplicado y
+// estático. Ver docs/SISTEMA-DE-DISENO-REFERENCIA.md.
+const AppLayout = ({
+    title,
+    children,
+    scrollY = true,
+    fullscreen = false,
+    search = true,
+    pageHead = true,
+    largeTitle = pageHead,
+    loading = false,
+    onRefresh,
+}) => (
     <IonPage>
-        <AppHeader title={title} />
-        <IonContent scrollY={scrollY} color="light">
+        {/* Header móvil (oculto en escritorio vía .app-header en CSS). Es el
+            título CHICO/fijo — el grande de abajo colapsa hacia este al
+            scrollear (nativo de Ionic, requiere los dos headers presentes). */}
+        <AppHeader title={title} loading={loading} />
+
+        {/* Fondo por defecto (--ion-background-color): las cards (--surface-solid)
+            quedan RAISED encima en ambos modos. Con color="light" el orden se
+            invertía en oscuro (light = #2A3538 es más claro que la card #20282a,
+            así que las cards se veían hundidas). Ver §2 del sistema de diseño. */}
+        <IonContent scrollY={scrollY} fullscreen={fullscreen}>
+            {/* Pull-to-refresh nativo: debe ir como primer hijo de IonContent. */}
+            {onRefresh && (
+                <IonRefresher slot="fixed" onIonRefresh={onRefresh}>
+                    <IonRefresherContent
+                        pullingText="Desliza para actualizar"
+                        refreshingSpinner="crescent"
+                        refreshingText="Actualizando..."
+                    />
+                </IonRefresher>
+            )}
+
+            {/* Título grande (móvil, oculto en escritorio y en Android — ver
+                arriba). Debe vivir DENTRO de IonContent para que Ionic lo
+                encuentre y anime el colapso.
+                --background: var(--ion-background-color) — el título grande
+                NO es una card (§2 del sistema de diseño: el fondo por defecto
+                es --ion-background-color y las cards, en --surface-solid,
+                quedan RAISED encima). Sin esto, el toolbar cae al token de
+                fondo de toolbar por defecto de Ionic, que no coincide con el
+                fondo de página: se veía como una franja aparte pegada al
+                contenido en vez de fundirse con él (patrón nativo de iOS: el
+                título grande vive sobre el fondo de la página, no en una
+                barra de color distinto). */}
+            {largeTitle && (
+                <IonHeader collapse="condense" className="app-header-condense">
+                    <IonToolbar style={{ '--background': 'var(--ion-background-color)' }}>
+                        <IonTitle size="large">{title}</IonTitle>
+                    </IonToolbar>
+                </IonHeader>
+            )}
+
+            {/* Encabezado de página para escritorio: título grande + búsqueda.
+                Oculto en móvil (.desktop-page-head en CSS). */}
+            {pageHead && (
+                <div className="desktop-page-head">
+                    <h1>{title}</h1>
+                    {search && <IonSearchbar placeholder="Buscar" />}
+                </div>
+            )}
+
             {children}
         </IonContent>
     </IonPage>

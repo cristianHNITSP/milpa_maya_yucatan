@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Cesium assets copiados en build/dev (se regeneran desde node_modules)
+public/cesium/

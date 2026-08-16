@@ -1,0 +1,139 @@
+/* =============================================================================
+   SIMDES · Comportamiento nativo de iOS
+   -----------------------------------------------------------------------------
+   iOS se deja NATIVO. Dos cosas, ambas acotadas a `html.ios` (no tocan `md`):
+
+     1. Los menús/overlays del sistema (action sheet, alerta, select, picker) no
+        se personalizan: superficies del sistema y acciones en azul iOS. Es la
+        convención de la plataforma; incluso apps con marca propia los muestran
+        con colores del sistema.
+     2. NADA de liquid glass (enfoque blur + escala). Ese efecto es identidad de
+        Material; en iOS el contenido aparece con la transición nativa. Ver el
+        bloque final.
+
+   Android (Material) sí admite personalización y conserva el liquid glass.
+
+   Qué SÍ se native-iza (menús transitorios del sistema):
+     ion-action-sheet · ion-alert · ion-picker · ion-popover (interface de
+     IonSelect) · ion-select-popover
+   Qué NO (son pantallas NUESTRAS, no menús nativos, y conservan el tema):
+     ion-menu (Preferencias) · ion-modal (nuestros sheets) · ion-toast (lleva
+     color semántico a propósito: un toast success es verde queriendo).
+
+   Sólo se resetean los tokens que definen el "color" del menú; la FORMA y la
+   animación siguen siendo las nativas de iOS de Ionic.
+   ========================================================================== */
+
+html.ios ion-action-sheet,
+html.ios ion-alert,
+html.ios ion-picker,
+html.ios ion-popover,
+html.ios ion-select-popover {
+  /* Superficie clara del sistema. */
+  --ion-background-color: #ffffff;
+  --ion-background-color-rgb: 255, 255, 255;
+  --ion-text-color: #000000;
+  --ion-text-color-rgb: 0, 0, 0;
+  --ion-item-background: #ffffff;
+
+  /* Azul de acción de iOS (system blue) para los botones/acciones. */
+  --ion-color-primary: #007aff;
+  --ion-color-primary-rgb: 0, 122, 255;
+  --ion-color-primary-contrast: #ffffff;
+  --ion-color-primary-contrast-rgb: 255, 255, 255;
+  --ion-color-primary-shade: #006be0;
+  --ion-color-primary-tint: #1a87ff;
+
+  /* Rojo del sistema para acciones destructivas (role: destructive). */
+  --ion-color-danger: #ff3b30;
+  --ion-color-danger-rgb: 255, 59, 48;
+  --ion-color-danger-contrast: #ffffff;
+  --ion-color-danger-contrast-rgb: 255, 255, 255;
+  --ion-color-danger-shade: #e0342a;
+  --ion-color-danger-tint: #ff4f45;
+}
+
+/* Variante oscura del sistema. Cubre tanto el modo oscuro de SIMDES Default
+   como SIMDES Deep (que fuerza .ion-palette-dark): en ambos, los menús de iOS
+   se ven oscuros del SISTEMA, nunca navy ni con la superficie del tema. */
+html.ios.ion-palette-dark ion-action-sheet,
+html.ios.ion-palette-dark ion-alert,
+html.ios.ion-palette-dark ion-picker,
+html.ios.ion-palette-dark ion-popover,
+html.ios.ion-palette-dark ion-select-popover {
+  --ion-background-color: #1c1c1e;
+  --ion-background-color-rgb: 28, 28, 30;
+  --ion-text-color: #ffffff;
+  --ion-text-color-rgb: 255, 255, 255;
+  --ion-item-background: #1c1c1e;
+
+  --ion-color-primary: #0a84ff;
+  --ion-color-primary-rgb: 10, 132, 255;
+
+  --ion-color-danger: #ff453a;
+  --ion-color-danger-rgb: 255, 69, 58;
+}
+
+/* Alto contraste manda por encima: si el usuario lo activó, se respeta la
+   paleta de accesibilidad de Ionic en vez de los grises del sistema. */
+html.ios.ion-palette-high-contrast ion-action-sheet,
+html.ios.ion-palette-high-contrast ion-alert,
+html.ios.ion-palette-high-contrast ion-picker,
+html.ios.ion-palette-high-contrast ion-popover,
+html.ios.ion-palette-high-contrast ion-select-popover {
+  --ion-background-color: initial;
+  --ion-text-color: initial;
+  --ion-color-primary: initial;
+  --ion-color-danger: initial;
+}
+
+/* ── Barra de navegación (ion-header) nativa en iOS ──────────────────────────
+   El invariante de variables.css pone --ion-toolbar-background: surface-solid,
+   y el tema Deep lo pone navy. En iOS eso NO es nativo: la navbar de iOS es la
+   superficie del sistema (gris muy claro / gris oscuro), no un color de marca.
+   Se restauran los valores por defecto de iOS de Ionic (la propia cadena de
+   fallback del :host: color-step-50 / -150), que son theme-aware pero nativos,
+   así que también borran el navy de Deep en iOS. Solo el header: el toolbar de
+   segmentos (contenido) mantiene su superficie. */
+html.ios ion-header ion-toolbar {
+  --background: var(--ion-color-step-50);
+  --color: var(--ion-text-color);
+  --border-color: var(--ion-color-step-150);
+}
+
+/* Los botones de la barra (buscar, opciones, atrás) en AZUL iOS del sistema, no
+   en el color de la app. El título se queda en color de etiqueta (--color de
+   arriba); solo los bar-button items llevan el tint azul, como en iOS nativo. */
+html.ios ion-header ion-toolbar ion-buttons ion-button {
+  --color: #007aff;
+}
+html.ios.ion-palette-dark ion-header ion-toolbar ion-buttons ion-button {
+  --color: #0a84ff;
+}
+/* Alto contraste manda: vuelve al color de acción de la paleta de Ionic. */
+html.ios.ion-palette-high-contrast ion-header ion-toolbar ion-buttons ion-button {
+  --color: var(--ion-color-primary);
+}
+
+/* ── Sin liquid glass en iOS (toda la app) ───────────────────────────────────
+   iOS es NATIVO: nada de la animación liquid glass (enfoque blur + escala) que
+   es identidad de Material. En iOS el contenido aparece con la transición
+   nativa de la plataforma (push de página, present de overlay), sin efecto
+   propio encima. Se neutralizan TODAS las entradas lq-* en `html.ios` — no solo
+   dentro de menús/modales, también en las páginas. En Material (`html.md`) el
+   liquid glass se mantiene. */
+html.ios .lq-enter,
+html.ios .lq-stagger > *,
+html.ios .lq-pop,
+html.ios .lq-sheet,
+html.ios .lq-fade {
+  /* stylelint-disable-next-line declaration-no-important */
+  animation: none !important;
+}
+
+/* Cristal esmerilado tampoco en iOS: superficie sólida, sin backdrop-blur. */
+html.ios .lq-glass {
+  background: var(--surface-solid);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}

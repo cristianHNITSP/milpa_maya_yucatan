@@ -1,14 +1,9 @@
+/* Los colores (incluidos los de dominio: milpa, siembra, cosecha…) viven en
+   theme/variables.css, que es la única fuente de color de la app.
+   Ver docs/SISTEMA-DE-DISENO-REFERENCIA.md §2. */
 :root {
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
+  --heading: var(--ion-font-family);
   color-scheme: light dark;
-
-  /* Paleta custom "muted" para los chips de los mecates: tonos apagados
-     (no los colores neón de Ionic) y temáticos del campo. Texto en blanco. */
-  --ion-color-milpa: #6f8f4e;        /* olivo: cultivos */
-  --ion-color-siembra: #5a8fb8;      /* azul apagado: siembra */
-  --ion-color-crecimiento: #3f9e8b;  /* verde-azulado: crecimiento */
-  --ion-color-cosecha: #c2972f;      /* dorado apagado: cosecha */
-  --ion-color-descanso: #8a8d91;     /* gris: descanso */
 }
 
 #root {
@@ -25,6 +20,130 @@ ion-content::part(scroll) {
 
 ion-content::part(scroll)::-webkit-scrollbar {
   display: none; /* Chromium / Safari */
+}
+
+/* Ionic fija el margen horizontal de las listas "inset" según la plataforma
+   (iOS/MD dan valores distintos), lo que las desalinea del borde de 16px que
+   usan las secciones con ion-padding-horizontal (p. ej. los grids de KPIs).
+   Forzamos el mismo margen en todos los dispositivos para que ambos bordes
+   coincidan siempre. */
+ion-list[inset] {
+  margin-left: 16px !important;
+  margin-right: 16px !important;
+}
+
+/* Ionic le agrega la clase .toolbar-segment automáticamente a todo IonToolbar
+   que contenga un IonSegment. Su fondo (::part(background)) es un div
+   position:absolute con left/right:0 — va de borde a borde de la pantalla a
+   propósito (así es como se ve una barra de navegación normal). Lo achicamos
+   16px a cada lado para que en vez de barra completa se vea como el resto de
+   secciones (card/lista con margen), alineado con el borde de las cards KPI. */
+/* Común a los dos modos. */
+ion-toolbar.toolbar-segment {
+  /* El min-height fijo del toolbar está pensado para una línea de texto y
+     aplasta los botones de dos líneas (icono arriba + label abajo). */
+  --min-height: auto;
+  --padding-top: 8px;
+  --padding-bottom: 8px;
+  /* Este toolbar es contenido, no cromo: va sobre la superficie, no en el color
+     de la barra superior. Fijarlo evita que herede el navy que el tema Deep
+     pone en --ion-toolbar-background (que sí quiere la barra superior). */
+  --background: var(--surface-solid);
+}
+
+/* El slot por defecto del toolbar (el de IonTitle) CENTRA su contenido en vez
+   de estirarlo: sin width:100% el segmento queda como una píldora encogida y
+   centrada, con hueco a los lados, en vez de ocupar el ancho real. */
+ion-toolbar.toolbar-segment ion-segment {
+  width: 100%;
+}
+
+/* ── iOS: el segmento se ve como una tarjeta flotante ────────────────────────
+   El fondo del toolbar (::part(background)) es un div absolute con
+   left/right:0, de borde a borde de la pantalla. Se achica 16px por lado y se
+   le da el radio de las cards para integrarlo con el resto de secciones.
+   El padding del contenido va 4px más adentro (20px) para que los botones no
+   toquen el borde redondeado. */
+html.ios ion-toolbar.toolbar-segment {
+  --padding-start: 20px;
+  --padding-end: 20px;
+  /* Color del pill del botón seleccionado. ion-segment-button en modo
+     .in-toolbar NO lee --indicator-color/--color-checked "a secas" (tienen su
+     propio default local que gana sobre lo heredado): hay que usar estos
+     nombres largos. Sin esto el pill queda gris, porque
+     --ion-color-step-350 no es blanco en esta paleta.
+     OJO: en Material estas dos variables significan otra cosa (colorean el
+     SUBRAYADO y la capa de estado), por eso van acotadas a iOS. */
+  --ion-toolbar-segment-indicator-color: var(--surface-solid);
+  --ion-toolbar-segment-color-checked: var(--text-strong);
+}
+
+html.ios ion-toolbar.toolbar-segment::part(background) {
+  left: 16px;
+  right: 16px;
+  border-radius: var(--radius-lg);
+}
+
+/* El resto de reglas .md de este bloque (fondo, radio, subrayado, color del
+   activo, foco) viven en theme/material.css §7.b — ese archivo se carga
+   DESPUÉS de este y es la piel Material 3 autoritativa; ponerlas aquí también
+   las vuelve redundantes y, si llegan a divergir, la de material.css gana
+   igual por orden de carga. No duplicar. */
+
+/* Ambos modos: los IonSegmentButton traen un min-width fijo (70px iOS, 90px
+   MD) pensado para una barra de navegación a pantalla completa, no para una
+   card con 3-5 pestañas. En pantallas angostas eso desborda: como flex no
+   puede encoger un ítem con min-width fijo, el segmento no se ajusta y el
+   contenedor recorta/se come el contenido en vez de que el texto trunque con
+   ellipsis. min-width:0 es lo que habilita que flex:1 reparta el ancho de
+   verdad; el resto son ajustes de tamaño para que quepan 5 pestañas cortas.
+   (Antes esto solo estaba resuelto para MD — el mismo bug pasaba en iOS a
+   partir de ~375px de ancho porque nunca se le dio el mismo fix.) */
+html.ios ion-toolbar.toolbar-segment ion-segment-button,
+html.md ion-toolbar.toolbar-segment ion-segment-button {
+  min-width: 0;
+  --padding-start: 4px;
+  --padding-end: 4px;
+}
+
+html.md ion-toolbar.toolbar-segment ion-segment-button {
+  /* Objetivo táctil cómodo (§12), sin los 48px + line-height de MD. */
+  min-height: 2.75rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.25;
+  /* MD mayúscula + tracking por defecto inflan el ancho y en español se leen peor. */
+  text-transform: none;
+}
+
+/* iOS ya viene en minúsculas y sin tracking extra (13px/450 nativos son
+   razonables); con 5 pestañas solo hace falta un pelín menos que eso. */
+html.ios ion-toolbar.toolbar-segment ion-segment-button {
+  min-height: 2.75rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+html.ios ion-toolbar.toolbar-segment ion-segment-button ion-icon,
+html.md ion-toolbar.toolbar-segment ion-segment-button ion-icon {
+  margin-top: 0;
+  margin-bottom: 0.25rem;
+  font-size: 1.25rem;
+}
+
+/* Si aun así no cabe (pantalla muy estrecha o texto al 140%), la etiqueta
+   trunca con ellipsis en vez de empujar/desbordar la barra. Común a ambos
+   modos: el min-width:0 de arriba es lo que hace que esto realmente aplique
+   (sin eso, el botón nunca se encoge lo suficiente para necesitar truncar). */
+html.ios ion-toolbar.toolbar-segment ion-segment-button ion-label,
+html.md ion-toolbar.toolbar-segment ion-segment-button ion-label {
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 h1,

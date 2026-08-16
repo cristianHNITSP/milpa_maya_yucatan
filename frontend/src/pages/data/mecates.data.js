@@ -1,61 +1,97 @@
-// Datos de los mecates (unidad maya de superficie, ~20x20 m = 400 m²)
-// que componen las parcelas del usuario. Co-localizados con la page que
-// los consume (MiParcelasPage) en su propio contexto.
+// Parcelas del usuario con su PROPUESTA de dimensionamiento (mock, sin API).
+// Alineado con el backend: Parcela + ProyectoDimensionamiento + climatología.
+// El propósito es dimensionar/proponer un sistema de riego solar, NO monitorear.
 //
-// `coords` son [lng, lat] dentro del estado de Yucatán (localidades reales);
-// se usan para renderizar un mini-mapa en cada card en vez de una foto.
+// `coords` [lng, lat] dentro de Yucatán (para el mini-mapa).
+// `hsp` = horas sol pico promedio del municipio (climatología).
+// `mantenimientoDias` = limpieza sugerida estimada por clima (recomendación).
 
-export const mecates = [
+export const parcelas = [
     {
-        id: 'MEC-001',
-        nombre: 'Mecate del Cenote',
-        cultivo: 'Maíz · Frijol · Calabaza',
-        localidad: 'Maní, Yucatán',
+        id: 'PAR-001',
+        nombre: 'Parcela del Cenote',
+        cultivo: 'Maíz',
+        municipio: 'Maní, Yucatán',
         coords: [-89.3936, 20.3875],
-        superficie: 400, // m²
-        estado: 'Crecimiento',
-        fechaSiembra: '2026-05-18',
-        kwh: 18.4, // generación diaria estimada (kWh)
+        areaM2: 5000, // 0.5 ha
+        cicloRiego: 'Goteo',
+        hsp: 5.6,
+        estadoProyecto: 'Dimensionado',
+        mantenimientoDias: 90,
+        propuesta: {
+            deficitM3Dia: 18.4,
+            cdtM: 32.3,
+            potenciaFvKwp: 1.2,
+            numPaneles: 4,
+            bomba: 'Grundfos SQF 2.5-2',
+            costoMxn: 48500,
+        },
     },
     {
-        id: 'MEC-002',
-        nombre: 'Mecate Norte',
-        cultivo: 'Maíz nal-tel',
-        localidad: 'Oxkutzcab, Yucatán',
+        id: 'PAR-002',
+        nombre: 'Parcela Norte',
+        cultivo: 'Frijol',
+        municipio: 'Oxkutzcab, Yucatán',
         coords: [-89.4183, 20.3017],
-        superficie: 400,
-        estado: 'Siembra',
-        fechaSiembra: '2026-06-10',
-        kwh: 12.0,
+        areaM2: 4000, // 0.4 ha
+        cicloRiego: 'Goteo',
+        hsp: 5.8,
+        estadoProyecto: 'Borrador',
+        mantenimientoDias: 75,
+        propuesta: {
+            deficitM3Dia: 12.0,
+            cdtM: 28.5,
+            potenciaFvKwp: 0.9,
+            numPaneles: 3,
+            bomba: 'Shakti SSP-1.8',
+            costoMxn: 36200,
+        },
     },
     {
-        id: 'MEC-003',
-        nombre: 'Mecate del Sascab',
-        cultivo: 'Calabaza · Chile habanero',
-        localidad: 'Ticul, Yucatán',
+        id: 'PAR-003',
+        nombre: 'Parcela del Sascab',
+        cultivo: 'Chile habanero',
+        municipio: 'Ticul, Yucatán',
         coords: [-89.5340, 20.3950],
-        superficie: 400,
-        estado: 'Cosecha',
-        fechaSiembra: '2026-02-22',
-        kwh: 22.5,
+        areaM2: 8000, // 0.8 ha
+        cicloRiego: 'Aspersión',
+        hsp: 5.5,
+        estadoProyecto: 'Dimensionado',
+        mantenimientoDias: 60,
+        propuesta: {
+            deficitM3Dia: 26.7,
+            cdtM: 41.0,
+            potenciaFvKwp: 2.0,
+            numPaneles: 6,
+            bomba: 'Grundfos SQF 5A-7',
+            costoMxn: 72800,
+        },
     },
     {
-        id: 'MEC-004',
-        nombre: 'Mecate del Pozo',
-        cultivo: 'Frijol espelón',
-        localidad: 'Valladolid, Yucatán',
+        id: 'PAR-004',
+        nombre: 'Parcela del Pozo',
+        cultivo: 'Calabaza',
+        municipio: 'Valladolid, Yucatán',
         coords: [-88.2018, 20.6896],
-        superficie: 400,
-        estado: 'Descanso',
-        fechaSiembra: '2025-11-30',
-        kwh: 9.7,
+        areaM2: 4000, // 0.4 ha
+        cicloRiego: 'Goteo',
+        hsp: 5.4,
+        estadoProyecto: 'Revisión',
+        mantenimientoDias: 120,
+        propuesta: {
+            deficitM3Dia: 9.7,
+            cdtM: 24.8,
+            potenciaFvKwp: 0.8,
+            numPaneles: 3,
+            bomba: 'Shakti SSP-1.5',
+            costoMxn: 31900,
+        },
     },
 ];
 
-// Mapea cada estado a un color custom "muted" (definido en index.css).
-export const estadoColor = {
-    Siembra: 'siembra',
-    Crecimiento: 'crecimiento',
-    Cosecha: 'cosecha',
-    Descanso: 'descanso',
+// Color de Ionic por estado del proyecto de dimensionamiento.
+export const estadoProyectoColor = {
+    Dimensionado: 'success',
+    Revisión: 'warning',
+    Borrador: 'medium',
 };

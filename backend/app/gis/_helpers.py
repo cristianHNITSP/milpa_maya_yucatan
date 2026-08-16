@@ -55,12 +55,19 @@ def idw(
     return (w * src_val[np.newaxis, :]).sum(axis=1) / w.sum(axis=1)
 
 
-def make_grid(res: float) -> tuple[np.ndarray, np.ndarray]:
+def make_grid(res: float) -> tuple[np.ndarray, np.ndarray, int, int]:
     """
     Genera los centros de celda de la grilla regular sobre Yucatán.
-    Returns: grid_lon (M,), grid_lat (M,)
+
+    Returns: grid_lon (M,), grid_lat (M,), ancho, alto — ancho/alto son las
+    dimensiones de la grilla (M == ancho*alto), en el MISMO orden row-major
+    en que numpy.meshgrid().ravel() aplana (lon varía más rápido). Quien
+    consuma el array plano de valores (ver raster.py) puede reconstruir la
+    grilla 2D completa con solo estos dos números — necesario para el
+    relieve continuo del frontend (utils/rasterCapaRelieve.js), que
+    reconstruye un raster real a partir de esta grilla.
     """
     lons = np.arange(LON_MIN + res / 2, LON_MAX, res)
     lats = np.arange(LAT_MIN + res / 2, LAT_MAX, res)
     lon_grid, lat_grid = np.meshgrid(lons, lats)
-    return lon_grid.ravel(), lat_grid.ravel()
+    return lon_grid.ravel(), lat_grid.ravel(), len(lons), len(lats)

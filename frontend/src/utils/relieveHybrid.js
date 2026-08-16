@@ -1,0 +1,128 @@
+// Terreno híbrido: nuestro DEM real de 15m para Yucatán (utils/relieveProtocol.js)
+// + Terrarium de AWS (keyless, cobertura mundial, 30m) para todo lo de
+// alrededor — así el terreno 3D nunca tiene un borde duro ("pared"/skirt de
+// MapLibre) sin importar cuánto paneé o incline la cámara el usuario, sin
+// depender de cuántos estados vecinos se descarguen y procesen.
+//
+// MapLibre solo permite UN encoding por fuente raster-dem — no se puede
+// mezclar "estos tiles son mapbox, esos son terrarium" en una sola fuente.
+// Por eso los tiles de Terrarium se RE-CODIFICAN a mapbox al vuelo (decodificar
+// con la fórmula de Terrarium, re-encodear con la de Mapbox) antes de
+// devolverlos — así toda la fuente declara `encoding: 'mapbox'` sin importar
+// de dónde salió cada tile. La conversión de píxeles usa OffscreenCanvas
+// (decodificación/codificación de PNG nativa del navegador — funciona igual
+// en Capacitor, que es solo un WebView).
+import maplibregl from 'maplibre-gl';
+import { PMTiles } from 'pmtiles';
+import { relieveEstadoUrl } from './relieveConfig';
+import { registrarSolicitud, registrarResuelto } from './progresoCarga';
+
+// Estilo "virtual-hosted" (bucket.s3.amazonaws.com/...), NO "path-style"
+// (s3.amazonaws.com/bucket/...) — el path-style de este bucket NO manda
+// Access-Control-Allow-Origin, así que un fetch() cross-origin desde el
+// navegador fallaba en silencio (rechazado por CORS, nunca llegaba a AWS) y
+// el tile de respaldo quedaba sin datos: exactamente la misma "pared" que
+// se estaba intentando arreglar con el híbrido. Confirmado con curl -D -
+// contra las dos variantes de URL antes de aplicar esto.
+const TERRARIUM_URL = (z, x, y) => `https://elevation-tiles-prod.s3.amazonaws.com/terrarium/${z}/${x}/${y}.png`;
+
+const decodeTerrarium = (r, g, b) => r * 256 + g + b / 256 - 32768;
+
+// Misma fórmula que backend/scripts/inegi_cem.py (rio-rgbify -b -10000 -i 0.1).
+const BASE = -10000;
+const INTERVAL = 0.1;
+function encodeMapbox(elevation) {
+    const valor = Math.round((elevation - BASE) / INTERVAL);
+    return [Math.floor(valor / 65536) % 256, Math.floor(valor / 256) % 256, valor % 256];
+}
+
+async function terrariumComoMapbox(z, x, y) {
+    const res = await fetch(TERRARIUM_URL(z, x, y));
+    if (!res.ok) return null;
+    const bitmap = await createImageBitmap(await res.blob());
+    const lienzo = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = lienzo.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    const img = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+        const elev = decodeTerrarium(d[i], d[i + 1], d[i + 2]);
+        const [r, g, b] = encodeMapbox(elev);
+        d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return (await lienzo.convertToBlob({ type: 'image/png' })).arrayBuffer();
+}
+
+// Header del PMTiles de Yucatán: sus bounds reales (no un bbox inventado)
+// deciden, por geografía, si un tile lo sirve el DEM propio o Terrarium.
+const yucatanPM = new PMTiles(relieveEstadoUrl());
+let boundsListos = null;
+const headerListo = yucatanPM.getHeader().then((h) => { boundsListos = h; });
+
+function tileLatLon(z, x, y) {
+    const n = 2 ** z;
+    const lon = (x / n) * 360 - 180;
+    const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n)));
+    return [lon, (latRad * 180) / Math.PI];
+}
+
+// Bbox completo del tile, no solo su centro: a zoom bajo (z6-z7) un tile
+// cubre varios grados — su centro puede caer dentro de Yucatán mientras el
+// tile mismo se extiende bien fuera de la cobertura real. Ahí nuestro propio
+// PMTiles solo tiene el relleno en 0 (mismo bug original, por otra puerta),
+// así que hace falta que las 4 esquinas estén dentro, no solo el centro.
+function tileDentroDeBounds(z, x, y, b) {
+    const [lonA, latA] = tileLatLon(z, x, y);
+    const [lonB, latB] = tileLatLon(z, x + 1, y + 1);
+    const [xmin, xmax] = [Math.min(lonA, lonB), Math.max(lonA, lonB)];
+    const [ymin, ymax] = [Math.min(latA, latB), Math.max(latA, latB)];
+    return xmin >= b.minLon && xmax <= b.maxLon && ymin >= b.minLat && ymax <= b.maxLat;
+}
+
+// Resuelve el PNG terrain-rgb (ya en formato mapbox) para un tile de elevación
+// real, sea de nuestro PMTiles de Yucatán o del respaldo Terrarium re-codificado
+// — la MISMA decisión que usa el protocolo 'hybrid-dem' de abajo. Se exporta
+// aparte (utils/relieveVegetacion.js la reutiliza para fusionar altura de dosel
+// sobre elevación real) para no duplicar el fallback online/offline ni el
+// chequeo de las 4 esquinas del tile contra los bounds reales — es la única
+// pieza de este archivo que otro módulo necesita, el resto queda privado.
+export async function resolverTileElevacion(z, x, y) {
+    registrarSolicitud();
+    let bytes = 0;
+    try {
+        await headerListo;
+        if (boundsListos && tileDentroDeBounds(z, x, y, boundsListos)) {
+            const tile = await yucatanPM.getZxy(z, x, y);
+            if (tile) {
+                bytes = tile.data.byteLength;
+                return tile.data;
+            }
+        }
+        const data = await terrariumComoMapbox(z, x, y);
+        bytes = data?.byteLength || 0;
+        return data;
+    } finally {
+        registrarResuelto(bytes);
+    }
+}
+
+let registrado = false;
+
+export function registrarProtocoloHibrido() {
+    if (registrado) return;
+    registrado = true;
+    // Sin abortController: pmtiles-js comparte caché entre llamadas
+    // concurrentes (SharedPromiseCache) y pasarle la señal de cancelación de
+    // MapLibre rompía ese caché cuando un tile se cancelaba a media carga —
+    // el resto de los tiles en vuelo se quedaban colgados para siempre
+    // (nunca resolvían ni fallaban), y el mapa jamás llegaba a 'idle'.
+    maplibregl.addProtocol('hybrid-dem', async (params) => {
+        const m = params.url.match(/hybrid-dem:\/\/(\d+)\/(\d+)\/(\d+)/);
+        if (!m) throw new Error(`URL de hybrid-dem inválida: ${params.url}`);
+        const data = await resolverTileElevacion(Number(m[1]), Number(m[2]), Number(m[3]));
+        return { data };
+    });
+}
+
+export const HYBRID_DEM_TILES = ['hybrid-dem://{z}/{x}/{y}'];

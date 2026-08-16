@@ -1,0 +1,52 @@
+/* =============================================================================
+   SIMDES · AvisoModal — hoja de Material
+   -----------------------------------------------------------------------------
+   OJO con el alcance: estas reglas son de la forma **Material** del aviso. En
+   modo iOS el componente ni siquiera monta este modal — devuelve un IonAlert
+   nativo, cuyos colores del sistema pone theme/ios-overlays.css. Por eso aquí
+   no hay ni un solo bloque `html.ios`: sería CSS muerto.
+
+   Reusa el patrón `.empty` (§9) agrandado; el color sale de los tokens.
+
+   Por qué en CSS y no inline: los estilos inline ganan a cualquier regla de
+   modo, así que dejaban la pantalla idéntica en las dos plataformas — el "un
+   solo diseño estirado" que §14 prohíbe.
+   ========================================================================== */
+
+.aviso {
+    /* El padding inferior lleva la safe area del gesture bar: el CTA es lo
+       último de la hoja y sin esto queda debajo en teléfonos con navegación por
+       gestos. Mismo patrón que PreferenciasMenu.css y ProfilePage.css. */
+    padding: 1.5rem 1.5rem calc(1.5rem + var(--ion-safe-area-bottom, 0px));
+}
+
+.aviso .empty__ic {
+    width: 4.5rem;
+    height: 4.5rem;
+    font-size: 2.5rem;
+}
+
+.aviso .empty__sub {
+    max-width: 32ch;
+}
+
+/* `.empty` es flex column con align-items: center, así que un botón `block` se
+   encoge a su contenido en vez de ocupar el ancho. Se estira con el propio
+   flex — NO con width: 100%, que además pelearía con los márgenes que Ionic
+   da a los botones block. */
+.aviso__cta {
+    align-self: stretch;
+    margin-top: 1rem;
+}
+
+/* Diálogo MD3: headline más grande y de peso normal, supporting text de 14sp.
+   El radio de píldora del CTA ya lo pone `html.md ion-button` en material.css,
+   así que aquí no se repite. */
+html.md .aviso .empty__title {
+    font-size: 1.5rem;
+    font-weight: 400;
+}
+
+html.md .aviso .empty__sub {
+    font-size: 0.875rem;
+}

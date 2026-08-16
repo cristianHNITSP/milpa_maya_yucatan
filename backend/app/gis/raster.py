@@ -37,9 +37,27 @@ def _build_geojson(
     values: np.ndarray,
     res: float,
     prop_key: str,
+    ancho: int,
+    alto: int,
     extra_props: dict | None = None,
 ) -> dict:
-    """Construye el GeoJSON FeatureCollection de la grilla."""
+    """
+    Construye el GeoJSON FeatureCollection de la grilla (luego se recorta al
+    contorno real del estado — ver clip_raster_yucatan, llamado por cada
+    raster_*() de este módulo) MÁS la grilla cruda y COMPLETA en
+    `metadata.grid` — sin recortar, sin descartar ninguna celda.
+
+    ¿Por qué mandar la grilla sin recortar si igual se va a recortar el
+    GeoJSON? Porque el frontend necesita un ARRAY RECTANGULAR completo
+    (ancho×alto, sin huecos) para reconstruir una superficie continua
+    (utils/rasterCapaRelieve.js) — recortar ahí mismo dejaría celdas
+    faltantes justo donde más importa (el borde del estado), y con eso no se
+    puede interpolar nada. El recorte real a la geometría de Yucatán lo hace
+    el FRONTEND, punto por punto, contra el mismo polígono exacto que ya usa
+    para "¿este punto cae en Yucatán?" (frontend/src/utils/geo.js) — un solo
+    lugar de verdad para esa frontera, sin duplicar el recorte en dos formas
+    que puedan desalinearse.
+    """
     features = []
     for cx, cy, val in zip(grid_lon, grid_lat, values):
         if np.isnan(val):
@@ -62,6 +80,16 @@ def _build_geojson(
             "resolucion_grados": res,
             "num_celdas": len(features),
             "bbox": [LON_MIN, LAT_MIN, LON_MAX, LAT_MAX],
+            "grid": {
+                "ancho": ancho,
+                "alto": alto,
+                # None en vez de NaN: NaN no es JSON válido (json.dumps lo
+                # emite como el literal `NaN`, que JS parsea pero rompe la
+                # especificación) — con datos ya sembrados esto no debería
+                # pasar nunca (IDW con al menos un punto fuente no da NaN),
+                # pero se cubre igual.
+                "valores": [None if np.isnan(v) else round(float(v), 3) for v in values],
+            },
         },
     }
 
@@ -94,12 +122,13 @@ def raster_irradiacion(mes: int, res: float = 0.1) -> dict:
     src_lat = np.array([r.y   for r in rows])
     src_val = np.array([r.val for r in rows])
 
-    grid_lon, grid_lat = make_grid(res)
+    grid_lon, grid_lat, ancho, alto = make_grid(res)
     values = idw(src_lon, src_lat, src_val, grid_lon, grid_lat)
 
     geojson = _build_geojson(
         grid_lon, grid_lat, values, res,
         prop_key="irradiacion_hsp",
+        ancho=ancho, alto=alto,
         extra_props={"mes": mes, "nombre_mes": NOMBRES_MES.get(mes, "")},
     )
     return clip_raster_yucatan(geojson)
@@ -127,12 +156,13 @@ def raster_evaporacion(mes: int, res: float = 0.1) -> dict:
     src_lat = np.array([r.y   for r in rows])
     src_val = np.array([r.val for r in rows])
 
-    grid_lon, grid_lat = make_grid(res)
+    grid_lon, grid_lat, ancho, alto = make_grid(res)
     values = idw(src_lon, src_lat, src_val, grid_lon, grid_lat)
 
     geojson = _build_geojson(
         grid_lon, grid_lat, values, res,
         prop_key="evaporacion_mm",
+        ancho=ancho, alto=alto,
         extra_props={"mes": mes, "nombre_mes": NOMBRES_MES.get(mes, "")},
     )
     return clip_raster_yucatan(geojson)
@@ -161,12 +191,13 @@ def raster_precipitacion(mes: int, res: float = 0.1) -> dict:
     src_lat = np.array([r.y   for r in rows])
     src_val = np.array([r.val for r in rows])
 
-    grid_lon, grid_lat = make_grid(res)
+    grid_lon, grid_lat, ancho, alto = make_grid(res)
     values = idw(src_lon, src_lat, src_val, grid_lon, grid_lat)
 
     geojson = _build_geojson(
         grid_lon, grid_lat, values, res,
         prop_key="precipitacion_mm",
+        ancho=ancho, alto=alto,
         extra_props={"mes": mes, "nombre_mes": NOMBRES_MES.get(mes, "")},
     )
     return clip_raster_yucatan(geojson)
@@ -195,12 +226,13 @@ def raster_et0(mes: int, res: float = 0.1) -> dict:
     src_lat = np.array([r.y   for r in rows])
     src_val = np.array([r.val for r in rows])
 
-    grid_lon, grid_lat = make_grid(res)
+    grid_lon, grid_lat, ancho, alto = make_grid(res)
     values = idw(src_lon, src_lat, src_val, grid_lon, grid_lat)
 
     geojson = _build_geojson(
         grid_lon, grid_lat, values, res,
         prop_key="et0_mm",
+        ancho=ancho, alto=alto,
         extra_props={"mes": mes, "nombre_mes": NOMBRES_MES.get(mes, "")},
     )
     return clip_raster_yucatan(geojson)
@@ -269,7 +301,7 @@ def raster_aptitud(
         return {"type": "FeatureCollection", "features": []}
 
     # ── IDW sobre grilla ─────────────────────────────────────────────────────
-    grid_lon, grid_lat = make_grid(res)
+    grid_lon, grid_lat, ancho, alto = make_grid(res)
 
     irrad_vals = idw(
         np.array([r.x for r in rows_irrad]),
@@ -320,6 +352,7 @@ def raster_aptitud(
     geojson = _build_geojson(
         grid_lon, grid_lat, aptitud, res,
         prop_key="aptitud",
+        ancho=ancho, alto=alto,
         extra_props={
             "mes":          mes,
             "nombre_mes":   NOMBRES_MES.get(mes, ""),
@@ -364,12 +397,13 @@ def raster_nivel_freatico(res: float = 0.1) -> dict:
     src_lat = np.array([r.y   for r in rows])
     src_val = np.array([r.val for r in rows])
 
-    grid_lon, grid_lat = make_grid(res)
+    grid_lon, grid_lat, ancho, alto = make_grid(res)
     values = idw(src_lon, src_lat, src_val, grid_lon, grid_lat)
 
     geojson = _build_geojson(
         grid_lon, grid_lat, values, res,
         prop_key="nivel_freatico_m",
+        ancho=ancho, alto=alto,
         extra_props={"descripcion": "Nivel freático estático interpolado (IDW)"},
     )
     return clip_raster_yucatan(geojson)

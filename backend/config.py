@@ -32,6 +32,15 @@ class BaseConfig:
     CACHE_TYPE = "SimpleCache"       # in-memory, sin dependencias extra
     CACHE_DEFAULT_TIMEOUT = 3600     # 1 hora
 
+    # ── Relieve (DEM) ──────────────────────────────────────────────────────
+    # En prod, Nginx sirve /api/relieve/ directo desde este mismo directorio
+    # (ver backend/nginx/nginx.conf) — Flask solo lo necesita para dev local
+    # sin el stack de Docker completo. Ver backend/scripts/inegi_cem.py.
+    RELIEVE_DATA_DIR = os.getenv(
+        "RELIEVE_DATA_DIR",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "data", "relieve"),
+    )
+
     # ── Rate Limiting — OWASP A07 (Fallos de Autenticación) ──────────────────
     # Flask-Limiter almacena contadores en memoria (dev) o Redis (prod).
     # Ver LIMITER_STORAGE_URI en ProductionConfig para Redis.

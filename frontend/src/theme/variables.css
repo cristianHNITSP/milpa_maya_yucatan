@@ -1,0 +1,722 @@
+/* =============================================================================
+   SIMDES · Tokens de tema (paleta CICY)
+   -----------------------------------------------------------------------------
+   ÚNICA fuente de color / radio / sombra de la app. Nada de hex en componentes.
+     Modo claro      -> :root
+     Modo oscuro     -> .ion-palette-dark          (ThemeContext, clase en <html>)
+     Alto contraste  -> .ion-palette-high-contrast (AccessibilityContext)
+
+   Generado desde docs/cicy_ionic_palette_light_dark.html. Los -shade / -tint /
+   -rgb y la escala step siguen la fórmula de Ionic (shade 12% negro, tint 10%
+   blanco; steps = mezcla fondo -> texto).
+
+   Contrato completo: docs/SISTEMA-DE-DISENO-REFERENCIA.md
+   IMPORTANTE: importar SIEMPRE después de las paletas de @ionic/react.
+   ========================================================================== */
+
+/* Tokens que NO dependen del tema. Van en un :root sin :not() para que sigan
+   existiendo también en alto contraste (los bloques de color de abajo se
+   excluyen a propósito cuando esa paleta está activa). */
+:root {
+  /* ── Geometría ──────────────────────────────────────────────────────────── */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* Blur de liquid glass. En alto contraste pasa a 0 (ver el bloque final). */
+  --fx-blur: 10px;
+
+  /* ── Tipografía ─────────────────────────────────────────────────────────── */
+  --ion-font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace;
+
+  /* ── Ganchos de componentes Ionic ───────────────────────────────────────── */
+  --ion-card-background: var(--surface-solid);
+  --ion-item-background: var(--surface-solid);
+  --ion-toolbar-background: var(--surface-solid);
+  --ion-tab-bar-background: var(--surface-solid);
+  --ion-border-color: var(--border);
+
+  /* ── Mapa (MapLibre) ─────────────────────────────────────────────────────────
+     Sombra/luz del relieve (hillshade). Va sobre imagen satelital/topográfica,
+     que NO cambia con el tema, así que estos dos son iguales en claro y oscuro
+     (por eso viven aquí, en el bloque invariante). Mate, nunca negro/blanco
+     puro (§1.1). MapView los lee con getComputedStyle porque el paint de
+     MapLibre no resuelve var(). El marcador y los controles del mapa SÍ usan
+     los colores de marca (--ion-color-*), que ya cambian con el tema. */
+  --map-shade: #121a1c;
+  --map-highlight: #fbfcf9;
+  /* Color del marcador. Va sobre imagen satelital, que es MAYORMENTE VERDE
+     (vegetación): un marcador verde se camufla. Terracota mate — cálido, alto
+     contraste contra el verde, sin ser rojo neón ni el `danger` semántico
+     (que significa "error"). Theme-independiente, como el resto del mapa. */
+  --map-marker: #c0553f;
+}
+
+:root:not(.ion-palette-high-contrast):not([data-theme="deep"]) {
+  /* ── Marca (modo claro) ─────────────────────────────────────────────────── */
+  --ion-color-primary: #235C74;
+  --ion-color-primary-rgb: 35, 92, 116;
+  --ion-color-primary-contrast: #ffffff;
+  --ion-color-primary-contrast-rgb: 255, 255, 255;
+  --ion-color-primary-shade: #1f5166;
+  --ion-color-primary-tint: #396c82;
+
+  --ion-color-secondary: #6A7124;
+  --ion-color-secondary-rgb: 106, 113, 36;
+  --ion-color-secondary-contrast: #ffffff;
+  --ion-color-secondary-contrast-rgb: 255, 255, 255;
+  --ion-color-secondary-shade: #5d6320;
+  --ion-color-secondary-tint: #797f3a;
+
+  --ion-color-tertiary: #4A7C8C;
+  --ion-color-tertiary-rgb: 74, 124, 140;
+  --ion-color-tertiary-contrast: #ffffff;
+  --ion-color-tertiary-contrast-rgb: 255, 255, 255;
+  --ion-color-tertiary-shade: #416d7b;
+  --ion-color-tertiary-tint: #5c8998;
+
+  --ion-color-success: #57823B;
+  --ion-color-success-rgb: 87, 130, 59;
+  --ion-color-success-contrast: #ffffff;
+  --ion-color-success-contrast-rgb: 255, 255, 255;
+  --ion-color-success-shade: #4d7234;
+  --ion-color-success-tint: #688e4f;
+
+  --ion-color-warning: #907224;
+  --ion-color-warning-rgb: 144, 114, 36;
+  --ion-color-warning-contrast: #ffffff;
+  --ion-color-warning-contrast-rgb: 255, 255, 255;
+  --ion-color-warning-shade: #7f6420;
+  --ion-color-warning-tint: #9b803a;
+
+  --ion-color-danger: #B04A3E;
+  --ion-color-danger-rgb: 176, 74, 62;
+  --ion-color-danger-contrast: #ffffff;
+  --ion-color-danger-contrast-rgb: 255, 255, 255;
+  --ion-color-danger-shade: #9b4137;
+  --ion-color-danger-tint: #b85c51;
+
+  --ion-color-light: #F1F2EC;
+  --ion-color-light-rgb: 241, 242, 236;
+  --ion-color-light-contrast: #121A1C;
+  --ion-color-light-contrast-rgb: 18, 26, 28;
+  --ion-color-light-shade: #d4d5d0;
+  --ion-color-light-tint: #f2f3ee;
+
+  --ion-color-medium: #737771;
+  --ion-color-medium-rgb: 115, 119, 113;
+  --ion-color-medium-contrast: #ffffff;
+  --ion-color-medium-contrast-rgb: 255, 255, 255;
+  --ion-color-medium-shade: #656963;
+  --ion-color-medium-tint: #81857f;
+
+  --ion-color-dark: #1E2A2E;
+  --ion-color-dark-rgb: 30, 42, 46;
+  --ion-color-dark-contrast: #ffffff;
+  --ion-color-dark-contrast-rgb: 255, 255, 255;
+  --ion-color-dark-shade: #1a2528;
+  --ion-color-dark-tint: #343f43;
+
+  /* ── Dominio: fases de cultivo. Colores Ionic completos para poder usarlos
+     como color="milpa" en cualquier ion-* (ver .ion-color-* al final). ────── */
+  --ion-color-milpa: #637F45;
+  --ion-color-milpa-rgb: 99, 127, 69;
+  --ion-color-milpa-contrast: #ffffff;
+  --ion-color-milpa-contrast-rgb: 255, 255, 255;
+  --ion-color-milpa-shade: #57703d;
+  --ion-color-milpa-tint: #738c58;
+
+  --ion-color-siembra: #4D7B9E;
+  --ion-color-siembra-rgb: 77, 123, 158;
+  --ion-color-siembra-contrast: #ffffff;
+  --ion-color-siembra-contrast-rgb: 255, 255, 255;
+  --ion-color-siembra-shade: #446c8b;
+  --ion-color-siembra-tint: #5f88a8;
+
+  --ion-color-crecimiento: #348373;
+  --ion-color-crecimiento-rgb: 52, 131, 115;
+  --ion-color-crecimiento-contrast: #ffffff;
+  --ion-color-crecimiento-contrast-rgb: 255, 255, 255;
+  --ion-color-crecimiento-shade: #2e7365;
+  --ion-color-crecimiento-tint: #488f81;
+
+  --ion-color-cosecha: #927123;
+  --ion-color-cosecha-rgb: 146, 113, 35;
+  --ion-color-cosecha-contrast: #ffffff;
+  --ion-color-cosecha-contrast-rgb: 255, 255, 255;
+  --ion-color-cosecha-shade: #80631f;
+  --ion-color-cosecha-tint: #9d7f39;
+
+  --ion-color-descanso: #74767A;
+  --ion-color-descanso-rgb: 116, 118, 122;
+  --ion-color-descanso-contrast: #ffffff;
+  --ion-color-descanso-contrast-rgb: 255, 255, 255;
+  --ion-color-descanso-shade: #66686b;
+  --ion-color-descanso-tint: #828487;
+
+  /* ── Fondo y texto ──────────────────────────────────────────────────────── */
+  --ion-background-color: #F7F8F2;
+  --ion-background-color-rgb: 247, 248, 242;
+  --ion-text-color: #121A1C;
+  --ion-text-color-rgb: 18, 26, 28;
+
+  /* ── Escala de pasos (fondo -> texto) ───────────────────────────────────── */
+  --ion-color-step-0: #f7f8f2;
+  --ion-color-step-50: #ecede7;
+  --ion-color-step-100: #e0e2dd;
+  --ion-color-step-150: #d5d7d2;
+  --ion-color-step-200: #c9ccc7;
+  --ion-color-step-250: #bec0bc;
+  --ion-color-step-300: #b2b5b2;
+  --ion-color-step-350: #a7aaa7;
+  --ion-color-step-400: #9b9f9c;
+  --ion-color-step-450: #909492;
+  --ion-color-step-500: #848987;
+  --ion-color-step-550: #797e7c;
+  --ion-color-step-600: #6e7372;
+  --ion-color-step-650: #626867;
+  --ion-color-step-700: #575d5c;
+  --ion-color-step-750: #4b5252;
+  --ion-color-step-800: #404647;
+  --ion-color-step-850: #343b3c;
+  --ion-color-step-900: #293031;
+  --ion-color-step-950: #1d2527;
+  --ion-color-step-1000: #121a1c;
+
+  /* ── Superficies ────────────────────────────────────────────────────────── */
+  --surface-solid: #ffffff;
+  --surface-raised: #fbfcf9;
+  --surface-overlay: rgba(255, 255, 255, 0.72);
+  --surface-sunken: #eeefe9;
+
+  /* ── Texto (jerarquía) ──────────────────────────────────────────────────── */
+  --text-strong: #121a1c;
+  --text-primary: #2d3536;
+  --text-secondary: #646a69;
+  --text-muted: #6e7372;
+  --text-subtle: #a5a8a5;
+
+  /* ── Bordes ─────────────────────────────────────────────────────────────── */
+  --border-light: #e0e2dd;
+  --border: #d2d4d0;
+  --border-strong: #b7bab6;
+
+  /* ── Chips tintados (fondo suave + fg legible) ──────────────────────────── */
+  --tint-primary: #d9e2e0;
+  --tint-primary-fg: #1f4d61;
+  --tint-secondary: #e3e5d5;
+  --tint-secondary-fg: #575e22;
+  --tint-tertiary: #dfe7e4;
+  --tint-tertiary-fg: #3e6673;
+  --tint-success: #e1e7d8;
+  --tint-success-fg: #486b34;
+  --tint-warning: #e9e5d5;
+  --tint-warning-fg: #7b6323;
+  --tint-danger: #ede0d9;
+  --tint-danger-fg: #8d3f37;
+  --tint-milpa: #1e2a23;
+  --tint-milpa-fg: #7f9566;
+  --tint-siembra: #1b2930;
+  --tint-siembra-fg: #6d92ac;
+  --tint-crecimiento: #182a2a;
+  --tint-crecimiento-fg: #5b998c;
+  --tint-cosecha: #25281f;
+  --tint-cosecha-fg: #a48a4b;
+  --tint-descanso: #21292b;
+  --tint-descanso-fg: #8c8e90;
+
+  /* ── Sombras (elevación mate, nunca negro puro) ─────────────────────────── */
+  --shadow-xs: 0 1px 2px rgba(18, 26, 28, 0.06);
+  --shadow-sm: 0 2px 6px rgba(18, 26, 28, 0.10);
+  --shadow-md: 0 6px 16px rgba(18, 26, 28, 0.12);
+  --shadow-lg: 0 12px 32px rgba(18, 26, 28, 0.16);
+}
+
+.ion-palette-dark:not(.ion-palette-high-contrast):not([data-theme="deep"]) {
+  /* ── Marca (modo oscuro) ────────────────────────────────────────────────── */
+  --ion-color-primary: #4E93AC;
+  --ion-color-primary-rgb: 78, 147, 172;
+  --ion-color-primary-contrast: #121A1C;
+  --ion-color-primary-contrast-rgb: 18, 26, 28;
+  --ion-color-primary-shade: #458197;
+  --ion-color-primary-tint: #609eb4;
+
+  --ion-color-secondary: #9BA24E;
+  --ion-color-secondary-rgb: 155, 162, 78;
+  --ion-color-secondary-contrast: #121A1C;
+  --ion-color-secondary-contrast-rgb: 18, 26, 28;
+  --ion-color-secondary-shade: #888f45;
+  --ion-color-secondary-tint: #a5ab60;
+
+  --ion-color-tertiary: #6FA6B7;
+  --ion-color-tertiary-rgb: 111, 166, 183;
+  --ion-color-tertiary-contrast: #121A1C;
+  --ion-color-tertiary-contrast-rgb: 18, 26, 28;
+  --ion-color-tertiary-shade: #6292a1;
+  --ion-color-tertiary-tint: #7dafbe;
+
+  --ion-color-success: #7FAE55;
+  --ion-color-success-rgb: 127, 174, 85;
+  --ion-color-success-contrast: #121A1C;
+  --ion-color-success-contrast-rgb: 18, 26, 28;
+  --ion-color-success-shade: #70994b;
+  --ion-color-success-tint: #8cb666;
+
+  --ion-color-warning: #D8B24A;
+  --ion-color-warning-rgb: 216, 178, 74;
+  --ion-color-warning-contrast: #121A1C;
+  --ion-color-warning-contrast-rgb: 18, 26, 28;
+  --ion-color-warning-shade: #be9d41;
+  --ion-color-warning-tint: #dcba5c;
+
+  --ion-color-danger: #CE6A5C;
+  --ion-color-danger-rgb: 206, 106, 92;
+  --ion-color-danger-contrast: #121A1C;
+  --ion-color-danger-contrast-rgb: 18, 26, 28;
+  --ion-color-danger-shade: #b55d51;
+  --ion-color-danger-tint: #d3796c;
+
+  --ion-color-light: #2A3538;
+  --ion-color-light-rgb: 42, 53, 56;
+  --ion-color-light-contrast: #ffffff;
+  --ion-color-light-contrast-rgb: 255, 255, 255;
+  --ion-color-light-shade: #252f31;
+  --ion-color-light-tint: #3f494c;
+
+  --ion-color-medium: #9AA09A;
+  --ion-color-medium-rgb: 154, 160, 154;
+  --ion-color-medium-contrast: #121A1C;
+  --ion-color-medium-contrast-rgb: 18, 26, 28;
+  --ion-color-medium-shade: #888d88;
+  --ion-color-medium-tint: #a4aaa4;
+
+  --ion-color-dark: #E6E9E3;
+  --ion-color-dark-rgb: 230, 233, 227;
+  --ion-color-dark-contrast: #121A1C;
+  --ion-color-dark-contrast-rgb: 18, 26, 28;
+  --ion-color-dark-shade: #cacdc8;
+  --ion-color-dark-tint: #e8ebe6;
+
+  /* ── Dominio (aclarado para fondo oscuro) ───────────────────────────────── */
+  --ion-color-milpa: #637F45;
+  --ion-color-milpa-rgb: 99, 127, 69;
+  --ion-color-milpa-contrast: #ffffff;
+  --ion-color-milpa-contrast-rgb: 255, 255, 255;
+  --ion-color-milpa-shade: #57703d;
+  --ion-color-milpa-tint: #738c58;
+
+  --ion-color-siembra: #4D7B9E;
+  --ion-color-siembra-rgb: 77, 123, 158;
+  --ion-color-siembra-contrast: #ffffff;
+  --ion-color-siembra-contrast-rgb: 255, 255, 255;
+  --ion-color-siembra-shade: #446c8b;
+  --ion-color-siembra-tint: #5f88a8;
+
+  --ion-color-crecimiento: #348373;
+  --ion-color-crecimiento-rgb: 52, 131, 115;
+  --ion-color-crecimiento-contrast: #ffffff;
+  --ion-color-crecimiento-contrast-rgb: 255, 255, 255;
+  --ion-color-crecimiento-shade: #2e7365;
+  --ion-color-crecimiento-tint: #488f81;
+
+  --ion-color-cosecha: #927123;
+  --ion-color-cosecha-rgb: 146, 113, 35;
+  --ion-color-cosecha-contrast: #ffffff;
+  --ion-color-cosecha-contrast-rgb: 255, 255, 255;
+  --ion-color-cosecha-shade: #80631f;
+  --ion-color-cosecha-tint: #9d7f39;
+
+  --ion-color-descanso: #74767A;
+  --ion-color-descanso-rgb: 116, 118, 122;
+  --ion-color-descanso-contrast: #ffffff;
+  --ion-color-descanso-contrast-rgb: 255, 255, 255;
+  --ion-color-descanso-shade: #66686b;
+  --ion-color-descanso-tint: #828487;
+
+  /* ── Fondo y texto ──────────────────────────────────────────────────────── */
+  --ion-background-color: #131C1E;
+  --ion-background-color-rgb: 19, 28, 30;
+  --ion-text-color: #E6E9E3;
+  --ion-text-color-rgb: 230, 233, 227;
+
+  /* ── Escala de pasos ────────────────────────────────────────────────────── */
+  --ion-color-step-0: #131c1e;
+  --ion-color-step-50: #1e2628;
+  --ion-color-step-100: #283032;
+  --ion-color-step-150: #333b3c;
+  --ion-color-step-200: #3d4545;
+  --ion-color-step-250: #484f4f;
+  --ion-color-step-300: #525959;
+  --ion-color-step-350: #5d6463;
+  --ion-color-step-400: #676e6d;
+  --ion-color-step-450: #727877;
+  --ion-color-step-500: #7c8280;
+  --ion-color-step-550: #878d8a;
+  --ion-color-step-600: #929794;
+  --ion-color-step-650: #9ca19e;
+  --ion-color-step-700: #a7aca8;
+  --ion-color-step-750: #b1b6b2;
+  --ion-color-step-800: #bcc0bc;
+  --ion-color-step-850: #c6cac5;
+  --ion-color-step-900: #d1d5cf;
+  --ion-color-step-950: #dbdfd9;
+  --ion-color-step-1000: #e6e9e3;
+
+  /* ── Superficies ────────────────────────────────────────────────────────── */
+  --surface-solid: #20282a;
+  --surface-raised: #2a3334;
+  --surface-overlay: rgba(230, 233, 227, 0.07);
+  --surface-sunken: #0c1214;
+
+  /* ── Texto ──────────────────────────────────────────────────────────────── */
+  --text-strong: #e6e9e3;
+  --text-primary: #d1d5cf;
+  --text-secondary: #a7aca8;
+  --text-muted: #878d8a;
+  --text-subtle: #6c7271;
+
+  /* ── Bordes ─────────────────────────────────────────────────────────────── */
+  --border-light: #2c3536;
+  --border: #3d4545;
+  --border-strong: #575e5d;
+
+  /* ── Chips tintados ─────────────────────────────────────────────────────── */
+  --tint-primary: #1b2d32;
+  --tint-primary-fg: #6fa6b8;
+  --tint-secondary: #262f25;
+  --tint-secondary-fg: #acb26f;
+  --tint-tertiary: #202f33;
+  --tint-tertiary-fg: #89b5c1;
+  --tint-success: #223026;
+  --tint-success-fg: #96bb74;
+  --tint-warning: #2f3124;
+  --tint-warning-fg: #dbbe6c;
+  --tint-danger: #2d2727;
+  --tint-danger-fg: #d3867a;
+  --tint-milpa: #26322b;
+  --tint-milpa-fg: #acc490;
+  --tint-siembra: #233138;
+  --tint-siembra-fg: #9bc0d9;
+  --tint-crecimiento: #203433;
+  --tint-crecimiento-fg: #89ccbd;
+  --tint-cosecha: #2f3227;
+  --tint-cosecha-fg: #dec179;
+  --tint-descanso: #283032;
+  --tint-descanso-fg: #b6b9bb;
+
+  /* ── Sombras (en oscuro la elevación pesa más) ──────────────────────────── */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.38);
+  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.46);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+/* =============================================================================
+   Alto contraste.
+   Las paletas high-contrast de Ionic traen SU propio juego de --ion-color-* y
+   de fondo/texto; por eso los bloques de arriba se excluyen con :not(). En
+   modo claro tenían la MISMA especificidad que :root y, al importarse después,
+   nuestros colores las pisaban: el alto contraste no se aplicaba.
+   Aquí solo derivamos los tokens propios de lo que haya puesto Ionic.
+   ========================================================================== */
+
+.ion-palette-high-contrast {
+  /* Sin cristal: en alto contraste el blur es ruido. */
+  --fx-blur: 0px;
+
+  /* Superficies planas: el contraste lo dan los bordes, no la elevación. */
+  --surface-solid: var(--ion-background-color);
+  --surface-raised: var(--ion-background-color);
+  --surface-overlay: var(--ion-background-color);
+  --surface-sunken: var(--ion-background-color);
+
+  /* Todo el texto al máximo contraste disponible. */
+  --text-strong: var(--ion-text-color);
+  --text-primary: var(--ion-text-color);
+  --text-secondary: var(--ion-text-color);
+  --text-muted: var(--ion-text-color);
+  --text-subtle: var(--ion-text-color);
+
+  /* Bordes siempre visibles. */
+  --border-light: var(--ion-text-color);
+  --border: var(--ion-text-color);
+  --border-strong: var(--ion-text-color);
+
+  /* Los chips pierden el relleno tintado (bajo contraste por definición) y
+     pasan a fondo plano + color de acento; el borde lo pone .chip-tint. */
+  --tint-primary: var(--ion-background-color);     --tint-primary-fg: var(--ion-color-primary);
+  --tint-secondary: var(--ion-background-color);   --tint-secondary-fg: var(--ion-color-secondary);
+  --tint-tertiary: var(--ion-background-color);    --tint-tertiary-fg: var(--ion-color-tertiary);
+  --tint-success: var(--ion-background-color);     --tint-success-fg: var(--ion-color-success);
+  --tint-warning: var(--ion-background-color);     --tint-warning-fg: var(--ion-color-warning);
+  --tint-danger: var(--ion-background-color);      --tint-danger-fg: var(--ion-color-danger);
+  --tint-milpa: var(--ion-background-color);       --tint-milpa-fg: var(--ion-color-milpa);
+  --tint-siembra: var(--ion-background-color);     --tint-siembra-fg: var(--ion-color-siembra);
+  --tint-crecimiento: var(--ion-background-color); --tint-crecimiento-fg: var(--ion-color-crecimiento);
+  --tint-cosecha: var(--ion-background-color);     --tint-cosecha-fg: var(--ion-color-cosecha);
+  --tint-descanso: var(--ion-background-color);    --tint-descanso-fg: var(--ion-color-descanso);
+
+  /* Sombras fuera: no aportan contraste y ensucian. */
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+}
+
+
+/* =============================================================================
+   TEMA "SIMDES DEEP" (Yucatán Milpa) — dark-native.
+   Se activa con  html[data-theme="deep"]  (lo pone ThemeContext, que además
+   fuerza .ion-palette-dark para que las reglas de componente de Ionic vayan en
+   oscuro). Los bloques de marca de arriba se excluyen con :not([data-theme=
+   "deep"]), así que aquí NO compiten por especificidad: simplemente no matchean
+   cuando deep está activo. Alto contraste sigue ganando (:not(.ion-palette-
+   high-contrast)). Paleta y contraste auditados a AA — ver §15 del doc.
+   ========================================================================== */
+
+html[data-theme="deep"]:not(.ion-palette-high-contrast) {
+  /* ── Marca ──────────────────────────────────────────────────────────────── */
+  --ion-color-primary: #1685BA;
+  --ion-color-primary-rgb: 22, 133, 186;
+  --ion-color-primary-contrast: #121212;
+  --ion-color-primary-contrast-rgb: 18, 18, 18;
+  --ion-color-primary-shade: #1375a4;
+  --ion-color-primary-tint: #2d91c1;
+
+  --ion-color-secondary: #97A23E;
+  --ion-color-secondary-rgb: 151, 162, 62;
+  --ion-color-secondary-contrast: #121212;
+  --ion-color-secondary-contrast-rgb: 18, 18, 18;
+  --ion-color-secondary-shade: #858f37;
+  --ion-color-secondary-tint: #a1ab51;
+
+  --ion-color-tertiary: #2E86AB;
+  --ion-color-tertiary-rgb: 46, 134, 171;
+  --ion-color-tertiary-contrast: #121212;
+  --ion-color-tertiary-contrast-rgb: 18, 18, 18;
+  --ion-color-tertiary-shade: #287696;
+  --ion-color-tertiary-tint: #4392b3;
+
+  --ion-color-success: #7FAE55;
+  --ion-color-success-rgb: 127, 174, 85;
+  --ion-color-success-contrast: #121212;
+  --ion-color-success-contrast-rgb: 18, 18, 18;
+  --ion-color-success-shade: #70994b;
+  --ion-color-success-tint: #8cb666;
+
+  --ion-color-warning: #D8B24A;
+  --ion-color-warning-rgb: 216, 178, 74;
+  --ion-color-warning-contrast: #121212;
+  --ion-color-warning-contrast-rgb: 18, 18, 18;
+  --ion-color-warning-shade: #be9d41;
+  --ion-color-warning-tint: #dcba5c;
+
+  --ion-color-danger: #CE6A5C;
+  --ion-color-danger-rgb: 206, 106, 92;
+  --ion-color-danger-contrast: #121212;
+  --ion-color-danger-contrast-rgb: 18, 18, 18;
+  --ion-color-danger-shade: #b55d51;
+  --ion-color-danger-tint: #d3796c;
+
+  --ion-color-light: #1C2626;
+  --ion-color-light-rgb: 28, 38, 38;
+  --ion-color-light-contrast: #FFFFFF;
+  --ion-color-light-contrast-rgb: 255, 255, 255;
+  --ion-color-light-shade: #192121;
+  --ion-color-light-tint: #333c3c;
+
+  --ion-color-medium: #A1A1A1;
+  --ion-color-medium-rgb: 161, 161, 161;
+  --ion-color-medium-contrast: #121212;
+  --ion-color-medium-contrast-rgb: 18, 18, 18;
+  --ion-color-medium-shade: #8e8e8e;
+  --ion-color-medium-tint: #aaaaaa;
+
+  --ion-color-dark: #FFFFFF;
+  --ion-color-dark-rgb: 255, 255, 255;
+  --ion-color-dark-contrast: #121212;
+  --ion-color-dark-contrast-rgb: 18, 18, 18;
+  --ion-color-dark-shade: #e0e0e0;
+  --ion-color-dark-tint: #ffffff;
+
+  /* ── Dominio (fases de cultivo; sobre imagen satelital) ──────────────────── */
+  --ion-color-milpa: #637F45;
+  --ion-color-milpa-rgb: 99, 127, 69;
+  --ion-color-milpa-contrast: #ffffff;
+  --ion-color-milpa-contrast-rgb: 255, 255, 255;
+  --ion-color-milpa-shade: #57703d;
+  --ion-color-milpa-tint: #738c58;
+
+  --ion-color-siembra: #4D7B9E;
+  --ion-color-siembra-rgb: 77, 123, 158;
+  --ion-color-siembra-contrast: #ffffff;
+  --ion-color-siembra-contrast-rgb: 255, 255, 255;
+  --ion-color-siembra-shade: #446c8b;
+  --ion-color-siembra-tint: #5f88a8;
+
+  --ion-color-crecimiento: #348373;
+  --ion-color-crecimiento-rgb: 52, 131, 115;
+  --ion-color-crecimiento-contrast: #ffffff;
+  --ion-color-crecimiento-contrast-rgb: 255, 255, 255;
+  --ion-color-crecimiento-shade: #2e7365;
+  --ion-color-crecimiento-tint: #488f81;
+
+  --ion-color-cosecha: #927123;
+  --ion-color-cosecha-rgb: 146, 113, 35;
+  --ion-color-cosecha-contrast: #ffffff;
+  --ion-color-cosecha-contrast-rgb: 255, 255, 255;
+  --ion-color-cosecha-shade: #80631f;
+  --ion-color-cosecha-tint: #9d7f39;
+
+  --ion-color-descanso: #74767A;
+  --ion-color-descanso-rgb: 116, 118, 122;
+  --ion-color-descanso-contrast: #ffffff;
+  --ion-color-descanso-contrast-rgb: 255, 255, 255;
+  --ion-color-descanso-shade: #66686b;
+  --ion-color-descanso-tint: #828487;
+
+  /* ── Fondo y texto ──────────────────────────────────────────────────────── */
+  --ion-background-color: #0A1112;
+  --ion-background-color-rgb: 10, 17, 18;
+  --ion-text-color: #FFFFFF;
+  --ion-text-color-rgb: 255, 255, 255;
+
+  /* ── Escala de pasos ────────────────────────────────────────────────────── */
+  --ion-color-step-0: #0a1112;
+  --ion-color-step-50: #161d1e;
+  --ion-color-step-100: #22292a;
+  --ion-color-step-150: #2f3536;
+  --ion-color-step-200: #3b4141;
+  --ion-color-step-250: #474c4d;
+  --ion-color-step-300: #545859;
+  --ion-color-step-350: #606465;
+  --ion-color-step-400: #6c7071;
+  --ion-color-step-450: #787c7d;
+  --ion-color-step-500: #848888;
+  --ion-color-step-550: #919494;
+  --ion-color-step-600: #9da0a0;
+  --ion-color-step-650: #a9acac;
+  --ion-color-step-700: #b6b8b8;
+  --ion-color-step-750: #c2c4c4;
+  --ion-color-step-800: #cecfd0;
+  --ion-color-step-850: #dadbdb;
+  --ion-color-step-900: #e6e7e7;
+  --ion-color-step-950: #f3f3f3;
+  --ion-color-step-1000: #ffffff;
+
+  /* ── Superficies (cards RAISED sobre el fondo) ──────────────────────────── */
+  --surface-solid: #18211F;
+  --surface-raised: #212B29;
+  --surface-overlay: rgba(255, 255, 255, 0.06);
+  --surface-sunken: #05090A;
+
+  /* ── Texto ──────────────────────────────────────────────────────────────── */
+  --text-strong: #FFFFFF;
+  --text-primary: #E9EBEB;
+  --text-secondary: #CCCCCC;
+  --text-muted: #A1A1A1;
+  --text-subtle: #7C8384;
+
+  /* ── Bordes ─────────────────────────────────────────────────────────────── */
+  --border-light: #272e2e;
+  --border: #3b4141;
+  --border-strong: #5d6263;
+
+  /* ── Chips tintados ─────────────────────────────────────────────────────── */
+  --tint-primary: #0c242d;
+  --tint-primary-fg: #3997c4;
+  --tint-secondary: #212819;
+  --tint-secondary-fg: #a7b05b;
+  --tint-tertiary: #10242a;
+  --tint-tertiary-fg: #4d98b8;
+  --tint-success: #1d2a1d;
+  --tint-success-fg: #92ba6e;
+  --tint-warning: #2b2b1b;
+  --tint-warning-fg: #debe65;
+  --tint-danger: #291f1e;
+  --tint-danger-fg: #d58074;
+  --tint-milpa: #18231a;
+  --tint-milpa-fg: #7a9261;
+  --tint-siembra: #152228;
+  --tint-siembra-fg: #688fad;
+  --tint-crecimiento: #112322;
+  --tint-crecimiento-fg: #529688;
+  --tint-cosecha: #202015;
+  --tint-cosecha-fg: #a28644;
+  --tint-descanso: #1b2123;
+  --tint-descanso-fg: #898b8e;
+
+  /* ── Sombras (dark: pesan más) ──────────────────────────────────────────── */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.40);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.48);
+  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.56);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.64);
+
+  /* ── Cromo: barra superior en NAVY de marca (#004D6E, blanco 9.18:1) ────────
+     La tab bar inferior se queda en la superficie oscura (--surface-solid): sus
+     colores de estado (activo/inactivo) están afinados para superficie oscura,
+     no para navy; ponerla navy exigiría un juego de tokens "sobre navy" aparte.
+     La identidad Deep la dan la barra superior navy + los acentos azules. */
+  --ion-toolbar-background: #004D6E;
+  --ion-toolbar-color: #FFFFFF;
+  --ion-tab-bar-background: var(--surface-solid);
+  --ion-card-background: var(--surface-solid);
+  --ion-item-background: var(--surface-solid);
+  --ion-border-color: var(--border);
+
+  /* Color del marcador del mapa: el terracota se mantiene (contrasta con el
+     verde del satélite igual que en DEFAULT). */
+}
+
+/* =============================================================================
+   Registro de los colores de dominio ante Ionic.
+   Sin estas clases, color="milpa" no hace nada: Ionic resuelve `color` a
+   .ion-color-<nombre> y lee --ion-color-base / -contrast / -shade / -tint.
+   ========================================================================== */
+
+.ion-color-milpa {
+  --ion-color-base: var(--ion-color-milpa) !important;
+  --ion-color-base-rgb: var(--ion-color-milpa-rgb) !important;
+  --ion-color-contrast: var(--ion-color-milpa-contrast) !important;
+  --ion-color-contrast-rgb: var(--ion-color-milpa-contrast-rgb) !important;
+  --ion-color-shade: var(--ion-color-milpa-shade) !important;
+  --ion-color-tint: var(--ion-color-milpa-tint) !important;
+}
+
+.ion-color-siembra {
+  --ion-color-base: var(--ion-color-siembra) !important;
+  --ion-color-base-rgb: var(--ion-color-siembra-rgb) !important;
+  --ion-color-contrast: var(--ion-color-siembra-contrast) !important;
+  --ion-color-contrast-rgb: var(--ion-color-siembra-contrast-rgb) !important;
+  --ion-color-shade: var(--ion-color-siembra-shade) !important;
+  --ion-color-tint: var(--ion-color-siembra-tint) !important;
+}
+
+.ion-color-crecimiento {
+  --ion-color-base: var(--ion-color-crecimiento) !important;
+  --ion-color-base-rgb: var(--ion-color-crecimiento-rgb) !important;
+  --ion-color-contrast: var(--ion-color-crecimiento-contrast) !important;
+  --ion-color-contrast-rgb: var(--ion-color-crecimiento-contrast-rgb) !important;
+  --ion-color-shade: var(--ion-color-crecimiento-shade) !important;
+  --ion-color-tint: var(--ion-color-crecimiento-tint) !important;
+}
+
+.ion-color-cosecha {
+  --ion-color-base: var(--ion-color-cosecha) !important;
+  --ion-color-base-rgb: var(--ion-color-cosecha-rgb) !important;
+  --ion-color-contrast: var(--ion-color-cosecha-contrast) !important;
+  --ion-color-contrast-rgb: var(--ion-color-cosecha-contrast-rgb) !important;
+  --ion-color-shade: var(--ion-color-cosecha-shade) !important;
+  --ion-color-tint: var(--ion-color-cosecha-tint) !important;
+}
+
+.ion-color-descanso {
+  --ion-color-base: var(--ion-color-descanso) !important;
+  --ion-color-base-rgb: var(--ion-color-descanso-rgb) !important;
+  --ion-color-contrast: var(--ion-color-descanso-contrast) !important;
+  --ion-color-contrast-rgb: var(--ion-color-descanso-contrast-rgb) !important;
+  --ion-color-shade: var(--ion-color-descanso-shade) !important;
+  --ion-color-tint: var(--ion-color-descanso-tint) !important;
+}

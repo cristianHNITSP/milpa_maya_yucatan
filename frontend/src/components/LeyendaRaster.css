@@ -1,0 +1,56 @@
+/* Misma tarjeta flotante sólida que LeyendaVegetacion.css (vive sobre foto
+   satelital, necesita su propio contraste). Anclada al lado IZQUIERDO —
+   LeyendaVegetacion ya ocupa el derecho, junto a la columna de controles —
+   arriba del botón de créditos (MapPage.jsx: IonFab bottom-start), que es el
+   único elemento que hoy vive en esa esquina. */
+.leyenda-raster {
+    position: absolute;
+    left: calc(var(--map-ctrl-size) + 1.25rem);
+    bottom: var(--map-ctrl-bottom);
+    z-index: 900;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-solid);
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-sm);
+    pointer-events: none;
+    max-width: 11rem;
+}
+
+.leyenda-raster__titulo {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.leyenda-raster__barra {
+    height: 0.6rem;
+    border-radius: var(--radius-xs, 3px);
+    border: 1px solid var(--border-light);
+}
+
+.leyenda-raster__extremos {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.4rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.7rem;
+    color: var(--text-muted);
+}
+
+.leyenda-raster__unidad {
+    font-family: var(--font-base, inherit);
+    font-size: 0.62rem;
+    text-align: center;
+    flex: 1;
+}
+
+.ion-palette-high-contrast .leyenda-raster {
+    border-width: 2px;
+    border-color: var(--border-strong);
+}

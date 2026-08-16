@@ -23,13 +23,76 @@ import '@ionic/react/css/display.css'
    la clase .ion-palette-dark al <html> (lo maneja ThemeContext). */
 import '@ionic/react/css/palettes/dark.class.css'
 
+/* Paletas de alto contraste (accesibilidad): se activan con la clase
+   .ion-palette-high-contrast (lo maneja AccessibilityContext). */
+import '@ionic/react/css/palettes/high-contrast.class.css'
+import '@ionic/react/css/palettes/high-contrast-dark.class.css'
+
+/* Sistema de diseño (docs/SISTEMA-DE-DISENO-REFERENCIA.md).
+   variables.css DEBE ir después de las paletas de Ionic de arriba: es lo que
+   sustituye la paleta por defecto por la de CICY. */
+import './theme/variables.css'
+import './theme/liquid-glass.css'
+import './theme/info-patterns.css'
+
 import './index.css'
+import './theme/accessibility.css'
+import './theme/desktop-nav.css'
+
+/* Piel Material 3 para Android. Va AL FINAL: todas sus reglas están acotadas a
+   `html.md`, así que en modo iOS no aporta ni un byte de estilo aplicado. */
+import './theme/material.css'
+
+/* Menús nativos en iOS: los overlays del sistema (action sheet, alerta, select,
+   picker) usan colores y animación NATIVOS de iOS, no el tema. Acotado a
+   `html.ios`; en Material no aplica. */
+import './theme/ios-overlays.css'
+
+/* Barra de pestañas flotante de cristal, solo iOS. Va DESPUÉS de
+   desktop-nav.css y material.css: en escritorio aquella la oculta con
+   `display: none` dentro de una media query (que gana por especificidad de
+   contexto), y en Material no aplica nada de este archivo. */
+import './theme/ios-tabbar.css'
+
+/* Controles de formulario con los colores fijos del sistema iOS (switch verde,
+   slider azul). Solo `html.ios`; en Material conservan el color de marca, que
+   es lo correcto en MD3. */
+import './theme/ios-controls.css'
+
 import App from './App.jsx'
 import { PlatformProvider } from './context/PlatformContext.jsx'
 import { ThemeProvider } from './context/ThemeContext.jsx'
+import { AccessibilityProvider } from './context/AccessibilityContext.jsx'
+import { AuthProvider } from './context/AuthContext.jsx'
+
+// Preferencia de accesibilidad guardada: si "reducir movimiento" está activo,
+// arrancamos con las animaciones globales de Ionic desactivadas (modales,
+// alerts, action-sheets…). Las transiciones de tabs se controlan en runtime
+// vía la prop `animated` del IonRouterOutlet (MainTabs).
+const a11yGuardado = (() => {
+    try {
+        return JSON.parse(localStorage.getItem('a11y')) || {};
+    } catch {
+        return {};
+    }
+})();
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MODO VISUAL — cambiar aquí para alternar entre los dos diseños nativos.
+//
+//    'ios' -> diseño iOS
+//    'md'  -> diseño Material 3 (la piel vive en theme/material.css, acotada
+//             a `html.md`; en modo iOS no aplica ninguna de sus reglas)
+//
+//  Ionic lee este valor UNA SOLA VEZ y escribe la clase (`ios`/`md`) y el
+//  atributo `mode` en el <html>. No se puede alternar en caliente: hay que
+//  recargar. Ver docs/SISTEMA-DE-DISENO-REFERENCIA.md §14.
+// ═══════════════════════════════════════════════════════════════════════════
+const MODO_UI = 'md' // 'ios' | 'md ';
 
 setupIonicReact({
-    mode: 'ios',
+    mode: MODO_UI,
+    animated: !a11yGuardado.reducirMovimiento,
   })
 
 createRoot(document.getElementById('root')).render(
@@ -37,7 +100,14 @@ createRoot(document.getElementById('root')).render(
     <IonApp>
       <PlatformProvider>
         <ThemeProvider>
-          <App />
+          <AccessibilityProvider>
+            {/* La sesión va DENTRO de tema y accesibilidad: la pantalla de
+                acceso también respeta modo oscuro, escala de texto y alto
+                contraste. */}
+            <AuthProvider>
+              <App />
+            </AuthProvider>
+          </AccessibilityProvider>
         </ThemeProvider>
       </PlatformProvider>
     </IonApp>

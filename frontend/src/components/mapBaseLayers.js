@@ -1,0 +1,87 @@
+// Capas base del mapa, compartidas entre MapView y MapPage.
+// En módulo aparte para no romper fast-refresh (un archivo de componente no
+// debe exportar también constantes).
+export const BASE_LAYERS = { SATELITE: 'satelite', TOPO: 'topo' };
+
+/**
+ * Créditos de las tecnologías y datos del mapa.
+ *
+ * Esto SUSTITUYE al control de atribución de MapLibre, que se desactiva en
+ * MapView (`attributionControl: false`) — ver CreditosMapaModal.jsx. Ojo: la
+ * atribución de estas fuentes es OBLIGATORIA por licencia (ODbL de OSM,
+ * CC-BY-SA de OpenTopoMap, términos de Esri). Puede vivir detrás de
+ * un botón, como aquí, pero no puede desaparecer: si añades una fuente al
+ * estilo de MapView, añade su crédito en esta lista.
+ *
+ * `capa` acota un crédito a una capa base concreta (BASE_LAYERS); sin `capa`,
+ * el crédito aplica siempre.
+ */
+export const CREDITOS = [
+    {
+        grupo: 'Imágenes y mapa base',
+        items: [
+            {
+                nombre: 'Esri · Maxar · Earthstar Geographics',
+                detalle: 'Imágenes satelitales (fuente sin llave) y etiquetas',
+                url: 'https://www.esri.com/en-us/legal/terms/data-attributions',
+                capa: BASE_LAYERS.SATELITE,
+            },
+            {
+                nombre: 'OpenStreetMap',
+                detalle: 'Datos cartográficos · licencia ODbL',
+                url: 'https://www.openstreetmap.org/copyright',
+            },
+            {
+                nombre: 'OpenTopoMap',
+                detalle: 'Mapa topográfico · licencia CC-BY-SA',
+                url: 'https://opentopomap.org/about',
+                capa: BASE_LAYERS.TOPO,
+            },
+        ],
+    },
+    {
+        grupo: 'Relieve y vegetación',
+        items: [
+            {
+                nombre: 'INEGI · Continuo de Elevaciones Mexicano 4.0',
+                detalle: 'Modelo de elevación a 15 m dentro de Yucatán',
+                url: 'https://www.inegi.org.mx/app/geo2/elevacionesmex/',
+            },
+            {
+                nombre: 'Terrarium (AWS Terrain Tiles)',
+                detalle: 'Elevación global fuera de la cobertura del CEM',
+                url: 'https://registry.opendata.aws/terrain-tiles/',
+            },
+            {
+                nombre: 'SRTM',
+                detalle: 'Misión topográfica de radar (NASA/USGS)',
+                url: 'https://www.earthdata.nasa.gov/sensors/srtm',
+            },
+            {
+                nombre: 'ETH Zürich · Global Canopy Height',
+                detalle: 'Altura de dosel de vegetación, 2020',
+                url: 'https://langnico.github.io/globalcanopyheight/',
+            },
+        ],
+    },
+    {
+        grupo: 'Software libre',
+        items: [
+            {
+                nombre: 'MapLibre GL JS',
+                detalle: 'Motor de mapas · licencia BSD-3',
+                url: 'https://maplibre.org/',
+            },
+            {
+                nombre: 'PMTiles',
+                detalle: 'Formato de tiles en un solo archivo, para uso sin conexión',
+                url: 'https://docs.protomaps.com/pmtiles/',
+            },
+            {
+                nombre: 'Ionic Framework',
+                detalle: 'Componentes de interfaz · licencia MIT',
+                url: 'https://ionicframework.com/',
+            },
+        ],
+    },
+];

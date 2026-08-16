@@ -1,0 +1,119 @@
+/* Navegación responsive estilo WhatsApp Desktop.
+
+   En móvil: el tab bar inferior de Ionic (por defecto).
+   En escritorio (>=768px): un rail lateral propio de 72px a la izquierda,
+   icon-only, items compactos arriba, pastilla en el activo y el perfil abajo.
+
+   Clave: el rail va en FLUJO NORMAL como flex item (no `fixed`), en un shell
+   flex junto al contenido. Así rail y contenido son columnas hermanas que NO se
+   solapan → el rail siempre es clickable (los intentos con `fixed`/z-index
+   fallaban porque ion-tabs se pintaba encima y capturaba los clics).
+
+   En móvil, el shell usa `display: contents` para desaparecer y que IonTabs se
+   comporte exactamente como antes. */
+
+.desktop-rail {
+    display: none;
+}
+/* Encabezado de página (título + búsqueda): solo escritorio. */
+.desktop-page-head {
+    display: none;
+}
+/* En móvil los wrappers no existen visualmente (IonTabs ocupa el ion-page). */
+.tabs-shell,
+.tabs-shell__main {
+    display: contents;
+}
+
+@media (min-width: 768px) {
+    /* Shell = fila flex que llena el ion-page. */
+    .tabs-shell {
+        display: flex;
+        position: absolute;
+        inset: 0;
+    }
+    .tabs-shell__main {
+        display: block;
+        position: relative; /* contenedor de IonTabs (position:absolute) */
+        flex: 1;
+        min-width: 0;
+    }
+
+    /* Ocultar el tab bar inferior Y el header móvil en escritorio. El título
+       grande colapsable (.app-header-condense) es un patrón de scroll móvil:
+       en escritorio ya está el título grande de .desktop-page-head. */
+    .mobile-tab-bar,
+    .app-header,
+    .app-header-condense {
+        display: none;
+    }
+
+    /* Encabezado de página en escritorio: título grande + búsqueda.
+       El inset lateral es 16px, NO 20: es el canónico de la app (`ion-list
+       [inset]`, el margen de `ion-card`, los grids de KPI — §5.3–5.4). Con 20
+       el título quedaba 4px por dentro respecto de las cards de debajo, que se
+       veía como un escalón. Si lo cambias, cámbialo en los tres sitios. */
+    .desktop-page-head {
+        display: block;
+        padding: 22px 16px 6px;
+    }
+    .desktop-page-head h1 {
+        margin: 0 0 10px;
+        font-size: 26px;
+        font-weight: 700;
+    }
+    .desktop-page-head ion-searchbar {
+        padding: 0;
+        max-width: 440px;
+        --box-shadow: none;
+        --border-radius: 12px;
+    }
+
+    /* Rail lateral (flex item en flujo, altura completa por stretch). */
+    .desktop-rail {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        flex: 0 0 72px;
+        width: 72px;
+        padding-top: 10px;
+        background: var(--ion-background-color, #fff);
+        border-inline-end: 0.55px solid var(--ion-border-color, rgba(0, 0, 0, 0.12));
+    }
+
+    /* Botones del rail: pastilla redondeada, icono centrado. */
+    .desktop-rail .rail-item {
+        --color: var(--ion-color-medium);
+        --padding-start: 0;
+        --padding-end: 0;
+        --border-radius: 22px;
+        width: 52px;
+        height: 44px;
+        margin: 0;
+    }
+    .desktop-rail .rail-item ion-icon {
+        font-size: 24px;
+    }
+
+    /* Activo: color primario + pastilla tintada (estilo WhatsApp). */
+    .desktop-rail .rail-item--active {
+        --color: var(--ion-color-primary);
+        --background: rgba(var(--ion-color-primary-rgb), 0.14);
+    }
+
+    /* Hover sutil en los inactivos. */
+    .desktop-rail .rail-item:not(.rail-item--active):hover {
+        --background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.06);
+    }
+
+    /* Grupo inferior (Preferencias + Perfil) anclado abajo, como WhatsApp. */
+    .desktop-rail__bottom {
+        margin-top: auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        padding-bottom: 10px;
+    }
+}

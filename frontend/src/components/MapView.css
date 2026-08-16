@@ -1,0 +1,164 @@
+/* =============================================================================
+   SIMDES · Controles flotantes sobre el mapa
+   -----------------------------------------------------------------------------
+   UNA sola receta para los dos grupos, para que combinen siempre:
+
+     · `.maplibregl-ctrl-group`  — los nativos de MapLibre (zoom, brújula,
+       terreno, capa base), abajo a la derecha.
+     · `.map-fab-stack`          — los nuestros. Se reparten por FUNCIÓN, no
+       por hueco libre: el dosel a la DERECHA (cambia lo que se ve, como el
+       resto de esa columna) y los créditos a la izquierda (solo informan).
+       Ver pages/MapPage.jsx.
+
+   Antes no combinaban porque los de MapLibre traen su propio look de fábrica
+   (`background:#fff; border-radius:4px`) que además IGNORA el tema: en modo
+   oscuro se quedaban blancos con el icono negro. Aquí pasan a tokens, así que
+   siguen la paleta y ambos grupos se ven como el mismo control.
+
+   Nota: ya NO hay reglas para `.maplibregl-ctrl-attrib`. El control de
+   atribución de MapLibre está desactivado (`attributionControl: false` en
+   MapView.jsx) y lo sustituye components/CreditosMapaModal.jsx.
+   ========================================================================== */
+
+/* Los dos tokens viven en el <html> y no en los grupos porque los usan también
+   los cálculos de separación de más abajo, que aplican a contenedores distintos.
+   Un solo sitio donde tocarlos. */
+html {
+    /* Tamaño de celda compartido: es lo que hace que las dos columnas se lean
+       como el mismo control aunque una la dibuje MapLibre y la otra Ionic.
+       2rem = 32px, justo en el mínimo cómodo para tocar sin comerse el mapa;
+       por debajo de eso se vuelve difícil de acertar con el pulgar. */
+    --map-ctrl-size: 2rem;
+    /* Aire desde el borde inferior del mapa hasta el primer control. */
+    --map-ctrl-bottom: 1rem;
+}
+
+/* En iOS la barra de pestañas FLOTA por encima del mapa (theme/ios-tabbar.css):
+   hay que despejarla o los controles de abajo quedan bajo el cristal e
+   intocables. Se compone con los mismos tokens que definen la barra, así que si
+   cambia su alto o su margen, los controles acompañan solos.
+
+   OJO con el alcance: `html.ios` es la PIEL, no el aparato — en un navegador de
+   escritorio con MODO_UI='ios' también matchea. Y a partir de 768px
+   desktop-nav.css oculta la barra y pone el rail lateral, así que ahí no hay
+   nada que despejar y esta holgura dejaba los controles flotando muy arriba con
+   un hueco muerto debajo. De ahí la media query: mismo corte que
+   desktop-nav.css — si cambias uno, cambia el otro. */
+@media (max-width: 767px) {
+    html.ios {
+        --map-ctrl-bottom: calc(
+            1rem + var(--tabbar-flotante-alto) + var(--tabbar-flotante-margen) * 2 + var(--ion-safe-area-bottom, 0px)
+        );
+    }
+}
+
+.maplibregl-ctrl-group,
+.map-fab-stack {
+    background: var(--surface-solid);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-sm);
+    /* Recorta las esquinas de la primera y última celda contra el radio del
+       grupo, que es lo que da el aspecto de bloque único. */
+    overflow: hidden;
+}
+
+/* ── Celdas ──────────────────────────────────────────────────────────────── */
+
+.maplibregl-ctrl-group button,
+.map-fab-stack ion-fab-button {
+    width: var(--map-ctrl-size);
+    height: var(--map-ctrl-size);
+}
+
+/* Los glifos también se achican con la celda: con el icono al tamaño de antes
+   la celda se veía apretada en vez de compacta. */
+.map-fab-stack ion-fab-button ion-icon {
+    font-size: 1.05rem;
+}
+
+.maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+    background-size: 1.05rem 1.05rem;
+}
+
+/* Separador entre celdas: hairline real (§3 permite divisores reales), nunca
+   un margen que rompa el bloque. */
+.maplibregl-ctrl-group button + button,
+.map-fab-stack ion-fab-button + ion-fab-button {
+    border-top: 1px solid var(--border-light);
+}
+
+/* Los IonFabButton traen círculo, sombra y color propios: aquí son celdas de
+   un grupo, así que se aplanan. El icono toma el color de acento, igual que
+   los glifos de MapLibre. */
+.map-fab-stack ion-fab-button {
+    --background: transparent;
+    --background-hover: var(--tint-primary);
+    --background-activated: var(--tint-primary);
+    --box-shadow: none;
+    --border-radius: 0;
+    --color: var(--ion-color-primary);
+    --color-activated: var(--ion-color-primary);
+    margin: 0;
+}
+
+/* Estado activo del toggle de dosel. Va por clase y no con la prop `color`
+   de Ionic porque `color` repinta también el fondo del círculo, que aquí ya
+   no existe: se necesita solo el relleno tintado de la celda (§1.2 — el
+   activo es relleno tintado, nunca un borde de acento). */
+.map-fab-stack ion-fab-button.map-ctrl--activo {
+    --background: var(--tint-success);
+    --color: var(--tint-success-fg);
+}
+
+/* ── MapLibre: quitarle su piel de fábrica ───────────────────────────────── */
+
+.maplibregl-ctrl-group button {
+    background-color: transparent;
+}
+
+.maplibregl-ctrl-group button:hover {
+    background-color: var(--tint-primary);
+}
+
+/* Los glifos de MapLibre son SVG negros incrustados como background-image, no
+   iconos con `color`: en superficie oscura desaparecían. No hay forma de
+   recolorearlos desde fuera, así que se invierten. Acotado a la paleta oscura
+   — en clara ya se ven bien. */
+html.ion-palette-dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+    filter: invert(1);
+}
+
+/* ── Anclaje al borde inferior ───────────────────────────────────────────── */
+
+.maplibregl-ctrl-bottom-left {
+    margin-bottom: var(--map-ctrl-bottom);
+}
+
+/* La columna derecha se sube una celda más: DEBAJO de ella va el toggle de
+   dosel (ver pages/MapPage.jsx), que es un control de capa y por eso vive de
+   ese lado, no con los créditos. Sin este hueco se solaparían.
+
+   El `- 10px` compensa el `margin: 10px` que MapLibre pone en cada
+   `.maplibregl-ctrl` por su cuenta: sin restarlo, el último grupo quedaba a
+   18px del FAB de abajo en vez de los 8px (0.5rem) que separan al resto de
+   celdas entre sí. Es el mismo tipo de ajuste que el `bottom` de
+   `.map-fab-stack` en MapPage.css — cada librería mete su propio hueco y aquí
+   se normalizan los dos contra --map-ctrl-bottom. */
+.maplibregl-ctrl-bottom-right {
+    margin-bottom: calc(var(--map-ctrl-bottom) + var(--map-ctrl-size) + 0.5rem - 10px);
+}
+
+/* ── Control de capas de datos (MapView.jsx: RasterCapaControl) ──────────────
+   Solo el BOTÓN. El menú es un IonActionSheet que abre MapPage (§1.5:
+   componentes de Ionic siempre que existan).
+
+   Aquí vivía un panel desplegable hecho a mano —un <div> hermano del botón—
+   con unas 70 líneas de CSS: posicionado con `bottom: 100%`, su propio
+   `overflow: visible` para escapar del recorte del grupo, una regla extra
+   para que el atributo `hidden` ganara al `display: flex`, y estilos de item
+   con hover y estado activo. Todo eso lo hace el action sheet, y además
+   resuelve lo que aquel no podía: cuando el botón está arriba de la columna
+   no hay hueco encima y el panel se salía de la pantalla, cortado.
+
+   No queda ninguna regla: el botón hereda el aspecto de `.maplibregl-ctrl-group`
+   como cualquier otra celda de la columna. */

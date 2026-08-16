@@ -1,0 +1,120 @@
+/* =============================================================================
+   SIMDES · Barra de pestañas flotante de iOS ("liquid glass" del sistema)
+   -----------------------------------------------------------------------------
+   Acotado a `html.ios`. En Material la barra sigue siendo la de borde a borde
+   con borde superior que define theme/material.css §5 — NO tocar desde aquí.
+
+   Forma: cápsula flotante despegada de los tres bordes, de material esmerilado,
+   con el contenido pasando por debajo. Es la barra de pestañas del iOS moderno
+   (la que usan Telegram, Fotos, Música).
+
+   Relación con §14.5 / `html.ios .lq-glass`: aquella regla apaga el *liquid
+   glass* de SIMDES, que es la animación de ENTRADA (blur→0 + escala) e
+   identidad de Material. Esto es el material translúcido ESTÁTICO del sistema
+   iOS. Mismo ingrediente, cosas distintas — mismo criterio que la tarjeta de
+   carga del mapa en pages/MapPage.css.
+   ========================================================================== */
+
+html.ios {
+    /* Alto de la cápsula. Se usa en dos sitios (la barra y el colchón inferior
+       del contenido que pasa por debajo), así que vive en un token para que no
+       se puedan desincronizar. */
+    --tabbar-flotante-alto: 56px;
+    /* Aire entre la cápsula y los bordes de la pantalla. */
+    --tabbar-flotante-margen: 12px;
+}
+
+html.ios ion-tab-bar.mobile-tab-bar {
+    /* TRAMPA documentada en §14.3: el :host trae `contain: strict`, que incluye
+       size containment — con `height: auto` la barra se dimensiona como si no
+       tuviera contenido y COLAPSA A 0. Hay que bajar el contain a estas tres
+       para conservar el rendimiento perdiendo solo el `size`. */
+    contain: layout style paint;
+    height: var(--tabbar-flotante-alto);
+
+    /* Sale del flujo para que el contenido corra por debajo del cristal; si se
+       quedara en flujo, la barra empujaría la página y no habría nada que
+       translucir. El colchón inferior lo pone la regla de ion-content de abajo. */
+    position: absolute;
+    z-index: 10;
+    inset-inline: var(--tabbar-flotante-margen);
+    bottom: calc(var(--tabbar-flotante-margen) + var(--ion-safe-area-bottom, 0px));
+    width: auto;
+
+    /* El material. El `--background` de Ionic pinta el fondo del :host, así que
+       el blur va sobre el mismo elemento. */
+    --background: color-mix(in srgb, var(--surface-solid) 70%, transparent);
+    --border: none;
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+
+    border-radius: var(--radius-pill);
+    /* Hairline del sistema: define el canto del cristal sin parecer un borde
+       dibujado. Va en box-shadow para no consumir la caja del layout. */
+    box-shadow:
+        inset 0 0 0 0.5px color-mix(in srgb, var(--text-strong) 12%, transparent),
+        var(--shadow-md);
+
+    /* Colores del sistema para el activo, no la marca: en iOS el tint de la
+       barra de pestañas es el azul del sistema (mismo criterio que los bar
+       buttons de ios-overlays.css). */
+    --color: var(--text-muted);
+    --color-selected: #007aff;
+}
+
+html.ios.ion-palette-dark ion-tab-bar.mobile-tab-bar {
+    --color-selected: #0a84ff;
+    box-shadow:
+        inset 0 0 0 0.5px color-mix(in srgb, #ffffff 14%, transparent),
+        var(--shadow-md);
+}
+
+/* TRAMPA documentada en §14.3: el :host de ion-tab-button añade
+   `--padding-start/end: 12px` por su cuenta. Dentro de una cápsula estrecha,
+   5 pestañas con ese padding se desbordan. Se anula y se deja que el aire lo
+   dé el reparto flex; `min-width: 0` permite a flex encogerlas por debajo de
+   su contenido. */
+html.ios ion-tab-bar.mobile-tab-bar ion-tab-button {
+    --padding-start: 0;
+    --padding-end: 0;
+    --background: transparent;
+    --background-focused: transparent;
+    min-width: 0;
+}
+
+/* El contenido pasa por debajo del cristal, así que necesita colchón: sin esto
+   el último elemento de cualquier lista queda tapado y es inalcanzable.
+   `--padding-bottom` se SUMA al padding propio de la página, que es lo que
+   queremos (una lista con `ion-padding` conserva el suyo y gana este).
+
+   Acotado a móvil por la misma razón que todo lo de arriba: a partir de 768px
+   desktop-nav.css oculta la barra, y este colchón dejaba un hueco muerto al
+   final de cada página en escritorio. */
+@media (max-width: 767px) {
+    html.ios ion-tabs ion-content {
+        --padding-bottom: calc(
+            var(--tabbar-flotante-alto) + var(--tabbar-flotante-margen) * 2 + var(--ion-safe-area-bottom, 0px)
+        );
+    }
+}
+
+/* Alto contraste manda: un cristal semitransparente sobre contenido arbitrario
+   no puede garantizar ratio de contraste. Vuelve a superficie sólida, borde
+   real y color de acción de la paleta de accesibilidad. */
+html.ios.ion-palette-high-contrast ion-tab-bar.mobile-tab-bar {
+    --background: var(--ion-tab-bar-background);
+    --color-selected: var(--ion-color-primary);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow:
+        inset 0 0 0 1px var(--ion-text-color),
+        var(--shadow-md);
+}
+
+/* Sin soporte de backdrop-filter, un panel al 70% sobre el mapa satelital o
+   sobre una lista queda ilegible: superficie sólida. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html.ios ion-tab-bar.mobile-tab-bar {
+        --background: var(--ion-tab-bar-background);
+    }
+}

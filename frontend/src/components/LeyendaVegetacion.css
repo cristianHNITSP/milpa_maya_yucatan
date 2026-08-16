@@ -1,0 +1,46 @@
+/* Tarjeta flotante, misma superficie sólida que los chips de coordenadas
+   (CoordinateChips.css) — vive sobre foto satelital, no sobre el fondo de
+   la app, así que necesita su propio contraste garantizado. Anclada a la
+   izquierda de la columna de controles (MapView.css: --map-ctrl-size +
+   margen), a la altura del botón de vegetación (el último de esa columna). */
+.leyenda-veg {
+    position: absolute;
+    right: calc(var(--map-ctrl-size) + 1.25rem);
+    bottom: var(--map-ctrl-bottom);
+    z-index: 900;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-solid);
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-sm);
+    pointer-events: none;
+    max-width: 11rem;
+}
+
+.leyenda-veg__fila {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.leyenda-veg__muestra {
+    flex-shrink: 0;
+    width: 0.85rem;
+    height: 0.85rem;
+    border-radius: var(--radius-xs, 3px);
+    border: 1px solid var(--border-light);
+}
+
+.leyenda-veg__texto {
+    font-size: 0.72rem;
+    line-height: 1.15;
+    color: var(--text-muted);
+}
+
+.ion-palette-high-contrast .leyenda-veg {
+    border-width: 2px;
+    border-color: var(--border-strong);
+}

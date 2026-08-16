@@ -1,0 +1,25 @@
+<div style="padding:1rem 0;">
+<h2 class="sr-only">Paleta de colores CICY para Ionic en modo claro y oscuro</h2>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;">
+
+<div style="background:#F1F2EC;border-radius:12px;padding:16px;border:0.5px solid rgba(0,0,0,.1);">
+<p style="margin:0 0 12px;font-size:13px;font-weight:500;color:#1E2A2E;">Modo claro</p>
+<div id="light" style="display:flex;flex-direction:column;gap:8px;"></div>
+</div>
+
+<div style="background:#131C1E;border-radius:12px;padding:16px;border:0.5px solid rgba(255,255,255,.12);">
+<p style="margin:0 0 12px;font-size:13px;font-weight:500;color:#E6E9E3;">Modo oscuro</p>
+<div id="dark" style="display:flex;flex-direction:column;gap:8px;"></div>
+</div>
+
+</div>
+</div>
+<script>
+const L=[["primary","#235C74","#fff"],["secondary","#6A7124","#fff"],["tertiary","#4A7C8C","#fff"],["success","#5E8C3F","#fff"],["warning","#B8922E","#121A1C"],["danger","#B04A3E","#fff"],["light","#F1F2EC","#121A1C"],["medium","#7C8079","#fff"],["dark","#1E2A2E","#fff"]];
+const D=[["primary","#4E93AC","#fff"],["secondary","#9BA24E","#121A1C"],["tertiary","#6FA6B7","#121A1C"],["success","#7FAE55","#121A1C"],["warning","#D8B24A","#121A1C"],["danger","#CE6A5C","#fff"],["light","#2A3538","#fff"],["medium","#9AA09A","#121A1C"],["dark","#E6E9E3","#121A1C"]];
+function row(n,hex,fg){return `<div style="display:flex;align-items:center;justify-content:space-between;background:${hex};color:${fg};border-radius:8px;padding:10px 14px;">
+<span style="font-size:14px;font-weight:500;">${n}</span>
+<span style="font-size:12px;font-family:monospace;opacity:.85;">${hex}</span></div>`;}
+document.getElementById('light').innerHTML=L.map(r=>row(...r)).join('');
+document.getElementById('dark').innerHTML=D.map(r=>row(...r)).join('');
+</script>

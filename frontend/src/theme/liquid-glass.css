@@ -1,0 +1,216 @@
+/* =============================================================================
+   SIMDES · Animaciones Liquid Glass
+   -----------------------------------------------------------------------------
+   Contrato: docs/LIQUID_GLASS_ANIMATIONS-REFERENCIA.md
+
+   El feel: vidrio que se asienta / líquido que cuaja.
+     1. Enfoque blur -> 0 (token --fx-blur; vale 0 en alto contraste).
+     2. El movimiento va SOLO en scale + blur + opacidad.
+     3. CERO translate. Prohibido mover el contenedor —ni lo de dentro (texto,
+        chips, tags, iconos)— con translateX/Y/Z. Ni siquiera "monótono".
+        Para "crecer desde un borde" se usa `transform-origin` en ese borde +
+        scale; el borde queda clavado y nada se desliza.
+     4. La opacidad acompaña, no protagoniza.
+
+   (Nota: `rotate` del spinner NO es translate y sí se permite: es la propia
+   señal de carga.)
+
+   Todo respeta prefers-reduced-motion y la clase .ax-reduce-motion que aplica
+   AccessibilityContext (ver el bloque final).
+
+   En iOS, dentro de menús/diálogos nativos (ion-menu, ion-modal) estas clases
+   se NEUTRALIZAN: esos overlays usan la animación nativa de iOS, no liquid
+   glass (ver theme/ios-overlays.css y §14.5 del sistema de diseño). En Material
+   se mantienen.
+   ========================================================================== */
+
+/* Curvas del sistema. Entrada larga ease-out; salida corta y directa. */
+:root {
+  --lq-in: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --lq-out: cubic-bezier(0.4, 0, 1, 1);
+  --lq-dur-in: 0.55s;
+  --lq-dur-out: 0.3s;
+}
+
+/* ── lq-enter · entrada de un bloque/card ────────────────────────────────── */
+.lq-enter {
+  animation: lq-enter var(--lq-dur-in) var(--lq-in) both;
+}
+
+@keyframes lq-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.97); /* solo escala: nada se desplaza */
+    filter: blur(var(--fx-blur, 10px));
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.006); /* respira */
+    filter: blur(0);
+  }
+  100% {
+    transform: scale(1); /* asienta */
+    filter: blur(0);
+  }
+}
+
+/* ── lq-stagger · los hijos entran escalonados ───────────────────────────────
+   Hasta 12 hijos; a partir de ahí entran con el último retardo (no se acumula
+   un retardo absurdo en listas largas). */
+.lq-stagger > * {
+  animation: lq-enter var(--lq-dur-in) var(--lq-in) both;
+}
+.lq-stagger > *:nth-child(1)  { animation-delay: 0ms; }
+.lq-stagger > *:nth-child(2)  { animation-delay: 45ms; }
+.lq-stagger > *:nth-child(3)  { animation-delay: 90ms; }
+.lq-stagger > *:nth-child(4)  { animation-delay: 135ms; }
+.lq-stagger > *:nth-child(5)  { animation-delay: 180ms; }
+.lq-stagger > *:nth-child(6)  { animation-delay: 225ms; }
+.lq-stagger > *:nth-child(7)  { animation-delay: 270ms; }
+.lq-stagger > *:nth-child(8)  { animation-delay: 315ms; }
+.lq-stagger > *:nth-child(9)  { animation-delay: 360ms; }
+.lq-stagger > *:nth-child(10) { animation-delay: 405ms; }
+.lq-stagger > *:nth-child(n + 11) { animation-delay: 450ms; }
+
+/* ── lq-pop · overlay anclado arriba (popover, dropdown) ─────────────────────
+   Crece desde el borde superior con SOLO escala uniforme (nada de translate ni
+   scaleY, que distorsiona el texto). El transform-origin clava ese borde. */
+.lq-pop {
+  transform-origin: top center;
+  animation: lq-pop var(--lq-dur-in) var(--lq-in) both;
+}
+
+@keyframes lq-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+    filter: blur(var(--fx-blur, 10px));
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.005);
+    filter: blur(0);
+  }
+  100% {
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+/* ── lq-sheet · panel anclado abajo (barra de guardado, etc.) ────────────────
+   Crece desde el borde inferior con escala uniforme. SIN translate: el panel
+   NO se desliza desde fuera de la pantalla, se asienta en su sitio enfocándose.
+   El transform-origin deja el borde inferior clavado. */
+.lq-sheet {
+  transform-origin: bottom center;
+  animation: lq-sheet-in var(--lq-dur-in) var(--lq-in) both;
+}
+
+@keyframes lq-sheet-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+    filter: blur(var(--fx-blur, 10px));
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.005); /* respira */
+    filter: blur(0);
+  }
+  100% {
+    transform: scale(1); /* asienta */
+    filter: blur(0);
+  }
+}
+
+/* ── lq-fade · cross-fade entre estados (skeleton -> contenido) ──────────── */
+.lq-fade {
+  animation: lq-fade 0.35s var(--lq-in) both;
+}
+
+@keyframes lq-fade {
+  from {
+    opacity: 0;
+    filter: blur(calc(var(--fx-blur, 10px) * 0.4));
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+/* ── Superficie de cristal ───────────────────────────────────────────────────
+   Para overlays sobre contenido (mapa, cabeceras flotantes). El backdrop-filter
+   crea containing-block: no usar en ancestros de elementos position:fixed. */
+.lq-glass {
+  background: var(--surface-overlay);
+  backdrop-filter: blur(calc(var(--fx-blur, 10px) * 1.4)) saturate(1.4);
+  -webkit-backdrop-filter: blur(calc(var(--fx-blur, 10px) * 1.4)) saturate(1.4);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+/* En alto contraste --fx-blur es 0: el cristal pasa a superficie sólida para
+   no quedarse en un translúcido ilegible. */
+.ion-palette-high-contrast .lq-glass {
+  background: var(--surface-solid);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: var(--border-strong);
+}
+
+/* ── Spinner de los botones de carga (LqBtn / RefreshButton) ─────────────── */
+.lq-spin {
+  animation: lq-spin 0.9s linear infinite;
+}
+
+@keyframes lq-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* =============================================================================
+   Reduced motion — obligatorio (§5 del contrato).
+   Se apaga lo elástico y queda un fade corto. Cubrimos las dos vías: la del
+   sistema operativo y la preferencia manual de AccessibilityContext.
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .lq-enter,
+  .lq-stagger > *,
+  .lq-pop,
+  .lq-sheet,
+  .lq-fade {
+    animation: lq-fade-min 0.15s ease both;
+    animation-delay: 0ms !important;
+  }
+  .lq-spin {
+    animation: none;
+  }
+}
+
+.ax-reduce-motion .lq-enter,
+.ax-reduce-motion .lq-stagger > *,
+.ax-reduce-motion .lq-pop,
+.ax-reduce-motion .lq-sheet,
+.ax-reduce-motion .lq-fade {
+  animation: lq-fade-min 0.15s ease both;
+  animation-delay: 0ms !important;
+}
+
+/* El spinner es información de estado, no decoración: si se detiene, el usuario
+   no sabe que algo está cargando. Se conserva, solo más lento. */
+.ax-reduce-motion .lq-spin {
+  animation-duration: 1.6s;
+}
+
+@keyframes lq-fade-min {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

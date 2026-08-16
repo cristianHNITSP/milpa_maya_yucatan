@@ -539,10 +539,17 @@ def layer_pozos():
 
 # ---------------------------------------------------------------------------
 # Raster calculadora (grilla IDW sobre Yucatán)
+#
+# ABIERTOS AL PÚBLICO A PROPÓSITO, TEMPORALMENTE: sin @jwt_required() en las 6
+# rutas de esta sección. Son solo lectura (nada de identidad de usuario ni
+# datos de una parcela concreta se filtra por aquí, a diferencia de
+# /layers/* y /analisis/*, que si siguen exigiendo token). El plan es
+# restringirlos más adelante (API key propia o un rate-limit dedicado, no el
+# genérico de config.RATELIMIT_DEFAULT que ya aplica de todas formas) — por
+# ahora se dejan sin @jwt_required() para poder consumirlos ya desde el mapa.
 # ---------------------------------------------------------------------------
 
 @gis_bp.get("/raster/irradiacion")
-@jwt_required()
 @check_maintenance
 @cache.cached(timeout=3600, query_string=True)
 def raster_irrad():
@@ -585,7 +592,6 @@ def raster_irrad():
 
 
 @gis_bp.get("/raster/evaporacion")
-@jwt_required()
 @check_maintenance
 @cache.cached(timeout=3600, query_string=True)
 def raster_evap():
@@ -768,7 +774,6 @@ def analisis_stats_municipio():
 
 
 @gis_bp.get("/raster/aptitud")
-@jwt_required()
 @cache.cached(timeout=3600, query_string=True)
 def raster_aptitud_view():
     """
@@ -899,7 +904,6 @@ def analisis_correlacion_clima():
 
 
 @gis_bp.get("/raster/nivel_freatico")
-@jwt_required()
 @cache.cached(timeout=3600, query_string=True)
 def raster_freatico():
     """
@@ -928,7 +932,6 @@ def raster_freatico():
 
 
 @gis_bp.get("/raster/precipitacion")
-@jwt_required()
 @check_maintenance
 @cache.cached(timeout=3600, query_string=True)
 def raster_precip():
@@ -970,7 +973,6 @@ def raster_precip():
 
 
 @gis_bp.get("/raster/et0")
-@jwt_required()
 @check_maintenance
 @cache.cached(timeout=3600, query_string=True)
 def raster_et0_view():

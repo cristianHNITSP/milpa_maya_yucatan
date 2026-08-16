@@ -3,8 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
+    <!-- viewport-fit=cover: sin esto las safe areas (notch, barra de gestos)
+         valen 0 en iOS y el contenido se mete debajo del notch. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- ThemeContext lo actualiza al cambiar de tema (controles nativos del
+         WebView: scrollbars, inputs, barra de estado). -->
+    <meta name="color-scheme" content="light dark" />
+    <title>SIMDES</title>
   </head>
   <body>
     <div id="root"></div>

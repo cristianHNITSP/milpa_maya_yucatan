@@ -1,0 +1,109 @@
+/* IonLoading no expone ::part() para su layout interno (revisado en su
+   código fuente: @ionic/core/dist/esm/ion-loading.entry.js no declara
+   `part=` en ningún nodo) — no hay forma de reordenar spinner/texto desde
+   afuera. Overlay propio en su lugar: mismo look (tarjeta flotante
+   centrada), pero con control total del orden (spinner arriba, texto +
+   porcentaje abajo, todo apilado y centrado). */
+.map-loading-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+    pointer-events: none;
+}
+
+.map-loading-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 1.25rem 1.5rem;
+    border-radius: var(--radius-lg);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-md);
+    text-align: center;
+}
+
+.map-loading-card ion-spinner {
+    width: 2rem;
+    height: 2rem;
+    color: var(--ion-color-primary);
+}
+
+.map-loading-card__texto {
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+/* Los dos datos (porcentaje y MB) se separan con ESPACIO, no con un carácter
+   decorativo — §3 los prohíbe. */
+.map-loading-card__progreso {
+    display: flex;
+    gap: 0.75rem;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.map-loading-card__subtexto {
+    max-width: 15rem;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+/* ── Columna de controles propios (abajo-izquierda) ──────────────────────────
+   Créditos + toggle de dosel. IonFab coloca el host; el apilado en columna lo
+   ponemos aquí, porque IonFab está pensado para un botón principal más un
+   IonFabList desplegable, no para dos botones hermanos.
+
+   El ASPECTO (superficie, radio, tamaño de celda, separadores) NO vive aquí:
+   lo comparte con los controles nativos de MapLibre en components/MapView.css,
+   que es lo que hace que las dos columnas del mapa combinen. Sin `gap` a
+   propósito — son celdas de un mismo bloque, no botones sueltos. */
+.map-fab-stack {
+    display: flex;
+    flex-direction: column;
+    /* Anclaje por `bottom`, NO por `margin-bottom`.
+       `IonFab` con vertical="bottom" se pone `bottom: 10px` por su cuenta, y
+       ese 10px se SUMABA al margen: los FAB acababan 10px por encima de la
+       leyenda de vegetación, que sí se ancla con `bottom`. Medido: FAB en 734
+       y leyenda en 744, con el mismo token. Fijando `bottom` se pisa el valor
+       interno de Ionic y todo lo flotante nace de --map-ctrl-bottom.
+       El token se define una sola vez en components/MapView.css. */
+    bottom: var(--map-ctrl-bottom);
+    margin-bottom: 0;
+}
+
+/* ── iOS: la tarjeta es un MATERIAL, no una superficie sólida ────────────────
+   Sobre contenido (aquí, el mapa), iOS no apila una tarjeta opaca con sombra:
+   usa un material esmerilado (UIBlurEffect) que deja translucir lo de abajo y
+   se sostiene con el propio blur, casi sin sombra.
+
+   OJO, esto NO contradice §14.5 ni la regla `html.ios .lq-glass` de
+   ios-overlays.css. Aquella apaga el *liquid glass*, que es el efecto de
+   ENTRADA (blur→0 + escala) e identidad de Material. Esto otro es el material
+   translúcido estático del sistema iOS, que sí es nativo. Son dos cosas
+   distintas con el mismo ingrediente.
+
+   El indicador de actividad de iOS es gris (`secondaryLabel`), no del color de
+   acento: el tint se reserva para lo accionable. */
+html.ios .map-loading-card {
+    background: color-mix(in srgb, var(--surface-solid) 72%, transparent);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: var(--shadow-xs);
+}
+
+html.ios .map-loading-card ion-spinner {
+    color: var(--text-muted);
+}
+
+/* Sin soporte de backdrop-filter no puede quedar un panel semitransparente
+   ilegible sobre el satélite: se vuelve a la superficie sólida. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html.ios .map-loading-card {
+        background: var(--surface-solid);
+    }
+}

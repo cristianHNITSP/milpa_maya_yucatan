@@ -16,15 +16,24 @@ Funciones disponibles:
 """
 
 import json
+import os
 from collections import defaultdict
 
 import numpy as np
 import geopandas as gpd
+import shapely
 from shapely import wkt as shapely_wkt
 from sqlalchemy import text
 
 from app import db
 from app.gis._helpers import NOMBRES_MES, idw
+
+# Contorno REAL de Yucatán (INEGI, el mismo GeoJSON que usa el frontend para
+# el chequeo "¿este punto cae dentro del estado?" — ver
+# frontend/src/pages/data/yucatan-frontera.json). Copiado tal cual a
+# backend/app/gis/data/ para que los dos lados usen exactamente el mismo
+# polígono y nunca se desalineen entre "toca el mapa" y "recorta el raster".
+_BOUNDARY_PATH = os.path.join(os.path.dirname(__file__), "data", "yucatan_frontera.json")
 
 
 # ── Utilitario: convierte NaN/None → None (sin pandas) ──────────────────────
@@ -50,24 +59,51 @@ _yucatan_boundary = None  # Shapely geometry | None
 
 def _get_boundary():
     """
-    Carga y cachea el contorno de Yucatán como geometría Shapely.
-    Hace un ST_Union de todos los municipios → un único polígono del estado.
+    Carga y cachea el contorno REAL de Yucatán como geometría Shapely.
 
-    Fallback: si ningún municipio tiene geometría cargada aún (geom IS NULL),
-    usa el bbox rectangular de Yucatán definido en _helpers.py. Esto permite
-    que el visor funcione antes de importar los shapefiles INEGI.
+    Orden de preferencia:
+      1. El GeoJSON de INEGI en data/yucatan_frontera.json — el estado
+         exacto, sin invadir Campeche ni Quintana Roo. Es la fuente
+         autoritativa (coincide pixel a pixel con la frontera que ya valida
+         los toques del usuario en el mapa, frontend/utils/geo.js).
+      2. ST_Union de gis.municipio.geom — solo si el archivo no está (no
+         debería pasar; es parte del repo) Y esa columna sí está poblada.
+         HOY esa columna nunca se llena (seed.py solo carga centroides), así
+         que este paso históricamente caía siempre al bbox rectangular de
+         abajo — recortando por "toda la caja que cubre la península
+         completa" en vez del estado. Se deja como red de seguridad, no
+         como camino esperado.
+      3. Bbox rectangular de _helpers.py — último recurso para que el visor
+         no truene si ninguna de las dos anteriores está disponible; ES la
+         península completa, a sabiendas.
 
     Returns: Shapely geometry (Polygon/MultiPolygon) o None si no hay datos.
     """
     global _yucatan_boundary
     if _yucatan_boundary is None:
-        row = db.session.execute(text(
-            "SELECT ST_AsText(ST_Union(geom)) AS geom FROM gis.municipio"
-        )).fetchone()
-        geom = shapely_wkt.loads(row.geom) if row and row.geom else None
+        geom = None
+        try:
+            with open(_BOUNDARY_PATH, encoding="utf-8") as f:
+                feature = json.load(f)
+            # shapely.from_geojson (parser nativo de Shapely 2.x), NO
+            # shapely.geometry.shape(): con este MultiPolygon real (55
+            # polígonos, costa recortada de INEGI) shape() tronaba con un
+            # TypeError de numpy interno (create_collection) — bug de esa
+            # ruta de construcción con geometrías de esta forma. from_geojson
+            # es además el camino recomendado por Shapely 2.x para esto.
+            geom = shapely.from_geojson(json.dumps(feature["geometry"]))
+        except (OSError, KeyError, ValueError):
+            geom = None
 
         if geom is None:
-            # Fallback: bbox rectangular cuando no hay geometrías de municipio
+            row = db.session.execute(text(
+                "SELECT ST_AsText(ST_Union(geom)) AS geom FROM gis.municipio"
+            )).fetchone()
+            geom = shapely_wkt.loads(row.geom) if row and row.geom else None
+
+        if geom is None:
+            # Último recurso: bbox rectangular — cubre TODA la península
+            # (Yucatán + Campeche + Quintana Roo), a sabiendas.
             from shapely.geometry import box as shapely_box
             from app.gis._helpers import LON_MIN, LON_MAX, LAT_MIN, LAT_MAX
             geom = shapely_box(LON_MIN, LAT_MIN, LON_MAX, LAT_MAX)
