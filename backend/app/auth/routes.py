@@ -267,12 +267,38 @@ def refresh():
     from flask_jwt_extended import decode_token
     tokens = generate_tokens(usuario.id)
     access_csrf = decode_token(tokens["access_token"]).get("csrf")
-    
+
+    # ── Rotación deslizante del refresh token ─────────────────────────────
+    # Pensado para campo (ver JWT_REFRESH_TOKEN_EXPIRES en config.py): antes
+    # este endpoint solo reemitía el access token y el refresh original
+    # seguía contando desde el login — es decir, la sesión SIEMPRE expiraba
+    # a los 30/90 días exactos del login, sin importar cuánto se usara la
+    # app. Reemitiendo también el refresh en cada llamada, la ventana se
+    # corre hacia adelante cada vez que hay conectividad: mientras el
+    # técnico se conecte aunque sea una vez dentro del plazo, la sesión no
+    # muere nunca de verdad — solo expira si el aparato pasa el plazo
+    # ENTERO sin ni una conexión exitosa.
+    #
+    # El refresh usado en ESTA llamada se manda a la blocklist: es rotación
+    # real, no solo "extender la fecha" — un refresh token viejo filtrado no
+    # sirve una vez que se usó para pedir uno nuevo.
+    payload_previo = get_jwt()
+    jti_previo = payload_previo.get("jti")
+    exp_previo = payload_previo.get("exp")
+    if jti_previo and exp_previo:
+        db.session.add(TokenBlocklist(
+            jti=jti_previo,
+            usuario_id=usuario.id,
+            expira_en=datetime.fromtimestamp(int(exp_previo), tz=timezone.utc),
+        ))
+        db.session.commit()
+
     response = jsonify({
         "message": "Token renovado exitosamente",
         "csrf_access_token": access_csrf
     })
     set_access_cookies(response, tokens["access_token"])
+    set_refresh_cookies(response, tokens["refresh_token"])
     return response, 200
 
 # ─────────────────────────────────────────────────────────────

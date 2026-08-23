@@ -6,8 +6,26 @@ class BaseConfig:
     SECRET_KEY = os.getenv("SECRET_KEY", "change-me")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "jwt-change-me")
-    JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=1)
-    JWT_REFRESH_TOKEN_EXPIRES = timedelta(days=30)
+    # ── Duración de sesión — pensada para trabajo de campo ────────────────────
+    # Uso real: técnicos en parcelas, a veces con señal intermitente y a veces
+    # sin señal del todo por horas. Un access token de 1h (valor anterior)
+    # expiraba a media jornada y, como el frontend no tenía renovación
+    # automática (ver apiCliente.js), cualquier guardado (parcela, proyecto)
+    # después de esa hora fallaba en silencio hasta recargar la app.
+    #
+    # 24h cubre una jornada completa sin que el token expire a medio trabajo.
+    # No debilita la revocación: la blocklist (jwt.token_in_blocklist_loader
+    # en app/__init__.py) se consulta en CADA request sin importar la
+    # duración del token, así que logout/bloqueo de cuenta siguen surtiendo
+    # efecto al instante igual que con un token corto.
+    JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=24)
+    # 90 días — margen amplio para temporadas de campo con conectividad
+    # esporádica. Se combina con la rotación deslizante en /api/auth/refresh
+    # (ver auth/routes.py): mientras haya AUNQUE SEA UN MOMENTO de señal
+    # dentro de esta ventana, la sesión se extiende sola y este plazo nunca
+    # se alcanza de verdad. Solo expira si el aparato pasa 90 días seguidos
+    # sin ninguna conexión exitosa al backend.
+    JWT_REFRESH_TOKEN_EXPIRES = timedelta(days=90)
     
     # ── JWT Cookies & CSRF (Seguridad Owasp A01/A07) ─────────────────────────
     JWT_TOKEN_LOCATION = ["cookies"]
@@ -31,6 +49,24 @@ class BaseConfig:
     # ── Caché de respuestas (rasters, análisis pesados) ───────────────────────
     CACHE_TYPE = "SimpleCache"       # in-memory, sin dependencias extra
     CACHE_DEFAULT_TIMEOUT = 3600     # 1 hora
+
+    # ── DENUE (INEGI) — negocios reales como referencia en el mapa ──────────
+    # Directorio Estadístico Nacional de Unidades Económicas: el censo oficial
+    # de negocios de México, gratis. Se agregó porque OpenStreetMap (la fuente
+    # de los íconos de POI del mapa, ver 'ciudad3d-poi-*' en MapView.jsx) casi
+    # no tiene nada mapeado en pueblos chicos — verificado en vivo: Telchac
+    # Pueblo trae 9 POI de OSM (2 útiles) contra 345 negocios reales en DENUE
+    # a 1.5km del centro, confirmado también contra Overpass (consulta directa
+    # a OSM, para descartar que fuera un tile de OpenFreeMap desactualizado).
+    #
+    # El token es GRATIS pero hay que registrarlo aparte (formulario de INEGI,
+    # sin costo): https://www.inegi.org.mx/servicios/api_denue.html — "PRUEBA"
+    # de abajo es un valor de repuesto que funcionó en las pruebas de este
+    # cambio (la consulta por radio no parece exigir un token válido de
+    # verdad), pero no hay garantía de que INEGI no lo bloquee más adelante;
+    # producción debería tener uno registrado de verdad en la variable de
+    # entorno.
+    DENUE_TOKEN = os.getenv("DENUE_TOKEN", "PRUEBA")
 
     # ── Relieve (DEM) ──────────────────────────────────────────────────────
     # En prod, Nginx sirve /api/relieve/ directo desde este mismo directorio
