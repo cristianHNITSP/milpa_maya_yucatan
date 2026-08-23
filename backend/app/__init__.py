@@ -152,10 +152,38 @@ def create_app(env: str | None = None) -> Flask:
     # avisar por qué (el error queda en la consola del navegador, no en
     # ningún log del backend). Con el regex, cualquier puerto de
     # localhost/127.0.0.1 pasa, así que deja de importar cuál elija Vite.
+    #
+    # Y además de localhost, las IP PRIVADAS de la red local: es lo que hace
+    # falta para abrir la app desde un teléfono en la misma wifi, que es el
+    # escenario real de esta app (se prueba en campo, en un móvil). Desde el
+    # teléfono el navegador manda `Origin: http://192.168.x.x:5173`, que con
+    # solo localhost quedaba bloqueado sin más pista que un error en la consola
+    # del móvil.
+    #
+    # Los tres rangos son los privados de la RFC 1918, los únicos que puede
+    # tener un aparato en una red doméstica:
+    #     10.0.0.0/8      →  10.x.x.x
+    #     172.16.0.0/12   →  172.16.x.x  a  172.31.x.x
+    #     192.168.0.0/16  →  192.168.x.x
+    # Ninguno es enrutable en internet, así que esto NO abre el backend al
+    # exterior: sigue haciendo falta estar en la misma red.
     _LOCALHOST_CUALQUIER_PUERTO = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$")
+    _RED_LOCAL_PRIVADA = re.compile(
+        r"^https?://("
+        r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+        r"|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+        r"|192\.168\.\d{1,3}\.\d{1,3}"
+        r")(:\d+)?$"
+    )
+    # Esta lista es SOLO el valor por defecto: en cuanto `CORS_ORIGINS` está
+    # configurado (lo define ProductionConfig a partir de la variable de
+    # entorno) manda esa y nada de lo de aquí aplica. O sea que abrir la red
+    # local no toca producción, donde se sigue exigiendo la lista explícita de
+    # dominios y `create_app` aborta si está vacía.
     _cors_origins = app.config.get("CORS_ORIGINS", [
         "null",                    # file:// (tools HTML en dev)
         _LOCALHOST_CUALQUIER_PUERTO,
+        _RED_LOCAL_PRIVADA,
     ])
     CORS(app, resources={r"/api/*": {
         "origins": _cors_origins,
