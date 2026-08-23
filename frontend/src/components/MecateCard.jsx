@@ -29,6 +29,7 @@ import {
 import MapView from './MapView';
 import MecateDetalleModal from './MecateDetalleModal';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
+import { textoMecates, textoArea } from '../utils/mecates';
 
 const mapWrap = { position: 'relative', height: 160 };
 const mapStyle = { position: 'absolute', inset: 0 };
@@ -59,6 +60,7 @@ const chipIcon = (color) => ({ color: `var(--ion-color-${color}-contrast)` });
 const MecateCard = ({ parcela }) => {
     const [detalleAbierto, setDetalleAbierto] = useState(false);
     const [presentActionSheet] = useIonActionSheet();
+    // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
     const { propuesta } = parcela;
 
     const abrirOpciones = () =>
@@ -76,7 +78,13 @@ const MecateCard = ({ parcela }) => {
         <IonCard style={{ marginBottom: 22 }}>
             {/* Ubicación de la parcela (mini-mapa) */}
             <div style={mapWrap}>
-                <MapView center={parcela.coords} zoom={11} interactive={false} style={mapStyle} />
+                <MapView
+                    center={parcela.coords}
+                    zoom={11}
+                    interactive={false}
+                    precipitacionMm={parcela.precipitacionMm}
+                    style={mapStyle}
+                />
                 <div style={badgeWrap}>
                     <IonBadge color="dark">#{parcela.id.split('-')[1]}</IonBadge>
                 </div>
@@ -108,40 +116,85 @@ const MecateCard = ({ parcela }) => {
             </IonCardHeader>
 
             <IonCardContent>
-                {/* Propuesta de dimensionamiento */}
-                <IonGrid className="ion-no-padding">
-                    <IonRow>
-                        <IonCol size="6">
-                            <IonCard className="ion-no-margin metric-card">
-                                <IonCardContent>
-                                    <p className="metric-card__label">Potencia FV</p>
-                                    <span className="metric-card__value">{propuesta.potenciaFvKwp}</span>{' '}
-                                    <IonText color="medium">kWp</IonText>
-                                </IonCardContent>
-                            </IonCard>
-                        </IonCol>
-                        <IonCol size="6">
-                            <IonCard className="ion-no-margin metric-card">
-                                <IonCardContent>
-                                    <p className="metric-card__label">Paneles</p>
-                                    <span className="metric-card__value">{propuesta.numPaneles}</span>{' '}
-                                    <IonText color="medium">uds</IonText>
-                                </IonCardContent>
-                            </IonCard>
-                        </IonCol>
-                    </IonRow>
-                </IonGrid>
+                {/* Propuesta de dimensionamiento.
 
-                {/* Costo estimado + acción */}
-                <IonItem lines="none" className="ion-no-padding">
-                    <IonIcon slot="start" icon={cashOutline} color="success" />
-                    <IonLabel>
-                        <strong>${propuesta.costoMxn.toLocaleString('es-MX')}</strong> MXN
-                    </IonLabel>
-                    <IonButton slot="end" fill="clear" size="small" onClick={() => setDetalleAbierto(true)}>
-                        Ver detalles
-                    </IonButton>
-                </IonItem>
+                    Puede NO existir: una parcela trazada en el mapa
+                    (utils/parcelasGuardadas.js) nace con el terreno medido pero
+                    sin dimensionar. Antes esta tarjeta leía `propuesta.*` a
+                    pelo, y al entrar a Mis Parcelas con una parcela trazada la
+                    excepción dejaba la pantalla ENTERA en blanco. En su lugar
+                    se dice lo que falta y se enseña la superficie, que es el
+                    dato que esa parcela sí tiene. */}
+                {propuesta ? (
+                    <>
+                    <IonGrid className="ion-no-padding">
+                        <IonRow>
+                            <IonCol size="6">
+                                <IonCard className="ion-no-margin metric-card">
+                                    <IonCardContent>
+                                        <p className="metric-card__label">Potencia FV</p>
+                                        <span className="metric-card__value">{propuesta.potenciaFvKwp}</span>{' '}
+                                        <IonText color="medium">kWp</IonText>
+                                    </IonCardContent>
+                                </IonCard>
+                            </IonCol>
+                            <IonCol size="6">
+                                <IonCard className="ion-no-margin metric-card">
+                                    <IonCardContent>
+                                        <p className="metric-card__label">Paneles</p>
+                                        <span className="metric-card__value">{propuesta.numPaneles}</span>{' '}
+                                        <IonText color="medium">uds</IonText>
+                                    </IonCardContent>
+                                </IonCard>
+                            </IonCol>
+                        </IonRow>
+                    </IonGrid>
+
+                    {/* Costo estimado + acción */}
+                    <IonItem lines="none" className="ion-no-padding">
+                        <IonIcon slot="start" icon={cashOutline} color="success" />
+                        <IonLabel>
+                            <strong>${propuesta.costoMxn.toLocaleString('es-MX')}</strong> MXN
+                        </IonLabel>
+                        <IonButton slot="end" fill="clear" size="small" onClick={() => setDetalleAbierto(true)}>
+                            Ver detalles
+                        </IonButton>
+                    </IonItem>
+                    </>
+                ) : (
+                    <>
+                        <IonGrid className="ion-no-padding">
+                            <IonRow>
+                                <IonCol size="6">
+                                    <IonCard className="ion-no-margin metric-card">
+                                        <IonCardContent>
+                                            <p className="metric-card__label">Superficie</p>
+                                            <span className="metric-card__value">{textoMecates(parcela.areaM2)}</span>
+                                        </IonCardContent>
+                                    </IonCard>
+                                </IonCol>
+                                <IonCol size="6">
+                                    <IonCard className="ion-no-margin metric-card">
+                                        <IonCardContent>
+                                            <p className="metric-card__label">Equivale a</p>
+                                            <span className="metric-card__value">{textoArea(parcela.areaM2)}</span>
+                                        </IonCardContent>
+                                    </IonCard>
+                                </IonCol>
+                            </IonRow>
+                        </IonGrid>
+
+                        <IonItem lines="none" className="ion-no-padding">
+                            <IonIcon slot="start" icon={cashOutline} color="medium" />
+                            <IonLabel className="ion-text-wrap">
+                                <IonText color="medium">Falta dimensionar</IonText>
+                            </IonLabel>
+                            <IonButton slot="end" fill="clear" size="small" onClick={() => setDetalleAbierto(true)}>
+                                Ver detalles
+                            </IonButton>
+                        </IonItem>
+                    </>
+                )}
             </IonCardContent>
 
             <MecateDetalleModal

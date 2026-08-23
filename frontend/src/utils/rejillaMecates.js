@@ -1,0 +1,413 @@
+// Rejilla de MECATES dentro de una parcela trazada: los cuadros de 20 × 20 m
+// que la componen, recortados al contorno.
+//
+// Sirve para ver la superficie, no solo leerla. "18 mecates" es un número;
+// dieciocho cuadros dibujados sobre el terreno es una cantidad de tierra que
+// se reconoce, que es como se mide la milpa.
+//
+// ── Se recorta al polígono, no se dibuja la caja entera ─────────────────────
+//
+// Se generan líneas que cruzan el rectángulo que envuelve la parcela y de cada
+// una se conservan SOLO los tramos interiores, por regla par-impar: se cortan
+// contra todos los lados, se ordenan los cortes y se pintan los tramos
+// alternos. Es el algoritmo de barrido de toda la vida, y funciona igual con
+// polígonos cóncavos —una parcela con una entrante es de lo más normal— sin
+// necesitar triangulación.
+import { MECATE_LADO_M } from './mecates';
+import { pointInRing } from './geo';
+
+// Techo de LÍNEAS de barrido, no de celdas.
+//
+// Antes se contaba el PRODUCTO de la caja envolvente (ancho x alto en celdas) y
+// eso suprimía la rejilla en parcelas perfectamente válidas: una franja
+// diagonal de 283 mecates metida en una caja de 2 x 2 km da 10 000 celdas de
+// caja y se quedaba sin rejilla sin ninguna razón — el usuario veía "no salen
+// los recuadros" y parecía otro fallo distinto.
+//
+// El coste real del barrido no es el producto sino la SUMA: se recorre una
+// línea por cada múltiplo de 20 m en cada eje. Esa misma franja son 200 líneas,
+// trabajo trivial. Contando lo que de verdad cuesta, el techo puede ser mucho
+// más holgado y dejar de castigar formas alargadas.
+//
+// 2000 líneas equivalen a una extensión de 40 km por eje: mucho más de lo que
+// puede medir una parcela (el tope son 100 ha, ver MAX_MECATES_PARCELA), así
+// que en la práctica solo actúa como red de seguridad.
+export const MAX_LINEAS_REJILLA = 2000;
+
+const aRadianes = (g) => (g * Math.PI) / 180;
+const metrosPorGradoLat = (lat) => {
+    const r = aRadianes(lat);
+    return 111132.92 - 559.82 * Math.cos(2 * r) + 1.175 * Math.cos(4 * r) - 0.0023 * Math.cos(6 * r);
+};
+const metrosPorGradoLng = (lat) => {
+    const r = aRadianes(lat);
+    return 111412.84 * Math.cos(r) - 93.5 * Math.cos(3 * r) + 0.118 * Math.cos(5 * r);
+};
+
+/**
+ * Segmentos de la rejilla de mecates, en [lng, lat].
+ *
+ * @param {Array<[number, number]>} anillo  vértices del polígono (sin repetir
+ *        el primero al final)
+ * @param {[number, number]} [origen]  ancla de la rejilla — MISMO parámetro y
+ *        mismo valor por defecto (el primer vértice) que `celdasMecate`. Antes
+ *        cada función se inventaba su propia ancla (esta, el centroide;
+ *        `celdasMecate`, el primer vértice) y como las dos rejillas no
+ *        coincidían, la línea blanca que se veía en pantalla y la celda que de
+ *        verdad se pintaba al tocar quedaban desalineadas — reportado con
+ *        capturas ("no coincide con la rejilla"). Compartir ancla es lo que
+ *        hace que sean la MISMA rejilla, no dos parecidas.
+ * @returns {Array<[[number, number], [number, number]]>} lista de segmentos, o
+ *          [] si la parcela es demasiado grande para que la rejilla signifique
+ *          algo (ver MAX_LINEAS_REJILLA)
+ */
+export function segmentosRejilla(anillo, origen) {
+    if (!Array.isArray(anillo) || anillo.length < 3) return [];
+
+    // Se trabaja en METROS planos respecto al ORIGEN (no al centroide del
+    // polígono — ver el comentario del parámetro de arriba). A escala de
+    // parcela el error de aplanar es despreciable (mismo razonamiento que en
+    // mecates.js) y así la rejilla es de cuadros de verdad, no de grados —que
+    // a esta latitud darían rectángulos un 6% más anchos que altos—.
+    const [lngO, latO] = origen ?? anillo[0];
+    const mLat = metrosPorGradoLat(latO);
+    const mLng = metrosPorGradoLng(latO);
+
+    const aMetros = ([lng, lat]) => [(lng - lngO) * mLng, (lat - latO) * mLat];
+    const aGrados = ([x, y]) => [lngO + x / mLng, latO + y / mLat];
+
+    const poli = anillo.map(aMetros);
+
+    let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+    for (const [x, y] of poli) {
+        if (x < xMin) xMin = x; if (x > xMax) xMax = x;
+        if (y < yMin) yMin = y; if (y > yMax) yMax = y;
+    }
+
+    const L = MECATE_LADO_M;
+    const lineas = Math.ceil((xMax - xMin) / L) + Math.ceil((yMax - yMin) / L);
+    if (!Number.isFinite(lineas) || lineas > MAX_LINEAS_REJILLA) return [];
+
+    // Las líneas se anclan a un múltiplo exacto de 20 m desde el ORIGEN, no al
+    // borde del rectángulo envolvente: así los cuadros no se desplazan al
+    // añadir o quitar una esquina, y coinciden exactas con las de
+    // `celdasMecate` sobre la misma ancla.
+    const desde = (v) => Math.ceil(v / L) * L;
+
+    const segmentos = [];
+
+    // Líneas horizontales (constantes en y) y verticales (constantes en x).
+    // El mismo barrido sirve para las dos intercambiando ejes, así que se hace
+    // una vez con un indicador en vez de duplicar el código.
+    for (const horizontal of [true, false]) {
+        const inicio = horizontal ? desde(yMin) : desde(xMin);
+        const fin = horizontal ? yMax : xMax;
+
+        for (let c = inicio; c < fin; c += L) {
+            const cortes = [];
+
+            for (let i = 0; i < poli.length; i++) {
+                const [ax, ay] = poli[i];
+                const [bx, by] = poli[(i + 1) % poli.length];
+                const a = horizontal ? ay : ax;
+                const b = horizontal ? by : bx;
+
+                // El lado cruza la línea de barrido. La comparación es
+                // asimétrica (uno estricto, otro no) A PROPÓSITO: es lo que
+                // hace que un vértice justo sobre la línea cuente una sola vez
+                // y la regla par-impar no se descuadre.
+                if ((a <= c && b > c) || (b <= c && a > c)) {
+                    const t = (c - a) / (b - a);
+                    cortes.push(horizontal ? ax + (bx - ax) * t : ay + (by - ay) * t);
+                }
+            }
+
+            cortes.sort((p, q) => p - q);
+            // Tramos alternos: dentro, fuera, dentro…
+            for (let i = 0; i + 1 < cortes.length; i += 2) {
+                const d = cortes[i], e = cortes[i + 1];
+                // Tramos de menos de medio metro son ruido de esquina: se ven
+                // como puntos sueltos pegados al contorno.
+                if (e - d < 0.5) continue;
+                segmentos.push(horizontal
+                    ? [aGrados([d, c]), aGrados([e, c])]
+                    : [aGrados([c, d]), aGrados([c, e])]);
+            }
+        }
+    }
+
+    return segmentos;
+}
+
+// ── Celdas de mecate, para asignarles cultivo ───────────────────────────────
+//
+// `segmentosRejilla` de arriba dibuja la rejilla; esto devuelve los CUADROS con
+// identidad propia, que es lo que hace falta para pintar cada mecate de un
+// cultivo distinto.
+//
+// ── Por qué el ancla es un punto fijo guardado, y no el centro ──────────────
+//
+// La clave de cada celda ("col,fila") tiene que sobrevivir a que la parcela se
+// vuelva a abrir, o el reparto de cultivos apuntaría a otros cuadros. Anclar la
+// rejilla al centro del polígono —como hace el barrido— no vale para eso: si se
+// añade o mueve una esquina, el centro se desplaza y TODAS las claves cambian.
+//
+// Anclar a un origen "absoluto" (metros desde el meridiano) tampoco: la escala
+// depende de la latitud de referencia, y a 9 millones de metros del meridiano
+// una variación mínima de esa escala desplaza la rejilla varias celdas.
+//
+// Así que el ancla es un punto FIJO que se guarda con la parcela (por defecto su
+// primer vértice). Mientras ese punto no cambie, la celda "12,7" es siempre el
+// mismo trozo de tierra, se edite lo que se edite.
+
+/**
+ * Cuadros de mecate cuyo CENTRO cae dentro del polígono.
+ *
+ * La regla del centro es deliberada: simple, estable y no depende de cuánto
+ * solape un cuadro con el borde. Su consecuencia hay que contarla en la UI —
+ * la suma de celdas no cuadra al metro con la superficie geodésica, que sigue
+ * siendo la cifra buena (ver areaPoligonoM2 en utils/mecates.js). Los cuadros
+ * a medias del borde quedan fuera del reparto.
+ *
+ * @param {Array<[number, number]>} anillo  vértices [lng, lat]
+ * @param {[number, number]} [origen]  ancla de la rejilla; por defecto el primer
+ *        vértice. Guárdalo junto a la parcela y vuelve a pasarlo al reabrirla.
+ * @returns {Array<{clave: string, centro: [number, number], esquinas: Array<[number, number]>}>}
+ */
+export function celdasMecate(anillo, origen) {
+    if (!Array.isArray(anillo) || anillo.length < 3) return [];
+    const [lngO, latO] = origen ?? anillo[0];
+
+    // Escala tomada en la latitud del ORIGEN, no en la del centro: así solo
+    // depende del ancla, que es fija.
+    const mLat = metrosPorGradoLat(latO);
+    const mLng = metrosPorGradoLng(latO);
+    const aMetros = ([lng, lat]) => [(lng - lngO) * mLng, (lat - latO) * mLat];
+    const aGrados = (x, y) => [lngO + x / mLng, latO + y / mLat];
+
+    const L = MECATE_LADO_M;
+    let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+    for (const v of anillo) {
+        const [x, y] = aMetros(v);
+        if (x < xMin) xMin = x; if (x > xMax) xMax = x;
+        if (y < yMin) yMin = y; if (y > yMax) yMax = y;
+    }
+
+    // Misma guarda que el barrido, y por el mismo motivo: acotar el trabajo sin
+    // castigar a las parcelas alargadas.
+    const lineas = Math.ceil((xMax - xMin) / L) + Math.ceil((yMax - yMin) / L);
+    if (!Number.isFinite(lineas) || lineas > MAX_LINEAS_REJILLA) return [];
+
+    const colMin = Math.floor(xMin / L), colMax = Math.floor(xMax / L);
+    const filaMin = Math.floor(yMin / L), filaMax = Math.floor(yMax / L);
+
+    const celdas = [];
+    for (let col = colMin; col <= colMax; col++) {
+        for (let fila = filaMin; fila <= filaMax; fila++) {
+            const cx = (col + 0.5) * L;
+            const cy = (fila + 0.5) * L;
+            const centro = aGrados(cx, cy);
+            if (!pointInRing(centro[0], centro[1], anillo)) continue;
+
+            celdas.push({
+                clave: `${col},${fila}`,
+                centro,
+                esquinas: [
+                    aGrados(col * L, fila * L),
+                    aGrados((col + 1) * L, fila * L),
+                    aGrados((col + 1) * L, (fila + 1) * L),
+                    aGrados(col * L, (fila + 1) * L),
+                ],
+            });
+        }
+    }
+    return celdas;
+}
+
+/**
+ * Qué celda le toca a un punto, sin recorrer la lista.
+ *
+ * Es la inversa de `celdasMecate` y comparte su ancla y su escala, así que las
+ * claves coinciden por construcción. Existe porque pintar arrastrando el dedo
+ * dispara un evento por movimiento: buscar la celda probando punto-en-polígono
+ * contra las 2500 posibles sería inviable a 60 fps, y esto es aritmética suelta.
+ *
+ * OJO: devuelve la celda de la rejilla infinita, sin comprobar si pertenece a la
+ * parcela. Quien pinta debe contrastarla con las claves de `celdasMecate`.
+ */
+export function claveDeCelda([lng, lat], origen) {
+    const [lngO, latO] = origen;
+    const x = (lng - lngO) * metrosPorGradoLng(latO);
+    const y = (lat - latO) * metrosPorGradoLat(latO);
+    return `${Math.floor(x / MECATE_LADO_M)},${Math.floor(y / MECATE_LADO_M)}`;
+}
+
+// ── Micromecates: relleno del borde y subdivisión manual ────────────────────
+//
+// `celdasMecate` de arriba solo cuenta un cuadro de 20×20 si su CENTRO cae
+// dentro del contorno — sencillo y estable (ver el comentario de esa
+// función), pero un borde irregular siempre deja una franja real de tierra
+// sin cuadro que la represente ("área muerta": tierra de la parcela que
+// nunca se puede pintar). Y aparte de eso, a veces conviene partir un mecate
+// entero en dos cultivos aunque no esté en el borde.
+//
+// La solución para las dos cosas es la MISMA operación —partir un cuadro en
+// sus 4 cuadrantes— aplicada en dos momentos distintos:
+//   · Automático, solo en el borde: `microceldasBorde` intenta cuadrantes
+//     cada vez más chicos SOLO donde `celdasMecate` no puso nada, hasta que
+//     el centro del cuadrante cae dentro o se llega al tope de profundidad.
+//   · Manual, en cualquier mecate: `subdividirCelda`, que el usuario dispara
+//     tocando "Expandir" sobre un cuadro ya elegido (ver PintorMecates.jsx).
+//
+// El límite ("fractal, pero hasta un límite") es PROFUNDIDAD_MAX_BORDE para
+// el relleno automático, y el propio PintorMecates.jsx decide hasta qué
+// profundidad de clave sigue ofreciendo "Expandir" a mano — las dos usan la
+// misma función de cuadrantes, así que el límite es solo "cuántas veces se
+// llama", no una regla aparte.
+const PROFUNDIDAD_MAX_BORDE = 2; // 20 m → 10 m → 5 m, y ahí se para
+
+const centroDeEsquinas = (esquinas) => {
+    let sx = 0, sy = 0;
+    for (const [x, y] of esquinas) { sx += x; sy += y; }
+    return [sx / esquinas.length, sy / esquinas.length];
+};
+
+/**
+ * Los 4 cuadrantes de una celda, dado el array `esquinas` de CUALQUIER celda
+ * (mecate completo o micromecate — no le importa el tamaño). Orden fijo:
+ * 0 = abajo-izq, 1 = abajo-der, 2 = arriba-der, 3 = arriba-izq — el mismo
+ * orden en que `celdasMecate` arma las esquinas de un mecate.
+ *
+ * Funciona interpolando directo EN GRADOS, sin volver a pasar por metros: la
+ * proyección local de esta función es afín (una escala fija por eje, ver el
+ * comentario de cabecera del archivo), y una transformación afín conserva los
+ * puntos medios — el punto medio en grados ES el punto medio real en metros.
+ */
+export function cuadrantes(esquinas) {
+    const [p0, p1, p2, p3] = esquinas;
+    const medio = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const abajo = medio(p0, p1), derecha = medio(p1, p2), arriba = medio(p2, p3), izquierda = medio(p3, p0);
+    const centro = medio(abajo, arriba);
+    return [
+        [p0, abajo, centro, izquierda],
+        [abajo, p1, derecha, centro],
+        [centro, derecha, p2, arriba],
+        [izquierda, centro, arriba, p3],
+    ];
+}
+
+/**
+ * Parte UNA celda (mecate completo o micromecate) en sus 4 hijos, con clave
+ * `${clave}:0`..`${clave}:3`. Es la operación que dispara "Expandir" — a mano,
+ * sobre una celda que el usuario ya eligió (ver PintorMecates.jsx).
+ */
+export function subdividirCelda(celda) {
+    return cuadrantes(celda.esquinas).map((esquinas, i) => ({
+        clave: `${celda.clave}:${i}`,
+        centro: centroDeEsquinas(esquinas),
+        esquinas,
+    }));
+}
+
+/**
+ * Micromecates que rellenan el borde: los cuadros de 20×20 que `celdasMecate`
+ * descartó (centro fuera del contorno) pero cuyo cuadro sí toca tierra real
+ * de la parcela. Se intenta partir en cuadrantes de 10 m y, si hace falta, de
+ * 5 m — nunca más profundo que eso (PROFUNDIDAD_MAX_BORDE).
+ *
+ * @param {Array<[number, number]>} anillo
+ * @param {[number, number]} origen  MISMO ancla que `celdasMecate`
+ * @param {Set<string>} clavesCompletas  claves que YA cubre `celdasMecate` —
+ *        se saltan, no hace falta rellenarlas.
+ * @returns {Array<{clave, centro, esquinas}>}
+ */
+export function microceldasBorde(anillo, origen, clavesCompletas) {
+    if (!Array.isArray(anillo) || anillo.length < 3) return [];
+    const [lngO, latO] = origen ?? anillo[0];
+    const mLat = metrosPorGradoLat(latO);
+    const mLng = metrosPorGradoLng(latO);
+    const aMetros = ([lng, lat]) => [(lng - lngO) * mLng, (lat - latO) * mLat];
+    const aGrados = (x, y) => [lngO + x / mLng, latO + y / mLat];
+
+    const L = MECATE_LADO_M;
+    let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+    for (const v of anillo) {
+        const [x, y] = aMetros(v);
+        if (x < xMin) xMin = x; if (x > xMax) xMax = x;
+        if (y < yMin) yMin = y; if (y > yMax) yMax = y;
+    }
+    // Misma guarda que celdasMecate/segmentosRejilla, y el mismo rango de
+    // col/fila: cualquier cuadro que toque el contorno cae por fuerza dentro
+    // de la caja envolvente de la propia parcela, así que no hace falta
+    // margen extra.
+    const lineas = Math.ceil((xMax - xMin) / L) + Math.ceil((yMax - yMin) / L);
+    if (!Number.isFinite(lineas) || lineas > MAX_LINEAS_REJILLA) return [];
+
+    const colMin = Math.floor(xMin / L), colMax = Math.floor(xMax / L);
+    const filaMin = Math.floor(yMin / L), filaMax = Math.floor(yMax / L);
+
+    const microceldas = [];
+    for (let col = colMin; col <= colMax; col++) {
+        for (let fila = filaMin; fila <= filaMax; fila++) {
+            const clave = `${col},${fila}`;
+            if (clavesCompletas.has(clave)) continue; // ya es un mecate completo
+
+            const esquinas = [
+                aGrados(col * L, fila * L),
+                aGrados((col + 1) * L, fila * L),
+                aGrados((col + 1) * L, (fila + 1) * L),
+                aGrados(col * L, (fila + 1) * L),
+            ];
+            // Si NINGUNA esquina cae dentro del contorno, este cuadro no
+            // toca tierra de la parcela — no hay nada que rescatar aquí.
+            if (!esquinas.some(([lng, lat]) => pointInRing(lng, lat, anillo))) continue;
+
+            subdividirParaBorde(clave, esquinas, anillo, 0, microceldas);
+        }
+    }
+    return microceldas;
+}
+
+function subdividirParaBorde(claveBase, esquinas, anillo, profundidad, salida) {
+    cuadrantes(esquinas).forEach((esq, i) => {
+        const centro = centroDeEsquinas(esq);
+        const clave = `${claveBase}:${i}`;
+        if (pointInRing(centro[0], centro[1], anillo)) {
+            salida.push({ clave, centro, esquinas: esq });
+            return;
+        }
+        // Ni el centro cae dentro: se intenta un nivel más fino, salvo que ya
+        // se llegó al tope o que este cuadrante ya no toca tierra de verdad
+        // (ninguna esquina dentro) — ahí sí es "área muerta" de a de veras,
+        // demasiado angosta para representarla con un cuadro.
+        if (profundidad + 1 < PROFUNDIDAD_MAX_BORDE && esq.some(([lng, lat]) => pointInRing(lng, lat, anillo))) {
+            subdividirParaBorde(clave, esq, anillo, profundidad + 1, salida);
+        }
+    });
+}
+
+/**
+ * Aplica las expansiones manuales sobre la lista base de celdas (mecates
+ * completos + micromecates de borde) y devuelve las celdas HOJA — las que de
+ * verdad se pintan. Una celda expandida (su clave está en `expandidas`)
+ * desaparece de la lista y en su lugar aparecen sus 4 hijos; si un hijo
+ * TAMBIÉN está expandido, se repite con él (por eso "expandidas" puede tener
+ * profundidad — quien decide hasta dónde se ofrece seguir es la UI, no esta
+ * función).
+ *
+ * @param {Array<{clave, centro, esquinas}>} celdasBase
+ * @param {Set<string>} expandidas
+ */
+export function hojasVisibles(celdasBase, expandidas) {
+    if (!expandidas || expandidas.size === 0) return celdasBase;
+    const resultado = [];
+    const visitar = (celda) => {
+        if (expandidas.has(celda.clave)) {
+            subdividirCelda(celda).forEach(visitar);
+        } else {
+            resultado.push(celda);
+        }
+    };
+    celdasBase.forEach(visitar);
+    return resultado;
+}

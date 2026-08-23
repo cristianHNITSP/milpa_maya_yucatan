@@ -1,0 +1,570 @@
+/* Reparto de cultivos mecate a mecate (PintorMecates.jsx).
+
+   El mapa se lleva la mayor parte del alto disponible porque aquí el trabajo es
+   PINTAR, y acertar un cuadro de 20 m con el dedo necesita todo el sitio que se
+   le pueda dar. La paleta y el recuento son barras finas debajo. */
+
+.pintor {
+    display: flex;
+    flex-direction: column;
+}
+
+.pintor__mapa {
+    position: relative;
+    /* Alto en `vh` y no un porcentaje del modal: dentro de un ion-content el
+       porcentaje se resuelve contra un padre sin alto definida y colapsaría a
+       cero. 46vh deja ver mapa y paleta sin empujar los datos fuera de la
+       pantalla en un teléfono. */
+    height: 46vh;
+    min-height: 15rem;
+    overflow: hidden;
+    border-radius: var(--radius-md, 0.75rem);
+    border: 1px solid var(--border-light);
+    /* Nada de scroll ni de zoom del navegador sobre el mapa: el arrastre es el
+       pincel, y sin esto en móvil la página se movía en vez de pintar. */
+    touch-action: none;
+}
+
+/* Tapa el mapa mientras llegan las teselas (PintorMecates.jsx: `cargando`,
+   `instancia.once('idle', ...)`) — antes se veía la parcela a medio cargar,
+   con huecos de foto sin llegar, justo al abrir el reparto. Superficie sólida
+   y no un simple `backdrop-filter`: debajo puede haber cualquier combinación
+   de foto/hueco en blanco, y un blur sobre eso se seguía leyendo desordenado. */
+.pintor__cargando {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface-solid);
+}
+
+/* Botón flotante de control de cámara — esquina superior izquierda del mapa,
+   FUERA de la paleta de chips. Mismo aspecto que un control flotante de mapa
+   (superficie sólida + sombra), no un IonChip más, para que se lea como un
+   control de la CÁMARA y no como una opción de pintado. Hoy solo lo usa el
+   alternador foto ↔ edificios 3D — "Mover" se quitó (ver el gesto de
+   presión sostenida en PintorMecates.jsx). Sin estado "activo" propio: el
+   ICONO ya dice a qué vista lleva tocarlo (cámara = foto, cubo = 3D), no
+   hace falta además teñirlo. */
+.pintor__control {
+    position: absolute;
+    top: 0.6rem;
+    left: 0.6rem;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-sm);
+    color: var(--text-strong);
+    font-size: 1.15rem;
+    cursor: pointer;
+}
+
+/* "Expandir" (PintorMecates.jsx): ABAJO a la izquierda, no encima del
+   alternador foto↔3D (mismo `.pintor__control`, arriba a la izquierda) ni de
+   los controles de cámara de MapLibre (zoom/compás, arriba a la derecha).
+   Solo existe mientras hay una celda "activa" que admite partirse más —
+   aparece y desaparece con el pincel, así que además de la posición separada
+   necesita destacar un poco más que un control fijo: fondo del color de
+   acento en vez de la superficie neutra de siempre. */
+/* Abajo a la izquierda, donde estaba. Se probó subirlo junto a "Quitar" y no
+   compensaba: ahí ya vive bien y no estorba. */
+.pintor__control--expandir {
+    top: auto;
+    left: 0.6rem;
+    bottom: 0.6rem;
+    background: var(--ion-color-primary);
+    border-color: transparent;
+    color: var(--ion-color-primary-contrast);
+}
+
+/* ── El cursor dice qué va a hacer el siguiente gesto ────────────────────────
+   Se quedaba SIEMPRE en "agarrar", también dentro de un mecate y con un
+   cultivo elegido, así que no distinguía pintar de mover (reportado: "el mouse
+   no cambia a otro cuando estoy dentro del mecate, se queda en agarrar").
+
+   Tres estados, cada uno con el cursor que la convención le da:
+     · con pincel      → cruz: vas a pintar donde apuntes
+     · sin pincel      → mano abierta: vas a mover el mapa
+     · durante el gesto→ mano cerrada: lo estás moviendo ahora */
+.pintor__lienzo--pintando {
+    cursor: crosshair;
+}
+
+.pintor__lienzo--agarrable {
+    cursor: grab;
+}
+
+.pintor__lienzo--moviendo {
+    cursor: grabbing;
+}
+
+/* Aviso de estado (guía inicial / "faltan N por repartir"), arriba de la
+   paleta. `color="warning"` de Ionic ya trae buen contraste texto/fondo por
+   sí solo — aquí solo se ajusta el tamaño de caja para que se lea como una
+   franja de aviso, no como un chip suelto más de la paleta de abajo. */
+.pintor__aviso {
+    display: flex;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    margin: 0.6rem 0 0;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    white-space: normal;
+}
+
+.pintor__aviso ion-label {
+    margin-inline-start: 0.4rem;
+    white-space: normal;
+}
+
+/* Nota neutra sobre el borde sin mecate completo — no es una advertencia
+   (nada que corregir), así que va en tono apagado, no en el color de
+   `.pintor__aviso`. */
+.pintor__nota {
+    margin: 0.4rem 0 0;
+    font-size: 0.72rem;
+    line-height: 1.35;
+    color: var(--text-muted);
+}
+
+/* Rótulos de sección ("Toca un cultivo...", "Ya repartido") — mismo tamaño y
+   peso que un IonListHeader, para que se lean como encabezado de lo que
+   sigue debajo y no como un dato más. */
+.pintor__etiqueta {
+    margin: 0.7rem 0 0.2rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    color: var(--text-muted);
+}
+
+/* Paleta de cultivos: chips que FLUYEN a varias líneas.
+   Antes era un IonSegment con scroll horizontal y, con ocho opciones, en un
+   teléfono no cabían: había que arrastrar a ciegas y la primera aparecía
+   cortada por la mitad. Envolviendo, se adapta a cualquier ancho sin scroll
+   oculto y sin recortes. */
+.pintor__paleta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    margin-top: 0.6rem;
+}
+
+.pintor__pincel {
+    margin: 0;
+    height: auto;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.8rem;
+    cursor: pointer;
+    /* Borde presente pero neutro: al marcarse solo cambia el relleno y el
+       peso, no la caja, así que los chips no bailan al elegir uno. */
+    border: 1px solid var(--border-light);
+}
+
+.pintor__pincel ion-label {
+    margin-inline-start: 0.35rem;
+}
+
+.pintor__pincel ion-icon {
+    font-size: 1rem;
+}
+
+/* El elegido: superficie de marca y texto de contraste. Es el único con
+   relleno, así que se localiza de un vistazo entre ocho. */
+.pintor__pincel--activo {
+    --background: var(--ion-color-primary);
+    --color: var(--ion-color-primary-contrast);
+    border-color: var(--ion-color-primary);
+    font-weight: 600;
+}
+
+/* "Sin usar" no es un cultivo — es la ausencia de uno — así que no puede
+   llevar una muestra de COLOR como los demás sin leerse como "un cultivo
+   más" (reportado: "el chip para marcar sin uso... ¿puedes mejorar el cómo
+   sale?"). Borde punteado en vez de sólido: el lenguaje visual habitual de
+   "vacío a propósito".
+   NO se empuja al final de la fila con `margin-inline-start: auto` —se
+   probó y se veía mal en dos sitios distintos (reportado con capturas): en
+   móvil dejaba un hueco enorme antes del chip, y en el modal de escritorio
+   (más ancho, otra proporción) el hueco era aún más raro. El punteado ya
+   basta para distinguirlo del bloque de colores sin depender de dónde cae
+   el salto de línea de un ancho de pantalla a otro. */
+.pintor__pincel--sinusar {
+    border-style: dashed;
+    background: transparent;
+    color: var(--text-muted);
+}
+
+/* Cuadro de color del cultivo, dentro del botón de la paleta y de cada chip del
+   recuento. Es la MISMA muestra en los dos sitios: lo que eliges arriba tiene
+   que reconocerse abajo sin leer. */
+.pintor__muestra {
+    display: inline-block;
+    flex-shrink: 0;
+    width: 0.85rem;
+    height: 0.85rem;
+    border-radius: var(--radius-xs, 3px);
+    border: 1px solid rgba(0, 0, 0, 0.18);
+}
+
+.pintor__cuenta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.5rem;
+    min-height: 2rem;
+}
+
+/* Ahora son BOTONES (tocar quita ese cultivo de todos sus mecates, ver
+   `borrarGrupo` en PintorMecates.jsx) — `cursor: pointer` para que se note.
+   La tachita hereda el color del texto del chip (`currentColor`), que sale de
+   tokens y por tanto acompaña al tema; con un gris fijo se perdía en oscuro. */
+.pintor__chip {
+    margin: 0;
+    height: auto;
+    padding: 0.25rem 0.6rem;
+    font-size: 0.78rem;
+    cursor: pointer;
+}
+
+.pintor__chip ion-icon {
+    margin-inline-start: 0.3rem;
+    font-size: 0.85rem;
+    color: currentColor;
+    opacity: 0.8;
+}
+
+.pintor__chip ion-label {
+    margin-inline-start: 0.35rem;
+}
+
+/* Ficha con las medidas del mecate señalado (PintorMecates.jsx). Flota abajo
+   sobre el mini-mapa: ahí no tapa la zona que se está mirando ni la paleta.
+   Solo aparece con el pincel soltado — con un cultivo armado cada toque es una
+   pincelada y esto sería ruido. */
+/* Flota SOBRE el mecate señalado, anclada por su base a ese punto (la posición
+   la escribe el JS). Antes vivía pegada abajo y no se sabía a qué cuadro se
+   refería; encima del propio mecate sí — es el mismo recurso que usa un juego
+   para marcar el objeto con el que puedes interactuar.
+
+   z-index 4: POR DEBAJO de los controles del mapa (zoom, brújula, vista 3D,
+   "Partir en 4", todos en 5-6). La ficha es informativa y aparece sola al pasar
+   por encima; los controles son la única forma de manejar el mapa, así que si
+   se solapan tiene que ganar el control — al revés, la ficha tapaba el zoom y
+   no había manera de apartarla (reportado con captura). */
+.pintor__medidas {
+    position: absolute;
+    z-index: 4;
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    /* Se centra sobre el punto con `margin-inline-start` negativo a la mitad de
+       su propio ancho — `translateX` está prohibido (§1.4) y aquí `inset` +
+       margen automático no vale, porque el anclaje es un punto, no el
+       contenedor. `max-content` fija el ancho para que ese cálculo sea
+       estable. */
+    width: max-content;
+    margin-inline-start: -3.5rem;
+    padding: 0.3rem 0.7rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface-solid);
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-sm);
+    font-size: 0.78rem;
+    pointer-events: none;
+    animation: leyenda-aparece 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.pintor__medidas-area,
+.pintor__medidas-nota {
+    color: var(--text-muted);
+}
+
+.pintor__medidas-nota {
+    font-size: 0.7rem;
+}
+
+/* ── Chip elegido: equis y animación ─────────────────────────────────────────
+   La equis solo la lleva el activo (ver PintorMecates.jsx): es la señal de que
+   ese se puede soltar.
+
+   `color: currentColor` y NO un color propio: así hereda el del texto del chip,
+   que ya está resuelto por tokens para cada tema —claro, oscuro y alto
+   contraste— y para cada estado. Con un gris fijo, la tacha se perdía sobre el
+   relleno del chip activo en claro y quedaba casi invisible en oscuro
+   (reportado: "no contrastan, no se ajustan según el tema, no usan token").
+
+   La opacidad sube a 0.85: es una acción secundaria, pero tiene que verse. */
+.pintor__pincel-quitar {
+    margin-inline-start: 0.35rem;
+    font-size: 0.9rem;
+    color: currentColor;
+    opacity: 0.85;
+}
+
+/* El cambio de estado se ANIMA. Antes el relleno aparecía y desaparecía de
+   golpe y no quedaba claro que hubiera pasado algo al tocar; con la transición
+   el chip "se enciende" y se lee como respuesta al toque.
+
+   Solo color y peso: nada de mover la caja, o la fila entera bailaría cada vez
+   que se elige un cultivo. */
+.pintor__pincel {
+    transition:
+        background 160ms ease,
+        color 160ms ease,
+        border-color 160ms ease;
+}
+
+/* Pulso corto al marcarlo, para que el cambio tenga cuerpo. Escala uniforme,
+   sin `translate` (§1.4), y sobre el propio chip — no empuja a los vecinos
+   porque la escala no ocupa espacio de layout. */
+@keyframes pintor-pincel-marca {
+    from { transform: scale(0.94); }
+    60%  { transform: scale(1.04); }
+    to   { transform: scale(1); }
+}
+
+.pintor__pincel--activo {
+    animation: pintor-pincel-marca 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pintor__pincel--activo {
+        animation: none;
+    }
+}
+
+/* ── Botón "Partir en 4": icono MÁS etiqueta ─────────────────────────────────
+   Deja de ser un cuadrado con un glifo suelto y pasa a ser una pastilla con
+   texto. Un glifo por sí solo no dice "esto parte el mecate en cuatro", y el
+   `title` solo lo ve quien tiene ratón y espera encima — en táctil no existe.
+   Con la palabra al lado se entiende de un vistazo en cualquier aparato. */
+.pintor__control--expandir {
+    width: auto;
+    gap: 0.35rem;
+    padding: 0 0.6rem;
+    border-radius: var(--radius-pill);
+}
+
+.pintor__control-texto {
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+/* Los controles propios del mini-mapa (vista 3D, "Partir en 4") comparten el
+   material de iOS con los del mapa grande: translúcidos con desenfoque, en vez
+   de bloques opacos. Sin esto se veían como fichas pegadas encima mientras los
+   de MapLibre —el zoom y la brújula, en la misma esquina— sí eran de vidrio.
+   Acotado a `html.ios`, igual que en MapView.css (§14). */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html.ios .pintor__control {
+        background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
+        backdrop-filter: saturate(180%) blur(20px) brightness(1.35);
+        -webkit-backdrop-filter: saturate(180%) blur(20px) brightness(1.35);
+    }
+
+    /* "Partir en 4" es una ACCIÓN, no un interruptor de vista: conserva el
+       relleno de marca para distinguirse, solo que también translúcido. */
+    html.ios .pintor__control--expandir {
+        background: color-mix(in srgb, var(--ion-color-primary) 82%, transparent);
+    }
+}
+
+/* Los controles de MapLibre (zoom, brújula) traen un z-index bajo de fábrica y
+   quedaban por debajo de la ficha de medidas, que los tapaba. Se suben al
+   mismo nivel que los controles propios (5): la ficha informa, los controles
+   manejan el mapa — si compiten, mandan los controles. */
+.pintor__mapa .maplibregl-ctrl-top-right,
+.pintor__mapa .maplibregl-ctrl-top-left,
+.pintor__mapa .maplibregl-ctrl-bottom-right,
+.pintor__mapa .maplibregl-ctrl-bottom-left {
+    z-index: 5;
+}
+
+/* "Quitar" — suelta el mecate señalado. Va junto a "Partir en 4", en la misma
+   esquina, porque las dos son acciones sobre el mismo mecate: una lo trabaja y
+   la otra lo suelta.
+
+   Superficie neutra y no de marca: soltar la selección es deshacer, no la
+   acción principal (§1.2 — el relleno de color se reserva para lo que manda). */
+/* ARRIBA AL CENTRO, no abajo a la izquierda. Abajo chocaba con el botón de
+   vista y quedaba lejos del mecate que estás mirando; arriba al centro está
+   en el eje de la mirada y no tapa la esquina donde suele caer la ficha de
+   medidas. Se centra con `inset` + margen automático — `translateX` está
+   prohibido (§1.4). */
+.pintor__control--soltar {
+    top: 0.6rem;
+    bottom: auto;
+    /* Centrado con `inset` + margen automático (§1.4 prohíbe `translateX`).
+       `fit-content` va DESPUÉS de cualquier otra declaración de `width`: había
+       un `width: auto` más abajo en este mismo bloque que la pisaba, y con
+       `left: 0; right: 0` eso estiraba el botón de borde a borde, tapando el
+       zoom y el selector de vista (reportado con captura). */
+    left: 0;
+    right: 0;
+    margin-inline: auto;
+    gap: 0.3rem;
+    padding: 0 0.6rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface-solid);
+    color: var(--text-strong);
+    width: fit-content;
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html.ios .pintor__control--soltar {
+        background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
+    }
+}
+
+/* "Quitar" se queda SIEMPRE centrado arriba, tenga o no compañía: "Partir en
+   4" vive abajo a la izquierda y no compiten por el sitio. */
+
+/* ── Entrada y salida de los controles del mecate ────────────────────────────
+   "Quitar" y "Partir en 4" aparecían y desaparecían de golpe. Ahora los dos
+   están MONTADOS siempre (ver PintorMecates.jsx) y se turnan por clase, que es
+   lo que permite animar también la salida: lo que React quita del árbol ya no
+   está para animarlo.
+
+   ── Por qué `@keyframes` y no `transition` ──────────────────────────────────
+   La primera versión iba con transiciones y NO se veía nada (reportado dos
+   veces). El motivo: `--dentro` no declaraba opacidad ni escala —contaba con
+   que valieran su valor inicial— y una transición necesita que las dos puntas
+   estén escritas para arrancar de forma fiable. Con `@keyframes` el disparador
+   es otro y no depende de eso: al cambiar la clase cambia `animation-name`, y
+   un nombre nuevo REINICIA la animación siempre. `both` deja fijado el
+   fotograma final, así que el botón se queda como acabó.
+
+   La receta es la de §11 —opacidad + escala + desenfoque desde `--fx-blur`, con
+   sobrepaso al 60%—, entrando en `--lq-dur-in` y saliendo en `--lq-dur-out`:
+   entrar es una invitación, salir es quitarse de en medio. */
+@keyframes pintor-ctrl-entra {
+    0% {
+        opacity: 0;
+        transform: scale(0.88);
+        filter: blur(var(--fx-blur, 10px));
+    }
+
+    60% {
+        opacity: 1;
+        /* El sobrepaso: se pasa un pelo y vuelve. Es de donde sale la sensación
+           de materia que cuaja en vez de una caja que aparece. */
+        transform: scale(1.04);
+        filter: blur(0);
+    }
+
+    100% {
+        opacity: 1;
+        transform: scale(1);
+        filter: blur(0);
+    }
+}
+
+@keyframes pintor-ctrl-sale {
+    0% {
+        opacity: 1;
+        transform: scale(1);
+        filter: blur(0);
+    }
+
+    100% {
+        opacity: 0;
+        transform: scale(0.88);
+        filter: blur(var(--fx-blur, 10px));
+    }
+}
+
+.pintor__control--dentro {
+    animation: pintor-ctrl-entra var(--lq-dur-in, 0.55s) var(--lq-in, cubic-bezier(0.22, 0.61, 0.36, 1)) both;
+}
+
+.pintor__control--fuera {
+    animation: pintor-ctrl-sale var(--lq-dur-out, 0.3s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1)) both;
+    /* De que no se pueda pulsar ni tabular se encargan esto y el atributo
+       `inert` del botón (ver PintorMecates.jsx). Nada de `visibility: hidden`:
+       se probó y dejaba la entrada clavada en opacidad 0 —el cambio de
+       visibilidad y el de opacidad caían en el mismo recálculo de estilo—. */
+    pointer-events: none;
+}
+
+/* Cada uno crece desde su propio borde: el "anclaje sagrado" de §11 — el borde
+   por el que vive queda clavado. */
+.pintor__control--soltar {
+    transform-origin: top center;
+}
+
+.pintor__control--expandir {
+    transform-origin: bottom left;
+}
+
+/* Reducir movimiento: sin escala ni desenfoque, solo el fundido. */
+@media (prefers-reduced-motion: reduce) {
+    .pintor__control--dentro {
+        animation: pintor-ctrl-fundido 140ms ease both;
+    }
+
+    .pintor__control--fuera {
+        animation: pintor-ctrl-fundido 140ms ease both reverse;
+    }
+}
+
+@keyframes pintor-ctrl-fundido {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+/* ── Material de iOS para las acciones sobre el mecate ───────────────────────
+   Se reportó que esta zona "solo tiene de iOS las animaciones". Lo que la
+   delataba era el relleno: "Partir en 4" era un bloque de color macizo con
+   texto blanco —vocabulario de Material, el botón de acción destacado— cuando
+   en iOS una acción sobre un mapa es vidrio con la ETIQUETA en el color de
+   acento, no un bloque teñido. Es lo mismo que hacen Mapas o Fotos con sus
+   controles flotantes.
+
+   Solo cambia la piel iOS; en Material el relleno se queda, que allí sí es su
+   convención (§14). */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html.ios .pintor__control--expandir {
+        background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
+        color: var(--ion-color-primary);
+    }
+}
+
+/* Sin `@supports` el vidrio no existe y haría falta una superficie sólida —
+   pero la etiqueta sigue yendo en el color de acento, que es lo que la hace
+   leerse como iOS. */
+html.ios .pintor__control--expandir {
+    border-color: color-mix(in srgb, var(--ion-color-primary) 22%, transparent);
+    color: var(--ion-color-primary);
+}
+
+/* Texto de control de iOS: 13 px, semibold y con el interletrado ligeramente
+   cerrado que usa San Francisco a este tamaño. A 12 px y sin ajuste se leía
+   como una etiqueta de Material. */
+html.ios .pintor__control-texto {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+/* Píldoras de iOS: alto de control cómodo y esquinas de cápsula completa, no el
+   rectángulo redondeado de Material. */
+html.ios .pintor__control--soltar,
+html.ios .pintor__control--expandir {
+    height: 2rem;
+    padding: 0 0.75rem;
+}

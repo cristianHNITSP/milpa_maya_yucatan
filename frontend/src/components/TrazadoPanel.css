@@ -1,0 +1,321 @@
+/* Panel del modo "marcar parcela". Superficie sólida propia por la misma razón
+   que LeyendaVegetacion.css: vive sobre foto satelital, no sobre el fondo de la
+   app, así que no puede confiar en el contraste del tema.
+
+   Va ABAJO y centrado, no en una esquina: es el control activo mientras se
+   traza —el usuario va a tocarlo entre esquina y esquina— y en móvil el borde
+   inferior central es la zona que alcanza el pulgar. Las esquinas se quedan
+   para lo que solo informa. */
+.trazado-panel {
+    position: absolute;
+    bottom: var(--map-ctrl-bottom);
+    /* §1.4 prohíbe translate para posicionar. Se centra con inset + margen
+       automático, que además deja que el panel encoja solo en pantallas
+       estrechas en vez de desbordar. */
+    left: 0;
+    right: 0;
+    margin-inline: auto;
+    /* Tamaño DINÁMICO: se ajusta a lo que hay dentro. Estuvo fijo un tiempo
+       para que no diera tumbos al cambiar el texto, pero el precio era un
+       panel siempre grande con hueco muerto. Ahora se ajusta y el cambio se
+       anima como una burbuja (ver la transición de abajo y TrazadoPanel.jsx),
+       que es lo que convierte el salto en algo intencionado. */
+    width: fit-content;
+    /* 30rem: los tres botones con su texto completo —"Salir", "Deshacer" y
+       "Dimensionar", que es el más largo— piden ese ancho para no truncarse.
+       Se probó con 24 y 26 y en ambos casos el último se cortaba. */
+    max-width: min(30rem, calc(100% - 2 * (var(--map-ctrl-size) + 1.5rem)));
+
+    z-index: 900;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    /* Aire mínimo: es un panel de mapa, no una tarjeta de contenido. Arriba
+       menos aún — la cifra ya trae su propio interlineado y el hueco extra se
+       veía como un margen suelto. */
+    padding: 0.2rem 0.6rem 0.1rem;
+    border-radius: var(--radius-md, 0.75rem);
+    background: var(--surface-solid);
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-md, var(--shadow-sm));
+}
+
+.trazado-panel__medida {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.1rem;
+    text-align: center;
+}
+
+.trazado-panel__cifra {
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--ion-text-color);
+}
+
+/* Mientras aún no hay superficie que medir, el texto es una INSTRUCCIÓN, no un
+   dato: se baja de tamaño y de peso para que no se lea como una cifra. */
+.trazado-panel__cifra--guia {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.trazado-panel__area,
+.trazado-panel__ayuda {
+    font-size: 0.75rem;
+    line-height: 1.25;
+}
+
+/* SIN alto reservado: el panel se ajusta a lo que haya (ver el comentario del
+   ancho). Lo que antes evitaba el salto —reservar hueco— ahora lo resuelve la
+   animación de burbuja. */
+.trazado-panel__ayuda {
+    text-align: center;
+}
+
+.trazado-panel__cifra {
+    text-align: center;
+}
+
+.trazado-panel__alerta {
+    font-size: 1.15rem;
+}
+
+.trazado-panel__acciones {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* `nowrap`, no `wrap`. Envolviendo, cuando los tres no cabían "Cerrar"
+       caía a una segunda fila Y se pegaba a la izquierda —el
+       `justify-content` de la fila no centra la última línea sobrante—, así
+       que se veía descolgado (reportado con captura). Sin envolver, los tres
+       se reparten la fila y el texto se encoge si hace falta. */
+    flex-wrap: nowrap;
+    gap: 0.15rem;
+}
+
+/* Los botones NO se encogen: cada uno ocupa lo que mide su texto.
+   Con `flex: 1 1 0` y `min-width: 0` se repartían la fila a partes iguales, y
+   en cuanto el panel no daba de sí el más largo —"Dimensionar"— se cortaba a
+   media palabra (reportado con captura). Un botón con el texto truncado no
+   dice lo que hace, que es justo su único trabajo.
+   El panel es de ancho ajustable (ver arriba), así que crece hasta caberlos. */
+.trazado-panel__acciones ion-button {
+    flex: 0 0 auto;
+}
+
+/* En pantalla estrecha el panel ocupa el ancho disponible: con tres botones y
+   la medida, encogerlo a `fit-content` lo dejaba en dos líneas apretadas. */
+/* ── Móvil: a todo el ancho disponible ───────────────────────────────────────
+   En pantalla estrecha el panel se estira de borde a borde en vez de ajustarse
+   al texto. Dos motivos: con `fit-content` quedaba una tarjeta angosta con
+   márgenes muertos a los lados, y sobre todo los tres botones no cabían en una
+   fila y "Cerrar" se caía a una segunda línea (reportado con captura).
+
+   El ancho lo manda el CSS aquí, no el JS de la burbuja (ver TrazadoPanel.jsx:
+   en este ancho solo escribe el alto). Como el ancho ya no cambia, la burbuja
+   anima únicamente la altura, que es lo único que varía. */
+@media (max-width: 30rem) {
+    .trazado-panel {
+        width: auto;
+        max-width: none;
+        left: 0.75rem;
+        right: 0.75rem;
+        margin-inline: 0;
+    }
+}
+
+/* ── Entrada del panel ───────────────────────────────────────────────────────
+   La hace `map-modo-entra` (pages/MapPage.css), junto con la del botón
+   "Marcar parcela" — son los dos lados del mismo cambio de modo y comparten
+   animación a propósito.
+
+   Se probó con `lq-sheet` del sistema y no valía: `ios-overlays.css` la anula
+   en iOS con más especificidad, así que el panel se quedaba sin entrada
+   justamente en la piel que se está usando (medido: `animation: none`).
+
+   Sigue sin escribirse una animación propia AQUÍ:
+
+     · §1.5 — si ya existe la pieza, se usa esa.
+     · §1.4/§11 — `translate*` está PROHIBIDO en toda la app. Un primer intento
+       hacía `translateY(12px)` para que el panel "subiera", que es justo lo que
+       la guía prohíbe: el panel debe quedar CLAVADO por su borde inferior
+       (`transform-origin: bottom center`) y enfocarse en su sitio con escala +
+       blur + opacidad, no deslizarse desde fuera.
+     · §11 — el liquid glass es identidad de Material; en iOS lo apaga
+       theme/ios-overlays.css y manda la transición nativa. Con la clase del
+       sistema eso sale gratis; con una animación propia habría que repetir esa
+       excepción a mano y se acabaría desincronizando.
+*/
+
+/* ── La cifra cambia con transición ──────────────────────────────────────────
+   Cada esquina que tocas cambia el número. Sin transición el salto era brusco
+   y no quedaba claro que fuera consecuencia de tu toque; con un pulso corto se
+   lee como "esto acaba de actualizarse". La clave `key` del elemento en
+   TrazadoPanel.jsx fuerza el remontaje para que la animación vuelva a correr
+   en cada cambio. */
+@keyframes trazado-cifra-pulso {
+    from {
+        opacity: 0.35;
+        transform: scale(0.94);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+.trazado-panel__cifra {
+    animation: trazado-cifra-pulso 180ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* ── Material de iOS ─────────────────────────────────────────────────────────
+   En iOS un panel flotante sobre contenido es VIDRIO: superficie translúcida
+   que desenfoca lo que tiene detrás, no una tarjeta opaca pegada encima. Es el
+   mismo material que ya usa la barra de pestañas de esta app (TabPill.css), así
+   que además unifica el lenguaje de los dos elementos flotantes.
+
+   Se conserva un fondo bastante opaco (0.82) porque debajo hay foto satelital
+   de cualquier color y el contraste del texto no puede depender de ella.
+
+   Solo `html.ios`. En Material la superficie sólida es lo correcto. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html.ios .trazado-panel {
+        background: color-mix(in srgb, var(--surface-solid) 82%, transparent);
+        backdrop-filter: saturate(180%) blur(20px);
+        -webkit-backdrop-filter: saturate(180%) blur(20px);
+    }
+}
+
+/* Reducir movimiento (Accesibilidad y preferencia del sistema): el panel sigue
+   apareciendo y la cifra sigue actualizándose, pero sin desplazamiento ni
+   escala. Nada de información se pierde — lo que se quita es el adorno. */
+@media (prefers-reduced-motion: reduce) {
+    .trazado-panel,
+    .trazado-panel__cifra {
+        animation: none;
+    }
+}
+
+/* ── Piel iOS: barra de acciones, no botones de Material ─────────────────────
+   Lo que más delataba el panel como Material eran los botones: dos en gris
+   apagado y uno relleno de color de marca. En iOS los controles de una barra
+   flotante son TEXTO en azul del sistema, sin relleno y sin caja; el principal
+   se distingue por el PESO, no por un bloque de color.
+
+   Se acota a `html.ios` — en Material el relleno de marca es su vocabulario y
+   se queda igual (§14). Solo se tocan tokens de color y peso: la forma y la
+   animación las sigue poniendo Ionic. */
+html.ios .trazado-panel__acciones ion-button {
+    --color: #007aff;
+    --background: transparent;
+    --background-hover: transparent;
+    --background-activated: transparent;
+    --box-shadow: none;
+    font-weight: 400;
+}
+
+/* El principal, en negrita. Es como iOS marca la acción por defecto de una
+   barra —igual que "Guardar" en una hoja modal— en vez de rellenarla de
+   color. */
+html.ios .trazado-panel__acciones ion-button:last-child {
+    font-weight: 600;
+}
+
+/* Deshabilitado: gris del sistema, no el azul atenuado. */
+html.ios .trazado-panel__acciones ion-button.button-disabled {
+    --color: var(--text-muted);
+}
+
+html.ios.ion-palette-dark .trazado-panel__acciones ion-button {
+    --color: #0a84ff;
+}
+
+/* En iOS la fila lleva su separador superior. El reparto a lo ancho ya lo hace
+   el `flex: 1` de cada botón, así que aquí NO se usa `space-between`: con la
+   fila envolviendo, ese reparto dejaba la última línea pegada a la izquierda. */
+html.ios .trazado-panel__acciones {
+    gap: 0;
+    padding-top: 0.15rem;
+    border-top: 1px solid var(--border-light);
+}
+
+/* Hueco del icono de alerta, reservado siempre (ver TrazadoPanel.jsx): sin
+   esto el panel crecía de golpe al aparecer el aviso, justo cuando el usuario
+   está apuntando a una esquina. */
+.trazado-panel__alerta--vacia {
+    visibility: hidden;
+}
+
+/* ── Burbuja: el cambio de tamaño se ANIMA ───────────────────────────────────
+   El panel se ajusta a su contenido, así que crece y encoge al cambiar el
+   texto. Sin animar, eso es un salto seco que da tumbos justo mientras estás
+   apuntando a una esquina; animado, se lee como una burbuja que se acomoda.
+
+   `width`/`height` no se pueden transicionar desde `auto`, así que el valor
+   concreto lo mide y lo escribe el JS (TrazadoPanel.jsx) — aquí solo vive la
+   curva.
+
+   La curva SOBREPASA y vuelve (el 1.56): es lo que da la sensación de materia
+   elástica en vez de una caja que se estira. Misma idea que el muelle de la
+   pastilla de pestañas, resuelta con una curva porque aquí basta.
+
+   §1.4 se respeta: solo se anima el TAMAÑO de la caja, ningún `translate`. */
+.trazado-panel {
+    transition:
+        width 340ms cubic-bezier(0.34, 1.56, 0.64, 1),
+        height 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    overflow: hidden;
+}
+
+/* Primer pintado: sin transición, o el panel crecería desde cero al abrirse y
+   se pisaría con su entrada `lq-sheet`. La clase la quita el JS tras medir. */
+.trazado-panel--sin-animar {
+    transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .trazado-panel {
+        transition: none;
+    }
+}
+
+/* ── El contenido se mide a su ancho NATURAL, no al del panel ────────────────
+   Aquí estaba el fallo de la burbuja. El envoltorio que se observa vive DENTRO
+   del panel, así que heredaba su ancho — y ese ancho lo está animando el JS.
+   El resultado era un bucle: el panel encoge un poco → el texto se reajusta a
+   ese ancho menor → el observador mide menos → el JS escribe un ancho aún más
+   pequeño → … Se veía como un panel que se estrangulaba solo y partía los
+   botones en varias líneas.
+
+   Con `max-content` el envoltorio se dispone a su ancho intrínseco, sin
+   importar lo que mida el panel en ese instante. Su medida deja de depender de
+   la animación y el bucle desaparece: el panel tiene un destino fijo al que
+   llegar.
+
+   El `max-width` replica el del panel para que en pantalla estrecha siga
+   envolviendo en vez de desbordar. */
+.trazado-panel__cont {
+    width: max-content;
+    max-width: min(26rem, calc(100vw - 2 * (var(--map-ctrl-size) + 1.5rem) - 1.2rem));
+}
+
+/* ── Móvil: el envoltorio ocupa el panel entero ──────────────────────────────
+   VA AL FINAL DEL ARCHIVO A PROPÓSITO. La regla base le da `width: max-content`
+   (para romper el bucle de medición de la burbuja) y estaba declarada DESPUÉS
+   de la media query, así que la pisaba: en móvil el envoltorio seguía midiendo
+   lo que ocupa el texto y la fila de botones quedaba desviada 65 px a la
+   izquierda dentro de un panel de ancho completo (medido).
+
+   Aquí, después, gana la media query. En este ancho el JS no escribe el ancho
+   del panel (ver TrazadoPanel.jsx), así que no hay bucle que romper y el
+   envoltorio puede ocupar todo. */
+@media (max-width: 30rem) {
+    .trazado-panel__cont {
+        width: auto;
+        max-width: none;
+    }
+}

@@ -1,6 +1,10 @@
 // Test punto-en-polígono por ray-casting (algoritmo even-odd).
 // ring: array de [lng, lat]. Devuelve true si [lng,lat] está dentro del anillo.
-const pointInRing = (lng, lat, ring) => {
+//
+// Se exporta porque lo necesita también utils/rejillaMecates.js para decidir qué
+// celdas de mecate caen dentro de la parcela. Es la MISMA prueba que valida que
+// un punto esté en Yucatán, y tenerla dos veces sería pedir que se separen.
+export const pointInRing = (lng, lat, ring) => {
     let inside = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
         const [xi, yi] = ring[i];

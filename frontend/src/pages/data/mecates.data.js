@@ -5,6 +5,12 @@
 // `coords` [lng, lat] dentro de Yucatán (para el mini-mapa).
 // `hsp` = horas sol pico promedio del municipio (climatología).
 // `mantenimientoDias` = limpieza sugerida estimada por clima (recomendación).
+// `precipitacionMm` = precipitación promedio de temporada de lluvias
+// (mm/mes, climatología NASA PRECTOTCORR — el backend YA la calcula en
+// app/gis/interpolacion.py::interpolar_precipitacion y la usa para el
+// déficit hídrico del riego, pero no se le enseñaba al usuario). Pedido
+// explícito: que el agricultor vea cuánto llueve en su zona al dimensionar,
+// no solo el número que sale de ahí (el déficit).
 
 export const parcelas = [
     {
@@ -16,6 +22,7 @@ export const parcelas = [
         areaM2: 5000, // 0.5 ha
         cicloRiego: 'Goteo',
         hsp: 5.6,
+        precipitacionMm: 145,
         estadoProyecto: 'Dimensionado',
         mantenimientoDias: 90,
         propuesta: {
@@ -36,6 +43,7 @@ export const parcelas = [
         areaM2: 4000, // 0.4 ha
         cicloRiego: 'Goteo',
         hsp: 5.8,
+        precipitacionMm: 135,
         estadoProyecto: 'Borrador',
         mantenimientoDias: 75,
         propuesta: {
@@ -56,6 +64,7 @@ export const parcelas = [
         areaM2: 8000, // 0.8 ha
         cicloRiego: 'Aspersión',
         hsp: 5.5,
+        precipitacionMm: 152,
         estadoProyecto: 'Dimensionado',
         mantenimientoDias: 60,
         propuesta: {
@@ -76,6 +85,7 @@ export const parcelas = [
         areaM2: 4000, // 0.4 ha
         cicloRiego: 'Goteo',
         hsp: 5.4,
+        precipitacionMm: 168,
         estadoProyecto: 'Revisión',
         mantenimientoDias: 120,
         propuesta: {

@@ -1,0 +1,143 @@
+/* Alta de parcela por etapas (NuevaParcelaModal.jsx).
+
+   ── Progreso: un HILO, no una franja ────────────────────────────────────────
+   En iOS el progreso bajo una barra de navegación es una línea fina y discreta
+   —dice en qué punto vas sin competir con el título—. Con el alto por defecto
+   de Ionic y el color de marca a plena saturación se leía como una franja
+   decorativa pegada al toolbar, que es parte de lo que hacía que la pantalla
+   no pareciera iOS.
+
+   Acotado a `html.ios`: en Material la barra de progreso con peso propio SÍ es
+   su vocabulario (§14) y se queda como está. */
+html.ios .alta-parcela ion-progress-bar {
+    height: 2px;
+    /* Canal casi invisible: en iOS lo que informa es la parte llena, no el
+       riel. Un riel marcado convierte la línea en un elemento más. */
+    --background: var(--border-light);
+}
+
+/* El contenido arranca separado del hilo de progreso: pegado, la primera
+   tarjeta parecía colgar de la barra. */
+html.ios .alta-parcela ion-content {
+    --padding-top: 0.35rem;
+}
+
+/* ── Transición direccional entre pasos ──────────────────────────────────────
+   Al pulsar "Continuar" o "Atrás" el contenido cambiaba de golpe y no había
+   nada que dijera hacia dónde te movías dentro del flujo.
+
+   ⚠️ USA `translateX`, que §1.4 prohíbe en toda la app. Es una EXTENSIÓN
+   deliberada de la excepción ya documentada en §14.6, y por el motivo que ese
+   mismo apartado da con todas las letras:
+
+       "una transición de PÁGINA tiene que decir de qué lado viene el
+        contenido, y eso no se comunica con escala ni con opacidad"
+
+   Un primer intento lo resolvió con `transform-origin` + escala, para no tocar
+   la regla: el paso nuevo crecía desde su borde derecho al avanzar y desde el
+   izquierdo al retroceder. No se percibía dirección ninguna (probado), que es
+   exactamente lo que §14.6 anticipa. Un paso de un asistente es el mismo caso
+   que una pestaña: contenido hermano que se sustituye, con un orden claro.
+
+   La prohibición sigue en pie para todo lo demás — hover, focus, elevación de
+   tarjetas, entradas liquid glass. Esto es transición de contenido, nada más.
+
+   28px es el mismo desplazamiento que usa la transición entre pestañas
+   (utils/transicionTabs.js): un acento que dice "hacia dónde", no un carrusel. */
+@keyframes alta-paso-adelante {
+    from {
+        opacity: 0;
+        transform: translateX(28px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes alta-paso-atras {
+    from {
+        opacity: 0;
+        transform: translateX(-28px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+.alta-parcela__paso--adelante {
+    animation: alta-paso-adelante 260ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.alta-parcela__paso--atras {
+    animation: alta-paso-atras 260ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* Reducir movimiento: sin desplazamiento, solo un fundido corto. Se pierde la
+   pista de dirección, que es justo lo que esta preferencia pide sacrificar. */
+@media (prefers-reduced-motion: reduce) {
+    .alta-parcela__paso--adelante,
+    .alta-parcela__paso--atras {
+        animation: alta-paso-fundido 140ms ease;
+    }
+}
+
+@keyframes alta-paso-fundido {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+/* Hueco reservado mientras la transición del paso asienta y todavía no se ha
+   montado el mini-mapa (ver NuevaParcelaModal.jsx). Mismo alto que el mapa
+   —46vh, el valor de `.pintor__mapa`— para que al aparecer no empuje nada. */
+.alta-parcela__reserva {
+    height: 46vh;
+    min-height: 15rem;
+    border-radius: var(--radius-md, 0.75rem);
+    background: var(--surface-sunken);
+}
+
+/* ── La hoja en escritorio ───────────────────────────────────────────────────
+   Ionic centra los modales grandes como una tarjeta flotante con márgenes a los
+   lados. Aquí se prefiere la HOJA a pantalla completa también con ratón: cabe
+   más información de un vistazo y no se lee como una ventanita encima del mapa
+   (reportado: "salía más info y no estabas como en un modal flotante").
+
+   Se aplica desde 768px, que es donde Ionic empieza a encoger el modal. */
+@media (min-width: 768px) {
+    ion-modal.alta-parcela {
+        --width: 100%;
+        --height: 100%;
+        --max-width: 100%;
+        --border-radius: 0;
+    }
+}
+
+/* ── El asa, con diana de sobra ──────────────────────────────────────────────
+   Con el dedo el asa se agarra por aproximación; con un puntero hay que
+   ACERTARLA, y la de fábrica es una barrita de 5px de alto. De ahí que
+   arrastrar con ratón se sintiera torpe.
+
+   No se agranda la barra —eso cambiaría el aspecto—, se agranda la ZONA
+   sensible con un pseudo-elemento invisible que la rodea: 22px arriba y abajo,
+   de borde a borde. La barra se ve igual y se agarra al primer intento. */
+/* OJO: nada de `position: relative` aquí. El asa de Ionic ya viene
+   `position: absolute` con `left: calc(50% - 18px)`, y pisarle la posición la
+   mandaba a la esquina superior izquierda (visto en captura). Al ser ya un
+   elemento posicionado, el `::before` de abajo se ancla a ella sin ayuda. */
+ion-modal.alta-parcela::part(handle)::before {
+    content: '';
+    position: absolute;
+    inset: -22px 0;
+}
+
+/* El cursor dice que eso se arrastra, que en escritorio es la única pista de
+   que la hoja se puede bajar — con el dedo se descubre tirando, con ratón no. */
+ion-modal.alta-parcela::part(handle) {
+    cursor: grab;
+}
+
+ion-modal.alta-parcela::part(handle):active {
+    cursor: grabbing;
+}
