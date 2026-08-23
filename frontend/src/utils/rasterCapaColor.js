@@ -1,27 +1,23 @@
 // Capa de datos GIS (irradiación/precipitación/ET0/evaporación/nivel
-// freático/aptitud) como RELIEVE REAL, no como cubos discretos.
+// freático/aptitud) como TINTE DE COLOR PLANO — 2D, no relieve.
 //
-// Primer intento (descartado): una celda GeoJSON por cuadro de la grilla,
-// extruida con `fill-extrusion` — un "cubo 3D por chunk". Se veía bien de
-// cerca pero era, literalmente, eso: prismas planos de paredes verticales,
-// nunca una ladera. Pedido explícito: relieve tipo MONTAÑA, continuo.
+// Historial (por si se retoma el relieve más adelante): esto empezó como
+// celdas GeoJSON extruidas (`fill-extrusion`, un "cubo 3D por chunk"), pasó
+// a fusionarse en el propio DEM del terreno (ladera continua, tipo
+// montaña, mismo criterio DTM+dato=DSM que usa la vegetación en
+// utils/relieveVegetacion.js) y ahora vuelve a 2D a pedido — el archivo
+// `utils/relieveVegetacion.js` documenta la técnica de fusión por si algún
+// día se reactiva. Este archivo YA NO toca `terrain`/hillshade en absoluto:
+// es una fuente `raster` normal, plana, independiente del relieve real que
+// el mapa muestre debajo (desnudo o fusionado con dosel).
 //
-// La técnica correcta para eso ya existe en este mismo proyecto:
-// utils/relieveVegetacion.js fusiona la altura de dosel al DEM real para
-// que MapLibre construya la malla 3D con los bultos ya integrados — DTM +
-// CHM = DSM. Aquí es la misma idea con una tercera fuente: DTM + "bulto de
-// dato climático" = una superficie que MapLibre ilumina y sombrea con su
-// PROPIO hillshade — relieve de verdad, con laderas, no escalones.
-//
-// Dos tiles por z/x/y, como dosel/terreno hoy:
-//   · raster-relieve-dem://   — terrain-rgb: elevación real + bulto (geometría)
-//   · raster-relieve-color:// — RGBA: tinte de color por valor (lo que se ve)
-//
-// El bulto es continuo porque se muestrea con INTERPOLACIÓN BILINEAL sobre
-// la grilla cruda de ~800 celdas que ya manda el backend (metadata.grid,
-// ver utils/gisRasterDatos.js) — cada píxel del DEM (hasta 256×256 por
-// tile) cae entre cuatro centros de celda reales y se mezcla suave entre
-// ellos, en vez de heredar el valor plano de "su" celda.
+// La mitad "pesada" de la versión anterior —pedir el DEM, decodificar su
+// PNG, sumarle el bulto, re-codificarlo— desapareció entera: ya no hace
+// falta ninguna de las dos, así que cambiar de variable o prenderla/apagarla
+// nunca más dispara una recarga de terreno (antes sí, con esas laderas).
+// Lo único que queda por tile es: máscara de Yucatán (cacheada, ver
+// mascaraTile) + interpolación bilineal sobre la grilla + un color por
+// píxel — la parte barata de siempre.
 //
 // El recorte a Yucatán (no la península) se hace AQUÍ, píxel por píxel,
 // contra el mismo polígono real que ya usa pages/MapPage.jsx para validar
@@ -32,36 +28,16 @@
 // resultado se cachea — ver mascaraTile().
 import maplibregl from 'maplibre-gl';
 import yucatanFrontera from '../pages/data/yucatan-frontera.json';
-import { resolverTileElevacion } from './relieveHybrid';
 import { obtenerCapaRaster } from './gisRasterDatos';
-import { colorEnRampa, ALTURA_BUMP_MAX_M } from './rasterColorRampas';
+import { colorEnRampa } from './rasterColorRampas';
 import { registrarSolicitud, registrarResuelto } from './progresoCarga';
 
-// Misma fórmula que el resto del terreno (backend/scripts/inegi_cem.py,
-// relieveHybrid.js, relieveVegetacion.js) — el tile fusionado tiene que
-// quedar codificado EXACTO igual que uno de terreno normal.
-const BASE = -10000;
-const INTERVAL = 0.1;
-function encodeMapbox(elevacion) {
-    const valor = Math.round((elevacion - BASE) / INTERVAL);
-    return [Math.floor(valor / 65536) % 256, Math.floor(valor / 256) % 256, valor % 256];
-}
-const decodeMapbox = (r, g, b) => BASE + (r * 65536 + g * 256 + b) * INTERVAL;
-
-async function decodificarPng(buffer) {
-    const bitmap = await createImageBitmap(new Blob([buffer]));
-    const lienzo = new OffscreenCanvas(bitmap.width, bitmap.height);
-    const ctx = lienzo.getContext('2d');
-    ctx.drawImage(bitmap, 0, 0);
-    return ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-}
-
-// Para una fuente `type: 'raster'` (el tinte de color, no el DEM) MapLibre
-// espera bytes de imagen reales, no `{ data: null }` — con null el tile
-// queda "pendiente" para siempre en el tracking interno de la fuente y
-// `isSourceLoaded` nunca pasa a true (mismo bug ya documentado y corregido
-// en utils/dosel.js). Un PNG transparente es equivalente a "sin dato" pero
-// sí es una respuesta que MapLibre da por cerrada.
+// MapLibre espera bytes de imagen reales para una fuente `type: 'raster'`,
+// no `{ data: null }` — con null el tile queda "pendiente" para siempre en
+// el tracking interno de la fuente y `isSourceLoaded` nunca pasa a true
+// (mismo bug ya documentado y corregido en utils/dosel.js). Un PNG
+// transparente es equivalente a "sin dato" pero sí es una respuesta que
+// MapLibre da por cerrada.
 async function pngTransparente() {
     const vacio = new OffscreenCanvas(256, 256);
     vacio.getContext('2d');
@@ -130,7 +106,9 @@ function pixelALngLat(z, x, y, px, py, ancho, alto) {
 // ── Muestreo bilineal de la grilla cruda ────────────────────────────────
 // Centros de celda en `lonMin + res/2 + i*res` (idéntico a make_grid() del
 // backend, ver _helpers.py) — de ahí el -0.5 al convertir lon/lat a índice
-// fraccionario de columna/fila.
+// fraccionario de columna/fila. Esto es lo que hace que el color se lea
+// como un degradado continuo entre las ~800 celdas reales y no como un
+// mosaico de cuadros: cada píxel se mezcla entre sus 4 celdas vecinas.
 function muestraGrilla(grid, lon, lat) {
     if (!grid) return null;
     const { ancho, alto, valores, lonMin, latMin, res } = grid;
@@ -151,63 +129,13 @@ function muestraGrilla(grid, lon, lat) {
 
 let registrado = false;
 
-export function registrarProtocoloRasterRelieve() {
+export function registrarProtocoloRasterColor() {
     if (registrado) return;
     registrado = true;
 
-    maplibregl.addProtocol('raster-relieve-dem', async (params) => {
-        const m = params.url.match(/raster-relieve-dem:\/\/([a-z0-9_]+)\/(\d+)\/(\d+)\/(\d+)/);
-        if (!m) throw new Error(`URL de raster-relieve-dem inválida: ${params.url}`);
-        const [, dimId, zs, xs, ys] = m;
-        const z = Number(zs), x = Number(xs), y = Number(ys);
-
-        registrarSolicitud();
-        let bytes = 0;
-        try {
-            const [demBuf, capa] = await Promise.all([
-                resolverTileElevacion(z, x, y),
-                obtenerCapaRaster(dimId),
-            ]);
-            if (!demBuf || !capa?.grid) return { data: null };
-            const mascara = mascaraTile(z, x, y);
-
-            const demImg = await decodificarPng(demBuf);
-            const ancho = demImg.width, alto = demImg.height;
-            const out = new OffscreenCanvas(ancho, alto);
-            const ctx = out.getContext('2d');
-            const outImg = ctx.createImageData(ancho, alto);
-            const dd = demImg.data, salida = outImg.data;
-
-            for (let py = 0; py < alto; py++) {
-                for (let px = 0; px < ancho; px++) {
-                    const p = py * ancho + px;
-                    const i = p * 4;
-                    const elevacion = decodeMapbox(dd[i], dd[i + 1], dd[i + 2]);
-                    let bulto = 0;
-                    if (mascara[p] > 0) {
-                        const [lon, lat] = pixelALngLat(z, x, y, px, py, ancho, alto);
-                        const valor = muestraGrilla(capa.grid, lon, lat);
-                        if (valor != null) {
-                            const t = capa.max > capa.min ? (valor - capa.min) / (capa.max - capa.min) : 0.5;
-                            bulto = t * ALTURA_BUMP_MAX_M;
-                        }
-                    }
-                    const [r, g, b] = encodeMapbox(elevacion + bulto);
-                    salida[i] = r; salida[i + 1] = g; salida[i + 2] = b; salida[i + 3] = 255;
-                }
-            }
-            ctx.putImageData(outImg, 0, 0);
-            const data = await (await out.convertToBlob({ type: 'image/png' })).arrayBuffer();
-            bytes = data.byteLength;
-            return { data };
-        } finally {
-            registrarResuelto(bytes);
-        }
-    });
-
-    maplibregl.addProtocol('raster-relieve-color', async (params) => {
-        const m = params.url.match(/raster-relieve-color:\/\/([a-z0-9_]+)\/(\d+)\/(\d+)\/(\d+)/);
-        if (!m) throw new Error(`URL de raster-relieve-color inválida: ${params.url}`);
+    maplibregl.addProtocol('raster-capa-color', async (params) => {
+        const m = params.url.match(/raster-capa-color:\/\/([a-z0-9_]+)\/(\d+)\/(\d+)\/(\d+)/);
+        if (!m) throw new Error(`URL de raster-capa-color inválida: ${params.url}`);
         const [, dimId, zs, xs, ys] = m;
         const z = Number(zs), x = Number(xs), y = Number(ys);
 
@@ -257,5 +185,4 @@ export function registrarProtocoloRasterRelieve() {
     });
 }
 
-export const rasterRelieveDemTiles = (dimensionId) => [`raster-relieve-dem://${dimensionId}/{z}/{x}/{y}`];
-export const rasterRelieveColorTiles = (dimensionId) => [`raster-relieve-color://${dimensionId}/{z}/{x}/{y}`];
+export const rasterColorTiles = (dimensionId) => [`raster-capa-color://${dimensionId}/{z}/{x}/{y}`];

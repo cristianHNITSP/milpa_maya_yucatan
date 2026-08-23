@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
+import { IonIcon } from '@ionic/react';
+import { removeOutline } from 'ionicons/icons';
 import { obtenerRasterCapa, onCambioRasterCapa } from '../utils/rasterCapaEstilo';
 import { obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
 import { gradienteCss } from '../utils/rasterColorRampas';
+import { LEYENDA_RASTER, estaPlegada, alternarPlegada, onCambioPlegadas } from '../utils/leyendasPlegadas';
 import './LeyendaRaster.css';
 
 // Se muestra SOLO mientras la capa de datos está activa — igual criterio que
@@ -30,13 +33,54 @@ const LeyendaRaster = () => {
         });
     }), []);
 
+    const [plegada, setPlegada] = useState(() => estaPlegada(LEYENDA_RASTER));
+    useEffect(() => onCambioPlegadas(() => setPlegada(estaPlegada(LEYENDA_RASTER))), []);
+
     if (!activo || !estado) return null;
     const { min, max, dimension } = estado;
     const dim = dimensionPorId(dimension.id);
     const fmt = (v) => (Number.isInteger(v) ? v : v.toFixed(1));
+    const alternar = () => alternarPlegada(LEYENDA_RASTER);
+
+    // Plegada: un botón del tamaño de un control de mapa. Se recuerda entre
+    // sesiones (utils/leyendasPlegadas.js) — plegarla es "ya me la sé", y
+    // tener que repetirlo en cada visita haría inútil el botón.
+    if (plegada) {
+        return (
+            <button
+                type="button"
+                className="leyenda-raster leyenda-raster--plegada"
+                onClick={alternar}
+                aria-label={`Mostrar referencia de color: ${dim.label}`}
+                title={dim.label}
+            >
+                {/* El propio gradiente de la variable, no un icono de capas:
+                    ese glifo ya es el del botón "Capas de datos" de la columna
+                    de controles y se leía como el mismo control repetido. El
+                    gradiente dice qué escala se está viendo. */}
+                <span
+                    className="leyenda-raster__gradiente"
+                    style={{ background: gradienteCss(dim.id) }}
+                    aria-hidden="true"
+                />
+            </button>
+        );
+    }
 
     return (
         <div className="leyenda-raster" role="note" aria-label={`Referencia de color: ${dim.label}`}>
+            <button
+                type="button"
+                className="leyenda-plegar"
+                onClick={alternar}
+                aria-label={`Ocultar referencia de color: ${dim.label}`}
+                title="Ocultar"
+            >
+                <IonIcon icon={removeOutline} aria-hidden="true" />
+            </button>
+            {/* Hueco a la derecha del título para que el botón de plegar no se
+                le monte encima cuando la etiqueta es larga ("Irradiación
+                solar"). */}
             <span className="leyenda-raster__titulo">{dim.label}</span>
             <div className="leyenda-raster__barra" style={{ background: gradienteCss(dim.id) }} aria-hidden="true" />
             <div className="leyenda-raster__extremos">

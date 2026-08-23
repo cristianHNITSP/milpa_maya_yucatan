@@ -20,7 +20,11 @@
     max-width: 11rem;
 }
 
+/* Hueco a la derecha para el botón de plegar, que va superpuesto en esa
+   esquina: sin él, una etiqueta larga ("Irradiación solar") se le metía
+   debajo. */
 .leyenda-raster__titulo {
+    padding-right: 1.35rem;
     font-size: 0.72rem;
     font-weight: 600;
     color: var(--text-strong);
@@ -53,4 +57,124 @@
 .ion-palette-high-contrast .leyenda-raster {
     border-width: 2px;
     border-color: var(--border-strong);
+}
+
+/* ── Botón de plegar ────────────────────────────────────────────────────────
+   Superpuesto en la esquina de la tarjeta, no en una cabecera propia: añadir
+   un título solo para colgar de él el botón haría la tarjeta más alta, justo
+   lo contrario de lo que se busca al poder plegarla.
+
+   `pointer-events: auto` porque la tarjeta los tiene desactivados (para no
+   robarle arrastres al mapa): la excepción es este botón, el único que sí se
+   toca. */
+.leyenda-plegar {
+    position: absolute;
+    top: 0.15rem;
+    right: 0.15rem;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.35rem;
+    height: 1.35rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-xs, 3px);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    cursor: pointer;
+    pointer-events: auto;
+    transition: background 140ms ease, color 140ms ease;
+}
+
+.leyenda-plegar:hover {
+    background: var(--tint-neutral, rgba(0, 0, 0, 0.06));
+    color: var(--text-strong);
+}
+
+/* Plegada: un botón cuadrado del tamaño de un control de mapa, en el MISMO
+   sitio donde estaba la tarjeta. Así al desplegarla vuelve a aparecer donde
+   estaba y no hay que buscarla. */
+.leyenda-raster--plegada {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--map-ctrl-size);
+    height: var(--map-ctrl-size);
+    padding: 0;
+    max-width: none;
+    gap: 0;
+    color: var(--text-strong);
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+/* El gradiente de la variable dentro del botón plegado: es la misma barra que
+   se ve al desplegar, en pequeño. */
+.leyenda-raster__gradiente {
+    display: block;
+    width: 1.15rem;
+    height: 1.15rem;
+    border-radius: var(--radius-xs, 3px);
+    border: 1px solid var(--border-light);
+}
+
+/* ── Animación al plegar y desplegar ─────────────────────────────────────────
+   Antes el cambio era instantáneo y se leía como un parpadeo: la tarjeta
+   desaparecía y aparecía un botón en su sitio, sin nada que conectara los dos
+   estados.
+
+   Escala + opacidad, SIN `translate` (§1.4 lo prohíbe en toda la app). El
+   `transform-origin` en la esquina inferior derecha —el borde por el que la
+   tarjeta está anclada— hace que crezca y encoja DESDE ahí, que es lo que
+   convierte el cambio en un plegado y no en un salto (§11, "anclaje sagrado").
+
+   Corta (160 ms): es un cambio de estado, no una entrada de pantalla. */
+@keyframes leyenda-aparece {
+    from {
+        opacity: 0;
+        transform: scale(0.92);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+/* Y el hueco que deja al plegarse se cierra con transición, no de golpe: en
+   pantalla estrecha las dos leyendas comparten columna (ver
+   pages/MapPage.css) y al plegar una, la otra se recoloca. Animando ese
+   movimiento se entiende que una se ha hecho pequeña, en vez de parecer que
+   las dos están enganchadas y saltan juntas. */
+@media (prefers-reduced-motion: no-preference) {
+    .leyendas-mapa {
+        transition: gap 160ms ease;
+    }
+}
+
+.leyenda-raster,
+.leyenda-raster--plegada {
+    transform-origin: bottom right;
+    animation: leyenda-aparece 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* Vidrio de iOS: una tarjeta flotante sobre contenido, en iOS, es translúcida
+   y desenfoca lo de detrás — mismo material que el panel de trazado y la barra
+   de pestañas. Se conserva bastante opacidad porque debajo hay foto satelital
+   de cualquier color y el contraste del texto no puede depender de ella. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html.ios .leyenda-raster,
+    html.ios .leyenda-raster--plegada {
+        background: color-mix(in srgb, var(--surface-solid) 82%, transparent);
+        backdrop-filter: saturate(180%) blur(20px);
+        -webkit-backdrop-filter: saturate(180%) blur(20px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .leyenda-raster,
+    .leyenda-raster--plegada {
+        animation: none;
+    }
 }

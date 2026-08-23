@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react';
+import { IonIcon } from '@ionic/react';
+import { removeOutline } from 'ionicons/icons';
 import { obtenerEstiloDosel, onCambioEstiloDosel } from '../utils/doselEstilo';
 import { CATEGORIAS_DOSEL, colorDoselCss } from '../utils/dosel';
+import { LEYENDA_VEGETACION, estaPlegada, alternarPlegada, onCambioPlegadas } from '../utils/leyendasPlegadas';
 import './LeyendaVegetacion.css';
 
 // Aparece SOLO mientras la capa de vegetación está activa (MapPage la monta
@@ -9,12 +12,68 @@ import './LeyendaVegetacion.css';
 // elemento más que aprender. Los colores salen de la MISMA función que
 // pinta el mapa (utils/dosel.js) — si cambia la paleta (preferencia del
 // usuario, ver PreferenciasMenu), la leyenda cambia sola con ella.
+//
+// ── Plegable ────────────────────────────────────────────────────────────────
+//
+// Sobre el mapa, una tarjeta fija acaba estorbando en cuanto te sabes los
+// colores. Se pliega a un botón del tamaño de un control de mapa y se recuerda
+// entre sesiones (utils/leyendasPlegadas.js), para no tener que plegarla cada
+// vez que se vuelve al mapa.
 const LeyendaVegetacion = () => {
     const [estilo, setEstilo] = useState(obtenerEstiloDosel);
     useEffect(() => onCambioEstiloDosel(setEstilo), []);
 
+    const [plegada, setPlegada] = useState(() => estaPlegada(LEYENDA_VEGETACION));
+    useEffect(() => onCambioPlegadas(() => setPlegada(estaPlegada(LEYENDA_VEGETACION))), []);
+
+    const alternar = () => alternarPlegada(LEYENDA_VEGETACION);
+
+    if (plegada) {
+        return (
+            <button
+                type="button"
+                className="leyenda-veg leyenda-veg--plegada"
+                onClick={alternar}
+                aria-label="Mostrar referencia de vegetación"
+                title="Referencia de vegetación"
+            >
+                {/* Plegada muestra SUS COLORES, no un icono.
+                    Con un icono de hoja se confundía con el botón de
+                    vegetación de la columna de controles —mismo glifo, mismo
+                    tamaño, a un palmo— y parecía que había dos veces el mismo
+                    control. Cuatro muestras apiladas dicen "esto es la clave de
+                    color" sin ambigüedad, y son literalmente lo que hay dentro:
+                    al desplegarla, esos mismos colores aparecen con su
+                    etiqueta. */}
+                <span className="leyenda-veg__pila" aria-hidden="true">
+                    {CATEGORIAS_DOSEL.map((c) => (
+                        <span
+                            key={c.label}
+                            className="leyenda-veg__pila-color"
+                            style={{ background: colorDoselCss(estilo, c.alturaEjemplo) }}
+                        />
+                    ))}
+                </span>
+            </button>
+        );
+    }
+
     return (
         <div className="leyenda-veg" role="note" aria-label="Referencia de color de vegetación">
+            {/* El botón va superpuesto en la esquina y NO en una cabecera
+                propia: añadir un título solo para colgar de él el botón haría
+                la tarjeta más alta y más ruidosa, justo lo contrario de lo que
+                se busca al poder plegarla. */}
+            <button
+                type="button"
+                className="leyenda-plegar"
+                onClick={alternar}
+                aria-label="Ocultar referencia de vegetación"
+                title="Ocultar"
+            >
+                <IonIcon icon={removeOutline} aria-hidden="true" />
+            </button>
+
             {CATEGORIAS_DOSEL.map((c) => (
                 <div key={c.label} className="leyenda-veg__fila">
                     <span

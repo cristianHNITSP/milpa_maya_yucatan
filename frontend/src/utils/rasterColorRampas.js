@@ -32,7 +32,7 @@ const hexARgb = (hex) => {
 /**
  * Color [r,g,b] en un punto t∈[0,1] de la rampa de una dimensión —
  * interpolación por PÍXEL (no una expresión de MapLibre): la usa
- * utils/rasterCapaRelieve.js para pintar el tile de color al vuelo. Mismos
+ * utils/rasterCapaColor.js para pintar el tile de color al vuelo. Mismos
  * stops que gradienteCss(), así que mapa y leyenda nunca se desalinean.
  */
 export function colorEnRampa(dimensionId, t) {
@@ -46,14 +46,3 @@ export function colorEnRampa(dimensionId, t) {
     const [r1, g1, b1] = hexARgb(stops[i1]);
     return [r0 + (r1 - r0) * f, g0 + (g1 - g0) * f, b0 + (b1 - b0) * f];
 }
-
-// Altura del "bulto" de dato, en metros REALES sobre el terreno real —
-// independiente de TERRAIN_EXAGGERATION de MapView.jsx, que se aplica
-// DESPUÉS, por parejo, al terreno completo (real + bulto), igual que ya
-// pasa con la fusión de dosel (utils/relieveVegetacion.js). Yucatán es casi
-// plano (relieve real de pocas decenas de metros); este valor tiene que
-// dominarlo con claridad para leerse como una montaña de datos y no como
-// una ondulación que se confunda con el terreno real de abajo — pero sin
-// pasarse a una aguja inverosímil. 900 m reales (~1575 m ya exagerados) es
-// el punto donde se ve dramático sin dejar de leerse como relieve.
-export const ALTURA_BUMP_MAX_M = 900;

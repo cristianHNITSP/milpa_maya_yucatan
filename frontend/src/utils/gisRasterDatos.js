@@ -176,10 +176,9 @@ export function parsearCapaRaster(dim, featureCollection) {
     if (!Number.isFinite(min)) return null; // sin celdas útiles
 
     // Grilla CRUDA y completa (sin recortar, metadata.grid — ver raster.py)
-    // para el relieve continuo (utils/rasterCapaRelieve.js): necesita un
-    // rectángulo sin huecos para interpolar, el recorte a la geometría real
-    // de Yucatán lo hace ese módulo, punto por punto, contra utils/geo.js —
-    // no esta grilla.
+    // para el tinte de color continuo (utils/rasterCapaColor.js): necesita
+    // un rectángulo sin huecos para interpolar, el recorte a la geometría
+    // real de Yucatán lo hace ese módulo, punto por punto — no esta grilla.
     const meta = featureCollection.metadata || {};
     const g = meta.grid;
     const [lonMin, latMin] = meta.bbox || [];
