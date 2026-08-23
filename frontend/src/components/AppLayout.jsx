@@ -10,6 +10,11 @@ import AppHeader from './AppHeader';
 // la declaraba, así que se ignoraba en silencio.
 // onRefresh: si se pasa, activa pull-to-refresh nativo de Ionic (IonRefresher).
 // Recibe el evento y debe llamar a event.detail.complete() al terminar de recargar.
+// onSearch: qué hacer al tocar la lupa de la barra MÓVIL (ver AppHeader). Sin
+// esta prop el botón ni se muestra — antes se mostraba siempre sin acción
+// conectada, un botón muerto (ver el comentario largo en AppHeader.jsx).
+// Nada que ver con `search`/IonSearchbar de abajo, que es la búsqueda de
+// ESCRITORIO dentro del encabezado de página.
 // largeTitle: título grande dentro del contenido que colapsa en el título chico
 // del AppHeader al hacer scroll — el "Collapsible Large Title" nativo de iOS
 // (UINavigationController). Por defecto sigue a `pageHead`: si una página no
@@ -29,12 +34,13 @@ const AppLayout = ({
     largeTitle = pageHead,
     loading = false,
     onRefresh,
+    onSearch,
 }) => (
     <IonPage>
         {/* Header móvil (oculto en escritorio vía .app-header en CSS). Es el
             título CHICO/fijo — el grande de abajo colapsa hacia este al
             scrollear (nativo de Ionic, requiere los dos headers presentes). */}
-        <AppHeader title={title} loading={loading} />
+        <AppHeader title={title} loading={loading} onSearch={onSearch} />
 
         {/* Fondo por defecto (--ion-background-color): las cards (--surface-solid)
             quedan RAISED encima en ambos modos. Con color="light" el orden se

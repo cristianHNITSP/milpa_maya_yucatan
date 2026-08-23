@@ -96,6 +96,10 @@ const TabPill = ({ activeIndex, onSelect }) => {
             if (!bar || !capa) return false;
 
             const rect = bar.getBoundingClientRect();
+            // Se guarda para convertir coordenadas de puntero (que son de
+            // ventana) a coordenadas de la barra, que es en las que vive la
+            // pastilla. Ver `destinoDesdeGesto`.
+            est.barraX = rect.left;
             // En escritorio la barra está oculta por CSS (desktop-nav.css): sin
             // caja no hay nada que medir ni que dibujar.
             if (rect.width === 0 || rect.height === 0) {
@@ -139,11 +143,13 @@ const TabPill = ({ activeIndex, onSelect }) => {
             // ya respeta ese contrato (posición en left/width, rebote en escala).
             p.style.transform = `scale(${est.escalaX}, ${est.escalaY})`;
             p.style.transformOrigin = `${est.origen} center`;
-            // La capa de agarre NO se mueve con la física: la coloca
-            // `colocarAgarre()` sobre la celda activa. Ver ahí el porqué.
-            if (g && est.pdown) {
-                // Durante el gesto sí acompaña, para que el cursor 'grabbing' y
-                // el área capturada sigan al dedo.
+            // La zona de agarre va SIEMPRE donde se ve la pastilla, también
+            // mientras vuela. Antes se quedaba clavada en la celda activa, y de
+            // ahí venía el fallo gordo: agarrabas donde la VEÍAS y el gesto se
+            // medía desde otro punto, así que la pastilla pegaba un salto para
+            // ponerse bajo el dedo. Lo que se toca y lo que se ve tienen que ser
+            // la misma cosa.
+            if (g) {
                 g.style.left = `${est.pos}px`;
                 g.style.width = `${est.posW}px`;
             }
@@ -164,12 +170,14 @@ const TabPill = ({ activeIndex, onSelect }) => {
          * donde el usuario cree que está la pastilla y donde acabará. Es un
          * blanco quieto.
          */
+        // La zona de agarre coincide con la pastilla PINTADA, no con la celda
+        // activa: se agarra lo que se ve. Lo llaman los sitios que cambian la
+        // pastilla fuera del bucle de dibujado.
         const colocarAgarre = () => {
             const g = agarreRef.current;
-            const b = est.botones[est.idxActivo];
-            if (!g || !b) return;
-            g.style.left = `${b.left}px`;
-            g.style.width = `${b.width}px`;
+            if (!g) return;
+            g.style.left = `${est.pos}px`;
+            g.style.width = `${est.posW}px`;
         };
 
         const masCercano = (centroX) => {
@@ -182,8 +190,29 @@ const TabPill = ({ activeIndex, onSelect }) => {
             return mejor;
         };
 
+        // Coordenada de la BARRA a partir del puntero (que viene en coordenadas
+        // de ventana). Equivalente a `contentXFromClient` del original.
+        const xEnBarra = (clienteX) => clienteX - est.barraX;
+
         const destinoDesdeGesto = () => {
-            let rawX = est.anclaX + est.deltaX;
+            // ── Posición ABSOLUTA del puntero, no delta acumulado ───────────
+            //
+            // El original (DynamicTabs.vue) calcula
+            //     rawX = contentXFromClient(clientX) - grabOffset
+            // es decir: recalcula desde la posición REAL del puntero en cada
+            // movimiento, guardando en `grabOffset` por qué punto de la
+            // pastilla se agarró.
+            //
+            // Este puerto usaba `ancla + deltaX`, el delta acumulado del gesto
+            // de Ionic. No es equivalente en la práctica: el delta arrastra
+            // cualquier error o evento perdido, y aquí la zona de agarre SE
+            // MUEVE bajo el dedo mientras se arrastra, que es justo cuando se
+            // pierden eventos. De ahí la sensación de que "no calcula bien las
+            // coordenadas del dedo".
+            //
+            // Con absolutas no hay nada que acumular: donde esté el puntero,
+            // ahí va la pastilla, aunque se haya perdido un evento por medio.
+            let rawX = xEnBarra(est.clienteX) - est.agarreOffset;
             est.sobreX = 0;
             // Rubber-band en los extremos: la pastilla se resiste a salir y se
             // "apachurra" contra el borde forzado (origen de escala en ese lado).
@@ -217,6 +246,16 @@ const TabPill = ({ activeIndex, onSelect }) => {
 
             const prevX = est.pos;
             const prevW = est.posW;
+
+            // El muelle conduce SIEMPRE, también mientras se arrastra. Es lo
+            // que hace el original (DynamicTabs.vue de RSBOApp, función
+            // `loop()`): no hay rama especial para el arrastre.
+            //
+            // Se probó aquí engancharla al dedo 1:1 durante el gesto, buscando
+            // que se sintiera "más responsiva". Fue un error: ese pequeño
+            // retraso elástico ES la sensación del componente, y quitarlo lo
+            // dejaba seco. La referencia de tacto es el original, no una idea
+            // mía de lo que debería sentirse.
             est.vel = (est.vel + (est.destinoX - est.pos) * STIFF) * DAMP;
             est.pos += est.vel;
             est.velW = (est.velW + (est.destinoW - est.posW) * STIFF) * DAMP;
@@ -250,6 +289,32 @@ const TabPill = ({ activeIndex, onSelect }) => {
                 && Math.abs(est.tiron) < 0.4 && Math.abs(est.tironV) < 0.4;
 
             if (asentado) {
+                // ── Al PARARSE, se recupera lo que se descartó mientras se
+                //    arrastraba ────────────────────────────────────────────
+                //
+                // El efecto de `activeIndex` se sale por `if (est.pdown)
+                // return` si el cambio de ruta llega en pleno gesto, y como
+                // solo depende de [activeIndex] no vuelve a correr: ese cambio
+                // se perdía. Pasa al encadenar arrastres — sueltas, la
+                // navegación arranca (es asíncrona) y vuelves a agarrar antes
+                // de que termine.
+                //
+                // `idxPendiente` sí se escribe SIEMPRE (antes de esa salida),
+                // así que es la única fuente fiable de en qué pestaña está la
+                // app. Se aplica solo aquí, EN REPOSO y con el dedo fuera:
+                // nunca durante el gesto, donde mandaría sobre la intención
+                // del usuario.
+                if (!est.pdown && est.idxPendiente != null
+                    && est.idxPendiente !== est.idxActivo
+                    && est.botones[est.idxPendiente]) {
+                    est.idxActivo = est.idxPendiente;
+                    const b = est.botones[est.idxPendiente];
+                    est.destinoX = b.left; est.destinoW = b.width;
+                    colocarAgarre();
+                    est.raf = requestAnimationFrame(bucle);
+                    return;
+                }
+
                 est.pos = est.destinoX; est.posW = est.destinoW;
                 est.escalaX = 1; est.escalaY = 1; est.origen = '50%';
                 pintar();
@@ -297,29 +362,38 @@ const TabPill = ({ activeIndex, onSelect }) => {
         // que era otra fuente de desvíos.
         let gesto = null;
 
-        const alEmpezar = () => {
+        const alEmpezar = (det) => {
             if (!medir()) return;
+            // Coordenada absoluta del puntero (de ventana). Es la entrada del
+            // cálculo de posición; ver `destinoDesdeGesto`.
+            est.clienteX = det.currentX;
             est.pdown = true;
             est.minLeft = est.botones[0].left;
             est.maxLeft = est.botones[est.botones.length - 1].left;
-            // Ancla del gesto = la CELDA ACTIVA, que es exactamente donde está
-            // la zona de agarre (ver colocarAgarre) y por tanto donde el dedo
-            // acaba de tocar. Los tres tienen que coincidir o el arrastre nace
-            // corrido:
+            // ── Agarrar NO mueve la pastilla ────────────────────────────
             //
-            //   · zona de agarre → celda activa (blanco quieto)
-            //   · ancla del gesto → celda activa  ← esto faltaba
-            //   · pastilla        → salta a la celda activa, bajo el dedo
+            // El ancla es DONDE ESTÁ la pastilla ahora mismo, y ni `pos` ni
+            // `posW` se tocan. Así, al bajar el dedo no pasa absolutamente
+            // nada visual: a partir de ahí sigue al dedo desde donde estaba.
             //
-            // Usar `est.pos` como ancla, que es la posición FÍSICA, fallaba
-            // cuando la pastilla aún venía en vuelo: el dedo tocaba la celda
-            // pero el arrastre se medía desde otro punto.
+            // Antes se hacía justo lo contrario —`est.pos = actual.left`—, es
+            // decir la pastilla SALTABA a la celda activa en cuanto la
+            // agarrabas. Si estaba en otro sitio (todavía en vuelo, o tras
+            // cualquier desajuste) el salto se veía como un teletransporte, y
+            // con un doble clic se veía dos veces seguidas.
+            //
+            // Aquello se puso para que agarre, ancla y pastilla coincidieran.
+            // El problema real era otro: la zona de agarre se quedaba en la
+            // celda activa mientras la pastilla volaba. Ahora el agarre sigue a
+            // la pastilla (ver `pintar`), así que coinciden por construcción y
+            // no hace falta mover nada.
             const actual = est.botones[est.idxActivo] ?? est.botones[0];
-            est.anclaX = actual.left;
-            est.pos = actual.left;
-            est.posW = actual.width;
-            est.destinoX = actual.left;
-            est.destinoW = actual.width;
+            // Por qué punto de la pastilla se agarró. Es lo que hace que la
+            // pastilla no dé un salto para centrarse bajo el dedo: conserva la
+            // misma posición relativa durante todo el arrastre.
+            est.agarreOffset = xEnBarra(est.clienteX) - est.pos;
+            est.destinoX = est.pos;
+            est.destinoW = actual ? actual.width : est.posW;
             est.vel = 0; est.velW = 0;
             est.tiron = 0; est.destinoTiron = 0; est.tironV = 0; est.sobreX = 0;
             est.origen = '50%';
@@ -330,7 +404,7 @@ const TabPill = ({ activeIndex, onSelect }) => {
 
         const alMover = (det) => {
             if (!est.pdown) return;
-            est.deltaX = det.deltaX;
+            est.clienteX = det.currentX;
             est.deltaY = det.deltaY;
             destinoDesdeGesto();
             // Sin muelle (reduce-motion del sistema): directa al dedo.
@@ -350,23 +424,30 @@ const TabPill = ({ activeIndex, onSelect }) => {
             // (medido: 28 fallos de 40).
             const idx = masCercano(est.destinoX + est.destinoW / 2);
 
-            // La pastilla vuelve a la pestaña que HOY está activa, no a la que
-            // se pidió. `est.idxActivo` NO se toca aquí a propósito: si se
-            // adelantara, y la navegación no llegara a ocurrir (página pesada
-            // cargando, ruta bloqueada por permisos), la pastilla se quedaría
-            // señalando una pestaña que no es la que se ve — el bug de "la
-            // píldora está en Parcelas y la pantalla sigue en Mapa".
+            // ── La pastilla se queda DONDE LA SOLTASTE ──────────────────
             //
-            // Quien mueve la pastilla es SIEMPRE el efecto de `activeIndex`, o
-            // sea la ruta real. Aquí solo se PIDE el cambio. Si la navegación
-            // ocurre, ese efecto corrige el destino en el mismo commit de React
-            // y no se ve ningún rebote.
-            const actual = est.botones[est.idxActivo];
-            if (actual) { est.destinoX = actual.left; est.destinoW = actual.width; }
+            // Es lo que hace el original (DynamicTabs.vue, `onPillUp`): el
+            // muelle asienta en la celda de destino y la navegación va detrás.
+            //
+            // Aquí estaba al revés: se devolvía a la celda que YA estaba
+            // activa y se esperaba a que la ruta cambiara para moverla otra
+            // vez. El resultado era exactamente lo que se reportó — sueltas
+            // sobre una pestaña y la pastilla se va para atrás, o se queda en
+            // la vieja mientras el contenido ya es el nuevo. Lo escribí así
+            // para curarme en salud por si la navegación no llegaba a ocurrir,
+            // y ese "por si acaso" costó el comportamiento normal.
+            const destino = est.botones[idx];
+            if (destino) { est.destinoX = destino.left; est.destinoW = destino.width; }
+
+            const anterior = est.idxActivo;
+            // El índice activo se adelanta a la navegación, como en el
+            // original: la pastilla manda, la ruta obedece.
+            est.idxActivo = idx;
+
             colocarAgarre();
 
-            if (idx !== est.idxActivo) {
-                onSelectRef.current?.(idx, idx > est.idxActivo ? 'forward' : 'back');
+            if (idx !== anterior) {
+                onSelectRef.current?.(idx, idx > anterior ? 'forward' : 'back');
             }
 
             if (sinMovimiento()) {
@@ -468,7 +549,32 @@ const TabPill = ({ activeIndex, onSelect }) => {
         // primer posicionado use el índice correcto en vez de saltar del 0.
         est.idxPendiente = activeIndex;
         if (!est.montado || est.pdown) return;
-        if (est.medir()) est.colocar(activeIndex, true);
+
+        // ── Se REINTENTA hasta poder medir ──────────────────────────────────
+        //
+        // `medir()` devuelve false cuando la barra mide 0x0, y eso pasa de
+        // verdad: durante la transición de página de Ionic —justo al cambiar de
+        // pestaña, que es cuando este efecto corre— la barra puede estar sin
+        // caja por un instante.
+        //
+        // Antes, si la medición caía en ese momento, el efecto se descartaba EN
+        // SILENCIO y no volvía a intentarlo: como solo depende de
+        // [activeIndex], y ese valor ya no cambia, la pastilla se quedaba
+        // clavada en la celda vieja mientras la ruta y el icono activo ya
+        // estaban en otra. Intermitente por naturaleza, y peor cuanto más
+        // rápido se toca, porque hay más transiciones a medias.
+        //
+        // Era además la causa de que "desapareciera": con la barra a 0x0,
+        // `medir()` le pone display:none a la capa.
+        let raf = null;
+        const intentar = () => {
+            // Si mientras tanto el usuario la agarró, manda el gesto.
+            if (est.pdown) { raf = null; return; }
+            if (est.medir()) { raf = null; est.colocar(est.idxPendiente, true); return; }
+            raf = requestAnimationFrame(intentar);
+        };
+        intentar();
+        return () => { if (raf != null) cancelAnimationFrame(raf); };
     }, [activeIndex]);
 
     // Portal a <body> a la fuerza, no por gusto: `ion-app` y el

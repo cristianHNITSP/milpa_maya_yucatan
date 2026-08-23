@@ -127,3 +127,33 @@
 .prefs-content ion-range {
     padding-inline-end: 0.5rem;
 }
+
+/* ── Cabecera de Accesibilidad: "Restablecer" siempre en su propia línea,
+   alineado con el título ──────────────────────────────────────────────────
+   info-patterns.css ya hace que el título y el botón de una IonListHeader
+   envuelvan a su propia línea (`::part(inner) { flex-wrap: wrap }`), pero
+   solo como ÚLTIMO RECURSO: si los dos caben en la fila, se quedan juntos —
+   que es lo que pasaba aquí, con espacio de sobra. Pedido explícito: que
+   "Restablecer" vaya SIEMPRE debajo de "Accesibilidad", alineado con la
+   propia palabra (no centrado ni pegado a la derecha).
+
+   Se probó `flex-basis: 100%` en el propio `ion-button` para forzar el
+   salto de línea — funciona para el salto, pero el CONTENIDO del botón
+   (icono + texto) vive en un `.button-inner` interno de Ionic que se centra
+   solo y NO tiene `part` propio (`::part(native)` solo llega hasta la capa
+   de fuera): con el botón estirado a ancho completo, su contenido se leía
+   centrado/a la derecha por dentro, no alineado con el título (reportado
+   dos veces con captura). La solución que sí funciona: el separador fuerza
+   el salto, y el BOTÓN se queda a su ancho natural (el de su contenido) con
+   el margen de la regla compartida anulado — así, al no compartir línea con
+   el título, cae alineado a la izquierda por simple flujo de flex, sin
+   pelear con el interior de Ionic. */
+.prefs-accesibilidad-salto {
+    flex-basis: 100%;
+    height: 0;
+}
+
+.prefs-accesibilidad-head > ion-button {
+    margin-inline-start: 0;
+}
+

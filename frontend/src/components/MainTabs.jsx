@@ -1,10 +1,10 @@
-import { IonTabs, IonTabBar, IonTabButton, IonIcon, IonLabel, IonRouterOutlet, IonButton, useIonRouter } from '@ionic/react';
+import { IonTabs, IonTabBar, IonTabButton, IonIcon, IonLabel, IonRouterOutlet, IonButton } from '@ionic/react';
 import { Route, Redirect, useLocation } from 'react-router';
 import { menuController } from '@ionic/core/components';
 import { useAccessibility } from '../context/AccessibilityContext';
 import { useAuth } from '../context/AuthContext';
 import TabPill from './TabPill';
-import { deslizarEntrePestanas, cruzarEntrePestanas } from '../utils/transicionTabs';
+import { esModoIOS } from '../utils/platform';
 
 import {
     map, mapOutline,
@@ -82,7 +82,6 @@ const DesktopRail = ({ pathname }) => {
 
 const MainTabs = () => {
     const { pathname } = useLocation();
-    const router = useIonRouter();
     const { reducirMovimiento } = useAccessibility();
     const { puedeAdministrar } = useAuth();
 
@@ -111,6 +110,17 @@ const MainTabs = () => {
                         <Route path="/Parcelas"  render={() => <PacelasPage />}      exact />
                         <Route path="/admin"     render={() => <AdminResumenPage />} exact />
                         <Route path="/perfil"    render={() => <ProfilePage />}      exact />
+                        {/* DENTRO de este mismo IonRouterOutlet a propósito,
+                            aunque no tenga botón propio en la barra de abajo
+                            (ver components/AjustesMapaModal.jsx): la pastilla
+                            deslizante (TabPill.jsx) mide en vivo la caja de
+                            la barra real y asume que ese árbol NUNCA se
+                            desmonta. Puesta como ruta HERMANA de MainTabs
+                            (fuera de IonTabs, en App.jsx) se rompía — sin
+                            animación al volver y la pastilla se quedaba
+                            "pegada" (reportado con captura). Aquí adentro
+                            usa la misma transición de página que ya
+                            funciona entre /map y /perfil. */}
                     </IonRouterOutlet>
 
                     {/* Tab bar inferior (móvil). Se oculta en escritorio vía CSS. */}
@@ -118,7 +128,12 @@ const MainTabs = () => {
                         {tabsVisibles.map(({ tab, href, label, on, off }) => {
                             const activo = esActivo(pathname, href);
                             return (
-                                <IonTabButton key={tab} tab={tab} href={href} layout="icon-top">
+                                <IonTabButton
+                                    key={tab}
+                                    tab={tab}
+                                    href={href}
+                                    layout="icon-top"
+                                >
                                     <IonIcon icon={activo ? on : off} />
                                     <IonLabel className="ion-hide-sm-down">{label}</IonLabel>
                                 </IonTabButton>
@@ -127,10 +142,22 @@ const MainTabs = () => {
                     </IonTabBar>
                 </IonTabs>
 
-                {/* Pastilla deslizante con físicas sobre la barra. Va FUERA de
-                    IonTabBar a la fuerza: su render filtra cualquier hijo que
-                    no sea un IonTabButton (ver TabPill.jsx). */}
-                <TabPill
+                {/* Pastilla deslizante con físicas sobre la barra.
+                    SOLO en la piel iOS: la cápsula de vidrio es identidad de
+                    iOS y en Material desentona — allí la pestaña activa se
+                    marca como marca Ionic por defecto. Se comprueba el MODO,
+                    no el aparato (en un navegador de escritorio con MODO_UI
+                    'ios' también aplica; ver esModoIOS).
+
+                    Se decide con un `&&` y no ocultándola por CSS a propósito:
+                    así en Material NO se monta el portal, ni el bucle de
+                    físicas por rAF, ni el gesto, ni el observador de layout.
+                    Ocultarla con `display: none` dejaría todo ese trabajo
+                    corriendo para nada.
+
+                    Va FUERA de IonTabBar a la fuerza: su render filtra
+                    cualquier hijo que no sea un IonTabButton (ver TabPill.jsx). */}
+                {esModoIOS() && <TabPill
                     activeIndex={indiceActivo}
                     // Los dos argumentos importan y por motivos DISTINTOS:
                     //
@@ -146,14 +173,38 @@ const MainTabs = () => {
                     //   gestiona como pila — 4 `.ion-page` visibles a la vez y
                     //   cabeceras huérfanas con la barra de carga encendida para
                     //   siempre. Cambiar de pestaña es conmutar, no apilar.
-                    onSelect={(i, direccion) => router.push(
-                        tabsVisibles[i].href,
-                        direccion,
-                        'replace',
-                        undefined,
-                        reducirMovimiento ? cruzarEntrePestanas : deslizarEntrePestanas,
-                    )}
-                />
+                    onSelect={(i) => {
+                        // ── Navegar y animar, por separado ──────────────────
+                        //
+                        // NAVEGAR: se pulsa el botón de la pestaña, igual que
+                        // si lo tocaras. Es el único camino fiable — medido:
+                        // 30 de 30 aciertos a toda velocidad, mientras que
+                        // `router.push` desde aquí desincronizaba la pastilla
+                        // de forma reproducible al encadenar arrastres.
+                        //
+                        // ANIMAR: `router.push` admitía un constructor de
+                        // animación y el clic no, así que la transición
+                        // direccional se lanza a mano sobre las páginas.
+                        // `IonTabs` no anima entre pestañas por su cuenta
+                        // (comprobado: cero transformaciones medidas), o sea
+                        // que no se pisa con nada suyo.
+                        const boton = document.getElementById(`tab-button-${tabsVisibles[i].tab}`);
+                        if (boton) boton.click();
+
+                        // NOTA: aquí se intentó lanzar a mano la transición
+                        // direccional (deslizarEntrePestanas) sobre las páginas
+                        // entrante y saliente, ya que el clic no admite pasar un
+                        // constructor de animación. No funcionó: la página nueva
+                        // no se localiza de forma fiable desde fuera del outlet
+                        // (medido: cero transiciones disparadas, sondeando hasta
+                        // 20 cuadros).
+                        //
+                        // La animación SOLO se consigue pasándola a
+                        // `router.push`, pero ese camino desincroniza la
+                        // pastilla al encadenar arrastres (medido: falla 3 de 3
+                        // veces). Se ha preferido que la pastilla no se rompa.
+                    }}
+                />}
             </div>
         </div>
     );

@@ -89,26 +89,16 @@
     border-width: 2px;
 }
 
-/* Pista de scroll (ver CoordinateChips.jsx): degradado a la derecha que
-   solo se enciende cuando de verdad hay chips cortados. */
+/* El contenedor conserva `position: relative` porque el JS mide contra él.
+   NO lleva pista de scroll.
+
+   Hubo un degradado oscuro pegado al borde derecho para avisar de que había
+   más chips cortados. Se quita: sobre un chip claro se veía como una mancha
+   sucia en la esquina —parecía un fallo de pintado, no una pista— y encima
+   caía justo encima del valor del último chip, que es el dato que estaba
+   tapando. Que el último chip se vea cortado ya dice por sí solo que hay más
+   a la derecha; eso es lo que hace cualquier fila desplazable de iOS, sin
+   añadir nada encima. */
 .chip-scroll-wrap {
     position: relative;
-}
-
-.chip-scroll-wrap::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: 2rem;
-    border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
-    background: linear-gradient(to right, transparent, rgba(0, 0, 0, 0.22));
-    opacity: 0;
-    transition: opacity 0.2s ease;
-    pointer-events: none;
-}
-
-.chip-scroll-wrap--mas::after {
-    opacity: 1;
 }

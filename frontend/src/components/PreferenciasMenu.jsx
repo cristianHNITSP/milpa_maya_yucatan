@@ -43,7 +43,6 @@ import {
     checkmarkOutline,
     cloudDownloadOutline,
     layersOutline,
-    optionsOutline,
 } from 'ionicons/icons';
 
 import { useTheme } from '../context/ThemeContext';
@@ -53,15 +52,9 @@ import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { useBreakpoint } from '../hooks/useBreakpoint';
 import { USUARIO, ROLES } from '../pages/data/perfil.data';
 import { useAuth } from '../context/AuthContext';
-import { ESTILOS_DOSEL, obtenerEstiloDosel, establecerEstiloDosel, onCambioEstiloDosel } from '../utils/doselEstilo';
-import {
-    obtenerRasterCapa,
-    establecerActivo as establecerRasterActivo,
-    establecerOpacidad as establecerRasterOpacidad,
-    onCambioRasterCapa,
-} from '../utils/rasterCapaEstilo';
 import AcercaDeModal from './AcercaDeModal';
 import DescargasRelieveModal from './DescargasRelieveModal';
+import AjustesMapaModal from './AjustesMapaModal';
 import './PreferenciasMenu.css';
 
 const STORAGE_GENERAL = 'prefs-general';
@@ -127,15 +120,10 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     const [general, setGeneral] = useState(cargarGeneral);
     const [acercaAbierto, setAcercaAbierto] = useState(false);
     const [descargasAbierto, setDescargasAbierto] = useState(false);
-    // Estilo de color de la vegetación en el mapa (utils/doselEstilo.js) —
-    // se suscribe en vez de leer una sola vez porque el mismo valor puede
-    // cambiar desde otra pestaña/ventana (localStorage compartido) y así el
-    // check ✓ de la lista no queda desactualizado.
-    const [estiloDosel, setEstiloDoselState] = useState(obtenerEstiloDosel);
-    useEffect(() => onCambioEstiloDosel(setEstiloDoselState), []);
-
-    const [rasterCapa, setRasterCapaState] = useState(obtenerRasterCapa);
-    useEffect(() => onCambioRasterCapa(setRasterCapaState), []);
+    const [ajustesMapaAbierto, setAjustesMapaAbierto] = useState(false);
+    // Vegetación + capas de datos GIS del mapa: modal propio
+    // (components/AjustesMapaModal.jsx), igual que "Acerca de" y "Relieve por
+    // municipio". Ver ahí por qué dejó de ser una pantalla con ruta.
 
     useEffect(() => {
         localStorage.setItem(STORAGE_GENERAL, JSON.stringify(general));
@@ -356,13 +344,31 @@ const PreferenciasMenu = ({ type = 'push' }) => {
 
                     {/* ── Accesibilidad ───────────────────────────────────── */}
                     <IonList inset>
-                        <IonListHeader>
+                        {/* `prefs-accesibilidad-head`: el botón de Restablecer
+                            va SIEMPRE en su propia línea, debajo del título —
+                            no solo como último recurso cuando no caben juntos
+                            en la misma fila (que es el comportamiento por
+                            defecto de info-patterns.css, pensado para cuando
+                            de verdad no entran). Pedido explícito: se ve más
+                            limpio separado del título aunque sí quepan
+                            juntos. Ver la regla en PreferenciasMenu.css. */}
+                        <IonListHeader className="prefs-accesibilidad-head">
                             <IonLabel>Accesibilidad</IonLabel>
                             {!enDefecto && (
-                                <IonButton fill="clear" size="small" onClick={confirmarRestablecer}>
-                                    <IonIcon slot="start" icon={refreshOutline} aria-hidden="true" />
-                                    Restablecer
-                                </IonButton>
+                                <>
+                                    {/* Separador invisible de ancho completo:
+                                        fuerza el salto de línea SIN estirar el
+                                        propio botón (ver PreferenciasMenu.css
+                                        — estirar el botón a 100% no sirve
+                                        porque su contenido interno se centra
+                                        solo, así que quedaba a la derecha en
+                                        vez de alineado con el título). */}
+                                    <span className="prefs-accesibilidad-salto" aria-hidden="true" />
+                                    <IonButton fill="clear" size="small" onClick={confirmarRestablecer}>
+                                        <IonIcon slot="start" icon={refreshOutline} aria-hidden="true" />
+                                        Restablecer
+                                    </IonButton>
+                                </>
                             )}
                         </IonListHeader>
 
@@ -438,90 +444,29 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                         </IonItem>
                     </IonList>
 
-                    {/* ── Vegetación (mapa) ───────────────────────────────── */}
+                    {/* ── Ajustes avanzados del mapa ──────────────────────────
+                        Vegetación y capas de datos abren un MODAL propio
+                        (components/AjustesMapaModal.jsx). Se probó como
+                        IonAccordion plegado aquí mismo (empujaba el resto de
+                        Preferencias hacia abajo) y como pantalla con ruta
+                        propia (ver ese archivo: transparencia entre páginas,
+                        arrastre del armazón en escritorio y copias apiladas).
+                        El modal es el mismo gesto que el resto de este panel. */}
                     <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Vegetación en el mapa</IonLabel>
-                        </IonListHeader>
-
-                        {ESTILOS_DOSEL.map((e, i) => (
-                            <IonItem
-                                key={e.valor}
-                                button
-                                detail={false}
-                                lines={i === ESTILOS_DOSEL.length - 1 ? 'none' : 'full'}
-                                onClick={() => establecerEstiloDosel(e.valor)}
-                            >
-                                <IonIcon
-                                    slot="start"
-                                    icon={leafOutline}
-                                    color={estiloDosel === e.valor ? 'primary' : 'medium'}
-                                    aria-hidden="true"
-                                />
-                                <IonLabel>
-                                    {e.label}
-                                    <IonNote className="prefs-hint">{e.detalle}</IonNote>
-                                </IonLabel>
-                                {estiloDosel === e.valor && (
-                                    <IonIcon slot="end" icon={checkmarkOutline} color="primary" aria-hidden="true" />
-                                )}
-                            </IonItem>
-                        ))}
-                    </IonList>
-
-                    {/* ── Capas de datos GIS (mapa) ───────────────────────── */}
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Capas de datos</IonLabel>
-                        </IonListHeader>
-
-                        <IonItem lines={rasterCapa.activo ? 'full' : 'none'}>
+                        <IonItem
+                            button
+                            detail
+                            lines="none"
+                            onClick={() => setAjustesMapaAbierto(true)}
+                        >
                             <IonIcon slot="start" icon={layersOutline} color="medium" aria-hidden="true" />
-                            <IonToggle
-                                checked={rasterCapa.activo}
-                                onIonChange={(e) => establecerRasterActivo(e.detail.checked)}
-                            >
-                                <IonLabel>
-                                    Mostrar capa de datos
-                                    {/* Antes enumeraba las seis variables aquí.
-                                        Sobraba: el selector "Variable" de justo
-                                        debajo ya las lista, y en la columna
-                                        estrecha del menú el texto caía en seis
-                                        líneas cortas que ahogaban la fila. La
-                                        pista dice QUÉ hace; el QUÉ variables lo
-                                        responde el control siguiente. */}
-                                    <IonNote className="prefs-hint">
-                                        Pinta datos de clima y suelo sobre el mapa.
-                                    </IonNote>
-                                </IonLabel>
-                            </IonToggle>
+                            <IonLabel>
+                                Ajustes avanzados del mapa
+                                <IonNote className="prefs-hint">
+                                    Cómo se ve la vegetación y qué datos se pintan encima.
+                                </IonNote>
+                            </IonLabel>
                         </IonItem>
-
-                        {/* Solo activo/opacidad aquí — QUÉ variable ver ya se
-                            elige desde el propio mapa (botón "Capas de
-                            datos" en la columna de controles, ver
-                            MapView.jsx/MapPage.jsx). Tenerlo también aquí
-                            era el mismo control por partida doble, sin
-                            necesidad: nadie abre Preferencias para elegir la
-                            variable estando ya sobre el mapa mirándola. */}
-                        {rasterCapa.activo && (
-                            <IonItem lines="none">
-                                <IonIcon slot="start" icon={optionsOutline} color="medium" aria-hidden="true" />
-                                <IonRange
-                                    aria-label="Opacidad de la capa de datos"
-                                    min={10}
-                                    max={80}
-                                    step={5}
-                                    snaps
-                                    pin
-                                    pinFormatter={(v) => `${v}%`}
-                                    value={Math.round(rasterCapa.opacidad * 100)}
-                                    onIonInput={(e) => establecerRasterOpacidad(e.detail.value / 100)}
-                                >
-                                    <IonLabel slot="start" style={{ fontSize: '0.75rem' }}>Opacidad</IonLabel>
-                                </IonRange>
-                            </IonItem>
-                        )}
                     </IonList>
 
                     {/* ── Datos sin conexión ──────────────────────────────── */}
@@ -567,6 +512,11 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             </IonContent>
 
             <AcercaDeModal isOpen={acercaAbierto} onDidDismiss={() => setAcercaAbierto(false)} />
+            <AjustesMapaModal
+                isOpen={ajustesMapaAbierto}
+                onDidDismiss={() => setAjustesMapaAbierto(false)}
+            />
+
             <DescargasRelieveModal isOpen={descargasAbierto} onDidDismiss={() => setDescargasAbierto(false)} />
         </IonMenu>
     );

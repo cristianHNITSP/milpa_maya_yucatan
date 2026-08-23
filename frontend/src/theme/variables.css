@@ -47,11 +47,51 @@
      los colores de marca (--ion-color-*), que ya cambian con el tema. */
   --map-shade: #121a1c;
   --map-highlight: #fbfcf9;
+  /* Cielo y niebla del modo de calidad DETALLADA (utils/calidadVisual.js).
+     Igual que los dos de arriba: viven en el bloque invariante y MapView los
+     lee con getComputedStyle, porque `map.setSky()` tampoco resuelve var().
+     Tonos de día despejado sobre el Golfo, mate y sin saturar (§1.1): el mapa
+     no debe competir con la foto satelital, solo darle profundidad.
+       · --map-sky      cénit, lo más alto de la bóveda
+       · --map-horizon  la franja donde el cielo toca la tierra
+       · --map-fog      neblina que difumina el terreno lejano; es lo que quita
+                        el corte duro del horizonte plano de Yucatán */
+  --map-sky: #7fa8cc;
+  --map-horizon: #d6e4ee;
+  --map-fog: #cfdae2;
   /* Color del marcador. Va sobre imagen satelital, que es MAYORMENTE VERDE
      (vegetación): un marcador verde se camufla. Terracota mate — cálido, alto
      contraste contra el verde, sin ser rojo neón ni el `danger` semántico
      (que significa "error"). Theme-independiente, como el resto del mapa. */
   --map-marker: #c0553f;
+  /* Trazado de parcela (medición en mecates). No reutiliza --map-marker: en
+     una parcela ya trazada conviven las dos cosas —el punto elegido y el
+     contorno—, y con el mismo color el contorno se leía como una mancha del
+     marcador. Ámbar mate: es el único tono de la paleta que contrasta a la vez
+     con el verde oscuro de selva y con el claro de milpa en descanso, que son
+     los dos fondos sobre los que se traza. Theme-independiente, como el resto
+     del mapa. */
+  --map-dibujo: #e8a33d;
+  /* Tercera base ("Ciudad 3D", ver mapBaseLayers.js): a diferencia de las
+     otras dos, ESTA base es el propio mapa (vectorial, sin foto debajo), así
+     que su paleta sí es un diseño propio y no solo un tinte sobre una imagen
+     ajena — pero se mantiene invariante con el tema, como el resto de este
+     bloque, porque MapLibre no resuelve var() y una base de mapa no necesita
+     "modo oscuro" propio para leerse bien (igual que satélite/topo tampoco
+     lo tienen). Piedra cálida, no un gris de app: es Mérida, no una ciudad
+     genérica. Un solo tono de acento (§ dataviz) para la altura de los
+     edificios — claro=bajo, oscuro=alto —, no una rampa arcoíris. */
+  --map-ciudad-fondo: #ece6d8;
+  --map-ciudad-agua: #accfd6;
+  --map-ciudad-verde: #cddcc0;
+  --map-ciudad-calle: #fbf8f0;
+  --map-ciudad-edificio-bajo: #d9d2bf;
+  --map-ciudad-edificio-alto: #8d8267;
+  --map-ciudad-rotulo: #4a4334;
+  /* Puntos de interés (tienda, iglesia, escuela...) — terracota, la misma
+     familia que --map-marker, para distinguirse del verde/agua de fondo y
+     de las calles claras sin confundirse con el marcador de "aquí estoy". */
+  --map-ciudad-poi: #b5502f;
 }
 
 :root:not(.ion-palette-high-contrast):not([data-theme="deep"]) {

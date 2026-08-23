@@ -819,9 +819,42 @@ cuenta.
   clase de `<html>` reaplica hillshade, marcador y botones de capa cuando el
   usuario alterna claro/oscuro (MapLibre ya construyó el estilo con los valores
   viejos).
+- **Trazado de parcela: `--map-dibujo` (ámbar mate).** No reutiliza
+  `--map-marker`: en una parcela ya trazada conviven el punto elegido y el
+  contorno, y con el mismo color el contorno se leía como una mancha del
+  marcador. El ámbar es el único tono de la paleta que contrasta a la vez con
+  el verde oscuro de selva y con el claro de milpa en descanso, que son los dos
+  fondos sobre los que se traza. Cuando el anillo se cruza a sí mismo pasa a
+  `--ion-color-danger`, que aquí sí es semántico: el trazo está mal.
 - Mini-mapa en card: `interactive={false}`, altura fija, sin controles.
 - La atribución de MapLibre **no se oculta** (requisito de licencia); se estiliza
   con `--text-subtle`.
+
+### 10.1 Modo "marcar parcela" (medición en mecates)
+
+El trazado de parcelas es un **MODO**, no una acción suelta, porque se apropia
+del toque del mapa —que en reposo sirve para leer coordenadas—. Reglas que
+salieron de construirlo:
+
+- **La unidad que se enseña primero es el MECATE** (cuadro de 20 × 20 m =
+  400 m²), no la hectárea ni el metro cuadrado. En la milpa la tierra se piensa
+  y se habla en mecates. El área formal va debajo y en tono apagado: hace falta
+  para el dimensionamiento, no para que el usuario decida.
+- **Dos lecturas no comparten la franja inferior.** Los chips de coordenadas y
+  el panel de trazado se excluyen mutuamente; en modo dibujo manda el panel.
+- **El panel de trazado va abajo y centrado**, no en una esquina: es el control
+  activo mientras se traza y en móvil esa es la zona del pulgar. Las esquinas se
+  reservan para lo que solo informa.
+- **Las validaciones del punto son las MISMAS que las del lector de
+  coordenadas** (dentro de Yucatán, no sobre agua) y se aplican ANTES de aceptar
+  la esquina. Sin eso se podían trazar parcelas en el mar.
+- **El área se calcula proyectando a metros con los coeficientes WGS84**, nunca
+  sobre lng/lat planos —a esta latitud eso infla la superficie un 6.4%— ni con
+  el exceso esférico, que introduce un sesgo sistemático de +0.45%. Ver
+  `utils/mecates.js`.
+- **Un anillo que se cruza no se puede cerrar.** No encierra una superficie que
+  signifique nada, así que se pinta en `danger`, se explica el problema y se
+  bloquea el cierre, en vez de enseñar una cifra falsa.
 
 ---
 
@@ -1013,7 +1046,7 @@ reglas de accesibilidad de §12.
 | Separación de superficies | borde hairline de 1px | **elevación** (sombra), sin borde |
 | Listas | `inset`, tarjeta redondeada a 16px | **ancho completo** con borde arriba/abajo |
 | Cabecera de sección | título grande y grueso | **overline** pequeño en `--ion-color-primary` |
-| Barra de navegación | icono + label, color al activo | **píldora tintada** tras el icono activo |
+| Barra de navegación | cápsula flotante de vidrio + pastilla deslizante (§14.6) | icono + label, sin pastilla |
 | Botones | radio medio | **píldora completa**, sin mayúsculas |
 | FAB | círculo | **cuadrado de esquinas redondeadas** |
 | Barra superior | borde inferior | elevación, sin borde |
@@ -1096,7 +1129,13 @@ overlays siguen personalizados con el tema y con liquid glass.
 
 ### 14.6 Transición direccional entre pestañas (excepción a §1.4)
 
-La barra de pestañas lleva una pastilla arrastrable (`components/TabPill.jsx`).
+La barra de pestañas lleva una pastilla arrastrable (`components/TabPill.jsx`),
+**solo en la piel iOS**: la cápsula de vidrio es identidad de esa plataforma y en
+Material desentona, así que allí la pestaña activa se marca como marca Ionic por
+defecto. No se oculta con CSS — el componente ni se monta (`esModoIOS() &&` en
+`MainTabs.jsx`), y así fuera de iOS no corren ni el portal, ni el bucle de físicas
+por rAF, ni el gesto, ni el observador de layout.
+
 Al arrastrarla, la página entrante **entra por el lado hacia el que se arrastró**:
 a la derecha, desde la derecha; a la izquierda, desde la izquierda. Eso exige
 `transform: translateX`, que §1.4 prohíbe en el resto de la app. Es la **única**

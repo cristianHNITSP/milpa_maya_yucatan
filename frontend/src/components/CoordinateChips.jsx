@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useCallback } from 'react';
+import { useRef } from 'react';
 import { IonChip, IonIcon, IonLabel } from '@ionic/react';
 import { navigateOutline, locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline } from 'ionicons/icons';
 import './CoordinateChips.css';
@@ -139,43 +139,17 @@ const ChipCompartir = ({ onCompartir }) => (
     </IonChip>
 );
 
-// Pista de que hay más chips fuera de vista: un degradado en el borde
-// derecho que solo aparece si de verdad hay contenido cortado (no un
-// adorno fijo) y desaparece al llegar al final del scroll — así se nota
-// que el chip de dosel/lugar sigue ahí en vez de tener que arrastrar a
-// ciegas para descubrirlo. Neutro (negro a baja opacidad) porque el fondo
-// real es la foto satelital, no un color fijo del tema — un degradado con
-// un color de marca se vería mal sobre una foto impredecible.
 const CoordinateChips = ({ readout, onCopiar, onCompartir }) => {
     const filaRef = useRef(null);
-    const [hayMasDerecha, setHayMasDerecha] = useState(false);
-
-    const revisarScroll = useCallback(() => {
-        const el = filaRef.current;
-        // 2px de margen: evita que el degradado parpadee por redondeo de
-        // subpíxel justo al llegar al final del scroll.
-        setHayMasDerecha(!!el && el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
-    }, []);
-
-    useEffect(() => {
-        revisarScroll();
-        const el = filaRef.current;
-        if (!el) return;
-        el.addEventListener('scroll', revisarScroll, { passive: true });
-        const ro = new ResizeObserver(revisarScroll);
-        ro.observe(el);
-        return () => {
-            el.removeEventListener('scroll', revisarScroll);
-            ro.disconnect();
-        };
-        // Se re-revisa cuando cambia qué chips hay (readout.dosel/lugar
-        // llegan async y pueden ensanchar la fila después del primer pintado).
-    }, [readout, revisarScroll]);
+    // Sin detección de scroll: se quitó el degradado de "hay más a la derecha"
+    // (ver CoordinateChips.css), así que ya no hay nada que encender y sobra
+    // todo el aparato de medir el scroll — un listener, un ResizeObserver y un
+    // estado que re-renderizaba la fila en cada desplazamiento.
 
     return (
         <div style={overlay}>
             {readout ? (
-                <div className={`chip-scroll-wrap${hayMasDerecha ? ' chip-scroll-wrap--mas' : ''}`}>
+                <div className="chip-scroll-wrap">
                     <div style={scrollRow} ref={filaRef}>
                         <ChipLugar lugar={readout.lugar} />
                         <ChipLectura
@@ -202,7 +176,11 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir }) => {
                     </div>
                 </div>
             ) : (
-                <IonChip className="map-chip map-chip--full">
+                // `chip-scroll-wrap` también aquí: es el MISMO elemento en
+                // otro estado —la guía cuando aún no has tocado el mapa— y
+                // tiene que entrar igual que la fila de datos, o el cambio
+                // entre los dos estados se ve como un corte.
+                <IonChip className="map-chip map-chip--full chip-scroll-wrap">
                     <IonIcon
                         icon={locationOutline}
                         className="map-chip__ic map-chip__ic--primary"

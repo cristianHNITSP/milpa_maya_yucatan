@@ -48,7 +48,14 @@ const CreditosMapaModal = ({ isOpen, onDidDismiss, baseLayer }) => {
             onDidDismiss={onDidDismiss}
             // En escritorio no tiene sentido a pantalla completa: es una lista
             // corta. Mismo criterio de diálogo acotado que AvisoModal.
-            style={!isMobile ? { '--width': '30rem', '--height': '38rem' } : undefined}
+            //
+            // `min(30rem, 92vw)` y no un `30rem` seco: una ventana angosta
+            // (DevTools acoplado, pantalla partida, zoom alto) hace que 30rem
+            // ya no quepa y el diálogo se desborda del viewport en vez de
+            // encogerse (reportado con captura). Con `min()` el tamaño
+            // "ideal" sigue siendo 30rem×38rem en una ventana normal, pero
+            // nunca pide más que el 92%/88% del espacio real disponible.
+            style={!isMobile ? { '--width': 'min(30rem, 92vw)', '--height': 'min(38rem, 88vh)' } : undefined}
         >
             <IonHeader>
                 <IonToolbar>

@@ -137,3 +137,46 @@ html.ios .lq-glass {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+
+/* ── Botones de barra de navegación: azul del sistema ────────────────────────
+   Mismo criterio que los overlays de arriba, y por el mismo motivo: en iOS los
+   botones de una barra de navegación —«Atrás», «Listo», «Cancelar»— son AZUL
+   DEL SISTEMA, no del color de marca. Es una convención tan asentada que un
+   botón de otro color se lee como un enlace cualquiera, no como la acción de
+   volver.
+
+   Se notaba comparando dos pantallas de la propia app: el «Listo» de
+   Preferencias salía azul y el «Atrás» de Ajustes del mapa en el verde azulado
+   de CICY, sin que ninguna regla los distinguiera — los dos heredaban el
+   primario y solo cambiaba el contexto donde se veían.
+
+   Acotado a `html.ios`. En Material los botones de la barra SÍ llevan el color
+   de marca, que es lo correcto en MD3, así que allí no aplica nada de esto.
+
+   Se tocan solo los TOKENS de color: forma, tipografía y animación siguen
+   siendo las nativas de Ionic. */
+html.ios ion-toolbar ion-back-button,
+html.ios ion-toolbar ion-buttons ion-button {
+  --color: #007aff;
+  --color-activated: #006be0;
+  --color-focused: #006be0;
+}
+
+/* El chevron del botón atrás hereda el color del texto; se deja explícito para
+   que no dependa del orden en que Ionic resuelva sus propias variables. */
+html.ios ion-toolbar ion-back-button::part(icon) {
+  color: #007aff;
+}
+
+/* En oscuro, iOS usa un azul más luminoso: el #007aff sobre fondo oscuro queda
+   apagado y pierde contraste. Es el mismo par que usa el sistema. */
+html.ios.ion-palette-dark ion-toolbar ion-back-button,
+html.ios.ion-palette-dark ion-toolbar ion-buttons ion-button {
+  --color: #0a84ff;
+  --color-activated: #409cff;
+  --color-focused: #409cff;
+}
+
+html.ios.ion-palette-dark ion-toolbar ion-back-button::part(icon) {
+  color: #0a84ff;
+}

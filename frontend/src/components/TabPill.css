@@ -5,6 +5,12 @@
    POSICIÓN la escribe el bucle de físicas en JS (`left`/`width`); aquí solo
    viven la forma, el color y las curvas de reposo.
 
+   SOLO iOS. La cápsula de vidrio es identidad de esa piel; en Material la
+   pestaña activa se marca como marca Ionic por defecto. El componente ni
+   siquiera se monta fuera de iOS (ver el `esModoIOS() &&` de MainTabs.jsx), así
+   que estas reglas nunca aplican allí — van acotadas igualmente para que no
+   quede duda al leerlas.
+
    §1.4: `transform: translate*` está PROHIBIDO. La transición de `transform`
    de abajo anima SOLO escala, que es donde vive el rebote.
    ========================================================================== */
@@ -12,7 +18,7 @@
 /* Capa que se superpone a la barra. JS la coloca sobre el rect real de
    `ion-tab-bar`, así funciona igual con la barra flotante de iOS (absoluta) que
    con la de Material (en flujo). */
-.tabpill-layer {
+html.ios .tabpill-layer {
     /* Aire alrededor de la pastilla, IGUAL arriba/abajo que a los lados. El
        inset vertical lo aplica el CSS (`top`/`bottom`); el horizontal lo aplica
        JS al medir las celdas, porque la posición y el ancho los conduce el
@@ -57,7 +63,16 @@
    hay z-index que la mande detrás de ellos. Ionic marca el body con
    `backdrop-no-scroll` mientras hay un overlay CON fondo, así que ese es el
    interruptor — y deja pasar los toast, que no deben tapar nada. */
-body.backdrop-no-scroll .tabpill-layer {
+/* La excepción `:has(.tabpill.is-dragging)` NO es un adorno: el gesto de la
+   propia pastilla lleva `disableScroll: true` (TabPill.jsx), y eso hace que
+   Ionic ponga `backdrop-no-scroll` en el <body> MIENTRAS SE ARRASTRA. Sin la
+   excepción, esta misma regla se aplicaba al agarrarla y la pastilla
+   DESAPARECÍA justo al empezar a moverla — medido en navegador: la capa pasaba
+   a `display: none` en cuanto bajaba el puntero y volvía al soltar.
+
+   Se resuelve aquí y no en el JS a propósito: `is-dragging` ya la pone
+   TabPill.jsx durante el gesto, así que el motor de físicas no se toca. */
+html.ios body.backdrop-no-scroll .tabpill-layer:not(:has(.tabpill.is-dragging)) {
     display: none;
 }
 
@@ -188,18 +203,6 @@ html.ion-palette-dark .tabpill.is-dragging {
         inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
 }
 
-/* En Material la píldora SÍ es tintada: §14.3 la define así ("píldora tintada
-   tras el icono activo") y es la convención de la plataforma. Solo iOS usa el
-   material neutro. */
-html.md .tabpill {
-    background: color-mix(in srgb, var(--ion-color-primary) 16%, transparent);
-    box-shadow: none;
-}
-
-html.md .tabpill.is-dragging {
-    background: color-mix(in srgb, var(--ion-color-primary) 24%, transparent);
-    box-shadow: none;
-}
 
 /* ── Efectos reducidos / reduce-motion ───────────────────────────────────────
    OJO a quien toque esto: el motor de resorte NO se apaga, y no debe. Es lo que
@@ -225,7 +228,7 @@ html.ion-palette-high-contrast .tabpill.is-dragging {
    768px, mismo corte): JS ya pone display:none al no poder medirla, esto es el
    cinturón de seguridad. */
 @media (min-width: 768px) {
-    .tabpill-layer {
+    html.ios .tabpill-layer {
         display: none;
     }
 }
