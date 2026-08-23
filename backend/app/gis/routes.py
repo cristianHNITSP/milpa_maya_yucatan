@@ -1011,3 +1011,104 @@ def raster_et0_view():
         return safe_500("GIS endpoint")
 
     return jsonify(geojson), 200
+
+
+# ---------------------------------------------------------------------------
+# Catálogo de municipios — buscador del mapa (frontend/src/utils/buscarLugar.js)
+#
+# Público a propósito, igual criterio que los rasters de arriba: son 106
+# nombres + coordenadas, sin nada sensible, y el buscador del mapa los
+# necesita ANTES de que el usuario tenga sesión (el mapa es la pantalla de
+# entrada de la app). Caché larga (24h): esta tabla no cambia en producción.
+# ---------------------------------------------------------------------------
+
+@gis_bp.get("/municipios")
+@check_maintenance
+@cache.cached(timeout=86400)
+def listar_municipios():
+    """
+    Catálogo de municipios de Yucatán (nombre + centroide) para el buscador del mapa
+    ---
+    get:
+      summary: Lista de municipios con nombre y coordenadas del centroide
+      tags: [GIS]
+      responses:
+        '200':
+          description: '[{clave, nombre, lng, lat}]'
+    """
+    from geoalchemy2.shape import to_shape
+    from app.gis.models import Municipio
+
+    filas = (
+        db.session.query(Municipio)
+        .filter(Municipio.centroide.isnot(None))
+        .order_by(Municipio.nomgeo)
+        .all()
+    )
+    resultado = []
+    for m in filas:
+        punto = to_shape(m.centroide)
+        resultado.append({
+            "clave": m.cvegeo,
+            "nombre": m.nomgeo,
+            "lng": punto.x,
+            "lat": punto.y,
+        })
+    return jsonify(resultado), 200
+
+
+# ---------------------------------------------------------------------------
+# Negocios reales (DENUE/INEGI) — complemento a los POI de OpenStreetMap
+# (MapView.jsx, 'ciudad3d-poi-*'). Ver app/gis/denue.py para el porqué:
+# verificado en vivo que OSM casi no tiene nada mapeado en pueblos chicos —
+# esto trae el censo oficial de negocios en su lugar. Público (sin JWT),
+# mismo criterio que /raster/* de arriba: solo lectura, nada de datos de
+# usuario. El caché (1h) vive DENTRO de negocios_denue(), no aquí como
+# @cache.cached() — a propósito: un timeout real contra INEGI (pasa de
+# verdad, confirmado en vivo) no debe guardarse como si fuera un "aquí no
+# hay negocios" genuino. Ver el comentario grande en app/gis/denue.py.
+# ---------------------------------------------------------------------------
+
+@gis_bp.get("/denue")
+@check_maintenance
+def denue_negocios():
+    """
+    Negocios reales cerca de un punto (DENUE/INEGI)
+    ---
+    get:
+      summary: Negocios registrados en el censo oficial de INEGI, en un radio
+      tags: [GIS]
+      parameters:
+        - in: query
+          name: lat
+          required: true
+          schema: {type: number}
+        - in: query
+          name: lng
+          required: true
+          schema: {type: number}
+        - in: query
+          name: radio
+          schema: {type: integer, default: 1500}
+          description: Radio de búsqueda en metros (máx. 3000)
+      responses:
+        '200':
+          description: '[{nombre, categoria, lat, lng}]'
+    """
+    from app.gis.denue import negocios_denue
+
+    try:
+        lat = float(request.args["lat"])
+        lng = float(request.args["lng"])
+    except (KeyError, ValueError):
+        return jsonify({"error": "Parámetros requeridos: lat, lng"}), 400
+
+    radio = int(request.args.get("radio", 1500))
+    radio = max(200, min(radio, 3000))  # clamp: ni un punto (inútil) ni media ciudad (lento/pesado)
+
+    try:
+        negocios = negocios_denue(lat, lng, radio)
+    except Exception:
+        return safe_500("GIS endpoint")
+
+    return jsonify(negocios), 200
