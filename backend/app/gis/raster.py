@@ -13,7 +13,7 @@ from sqlalchemy import text
 from app import db
 from app.gis._helpers import (
     LON_MIN, LON_MAX, LAT_MIN, LAT_MAX,
-    NOMBRES_MES,
+    NOMBRES_MES, FUENTE_IRRADIACION_PREFERIDA,
     idw, make_grid,
 )
 from app.gis.analisis import clip_raster_yucatan
@@ -96,6 +96,36 @@ def _build_geojson(
 
 # ── Rasters públicos ─────────────────────────────────────────────────────────
 
+def _filas_irradiacion(mes: int):
+    """
+    Puntos fuente de irradiación para el IDW, con PREFERENCIA de fuente:
+
+      1. NASA-POWER-IRRAD — actualizada por la rutina anual de clima
+         (backend/app/tasks.py::update_municipio_climatology), que ya pide
+         ALLSKY_SFC_SW_DWN a la NASA para calcular ET0 y de paso guarda la
+         irradiación. Es el dato real y vigente.
+      2. Si esa fuente todavía no tiene registros para el mes pedido
+         (instalación nueva, antes de la primera corrida de la rutina) cae a
+         CUALQUIER fuente disponible — hoy, el seed INIFAP, de hace años.
+
+    El seed NO se borra (sigue en la tabla, con su propio fuente_id) — solo
+    deja de consultarse en cuanto la rutina NASA tiene datos reales.
+    """
+    rows = db.session.execute(text("""
+        SELECT im.x, im.y, im.valor::float AS val
+        FROM gis.irradiacion_municipio im
+        JOIN gis.fuente_dato_climatico f ON f.id = im.fuente_id
+        WHERE im.valor IS NOT NULL AND im.mes = :mes AND f.clave = :clave
+    """), {"mes": mes, "clave": FUENTE_IRRADIACION_PREFERIDA}).fetchall()
+    if rows:
+        return rows
+    return db.session.execute(text("""
+        SELECT x, y, valor::float AS val
+        FROM gis.irradiacion_municipio
+        WHERE valor IS NOT NULL AND mes = :mes
+    """), {"mes": mes}).fetchall()
+
+
 def raster_irradiacion(mes: int, res: float = 0.1) -> dict:
     """
     Grilla IDW de irradiación solar (HSP/día) para el mes indicado.
@@ -109,11 +139,7 @@ def raster_irradiacion(mes: int, res: float = 0.1) -> dict:
     if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
-    rows = db.session.execute(text("""
-        SELECT x, y, valor::float AS val
-        FROM gis.irradiacion_municipio
-        WHERE valor IS NOT NULL AND mes = :mes
-    """), {"mes": mes}).fetchall()
+    rows = _filas_irradiacion(mes)
 
     if not rows:
         return {"type": "FeatureCollection", "features": []}
@@ -270,11 +296,7 @@ def raster_aptitud(
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
     # ── Cargar fuentes ───────────────────────────────────────────────────────
-    rows_irrad = db.session.execute(text("""
-        SELECT x, y, valor::float AS val
-        FROM gis.irradiacion_municipio
-        WHERE valor IS NOT NULL AND mes = :mes
-    """), {"mes": mes}).fetchall()
+    rows_irrad = _filas_irradiacion(mes)
 
     rows_evap = db.session.execute(text("""
         SELECT x, y, valor::float AS val

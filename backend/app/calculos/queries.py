@@ -8,9 +8,10 @@ from typing import Optional
 from sqlalchemy import func
 from app import db
 from app.gis.models import (
-    Municipio, ClimatologiaET0, IrradiacionMunicipio,
+    Municipio, ClimatologiaET0, IrradiacionMunicipio, FuenteDatoClimatico,
     Pozo, PozoMedicion,
 )
+from app.gis._helpers import FUENTE_IRRADIACION_PREFERIDA
 
 
 @dataclass(frozen=True)
@@ -37,13 +38,29 @@ def obtener_clima_municipio(municipio_id: int) -> list[DatoClimatico]:
     if not clima or len(clima) < 12:
         return []
 
-    # 2. Irradiación (HSP) — fallback a 5.5 si no existe
+    # 2. Irradiación (HSP) — PREFIERE la fuente NASA (actualizada por la
+    # rutina anual, ver app/tasks.py) y cae al seed (INIFAP, desactualizado)
+    # solo si esa fuente no tiene datos para este municipio. Sin este
+    # filtro, un municipio con las dos fuentes cargadas mezclaba filas de
+    # ambas en el mismo dict por mes — de cuál "ganaba" dependía nada más
+    # del orden en que Postgres las devolviera, no de cuál es la buena.
     irrad = (
         IrradiacionMunicipio.query
-        .filter_by(municipio_id=municipio_id)
+        .join(FuenteDatoClimatico, FuenteDatoClimatico.id == IrradiacionMunicipio.fuente_id)
+        .filter(
+            IrradiacionMunicipio.municipio_id == municipio_id,
+            FuenteDatoClimatico.clave == FUENTE_IRRADIACION_PREFERIDA,
+        )
         .order_by(IrradiacionMunicipio.mes)
         .all()
     )
+    if not irrad:
+        irrad = (
+            IrradiacionMunicipio.query
+            .filter_by(municipio_id=municipio_id)
+            .order_by(IrradiacionMunicipio.mes)
+            .all()
+        )
     hsp_map: dict[int, float] = {
         r.mes: float(r.valor) for r in irrad
     } if irrad else {}

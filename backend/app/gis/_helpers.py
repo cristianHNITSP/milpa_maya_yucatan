@@ -12,6 +12,15 @@ LAT_MIN, LAT_MAX = 19.5, 21.7
 KM_PER_DEG_LAT = 111.0
 KM_PER_DEG_LON = 111.0 * np.cos(np.radians(20.5))  # ≈ 104 km
 
+# ── Fuente de irradiación preferida ──────────────────────────────────────────
+# La rutina anual de clima (app/tasks.py::update_municipio_climatology) ya
+# pide ALLSKY_SFC_SW_DWN a NASA POWER para calcular ET0, y de paso guarda
+# irradiación real y vigente con esta clave. Toda consulta de irradiación
+# (raster.py, calculos/queries.py, gis/interpolacion.py) debe preferir esta
+# fuente y caer al seed (INIFAP, desactualizado) solo si esta aún no tiene
+# datos — un solo lugar donde cambiar la clave si algún día cambia.
+FUENTE_IRRADIACION_PREFERIDA = "NASA-POWER-IRRAD"
+
 # ── Nombres de meses ─────────────────────────────────────────────────────────
 NOMBRES_MES: dict[int, str] = {
     1: "Enero",    2: "Febrero",   3: "Marzo",    4: "Abril",

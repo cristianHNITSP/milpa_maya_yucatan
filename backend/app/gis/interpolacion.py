@@ -14,6 +14,7 @@ Datasets soportados:
 from sqlalchemy import text
 
 from app import db
+from app.gis._helpers import FUENTE_IRRADIACION_PREFERIDA
 
 # ── Mapeo de meses ────────────────────────────────────────────────────────────
 
@@ -60,18 +61,40 @@ def interpolar_irradiacion(lat: float, lon: float, mes: int, n: int = 6) -> floa
     if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
-    sql = text("""
-        SELECT valor::float AS valor,
+    # PREFIERE la fuente NASA (rutina anual, ver app/tasks.py) — sin este
+    # filtro, los N-más-cercanos podían mezclar puntos de esa fuente con
+    # puntos del seed (INIFAP, desactualizado), según cuál cayera más cerca
+    # geográficamente, no según cuál fuente es la vigente.
+    sql_preferida = text("""
+        SELECT im.valor::float AS valor,
                ST_Distance(
                    ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
-                   ubicacion::geography
+                   im.ubicacion::geography
                ) AS dist_m
-        FROM gis.irradiacion_municipio
-        WHERE valor IS NOT NULL AND mes = :mes
+        FROM gis.irradiacion_municipio im
+        JOIN gis.fuente_dato_climatico f ON f.id = im.fuente_id
+        WHERE im.valor IS NOT NULL AND im.mes = :mes AND f.clave = :clave
         ORDER BY dist_m
         LIMIT :n
     """)
-    rows = db.session.execute(sql, {"lat": lat, "lon": lon, "n": n, "mes": mes}).fetchall()
+    rows = db.session.execute(
+        sql_preferida, {"lat": lat, "lon": lon, "n": n, "mes": mes, "clave": FUENTE_IRRADIACION_PREFERIDA},
+    ).fetchall()
+
+    if not rows:
+        sql_respaldo = text("""
+            SELECT valor::float AS valor,
+                   ST_Distance(
+                       ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
+                       ubicacion::geography
+                   ) AS dist_m
+            FROM gis.irradiacion_municipio
+            WHERE valor IS NOT NULL AND mes = :mes
+            ORDER BY dist_m
+            LIMIT :n
+        """)
+        rows = db.session.execute(sql_respaldo, {"lat": lat, "lon": lon, "n": n, "mes": mes}).fetchall()
+
     return _idw([(r.valor, r.dist_m) for r in rows])
 
 
