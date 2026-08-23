@@ -14,6 +14,32 @@
 import { PMTiles } from 'pmtiles';
 import { doselUrl } from './relieveConfig';
 
+// ── Tope de tiempo por tesela ────────────────────────────────────────────
+// Encontrado en vivo con un volcado de logs real: una sola tesela de dosel
+// tardó entre 30 y 45 SEGUNDOS en resolver (misma clave de tile, seis
+// remuestreos superpuestos todos esperándola desde que arrancó cada uno —
+// de ahí que el mismo chunk apareciera con "total" de 45067ms, 42357ms,
+// 38925ms... todos resolviendo casi al mismo instante real). No es un cálculo
+// de terreno lento ni un ciclo — es UNA descarga de red genuinamente
+// colgada (`doselPM.getZxy`, PMTiles vía HTTP range requests contra nuestro
+// propio backend), y sin ningún tope, cualquier remuestreo que dependiera de
+// esa tesela se quedaba esperando indefinidamente.
+//
+// `Promise.race` contra un timeout es la técnica estándar para esto —no
+// cancela la descarga de verdad en curso (pmtiles-js no expone un
+// AbortSignal en `getZxy`), pero SÍ deja de esperarla desde este lado: si la
+// descarga real termina después, su resultado simplemente se descarta. Es
+// el mismo criterio de "abandonar y reintentar" que ya usan los clientes
+// HTTP de cualquier app móvil seria.
+const TIEMPO_LIMITE_TESELA_MS = 10_000;
+const TIEMPO_AGOTADO = Symbol('tiempo-agotado');
+function conTope(promesa) {
+    return Promise.race([
+        promesa,
+        new Promise((resolve) => setTimeout(() => resolve(TIEMPO_AGOTADO), TIEMPO_LIMITE_TESELA_MS)),
+    ]);
+}
+
 // -65792, no 0: ver el comentario largo en backend/scripts/dosel_canopy.py
 // (a_terrain_rgb) — con base 0, R y G quedaban fijos en 0 para todo el
 // archivo real, y GDAL los "protegía" a 1 al tilear (evita colisión con
@@ -171,20 +197,60 @@ export function metrosPorPixel(z, y, tam) {
     return (40075016.686 * Math.cos(latRad)) / (n * tam);
 }
 
+// Caché por TESELA (z/x/y), no por llamador. utils/arbolesDatos.js recalcula
+// el `cupo` de cada chunk según cuántas teselas hay en pantalla (ver
+// chunkCacheado), y ese `cupo` cambia con cada remuestreo — pero la
+// superficie de dosel de una tesela dada es SIEMPRE la misma, no depende del
+// cupo. Sin esta caché, volver a pasar por una zona ya vista (o solo
+// cambiar de zoom lo justo para que cambie el número de chunks visibles)
+// repetía TODO el trabajo desde cero: bajar el pmtiles, decodificar el PNG y
+// el paso de ruido (~100ms, medido) — para exactamente la misma tesela.
+// Se cachea la PROMESA, no el resultado ya resuelto: dos llamadas
+// simultáneas a la misma tesela (dos chunks vecinos que comparten un
+// ancestro, ver tileAncestro) comparten el mismo fetch en vuelo en vez de
+// disparar dos.
+const cacheSuperficie = new Map();
+
+export function superficieDosel(z, x, y, tamSalida = 256) {
+    const claveCache = `${z}/${x}/${y}/${tamSalida}`;
+    if (cacheSuperficie.has(claveCache)) return cacheSuperficie.get(claveCache);
+    const promesa = _superficieDoselSinCache(z, x, y, tamSalida).then((r) => {
+        // `null` cubre DOS casos: "no hay dato de dosel ahí" (definitivo) y
+        // "se agotó el tiempo esperando la tesela" (ver TIEMPO_LIMITE_TESELA_MS
+        // arriba — nada definitivo, puede llegar bien la próxima vez). No se
+        // distinguen aquí porque a quien llama le da igual el motivo — lo que
+        // importa es que NO quede cacheado para siempre un resultado que
+        // todavía podría resolverse bien.
+        if (r === null) cacheSuperficie.delete(claveCache);
+        return r;
+    });
+    cacheSuperficie.set(claveCache, promesa);
+    // Cada entrada son 256×256 floats (~256 KB) — 150 entradas rondan 38 MB,
+    // aceptable frente a lo que ya reserva la capa de árboles (arbolesCapa3d.js).
+    if (cacheSuperficie.size > 150) cacheSuperficie.delete(cacheSuperficie.keys().next().value);
+    return promesa;
+}
+
 /**
  * Alturas de copa (metros sobre el suelo, ya con relieve y facetas) para el
  * tile z/x/y pedido. Devuelve null si no hay dato de dosel ahí.
  *
  * @returns {{alturas: Float32Array, ancho: number, alto: number} | null}
  */
-export async function superficieDosel(z, x, y, tamSalida = 256) {
+async function _superficieDoselSinCache(z, x, y, tamSalida) {
+    // TEMP PERF: instrumentación para localizar el cuello de botella
+    // reportado al cargar (quitar cuando quede confirmado el diagnóstico).
+    const clave = `${z}/${x},${y}`;
+    const t0 = performance.now();
     const anc = z > ZOOM_DOSEL_MAX
         ? tileAncestro(z, x, y, ZOOM_DOSEL_MAX)
         : { z, x, y, factor: 1, subX: 0, subY: 0 };
 
-    const tile = await doselPM.getZxy(anc.z, anc.x, anc.y);
-    if (!tile) return null;
+    const tile = await conTope(doselPM.getZxy(anc.z, anc.x, anc.y));
+    if (!tile || tile === TIEMPO_AGOTADO) return null;
+    const tPM = performance.now();
     const img = await decodificarPng(tile.data);
+    const tDecode = performance.now();
 
     const ancho = tamSalida, alto = tamSalida;
     let alturas = new Float32Array(ancho * alto);
@@ -213,9 +279,11 @@ export async function superficieDosel(z, x, y, tamSalida = 256) {
     for (let p = 0; p < alturas.length; p++) {
         alturas[p] = Math.min(alturas[p], reales[p] * LIMITE_SOBRE_ALTURA_REAL + MARGEN_LIMITE);
     }
+    const tRealce = performance.now();
     // Redondea el pico aislado a domo ANTES de facetar — si se aplicara
     // después, aplanaría justo las facetas que buscamos.
     alturas = porVecindad(alturas, ancho, alto, (v, prom) => v * (1 - MEZCLA_SUAVIZADO) + prom * MEZCLA_SUAVIZADO);
+    const tSuavizado = performance.now();
 
     // Ruido solo donde hay copa real (>0.5m): el suelo desnudo queda liso,
     // así el relieve extra se lee como vegetación y no como terreno sucio.
@@ -229,6 +297,27 @@ export async function superficieDosel(z, x, y, tamSalida = 256) {
         const faceta = (ruidoFaceta(gx, gy, FACETA_CELDA) - 0.5) * FACETA_AMPLITUD;
         alturas[p] = Math.max(0, alturas[p] + racimo + faceta);
     }
+    const tRuido = performance.now();
+
+    // TEMP PERF. Este módulo corre en DOS sitios a la vez desde que
+    // workers/arbolesChunkWorker.js empezó a importarlo (ver el comentario
+    // grande al principio de ese archivo): el hilo principal (dosel.js/
+    // relieveVegetacion.js, para el color y el relieve del terreno) Y cada
+    // worker del pool de árboles — cada uno con su PROPIA caché, así que la
+    // MISMA tesela puede procesarse dos veces, una en cada sitio. Sin
+    // etiquetar de qué hilo viene, este log por sí solo no lo deja ver — y
+    // es justo la pista que hace falta para diagnosticar por qué el hilo
+    // principal puede seguir ocupado (rendering, MapLibre, este mismo
+    // trabajo) mientras el worker ya terminó el suyo. `typeof document ===
+    // 'undefined'` es la forma estándar de distinguir: un Worker nunca tiene
+    // `document`, el hilo principal siempre lo tiene.
+    const origen = typeof document === 'undefined' ? '[worker]' : '[main]';
+    console.log(
+        `[perf][dosel]${origen} tile ${clave} total=${(tRuido - t0).toFixed(1)}ms` +
+        ` | pmtiles=${(tPM - t0).toFixed(1)}ms decodePng=${(tDecode - tPM).toFixed(1)}ms` +
+        ` realce=${(tRealce - tDecode).toFixed(1)}ms suavizado=${(tSuavizado - tRealce).toFixed(1)}ms` +
+        ` ruido=${(tRuido - tSuavizado).toFixed(1)}ms`,
+    );
 
     return { alturas, ancho, alto };
 }

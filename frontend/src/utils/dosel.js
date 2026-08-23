@@ -14,7 +14,14 @@
 // exactamente la misma para los dos.
 import maplibregl from 'maplibre-gl';
 import { registrarSolicitud, registrarResuelto } from './progresoCarga';
-import { doselPM, decodeAltura, SIN_DATO, superficieDosel, metrosPorPixel } from './doselSuperficie';
+import { doselPM, decodeAltura, SIN_DATO, metrosPorPixel } from './doselSuperficie';
+// La superficie procesada SÍ va por la vía compartida (arbolesWorkerPool.js,
+// enrutado estable por tesela) — no directo a doselSuperficie.js, para
+// compartir caché con relieveVegetacion.js y los árboles. `doselPM` de
+// arriba es aparte: una consulta puntual pixel-a-pixel (alturaDoselEn, más
+// abajo), no la superficie procesada completa, y no tiene el mismo problema
+// de duplicado porque nadie más la pide.
+import { superficieDoselCompartida } from './arbolesWorkerPool';
 
 // Re-exportados por comodidad: este es el módulo "público" del dosel, quien
 // lo consume no tiene por qué saber que la superficie vive en otro archivo.
@@ -56,7 +63,22 @@ function opacidadPorAltura(m, maxAlpha) {
     const t = Math.min(1, m / 14); // 14m ≈ selva mediana alta: de ahí en adelante, opacidad tope
     return Math.round((0.35 + 0.65 * t) * maxAlpha);
 }
-const ALPHA_TOPE = { natural: 230, clasico: 245 };
+// Opacidad máxima del tinte, por paleta. La diferencia entre las dos NO es
+// cosmética, es lo que cada una promete al usuario (ver ESTILOS_DOSEL en
+// doselEstilo.js):
+//
+//   · 'natural'  "deja ver el grano de la foto satelital real, con un tinte
+//                 sutil por altura" → tiene que ser TRANSPARENTE de verdad.
+//                 Estaba en 230/255, o sea 90% opaco: el tinte sustituía la
+//                 foto en vez de teñirla, y con la capa encendida el mapa
+//                 perdía la textura y el sombreado de la imagen y se veía
+//                 plano y sin vida (reportado con capturas: la misma vista se
+//                 veía bien con la capa apagada). 120/255 deja pasar la mitad
+//                 de la foto, que es lo que la hace "natural".
+//   · 'clasico'  "colores planos y saturados por altura, más fáciles de leer
+//                 de un vistazo" → aquí SÍ debe tapar: es un mapa temático,
+//                 no una foto teñida. Se queda opaco.
+const ALPHA_TOPE = { natural: 120, clasico: 245 };
 
 // Radio (en píxeles) que se DILATA la máscara de opacidad respecto a la
 // copa real. Sin esto, el borde del bulto —donde la altura baja a 0— queda
@@ -93,11 +115,30 @@ export const CATEGORIAS_DOSEL = [
     { alturaEjemplo: 25, label: 'Selva alta' },
 ];
 
-// [r,g,b] + opacidad → "rgba(...)" para usarlo directo en CSS.
+// Verde representativo de la foto satelital de Yucatán. La muestra de la
+// leyenda se compone SOBRE este color, no sobre el fondo de la tarjeta.
+const VERDE_FOTO = [78, 92, 58];
+
+/**
+ * Color de la muestra de la leyenda (components/LeyendaVegetacion.jsx), ya
+ * compuesto y OPACO.
+ *
+ * Antes devolvía el `rgba()` crudo con el alfa del mapa, y la muestra se
+ * pintaba sobre el blanco de la tarjeta. Mientras el tinte era casi opaco
+ * (alfa 230) daba igual; al bajarlo a 120 para que se viera la foto, las
+ * muestras se volvieron casi blancas e ilegibles — la leyenda dejó de
+ * distinguir "selva alta" de "acahual".
+ *
+ * Componiendo sobre el verde de la foto se arreglan las dos cosas a la vez:
+ * la muestra vuelve a ser legible Y muestra el color TAL COMO SE VE en el
+ * mapa, que es lo que una leyenda debe decir. Un swatch a plena saturación
+ * habría sido legible pero mentiroso.
+ */
 export function colorDoselCss(estilo, alturaEjemplo) {
     const [r, g, b] = (PALETAS_DOSEL[estilo] ?? colorNatural)(alturaEjemplo);
-    const a = opacidadPorAltura(alturaEjemplo, ALPHA_TOPE[estilo] ?? ALPHA_TOPE.natural);
-    return `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(2)})`;
+    const a = opacidadPorAltura(alturaEjemplo, ALPHA_TOPE[estilo] ?? ALPHA_TOPE.natural) / 255;
+    const mezcla = (c, fondo) => Math.round(c * a + fondo * (1 - a));
+    return `rgb(${mezcla(r, VERDE_FOTO[0])}, ${mezcla(g, VERDE_FOTO[1])}, ${mezcla(b, VERDE_FOTO[2])})`;
 }
 
 async function pngTransparente() {
@@ -133,10 +174,12 @@ export function registrarProtocoloDoselColor() {
         registrarSolicitud();
         let bytes = 0;
         try {
-            // MISMA superficie que usa el terreno 3D (utils/doselSuperficie.js)
-            // — es lo que permite iluminar exactamente las caras que de verdad
-            // existen en la geometría.
-            const sup = await superficieDosel(z, x, y);
+            // MISMA superficie que usa el terreno 3D — es lo que permite
+            // iluminar exactamente las caras que de verdad existen en la
+            // geometría. Por la vía compartida (ver el import de arriba):
+            // si el terreno o los árboles ya pidieron esta tesela, se sirve
+            // de esa misma caché en vez de bajarla otra vez.
+            const sup = await superficieDoselCompartida(z, x, y);
             if (!sup) {
                 const data = await pngTransparente();
                 bytes = data.byteLength;

@@ -30,201 +30,375 @@
 //
 // No es teledetección seria (sin banda infrarroja no hay NDVI de verdad),
 // pero para separar copa de pasto/techo alcanza.
-import { superficieDosel, metrosPorPixel } from './doselSuperficie';
+import { isMobile, isPlatform } from './platform';
+import { tileDeLngLat, esquinaTile } from './arbolesGeom';
+import { construirCandidatosEnWorker, superficieDoselCompartida } from './arbolesWorkerPool';
 
-// Solo a partir de este zoom: más lejos, un árbol individual no se
-// distingue y generar cientos de instancias sería trabajo tirado. Debajo de
-// este umbral manda el tinte plano de color.
-export const ZOOM_MINIMO_ARBOLES = 15;
+// Solo a partir de este zoom: más lejos, un árbol individual mide menos de un
+// pixel y dibujar miles de instancias sería trabajo tirado. Debajo manda el
+// tinte plano de color del dosel. Bajado de 14 a 13 — reportado con foto: a
+// zoom 13 (se ve un pueblo entero y su entorno, ej. Ticul) ya hay margen de
+// sobra para distinguir copas y el usuario esperaba verlas ahí, no tener que
+// acercarse un escalón más.
+export const ZOOM_MINIMO_ARBOLES = 13;
 
-// Tesela de trabajo. 17 no es arbitrario: es el zoom donde la imagen de Esri
-// resuelve copas individuales (~1.1 m/pixel) y donde un chunk mide ~290 m,
-// tamaño cómodo para cachear y para descartar por distancia.
-const CHUNK_ZOOM = 17;
-const MAX_CHUNKS = 20; // techo de chunks dibujados a la vez
-const MAX_POR_CHUNK = 100; // techo por chunk; MAX_CHUNKS * este = total (ver arbolesCapa3d.js)
+// ── Tesela de trabajo ADAPTATIVA ────────────────────────────────────────────
+//
+// El zoom de chunk era fijo en 17 y ese era el motivo de que al alejarse los
+// árboles salieran apiñados en el centro de la pantalla, con el resto de la
+// vista pelada. La cuenta, para una ventana de 1350x670 a la latitud de
+// Yucatán:
+//
+//     zoom 16 → la vista cabe en  18 teselas z17   (con 20 alcanzaba)
+//     zoom 15 → la vista necesita 66 teselas z17   (se dibujaban 20)
+//     zoom 14 → la vista necesita 242 teselas z17  (se dibujaban 20)
+//
+// Subir el techo de chunks no era opción: cada chunk decodifica una imagen y
+// un tile de dosel. La salida es agrandar el chunk al alejarse, de modo que
+// el número de chunks visibles se mantenga en torno a 20 a cualquier zoom.
+//
+// El coste es real y conviene tenerlo presente: la distribución de árboles de
+// una zona CAMBIA al cruzar un escalón de zoom, porque los árboles se derivan
+// de la rejilla de teselas. Es justo la pega que el diseño por chunks fijos
+// evitaba. Se acepta a conciencia — el salto ocurre en un cambio de zoom, ya
+// en movimiento, mientras que la vista pelada se veía todo el rato.
+//
+// El nivel es el MISMO que el de cámara (redondeado), no uno por encima. Se
+// probaron los dos y está medido: con un nivel por encima el peor caso pide
+// 45 chunks en una ventana de 1350x670 y 84 en 1920x1080 — se seguía
+// recortando y quedaba la vista pelada. Al mismo nivel, el peor caso baja a
+// 15 y 28. El techo en 17 es el zoom donde la imagen de Esri resuelve copas
+// individuales (~1.1 m/pixel); pasar de ahí no aporta detalle, solo
+// peticiones.
+// Histéresis: sin esto, cruzar cualquier X.5 de zoom (con la rueda, con dos
+// dedos, con lo que sea) cambia el escalón y por tanto la rejilla entera de
+// chunks — reportado como "muevo tantito zoom y cambia... a cada rato
+// cambian drásticamente, no hay consistencia". Subido de 0.6 a 1.1 —
+// reportado que seguía siendo muy sensible cerca del suelo: cada cambio de
+// escalón dispara la disolución de arbolesCapa3d.js (nueva resolución de
+// muestreo entera), y con 0.6 esa disolución saltaba con apenas medio nivel
+// de zoom de por medio. Con 1.1 hace falta más de un nivel completo de
+// diferencia. Por mapa (WeakMap por instancia): dos mapas con árboles a la
+// vez —el principal y el mini-mapa de PintorMecates— no deben compartir
+// memoria de zoom, cada uno tiene la suya.
+const HISTERESIS_CHUNK_ZOOM = 1.1;
+const ultimoChunkZoomPorMapa = new WeakMap();
+const chunkZoomPara = (map, zoomMapa) => {
+    const ideal = Math.max(13, Math.min(17, Math.round(zoomMapa)));
+    const ultimo = ultimoChunkZoomPorMapa.get(map);
+    if (ultimo == null || Math.abs(zoomMapa - ultimo) > HISTERESIS_CHUNK_ZOOM) {
+        ultimoChunkZoomPorMapa.set(map, ideal);
+        return ideal;
+    }
+    return ultimo;
+};
 
-const ALTURA_MINIMA = 2.5; // m: por debajo es milpa/matorral, no un árbol que valga dibujar
-const SEPARACION_METROS = 7; // separación de muestreo; la foto decide después cuáles sobreviven
+// Margen fuera de la vista, en fracción del encuadre. Los árboles se generan
+// un poco más allá del borde para que al panear entren ya dibujados en vez de
+// aparecer de golpe en el filo de la pantalla. Subido de 0.18→0.35 y ahora a
+// 0.6 — un pan típico (arrastre de una pantalla, o el "vuelo" del buscador)
+// se queda casi siempre dentro de este margen, así que NO dispara un
+// remuestreo con hueco vacío mientras llega el chunk nuevo: los árboles del
+// destino ya estaban dibujados desde antes de llegar. Solo un pan largo (más
+// de ~0.6 pantallas de una sola vez) sigue necesitando ir a buscar datos
+// nuevos, y ESE caso sí pasa por el parpadeo de `actualizarArboles`.
+const MARGEN_VISTA = 0.6;
 
-const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile';
-
-function tileDeLngLat(lng, lat, z) {
-    const n = 2 ** z;
-    const x = Math.floor(((lng + 180) / 360) * n);
-    const latRad = (lat * Math.PI) / 180;
-    const y = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
-    return [x, y];
+/**
+ * Techo de chunks dibujados a la vez. Cada chunk cuesta lo mismo se dibuje al
+ * zoom que se dibuje (una imagen de Esri y un tile de dosel que decodificar),
+ * así que este número es la palanca de coste principal.
+ *
+ * Los valores salen de simular el peor caso con `chunkZoomPara`: un móvil pide
+ * como mucho 9, una tableta 16, y un escritorio de 1920x1080 llega a 28. Se
+ * deja algo de holgura para que la cámara inclinada no recorte.
+ */
+function maxChunksPara() {
+    if (isPlatform('tablet')) return 20;
+    if (isMobile()) return 12;
+    return 32;
 }
 
-function esquinaTile(x, y, z) {
-    const n = 2 ** z;
-    const lng = (x / n) * 360 - 180;
-    const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n)));
-    return [lng, (latRad * 180) / Math.PI];
+/**
+ * Cuántos árboles caben en pantalla, según equipo y tamaño de ventana.
+ *
+ * Dos factores, y los dos importan:
+ *
+ *   · EL EQUIPO. Un móvil de campo no mueve lo mismo que una torre. Se mira
+ *     `deviceMemory` y `hardwareConcurrency` donde existan (Safari no expone
+ *     `deviceMemory`), y en su ausencia se asume gama media.
+ *   · LA VENTANA. Un monitor de escritorio abarca mucha más superficie que un
+ *     teléfono al mismo zoom, así que necesita más árboles para verse igual
+ *     de poblado. Se escala por área de lienzo contra una referencia de
+ *     1280x720, con tope para que un monitor enorme no dispare el conteo.
+ *
+ * Devuelve el TOTAL; el reparto por chunk lo hace `puntosArbolesEnVista`.
+ */
+export function presupuestoArboles(map) {
+    const nucleos = navigator.hardwareConcurrency ?? 4;
+    const memoria = navigator.deviceMemory ?? 4;
+
+    // La tableta se comprueba ANTES que el móvil: para Ionic un iPad es
+    // plataforma 'ios', así que `isMobile()` también da true en tableta y si
+    // fuera primero se llevaría el presupuesto de teléfono.
+    let base;
+    if (isPlatform('tablet')) base = 3000;
+    else if (isMobile()) base = nucleos >= 8 && memoria >= 6 ? 2200 : 1400;
+    else base = nucleos >= 8 && memoria >= 8 ? 6000 : 4000;
+
+    const lienzo = map.getCanvas();
+    const areaRel = (lienzo.clientWidth * lienzo.clientHeight) / (1280 * 720);
+    // Raíz cuadrada, no lineal: al doble de área no hace falta el doble de
+    // árboles para que se lea igual de denso, porque también se ve cada uno
+    // más pequeño. Y con tope, o un monitor 4K pediría cuatro veces el
+    // presupuesto de un portátil.
+    const factor = Math.max(0.6, Math.min(1.8, Math.sqrt(areaRel)));
+
+    return Math.round(base * factor);
 }
 
-// Aleatorio determinístico: el MISMO pixel del MISMO chunk saca siempre el
-// mismo número, así que un árbol conserva su sitio, su tamaño y su forma
-// entre remuestreos.
-function azar(a, b) {
-    const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
-    return s - Math.floor(s);
-}
+// Techo absoluto de instancias que la capa reserva en GPU (arbolesCapa3d.js).
+// El presupuesto de arriba nunca debe pasarse de aquí.
+export const TOPE_ARBOLES = 6000 * 1.8;
 
-// ── Foto satelital ───────────────────────────────────────────────────────
-const cacheImagen = new Map();
+// Fracción de los chunks elegidos (por RANGO de distancia, el más lejano
+// primero) que se dibujan como sprite 2D en vez de geometría 3D real — ver
+// el comentario junto a `primerIndiceLejano` en puntosArbolesEnVista. 0.25 =
+// el último cuarto, que en la práctica es justo el horizonte bajo cámara
+// inclinada o el conjunto entero cuando se aleja mucho el zoom (ahí casi
+// todos los chunks visibles terminan en ese último cuarto).
+const FRACCION_LEJANO = 0.25;
 
-async function imagenTile(z, x, y) {
-    const clave = `${z}/${x}/${y}`;
-    if (cacheImagen.has(clave)) return cacheImagen.get(clave);
-    const promesa = (async () => {
-        try {
-            const res = await fetch(`${ESRI}/${z}/${y}/${x}`);
-            if (!res.ok) return null;
-            const bmp = await createImageBitmap(await res.blob());
-            const c = new OffscreenCanvas(bmp.width, bmp.height);
-            const ctx = c.getContext('2d');
-            ctx.drawImage(bmp, 0, 0);
-            return ctx.getImageData(0, 0, bmp.width, bmp.height);
-        } catch {
-            return null; // sin red o CORS caído: se coloca solo por altura de dosel
-        }
-    })();
-    cacheImagen.set(clave, promesa);
-    if (cacheImagen.size > 120) cacheImagen.delete(cacheImagen.keys().next().value);
-    return promesa;
-}
-
-// Índice de verdor sobre RGB. No es NDVI (haría falta infrarrojo), pero
-// separa bien lo verde de techos, calles y suelo desnudo.
-const verdor = (r, g, b) => (2 * g - r - b) / (2 * g + r + b + 1);
+// Igual criterio, un escalón ANTES del sprite: la franja de chunks que ya
+// no está en primer plano pero tampoco es el horizonte — geometría 3D real,
+// pero de baja resolución (arbolesCapa3d.js usa geometriaCopa(semilla, 0):
+// 80 caras en vez de las 320 de un árbol cercano — ver utils/arbolesCopa.js).
+// Pedido explícito: "¿podemos bajar los polígonos de los árboles?" — la
+// silueta de la copa sostiene con menos caras porque sale de los LÓBULOS,
+// no de la rugosidad (ver el comentario de geometriaCopa), así que la
+// franja intermedia no se nota más pobre, solo más barata.
+//
+// 0.25 también: deja "cerca" (detalle completo) al 50% más próximo de los
+// chunks visibles, "medio" (bajo detalle) al siguiente 25%, y "lejano"
+// (sprite) al último 25% — igual reparto que ya existía entre cerca/lejano,
+// solo que ahora dividido en tres en vez de dos.
+const FRACCION_MEDIO = 0.25;
 
 // ── Chunks ───────────────────────────────────────────────────────────────
 // clave "x,y" -> Promise<Array|null>. null = no se pudo terminar (faltaba
 // elevación del terreno) y hay que reintentarlo; esos NO quedan cacheados.
 const cacheChunk = new Map();
 
-async function construirChunk(map, x, y) {
-    const [sup, img] = await Promise.all([
-        superficieDosel(CHUNK_ZOOM, x, y),
-        imagenTile(CHUNK_ZOOM, x, y),
-    ]);
+async function construirChunk(map, z, x, y, cupo, hayTerreno) {
+    // TEMP PERF: instrumentación para localizar el cuello de botella
+    // reportado al cargar (quitar cuando quede confirmado el diagnóstico).
+    const clave = `${z}/${x},${y}`;
+    const t0 = performance.now();
+
+    // Sonda de terreno PRIMERO, antes de mandar nada al worker. Es SÍNCRONA
+    // (`queryTerrainElevation` resuelve contra el DEM ya en memoria, sin
+    // red) así que no cuesta nada intentarla primero, y evita el desperdicio
+    // real que se veía en los logs: con el orden viejo, un chunk que fallaba
+    // la sonda de terreno YA había pagado el fetch+decode completo del dosel
+    // para nada. Esta parte se QUEDA en el hilo principal — es la única de
+    // las dos consultas de `map.queryTerrainElevation` de esta función (la
+    // otra es la de `suelo`, más abajo) y ninguna se puede mover al worker:
+    // dependen de la instancia de MapLibre, que no viaja a otro hilo.
+    //
+    // `hayTerreno` (viene de `map.getTerrain() != null`, una sola vez por
+    // vista — ver puntosArbolesEnVista) distingue DOS casos que
+    // `queryTerrainElevation` por sí sola no puede: "el terreno está
+    // ACTIVO pero este tile en particular aún no cargó" (null real, hay que
+    // reintentar) contra "el terreno está APAGADO, así que TODO da null
+    // siempre" (no es que falte cargar nada — nunca va a llegar). Sin
+    // terreno, el mapa se ve realmente PLANO (todo a elevación 0, los
+    // edificios igual se extruden de su huella 2D sin depender de esto), así
+    // que un árbol a altura 0 encaja con lo que se ve — se salta la sonda
+    // entera y se sigue de largo.
+    const [lngA, latA] = esquinaTile(x, y, z);
+    const [lngB, latB] = esquinaTile(x + 1, y + 1, z);
+    if (hayTerreno && map.queryTerrainElevation(
+        { lng: (lngA + lngB) / 2, lat: (latA + latB) / 2 },
+        { exaggerated: true },
+    ) == null) return null;
+
+    // Descarte por zoom obsoleto: barato, nada de red ni de worker todavía.
+    // Reportado: "en una ráfaga de zoom tarda en cargar" — con el rebote de
+    // 'moveend' (MapView.jsx) un pan+zoom rápido puede disparar un
+    // remuestreo nuevo ANTES de que el anterior termine; su resultado ya se
+    // descartaba al volver (por `generacion`), pero el trabajo entero corría
+    // igual. La clave de caché de un chunk incluye `z` (chunkCacheado), así
+    // que si el zoom efectivo de la cámara YA cambió de escalón, esta tesela
+    // concreta no la va a pedir nadie más mientras la cámara siga ahí —
+    // abortar aquí no le quita nada a ningún remuestreo vigente, porque ese
+    // pediría la clave del `z` nuevo, no esta.
+    const zActual1 = chunkZoomPara(map, map.getZoom());
+    if (zActual1 !== z) {
+        console.log(`[perf][chunk] ${clave} descartado ANTES del worker (zoom obsoleto, pedido z=${z}, ahora z=${zActual1})`);
+        return null;
+    }
+
+    // El dosel se pide ANTES de repartir el cómputo de candidatos, y por la
+    // vía COMPARTIDA (utils/arbolesWorkerPool.js::superficieDoselCompartida,
+    // enrutado ESTABLE por tesela): la misma tesela pedida aquí y por
+    // utils/relieveVegetacion.js/dosel.js (hilo principal, terreno+color)
+    // cae SIEMPRE en el mismo worker del pool, así su caché local sirve a
+    // los tres — confirmado en vivo con logs reales que sin esto la misma
+    // tesela se procesaba dos veces, una por hilo, con la segunda pasada
+    // 3-5x más lenta por la contención de red contra el mismo backend.
+    let sup;
+    try {
+        sup = await superficieDoselCompartida(z, x, y);
+    } catch (err) {
+        console.error(`[arboles] fetch de dosel falló para ${clave}`, err);
+        return [];
+    }
+    const tDosel = performance.now();
     if (!sup) return []; // fuera de la cobertura del dosel: chunk vacío, y es definitivo
 
-    const { alturas, ancho, alto } = sup;
-    const mpp = metrosPorPixel(CHUNK_ZOOM, y, ancho);
-    const paso = Math.max(1, Math.round(SEPARACION_METROS / mpp));
-    const [lngA, latA] = esquinaTile(x, y, CHUNK_ZOOM);
-    const [lngB, latB] = esquinaTile(x + 1, y + 1, CHUNK_ZOOM);
-
-    // Umbral de brillo ADAPTATIVO, calculado sobre la foto de ESTE chunk: en
-    // un potrero soleado el pasto es verde brillante y la copa verde oscuro,
-    // pero en selva cerrada todo es oscuro. Comparando contra la media local
-    // se queda con lo más oscuro, que es la copa, en ambos casos.
-    let umbral = Infinity;
-    if (img) {
-        let suma = 0, n = 0;
-        const d = img.data;
-        for (let i = 0; i < d.length; i += 4 * 7) { // 1 de cada 7 pixeles: sobra para una media
-            const r = d[i], g = d[i + 1], b = d[i + 2];
-            if (verdor(r, g, b) > 0.05) { suma += (r + g + b) / 3; n++; }
-        }
-        umbral = n ? (suma / n) * 0.92 : -1; // sin nada verde: ningún árbol
+    // Segundo descarte por zoom obsoleto: ya se pagó la red (compartida,
+    // reutilizable por quien la necesite después), pero si mientras tanto la
+    // cámara YA cambió de escalón, no vale la pena ni repartir el bucle de
+    // candidatos — ese sí es trabajo exclusivo de este chunk, nadie más lo
+    // aprovecha si se tira.
+    const zActual2 = chunkZoomPara(map, map.getZoom());
+    if (zActual2 !== z) {
+        console.log(`[perf][chunk] ${clave} descartado DESPUÉS del dosel (zoom obsoleto, pedido z=${z}, ahora z=${zActual2}, dosel tirado=${(tDosel - t0).toFixed(1)}ms)`);
+        return null;
     }
 
-    // Elevación del suelo en rejilla 4x4 sobre el chunk (~95 m entre nodos;
-    // el suelo yucateco es suave y el error de interpolar es despreciable).
-    // Si el terreno de esta zona aún no cargó se ABANDONA el chunk y se
-    // reintenta: colocar con una altura inventada dejaba los árboles
-    // enterrados y solo asomaban pedazos de copa (bug reportado).
-    const RES = 4;
-    const rej = new Float32Array(RES * RES);
-    for (let j = 0; j < RES; j++) {
-        const lat = latA + ((latB - latA) * j) / (RES - 1);
-        for (let i = 0; i < RES; i++) {
-            const lng = lngA + ((lngB - lngA) * i) / (RES - 1);
-            const e = map.queryTerrainElevation({ lng, lat }, { exaggerated: true });
-            if (e == null) return null;
-            rej[j * RES + i] = e;
-        }
+    // El bucle de candidatos en sí (foto satelital + recorrido de píxeles +
+    // densidad + recorte) SÍ va repartido por turno entre el pool — ver el
+    // comentario en construirCandidatosEnWorker sobre por qué ese reparto es
+    // distinto al de arriba. `elegidos` viene SIN `.suelo`: eso solo se
+    // puede pedir aquí, con `map.queryTerrainElevation`.
+    let elegidos;
+    try {
+        elegidos = await construirCandidatosEnWorker(z, x, y, cupo, sup);
+    } catch (err) {
+        // Un chunk que falla no debe tumbar el remuestreo entero — se
+        // registra y se sigue con los demás, igual que un chunk vacío por
+        // falta de cobertura de dosel.
+        console.error(`[arboles] worker falló para ${clave}`, err);
+        return [];
     }
-    const sueloEn = (u, v) => {
-        const fx = u * (RES - 1), fy = v * (RES - 1);
-        const x0 = Math.floor(fx), y0 = Math.floor(fy);
-        const x1 = Math.min(RES - 1, x0 + 1), y1 = Math.min(RES - 1, y0 + 1);
-        const dx = fx - x0, dy = fy - y0;
-        const a = rej[y0 * RES + x0], b = rej[y0 * RES + x1];
-        const c = rej[y1 * RES + x0], d = rej[y1 * RES + x1];
-        return a * (1 - dx) * (1 - dy) + b * dx * (1 - dy) + c * (1 - dx) * dy + d * dx * dy;
-    };
+    const tWorker = performance.now();
 
-    const candidatos = [];
-    for (let py = 0; py < alto; py += paso) {
-        for (let px = 0; px < ancho; px += paso) {
-            // Altura de dosel con algo de dilatación: el dato y la foto no
-            // están perfectamente registrados entre sí, y exigir el pixel
-            // exacto descartaba árboles que la foto sí muestra.
-            let h = 0;
-            for (let dy = -1; dy <= 1; dy++) {
-                const yy = py + dy;
-                if (yy < 0 || yy >= alto) continue;
-                for (let dx = -1; dx <= 1; dx++) {
-                    const xx = px + dx;
-                    if (xx < 0 || xx >= ancho) continue;
-                    const v = alturas[yy * ancho + xx];
-                    if (v > h) h = v;
-                }
-            }
-            if (h < ALTURA_MINIMA) continue;
-
-            // Desplazamiento dentro de la celda: en rejilla perfecta se ve un
-            // patrón de huerto, no un monte.
-            const jx = (azar(x * 1e4 + px, y * 1e4 + py) - 0.5) * paso * 1.4;
-            const jy = (azar(y * 1e4 + py, x * 1e4 + px + 99) - 0.5) * paso * 1.4;
-            const qx = Math.min(ancho - 1, Math.max(0, Math.round(px + jx)));
-            const qy = Math.min(alto - 1, Math.max(0, Math.round(py + jy)));
-
-            // LA FOTO tiene la última palabra. Como el chunk ES la tesela de
-            // imagen, el pixel es el mismo índice: no hay que re-proyectar.
-            if (img) {
-                const i = (qy * img.width + qx) * 4;
-                const r = img.data[i], g = img.data[i + 1], b = img.data[i + 2];
-                if (!(verdor(r, g, b) > 0.05 && (r + g + b) / 3 < umbral)) continue;
-            }
-
-            const u = qx / ancho, v = qy / alto;
-            // Altura del árbol = la copa medida, con variación por individuo.
-            // Tope a 28 m: el dato trae ruido y algún pixel suelto se dispara.
-            const alturaArbol = Math.min(28, h * (0.8 + azar(px + 7, py + 13) * 0.45));
-            candidatos.push({
-                lng: lngA + (lngB - lngA) * u,
-                lat: latA + (latB - latA) * v,
-                suelo: sueloEn(u, v),
-                // Copas anchas de hoja ancha (selva yucateca), no coníferas:
-                // el radio ronda el 42% de la altura, así el diámetro (~10 m)
-                // casi toca al vecino.
-                radio: Math.max(1.8, alturaArbol * (0.38 + azar(px + 3, py + 5) * 0.12)),
-                alto: alturaArbol,
-                px, py, // solo para el recorte determinístico de abajo
-            });
-        }
+    // Tercer descarte por zoom obsoleto, mismo motivo que el de arriba pero
+    // después del bucle de candidatos.
+    const zActual3 = chunkZoomPara(map, map.getZoom());
+    if (zActual3 !== z) {
+        console.log(`[perf][chunk] ${clave} descartado DESPUÉS del worker (zoom obsoleto, pedido z=${z}, ahora z=${zActual3}, candidatos tirados=${(tWorker - tDosel).toFixed(1)}ms)`);
+        return null;
     }
 
-    if (candidatos.length <= MAX_POR_CHUNK) return candidatos;
-    // Recorte por POSICIÓN, no por índice: así el subconjunto elegido no
-    // depende del orden del recorrido y el chunk sigue siendo idéntico.
-    const fraccion = MAX_POR_CHUNK / candidatos.length;
-    return candidatos.filter((t) => azar(t.px + 31, t.py + 17) < fraccion).slice(0, MAX_POR_CHUNK);
+    // Elevación del suelo: UNA CONSULTA POR ÁRBOL, sobre `elegidos` (como
+    // mucho `cupo`), no sobre los candidatos crudos (miles) — ese recorte ya
+    // lo hizo el worker. `queryTerrainElevation` resuelve contra el DEM ya
+    // en memoria, así que el coste por consulta es bajo, pero sumado por
+    // miles de candidatos SÍ dejaba de serlo (medido: +1s por chunk) — de
+    // ahí que el worker ya entregue el conjunto recortado.
+    //
+    // Antes se muestreaba una rejilla 4x4 sobre el chunk (~95 m entre nodos)
+    // y se interpolaba, con el argumento de que "el suelo yucateco es suave
+    // y el error es despreciable". No lo es: la elevación se pide EXAGERADA
+    // (el error de interpolar se multiplica por ese factor) y la malla de
+    // terreno que se PINTA tiene mucho más detalle que 95 m — el resultado
+    // eran árboles clavados en el aire sobre las hondonadas y enterrados en
+    // los montículos, bug reportado. Sin terreno activo (`!hayTerreno`),
+    // directo a 0 — ni vale la pena llamar a `queryTerrainElevation`, que
+    // sin terreno siempre da `null`.
+    for (const t of elegidos) {
+        t.suelo = hayTerreno
+            ? (map.queryTerrainElevation({ lng: t.lng, lat: t.lat }, { exaggerated: true }) ?? 0)
+            : 0;
+    }
+    const tSuelo = performance.now();
+
+    // TEMP PERF. `dosel` y `candidatos` separados a propósito: son dos
+    // viajes distintos (enrutado ESTABLE por tesela / repartido por turno,
+    // ver arbolesWorkerPool.js) — verlos juntos como antes escondía cuál de
+    // los dos era el que se estaba poniendo lento.
+    console.log(
+        `[perf][chunk] ${clave} elegidos=${elegidos.length} cupo=${cupo}` +
+        ` | dosel(compartido)=${(tDosel - t0).toFixed(1)}ms candidatos(worker)=${(tWorker - tDosel).toFixed(1)}ms` +
+        ` sueloFinal=${(tSuelo - tWorker).toFixed(1)}ms total=${(tSuelo - t0).toFixed(1)}ms`,
+    );
+
+    return elegidos;
 }
 
-function chunkCacheado(map, x, y) {
-    const clave = `${x},${y}`;
+// Cubetas fijas para el cupo — ver el comentario junto a su uso, en
+// puntosArbolesEnVista. El número EXACTO que sale del reparto armónico
+// cambia con cada remuestreo (depende del ranking por distancia, que se
+// recalcula siempre), pero para la vista no importa la diferencia entre,
+// digamos, 218 y 223 árboles — sí importa, y mucho, si ese cambio de número
+// tira toda la caché de un chunk que geográficamente no se movió. Al
+// REDONDEAR HACIA ARRIBA a la cubeta más chica que alcanza, pequeños
+// vaivenes de ranking (que no cambian de cubeta) mantienen la MISMA clave de
+// caché — cero fetch, cero bucle de candidatos, solo la caché sirviendo lo
+// que ya tenía. Solo un cambio de cupo grande de verdad (el chunk se alejó
+// o se acercó lo suficiente para saltar de cubeta) dispara una reconstrucción
+// real, que es justo cuando sí hace falta.
+//
+// Los valores no son arbitrarios: calzan con el rango real que producía el
+// reparto sin cubetas (piso 20, techo 400, ver el `Math.max`/`Math.min` de
+// abajo) con más resolución cerca del piso —donde caen la mayoría de los
+// chunks lejanos, según los logs— y más separación cerca del techo, donde
+// unos pocos árboles de más o de menos no se notan.
+const CUPO_CUBETAS = [20, 30, 45, 65, 90, 120, 160, 210, 270, 340, 400];
+function cupoEnCubeta(cupo) {
+    for (const c of CUPO_CUBETAS) if (cupo <= c) return c;
+    return CUPO_CUBETAS[CUPO_CUBETAS.length - 1];
+}
+
+// Caché de la ÚLTIMA versión conocida de cada chunk FÍSICO — a propósito
+// SIN el cupo en la clave (a diferencia de `cacheChunk` arriba, que sí lo
+// necesita para no confundir dos peticiones distintas). Un chunk es un
+// trabajo DETERMINISTA: mismo z/x/y con el mismo terreno da siempre el
+// mismo resultado (ver la cabecera de este archivo) — si ya se calculó una
+// vez, sigue siendo válido mientras no cambie nada real (posición, terreno).
+// El cupo por sí solo NO invalida ese conocimiento, solo decide cuántos de
+// esos árboles se muestran esta vez.
+//
+// Se usa en `puntosArbolesEnVista` como RELLENO mientras el chunk se
+// recalcula con el cupo de ESTE remuestreo (por el cupo en cubetas de
+// arriba, normalmente porque de verdad cambió de banda, no por ruido) —
+// así un chunk ya visible nunca se queda "sin nada que mostrar" mientras
+// espera su turno, se sigue viendo con los datos de la vez pasada hasta que
+// llega el reemplazo. Pedido explícito, con una analogía que es exacta: si
+// C+D=X y D todavía no se recalculó pero C no cambió, usar el C de siempre
+// en vez de tratarlo como si no se supiera nada.
+const ultimoPorChunk = new Map(); // "z/x,y#hayTerreno" -> Array<punto>
+function claveFisicaChunk(z, x, y, hayTerreno) {
+    return `${z}/${x},${y}#${hayTerreno ? 't' : 'p'}`;
+}
+
+function chunkCacheado(map, z, x, y, cupo, hayTerreno) {
+    // El zoom Y el cupo van en la clave: el mismo x,y a otro nivel es otra
+    // extensión de terreno, y el mismo chunk con otro cupo tiene otro número
+    // de árboles. Sin esto, al alejarse se servirían desde caché los árboles
+    // del nivel anterior, en el sitio equivocado.
+    //
+    // `hayTerreno` TAMBIÉN va en la clave: un chunk construido con el
+    // terreno apagado (árboles a altura plana 0) no es el mismo resultado
+    // que el mismo chunk con terreno real — si alguien prende/apaga el
+    // terreno sin moverse de sitio, cada uno necesita su propia entrada
+    // (si no, al reactivar el terreno seguirían viéndose a altura 0 hasta
+    // que el caché expulsara esa entrada por casualidad).
+    const clave = `${z}/${x},${y}@${cupo}#${hayTerreno ? 't' : 'p'}`;
     if (cacheChunk.has(clave)) return cacheChunk.get(clave);
-    const p = construirChunk(map, x, y).then((r) => {
+    const p = construirChunk(map, z, x, y, cupo, hayTerreno).then((r) => {
         // Solo se conserva el resultado DEFINITIVO. Si faltó elevación
         // (null), se borra para que el siguiente intento lo reconstruya.
-        if (r === null) cacheChunk.delete(clave);
+        if (r === null) { cacheChunk.delete(clave); return r; }
+        // Actualiza el "último conocido" de este chunk FÍSICO (sin cupo en
+        // la clave) — ver el comentario grande junto a `ultimoPorChunk`.
+        // Cualquier cupo sirve: sea cual sea el que tocó calcular esta vez,
+        // es información real y vigente sobre este pedazo de mapa.
+        const claveFisica = claveFisicaChunk(z, x, y, hayTerreno);
+        ultimoPorChunk.set(claveFisica, r);
+        if (ultimoPorChunk.size > 300) ultimoPorChunk.delete(ultimoPorChunk.keys().next().value);
         return r;
     });
     cacheChunk.set(clave, p);
@@ -234,27 +408,41 @@ function chunkCacheado(map, x, y) {
 
 /**
  * Devuelve { puntos, elevacionCompleta } para el encuadre actual: la unión
- * de los chunks visibles (los más cercanos a la cámara, hasta MAX_CHUNKS).
+ * de los chunks visibles (los más cercanos a la cámara, hasta el techo
+ * que fija `maxChunksPara()`).
  *
  * `elevacionCompleta` es false si algún chunk no pudo terminarse porque el
  * terreno de esa zona aún no había cargado; quien llama debe volver a
  * pedirlo cuando el mapa se asiente.
+ *
+ * `alProgresar(puntosHastaAhora, resueltos, total)` — opcional. Si se pasa,
+ * se llama varias veces MIENTRAS los chunks van llegando (no solo al
+ * final) — ver el comentario grande junto a `INTERVALO_PROGRESO_MS` más
+ * abajo para el porqué y el riesgo que evita.
  */
-export async function puntosArbolesEnVista(map) {
-    if (map.getZoom() < ZOOM_MINIMO_ARBOLES) return { puntos: [], elevacionCompleta: true };
+export async function puntosArbolesEnVista(map, alProgresar) {
+    // TEMP PERF
+    const t0 = performance.now();
+    const zoomMapa = map.getZoom();
+    if (zoomMapa < ZOOM_MINIMO_ARBOLES) return { puntos: [], elevacionCompleta: true };
 
-    // Extensión realmente visible. Con la cámara inclinada esto se estira
-    // mucho hacia el horizonte, por eso después se recortan los chunks por
-    // cercanía en vez de dibujarlos todos.
+    const z = chunkZoomPara(map, zoomMapa);
+
+    // Extensión visible, ENSANCHADA por MARGEN_VISTA. Con la cámara inclinada
+    // esto ya se estira mucho hacia el horizonte; el margen añade además un
+    // borde a los lados para que al panear los árboles entren ya hechos.
     const b = map.getBounds();
+    const dLng = (b.getEast() - b.getWest()) * MARGEN_VISTA;
+    const dLat = (b.getNorth() - b.getSouth()) * MARGEN_VISTA;
     const centro = map.getCenter(); // estado puro de cámara: no depende del terreno
-    const [xMin, yMin] = tileDeLngLat(b.getWest(), b.getNorth(), CHUNK_ZOOM);
-    const [xMax, yMax] = tileDeLngLat(b.getEast(), b.getSouth(), CHUNK_ZOOM);
+
+    const [xMin, yMin] = tileDeLngLat(b.getWest() - dLng, b.getNorth() + dLat, z);
+    const [xMax, yMax] = tileDeLngLat(b.getEast() + dLng, b.getSouth() - dLat, z);
 
     const lista = [];
     for (let x = Math.min(xMin, xMax); x <= Math.max(xMin, xMax); x++) {
         for (let y = Math.min(yMin, yMax); y <= Math.max(yMin, yMax); y++) {
-            const [lngC, latC] = esquinaTile(x + 0.5, y + 0.5, CHUNK_ZOOM);
+            const [lngC, latC] = esquinaTile(x + 0.5, y + 0.5, z);
             const dx = (lngC - centro.lng) * Math.cos((latC * Math.PI) / 180);
             const dy = latC - centro.lat;
             lista.push({ x, y, d: dx * dx + dy * dy });
@@ -262,14 +450,147 @@ export async function puntosArbolesEnVista(map) {
         if (lista.length > 600) break; // guarda contra un bounds absurdo
     }
     lista.sort((p, q) => p.d - q.d);
-    const elegidos = lista.slice(0, MAX_CHUNKS);
+    const elegidos = lista.slice(0, maxChunksPara());
 
-    const resultados = await Promise.all(elegidos.map(({ x, y }) => chunkCacheado(map, x, y)));
-    const puntos = [];
+    // Reparto del presupuesto PONDERADO por cercanía, NO uniforme entre
+    // todas las teselas elegidas. `elegidos` ya viene ordenado del más
+    // cercano al más lejano (por el `.sort()` de arriba).
+    //
+    // Antes el cupo era el mismo para TODAS: `presupuesto / elegidos.length`.
+    // Con la cámara inclinada, la vista abarca desde el suelo bajo el
+    // usuario hasta el horizonte, y basta con que la cámara se asiente un
+    // poco (inercia, un pixel de diferencia en el bounds) para que entren o
+    // salgan varias teselas del horizonte — lejanas, chicas en pantalla,
+    // irrelevantes para lo que el ojo está mirando. Pero como el cupo era
+    // uniforme, esas teselas de más BAJABAN el cupo de TODAS, incluida la
+    // que está justo bajo la cámara: reportado con capturas, la misma
+    // esquina de selva en primer plano pasaba de 386 a 90 árboles entre dos
+    // fotos casi idénticas, solo porque el horizonte aportó más teselas ese
+    // cuadro.
+    //
+    // Con peso armónico (1/rango — la 1ª tesela pesa el doble que la 2ª, el
+    // triple que la 3ª, etc.) la tesela más cercana se queda prácticamente
+    // fija cerca del techo de 400 pase lo que pase en el horizonte; el
+    // recorte lo absorben las lejanas, que de por sí ocupan menos pixeles en
+    // pantalla y donde un cupo bajo se nota mucho menos.
+    const presupuestoTotal = presupuestoArboles(map);
+    const pesos = elegidos.map((_, i) => 1 / (i + 1));
+    const sumaPesos = pesos.reduce((a, b) => a + b, 0);
+    // A CUBETAS, no el número exacto — ver `cupoEnCubeta` para el porqué:
+    // sin esto, un pan chico reordena el ranking por distancia y le cambia
+    // el cupo EXACTO a casi todos los chunks visibles, aunque geográficamente
+    // sigan siendo los mismos — y como `chunkCacheado` incluye el cupo en su
+    // clave, eso los trata como "nuevos" y los reconstruye enteros (fetch de
+    // foto, bucle de candidatos, todo) en vez de servirlos de caché.
+    // Reportado: "siento que en vez de ir cargando poco a poco, de repente
+    // trata de cargar todo un bloque de golpe" — es justo este mecanismo:
+    // no es que se pidan MÁS chunks, es que chunks YA CARGADOS se tratan
+    // como si no lo estuvieran.
+    const cupos = pesos.map((p) => cupoEnCubeta(Math.max(20, Math.min(400, Math.round((presupuestoTotal * p) / sumaPesos)))));
+
+    // Una sola vez por vista, no por chunk — ver el porqué en chunkCacheado
+    // y construirChunk (buscar "hayTerreno"): sin esto, los árboles
+    // desaparecían del todo al apagar el terreno 3D en vez de asentarse a
+    // altura plana, que es lo que de verdad se ve en un mapa sin terreno.
+    const hayTerreno = map.getTerrain() != null;
     let elevacionCompleta = true;
-    for (const r of resultados) {
-        if (r === null) { elevacionCompleta = false; continue; }
-        for (const t of r) puntos.push(t);
-    }
+    // `lejano`: los chunks del último tramo por RANGO de distancia (no valor
+    // absoluto — el mismo criterio que ya usa el peso armónico de arriba, así
+    // se adapta solo al zoom y al pitch de la cámara sin ningún umbral fijo
+    // nuevo). `elegidos` ya viene ordenado del más cercano al más lejano, así
+    // que es directo marcar el último tramo. Pedido explícito: solo importa
+    // cuando de verdad son chunks del horizonte/borde de pantalla, que es
+    // justo lo que este ranking ya identifica (arbolesCapa3d.js los dibuja
+    // como sprite 2D siempre de cara a la cámara en vez de geometría 3D real
+    // — mismo "impostor" de LOD que usan los videojuegos).
+    const primerIndiceLejano = Math.ceil(elegidos.length * (1 - FRACCION_LEJANO));
+    // `medio`: la franja justo ANTES de lejano — mismo ranking por rango de
+    // distancia, ver el comentario junto a FRACCION_MEDIO. arbolesCapa3d.js
+    // los dibuja como geometría 3D real pero de baja resolución (80 caras),
+    // no como sprite.
+    const primerIndiceMedio = Math.ceil(elegidos.length * (1 - FRACCION_LEJANO - FRACCION_MEDIO));
+
+    // PROGRESIVO CON RELLENO — no "espera vacía" y tampoco "aparece de
+    // golpe": cada chunk arranca mostrando lo ÚLTIMO que se sabía de él
+    // (`ultimoPorChunk`, ver más arriba) mientras se recalcula con el cupo
+    // de este remuestreo, y se REEMPLAZA EN SU SITIO en cuanto llega la
+    // versión fresca — nunca "desaparece y vuelve". Es la corrección al
+    // diseño anterior (que sí arrancaba vacío y solo rellenaba según
+    // llegaban los chunks): un chunk es un cálculo DETERMINISTA — si ya se
+    // conocía, no había ningún motivo real para tratarlo como
+    // desconocido mientras se esperaba el recálculo, solo por cambiar de
+    // cupo. Pedido explícito, con una analogía exacta: si C+D=X y D
+    // todavía no se recalculó pero C no cambió, se usa el C de siempre, no
+    // un vacío ni un X incompleto.
+    //
+    // `puntosPorChunk[i]` guarda la contribución ACTUAL de cada chunk (el
+    // relleno viejo, hasta que se reemplaza por el fresco) — así "emitir"
+    // siempre puede reconstruir la vista completa con lo mejor que se sabe
+    // en ese instante, sin arrastrar entradas duplicadas de una misma
+    // posición.
+    const puntosPorChunk = elegidos.map(({ x, y }) => ultimoPorChunk.get(claveFisicaChunk(z, x, y, hayTerreno)) ?? null);
+
+    // La clasificación cerca/medio/lejano se aplica aquí, no al guardar en
+    // `ultimoPorChunk` — depende del RANKING de ESTE remuestreo (índice i),
+    // no de cuándo se calculó el chunk.
+    const emitir = () => {
+        const salida = [];
+        for (let i = 0; i < puntosPorChunk.length; i++) {
+            const r = puntosPorChunk[i];
+            if (!r) continue;
+            if (i < primerIndiceMedio) {
+                for (const t of r) salida.push(t);
+            } else if (i < primerIndiceLejano) {
+                for (const t of r) salida.push({ ...t, medio: true });
+            } else {
+                for (const t of r) salida.push({ ...t, lejano: true });
+            }
+        }
+        return salida;
+    };
+
+    // `INTERVALO_PROGRESO_MS` acota cuántas veces se llama a `alProgresar`
+    // por remuestreo — sin esto, en el peor caso (32 chunks resolviendo
+    // escalonados) se dispararían 32 reconstrucciones completas de la capa
+    // (arbolesCapa3d.js::actualizarArboles recorre TODOS los puntos en cada
+    // llamada, no solo los nuevos). Con un piso de tiempo entre llamadas se
+    // agrupan las llegadas cercanas en una sola actualización, y la ÚLTIMA
+    // SIEMPRE se avisa (sea cual sea el intervalo) para no dejar puntos sin
+    // mostrar si el remuestreo termina dentro de la ventana de espera.
+    const INTERVALO_PROGRESO_MS = 150;
+
+    // Pintura INICIAL con lo que ya se sabía, antes de que llegue nada
+    // nuevo de este remuestreo — continuidad inmediata con la vista
+    // anterior en vez de arrancar en blanco.
+    if (alProgresar && puntosPorChunk.some(Boolean)) alProgresar(emitir(), 0, elegidos.length);
+
+    let ultimoProgreso = performance.now();
+    let resueltos = 0;
+    await Promise.all(elegidos.map(({ x, y }, i) => chunkCacheado(map, z, x, y, cupos[i], hayTerreno).then((r) => {
+        resueltos++;
+        // `r === null`: faltó terreno, se reintenta después (ver más abajo)
+        // — se deja el relleno viejo tal cual, si había, en vez de borrarlo
+        // por un fallo temporal.
+        if (r === null) { elevacionCompleta = false; return; }
+        puntosPorChunk[i] = r;
+        if (!alProgresar) return;
+        const ahora = performance.now();
+        const esElUltimo = resueltos === elegidos.length;
+        if (esElUltimo || ahora - ultimoProgreso >= INTERVALO_PROGRESO_MS) {
+            ultimoProgreso = ahora;
+            alProgresar(emitir(), resueltos, elegidos.length);
+        }
+    })));
+
+    const puntos = emitir();
+
+    // TEMP PERF: tiempo TOTAL de un remuestreo — incluye los chunks que ya
+    // estaban en caché (casi gratis) y los nuevos (todo lo de arriba). Si
+    // esto es alto con la caché ya caliente, el cuello de botella está en
+    // `actualizarArboles`/`render` (arbolesCapa3d.js), no aquí.
+    console.log(
+        `[perf][vista] zoomChunk=${z} chunks=${elegidos.length} puntos=${puntos.length}` +
+        ` elevacionCompleta=${elevacionCompleta} total=${(performance.now() - t0).toFixed(1)}ms`,
+    );
     return { puntos, elevacionCompleta };
 }

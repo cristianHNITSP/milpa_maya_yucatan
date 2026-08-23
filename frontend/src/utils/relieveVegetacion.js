@@ -21,7 +21,7 @@
 // coincidiría con el relieve.
 import maplibregl from 'maplibre-gl';
 import { resolverTileElevacion } from './relieveHybrid';
-import { superficieDosel } from './doselSuperficie';
+import { superficieDoselCompartida } from './arbolesWorkerPool';
 import { registrarSolicitud, registrarResuelto } from './progresoCarga';
 
 // Misma fórmula que usa el terreno base (backend/scripts/inegi_cem.py,
@@ -58,10 +58,14 @@ export function registrarProtocoloFusion() {
         let bytes = 0;
         try {
             // En paralelo: elevación real (mismo mecanismo online/offline que
-            // ya usa el terreno híbrido) y superficie de copa.
+            // ya usa el terreno híbrido) y superficie de copa — esta última
+            // por la vía COMPARTIDA (utils/arbolesWorkerPool.js), la misma
+            // que usan los árboles: si ambos piden la misma tesela, la
+            // segunda pasada la sirve la caché del worker dueño de esa
+            // tesela en vez de bajarla y procesarla otra vez.
             const [demBuf, sup] = await Promise.all([
                 resolverTileElevacion(z, x, y),
-                superficieDosel(z, x, y),
+                superficieDoselCompartida(z, x, y),
             ]);
             if (!demBuf) return { data: null };
 
