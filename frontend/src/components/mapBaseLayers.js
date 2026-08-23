@@ -1,7 +1,7 @@
 // Capas base del mapa, compartidas entre MapView y MapPage.
 // En módulo aparte para no romper fast-refresh (un archivo de componente no
 // debe exportar también constantes).
-export const BASE_LAYERS = { SATELITE: 'satelite', TOPO: 'topo' };
+export const BASE_LAYERS = { SATELITE: 'satelite', TOPO: 'topo', CIUDAD3D: 'ciudad3d' };
 
 /**
  * Créditos de las tecnologías y datos del mapa.
@@ -36,6 +36,30 @@ export const CREDITOS = [
                 detalle: 'Mapa topográfico · licencia CC-BY-SA',
                 url: 'https://opentopomap.org/about',
                 capa: BASE_LAYERS.TOPO,
+            },
+            {
+                // "edificios" ya no en el detalle: por defecto vienen de
+                // Overture (ver MapView.jsx::FUENTE_EDIFICIOS) — esta fuente
+                // sigue dando calles/agua/verde/rótulos siempre.
+                nombre: 'OpenFreeMap',
+                detalle: 'Tiles vectoriales (calles, agua) · sin llave',
+                url: 'https://openfreemap.org/',
+                capa: BASE_LAYERS.CIUDAD3D,
+            },
+            {
+                nombre: 'OpenMapTiles',
+                detalle: 'Esquema de datos vectorial · licencia BSD',
+                url: 'https://openmaptiles.org/',
+                capa: BASE_LAYERS.CIUDAD3D,
+            },
+            {
+                // Edificios auto-hospedados (backend/scripts/overture_edificios.py),
+                // fusiona OSM + Microsoft ML Buildings + Google Open
+                // Buildings — mejor cobertura rural que OSM solo.
+                nombre: 'Overture Maps Foundation',
+                detalle: 'Huellas de edificio con altura real · CDLA-Permissive / ODbL',
+                url: 'https://overturemaps.org/',
+                capa: BASE_LAYERS.CIUDAD3D,
             },
         ],
     },

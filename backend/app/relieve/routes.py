@@ -43,6 +43,19 @@ def relieve_dosel(clave_edo):
     return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_dosel.pmtiles")
 
 
+@relieve_bp.route("/<string:clave_edo>_edificios.pmtiles")
+def relieve_edificios(clave_edo):
+    # Huellas de edificio (Overture Maps, altura real cuando existe) — ver
+    # backend/scripts/overture_edificios.py. Complementa a los edificios de
+    # OpenFreeMap/OSM que ya trae la base "Ciudad 3D" del mapa; NO es
+    # relieve de terreno, pero vive en el mismo directorio/blueprint que el
+    # DEM y el dosel porque Nginx y este blueprint ya lo sirven sin tocar
+    # configuración (mismo `location ~ \.pmtiles$` de nginx.conf).
+    if not clave_edo.isalnum():
+        raise NotFound()
+    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_edificios.pmtiles")
+
+
 @relieve_bp.route("/municipios/manifest.json")
 def relieve_manifest():
     return send_from_directory(current_app.config["RELIEVE_DATA_DIR"] + "/municipios", "manifest.json")

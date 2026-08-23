@@ -16,6 +16,11 @@ export const relieveEstadoUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_15m.
 // que el DEM, así que se lee con el mismo terrainSource()/registrarPmtilesLocal.
 export const doselUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_dosel.pmtiles`;
 
+// Huellas de edificio (Overture Maps, altura real cuando existe) para la
+// base "Ciudad 3D" — ver backend/scripts/overture_edificios.py y
+// MapView.jsx::FUENTE_EDIFICIOS. Vectorial, no Terrain-RGB.
+export const edificiosUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_edificios.pmtiles`;
+
 // Manifiesto de recortes por municipio: [{clave, nombre, size_bytes, archivo}]
 // — lo que se puede descargar completo para el modo sin conexión.
 export const relieveManifestUrl = () => `${RELIEVE_BASE}/municipios/manifest.json`;
