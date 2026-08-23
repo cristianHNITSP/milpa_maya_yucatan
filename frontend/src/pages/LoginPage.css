@@ -155,45 +155,6 @@
     line-height: 1.35;
 }
 
-/* ── Bloque de credenciales de demo (se borra al conectar el backend) ─────── */
-
-.login__demo {
-    margin-top: 0.5rem;
-    padding: 0.75rem 1rem;
-    border-radius: var(--radius-md);
-    background: var(--surface-sunken);
-    border: 1px dashed var(--border-light);
-    text-align: center;
-}
-
-.login__demo-tit {
-    margin: 0 0 0.25rem;
-    font-size: 0.6875rem;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-}
-
-.login__demo-cred {
-    display: flex;
-    align-items: baseline;
-    justify-content: center;
-    gap: 0.5rem;
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 0.8125rem;
-    color: var(--text-strong);
-    word-break: break-word;
-}
-
-/* Etiqueta del campo, en el tipo de la interfaz y apagada: es lo que sustituye
-   al separador "·" que había entre correo y contraseña. */
-.login__demo-campo {
-    font-family: var(--ion-font-family);
-    color: var(--text-muted);
-}
-
 /* Logotipo institucional, arriba del todo. El activo es el oficial de
    Wikimedia Commons (1993x2126), reescalado a 247x264 — 3x del tamaño en el
    que se muestra, para que no se vea pixelado en pantallas Retina — y con el
@@ -269,4 +230,91 @@ html.md .login__invitado {
     .login__campo {
         background: var(--surface-sunken);
     }
+}
+
+/* ── Registro (pages/RegistroPage.jsx) ───────────────────────────────────────
+   Comparte hoja con el acceso a propósito: son la misma pantalla en dos
+   momentos —mismo logo, misma caja, mismos campos, mismas tres pieles— y en
+   hojas separadas se habrían separado con el primer retoque a una de las dos.
+   Aquí solo viven las piezas que el registro añade. */
+
+/* Vuelta al acceso. Dentro de la caja y arriba del todo: es la salida de este
+   formulario, no una acción de la app. Sin relleno ni caja — en las tres
+   pieles, un "atrás" es texto con su flecha. */
+.login__volver {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    align-self: flex-start;
+    margin-bottom: 0.25rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ion-color-primary);
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+/* En iOS, azul del sistema como el resto de acciones de navegación
+   (theme/ios-overlays.css sigue el mismo criterio para las barras). */
+html.ios .login__volver {
+    color: #007aff;
+}
+
+html.ios.ion-palette-dark .login__volver {
+    color: #0a84ff;
+}
+
+/* Consentimiento: texto de cuerpo pequeño que ENVUELVE. IonCheckbox no
+   envuelve su etiqueta por defecto y aquí son dos líneas largas. */
+.login__legal {
+    margin-top: 0.25rem;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    color: var(--text-muted);
+}
+
+.login__legal::part(label) {
+    white-space: normal;
+    margin-inline-start: 0.5rem;
+}
+
+/* Aviso de resultado. Tono neutro y no de éxito: hoy este formulario NO crea
+   ninguna cuenta, así que pintarlo de verde prometería algo que no ocurre. */
+.login__aviso {
+    display: flex;
+    margin: 0.25rem 0 0;
+    padding: 0.5rem 0.7rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-sunken);
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    line-height: 1.35;
+}
+
+/* Enlace al registro, al pie del acceso. En texto y no como tercer botón:
+   crear cuenta es lo que menos gente hace de las tres cosas que ofrece esta
+   pantalla, y con tres botones apilados ninguna destacaba. */
+.login__registro {
+    margin-top: 0.9rem;
+    padding: 0.35rem;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.login__registro strong {
+    color: var(--ion-color-primary);
+    font-weight: 600;
+}
+
+html.ios .login__registro strong {
+    color: #007aff;
+}
+
+html.ios.ion-palette-dark .login__registro strong {
+    color: #0a84ff;
 }

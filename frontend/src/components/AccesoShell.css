@@ -1,0 +1,231 @@
+/* =============================================================================
+   SIMDES · Armazón de acceso y registro (AccesoShell.jsx)
+   -----------------------------------------------------------------------------
+   Una sola pantalla con dos formularios que se turnan. En escritorio, además,
+   un panel de marca que cruza de lado al cambiar.
+
+   ⚠️ USA `translateX`, prohibido por §1.4. Es la misma extensión de la
+   excepción de §14.6 aplicada a los pasos del alta de parcela: aquí el
+   movimiento lateral ES el contenido — el panel cambiando de lado es lo que
+   cuenta que has pasado de acceso a registro. Con escala y opacidad no queda
+   nada de eso. La prohibición sigue vigente para todo lo demás.
+   ========================================================================== */
+
+.acceso {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+    background: var(--ion-background-color);
+}
+
+/* ── Móvil: sin panel, los formularios se turnan ─────────────────────────── */
+
+.acceso__marca {
+    display: none;
+}
+
+/* ── El cambio de pantalla, en vocabulario liquid glass ──────────────────────
+   El formulario que entra no se limita a aparecer: cuaja. Opacidad + escala +
+   desenfoque, la receta de §11, con el mismo `--fx-blur` que usa
+   liquid-glass.css (y que vale 0 en alto contraste, así que respetarlo no es
+   opcional) y la misma duración `--lq-dur-in`.
+
+   Va con `transition` y no con `animation`, a diferencia del resto de entradas
+   de la app, por un motivo concreto de esta pantalla: los dos formularios
+   están montados SIEMPRE (ver AccesoShell.jsx — desmontarlos perdería lo
+   escrito). Un `@keyframes` solo corre al montar o al remontar, así que aquí
+   no volvería a dispararse nunca. La transición sí, y además va en las dos
+   direcciones sin duplicar nada.
+
+   Lo único que se pierde respecto a `lq-enter` es el sobrepaso del 60%, que se
+   recupera con una curva que se pasa un pelo y vuelve — de ahí sale la
+   sensación de materia que cuaja en vez de una caja que aparece. */
+.acceso__panel {
+    position: absolute;
+    inset: 0;
+    /* El que no toca se aparta del paso: invisible Y sin recibir toques. Con
+       solo `opacity: 0` seguiría capturando clics encima del que sí se ve. */
+    opacity: 0;
+    visibility: hidden;
+    transform: scale(0.97);
+    filter: blur(var(--fx-blur, 10px));
+    transition:
+        opacity var(--lq-dur-out, 0.3s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1)),
+        transform var(--lq-dur-out, 0.3s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1)),
+        filter var(--lq-dur-out, 0.3s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1)),
+        visibility 0s linear var(--lq-dur-out, 0.3s);
+}
+
+.acceso:not(.acceso--registro) .acceso__panel--login,
+.acceso--registro .acceso__panel--registro {
+    opacity: 1;
+    visibility: visible;
+    transform: scale(1);
+    filter: blur(0);
+    transition:
+        opacity var(--lq-dur-in, 0.55s) var(--lq-in, cubic-bezier(0.22, 0.61, 0.36, 1)),
+        /* Curva con sobrepaso SOLO en la escala: la pieza se pasa un pelo y
+           vuelve. En la opacidad no, que parpadearía. */
+        transform var(--lq-dur-in, 0.55s) cubic-bezier(0.34, 1.4, 0.64, 1),
+        filter var(--lq-dur-in, 0.55s) var(--lq-in, cubic-bezier(0.22, 0.61, 0.36, 1)),
+        visibility 0s;
+}
+
+/* Acento direccional en movil, donde no hay panel de marca que cruce y sin el
+   el cambio seria un fundido sin sentido de ida y vuelta. El registro entra
+   desde la derecha y el acceso vuelve desde la izquierda: mismos 28px que usan
+   los pasos del alta de parcela y la transicion entre pestanas. */
+@media (max-width: 991px) {
+    /* El desplazamiento se SUMA a la escala de arriba, no la sustituye: el
+       gesto sigue siendo liquid glass, con un acento que además dice de qué
+       lado viene. */
+    .acceso__panel--login {
+        transform: translateX(-28px) scale(0.97);
+    }
+
+    .acceso__panel--registro {
+        transform: translateX(28px) scale(0.97);
+    }
+}
+
+/* ── Escritorio: dos columnas y el panel que cruza ───────────────────────── */
+
+@media (min-width: 992px) {
+    .acceso {
+        display: block;
+    }
+
+    /* Panel de marca: la mitad de la pantalla. Cruza al otro lado al cambiar de
+       formulario, y ese viaje es la transición. */
+    .acceso__marca {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 2;
+        display: flex;
+        /* En columna: el logo va ENCIMA del texto, no a su lado. En fila (el
+           valor por defecto de flex) quedaban uno junto al otro y el bloque
+           entero se descentraba. */
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        width: 50%;
+        padding: 3rem;
+        /* Verde de marca: es la única superficie de la app que puede permitirse
+           color pleno — no compite con ningún dato, y da a la pantalla el peso
+           que le faltaba cuando era una tarjeta suelta sobre blanco. */
+        background: linear-gradient(150deg, var(--ion-color-primary), var(--ion-color-primary-shade));
+        color: var(--ion-color-primary-contrast);
+        transition: transform 520ms var(--lq-in, cubic-bezier(0.22, 0.61, 0.36, 1));
+    }
+
+    /* En registro, el panel se va a la derecha y deja libre la izquierda. */
+    .acceso--registro .acceso__marca {
+        transform: translateX(100%);
+    }
+
+    /* Cada formulario ocupa la MITAD contraria al panel. Nada de moverlos: se
+       quedan en su sitio y es el panel el que viaja por encima, que es lo que
+       hace que el cambio se lea como una sola pieza deslizándose y no como dos
+       pantallas saltando. */
+    .acceso__panel {
+        inset: 0 0 0 50%;
+    }
+
+    .acceso__panel--registro {
+        inset: 0 50% 0 0;
+    }
+
+    /* El logo del CICY, ya dentro del panel (ver AccesoShell.jsx). En blanco
+       sobre el verde de marca: el original es azul y verde sobre transparente
+       y aquí se perdía. `brightness(0) invert(1)` lo aplana a blanco puro sin
+       tener que mantener un segundo archivo. */
+    .acceso__marca-logo {
+        display: block;
+        width: auto;
+        height: 4.5rem;
+        margin: 0 auto 2rem;
+        filter: brightness(0) invert(1);
+        opacity: 0.95;
+    }
+
+    /* Y por tanto FUERA del formulario en escritorio: si no, el mismo logo
+       saldría dos veces en pantalla. En móvil no hay panel y se queda donde
+       estaba. */
+    .acceso__panel .login__logo {
+        display: none;
+    }
+
+    .acceso__marca-texto {
+        max-width: 22rem;
+        text-align: center;
+    }
+
+    /* El texto del panel se REMONTA al cambiar de pantalla (`key` en
+       AccesoShell.jsx), así que aquí sí corre un `@keyframes`: cuaja de nuevo
+       al otro lado mientras el panel viaja, en vez de cambiar de golpe a mitad
+       del recorrido. Misma receta de §11, algo más rápida que el viaje del
+       panel para que llegue asentado. */
+    .acceso__marca-texto {
+        animation: acceso-marca-cuaja var(--lq-dur-in, 0.55s) var(--lq-in, cubic-bezier(0.22, 0.61, 0.36, 1)) both;
+    }
+
+    @keyframes acceso-marca-cuaja {
+        0% {
+            opacity: 0;
+            transform: scale(0.94);
+            filter: blur(var(--fx-blur, 10px));
+        }
+
+        60% {
+            opacity: 1;
+            transform: scale(1.008);
+            filter: blur(0);
+        }
+
+        100% {
+            transform: scale(1);
+            filter: blur(0);
+        }
+    }
+
+    .acceso__marca-titulo {
+        margin: 0 0 0.6rem;
+        font-size: 1.6rem;
+        font-weight: 700;
+        line-height: 1.2;
+    }
+
+    .acceso__marca-sub {
+        margin: 0;
+        font-size: 0.95rem;
+        line-height: 1.5;
+        opacity: 0.85;
+    }
+
+    /* La tarjeta ya no necesita sombra ni borde: la mitad de la pantalla ES su
+       superficie. Con caja dentro de media pantalla se veía una tarjeta dentro
+       de otra. */
+    .acceso__panel .login__caja {
+        box-shadow: none;
+        border: 0;
+        background: transparent;
+    }
+}
+
+/* Reducir movimiento: el panel cambia de lado sin viaje, y los formularios se
+   cruzan sin más. Se pierde la pista de dirección, que es lo que esta
+   preferencia pide sacrificar. */
+@media (prefers-reduced-motion: reduce) {
+    .acceso__marca,
+    .acceso__panel {
+        transition: opacity 140ms ease;
+        transform: none !important;
+        filter: none !important;
+    }
+
+    .acceso__marca-texto {
+        animation: none;
+    }
+}

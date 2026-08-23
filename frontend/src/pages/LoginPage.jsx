@@ -17,7 +17,6 @@ import {
 } from 'ionicons/icons';
 import LqBtn from '../components/ui/LqBtn';
 import { useAuth } from '../context/AuthContext';
-import { PISTA_DEMO } from './data/usuarios.data';
 import logoCicy from '../assets/logo-cicy.png';
 import './LoginPage.css';
 
@@ -34,7 +33,7 @@ import './LoginPage.css';
  * (campos agrupados en tarjeta, CTA prominente), Material 3 (campos con
  * relleno y CTA de píldora) y escritorio (tarjeta centrada de ancho fijo).
  */
-const LoginPage = () => {
+const LoginPage = ({ onRegistro }) => {
     const { iniciarSesion, entrarComoInvitado } = useAuth();
 
     const [correo, setCorreo] = useState('');
@@ -43,7 +42,7 @@ const LoginPage = () => {
     const [error, setError] = useState(null);
     const [enviando, setEnviando] = useState(false);
 
-    const enviar = (e) => {
+    const enviar = async (e) => {
         e?.preventDefault();
         setError(null);
 
@@ -53,19 +52,14 @@ const LoginPage = () => {
         }
 
         setEnviando(true);
-        // Retardo deliberado: sin backend la respuesta sería instantánea y el
-        // botón parpadearía sin que se lea nada. Al conectar la API real, esto
-        // se sustituye por el await de la petición.
-        setTimeout(() => {
-            const r = iniciarSesion(correo, password);
-            if (!r.ok) {
-                setError(r.error);
-                setEnviando(false);
-            }
-            // Si sale bien no se apaga `enviando`: el árbol se reemplaza por la
-            // app y este componente se desmonta. Apagarlo provocaría un
-            // setState sobre un componente ya desmontado.
-        }, 550);
+        const r = await iniciarSesion(correo, password);
+        if (!r.ok) {
+            setError(r.error);
+            setEnviando(false);
+        }
+        // Si sale bien no se apaga `enviando`: el árbol se reemplaza por la
+        // app y este componente se desmonta. Apagarlo provocaría un
+        // setState sobre un componente ya desmontado.
     };
 
     return (
@@ -175,24 +169,13 @@ const LoginPage = () => {
                             y tu perfil necesitas una cuenta.
                         </IonNote>
 
-                        {/* Sin backend no hay registro ni recuperación de
-                            contraseña, así que ocultar las credenciales dejaría
-                            la demo inservible para quien la abra por primera vez.
-                            Este bloque se BORRA al conectar la API. */}
-                        <aside className="login__demo">
-                            <p className="login__demo-tit">Versión de demostración</p>
-                            {/* Dos filas etiquetadas en vez de "correo · clave":
-                                §3 prohíbe los separadores decorativos, y además
-                                así se lee qué es cada cosa. */}
-                            <p className="login__demo-cred">
-                                <span className="login__demo-campo">Correo</span>
-                                <strong>{PISTA_DEMO.correo}</strong>
-                            </p>
-                            <p className="login__demo-cred">
-                                <span className="login__demo-campo">Contraseña</span>
-                                <strong>{PISTA_DEMO.password}</strong>
-                            </p>
-                        </aside>
+                        {/* Entrada al registro. Al final y en texto, no como
+                            tercer botón: crear cuenta es lo que menos gente hace
+                            de las tres cosas que ofrece esta pantalla, y con
+                            tres botones apilados ninguna destacaba. */}
+                        <button type="button" className="login__registro" onClick={onRegistro}>
+                            ¿No tienes cuenta? <strong>Crear una</strong>
+                        </button>
                     </form>
 
                 </div>

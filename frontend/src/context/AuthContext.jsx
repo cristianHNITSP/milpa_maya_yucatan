@@ -1,17 +1,21 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
-import { USUARIOS_DEMO } from '../pages/data/usuarios.data';
+import { apiFetch } from '../utils/apiCliente';
 
 const AuthContext = createContext(null);
 
-const CLAVE = 'sesion';
+// Solo el modo INVITADO se persiste aquí. La sesión con cuenta ya no —con
+// cookies HttpOnly la manda el servidor; el cliente solo pregunta "¿quién
+// soy?" contra /api/auth/me al abrir (ver el efecto de más abajo). Guardar
+// el invitado en claro sigue teniendo sentido: no pasa por el backend, así
+// que no hay nada que el servidor pueda contestar por él.
+const CLAVE_INVITADO = 'sesion-invitado';
 
 // Roles con acceso al panel de Administración. Se declara aquí, junto a la
 // sesión, para que no haya dos listas que puedan discrepar.
 //
 // ⚠️ Esto solo decide qué se PINTA. No es un control de acceso: el filtro real
 // lo tiene que imponer la API en cada endpoint, porque el cliente es
-// manipulable (ver el aviso del provider). Ocultar la pestaña evita que un
-// productor llegue a una pantalla que no le sirve, nada más.
+// manipulable (ver el aviso del provider).
 const ROLES_ADMIN = ['admin', 'tecnico'];
 
 /**
@@ -21,63 +25,106 @@ const ROLES_ADMIN = ['admin', 'tecnico'];
  *   { tipo: 'invitado' }            → entró sin cuenta: navega y ve el mapa, pero
  *                                     las secciones con datos personales están
  *                                     bloqueadas (ver components/ui/RequiereCuenta)
- *   { tipo: 'usuario', perfil }     → sesión con cuenta
+ *   { tipo: 'usuario', perfil }     → sesión real contra /api/auth (JWT en
+ *                                     cookies HttpOnly, ver docs/CLAUDE.md)
  *
- * ⚠️ ES UNA MAQUETA. La comprobación de credenciales ocurre en el navegador
- * contra una lista en claro (pages/data/usuarios.data.js), así que NO protege
- * nada: cualquiera entra editando el localStorage. Sirve para recorrer los
- * flujos de la app sin backend.
- *
- * Al conectar el backend real (ver CLAUDE.md: JWT en cookies HttpOnly + CSRF
- * double-submit contra `/api/auth/login`) solo cambia `iniciarSesion` y
- * `cerrarSesion` — el resto de la app consume el contexto y no se entera.
- * También habrá que dejar de persistir el perfil aquí: con cookies HttpOnly la
- * sesión la manda el servidor, y el cliente solo pregunta "¿quién soy?".
+ * Conectado a la API real: `iniciarSesion`/`cerrarSesion` hacen la petición
+ * de verdad, y al MONTAR se pregunta /api/auth/me para restaurar la sesión
+ * si la cookie sigue siendo válida — por eso existe `cargandoSesion`
+ * (mientras se resuelve esa primera pregunta no se sabe todavía si hay
+ * sesión o no, y mostrar el login de entrada sería un parpadeo falso para
+ * quien sí la tenía).
  */
+// El invitado no pasa por el backend, así que su restauración es puramente
+// local — se resuelve en el estado inicial (síncrono, como antes), no en un
+// efecto. Función aparte porque la necesitan DOS useState de abajo (sesión Y
+// si hace falta preguntar /api/auth/me) y tiene que ser la MISMA lectura
+// para las dos, no una por cada uno.
+function eraInvitado() {
+    try {
+        return localStorage.getItem(CLAVE_INVITADO) === '1';
+    } catch {
+        // Modo privado / cuota llena: se sigue de largo como si no hubiera
+        // nada guardado, no es motivo para romper el arranque.
+        return false;
+    }
+}
+
 export const AuthProvider = ({ children }) => {
-    // Se lee de forma síncrona en el primer render: si se hiciera en un efecto,
-    // la app parpadearía mostrando el login antes de restaurar la sesión.
-    const [sesion, setSesion] = useState(() => {
-        try {
-            return JSON.parse(localStorage.getItem(CLAVE)) || null;
-        } catch {
-            return null;
-        }
-    });
+    const [sesion, setSesion] = useState(() => (eraInvitado() ? { tipo: 'invitado' } : null));
+    // Si ya se restauró como invitado no hay nada que preguntarle al
+    // servidor — arranca "no cargando" de una. Si no, sigue sin saberse si
+    // hay sesión hasta que /api/auth/me conteste (ver el efecto de abajo).
+    const [cargandoSesion, setCargandoSesion] = useState(() => !eraInvitado());
 
     useEffect(() => {
-        try {
-            if (sesion) localStorage.setItem(CLAVE, JSON.stringify(sesion));
-            else localStorage.removeItem(CLAVE);
-        } catch {
-            // Modo privado / cuota llena: la sesión seguirá viva en memoria
-            // hasta recargar. No es motivo para romper la app.
-        }
-    }, [sesion]);
+        // El invitado ya quedó resuelto en el estado inicial de arriba —
+        // nada que hacer aquí, y sobre todo, no llamar a /api/auth/me: no
+        // tiene cookie que validar.
+        if (sesion?.tipo === 'invitado') return undefined;
+
+        let vigente = true;
+        apiFetch('/api/auth/me')
+            .then(({ user }) => { if (vigente) setSesion({ tipo: 'usuario', perfil: user }); })
+            // 401 (sin cookie o cookie vencida) es el caso normal de "nunca
+            // entró" — no es un error que haya que avisar, solo se queda sin
+            // sesión y ve el login.
+            .catch(() => { if (vigente) setSesion(null); })
+            .finally(() => { if (vigente) setCargandoSesion(false); });
+
+        return () => { vigente = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- una sola vez al montar, a propósito
+    }, []);
 
     /**
-     * @returns {{ ok: true } | { ok: false, error: string }} el error viene en
-     * español y listo para pintar; la pantalla de acceso no traduce nada.
+     * @returns {Promise<{ ok: true } | { ok: false, error: string }>} el error
+     * viene en español y listo para pintar; la pantalla de acceso no traduce
+     * nada.
      */
-    const iniciarSesion = useCallback((correo, password) => {
-        const limpio = String(correo || '').trim().toLowerCase();
-        const u = USUARIOS_DEMO.find((x) => x.correo === limpio);
-
-        // Mismo mensaje si falla el correo o la contraseña: distinguirlos le
-        // confirma a un atacante qué cuentas existen. Aquí da igual porque es
-        // una demo, pero el hábito se queda cuando esto se conecte de verdad.
-        if (!u || u.password !== password) {
+    const iniciarSesion = useCallback(async (correo, password) => {
+        try {
+            const { user } = await apiFetch('/api/auth/login', {
+                method: 'POST',
+                body: JSON.stringify({ email: String(correo || '').trim().toLowerCase(), password }),
+            });
+            setSesion({ tipo: 'usuario', perfil: user });
+            return { ok: true };
+        } catch (err) {
+            // 423 = cuenta bloqueada temporalmente por intentos fallidos
+            // (ver app/auth/routes.py, MAX_INTENTOS_FALLIDOS) — sí conviene
+            // decir POR QUÉ, a diferencia de credenciales simplemente malas.
+            if (err.status === 423) {
+                return { ok: false, error: 'Cuenta bloqueada temporalmente por varios intentos fallidos. Intenta en unos minutos.' };
+            }
+            // Mismo mensaje genérico para "no existe" y "contraseña mala" —
+            // distinguirlos le confirma a un atacante qué correos existen.
+            // El backend YA responde así (A07); aquí solo se respeta.
             return { ok: false, error: 'Correo o contraseña incorrectos.' };
         }
-        setSesion({ tipo: 'usuario', perfil: u.perfil });
-        return { ok: true };
     }, []);
 
     const entrarComoInvitado = useCallback(() => {
+        try {
+            localStorage.setItem(CLAVE_INVITADO, '1');
+        } catch {
+            // Sin storage persistente el modo invitado no sobrevive un
+            // refresco, pero sigue sirviendo para esta sesión de pestaña.
+        }
         setSesion({ tipo: 'invitado' });
     }, []);
 
     const cerrarSesion = useCallback(() => {
+        try {
+            localStorage.removeItem(CLAVE_INVITADO);
+        } catch {
+            // idem arriba
+        }
+        // Best-effort: revoca el token en el servidor (lo mete a la
+        // blocklist) y limpia las cookies. Si la red falla a mitad de
+        // cierre de sesión, el usuario igual sale de la app — no tiene
+        // sentido bloquear la salida por eso.
+        apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+
         // Se rebobina la URL a la raíz ANTES de tirar la sesión.
         //
         // Sin esto: al cerrar sesión, App desmonta el router (pasa a mostrar el
@@ -102,6 +149,7 @@ export const AuthProvider = ({ children }) => {
 
     const value = useMemo(() => ({
         sesion,
+        cargandoSesion,
         perfil: sesion?.tipo === 'usuario' ? sesion.perfil : null,
         autenticado: sesion?.tipo === 'usuario',
         esInvitado: sesion?.tipo === 'invitado',
@@ -112,7 +160,7 @@ export const AuthProvider = ({ children }) => {
         iniciarSesion,
         entrarComoInvitado,
         cerrarSesion,
-    }), [sesion, iniciarSesion, entrarComoInvitado, cerrarSesion]);
+    }), [sesion, cargandoSesion, iniciarSesion, entrarComoInvitado, cerrarSesion]);
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
