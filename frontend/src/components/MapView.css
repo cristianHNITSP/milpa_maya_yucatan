@@ -54,7 +54,19 @@ html {
 
 .maplibregl-ctrl-group,
 .map-fab-stack {
-    background: var(--surface-solid);
+    /* `--surface-raised` y no `--surface-solid`: el segundo es BLANCO PURO
+       (#ffffff) y sobre la foto satelital se recortaba como un papel pegado
+       encima, muy distinto del botón de vegetación —que se ve con el tono del
+       tema— y en contra del principio 1 del sistema de diseño ("mate, no
+       brillante; superficies desaturadas verde-gris, nunca blanco duro").
+
+       `--surface-raised` (#fbfcf9) es esa superficie mate. El botón de
+       vegetación se sigue viendo más verde que el resto porque está ACTIVO:
+       su verde es `--tint-success`, que es el relleno tintado con el que el
+       sistema marca un control encendido (§1.2). Esa diferencia se conserva a
+       propósito — si todos llevaran ese verde, no habría forma de ver cuál
+       está activado. */
+    background: var(--surface-raised);
     border-radius: var(--radius-sm);
     box-shadow: var(--shadow-sm);
     /* Recorta las esquinas de la primera y última celda contra el radio del
@@ -116,8 +128,32 @@ html {
     background-color: transparent;
 }
 
+/* ── Mismo comportamiento que el botón de referencia ─────────────────────────
+   El de vegetación es un `IonFabButton` y Ionic le da gratis la transición del
+   fondo y el estado PULSADO (`--background-activated`). Los de MapLibre son
+   `<button>` planos: tenían el hover pero cambiaban de golpe y no respondían al
+   pulsar, así que al lado del de vegetación se notaban muertos.
+
+   Se les añade solo eso, con LOS MISMOS TOKENS que ya usa aquel
+   (`--tint-primary`) y la misma duración que Ionic aplica a sus botones. No se
+   les inventa un aspecto propio: se les da el del que ya funciona. */
+.maplibregl-ctrl-group button {
+    transition: background-color 200ms ease;
+}
+
 .maplibregl-ctrl-group button:hover {
     background-color: var(--tint-primary);
+}
+
+.maplibregl-ctrl-group button:active {
+    background-color: var(--tint-primary);
+}
+
+/* Reducir movimiento: la transición se apaga, el color sigue cambiando. */
+@media (prefers-reduced-motion: reduce) {
+    .maplibregl-ctrl-group button {
+        transition: none;
+    }
 }
 
 /* Los glifos de MapLibre son SVG negros incrustados como background-image, no
@@ -162,3 +198,246 @@ html.ion-palette-dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
 
    No queda ninguna regla: el botón hereda el aspecto de `.maplibregl-ctrl-group`
    como cualquier otra celda de la columna. */
+
+/* ── Buscador (MapView.jsx: BuscadorControl) — solo en escritorio ────────────
+   En móvil la barra de navegación superior (components/AppHeader.jsx) ya
+   trae su propia lupa, conectada al mismo buscador (pages/MapPage.jsx,
+   `onSearch`) — tener las dos es redundante y una de más en una columna ya
+   apretada (reportado con captura). En escritorio esa barra no existe
+   (.app-header se oculta ahí, ver theme/desktop-nav.css), así que el botón
+   del mapa sigue siendo la única entrada.
+
+   Mismo corte que utils/useBreakpoint.js (`isMobile`), para que "móvil" no
+   dependa de dos definiciones que puedan desincronizarse. */
+@media (max-width: 767px) {
+    .buscador-ctrl {
+        display: none;
+    }
+}
+
+/* ── Piel iOS: material translúcido ──────────────────────────────────────────
+   SOLO cambia el material: fondo translúcido + desenfoque de lo que hay detrás.
+   Radio, sombra, tamaño, divisores entre celdas y agrupación se quedan
+   EXACTAMENTE como están — es el mismo botón de siempre, con el material de
+   iOS encima.
+
+   En iOS un control flotante sobre contenido no es una ficha opaca: es una
+   lámina translúcida que deja intuir el mapa por debajo. Con blanco macizo se
+   recortaban como papel pegado sobre la foto.
+
+   Opacidad 0.60: efecto vidrio marcado, muy integrado con el mapa.
+
+   ── Por qué los glifos NO se pierden aunque sea tan transparente ────────────
+
+   A 0.60 el fondo se transparenta mucho, y sobre selva alta o sobre la capa de
+   datos en tonos fuertes un glifo oscuro se acababa perdiendo. La solución no
+   es retocar los iconos —tendrían que adivinar qué tienen debajo, que cambia
+   con cada desplazamiento del mapa— sino que el MATERIAL normalice el fondo,
+   que es justo lo que hacen los materiales de iOS.
+
+   El `brightness()` dentro del `backdrop-filter` aclara lo que hay detrás
+   ANTES de mezclarlo: venga una playa clara o una selva oscura, el resultado
+   cae siempre en un rango claro, y sobre eso el glifo oscuro siempre contrasta.
+   El desenfoque además borra el detalle, así que no queda textura compitiendo
+   con el icono.
+
+   En paleta oscura se invierte el criterio: se OSCURECE el fondo, porque ahí
+   los glifos van claros.
+
+   Acotado a `html.ios` (§14): en Material la superficie opaca es su
+   vocabulario y no se toca. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html.ios .maplibregl-ctrl-group,
+    html.ios .map-fab-stack {
+        background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
+        backdrop-filter: saturate(180%) blur(20px) brightness(1.35);
+        -webkit-backdrop-filter: saturate(180%) blur(20px) brightness(1.35);
+    }
+
+    /* Paleta oscura: el fondo se oscurece en vez de aclararse, porque ahí los
+       glifos van claros y necesitan lo contrario. */
+    html.ios.ion-palette-dark .maplibregl-ctrl-group,
+    html.ios.ion-palette-dark .map-fab-stack {
+        backdrop-filter: saturate(180%) blur(20px) brightness(0.55);
+        -webkit-backdrop-filter: saturate(180%) blur(20px) brightness(0.55);
+    }
+
+    /* El relleno del control ACTIVO también se vuelve translúcido, para que no
+       quede como el único macizo entre los demás. Sigue siendo el mismo verde
+       de `--tint-success`, así que se sigue leyendo como encendido. */
+    html.ios .map-fab-stack ion-fab-button.map-ctrl--activo {
+        --background: color-mix(in srgb, var(--tint-success) 66%, transparent);
+    }
+}
+
+/* ── Escritorio: el buscador, a la altura de "Marcar parcela" ────────────────
+   La ESQUINA la elige MapView al crear el control ('top-left' en pantalla
+   ancha); aquí solo se ajusta el desplazamiento vertical para que quede en la
+   misma línea que "Marcar parcela", que vive al otro extremo.
+
+   Las medidas se componen con los MISMOS tokens que `.map-accion-crear`
+   (pages/MapPage.css); si una cambia, hay que mover la otra. */
+@media (min-width: 768px) {
+    .maplibregl-ctrl-top-left .buscador-ctrl {
+        /* Sin restar el margen del contenedor de esquina: medido, con la resta
+           el buscador quedaba 10 px por encima de "Marcar parcela". */
+        margin-top: calc(var(--ion-safe-area-top, 0px) + 8px + 2.75rem);
+        margin-left: 0.75rem;
+    }
+}
+
+/* ── Rótulos de las esquinas del trazado ─────────────────────────────────────
+   El número de orden de cada esquina, con palabra en la primera y la última.
+   Son marcadores DOM sobre el lienzo (ver `pintarRotulosVertices` en
+   MapView.jsx): antes eran una capa `symbol` y se reportó con capturas que
+   salían diminutos, sin contraste contra el verde del terreno y por debajo de
+   los árboles, que se los comían.
+
+   La forma es la de la etiqueta flotante que ya lleva el pintor de mecates —
+   píldora clara, texto oscuro, sombra corta—, porque ya está probada sobre
+   foto satelital de cualquier color: no depende de acertar un halo contra un
+   fondo que cambia dentro de la propia parcela. */
+/* El envoltorio que coloca MapLibre. No lleva estilo propio a propósito: todo
+   `transform` que se escriba aquí lo pisa el del marcador. */
+.vertice-rotulo-ancla {
+    pointer-events: none;
+}
+
+.vertice-rotulo {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.95);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 35%);
+    /* No roba el toque: por encima de un rótulo se sigue pudiendo marcar una
+       esquina o arrastrar el mapa. Es una etiqueta, no un control. */
+    pointer-events: none;
+    user-select: none;
+    line-height: 1.05;
+    white-space: nowrap;
+}
+
+.vertice-rotulo__n {
+    font-size: 0.875rem;
+    font-weight: 700;
+    /* Casi negro y no el color de marca: el número tiene que leerse de un
+       vistazo y el contraste manda sobre la coherencia cromática aquí. */
+    color: #1c1c1e;
+}
+
+/* La palabra va DEBAJO del número y más pequeña, como un pie: el número es lo
+   que se busca, la palabra solo aclara cuál de los dos extremos es. */
+.vertice-rotulo__pie {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: #48484a;
+}
+
+/* Las dos esquinas que hacen algo distinto se tiñen de ámbar, el mismo color
+   del cordón del trazado, para que se lean como parte de él. */
+.vertice-rotulo--primero,
+.vertice-rotulo--ultimo {
+    background: rgba(255, 252, 245, 0.97);
+    box-shadow:
+        0 0 0 1.5px var(--map-dibujo, #e8a33d),
+        0 1px 4px rgb(0 0 0 / 35%);
+}
+
+/* ── Piel iOS de los rótulos ─────────────────────────────────────────────────
+   Se reportó que toda la zona de trazado "solo tiene de iOS las animaciones".
+   En los rótulos lo que la delataba era la superficie: blanco macizo con una
+   sombra marcada, que es una tarjeta de Material flotando encima. iOS pone
+   VIDRIO — translúcido, con desenfoque de fondo, un filo de medio píxel y una
+   sombra corta y suave — y deja que se vea el mapa a través.
+
+   Mismo material que ya usan los controles del mapa y los del pintor. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html.ios .vertice-rotulo {
+        background: rgba(255, 255, 255, 0.72);
+        backdrop-filter: saturate(180%) blur(20px);
+        -webkit-backdrop-filter: saturate(180%) blur(20px);
+        box-shadow:
+            /* El filo va como sombra interior de 0.5px y no como `border`: un
+               borde de medio píxel se redondea a uno entero en pantallas @1x y
+               engorda el rótulo. */
+            inset 0 0 0 0.5px rgb(255 255 255 / 60%),
+            0 1px 3px rgb(0 0 0 / 22%);
+    }
+
+    /* Las dos esquinas que hacen algo distinto se tiñen del ámbar del cordón.
+       Tinte en el propio vidrio, no un anillo de 1.5px alrededor: el anillo
+       era un contorno de Material. */
+    html.ios .vertice-rotulo--primero,
+    html.ios .vertice-rotulo--ultimo {
+        background: color-mix(in srgb, var(--map-dibujo, #e8a33d) 16%, rgba(255, 255, 255, 0.78));
+        box-shadow:
+            inset 0 0 0 0.5px color-mix(in srgb, var(--map-dibujo, #e8a33d) 55%, transparent),
+            0 1px 3px rgb(0 0 0 / 22%);
+    }
+}
+
+/* Tipografía de iOS: el número a 15 px semibold y el pie a 11 px, con el
+   interletrado cerrado de San Francisco. El pie en gris secundario del
+   sistema, que es como iOS marca una línea de apoyo bajo un dato. */
+html.ios .vertice-rotulo__n {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+}
+
+html.ios .vertice-rotulo__pie {
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: -0.005em;
+    color: #3c3c43;
+    opacity: 0.75;
+}
+
+/* Entrada del rótulo de una esquina recién marcada. Es el único sitio del
+   trazado donde hay un elemento del DOM al que aplicarle la receta completa de
+   §11 —el vértice lo dibuja MapLibre dentro del lienzo WebGL y allí no hay
+   desenfoque que valga—, así que aquí sí va entera: opacidad, escala con
+   sobrepaso y desenfoque desde `--fx-blur`.
+
+   Solo la lleva el rótulo NUEVO (ver `pintarRotulosVertices`): los marcadores
+   se rehacen todos en cada repintado, y sin esa distinción cada toque haría
+   parpadear los rótulos de todas las esquinas ya puestas. */
+@keyframes vertice-rotulo-cuaja {
+    0% {
+        opacity: 0;
+        transform: scale(0.8);
+        filter: blur(var(--fx-blur, 10px));
+    }
+
+    60% {
+        opacity: 1;
+        transform: scale(1.06);
+        filter: blur(0);
+    }
+
+    100% {
+        opacity: 1;
+        transform: scale(1);
+        filter: blur(0);
+    }
+}
+
+.vertice-rotulo--entra {
+    /* Ancla abajo, que es por donde el rótulo se apoya en su vértice: crece
+       desde el punto que señala, no desde su propio centro flotando. */
+    transform-origin: bottom center;
+    animation: vertice-rotulo-cuaja var(--lq-dur-in, 0.55s) var(--lq-in, cubic-bezier(0.22, 0.61, 0.36, 1)) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vertice-rotulo--entra {
+        animation: vertice-rotulo-fundido 140ms ease both;
+    }
+}
+
+@keyframes vertice-rotulo-fundido {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}

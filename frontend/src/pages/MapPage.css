@@ -8,13 +8,43 @@
     position: absolute;
     inset: 0;
     display: flex;
+    /* CENTRADA. Estuvo arriba un tiempo con el argumento de que en el centro
+       tapaba la zona del mapa que se está mirando; pero ahora hay velo sobre
+       todo el mapa (más abajo), así que "no tapar" ya no se sostiene como
+       criterio: el mapa está atenuado entero. Centrada es donde el ojo busca un
+       aviso de carga. */
     align-items: center;
     justify-content: center;
-    z-index: 10;
+    /* POR ENCIMA DE TODO lo del mapa. Estaba en 10, y los chips de coordenadas
+       y el botón "Marcar parcela" viven en 1000, así que se dibujaban ENCIMA de
+       la tarjeta de carga (reportado con captura: los controles de capas y
+       relieve pisando su borde derecho). Mientras el terreno carga, este aviso
+       es lo más importante en pantalla y nada debe taparlo. */
+    z-index: 1500;
+    pointer-events: none;
+}
+
+/* Velo sobre TODO el mapa, no solo una franja arriba.
+   Antes era un degradado en el borde superior y no se leía como un estado: se
+   veía un sombreado raro en una esquina. Un velo completo dice "esto está
+   ocupado" de un vistazo.
+
+   Opacidad 0.38: con 0.18 el velo era tan sutil que no se leía como un estado
+   —había que fijarse para notarlo— y la tarjeta parecía flotar sin motivo.
+   Este nivel sí dice "esto está ocupado" de un vistazo.
+
+   No sube más porque el propio mensaje dice "ya puedes ver el mapa": el mapa
+   tiene que seguir reconociéndose debajo, no quedar tapado. Ese es el techo. */
+.map-loading-overlay::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.38);
     pointer-events: none;
 }
 
 .map-loading-card {
+    position: relative; /* por encima del velo de arriba */
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -105,5 +135,224 @@ html.ios .map-loading-card ion-spinner {
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     html.ios .map-loading-card {
         background: var(--surface-solid);
+    }
+}
+
+/* ── Acción principal del mapa: marcar parcela ───────────────────────────────
+   Arriba a la derecha, JUSTO DEBAJO de la barra de chips de coordenadas (que
+   ocupa el borde superior completo, ver CoordinateChips.jsx: top = safe-area +
+   8px). El desplazamiento es esa misma cuenta más el alto del chip, para que
+   los dos elementos no se pisen ni en móvil con notch.
+
+   No va en `.map-fab-stack`: esa columna la comparten los controles de
+   MapLibre, y meter aquí un botón más empujaba y tapaba el de capa base
+   (topográfico). Al vivir en su propia esquina, no compite con nada.
+
+   Lleva TEXTO y no solo icono a propósito: es la acción principal de la
+   pantalla y entre siete iconos redondos iguales no se encontraba. */
+.map-accion-crear {
+    position: absolute;
+    top: calc(var(--ion-safe-area-top, 0px) + 8px + 2.75rem);
+    inset-inline-end: 0.75rem;
+    z-index: 1000;
+    margin: 0;
+
+    --border-radius: var(--radius-pill);
+    --padding-start: 0.9rem;
+    --padding-end: 0.9rem;
+    --box-shadow: var(--shadow-md, var(--shadow-sm));
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+/* ── En iOS: superficie clara + azul del sistema, no relleno de marca ────────
+   En iOS un botón flotante sobre un mapa es una cápsula CLARA con el glifo y
+   el texto en azul del sistema — es lo que hacen Mapas, Fotos o Buscar. Un
+   relleno sólido de color de marca es vocabulario de Material, y sobre la foto
+   satelital se leía como un bloque pegado encima, no como un control del mapa.
+
+   Se apoya en la misma superficie y sombra que los controles flotantes del
+   mapa (MapView.css), así que el botón pasa a formar parte de esa familia en
+   vez de ser un elemento suelto con otro lenguaje.
+
+   Solo `html.ios`. En Material el relleno de marca es lo correcto y no se
+   toca — mismo criterio que theme/ios-overlays.css. */
+html.ios .map-accion-crear {
+    --background: var(--surface-solid);
+    --background-hover: var(--surface-solid);
+    --background-activated: var(--surface-solid);
+    --background-focused: var(--surface-solid);
+    --color: #007aff;
+    --box-shadow: var(--shadow-md, var(--shadow-sm));
+    /* El peso baja de 600 a 500: en iOS el texto de un control va en regular o
+       medium, y la semibold pertenece a los títulos. */
+    font-weight: 500;
+}
+
+html.ios.ion-palette-dark .map-accion-crear {
+    --color: #0a84ff;
+}
+
+/* No hay estado "activo": el botón desaparece al entrar en modo dibujo, porque
+   a partir de ahí manda el panel de trazado, que ya tiene su propio "Salir".
+   Tener los dos a la vez era repetir el mismo botón arriba y abajo. */
+
+/* En pantalla estrecha el texto compite con los chips: se queda el icono, que
+   ya es el mismo de la acción, y la etiqueta la da el aria-label. */
+@media (max-width: 26rem) {
+    .map-accion-crear {
+        top: calc(var(--ion-safe-area-top, 0px) + 8px + 2.75rem);
+    }
+}
+
+/* ── Leyendas del mapa (datos + vegetación) ──────────────────────────────────
+   En pantalla ancha, invisible para el layout: cada leyenda (LeyendaRaster.css,
+   LeyendaVegetacion.css) se sigue posicionando SOLA con su propio `position:
+   absolute` — una a la izquierda, otra a la derecha de la columna de
+   controles — exactamente como si este `<div>` no existiera. `display:
+   contents` es justo eso: saca el propio div del árbol de caja sin tocar
+   cómo se posicionan sus hijos. */
+.leyendas-mapa {
+    display: contents;
+}
+
+/* En pantalla angosta, las dos leyendas (11rem de max-width cada una) ya no
+   caben lado a lado y se solapaban en el centro (reportado con captura). Se
+   apilan por FLUJO — flex column, raster arriba (primero en el DOM, ver
+   MapPage.jsx) y vegetación abajo — en vez de calcular a mano cuánto mide
+   una para correr la otra: ese cálculo a ciegas ya salió mal una vez esta
+   sesión (ver el comentario grande de MapView.jsx sobre
+   utils/elevarSobrePanel.js). El propio `<div>` toma AQUÍ la posición que
+   antes tenía solo `.leyenda-veg` (misma esquina), y las leyendas hijas
+   pierden su `position: absolute` propio para fluir dentro. */
+@media (max-width: 30rem) {
+    .leyendas-mapa {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        position: absolute;
+        right: calc(var(--map-ctrl-size) + 1.25rem);
+        bottom: var(--map-ctrl-bottom);
+        z-index: 900;
+        align-items: flex-end;
+    }
+
+    .leyendas-mapa .leyenda-raster,
+    .leyendas-mapa .leyenda-veg {
+        position: static;
+    }
+
+    /* ── Juntas y pegadas abajo ──────────────────────────────────────────────
+       Se probó reservar el alto de las dos desplegadas y repartirlas a los
+       extremos, para que plegar una no recolocara la otra. Funcionaba para
+       eso, pero el resultado se veía mal y con razón: quedaban muy separadas,
+       y con una sola leyenda encendida esa se iba flotando a media pantalla,
+       lejos de todo.
+
+       Manda el aspecto: las dos van APILADAS y juntas, ancladas abajo. Si al
+       plegar una la otra se recoloca un poco, es el precio de que estén
+       pegadas; se ve venir porque el cambio va animado. */
+    .leyendas-mapa {
+        justify-content: flex-end;
+    }
+}
+
+/* ── Cambio entre "ver mapa" y "marcar parcela" ──────────────────────────────
+   Al entrar o salir del modo de marcar cambian varias cosas a la vez: se va el
+   botón "Marcar parcela" y los chips de coordenadas, aparece el panel de
+   trazado, y las leyendas se ocultan. Todo eso ocurría de golpe, en el mismo
+   fotograma, y se leía como un parpadeo — "da la sensación de buguearse".
+
+   ── Por qué una animación propia y no `lq-fade` ─────────────────────────────
+
+   El sistema tiene `lq-fade` para justo esto, pero `theme/ios-overlays.css`
+   neutraliza TODAS las clases `lq-*` en `html.ios`, con el criterio de que allí
+   manda la transición nativa de la plataforma (§14.5). Ese criterio vale para
+   lo que anima Ionic —modales, hojas, navegación—, pero estos overlays del mapa
+   los monta y desmonta esta página: no hay ninguna transición nativa a la que
+   ceder, así que en iOS simplemente no había NADA.
+
+   De ahí una animación propia, que sí corre en las dos pieles. Es opacidad +
+   escala + un desenfoque corto: el mismo vocabulario que §11 (cero `translate`,
+   escala uniforme), solo que sin depender de una clase que iOS apaga. */
+@keyframes map-modo-entra {
+    0% {
+        opacity: 0;
+        transform: scale(0.96);
+        filter: blur(var(--fx-blur, 10px));
+    }
+    60% {
+        opacity: 1;
+        /* El sobrepaso: la pieza se pasa un pelo y vuelve. Es lo que da la
+           sensación de MATERIA que cuaja en vez de una caja que aparece. Sin
+           esto la entrada se leía plana por mucho blur que llevara. */
+        transform: scale(1.005);
+        filter: blur(0);
+    }
+    100% {
+        transform: scale(1);
+        filter: blur(0);
+    }
+}
+
+/* Se aplica a lo que APARECE al cambiar de modo. Lo que desaparece se desmonta
+   —no hay forma de animar la salida de algo que React quita del árbol sin
+   montar toda una maquinaria de permanencia—, pero con la entrada suavizada el
+   cambio deja de leerse como un corte.
+
+   Todo lo que APARECE o DESAPARECE al cambiar de modo comparte la misma
+   entrada: el botón de marcar, el panel de trazado, los chips de coordenadas y
+   el buscador.
+
+   ── Por qué esta versión y no la primera ────────────────────────────────────
+   La anterior duraba 260 ms, iba sin sobrepaso y con 6 px de desenfoque: se
+   veía la transición pero no se sentía como vidrio (reportado). §11 fija la
+   receta y no la estaba siguiendo — ahora sí:
+
+     · duración `--lq-dur-in` (0.55 s), la del resto de entradas de la app;
+     · desenfoque desde `--fx-blur`, el MISMO token que usa liquid-glass.css
+       —y que vale 0 en alto contraste, así que respetarlo es obligatorio;
+     · sobrepaso al 60% y asiento al 100%, que es de donde sale la sensación
+       de materia;
+     · curva `--lq-in`, la misma de todas las entradas.
+
+   No se usa la clase `lq-*` directamente porque `ios-overlays.css` las anula
+   enteras en iOS (§14.5), y estos overlays los monta esta página: no hay
+   transición nativa a la que ceder. Se replica la receta, no el atajo. */
+.map-accion-crear,
+.trazado-panel,
+.chip-scroll-wrap,
+.buscador-ctrl {
+    animation: map-modo-entra var(--lq-dur-in, 0.55s) var(--lq-in, cubic-bezier(0.22, 0.61, 0.36, 1)) both;
+}
+
+/* Cada uno crece desde su propio borde: el que está anclado arriba a la
+   izquierda desde ahí, el de la derecha desde la suya. Es el "anclaje sagrado"
+   de §11 — el borde por el que vive queda clavado. */
+.chip-scroll-wrap {
+    transform-origin: top center;
+}
+
+.buscador-ctrl {
+    transform-origin: top left;
+}
+
+/* El panel ya trae `lq-sheet` para Material; en iOS aquella no hace nada y
+   entra esta. Se anclan igual (por el borde inferior) para que las dos
+   describan el mismo gesto. */
+.trazado-panel {
+    transform-origin: bottom center;
+}
+
+.map-accion-crear {
+    transform-origin: top right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .map-accion-crear,
+    .trazado-panel,
+    .chip-scroll-wrap,
+    .buscador-ctrl {
+        animation: none;
     }
 }
