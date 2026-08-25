@@ -7,17 +7,19 @@ import {
 } from '@ionic/react';
 import { resizeOutline, locationOutline, leafOutline } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
+import DiagramaSistema from './DiagramaSistema';
 import { esModoIOS } from '../utils/platform';
 import './NuevaParcelaModal.css';
-import { gruposDeCultivo } from '../utils/cultivos';
+import { gruposDeCultivo, cultivoPorNombre, cultivoPorId, SIN_USAR } from '../utils/cultivos';
 import { areaPoligonoM2, textoMecates, textoArea, centroDe } from '../utils/mecates';
 import { celdasMecate, microceldasBorde, hojasVisibles } from '../utils/rejillaMecates';
 import { lugarCercano } from '../utils/lugarCercano';
+import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 
-// El catálogo de cultivos (con su color y su Kc) vive en utils/cultivos.js, que
-// es quien lo necesita para pintar y para dimensionar. Aquí solo quedan los
-// sistemas de riego, que sí son propios de este formulario.
-const RIEGOS = ['Goteo', 'Aspersión', 'Microaspersión', 'Manual'];
+// El catálogo de cultivos (con su color y su Kc) vive en utils/cultivos.js.
+// Los métodos de riego (con su aprovechamiento) vienen del mismo catálogo
+// del backend (utils/catalogos.js) — antes eran un array fijo de strings
+// sin ningún valor asociado.
 
 /**
  * Alta de una parcela recién trazada en el mapa.
@@ -41,7 +43,20 @@ const PASOS = [
     { n: 3, titulo: 'Datos de la parcela' },
 ];
 
-const NuevaParcelaModal = ({ isOpen, vertices, onGuardar, onCancelar }) => {
+const NuevaParcelaModal = ({
+    isOpen, vertices, onGuardar, onCancelar,
+    // Espejo real del mapa principal para el paso 2 (PintorMecates.jsx) —
+    // ver el comentario grande en pages/MapPage.jsx. Solo se repasan hacia
+    // abajo, ninguna lógica propia aquí.
+    mapa, onPintorMontado, onPintorDesmontado, baseLayerActual, onCambiarBaseLayer, onCapasCambian,
+    // Parcela ya normalizada (utils/parcelasGuardadas.js) cuando se abre para
+    // EDITAR en vez de trazar una nueva — `null` en el caso normal. `vertices`
+    // en ese caso viene de `parcela.vertices` (el trazo real, ver MapPage.jsx),
+    // así que este modal no distingue "nueva" de "editar" al calcular la
+    // rejilla — solo al precargar nombre/reparto/riego y al decidir a quién
+    // avisarle el resultado (MapPage.jsx hace POST o PATCH según corresponda).
+    parcelaExistente,
+}) => {
     // ── Etapas ──────────────────────────────────────────────────────────────
     //
     // Antes todo vivía en una sola pantalla larga: medida, reparto de cultivos
@@ -92,7 +107,23 @@ const NuevaParcelaModal = ({ isOpen, vertices, onGuardar, onCancelar }) => {
     // inmensa mayoría de una parcela nunca se expande, así que guardar solo
     // las que sí es más chico y más simple de leer.
     const [expandidas, setExpandidas] = useState(new Set());
-    const [cicloRiego, setCicloRiego] = useState('Goteo');
+    const [metodosRiego, setMetodosRiego] = useState(() => obtenerCatalogos().metodosRiego);
+    const [metodoRiegoId, setMetodoRiegoId] = useState(null);
+    // Preselecciona "Goteo" apenas el catálogo llega (mismo default de
+    // siempre) — dentro del propio callback de suscripción, no en un efecto
+    // aparte reaccionando al estado ya guardado (el lint de React marca
+    // como riesgo de cascada un setState llamado directo en el cuerpo de un
+    // efecto; llamarlo desde el callback de `onCambioCatalogos` es el mismo
+    // patrón "suscribirse a algo externo" que ya usa el resto del código,
+    // p. ej. MapView.jsx con onCambioEstiloDosel).
+    useEffect(() => onCambioCatalogos(({ metodosRiego: lista }) => {
+        setMetodosRiego(lista);
+        setMetodoRiegoId((actual) => {
+            if (actual != null || lista.length === 0) return actual;
+            const goteo = lista.find((m) => m.clave === 'goteo');
+            return (goteo ?? lista[0]).id;
+        });
+    }), []);
     const [municipio, setMunicipio] = useState(null); // null = aún buscando
 
     const [presentAlert] = useIonAlert();
@@ -108,26 +139,38 @@ const NuevaParcelaModal = ({ isOpen, vertices, onGuardar, onCancelar }) => {
     // se bloquea igual que si faltara el nombre.
     const hayCultivos = grupos.length > 0;
 
-    // Cuántos mecates de la parcela se quedaron SIN tocar (ni cultivo ni
-    // "Sin usar") — mismo cálculo que hace PintorMecates.jsx puertas
-    // adentro, repetido aquí porque `guardar()` necesita saberlo ANTES de
-    // guardar, no solo mientras se pinta. Antes se podía guardar con
-    // mecates a medio repartir sin que nada lo señalara (reportado:
-    // "tampoco avisa de nada, ¿estás seguro de dejarlo vacío?").
-    const sinTocar = vertices.length >= 3
+    // Mismo cómputo de rejilla que hace PintorMecates.jsx puertas adentro
+    // (celdasMecate + microceldasBorde + hojasVisibles), repetido aquí
+    // porque este modal necesita conocer las celdas ANTES de guardar —
+    // tanto para "cuántas quedaron sin tocar" (abajo) como para las
+    // `esquinas` reales de cada mecate que hay que mandar al backend (ver
+    // `guardarDeVerdad`, más abajo: `ParcelaCelda.geom` se arma con ellas,
+    // no con un cuadro de 400 m² asumido).
+    const celdasParcela = vertices.length >= 3
         ? (() => {
             const completas = celdasMecate(vertices, vertices[0]);
             const clavesCompletas = new Set(completas.map((c) => c.clave));
             const base = [...completas, ...microceldasBorde(vertices, vertices[0], clavesCompletas)];
-            return hojasVisibles(base, expandidas).length - Object.keys(celdas).length;
+            return hojasVisibles(base, expandidas);
         })()
-        : 0;
+        : [];
+    const porClaveGuardado = new Map(celdasParcela.map((c) => [c.clave, c]));
+
+    // Cuántos mecates de la parcela se quedaron SIN tocar (ni cultivo ni
+    // "Sin usar"). Antes se podía guardar con mecates a medio repartir sin
+    // que nada lo señalara (reportado: "tampoco avisa de nada, ¿estás
+    // seguro de dejarlo vacío?").
+    const sinTocar = celdasParcela.length - Object.keys(celdas).length;
 
     // Municipio por el centro del polígono. Se pide al ABRIR y no en cada
     // pulsación: Nominatim es un servicio público compartido y el modal puede
     // quedarse abierto un rato mientras el usuario escribe el nombre.
     useEffect(() => {
-        if (!isOpen || !centro) return;
+        // Editando una parcela ya sabemos el municipio (lo trae el propio
+        // registro, ver el efecto de precarga más abajo) — pedirlo de nuevo
+        // solo para que el usuario vea el mismo valor sería una llamada de
+        // más a un servicio público compartido.
+        if (!isOpen || !centro || parcelaExistente) return;
         let vigente = true;
         const control = new AbortController();
         // No hace falta reiniciar `municipio` aquí: `limpiar()` ya lo deja en
@@ -141,6 +184,36 @@ const NuevaParcelaModal = ({ isOpen, vertices, onGuardar, onCancelar }) => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen]);
 
+    // Precarga para "Editar parcela" — nombre, reparto de cultivos, riego y
+    // municipio ya existentes, en vez de arrancar en blanco. `celdas` del
+    // backend es `{clave: {cultivo_id, area_m2}}`; el estado local de este
+    // modal quiere `{clave: nombreCultivo}` (o SIN_USAR) — se traduce aquí.
+    // Las CLAVES coinciden con las que recalcula `celdasMecate` de arriba
+    // porque `vertices` es el trazo real guardado (mismo `vertices[0]`,
+    // mismo ancla de rejilla) — no uno reconstruido.
+    //
+    // Ajuste EN EL RENDER, no en un efecto (mismo patrón que
+    // MapaBuscadorModal.jsx para "resetear al abrir"): comparar `isOpen`
+    // contra la vuelta anterior y, si acaba de pasar a `true`, precargar ahí
+    // mismo. Un `useEffect` que llama a `setState` de forma síncrona en su
+    // cuerpo dispara un re-render en cascada evitable (react-hooks/set-state-in-effect).
+    const [isOpenAnteriorEdicion, setIsOpenAnteriorEdicion] = useState(isOpen);
+    if (isOpen !== isOpenAnteriorEdicion) {
+        setIsOpenAnteriorEdicion(isOpen);
+        if (isOpen && parcelaExistente) {
+            setNombre(parcelaExistente.nombre ?? '');
+            setMetodoRiegoId(parcelaExistente.metodo_riego_id ?? null);
+            setMunicipio(parcelaExistente.municipio ?? '');
+            setExpandidas(new Set(parcelaExistente.rejilla_meta?.expandidas ?? []));
+            setCeldas(Object.fromEntries(
+                Object.entries(parcelaExistente.celdas ?? {}).map(([clave, c]) => [
+                    clave,
+                    c.cultivo_id == null ? SIN_USAR : (cultivoPorId(c.cultivo_id)?.nombre ?? SIN_USAR),
+                ]),
+            ));
+        }
+    }
+
     // Al cerrarse queda listo para la siguiente parcela. Sin esto, la segunda
     // que trazara el usuario aparecía con el nombre de la primera.
     const limpiar = () => {
@@ -149,41 +222,46 @@ const NuevaParcelaModal = ({ isOpen, vertices, onGuardar, onCancelar }) => {
         setNombre('');
         setCeldas({});
         setExpandidas(new Set());
-        setCicloRiego('Goteo');
+        setMetodoRiegoId(null); // el efecto de arriba vuelve a preseleccionar "Goteo"
         setMunicipio(null);
     };
 
     const guardarDeVerdad = () => {
+        // `celdas` (estado local) es `{clave: nombreCultivo}` — el backend
+        // quiere `{clave: {cultivo_id, esquinas}}` (ParcelaCelda.geom se
+        // arma con las esquinas reales, no con un cuadro de 400 m² asumido;
+        // ver Parcela/ParcelaCelda en backend/app/parcelas/models.py). Los
+        // vértices salen de `porClaveGuardado` (arriba) — el mismo cómputo
+        // de rejilla que ya usa PintorMecates.jsx puertas adentro.
+        const celdasPayload = Object.fromEntries(
+            Object.entries(celdas)
+                .filter(([clave]) => porClaveGuardado.has(clave))
+                .map(([clave, nombreCultivo]) => [clave, {
+                    cultivo_id: nombreCultivo === SIN_USAR ? null : (cultivoPorNombre(nombreCultivo)?.id ?? null),
+                    esquinas: porClaveGuardado.get(clave).esquinas,
+                }]),
+        );
+
         onGuardar({
             nombre: nombre.trim(),
-            celdas,
+            celdas: celdasPayload,
             // Igual que `celdas`: sin esto, al reabrir la parcela los mecates
             // que se partieron a mano volverían a verse como un solo cuadro
-            // de 20×20, con el cultivo repartido entre sus hijos "perdido" a
-            // ojos de la rejilla (seguiría en `celdas`, pero apuntando a
-            // claves que ya no se generan). Se guarda como ARRAY: un Set no
-            // sobrevive un JSON.stringify (localStorage, ver
-            // utils/parcelasGuardadas.js).
+            // de 20×20 (ver Parcela.rejilla_meta en el backend).
             expandidas: [...expandidas],
-            // El ancla de la rejilla se guarda con la parcela: sin ella, al
-            // reabrirla las claves de las celdas apuntarían a otros cuadros
-            // (ver utils/rejillaMecates.js).
-            origenRejilla: vertices[0],
+            // Geometría en GeoJSON — es lo que espera `POST /api/gis/parcelas`
+            // (ver crear_parcela() en backend/app/gis/routes.py). El ancla de
+            // la rejilla ya no hace falta mandarla aparte: es el primer
+            // vértice de este mismo polígono.
+            geometry: { type: 'Polygon', coordinates: [[...vertices, vertices[0]]] },
             // Cultivo "principal" —el de más mecates— solo para las vistas que
             // enseñan uno solo (la tarjeta de Mis Parcelas). El reparto real
             // vive en `celdas`.
-            cultivo: grupos.length
-                ? grupos.reduce((a, b) => (b.mecates > a.mecates ? b : a)).cultivo
-                : 'Sin asignar',
-            cicloRiego,
+            cultivo_id: grupos.length
+                ? cultivoPorNombre(grupos.reduce((a, b) => (b.mecates > a.mecates ? b : a)).cultivo)?.id ?? null
+                : null,
+            metodo_riego_id: metodoRiegoId,
             municipio: (municipio || 'Yucatán').trim(),
-            coords: centro,
-            areaM2: Math.round(area),
-            poligono: vertices,
-            // Nace sin dimensionar: existe el terreno, pero nadie ha corrido
-            // aún el cálculo del sistema de riego. `propuesta` ausente es lo
-            // que lee MecateDetalleModal para decir "Falta dimensionar".
-            estadoProyecto: 'Borrador',
         });
         limpiar();
     };
@@ -408,6 +486,14 @@ const NuevaParcelaModal = ({ isOpen, vertices, onGuardar, onCancelar }) => {
                             Comprueba que es la tierra que querías marcar. En el
                             siguiente paso repartes qué se siembra en cada mecate.
                         </IonNote>
+
+                        {/* Qué se le va a calcular a esa tierra, dibujado. Aquí
+                            y no en el paso final: es el momento en que el
+                            usuario ya midió su parcela y todavía no sabe a
+                            dónde lleva esto. Además llena el hueco que dejaba
+                            este paso en pantalla ancha, que era una lista de
+                            tres renglones sobre medio metro de vacío. */}
+                        <DiagramaSistema />
                     </div>
                 )}
 
@@ -428,6 +514,12 @@ const NuevaParcelaModal = ({ isOpen, vertices, onGuardar, onCancelar }) => {
                             onCambio={setCeldas}
                             expandidas={expandidas}
                             onCambioExpandidas={setExpandidas}
+                            mapa={mapa}
+                            onPintorMontado={onPintorMontado}
+                            onPintorDesmontado={onPintorDesmontado}
+                            baseLayerActual={baseLayerActual}
+                            onCambiarBaseLayer={onCambiarBaseLayer}
+                            onCapasCambian={onCapasCambian}
                         />}
                     </div>
                 )}
@@ -451,10 +543,14 @@ const NuevaParcelaModal = ({ isOpen, vertices, onGuardar, onCancelar }) => {
                                 <IonSelect
                                     label="Riego"
                                     labelPlacement="stacked"
-                                    value={cicloRiego}
-                                    onIonChange={(e) => setCicloRiego(e.detail.value)}
+                                    disabled={metodosRiego.length === 0}
+                                    placeholder={metodosRiego.length === 0 ? 'Cargando…' : undefined}
+                                    value={metodoRiegoId}
+                                    onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
                                 >
-                                    {RIEGOS.map((r) => <IonSelectOption key={r} value={r}>{r}</IonSelectOption>)}
+                                    {metodosRiego.map((m) => (
+                                        <IonSelectOption key={m.id} value={m.id}>{m.nombre}</IonSelectOption>
+                                    ))}
                                 </IonSelect>
                             </IonItem>
                             <IonItem lines="none">

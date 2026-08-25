@@ -13,7 +13,7 @@ export const ESTILOS_DOSEL = [
     {
         valor: 'clasico',
         label: 'Clásico (color sólido)',
-        detalle: 'Colores planos y saturados por altura — más fáciles de leer de un vistazo.',
+        detalle: 'Colores planos y saturados por altura. Más fáciles de leer de un vistazo.',
     },
     {
         valor: 'arboles3d',

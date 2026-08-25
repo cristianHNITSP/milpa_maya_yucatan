@@ -26,6 +26,24 @@
     font-size: 0.8rem;
 }
 
+/* ── Piel iOS: el mismo vidrio que el resto de lo que flota sobre el mapa ────
+   Los chips eran de superficie SÓLIDA mientras los controles de al lado ya
+   eran translúcidos, así que se recortaban como papel pegado sobre la foto
+   (reportado con capturas). Material compartido `--surface-glass` +
+   `--fx-lente` (variables.css, §1.8): translúcido de verdad, con la lente que
+   normaliza lo que hay detrás para que el texto no dependa de la foto. Sin
+   `blur()` — es lo caro, y esto flota sobre un mapa que se redibuja al moverlo.
+
+   Acotado a `html.ios`: en Material la ficha opaca es su vocabulario (§14). */
+@supports ((backdrop-filter: brightness(1)) or (-webkit-backdrop-filter: brightness(1))) {
+    html.ios .map-chip {
+        --background: var(--surface-glass);
+        backdrop-filter: var(--fx-lente);
+        -webkit-backdrop-filter: var(--fx-lente);
+        border-color: color-mix(in srgb, var(--text-strong) 10%, transparent);
+    }
+}
+
 /* Un solo punto de color por chip: el icono. */
 .map-chip__ic {
     font-size: 1rem;

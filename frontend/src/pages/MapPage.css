@@ -83,6 +83,55 @@
     color: var(--text-muted);
 }
 
+/* Indicador sutil de "cargando negocios cercanos" (DENUE/INEGI, hasta 6s en
+   cache-miss — ver denue.py). A diferencia de `.map-loading-overlay`, NO
+   bloquea el mapa: sin velo, sin `inset: 0`, solo una píldora flotante
+   arriba centrada, mismos tokens de superficie/sombra que `.map-loading-card`
+   para que se sienta parte de la misma familia visual. */
+.denue-cargando-chip {
+    position: absolute;
+    top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+    /* Centrado por CAJA, no con `translateX(-50%)` (§1.4): anclado a los dos
+       lados con ancho ajustado al contenido, el margen automático lo centra
+       solo. Da lo mismo en pantalla y quita un `transform` del inventario. */
+    left: 0;
+    right: 0;
+    width: fit-content;
+    margin-inline: auto;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.875rem;
+    border-radius: var(--radius-full, 999px);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-md);
+    font-size: 0.8rem;
+    color: var(--text-strong);
+    pointer-events: none;
+}
+
+/* En MÓVIL el aviso baja al PIE. Arriba se cruzaba con la barra de chips de
+   coordenadas y con "Marcar parcela", que ya ocupan ese borde: tres cosas
+   pidiendo la misma franja, y la que aparece sola y sin avisar es esta. Abajo
+   y centrada tiene la franja para ella, es donde el sistema pone los avisos
+   pasajeros, y queda lejos del pulgar que está tocando el mapa.
+
+   Se sube por encima de la fila de controles con la misma cuenta que usa todo
+   lo que flota, así que acompaña sola si cambia el alto de la barra de
+   pestañas. En escritorio se queda arriba: allí sobra sitio y el pie lo ocupan
+   los créditos. */
+html:not(.armazon-ancho) .denue-cargando-chip {
+    top: auto;
+    bottom: calc(var(--map-ctrl-bottom) + var(--map-ctrl-size) + 0.5rem);
+}
+
+.denue-cargando-chip ion-spinner {
+    width: 1.1rem;
+    height: 1.1rem;
+    color: var(--ion-color-primary);
+}
+
 /* ── Columna de controles propios (abajo-izquierda) ──────────────────────────
    Créditos + toggle de dosel. IonFab coloca el host; el apilado en columna lo
    ponemos aquí, porque IonFab está pensado para un botón principal más un
@@ -120,9 +169,12 @@
    El indicador de actividad de iOS es gris (`secondaryLabel`), no del color de
    acento: el tint se reserva para lo accionable. */
 html.ios .map-loading-card {
-    background: color-mix(in srgb, var(--surface-solid) 72%, transparent);
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    /* Vidrio compartido, sin `blur()` (§1.8): esta tarjeta vive sobre el mapa
+       que se está cargando —o sea, redibujándose— justo mientras ella se ve.
+       Es el peor momento posible para pedir un desenfoque del fondo. */
+    background: var(--surface-glass);
+    backdrop-filter: var(--fx-lente);
+    -webkit-backdrop-filter: var(--fx-lente);
     box-shadow: var(--shadow-xs);
 }
 
@@ -130,13 +182,6 @@ html.ios .map-loading-card ion-spinner {
     color: var(--text-muted);
 }
 
-/* Sin soporte de backdrop-filter no puede quedar un panel semitransparente
-   ilegible sobre el satélite: se vuelve a la superficie sólida. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    html.ios .map-loading-card {
-        background: var(--surface-solid);
-    }
-}
 
 /* ── Acción principal del mapa: marcar parcela ───────────────────────────────
    Arriba a la derecha, JUSTO DEBAJO de la barra de chips de coordenadas (que
@@ -153,7 +198,7 @@ html.ios .map-loading-card ion-spinner {
 .map-accion-crear {
     position: absolute;
     top: calc(var(--ion-safe-area-top, 0px) + 8px + 2.75rem);
-    inset-inline-end: 0.75rem;
+    inset-inline-end: var(--map-gutter);
     z-index: 1000;
     margin: 0;
 
@@ -178,15 +223,30 @@ html.ios .map-loading-card ion-spinner {
    Solo `html.ios`. En Material el relleno de marca es lo correcto y no se
    toca — mismo criterio que theme/ios-overlays.css. */
 html.ios .map-accion-crear {
-    --background: var(--surface-solid);
-    --background-hover: var(--surface-solid);
-    --background-activated: var(--surface-solid);
-    --background-focused: var(--surface-solid);
+    /* Vidrio compartido con el resto de lo que flota sobre el mapa
+       (`--surface-glass` + `--fx-lente`, §1.8). Era superficie SÓLIDA y se
+       recortaba como una ficha pegada sobre la foto mientras los controles de
+       al lado ya eran translúcidos. */
+    --background: var(--surface-glass);
+    --background-hover: var(--surface-glass);
+    --background-activated: var(--surface-glass);
+    --background-focused: var(--surface-glass);
     --color: #007aff;
     --box-shadow: var(--shadow-md, var(--shadow-sm));
     /* El peso baja de 600 a 500: en iOS el texto de un control va en regular o
        medium, y la semibold pertenece a los títulos. */
     font-weight: 500;
+}
+
+/* La lente va en `::part(native)`, NO en el host. Un `backdrop-filter` filtra
+   la CAJA DE BORDE del elemento al que se aplica, y el host de un `ion-button`
+   es un rectángulo recto: el radio de píldora lo lleva el botón nativo de
+   dentro. Puesto en el host se veía el rectángulo aclarado asomando por detrás
+   de la píldora, como un recuadro fantasma (reportado con captura). En la parte
+   nativa el filtro se recorta contra el mismo radio que se ve. */
+html.ios .map-accion-crear::part(native) {
+    backdrop-filter: var(--fx-lente);
+    -webkit-backdrop-filter: var(--fx-lente);
 }
 
 html.ios.ion-palette-dark .map-accion-crear {
@@ -279,7 +339,7 @@ html.ios.ion-palette-dark .map-accion-crear {
     0% {
         opacity: 0;
         transform: scale(0.96);
-        filter: blur(var(--fx-blur, 10px));
+        filter: blur(var(--fx-blur, 6px));
     }
     60% {
         opacity: 1;
@@ -354,5 +414,60 @@ html.ios.ion-palette-dark .map-accion-crear {
     .chip-scroll-wrap,
     .buscador-ctrl {
         animation: none;
+    }
+}
+
+/* ── Pantalla BAJA: las leyendas cambian de esquina y se ponen en fila ───────
+   Las leyendas se anclaban a la IZQUIERDA de la columna de controles
+   (`right: --map-ctrl-size + 1.25rem`) y a su mismo `bottom`. Esa cuenta daba
+   por hecho que los controles son una columna estrecha y alta.
+
+   Con el teléfono tumbado dejaron de serlo: components/MapView.css los acuesta
+   en una fila a lo ancho del pie, así que "a la izquierda de la columna" ya no
+   señala ningún hueco y las leyendas caían justo encima de los botones.
+
+   Se van a la esquina de ENFRENTE. Es la que queda libre: abajo a la izquierda
+   solo está el botón de créditos, y por encima de él hay sitio de sobra. La
+   derecha, tumbado, es la esquina más disputada del mapa —fila de controles,
+   dosel, capas— y no hay forma de meter ahí una tarjeta de cuatro filas sin
+   estorbar a algo.
+
+   Y se ponen EN FILA, una al lado de otra. En pantalla angosta se apilan
+   (media query de 30rem, más arriba) porque no caben de otro modo; tumbado
+   sobra ancho y falta alto, que es justo el caso contrario. Apiladas, con las
+   dos encendidas —vegetación y capa ráster— se comían la pantalla entera de
+   arriba abajo; era eso lo que se veía "entrometiéndose" con lo demás.
+
+   Techo del 40% y desplazamiento propio para la que aun así no quepa; plegarla
+   sigue estando a un toque. */
+@media (max-height: 32rem) {
+    .leyendas-mapa {
+        display: flex;
+        flex-direction: row;
+        align-items: flex-end;
+        gap: 0.5rem;
+        position: absolute;
+        /* AL LADO del botón de créditos, no encima: arranca justo después de
+           él y comparte su misma línea de base. Así el borde inferior del mapa
+           es una sola fila de principio a fin —créditos, leyendas, y al otro
+           extremo los controles—, en vez de dos pisos a la izquierda y uno a la
+           derecha. Es la misma idea que acostó los controles: tumbado sobra
+           ancho y falta alto, así que todo lo que flota se reparte a lo largo
+           en vez de apilarse. */
+        inset-inline-start: calc(var(--map-gutter) + var(--map-ctrl-size) + 0.5rem);
+        inset-inline-end: auto;
+        bottom: var(--map-ctrl-bottom);
+        z-index: 900;
+    }
+
+    /* Dentro del contenedor fluyen: el posicionamiento propio de cada una
+       (esquinas distintas, calculadas para la columna de controles) ya no
+       aplica aquí. */
+    .leyendas-mapa .leyenda-raster,
+    .leyendas-mapa .leyenda-veg {
+        position: static;
+        max-height: 40vh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
     }
 }

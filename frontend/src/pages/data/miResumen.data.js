@@ -3,7 +3,7 @@
 // climatología del municipio y la trazabilidad (últimos resultados y reportes).
 // Todo es histórico/estimado — NO telemetría en tiempo real.
 
-// `rol` en minúsculas ('admin' | 'tecnico' | 'consultor') para que coincida con
+// `rol` en minúsculas ('admin' | 'tecnico') para que coincida con
 // los roles del backend y con la lista de usuarios de dashboard.data.js; se
 // usa para decidir qué segmentos de Mi Resumen / Dashboard se cargan.
 export const usuarioResumen = {
@@ -14,7 +14,7 @@ export const usuarioResumen = {
 };
 
 // Etiqueta legible por rol para mostrar en la UI (badges, encabezados).
-export const rolLabel = { admin: 'Admin', tecnico: 'Técnico', consultor: 'Consultor' };
+export const rolLabel = { admin: 'Admin', tecnico: 'Técnico' };
 
 // Resumen climático del municipio principal (promedios del periodo, no en vivo).
 export const climaMunicipio = {

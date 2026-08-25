@@ -1,3 +1,4 @@
+import { ENTORNO } from './entorno';
 // Terreno híbrido: nuestro DEM real de 15m para Yucatán (utils/relieveProtocol.js)
 // + Terrarium de AWS (keyless, cobertura mundial, 30m) para todo lo de
 // alrededor — así el terreno 3D nunca tiene un borde duro ("pared"/skirt de
@@ -24,7 +25,9 @@ import { registrarSolicitud, registrarResuelto } from './progresoCarga';
 // el tile de respaldo quedaba sin datos: exactamente la misma "pared" que
 // se estaba intentando arreglar con el híbrido. Confirmado con curl -D -
 // contra las dos variantes de URL antes de aplicar esto.
-const TERRARIUM_URL = (z, x, y) => `https://elevation-tiles-prod.s3.amazonaws.com/terrarium/${z}/${x}/${y}.png`;
+// Del entorno (utils/entorno.js): el proveedor de teselas de relieve es lo
+// primero que se cambia si el proyecto se auto-hospeda.
+const TERRARIUM_URL = (z, x, y) => `${ENTORNO.TESELAS_RELIEVE}/${z}/${x}/${y}.png`;
 
 const decodeTerrarium = (r, g, b) => r * 256 + g + b / 256 - 32768;
 

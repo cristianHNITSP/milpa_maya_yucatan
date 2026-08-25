@@ -86,6 +86,22 @@ const AvisoModal = ({ isOpen, onDidDismiss, icon, tone = 'danger', title, subtit
             // de 2 líneas + CTA suman ~290px. Ionic no sabe auto-ajustar una
             // hoja, así que se fija a ojo y el IonContent de abajo cubre el caso
             // extremo (texto a escala grande de Accesibilidad).
+            /* `expandToScroll={false}` — sin esto la hoja se arrastra DESDE EL
+                CONTENIDO y baja de golpe a media lectura. No es un ajuste de
+                gusto, es una condición del código de Ionic: en
+                `modal/gestures/sheet.js` la comprobación de "solo empieza el
+                arrastre si el contenido está arriba del todo" vive dentro de
+                `if (currentBreakpoint === 1)`. Con un tope de 0.45 esa rama
+                nunca entra, así que el gesto arranca en cualquier sitio —a la
+                vez que el contenido hace scroll— y salen los dos movimientos
+                peleando.
+
+                Con `expandToScroll` en falso, Ionic aplica esa misma
+                comprobación en CUALQUIER breakpoint (misma función, unas líneas
+                más arriba). El gesto de bajar la hoja sigue existiendo desde el
+                asa y desde el contenido ya arrastrado hasta arriba, que es donde
+                se espera. */
+            expandToScroll={false}
             breakpoints={isMobile ? [0, 0.45] : undefined}
             initialBreakpoint={isMobile ? 0.45 : undefined}
             // Sin breakpoints, IonModal en escritorio cae a su tamaño de

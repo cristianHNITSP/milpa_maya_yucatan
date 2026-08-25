@@ -1,3 +1,4 @@
+import { ENTORNO } from './entorno';
 // Nombre del lugar más cercano a un punto — sin API key: Nominatim
 // (OpenStreetMap) hace geocodificación inversa gratis. Mismo espíritu que
 // utils/dosel.js (alturaDoselEn): una consulta puntual al tocar el mapa, no
@@ -11,7 +12,8 @@
 // para eso hace falta un proxy propio en el backend con caché. Vale la pena
 // dejarlo así por ahora (cero infraestructura nueva) y migrar el día que el
 // tráfico lo justifique.
-const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/reverse';
+// Del entorno (utils/entorno.js).
+const NOMINATIM_URL = ENTORNO.GEOCODIFICADOR_INVERSO;
 
 // Orden de preferencia: poblado chico → grande → división administrativa.
 // Yucatán es de comisarías/rancherías pequeñas — mostrar "México" o

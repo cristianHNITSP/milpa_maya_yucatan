@@ -1,3 +1,4 @@
+import { ENTORNO } from './entorno';
 // Rasters GIS calculados por el backend (backend/app/gis/raster.py):
 // interpolación IDW real sobre datos NASA (ET0/precipitación/irradiación) y
 // pozos (nivel freático), más un índice de aptitud compuesto. Abiertos
@@ -5,7 +6,8 @@
 // por eso este módulo hace fetch directo, sin ningún header de autenticación.
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+// Ver la nota en utils/apiCliente.js: vacía = mismo origen, vía proxy de Vite.
+const API_BASE = ENTORNO.API_BASE;
 export const GIS_BASE = `${API_BASE}/api/gis`;
 
 // Una entrada por dimensión visible en el selector (PreferenciasMenu.jsx).

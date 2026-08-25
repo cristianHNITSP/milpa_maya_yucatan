@@ -1,15 +1,16 @@
 import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
 import maplibregl from 'maplibre-gl';
-import { IonLabel, IonIcon, IonChip, IonSpinner } from '@ionic/react';
+import { IonLabel, IonIcon, IonChip, IonSpinner, IonSkeletonText } from '@ionic/react';
 import {
     closeCircleOutline, closeOutline, informationCircleOutline, cubeOutline, imageOutline, gridOutline,
 } from 'ionicons/icons';
-import MapView from './MapView';
 import { BASE_LAYERS } from './mapBaseLayers';
 import {
     celdasMecate, claveDeCelda, segmentosRejilla, microceldasBorde, hojasVisibles, subdividirCelda,
 } from '../utils/rejillaMecates';
-import { CULTIVOS, SIN_USAR, colorDeCultivo, contarSinUsar, gruposDeCultivo } from '../utils/cultivos';
+import {
+    obtenerCultivos, onCambioCultivos, SIN_USAR, colorDeCultivo, contarSinUsar, gruposDeCultivo,
+} from '../utils/cultivos';
 import { areaPoligonoM2, MECATE_M2, MECATE_LADO_M } from '../utils/mecates';
 import { pointInRing } from '../utils/geo';
 import './PintorMecates.css';
@@ -21,64 +22,84 @@ import './PintorMecates.css';
 // (tope, ya no se ofrece expandir de nuevo).
 const PROFUNDIDAD_MAX_EXPANDIR = 2;
 
-// La paleta ahora es SOLO cultivos + "sin usar" — "Mover" ya no vive aquí ni
-// en ningún otro lado: dejó de ser un chip Y dejó de ser un botón (ver el
+// La paleta es SOLO cultivos + "sin usar" — "Mover" ya no vive aquí ni en
+// ningún otro lado: dejó de ser un chip Y dejó de ser un botón (ver el
 // gesto de presión sostenida más abajo). Antes competía en la misma fila que
 // los colores de cultivo y se perdía entre ellos, sin ninguna razón visual
 // para distinguirlo como una ACCIÓN de modo y no una opción de pintado más
 // (reportado con captura: "el chip de mover... se pierden mucho, el mover
 // creo que sacarlo de ahí").
-const OPCIONES = [
-    ...CULTIVOS.map((c) => ({ valor: c.nombre, etiqueta: c.nombre, color: c.color })),
-    { valor: SIN_USAR, etiqueta: 'Sin usar', icono: closeCircleOutline },
-];
+//
+// ANTES `CULTIVOS` era un array fijo, así que esto podía calcularse una
+// sola vez a nivel de módulo. Ahora el catálogo llega del backend
+// (utils/catalogos.js) — calcularlo aquí arriba lo habría congelado VACÍO
+// (la petición todavía no resuelve en el primer render de la app), así que
+// se arma DENTRO del componente, reaccionando a `onCambioCultivos`.
+const opcionSinUsar = { valor: SIN_USAR, etiqueta: 'Sin usar', icono: closeCircleOutline };
 
 /**
  * Reparto de cultivos mecate a mecate, pintando sobre el mapa.
  *
- * ── Con relieve y vegetación, igual que el mapa principal ──────────────────
+ * ── Espejo real del mapa principal, no una segunda instancia ────────────────
  *
- * Va con `terrain` y `mostrarDosel` encendidos (antes iba con `terrain={false}`
- * a propósito, para ver "la foto y no el modelado del suelo" — pero eso dejó
- * este mini-mapa desactualizado frente al mapa principal, que sí muestra
- * relieve 3D y vegetación: reportado explícitamente, "en el recuadro al
- * momento de dimensionar no muestra ese 3D vectorial con relieve y
- * vegetación"). Mismo criterio en los dos: ver dónde sembrar es más fácil
- * con el terreno real a la vista, no menos.
+ * Antes montaba su PROPIO <MapView> (terreno, dosel, árboles 3D, edificios,
+ * todo desde cero) cada vez que se abría este paso — mientras el mapa
+ * PRINCIPAL seguía vivo debajo del modal (es un overlay, no un cambio de
+ * ruta). Dos motores de mapa a la vez: reportado explícito como "mega
+ * lento". Ahora este componente ya NO crea ningún mapa — recibe la
+ * instancia VIVA del mapa principal por props (`mapa`, ya lista de
+ * antemano) y le pide prestado su lienzo con un React Portal (ver
+ * MapView.jsx::portalDestino y pages/MapPage.jsx, que es quien orquesta el
+ * préstamo): `onPintorMontado(nodo)` avisa "aquí quiero el lienzo",
+ * `onPintorDesmontado()` avisa "ya terminé, devuélvelo". Cero
+ * terreno/dosel/árboles/edificios recalculados — es literalmente la misma
+ * sesión de MapLibre que ya estaba corriendo.
+ *
+ * `celdasPintadas`/`rejilla`/`celdaResaltada`/`edificiosTenues` (lo que
+ * antes eran props DIRECTAS al `<MapView>` propio) ahora se reportan hacia
+ * arriba con `onCapasCambian` — como solo hay UN `<MapView>` real (el de
+ * MapPage.jsx), es MapPage quien decide si se los pasa a la capa (mientras
+ * este pintor está activo) o no (mapa normal).
  */
-const PintorMecates = ({ vertices, celdas, onCambio, expandidas, onCambioExpandidas }) => {
+const PintorMecates = ({
+    vertices, celdas, onCambio, expandidas, onCambioExpandidas,
+    mapa, onPintorMontado, onPintorDesmontado,
+    baseLayerActual, onCambiarBaseLayer, onCapasCambian,
+}) => {
     // Arranca SIN cultivo elegido. Preseleccionar maíz hacía que el primer
     // roce sobre el mapa pintara algo que nadie había pedido, y además quitaba
     // el estado "solo mirar" —que es donde se inspeccionan medidas y se parten
     // mecates— nada más entrar. Que no haya pincel es el estado neutro correcto
     // para empezar; el rótulo de la paleta ya dice qué hacer.
     const [pincel, setPincel] = useState(null);
-    // Base del mini-mapa: 'ciudad3d' (edificios reales, vectorial — la que
-    // usa el mapa principal ahora) por defecto, con opción de volver al
-    // satélite ("legacy") — antes este mapa SIEMPRE renderizaba satélite sin
-    // que hubiera forma de cambiarlo, quedando desactualizado frente al
-    // resto de la app (reportado: "renderiza un mapa legacy en vez del que
-    // ya tenemos"). Solo estas dos, no las tres bases del mapa principal:
-    // aquí no hace falta topográfico (curvas de nivel), y exponer las tres
-    // sería ruido para una decisión que es "foto real o dibujo esquemático".
-    const [baseLayerPintor, setBaseLayerPintor] = useState(BASE_LAYERS.CIUDAD3D);
-    // El mapa vive en ESTADO y no en un ref: los efectos de abajo tienen que
-    // volver a correr cuando esté listo para engancharle los eventos del
-    // pincel. Con un ref, `onReady` lo asignaba pero no re-renderizaba, así
-    // que el efecto se había ejecutado ya con `null` y no se registraba nada:
-    // el pincel no pintaba (medido).
-    const [mapa, setMapa] = useState(null);
+    // Catálogo de cultivos (utils/catalogos.js) — puede llegar DESPUÉS de
+    // que este componente ya esté montado (la petición se dispara al
+    // arrancar la app, en AuthContext.jsx, no aquí), así que la paleta
+    // tiene que reaccionar a `onCambioCultivos` en vez de leer un array
+    // fijo. `cargandoCultivos` maneja el skeleton de la fila de chips
+    // mientras tanto.
+    const [cultivos, setCultivos] = useState(obtenerCultivos);
+    const [cargandoCultivos, setCargandoCultivos] = useState(() => obtenerCultivos().length === 0);
+    useEffect(() => onCambioCultivos((c, cargando) => {
+        setCultivos(c);
+        setCargandoCultivos(cargando);
+    }), []);
+    const opciones = useMemo(() => [
+        ...cultivos.map((c) => ({ valor: c.nombre, etiqueta: c.nombre, color: c.color })),
+        opcionSinUsar,
+    ], [cultivos]);
     // Última celda que el pincel tocó — el botón "Expandir" (ver más abajo)
     // opera sobre ESTA, no sobre una selección aparte: no hacía falta
     // inventar un gesto nuevo de "seleccionar" cuando pintar ya dice cuál es
     // la celda en la que el usuario está trabajando ahora mismo.
     const [ultimaCelda, setUltimaCelda] = useState(null);
-    // Tapa el mapa hasta que las teselas terminan de llegar (ver `alListo`).
-    // Con un techo de tiempo: en el mapa PRINCIPAL 'idle' puede tardar mucho
-    // o no llegar por los protocolos propios (dosel, relieve híbrido) — aquí
-    // no aplica, es satélite plano sin relieve, pero por si acaso una red
-    // lenta se queda a medias, mejor destapar tarde que dejarlo tapado para
-    // siempre (el mismo error que ya se corrigió en AppHeader.jsx).
+    // Tapa el mapa hasta que las teselas terminan de llegar — ver el efecto
+    // de "configurar la cámara" más abajo (antes `alListo`). Con un techo de
+    // tiempo: 'idle' puede tardar mucho o no llegar por los protocolos
+    // propios (dosel, relieve híbrido); mejor destapar tarde que dejarlo
+    // tapado para siempre (el mismo error que ya se corrigió en
+    // AppHeader.jsx). En la práctica, al ser el MISMO mapa que el usuario
+    // ya tenía a la vista, esto casi siempre se destapa de inmediato.
     const [cargando, setCargando] = useState(true);
     const contenedorRef = useRef(null);
     // El pincel y el reparto se leen desde los manejadores de puntero, que se
@@ -314,6 +335,26 @@ const PintorMecates = ({ vertices, celdas, onCambio, expandidas, onCambioExpandi
         return () => mapa.off('move', situar);
     }, [mapa, ultimaCelda, porClave]);
 
+    // ── Reporta las capas hacia arriba ──────────────────────────────────────
+    // Antes estos cuatro valores eran props DIRECTAS al <MapView> propio de
+    // este componente. Ahora solo existe UN <MapView> real (el de
+    // MapPage.jsx) — MapPage decide si se los pasa a esa capa (mientras este
+    // pintor está activo) o no, así que aquí solo se REPORTAN cada vez que
+    // cambian; MapPage.jsx guarda el último valor recibido.
+    useEffect(() => {
+        onCapasCambian?.({
+            celdasPintadas: pintadas,
+            rejilla,
+            celdaResaltada: ultimaCelda != null && porClave.has(ultimaCelda)
+                ? porClave.get(ultimaCelda).esquinas
+                : null,
+            // Con la vista 3D, los edificios se atenúan: aquí lo que importa
+            // es el reparto pintado sobre el suelo, y un edificio opaco lo
+            // tapaba sin dejar rastro de si ese mecate estaba pintado.
+            edificiosTenues: baseLayerActual === BASE_LAYERS.CIUDAD3D,
+        });
+    }, [pintadas, rejilla, ultimaCelda, porClave, baseLayerActual, onCapasCambian]);
+
     // Qué celda cae bajo un punto de pantalla. A nivel de componente porque la
     // usan DOS caminos —pintar y el hover de escritorio— y tienen que resolver
     // exactamente igual. Cuando el hover hacía su propia cuenta rápida no
@@ -453,8 +494,9 @@ const PintorMecates = ({ vertices, celdas, onCambio, expandidas, onCambioExpandi
     // decisión de "esto es un paneo" se toma más tarde, a mitad del gesto —
     // encenderlo recién ahí no lo engancha. El gesto de dos dedos (girar/
     // inclinar) SÍ lo maneja MapLibre directo (dragRotate/touchZoomRotate,
-    // encendidos siempre en `alListo`): un segundo dedo nunca es ambiguo con
-    // pintar, así que no hace falta este mismo truco para eso.
+    // encendidos en el efecto de "configurar la cámara" más abajo): un
+    // segundo dedo nunca es ambiguo con pintar, así que no hace falta este
+    // mismo truco para eso.
     //
     // En ESCRITORIO, "sostener quieto y luego arrastrar" es MENOS natural
     // que con el dedo: un mouse en la mano tiende a moverse de inmediato al
@@ -525,12 +567,81 @@ const PintorMecates = ({ vertices, celdas, onCambio, expandidas, onCambioExpandi
             onCambioRef.current({ ...actual, [clave]: pincelRef.current });
         };
 
+        const soltarGesto = () => {
+            if (!gesto) return;
+            clearTimeout(gesto.temporizador);
+            lienzo.classList.remove('pintor__lienzo--moviendo');
+            lienzo.releasePointerCapture?.(gesto.pointerId);
+            gesto = null;
+            gestoActivoRef.current = false;
+        };
+
         const alBajar = (ev) => {
-            if (ev.pointerType === 'mouse' && ev.button !== 0) return; // solo clic principal
+            // ── RATÓN: el botón secundario o la rueda ARRASTRAN ─────────────
+            //
+            // Con ratón, sostener el botón quieto 280 ms antes de arrastrar es
+            // antinatural: la mano tiende a salir disparada en cuanto pulsa.
+            // Espacio+arrastrar (más abajo) resuelve eso, pero pide las dos
+            // manos. El gesto que TODO editor de escritorio da por hecho es
+            // arrastrar con el botón central o el derecho, y ese no compite con
+            // nada: el pincel solo escucha el principal.
+            //
+            // El menú contextual se suprime aparte (ver `alMenuContextual`), o
+            // el botón derecho abriría el menú del navegador a mitad del
+            // arrastre.
+            if (ev.pointerType === 'mouse' && (ev.button === 1 || ev.button === 2)) {
+                if (gesto) return;
+                lienzo.setPointerCapture?.(ev.pointerId);
+                gesto = { modo: 'mover', pointerId: ev.pointerId, x0: ev.clientX, y0: ev.clientY, xUlt: ev.clientX, yUlt: ev.clientY };
+                gestoActivoRef.current = true;
+                lienzo.classList.add('pintor__lienzo--moviendo');
+                ev.preventDefault();
+                return;
+            }
+            if (ev.pointerType === 'mouse' && ev.button !== 0) return; // el resto, ni caso
+
+            // ── UN SEGUNDO DEDO CANCELA EL PINCEL ───────────────────────────
+            //
+            // Dos dedos en el mapa nunca quieren decir pintar: quieren decir
+            // acercar, girar o inclinar, y de eso se encarga MapLibre. Si el
+            // gesto del pincel siguiera vivo, nuestro `panBy` estaría peleando
+            // con el pellizco de MapLibre por la misma cámara, y además el dedo
+            // que ya estaba abajo seguiría pintando mecates mientras la otra
+            // mano solo quería encuadrar.
+            //
+            // Se suelta sin pintar nada —ni siquiera lo que hubiera hecho un
+            // toque limpio— porque en cuanto aparece el segundo dedo, el
+            // primero deja de ser un toque y pasa a ser la mitad de un gesto
+            // de cámara.
+            if (gesto) {
+                soltarGesto();
+                return;
+            }
+
             lienzo.setPointerCapture?.(ev.pointerId);
             gesto = { modo: 'indeciso', pointerId: ev.pointerId, x0: ev.clientX, y0: ev.clientY, xUlt: ev.clientX, yUlt: ev.clientY };
             // Desde aquí y hasta soltar, el hover se calla (ver su efecto).
             gestoActivoRef.current = true;
+
+            // ── FUERA DE LA PARCELA, ARRASTRAR MUEVE Y YA ───────────────────
+            //
+            // Sostener-y-luego-arrastrar existe para resolver una ambigüedad:
+            // con un cultivo armado, arrastrar SOBRE la parcela ya significa
+            // pintar. Fuera de ella no hay ambigüedad ninguna —no hay mecate
+            // que pintar— así que cobrar los 280 ms era cobrarlos por nada.
+            //
+            // Y con el dedo eso se notaba mucho más que con el ratón: se
+            // reportó que "los toques y mantener presión están muy separados"
+            // en táctil, y que mover desde lejos de la parcela no debería
+            // bloquear. Aquí el paneo arranca en el primer píxel.
+            //
+            // Un toque LIMPIO fuera sigue soltando la selección: `alSubir`
+            // mira si el puntero llegó a moverse, no en qué modo acabó.
+            if (celdaEnPunto(ev.clientX, ev.clientY) === null) {
+                gesto.modo = 'mover';
+                lienzo.classList.add('pintor__lienzo--moviendo');
+                return;
+            }
 
             // ── SIN PINCEL: arrastrar mueve, y punto ────────────────────────
             //
@@ -602,17 +713,56 @@ const PintorMecates = ({ vertices, celdas, onCambio, expandidas, onCambioExpandi
         const alSubir = (ev) => {
             if (!gesto || ev.pointerId !== gesto.pointerId) return;
             clearTimeout(gesto.temporizador);
-            // Toque quieto y breve, sin llegar al umbral de "mover": un
-            // simple toque también pinta esa celda, como siempre.
-            if (gesto.modo === 'indeciso') pintarEn(ev);
-            lienzo.classList.remove('pintor__lienzo--moviendo');
-            lienzo.releasePointerCapture?.(gesto.pointerId);
-            gesto = null;
-            gestoActivoRef.current = false;
+            // Un toque QUIETO pinta esa celda (o suelta la selección, si fue
+            // fuera de la parcela), como siempre. Se mira el recorrido y no el
+            // modo: desde que el paneo fuera de la parcela arranca ya en
+            // 'mover', mirar el modo se habría comido todos esos toques.
+            const quieto = Math.hypot(ev.clientX - gesto.x0, ev.clientY - gesto.y0) <= UMBRAL_PX;
+            // Un clic secundario quieto no pinta ni deselecciona: ese botón aquí
+            // solo sirve para arrastrar, y usarlo también para señalar sería
+            // darle dos significados al mismo gesto.
+            if (quieto && ev.button === 0) pintarEn(ev);
+            soltarGesto();
         };
+
+        // ── TRACKPAD: dos dedos deslizando DESPLAZAN, no acercan ────────────
+        //
+        // Es la convención de todo mapa y todo lienzo de escritorio (Mapas,
+        // Figma): dos dedos deslizando mueven el plano, y para acercar se
+        // pellizca. MapLibre, en cambio, trata CUALQUIER rueda como zoom, así
+        // que en un portátil el gesto natural de desplazar acababa dando
+        // saltos de escala.
+        //
+        // Distinguir trackpad de rueda de ratón no tiene API, así que se hace
+        // por la forma del evento, que es lo mismo que hace MapLibre por
+        // dentro: una rueda de ratón entrega saltos ENTEROS y solo en vertical;
+        // un trackpad entrega valores fraccionarios y casi siempre con algo de
+        // desplazamiento horizontal. Si la lectura falla, lo que pasa es que el
+        // gesto acerca en vez de desplazar — recuperable de inmediato, no un
+        // estado roto.
+        //
+        // El pellizco del trackpad llega como rueda con `ctrlKey` (así lo
+        // traducen los navegadores): ese se le deja a MapLibre, que ya lo hace
+        // bien. Y `stopPropagation` basta para quitárselo porque MapLibre
+        // escucha en el contenedor, que es el padre del lienzo.
+        const alRueda = (ev) => {
+            if (ev.ctrlKey) return;                       // pellizco: zoom, de MapLibre
+            if (ev.deltaMode !== 0) return;               // saltos por líneas: rueda de ratón
+            if (ev.deltaX === 0 && Number.isInteger(ev.deltaY)) return; // rueda de ratón
+            ev.preventDefault();
+            ev.stopPropagation();
+            mapa.panBy([ev.deltaX, ev.deltaY], { duration: 0 });
+        };
+
+        // El botón derecho arrastra (ver `alBajar`), así que su menú sobra:
+        // aparecía justo al empezar a mover. Es lo mismo que hace MapLibre con
+        // su propio arrastre-para-rotar.
+        const alMenuContextual = (ev) => ev.preventDefault();
 
         lienzo.addEventListener('pointerdown', alBajar);
         lienzo.addEventListener('pointermove', alMover);
+        lienzo.addEventListener('wheel', alRueda, { passive: false });
+        lienzo.addEventListener('contextmenu', alMenuContextual);
         // También en `window`: si el gesto se corta fuera del lienzo (el dedo
         // sale, el navegador cancela el puntero) sin esto se quedaría pintando
         // para siempre. Es el mismo fallo que tuvo la pastilla de pestañas.
@@ -623,6 +773,8 @@ const PintorMecates = ({ vertices, celdas, onCambio, expandidas, onCambioExpandi
             if (gesto) clearTimeout(gesto.temporizador);
             lienzo.removeEventListener('pointerdown', alBajar);
             lienzo.removeEventListener('pointermove', alMover);
+            lienzo.removeEventListener('wheel', alRueda);
+            lienzo.removeEventListener('contextmenu', alMenuContextual);
             window.removeEventListener('pointerup', alSubir, true);
             window.removeEventListener('pointercancel', alSubir, true);
         };
@@ -648,119 +800,231 @@ const PintorMecates = ({ vertices, celdas, onCambio, expandidas, onCambioExpandi
         return () => ro.disconnect();
     }, [mapa]);
 
-    const alListo = (instancia) => {
-        setMapa(instancia);
-        // Encuadre al polígono con margen: el alta se abre viendo la parcela
-        // entera, no el centro del estado.
-        const lngs = vertices.map((v) => v[0]);
-        const lats = vertices.map((v) => v[1]);
-        instancia.fitBounds(
-            [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
-            { padding: 36, duration: 0, maxZoom: 20 },
-        );
+    // ── El mini-mapa NO arrastra la hoja ─────────────────────────────────────
+    //
+    // El alta de parcela es una hoja de Ionic que se baja arrastrando (ver
+    // NuevaParcelaModal.jsx). Eso está bien en el resto del formulario, pero
+    // aquí no: se reportó que al intentar mover el mapa o cambiar el ángulo de
+    // cámara, el gesto lo tomaba la hoja y el modal se venía abajo. Dentro del
+    // mapa, arrastrar significa MAPA, siempre — no hay ambigüedad que resolver.
+    //
+    // El gesto de hoja de Ionic (@ionic/core, utils/gesture/pointer-events.js)
+    // se engancha al contenedor del modal escuchando `touchstart` y `mousedown`
+    // —los de movimiento van al documento, no aquí—. Cortando la propagación de
+    // esos dos en el contenedor del mapa, el gesto de la hoja no llega a
+    // arrancar nunca desde dentro.
+    //
+    // En la fase de BURBUJA, no en la de captura: así MapLibre, que escucha en
+    // elementos de más adentro, ya recibió el evento y sigue funcionando igual.
+    // Y se cortan solo los de INICIO: los `mousemove`/`mouseup` del arrastre
+    // MapLibre los registra en el documento, y cortarlos aquí rompería el
+    // paneo.
+    useEffect(() => {
+        const caja = contenedorRef.current;
+        if (!caja) return undefined;
+        const frenar = (ev) => ev.stopPropagation();
+        caja.addEventListener('mousedown', frenar);
+        caja.addEventListener('touchstart', frenar);
+        return () => {
+            caja.removeEventListener('mousedown', frenar);
+            caja.removeEventListener('touchstart', frenar);
+        };
+    }, []);
 
-        // Rango de zoom DINÁMICO, centrado en el zoom que ESTE encuadre acaba
-        // de calcular — no un rango fijo igual para cualquier parcela.
-        // Con un rango fijo (14-20) una parcela grande se veía bien, pero
-        // una chica (unas decenas de m², como una esquina de milpa) dejaba
-        // alejar tanto que se perdía como un punto minúsculo en medio de la
-        // selva — reportado con captura ("zoom out exagerado... debe ser
-        // dinámico en base a lo seleccionado"). Se lee DESPUÉS de
-        // `fitBounds`: con `duration: 0` la cámara ya está en su posición
-        // final, sin esperar animación, así que `getZoom()` da el zoom que
-        // esta parcela en concreto necesita.
-        //
-        // El margen hacia AFUERA es más CHICO que hacia adentro (+5) a
-        // propósito: alejar demasiado seguía perdiendo la parcela entre las
-        // vecinas del pueblo. Se ajustó DOS veces con capturas de
-        // referencia (primero -3, después -1.5, las dos seguían dejando
-        // alejar de más) hasta -0.75 — acercar de más nunca pierde la
-        // parcela de vista, solo la agranda, así que ahí hay más margen sin
-        // castigar nada.
-        const zoomIdeal = instancia.getZoom();
-        instancia.setMinZoom(Math.max(10, zoomIdeal - 0.75));
-        instancia.setMaxZoom(Math.min(22, zoomIdeal + 5));
+    // ── Configurar la cámara y los controles del mapa PRESTADO ──────────────
+    // Antes vivía en `onReady` de un <MapView> propio; ahora se dispara en
+    // cuanto `mapa` (prop, la instancia compartida) está disponible — MISMO
+    // contenido, salvo dos cosas nuevas que antes no hacían falta (el mapa
+    // entero se destruía al salir; ahora sobrevive y hay que devolverlo
+    // limpio):
+    //
+    //   1. Se capturan los valores de ANTES (min/maxZoom) para restaurarlos
+    //      al desmontar, en vez de sobreescribirlos para siempre.
+    //   2. Se guarda la referencia del NavigationControl para poder
+    //      quitarlo (`removeControl`) — antes no hacía falta, se iba con
+    //      el mapa entero.
+    useEffect(() => {
+        if (!mapa) return undefined;
+        let cancelado = false;
+        let controlNav = null;
+        const zoomMinAntes = mapa.getMinZoom();
+        const zoomMaxAntes = mapa.getMaxZoom();
 
-        // `dragPan` de MapLibre se queda APAGADO siempre: el paneo lo hace a
-        // mano el efecto de más arriba (`panBy`, tras mantener presionado),
-        // porque dragPan solo reacciona al pointerdown original y aquí la
-        // decisión de "esto es un paneo" se toma más tarde, a mitad del
-        // gesto. `dragRotate`/`touchZoomRotate` SÍ se dejan encendidos: un
-        // segundo dedo (girar/inclinar) nunca es ambiguo con pintar, así que
-        // no compite con el pincel y no necesita el mismo truco.
-        instancia.dragPan.disable();
-        instancia.dragRotate.enable();
-        instancia.touchZoomRotate.enable();
+        const configurar = () => {
+            if (cancelado) return;
+            // El portal (MapView.jsx::portalDestino) puede tardar un par de
+            // cuadros en terminar de mover el lienzo Y redimensionarlo al
+            // tamaño final del recuadro — `fitBounds` calcula el zoom en
+            // base al tamaño ACTUAL del contenedor, así que si se llamara
+            // antes de tiempo saldría con el tamaño viejo (página completa)
+            // en vez del recuadro chico del pintor. Se fuerza un resize
+            // aquí mismo, por si acaso, antes de encuadrar.
+            mapa.resize();
 
-        // Zoom +/- y compás — antes solo se podía hacer zoom con
-        // pellizco/rueda, sin ningún control visible (reportado: "en el mapa
-        // anexa poner hacer zoom in zoom out y mover la cámara en el
-        // ángulo"). Directo con la instancia de MapLibre, no vía la prop
-        // `navControl` de MapView: esa prop trae TAMBIÉN el botón de "Capas
-        // de datos" y el buscador, que aquí no pintan nada — solo hace falta
-        // este control suelto.
-        //
-        // `visualizePitch: true`: con `false` el compás SOLO reinicia el
-        // ángulo (un clic, vuelve al norte) y no había ninguna otra manera
-        // de INCLINAR la cámara en un mapa tan chico como este, donde el
-        // gesto de dos dedos es difícil de acertar (reportado: "no puedo
-        // mover el ángulo... moverme en los grados necesarios"). Con
-        // `true`, el botón del compás se puede ARRASTRAR para inclinar y
-        // girar a mano. El arrastre del compás es propio del control (sus
-        // propios manejadores sobre el botón) y NO pasa por
-        // dragRotate/touchZoomRotate — no compite con el pincel porque el
-        // botón vive fuera del lienzo del mapa.
-        instancia.addControl(
-            new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }),
-            'top-right',
-        );
+            // Encuadre al polígono con margen: el alta se abre viendo la
+            // parcela entera, no donde estuviera mirando el mapa principal.
+            const lngs = vertices.map((v) => v[0]);
+            const lats = vertices.map((v) => v[1]);
+            mapa.fitBounds(
+                [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+                { padding: 36, duration: 0, maxZoom: 20 },
+            );
 
-        // `once('idle')`: 'load' (lo que ya dispara `onReady`) solo dice que
-        // el ESTILO está listo, no que las teselas de la foto ya llegaron —
-        // se veía la parcela a medio cargar, con huecos, justo cuando el
-        // usuario más necesita ver el terreno completo para repartir bien
-        // (reportado: "debe cargarse... de tal forma que sea todo
-        // delimitado"). `idle` sí espera a que no quede nada pendiente.
-        instancia.once('idle', () => setCargando(false));
-        // Techo de 8s (antes 4s): con terreno + dosel + Ciudad 3D encendidos
-        // hay bastante más por bajar que la sola foto de antes (DEM, dosel,
-        // calles/edificios vectoriales), así que 4s se quedaba corto en una
-        // red lenta y destapaba el mapa a medio cargar. Sigue siendo un
-        // TECHO, no lo normal: si 'idle' llega antes (caso común), ese es el
-        // que manda.
-        setTimeout(() => setCargando(false), 8000);
-    };
+            // Rango de zoom DINÁMICO, centrado en el zoom que ESTE encuadre
+            // acaba de calcular — no un rango fijo igual para cualquier
+            // parcela. Con un rango fijo (14-20) una parcela grande se veía
+            // bien, pero una chica (unas decenas de m², como una esquina de
+            // milpa) dejaba alejar tanto que se perdía como un punto
+            // minúsculo en medio de la selva — reportado con captura ("zoom
+            // out exagerado... debe ser dinámico en base a lo
+            // seleccionado"). Se lee DESPUÉS de `fitBounds`: con
+            // `duration: 0` la cámara ya está en su posición final, sin
+            // esperar animación, así que `getZoom()` da el zoom que esta
+            // parcela en concreto necesita.
+            //
+            // El margen hacia AFUERA es más CHICO que hacia adentro (+5) a
+            // propósito: alejar demasiado seguía perdiendo la parcela entre
+            // las vecinas del pueblo. Se ajustó DOS veces con capturas de
+            // referencia (primero -3, después -1.5, las dos seguían dejando
+            // alejar de más) hasta -0.75 — acercar de más nunca pierde la
+            // parcela de vista, solo la agranda, así que ahí hay más margen
+            // sin castigar nada.
+            const zoomIdeal = mapa.getZoom();
+            mapa.setMinZoom(Math.max(10, zoomIdeal - 0.75));
+            mapa.setMaxZoom(Math.min(22, zoomIdeal + 5));
+
+            // `dragPan` de MapLibre se queda APAGADO siempre: el paneo lo
+            // hace a mano el efecto de más arriba (`panBy`, tras mantener
+            // presionado), porque dragPan solo reacciona al pointerdown
+            // original y aquí la decisión de "esto es un paneo" se toma más
+            // tarde, a mitad del gesto. `dragRotate`/`touchZoomRotate` SÍ se
+            // dejan encendidos: un segundo dedo (girar/inclinar) nunca es
+            // ambiguo con pintar, así que no compite con el pincel y no
+            // necesita el mismo truco.
+            mapa.dragPan.disable();
+            mapa.dragRotate.enable();
+            mapa.touchZoomRotate.enable();
+            // Dos dedos arrastrando en vertical = INCLINAR la cámara.
+            //
+            // `touchZoomRotate` cubre pellizco y giro, pero NO el ángulo: ese
+            // es un manejador aparte en MapLibre (`touchPitch`) y venía
+            // apagado, así que en el teléfono solo se podía desplazar el mapa
+            // (reportado: "si meto los dos dedos no puedo mover el ángulo de la
+            // cámara, solo puedo desplazar").
+            //
+            // No compite con el pincel: pintar es de UN dedo y esto pide dos.
+            // Y sin `touch-action: none` en el contenedor no llega NADA de esto:
+            // MapLibre lo aplica por clases según los manejadores encendidos, y
+            // apagar dragPan deja el contenedor cediéndole los dos dedos al
+            // navegador. Se corrige en PintorMecates.css — ver el comentario
+            // largo al final del archivo.
+            mapa.touchPitch.enable();
+
+            // Zoom +/- y compás — antes solo se podía hacer zoom con
+            // pellizco/rueda, sin ningún control visible (reportado: "en el
+            // mapa anexa poner hacer zoom in zoom out y mover la cámara en
+            // el ángulo"). Directo sobre la instancia, no vía la prop
+            // `navControl` de MapView: esa prop trae TAMBIÉN el botón de
+            // "Capas de datos" y el buscador, que aquí no pintan nada —
+            // solo hace falta este control suelto.
+            //
+            // `visualizePitch: true`: con `false` el compás SOLO reinicia el
+            // ángulo (un clic, vuelve al norte) y no había ninguna otra
+            // manera de INCLINAR la cámara en un mapa tan chico como este,
+            // donde el gesto de dos dedos es difícil de acertar (reportado:
+            // "no puedo mover el ángulo... moverme en los grados
+            // necesarios"). Con `true`, el botón del compás se puede
+            // ARRASTRAR para inclinar y girar a mano. El arrastre del
+            // compás es propio del control (sus propios manejadores sobre
+            // el botón) y NO pasa por dragRotate/touchZoomRotate — no
+            // compite con el pincel porque el botón vive fuera del lienzo.
+            controlNav = new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true });
+            mapa.addControl(controlNav, 'top-right');
+
+            // `once('idle')`: 'load' solo dice que el ESTILO está listo, no
+            // que las teselas de la foto ya llegaron — se veía la parcela a
+            // medio cargar, con huecos, justo cuando el usuario más
+            // necesita ver el terreno completo para repartir bien
+            // (reportado: "debe cargarse... de tal forma que sea todo
+            // delimitado"). `idle` sí espera a que no quede nada pendiente.
+            //
+            // PERO: si el mapa YA estaba idle (caso típico aquí — es el
+            // MISMO mapa que el usuario ya tenía a la vista un momento
+            // antes, trazando esta misma parcela), el evento no vuelve a
+            // disparar solo por registrar el listener — no hay "nada
+            // pendiente" que dispare la transición a idle porque nunca dejó
+            // de estarlo. Se comprueba el estado real primero (`loaded()`)
+            // y, si ya lo está, se destapa de inmediato en vez de esperar
+            // un evento que quizá no llegue nunca (antes solo salvaba esto
+            // el techo de 8s, tarde para lo que en la práctica es
+            // instantáneo).
+            if (mapa.loaded()) {
+                setCargando(false);
+            } else {
+                mapa.once('idle', () => setCargando(false));
+                // Techo de 8s: con terreno + dosel + Ciudad 3D encendidos
+                // hay bastante por bajar en una zona genuinamente nueva, así
+                // que en red lenta 'idle' puede tardar — mejor destapar
+                // tarde que dejarlo tapado para siempre. Sigue siendo un
+                // TECHO, no lo normal.
+                setTimeout(() => setCargando(false), 8000);
+            }
+        };
+        // Doble cuadro de margen: uno para que el portal termine de mover
+        // el lienzo, otro para que su propio resize (MapView.jsx) asiente
+        // el tamaño final antes de encuadrar sobre él.
+        let id2 = null;
+        const id1 = requestAnimationFrame(() => { id2 = requestAnimationFrame(configurar); });
+
+        return () => {
+            cancelado = true;
+            cancelAnimationFrame(id1);
+            if (id2 != null) cancelAnimationFrame(id2);
+            // Devolver el mapa TAL COMO estaba — sobrevive a este componente,
+            // así que lo que se le cambió aquí hay que deshacerlo aquí.
+            mapa.dragPan.enable();
+            mapa.setMinZoom(zoomMinAntes);
+            mapa.setMaxZoom(zoomMaxAntes);
+            if (controlNav) mapa.removeControl(controlNav);
+        };
+    }, [mapa, vertices]);
+
+    // ── Pedir prestado el lienzo del mapa principal ─────────────────────────
+    // Un solo efecto, de montaje: avisa a MapPage.jsx "aquí quiero el
+    // lienzo" (onPintorMontado, con el nodo DOM donde debe aparecer) y, al
+    // desmontarse (cerrar el modal, volver de paso), "ya terminé"
+    // (onPintorDesmontado) — MapPage.jsx es quien de verdad mueve el portal
+    // y restaura cámara/capa base, ver el comentario grande de allá.
+    //
+    // A PROPÓSITO declarado DESPUÉS del efecto de "configurar la cámara": al
+    // desmontar, React limpia los efectos de un mismo componente en el mismo
+    // orden en que se declararon (no al revés) — así que si este fuera el
+    // PRIMERO, su limpieza (que le pide a MapPage.jsx `jumpTo` de vuelta a la
+    // cámara original) se ejecutaría ANTES de que el efecto de arriba
+    // restaurara `setMinZoom`/`setMaxZoom` a sus valores de antes de entrar
+    // al pintor. Con el rango de zoom TODAVÍA acotado al de este alta (por
+    // ejemplo, `minZoom` subido para una parcela chica), MapLibre RECORTA el
+    // `jumpTo` al mínimo permitido en ese instante — la cámara "vuelve" pero
+    // a un zoom más cercano del que el usuario de verdad tenía, no al
+    // original. Reportado tal cual: "se cambia el zoom... termino
+    // regresando a una opción donde no lo dejé". Declarándolo AQUÍ, su
+    // limpieza corre SEGUNDA — minZoom/maxZoom ya están restaurados cuando
+    // `jumpTo` por fin se llama, así que no hay nada que los recorte.
+    useEffect(() => {
+        const nodo = contenedorRef.current;
+        if (!nodo || !onPintorMontado) return undefined;
+        onPintorMontado(nodo);
+        return () => onPintorDesmontado?.();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     return (
         <div className="pintor">
+            {/* El lienzo del mapa PRINCIPAL aparece aquí dentro, vía React
+                Portal (ver MapView.jsx::portalDestino) — este `<div>` es el
+                nodo que se pasa a `onPintorMontado`. Ya no hay ningún
+                <MapView> propio que montar. */}
             <div className="pintor__mapa" ref={contenedorRef}>
-                <MapView
-                    center={vertices[0]}
-                    zoom={17}
-                    // Sin límites fijos aquí: el rango de zoom se calcula en
-                    // `alListo`, DESPUÉS de saber a qué zoom cae esta parcela
-                    // en concreto (ver el porqué ahí — antes un rango fijo
-                    // dejaba alejar demasiado a las parcelas chicas).
-                    dibujo={vertices}
-                    dibujoCerrado
-                    celdasPintadas={pintadas}
-                    // Con la vista 3D, los edificios se atenúan: aquí lo que
-                    // importa es el reparto pintado sobre el suelo, y un
-                    // edificio opaco lo tapaba sin dejar rastro de si ese
-                    // mecate estaba pintado.
-                    edificiosTenues={baseLayerPintor === BASE_LAYERS.CIUDAD3D}
-                    celdaResaltada={ultimaCelda != null && porClave.has(ultimaCelda)
-                        ? porClave.get(ultimaCelda).esquinas
-                        : null}
-                    rejilla={rejilla}
-                    baseLayer={baseLayerPintor}
-                    // Relieve 3D + vegetación, como el mapa principal (ver el
-                    // comentario grande de arriba del componente).
-                    terrain
-                    mostrarDosel
-                    onReady={alListo}
-                    style={{ position: 'absolute', inset: 0 }}
-                />
                 {cargando && (
                     <div className="pintor__cargando" aria-hidden="true">
                         <IonSpinner name="crescent" />
@@ -770,17 +1034,22 @@ const PintorMecates = ({ vertices, celdas, onCambio, expandidas, onCambioExpandi
                 {/* Alternar entre la base vectorial (edificios reales, la
                     que usa el mapa principal) y la foto satelital "legacy".
                     Único botón flotante que queda sobre el mapa — "Mover" se
-                    quitó (ver el efecto de presión sostenida más arriba). */}
+                    quitó (ver el efecto de presión sostenida más arriba).
+                    Pasa por `onCambiarBaseLayer`: es el ÚNICO estado de
+                    `baseLayer` que existe ahora (el de MapPage.jsx), no uno
+                    propio de este componente — así el mapa principal, al
+                    devolvérselo, queda con la capa que tenía ANTES de
+                    entrar aquí (MapPage.jsx la restaura al salir). */}
                 <button
                     type="button"
                     className="pintor__control"
-                    aria-pressed={baseLayerPintor === BASE_LAYERS.SATELITE}
-                    aria-label={baseLayerPintor === BASE_LAYERS.CIUDAD3D ? 'Ver foto satelital' : 'Ver edificios 3D'}
-                    onClick={() => setBaseLayerPintor((v) => (
-                        v === BASE_LAYERS.CIUDAD3D ? BASE_LAYERS.SATELITE : BASE_LAYERS.CIUDAD3D
-                    ))}
+                    aria-pressed={baseLayerActual === BASE_LAYERS.SATELITE}
+                    aria-label={baseLayerActual === BASE_LAYERS.CIUDAD3D ? 'Ver foto satelital' : 'Ver edificios 3D'}
+                    onClick={() => onCambiarBaseLayer?.(
+                        baseLayerActual === BASE_LAYERS.CIUDAD3D ? BASE_LAYERS.SATELITE : BASE_LAYERS.CIUDAD3D,
+                    )}
                 >
-                    <IonIcon icon={baseLayerPintor === BASE_LAYERS.CIUDAD3D ? imageOutline : cubeOutline} aria-hidden="true" />
+                    <IonIcon icon={baseLayerActual === BASE_LAYERS.CIUDAD3D ? imageOutline : cubeOutline} aria-hidden="true" />
                 </button>
 
                 {/* Aparece con un mecate SEÑALADO, haya pincel o no: señalar y
@@ -898,7 +1167,17 @@ const PintorMecates = ({ vertices, celdas, onCambio, expandidas, onCambioExpandi
                 adaptan solos a cualquier resolución, sin scroll oculto ni
                 opciones cortadas. */}
             <div className="pintor__paleta" role="radiogroup" aria-label="Cultivo a repartir">
-                {OPCIONES.map((o) => {
+                {cargandoCultivos ? (
+                    // El catálogo de cultivos viene del backend (antes era
+                    // un array fijo) — mientras no llega, chips en blanco
+                    // en vez de una paleta vacía que se ve rota.
+                    Array.from({ length: 6 }, (_, i) => (
+                        <IonChip key={i} className="pintor__pincel pintor__pincel--cargando" disabled>
+                            <span className="pintor__muestra pintor__muestra--cargando" aria-hidden="true" />
+                            <IonSkeletonText animated style={{ width: 56, margin: 0 }} />
+                        </IonChip>
+                    ))
+                ) : opciones.map((o) => {
                     const activo = pincel === o.valor;
                     // "Sin usar" no es un cultivo — es la ausencia de uno — así
                     // que no se le puede dar una muestra de COLOR como a los

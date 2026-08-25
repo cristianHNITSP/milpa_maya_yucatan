@@ -1,7 +1,7 @@
 // Catálogo de cultivos de la milpa: color con el que se pintan sus mecates y
 // coeficiente Kc para el dimensionamiento.
 //
-// ── Por qué el Kc vive aquí y no lo escribe el usuario ──────────────────────
+// ── Por qué el Kc vive en el backend y no lo escribe el usuario ─────────────
 //
 // El simulador antiguo (tools/test_calculos.html) pedía el Kc a mano, en un
 // campo numérico. Eso vale para una herramienta de ingeniería, no para quien
@@ -15,31 +15,43 @@
 // mes crítico, que es exactamente lo que el cálculo busca evitar.
 //
 // Quien cambie estos números debe saber que van directos a `deficitHidrico`
-// (utils/dimensionamiento.js) y de ahí a la potencia del sistema.
+// (utils/dimensionamiento.js) y de ahí a la potencia del sistema — pero ya NO
+// se cambian aquí: viven en `parcelas.cultivo` (backend/app/parcelas/models.py)
+// y llegan vía utils/catalogos.js::cargarCatalogos(). Este archivo es la
+// fachada sobre ese catálogo — mismas funciones de siempre, ahora leyendo del
+// catálogo cargado en vez de un array fijo.
+
+import { obtenerCatalogos, onCambioCatalogos } from './catalogos';
 
 /** Marca de "este mecate no se siembra". No es un cultivo: no consume agua. */
 export const SIN_USAR = '__sin_usar__';
-
-export const CULTIVOS = [
-    { nombre: 'Maíz', kc: 1.20, color: '#e0a32e' },
-    { nombre: 'Frijol', kc: 1.15, color: '#7a9b3f' },
-    { nombre: 'Calabaza', kc: 1.00, color: '#d97b3a' },
-    { nombre: 'Chile habanero', kc: 1.05, color: '#c0453f' },
-    { nombre: 'Hortalizas', kc: 1.05, color: '#4a9b7f' },
-    { nombre: 'Frutales', kc: 0.95, color: '#8a6ea8' },
-];
 
 // Gris neutro y no un color de cultivo: un mecate sin usar es ausencia de
 // siembra, no una siembra más. Con un color saturado se leería como un cultivo
 // que nadie recuerda haber elegido.
 export const COLOR_SIN_USAR = '#8b8f8a';
 
-const PORNOMBRE = new Map(CULTIVOS.map((c) => [c.nombre, c]));
+/** Cultivos del catálogo (vacío hasta que `cargarCatalogos()` resuelve). */
+export const obtenerCultivos = () => obtenerCatalogos().cultivos;
 
-export const cultivoPorNombre = (nombre) => PORNOMBRE.get(nombre) ?? null;
+/** true mientras el catálogo no ha llegado del backend (ni éxito ni error). */
+export const cultivosCargando = () => obtenerCatalogos().cargando;
+
+/** Suscripción — se dispara con el estado actual y de nuevo cuando cambie. */
+export function onCambioCultivos(cb) {
+    return onCambioCatalogos(({ cultivos, cargando }) => cb(cultivos, cargando));
+}
+
+export const cultivoPorNombre = (nombre) =>
+    obtenerCultivos().find((c) => c.nombre === nombre) ?? null;
+
+// Inverso de `cultivoPorNombre` — hace falta al reabrir una parcela para
+// editarla: el backend guarda `cultivo_id` por mecate, no el nombre.
+export const cultivoPorId = (id) =>
+    id == null ? null : obtenerCultivos().find((c) => c.id === id) ?? null;
 
 export const colorDeCultivo = (nombre) =>
-    nombre === SIN_USAR ? COLOR_SIN_USAR : (PORNOMBRE.get(nombre)?.color ?? COLOR_SIN_USAR);
+    nombre === SIN_USAR ? COLOR_SIN_USAR : (cultivoPorNombre(nombre)?.color ?? COLOR_SIN_USAR);
 
 /**
  * Agrupa el reparto de celdas en lo que necesita el dimensionamiento.
@@ -60,7 +72,7 @@ export function gruposDeCultivo(celdas) {
 
     return [...cuenta.entries()].map(([nombre, mecates]) => ({
         cultivo: nombre,
-        kc: PORNOMBRE.get(nombre)?.kc ?? 1.0,
+        kc: cultivoPorNombre(nombre)?.kc ?? 1.0,
         mecates,
         // Un mecate son 400 m²; 25 mecates, una hectárea.
         areaHa: (mecates * 400) / 10000,

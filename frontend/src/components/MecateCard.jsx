@@ -16,6 +16,7 @@ import {
     IonCol,
     IonItem,
     useIonActionSheet,
+    useIonRouter,
 } from '@ionic/react';
 import {
     leafOutline,
@@ -30,6 +31,7 @@ import MapView from './MapView';
 import MecateDetalleModal from './MecateDetalleModal';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
+import { pedirModoEdicion } from '../utils/parcelasGuardadas';
 
 const mapWrap = { position: 'relative', height: 160 };
 const mapStyle = { position: 'absolute', inset: 0 };
@@ -60,14 +62,24 @@ const chipIcon = (color) => ({ color: `var(--ion-color-${color}-contrast)` });
 const MecateCard = ({ parcela }) => {
     const [detalleAbierto, setDetalleAbierto] = useState(false);
     const [presentActionSheet] = useIonActionSheet();
+    const router = useIonRouter();
     // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
     const { propuesta } = parcela;
+
+    // Mismo mecanismo que "Marcar parcela" (utils/parcelasGuardadas.js): deja
+    // la parcela en una bandera de un solo uso y navega al Mapa, que la
+    // consume al entrar y abre el asistente directo en el paso de reparto
+    // (el trazo ya existe, no hay nada que dibujar — ver MapPage.jsx).
+    const editar = () => {
+        pedirModoEdicion(parcela);
+        router.push('/map', 'root', 'replace');
+    };
 
     const abrirOpciones = () =>
         presentActionSheet({
             header: parcela.nombre,
             buttons: [
-                { text: 'Editar', icon: createOutline, handler: () => console.log('Editar', parcela.id) },
+                { text: 'Editar', icon: createOutline, handler: editar },
                 { text: 'Redimensionar', icon: resizeOutline, handler: () => console.log('Redimensionar', parcela.id) },
                 { text: 'Eliminar', icon: trashOutline, role: 'destructive', handler: () => console.log('Eliminar', parcela.id) },
                 { text: 'Cancelar', role: 'cancel' },

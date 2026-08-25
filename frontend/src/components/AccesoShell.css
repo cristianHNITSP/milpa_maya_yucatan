@@ -48,7 +48,7 @@
     opacity: 0;
     visibility: hidden;
     transform: scale(0.97);
-    filter: blur(var(--fx-blur, 10px));
+    filter: blur(var(--fx-blur, 6px));
     transition:
         opacity var(--lq-dur-out, 0.3s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1)),
         transform var(--lq-dur-out, 0.3s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1)),
@@ -175,7 +175,7 @@
         0% {
             opacity: 0;
             transform: scale(0.94);
-            filter: blur(var(--fx-blur, 10px));
+            filter: blur(var(--fx-blur, 6px));
         }
 
         60% {

@@ -280,6 +280,18 @@ html.ios.ion-palette-dark .login__volver {
     margin-inline-start: 0.5rem;
 }
 
+/* "Mantener sesión iniciada" — misma línea que un checkbox de una sola
+   opción corta, no envuelve como `.login__legal` (dos líneas de consentimiento). */
+.login__recordar {
+    margin-top: 0.25rem;
+    font-size: 0.85rem;
+    color: var(--text-body, inherit);
+}
+
+.login__recordar::part(label) {
+    margin-inline-start: 0.5rem;
+}
+
 /* Aviso de resultado. Tono neutro y no de éxito: hoy este formulario NO crea
    ninguna cuenta, así que pintarlo de verde prometería algo que no ocurre. */
 .login__aviso {

@@ -31,6 +31,13 @@ html {
     --map-ctrl-size: 2rem;
     /* Aire desde el borde inferior del mapa hasta el primer control. */
     --map-ctrl-bottom: 1rem;
+    /* Aire LATERAL, desde el borde del lienzo hasta lo que flote encima. Un
+       solo número para las cuatro esquinas: es 10px porque es lo que `IonFab`
+       se aparta por su cuenta y no se le puede quitar sin pelearse con Ionic en
+       cada botón. Antes cada esquina traía el suyo —el buscador 12px a mano, los
+       fabs 10px de Ionic, MapLibre 10px de fábrica— y con el inset del notch
+       encima acababan en tres columnas distintas. */
+    --map-gutter: 10px;
 }
 
 /* En iOS la barra de pestañas FLOTA por encima del mapa (theme/ios-tabbar.css):
@@ -39,17 +46,17 @@ html {
    cambia su alto o su margen, los controles acompañan solos.
 
    OJO con el alcance: `html.ios` es la PIEL, no el aparato — en un navegador de
-   escritorio con MODO_UI='ios' también matchea. Y a partir de 768px
-   desktop-nav.css oculta la barra y pone el rail lateral, así que ahí no hay
-   nada que despejar y esta holgura dejaba los controles flotando muy arriba con
-   un hueco muerto debajo. De ahí la media query: mismo corte que
-   desktop-nav.css — si cambias uno, cambia el otro. */
-@media (max-width: 767px) {
-    html.ios {
-        --map-ctrl-bottom: calc(
-            1rem + var(--tabbar-flotante-alto) + var(--tabbar-flotante-margen) * 2 + var(--ion-safe-area-bottom, 0px)
-        );
-    }
+   escritorio con MODO_UI='ios' también matchea. Y con el armazón ancho la barra
+   no existe (hay raíl lateral), así que no hay nada que despejar y esta holgura
+   dejaba los controles flotando con un hueco muerto debajo.
+
+   Cuelga de la MISMA condición que decide el armazón (utils/armazon.js) en vez
+   de repetir la media query: era una de las que el zoom de página descuadraba
+   por su cuenta. */
+html.ios:not(.armazon-ancho) {
+    --map-ctrl-bottom: calc(
+        1rem + var(--tabbar-flotante-alto) + var(--tabbar-flotante-margen) * 2 + var(--ion-safe-area-bottom, 0px)
+    );
 }
 
 .maplibregl-ctrl-group,
@@ -166,6 +173,44 @@ html.ion-palette-dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
 
 /* ── Anclaje al borde inferior ───────────────────────────────────────────── */
 
+/* ── El área segura NO entra por la izquierda ────────────────────────────────
+   Medido con el teléfono tumbado emulado (800×375, insets de 44 px):
+
+     buscador (arriba-izquierda)      x = 82
+     créditos y leyendas (abajo-izq)  x = 126
+
+   Los 44 px de diferencia son el inset del notch. `IonFab` se aparta con
+   `left: calc(10px + var(--ion-safe-area-left))` —lo trae de fábrica— y los
+   contenedores de esquina de MapLibre no. En vertical da igual, porque ahí ese
+   inset vale cero y las dos cuentas coinciden; tumbado, cada esquina del mapa
+   quedaba en un sitio distinto. Es lo que se reportó como "el buscador está muy
+   pegado y los otros tienen un padding raro".
+
+   Se probó lo contrario —darle a MapLibre el mismo inset— y alineaba, pero por
+   el lado equivocado: metía TODO 44 px hacia dentro. Ese inset no pinta nada
+   aquí. El mapa no llega al borde izquierdo de la pantalla: a su izquierda está
+   el raíl, que mide 72 px, más que el notch. Y en vertical, donde el mapa sí
+   ocupa todo el ancho, el inset lateral vale cero. O sea que por la izquierda
+   sobra siempre. Se le quita al fab, que era el único que lo metía.
+
+   Por la DERECHA pasa exactamente lo mismo y se quita igual. Se intentó
+   conservarlo ahí, con el argumento de que ese borde sí es el de la pantalla,
+   pero entonces el dosel quedaba 44 px por dentro de "Marcar parcela" —que
+   nunca usó ese inset— y encima se montaba sobre el último grupo de la fila de
+   controles, porque el hueco reservado para él se calcula contando con que esté
+   pegado al borde. Medido: dosel en 714..746 y fila acabando en 750, o sea 36
+   px de solape.
+
+   Un solo criterio para las cuatro esquinas, o siempre habrá dos que no
+   cuadren. */
+.map-fab-stack.fab-horizontal-start {
+    inset-inline-start: var(--map-gutter);
+}
+
+.map-fab-stack.fab-horizontal-end {
+    inset-inline-end: var(--map-gutter);
+}
+
 .maplibregl-ctrl-bottom-left {
     margin-bottom: var(--map-ctrl-bottom);
 }
@@ -225,12 +270,14 @@ html.ion-palette-dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
    lámina translúcida que deja intuir el mapa por debajo. Con blanco macizo se
    recortaban como papel pegado sobre la foto.
 
-   Opacidad 0.60: efecto vidrio marcado, muy integrado con el mapa.
+   La opacidad sale del token `--surface-glass` (variables.css), compartido por
+   todo lo que flota sobre el mapa. Está en 0.78: con el desenfoque de fondo
+   fuera (§1.8), el 0.60 de antes dejaba los controles casi transparentes.
 
    ── Por qué los glifos NO se pierden aunque sea tan transparente ────────────
 
-   A 0.60 el fondo se transparenta mucho, y sobre selva alta o sobre la capa de
-   datos en tonos fuertes un glifo oscuro se acababa perdiendo. La solución no
+   Aun a esta opacidad el fondo se transparenta, y sobre selva alta o sobre la
+   capa de datos en tonos fuertes un glifo oscuro se acababa perdiendo. La solución no
    es retocar los iconos —tendrían que adivinar qué tienen debajo, que cambia
    con cada desplazamiento del mapa— sino que el MATERIAL normalice el fondo,
    que es justo lo que hacen los materiales de iOS.
@@ -238,28 +285,34 @@ html.ion-palette-dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
    El `brightness()` dentro del `backdrop-filter` aclara lo que hay detrás
    ANTES de mezclarlo: venga una playa clara o una selva oscura, el resultado
    cae siempre en un rango claro, y sobre eso el glifo oscuro siempre contrasta.
-   El desenfoque además borra el detalle, así que no queda textura compitiendo
-   con el icono.
+
+   ── Por qué aquí SÍ queda un `backdrop-filter`, si §1.8 lo desaconseja ──────
+   Porque lo caro de esa propiedad es el `blur()` —gaussiano multipaso, recalculado
+   en cada cuadro del mapa—, y ese SE FUE. Lo que queda, `brightness()` y
+   `saturate()`, son operaciones de una sola pasada por píxel: mucho más baratas.
+   Y son estructuralmente necesarias, que es la excepción que §1.8 contempla: al
+   la opacidad a la que va este material, TIENE que normalizar lo que hay detrás
+   o el glifo se pierde sobre selva alta (reportado con capturas). Subir el alfa
+   hasta que se lea sin lente destruiría el aspecto translúcido que se pidió
+   expresamente.
 
    En paleta oscura se invierte el criterio: se OSCURECE el fondo, porque ahí
    los glifos van claros.
 
    Acotado a `html.ios` (§14): en Material la superficie opaca es su
    vocabulario y no se toca. */
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+@supports ((backdrop-filter: brightness(1)) or (-webkit-backdrop-filter: brightness(1))) {
+    /* El material sale de los tokens `--surface-glass` / `--fx-lente`
+       (variables.css), COMPARTIDOS por todo lo que flota sobre el mapa: los
+       controles de aquí, el panel de trazado, el botón de marcar, los chips de
+       coordenadas, el buscador y los rótulos de vértice. La paleta oscura ya
+       trae su propia lente en el token, así que no hace falta repetir la regla
+       por paleta. */
     html.ios .maplibregl-ctrl-group,
     html.ios .map-fab-stack {
-        background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
-        backdrop-filter: saturate(180%) blur(20px) brightness(1.35);
-        -webkit-backdrop-filter: saturate(180%) blur(20px) brightness(1.35);
-    }
-
-    /* Paleta oscura: el fondo se oscurece en vez de aclararse, porque ahí los
-       glifos van claros y necesitan lo contrario. */
-    html.ios.ion-palette-dark .maplibregl-ctrl-group,
-    html.ios.ion-palette-dark .map-fab-stack {
-        backdrop-filter: saturate(180%) blur(20px) brightness(0.55);
-        -webkit-backdrop-filter: saturate(180%) blur(20px) brightness(0.55);
+        background: var(--surface-glass);
+        backdrop-filter: var(--fx-lente);
+        -webkit-backdrop-filter: var(--fx-lente);
     }
 
     /* El relleno del control ACTIVO también se vuelve translúcido, para que no
@@ -277,13 +330,11 @@ html.ion-palette-dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
 
    Las medidas se componen con los MISMOS tokens que `.map-accion-crear`
    (pages/MapPage.css); si una cambia, hay que mover la otra. */
-@media (min-width: 768px) {
-    .maplibregl-ctrl-top-left .buscador-ctrl {
-        /* Sin restar el margen del contenedor de esquina: medido, con la resta
-           el buscador quedaba 10 px por encima de "Marcar parcela". */
-        margin-top: calc(var(--ion-safe-area-top, 0px) + 8px + 2.75rem);
-        margin-left: 0.75rem;
-    }
+html.armazon-ancho .maplibregl-ctrl-top-left .buscador-ctrl {
+    /* Sin restar el margen del contenedor de esquina: medido, con la resta el
+       buscador quedaba 10 px por encima de "Marcar parcela". */
+    margin-top: calc(var(--ion-safe-area-top, 0px) + 8px + 2.75rem);
+    margin-left: var(--map-gutter);
 }
 
 /* ── Rótulos de las esquinas del trazado ─────────────────────────────────────
@@ -349,33 +400,34 @@ html.ion-palette-dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
    Se reportó que toda la zona de trazado "solo tiene de iOS las animaciones".
    En los rótulos lo que la delataba era la superficie: blanco macizo con una
    sombra marcada, que es una tarjeta de Material flotando encima. iOS pone
-   VIDRIO — translúcido, con desenfoque de fondo, un filo de medio píxel y una
-   sombra corta y suave — y deja que se vea el mapa a través.
+   VIDRIO — translúcido, un filo de medio píxel y una sombra corta y suave — y
+   deja que se vea el mapa a través.
 
-   Mismo material que ya usan los controles del mapa y los del pintor. */
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    html.ios .vertice-rotulo {
-        background: rgba(255, 255, 255, 0.72);
-        backdrop-filter: saturate(180%) blur(20px);
-        -webkit-backdrop-filter: saturate(180%) blur(20px);
-        box-shadow:
-            /* El filo va como sombra interior de 0.5px y no como `border`: un
-               borde de medio píxel se redondea a uno entero en pantallas @1x y
-               engorda el rótulo. */
-            inset 0 0 0 0.5px rgb(255 255 255 / 60%),
-            0 1px 3px rgb(0 0 0 / 22%);
-    }
+   Mismo material que el resto de lo que flota sobre el mapa: `--surface-glass`
+   + `--fx-lente`, SIN `blur()` (§1.8). Aquí importa especialmente: hay UN
+   rótulo POR VÉRTICE, así que el coste de un desenfoque se multiplicaba por
+   cada esquina marcada, justo mientras giras la cámara. */
+html.ios .vertice-rotulo {
+    background: var(--surface-glass);
+    backdrop-filter: var(--fx-lente);
+    -webkit-backdrop-filter: var(--fx-lente);
+    box-shadow:
+        /* El filo va como sombra interior de 0.5px y no como `border`: un
+           borde de medio píxel se redondea a uno entero en pantallas @1x y
+           engorda el rótulo. */
+        inset 0 0 0 0.5px rgb(255 255 255 / 60%),
+        0 1px 3px rgb(0 0 0 / 22%);
+}
 
-    /* Las dos esquinas que hacen algo distinto se tiñen del ámbar del cordón.
-       Tinte en el propio vidrio, no un anillo de 1.5px alrededor: el anillo
-       era un contorno de Material. */
-    html.ios .vertice-rotulo--primero,
-    html.ios .vertice-rotulo--ultimo {
-        background: color-mix(in srgb, var(--map-dibujo, #e8a33d) 16%, rgba(255, 255, 255, 0.78));
-        box-shadow:
-            inset 0 0 0 0.5px color-mix(in srgb, var(--map-dibujo, #e8a33d) 55%, transparent),
-            0 1px 3px rgb(0 0 0 / 22%);
-    }
+/* Las dos esquinas que hacen algo distinto se tiñen del ámbar del cordón.
+   Tinte en el propio vidrio, no un anillo de 1.5px alrededor: el anillo era un
+   contorno de Material. */
+html.ios .vertice-rotulo--primero,
+html.ios .vertice-rotulo--ultimo {
+    background: color-mix(in srgb, var(--map-dibujo, #e8a33d) 22%, var(--surface-glass));
+    box-shadow:
+        inset 0 0 0 0.5px color-mix(in srgb, var(--map-dibujo, #e8a33d) 55%, transparent),
+        0 1px 3px rgb(0 0 0 / 22%);
 }
 
 /* Tipografía de iOS: el número a 15 px semibold y el pie a 11 px, con el
@@ -398,8 +450,19 @@ html.ios .vertice-rotulo__pie {
 /* Entrada del rótulo de una esquina recién marcada. Es el único sitio del
    trazado donde hay un elemento del DOM al que aplicarle la receta completa de
    §11 —el vértice lo dibuja MapLibre dentro del lienzo WebGL y allí no hay
-   desenfoque que valga—, así que aquí sí va entera: opacidad, escala con
-   sobrepaso y desenfoque desde `--fx-blur`.
+   desenfoque que valga—: opacidad, escala con sobrepaso y un punto de
+   desenfoque.
+
+   ── Por qué el desenfoque va a un tercio y no al valor del token ────────────
+   `--fx-blur` está calibrado para superficies de tamaño PANEL. Sobre un rótulo
+   de unos cien píxeles de ancho, el valor entero lo borra: los primeros
+   fotogramas salían tan corridos que el número no se leía, y se reportó como
+   "muy exagerado".
+
+   Va a la MITAD del token, no al valor entero. El factor se subió de 0.3 a 0.5
+   cuando el token bajó de 10 px a 6: con el reparto anterior habrían quedado
+   1.8 px, que a este tamaño ya no es un desenfoque, es nada. Sigue derivado del
+   token, así que en alto contraste (donde vale 0) desaparece solo.
 
    Solo la lleva el rótulo NUEVO (ver `pintarRotulosVertices`): los marcadores
    se rehacen todos en cada repintado, y sin esa distinción cada toque haría
@@ -408,7 +471,13 @@ html.ios .vertice-rotulo__pie {
     0% {
         opacity: 0;
         transform: scale(0.8);
-        filter: blur(var(--fx-blur, 10px));
+        filter: blur(calc(var(--fx-blur, 6px) * 0.5));
+    }
+
+    /* El desenfoque se va ANTES que la escala: a mitad del recorrido el rótulo
+       ya se lee, y lo que queda es solo el rebote de la burbuja. */
+    45% {
+        filter: blur(0);
     }
 
     60% {
@@ -440,4 +509,73 @@ html.ios .vertice-rotulo__pie {
 @keyframes vertice-rotulo-fundido {
     from { opacity: 0; }
     to { opacity: 1; }
+}
+
+/* ── Pantalla BAJA (el teléfono tumbado): la columna se vuelve fila ──────────
+   Reportado con captura: en horizontal los controles del mapa "se sobreponen
+   entre todos". Es el mismo problema de fondo que la barra de navegación
+   (theme/desktop-nav.css), y por eso la respuesta es la misma.
+
+   Todo lo que flota sobre el mapa crece en VERTICAL: los chips de coordenadas
+   bajan desde arriba, "Marcar parcela" cuelga de ellos, y desde abajo sube una
+   columna de siete celdas —capa base, zoom, brújula, relieve, datos, dosel—.
+   En vertical hay 700 px de sobra para todo eso. Tumbado quedan unos 400, y de
+   ahí hay que descontar la barra del navegador: las dos pilas se encuentran en
+   el medio y se montan una encima de otra.
+
+   Lo que sobra tumbado es ANCHO. Así que la columna de la esquina inferior
+   derecha se acuesta: los grupos se ponen en fila y cada grupo pone sus celdas
+   en fila. Ocupa una sola celda de alto en vez de siete, el choque desaparece,
+   y ningún control se achica ni se esconde — que es lo que no queríamos hacer,
+   porque un control de mapa que encoge deja de poder tocarse con el pulgar.
+
+   32rem es el mismo corte que usa desktop-nav.css para lo que gasta altura. Si
+   cambias uno, cambia el otro. */
+@media (max-height: 32rem) {
+    /* El contenedor de esquina de MapLibre apila sus grupos con `float`. En
+       fila, `float` estorba: se pasa a flex. `row-reverse` mantiene el orden de
+       registro leyéndolo desde la esquina hacia adentro, que es como estaban
+       de arriba abajo.
+
+       Excepto TRAZANDO (`.mapa-en-dibujo`): ahí quedan cuatro botones contados
+       —el resto se oculta— y el panel de trazado manda en la composición, así
+       que no hay pila que deshacer y acostarlos solo los movía de donde ya
+       estaban bien. Reportado: "al dimensionar un mecate moviste los botones,
+       ahí sí deben quedarse como ya estaba previsto". */
+    .maplibregl-map:not(.mapa-en-dibujo) .maplibregl-ctrl-bottom-right {
+        display: flex;
+        flex-direction: row-reverse;
+        align-items: flex-end;
+        gap: 0.5rem;
+        /* El hueco vertical que dejaba libre el dosel ya no hace falta: ahora
+           el dosel está AL LADO, no debajo. Se reserva su ancho en su lugar. */
+        margin-bottom: var(--map-ctrl-bottom);
+        /* 10px = lo que `IonFab` se aparta del borde por su cuenta; el inset
+           del área segura, lo mismo que se acaba de dar a las esquinas. La
+           fila tiene que acabar justo antes del dosel, y el dosel arranca en
+           esa suma. */
+        margin-inline-end: calc(var(--map-gutter) + var(--map-ctrl-size) + 0.5rem);
+    }
+
+    .maplibregl-map:not(.mapa-en-dibujo) .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+        float: none;
+        margin: 0;
+    }
+
+    /* Los `.map-fab-stack` viven FUERA del contenedor del mapa, así que no
+       pueden acotarse con su clase. Da igual: cada uno tiene un solo botón, y
+       poner en fila un solo botón no cambia nada. */
+    .maplibregl-map:not(.mapa-en-dibujo) .maplibregl-ctrl-group,
+    .map-fab-stack {
+        display: flex;
+        flex-direction: row;
+    }
+
+    /* El hairline que separa celdas cambia de lado con ellas: entre celdas en
+       fila, un borde superior no separa nada. */
+    .maplibregl-map:not(.mapa-en-dibujo) .maplibregl-ctrl-group button + button,
+    .map-fab-stack ion-fab-button + ion-fab-button {
+        border-top: 0;
+        border-inline-start: 1px solid var(--border-light);
+    }
 }

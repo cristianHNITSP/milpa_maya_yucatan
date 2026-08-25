@@ -22,6 +22,17 @@ export const longitudMin = (valor, min, campo = 'Este campo') => {
         : `${campo} debe tener al menos ${min} caracteres.`;
 };
 
+// Tope, no solo mínimo — sin esto un campo como contraseña no tenía ningún
+// límite superior de verdad (el backend sí lo exige, ver PASSWORD_MAX en
+// auth/schemas.py; sin espejo aquí, el usuario se enteraba recién al
+// enviar, con el error crudo del servidor).
+export const longitudMax = (valor, max, campo = 'Este campo') => {
+    if (!valor) return null;
+    return String(valor).length <= max
+        ? null
+        : `${campo} no puede pasar de ${max} caracteres.`;
+};
+
 export const correoValido = (valor) => {
     if (!valor || !String(valor).trim()) return null;
     return RE_CORREO.test(String(valor).trim())

@@ -1,58 +1,60 @@
-// Datos mock del perfil, co-localizados con la página (convención del repo:
-// no hay API conectada todavía; la forma de cada objeto está pensada para
-// sustituirse por la respuesta del backend sin tocar la UI).
+// `USUARIO`/`RESUMEN_CUENTA`/`SESIONES` (datos mock) se fueron de aquí: la
+// pantalla ya lee /api/auth/me, /api/auth/me/resumen y /api/auth/sessions
+// de verdad (ver ProfilePage.jsx). Lo que queda es UI (color y texto del
+// chip de cada rol, tono de cada tarjeta del resumen) MÁS, desde ahora,
+// los permisos por rol — antes repartidos como constantes sueltas y
+// duplicadas en varios archivos (`ROLES_ADMIN` en AuthContext.jsx,
+// `ROLES_ASIGNABLES` en AdminResumenPage.jsx, la ruta de aterrizaje de
+// MainTabs.jsx hardcodeada a '/map' sin importar el rol...). Un solo lugar
+// de verdad: si mañana hay que agregar un rol o cambiar quién administra,
+// se edita AQUÍ y ya — nadie tiene que ir a buscar el resto de los sitios
+// que lo repetían.
 
-export const USUARIO = {
-    id: 'USR-2026-00184',
-    usuario: 'cristian.h',
-    nombres: 'Cristian',
-    apellidoPaterno: 'Hernández',
-    apellidoMaterno: 'Canul',
-    correo: 'cristian.hernandez@ejemplo.com',
-    telefono: '999 123 4567',
-    organizacion: 'CICY',
-    rol: 'tecnico', // admin | tecnico | productor
-    municipio: 'Motul',
-    verificado: true,
-    altaEn: '2026-02-11',
-};
-
-// Rol -> etiqueta y tono semántico del chip (el color VIVE en el chip, §4).
+// Rol -> metadatos completos. Claves reales, sembradas por
+// backend/migrations/versions/0001_initial_schema.py + backend/seed.py —
+// `agricultor` es quien traza sus parcelas (el rol que antes el mock
+// llamaba, sin que existiera, 'productor').
+//
+//   label       — texto del chip (§4, el color vive en el chip)
+//   tono        — tono semántico del chip
+//   administra  — ve el panel de administración (antes `ROLES_ADMIN`
+//                 hardcodeado en AuthContext.jsx) — admin y técnico
+//   asignable   — un técnico o admin lo puede asignar al dar de alta un
+//                 usuario (antes `ROLES_ASIGNABLES` en
+//                 AdminResumenPage.jsx) — no incluye 'superadmin' (nadie
+//                 se autoasciende desde el alta normal) ni los roles sin
+//                 función real ('lectura', 'sin_rol')
+//   rutaInicio  — a dónde aterriza este rol al iniciar sesión (antes
+//                 MainTabs.jsx redirigía SIEMPRE a '/map', sin mirar el
+//                 rol — un técnico entraba al mapa en vez de a su panel)
 export const ROLES = {
-    admin: { label: 'Administrador', tono: 'primary' },
-    tecnico: { label: 'Técnico', tono: 'tertiary' },
-    productor: { label: 'Productor', tono: 'secondary' },
+    superadmin: { label: 'Super administrador', tono: 'primary', administra: true, asignable: false, rutaInicio: '/admin' },
+    admin: { label: 'Administrador', tono: 'primary', administra: true, asignable: true, rutaInicio: '/admin' },
+    tecnico: { label: 'Técnico', tono: 'tertiary', administra: true, asignable: true, rutaInicio: '/admin' },
+    agricultor: { label: 'Agricultor', tono: 'secondary', administra: false, asignable: true, rutaInicio: '/map' },
+    lectura: { label: 'Solo lectura', tono: 'medium', administra: false, asignable: false, rutaInicio: '/map' },
+    // Lo que devuelve el backend cuando una cuenta no tiene ningún rol asignado
+    // (auth/models.py::to_dict). Sin esta entrada, la pantalla de
+    // administración caía al `?? u.rol` y pintaba el código crudo `sin_rol` en
+    // un chip, con guion bajo incluido — reportado. Tono de advertencia y no
+    // neutro a propósito: una cuenta sin rol no puede hacer nada en la app, así
+    // que es algo que alguien tiene que arreglar, no un estado más.
+    sin_rol: { label: 'Sin rol asignado', tono: 'warning', administra: false, asignable: false, rutaInicio: '/map' },
 };
 
-// Resumen de la cuenta. Refleja el alcance real de SIMDES: parcelas
-// registradas y propuestas de dimensionamiento, NO telemetría.
-export const RESUMEN_CUENTA = [
-    { clave: 'parcelas', label: 'Parcelas', valor: 4, tono: 'secondary' },
-    { clave: 'propuestas', label: 'Propuestas', valor: 7, tono: 'primary' },
-    { clave: 'borradores', label: 'Borradores', valor: 2, tono: 'warning' },
-];
+// Derivados de ROLES — nunca se vuelven a hardcodear como lista aparte.
+export const ROLES_ADMIN = Object.keys(ROLES).filter((clave) => ROLES[clave].administra);
+export const ROLES_ASIGNABLES = Object.keys(ROLES).filter((clave) => ROLES[clave].asignable);
 
-// Sesiones activas (para la sección de seguridad).
-export const SESIONES = [
-    {
-        id: 'ses-1',
-        dispositivo: 'Android · Pixel 7',
-        ubicacion: 'Mérida, Yucatán',
-        ultimoAcceso: 'Ahora',
-        actual: true,
-    },
-    {
-        id: 'ses-2',
-        dispositivo: 'Chrome · Windows',
-        ubicacion: 'Mérida, Yucatán',
-        ultimoAcceso: 'Hace 2 días',
-        actual: false,
-    },
-    {
-        id: 'ses-3',
-        dispositivo: 'iPad · Safari',
-        ubicacion: 'Motul, Yucatán',
-        ultimoAcceso: 'Hace 3 semanas',
-        actual: false,
-    },
-];
+// Ruta de aterrizaje tras iniciar sesión / al entrar a "/", según el rol
+// vigente (AuthContext.jsx::rol). '/map' de respaldo — invitado, sin
+// sesión, o un rol que no está en la tabla (no debería pasar, pero un
+// dato inesperado del backend no debe dejar a nadie sin a dónde ir).
+export const rutaInicioPorRol = (rol) => ROLES[rol]?.rutaInicio ?? '/map';
+
+// clave (GET /api/auth/me/resumen) -> tono de la tarjeta.
+export const TONO_RESUMEN = {
+    parcelas: 'secondary',
+    propuestas: 'primary',
+    borradores: 'warning',
+};

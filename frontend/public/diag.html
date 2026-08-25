@@ -1,0 +1,39 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Medidas del navegador</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 15px/1.5 -apple-system, system-ui, sans-serif; }
+  body { background: #1b4332; color: #fff; padding: 1rem; box-sizing: border-box; }
+  /* Barra pegada al fondo REAL: si queda un hueco debajo, el hueco lo pone el
+     navegador y no la app. */
+  .fondo { position: fixed; left: 0; right: 0; bottom: 0; height: 6px; background: #e63946; }
+  b { color: #95d5b2; }
+  code { font-size: 13px; }
+</style>
+<h3>Gira el teléfono y lee esto</h3>
+<div id="d"></div>
+<div class="fondo"></div>
+<script>
+  const env = (n) => {
+    const s = document.createElement('div');
+    s.style.cssText = `position:fixed;height:env(safe-area-inset-${n},0px)`;
+    document.body.appendChild(s);
+    const v = s.getBoundingClientRect().height;
+    s.remove();
+    return v;
+  };
+  const pinta = () => {
+    document.getElementById('d').innerHTML = `
+      <p>window.innerHeight: <b>${innerHeight}</b></p>
+      <p>visualViewport: <b>${Math.round(visualViewport.height)}</b></p>
+      <p>document.documentElement.clientHeight: <b>${document.documentElement.clientHeight}</b></p>
+      <p>screen: <b>${screen.width}×${screen.height}</b> · dpr <b>${devicePixelRatio}</b></p>
+      <p>safe-area arriba/abajo/izq/der:
+         <b>${env('top')} / ${env('bottom')} / ${env('left')} / ${env('right')}</b></p>
+      <p><code>La franja roja marca el fondo de la página. Si queda espacio
+         debajo de ella, el hueco lo deja el navegador.</code></p>`;
+  };
+  pinta();
+  addEventListener('resize', pinta);
+  visualViewport.addEventListener('resize', pinta);
+</script>

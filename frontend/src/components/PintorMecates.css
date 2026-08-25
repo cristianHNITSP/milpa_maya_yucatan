@@ -219,6 +219,18 @@
     border: 1px solid rgba(0, 0, 0, 0.18);
 }
 
+/* Chips de relleno mientras el catálogo de cultivos (backend) no ha
+   llegado — mismo tamaño que un chip real, sin color todavía. */
+.pintor__pincel--cargando {
+    pointer-events: none;
+    opacity: 0.7;
+}
+
+.pintor__muestra--cargando {
+    background: var(--ion-color-step-150, #d9d9d9);
+    border-color: transparent;
+}
+
 .pintor__cuenta {
     display: flex;
     flex-wrap: wrap;
@@ -366,15 +378,20 @@
 }
 
 /* Los controles propios del mini-mapa (vista 3D, "Partir en 4") comparten el
-   material de iOS con los del mapa grande: translúcidos con desenfoque, en vez
-   de bloques opacos. Sin esto se veían como fichas pegadas encima mientras los
-   de MapLibre —el zoom y la brújula, en la misma esquina— sí eran de vidrio.
-   Acotado a `html.ios`, igual que en MapView.css (§14). */
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+   material de iOS con los del mapa grande: translúcidos en vez de bloques
+   opacos. Sin esto se veían como fichas pegadas encima mientras los de
+   MapLibre —el zoom y la brújula, en la misma esquina— sí eran de vidrio.
+   Acotado a `html.ios`, igual que en MapView.css (§14).
+
+   Sin `blur()` (§1.8): esto flota sobre el mini-mapa, que se redibuja al pintar
+   y al girar la cámara. Queda la lente de `brightness()`/`saturate()` —de una
+   sola pasada por píxel— por el mismo motivo que en el mapa grande: el
+   material tiene que normalizar el fondo o el glifo se pierde. */
+@supports ((backdrop-filter: brightness(1)) or (-webkit-backdrop-filter: brightness(1))) {
     html.ios .pintor__control {
-        background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
-        backdrop-filter: saturate(180%) blur(20px) brightness(1.35);
-        -webkit-backdrop-filter: saturate(180%) blur(20px) brightness(1.35);
+        background: var(--surface-glass);
+        backdrop-filter: var(--fx-lente);
+        -webkit-backdrop-filter: var(--fx-lente);
     }
 
     /* "Partir en 4" es una ACCIÓN, no un interruptor de vista: conserva el
@@ -425,10 +442,8 @@
     width: fit-content;
 }
 
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    html.ios .pintor__control--soltar {
-        background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
-    }
+html.ios .pintor__control--soltar {
+    background: var(--surface-glass);
 }
 
 /* "Quitar" se queda SIEMPRE centrado arriba, tenga o no compañía: "Partir en
@@ -456,7 +471,7 @@
     0% {
         opacity: 0;
         transform: scale(0.88);
-        filter: blur(var(--fx-blur, 10px));
+        filter: blur(var(--fx-blur, 6px));
     }
 
     60% {
@@ -484,7 +499,7 @@
     100% {
         opacity: 0;
         transform: scale(0.88);
-        filter: blur(var(--fx-blur, 10px));
+        filter: blur(var(--fx-blur, 6px));
     }
 }
 
@@ -537,9 +552,12 @@
 
    Solo cambia la piel iOS; en Material el relleno se queda, que allí sí es su
    convención (§14). */
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+@supports ((backdrop-filter: brightness(1)) or (-webkit-backdrop-filter: brightness(1))) {
     html.ios .pintor__control--expandir {
-        background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
+        /* Del token compartido, como el resto de lo que flota sobre el mapa: se
+           había quedado con un `color-mix` propio al 60% y era el único control
+           que no subía con los demás. */
+        background: var(--surface-glass);
         color: var(--ion-color-primary);
     }
 }
@@ -567,4 +585,54 @@ html.ios .pintor__control--soltar,
 html.ios .pintor__control--expandir {
     height: 2rem;
     padding: 0 0.75rem;
+}
+
+/* ── Los controles del mapa GRANDE no viajan al mini-mapa ─────────────────────
+   Este panel no crea un mapa nuevo: pide prestado el lienzo del mapa principal
+   (ver el comentario del portal en PintorMecates.jsx). Con el lienzo vienen sus
+   controles —capa base, zoom, relieve, capas de datos y buscador—, que ya
+   estaban registrados en sus esquinas. Sumados al control de zoom y compás que
+   este panel añade en la esquina superior derecha, se veían DOS juegos de
+   botones apilados (reportado con captura desde el teléfono).
+
+   Se ocultan las esquinas que pertenecen al mapa grande y se deja solo la
+   superior derecha, que es donde este panel pone lo suyo. No se quitan los
+   controles de verdad: siguen registrados en el mapa y vuelven a verse al
+   devolver el lienzo. */
+.pintor__mapa .maplibregl-ctrl-bottom-right,
+.pintor__mapa .maplibregl-ctrl-bottom-left,
+.pintor__mapa .maplibregl-ctrl-top-left {
+    display: none;
+}
+
+/* ── Los dos dedos: pellizco para acercar e inclinar la cámara ───────────────
+   MapLibre no decide en JavaScript qué gestos cede al navegador: lo decide con
+   `touch-action`, y lo aplica por CLASES según qué manejadores estén encendidos
+   (maplibre-gl.css). Las tres combinaciones que importan:
+
+     .maplibregl-touch-zoom-rotate                            → pan-x pan-y
+     .maplibregl-touch-drag-pan                               → pinch-zoom
+     .maplibregl-touch-zoom-rotate.maplibregl-touch-drag-pan  → none
+
+   El pincel apaga `dragPan` a propósito —el paneo lo hace a mano con `panBy`,
+   ver el comentario largo en PintorMecates.jsx— y al apagarlo se cae la segunda
+   clase. El contenedor se queda en `pan-x pan-y`: el navegador se queda con los
+   dos dedos para desplazar y le CANCELA la secuencia al mapa. Resultado, con
+   `touchZoomRotate` y `touchPitch` encendidos y sin recibir nada: ni pellizco ni
+   ángulo. El paneo de un dedo seguía yendo porque ese es nuestro, por eventos de
+   puntero, que `touch-action` no toca.
+
+   Así que se declara aquí lo que MapLibre habría puesto si dragPan siguiera
+   encendido. No devuelve el paneo nativo —ese sigue apagado en JS—, solo deja de
+   regalarle los gestos al navegador.
+
+   Se repiten las clases de MapLibre en el selector A PROPÓSITO: sin ellas la
+   especificidad EMPATA con la suya (0,2,0) y gana la que el empaquetador deje
+   de última, que no está en nuestras manos. Nombrando su compuesto más el
+   ancestro se sube a (0,3,0) y el resultado deja de depender del orden. */
+.pintor__mapa .maplibregl-canvas-container.maplibregl-touch-zoom-rotate,
+.pintor__mapa .maplibregl-canvas-container.maplibregl-touch-zoom-rotate .maplibregl-canvas,
+.pintor__mapa .maplibregl-canvas-container,
+.pintor__mapa .maplibregl-canvas-container .maplibregl-canvas {
+    touch-action: none;
 }

@@ -116,9 +116,8 @@
     margin-bottom: calc(0.75rem + var(--ion-safe-area-bottom, 0px));
     padding: 0.6rem 0.75rem;
 
+    /* Translucidez por alfa, sin `backdrop-filter` (§1.8). */
     background: var(--surface-overlay);
-    backdrop-filter: blur(calc(var(--fx-blur, 10px) * 1.4)) saturate(1.4);
-    -webkit-backdrop-filter: blur(calc(var(--fx-blur, 10px) * 1.4)) saturate(1.4);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
@@ -127,8 +126,6 @@
 /* En alto contraste el cristal desaparece: superficie sólida y borde marcado. */
 .ion-palette-high-contrast .perfil-guardar {
     background: var(--surface-solid);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
     border-color: var(--border-strong);
 }
 
@@ -154,10 +151,18 @@
     margin-inline-start: auto;
 }
 
-/* ── Escritorio: el contenido no debe estirarse a todo el monitor (§8) ───── */
+/* ── Escritorio ──────────────────────────────────────────────────────────────
+   Esta regla existía de cuando la pantalla era UNA columna a todo el monitor:
+   topaba el contenido a 720px y lo centraba para que no se estirara (§8).
+
+   Ya no aplica a la cabecera ni a los indicadores: ahora viven DENTRO de la
+   primera columna, que ya limita su ancho. El `margin-inline: auto` los
+   centraba respecto de la columna y, al perder los 16px laterales, quedaban
+   más anchos que las listas de debajo — se veía como si se desbordaran.
+
+   Se quedan alineados con las listas: mismo inset de 16px. La barra de guardado
+   sí conserva el tope, porque esa sigue flotando sobre la pantalla entera. */
 @media (min-width: 992px) {
-    .perfil-head,
-    .perfil-resumen,
     .perfil-guardar {
         max-width: 720px;
         margin-inline: auto;
@@ -165,5 +170,56 @@
 
     .perfil-resumen {
         margin-block: 1rem;
+        margin-inline: 16px;
+    }
+}
+
+/* Nota al pie de un grupo de campos: el renglón gris que explica por qué algo
+   está como está. Márgenes laterales igualados a los de `ion-list[inset]` de
+   iOS (16 px) para que no quede desalineada del grupo que explica. */
+.perfil-nota-grupo {
+    display: block;
+    margin: -0.35rem 32px 1.25rem;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    color: var(--text-muted);
+    white-space: normal;
+}
+
+/* Los campos deshabilitados de "Datos personales" siguen siendo DATOS que hay
+   que poder leer, no controles apagados a la espera de habilitarse. Ionic los
+   baja a 0.3 de opacidad por defecto —correcto para un botón inactivo, no para
+   un dato— y el nombre de la persona se volvía ilegible. Se sube a 0.62: se
+   nota que no se toca, y se lee. */
+.perfil-form ion-input.input-disabled,
+ion-list ion-input.input-disabled {
+    opacity: 0.62;
+}
+
+/* ── Mi perfil en dos columnas ───────────────────────────────────────────────
+   Reparto EXPLÍCITO, no el flujo automático de multicolumna. Con `columns` el
+   navegador equilibra por altura y el corte cae donde le toca, así que un grupo
+   puede acabar en la columna que no es. Aquí cada columna lleva su contenido
+   puesto a mano:
+
+     · izquierda — indicadores y Datos personales: quién eres.
+     · derecha   — Contacto, Contraseña y Sesiones: cómo se te contacta y cómo
+                   entras.
+
+   Por debajo de 62rem se apilan en el orden natural del marcado, así que en un
+   teléfono se lee seguido y no hace falta nada más. */
+.perfil-cols {
+    display: grid;
+    gap: 0 1rem;
+}
+
+.perfil-col {
+    min-width: 0;
+}
+
+@media (min-width: 62rem) {
+    .perfil-cols {
+        grid-template-columns: 1fr 1fr;
+        align-items: start;
     }
 }

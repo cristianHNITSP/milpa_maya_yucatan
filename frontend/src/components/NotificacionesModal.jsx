@@ -1,0 +1,124 @@
+import {
+    IonModal,
+    IonHeader,
+    IonToolbar,
+    IonTitle,
+    IonButtons,
+    IonButton,
+    IonContent,
+    IonIcon,
+    IonNote,
+    IonSpinner,
+    useIonRouter,
+} from '@ionic/react';
+import { notificationsOffOutline, chevronForwardOutline } from 'ionicons/icons';
+import { esModoIOS } from '../utils/platform';
+import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
+import { useAuth } from '../context/AuthContext';
+import { saludoPorHora } from '../utils/saludo';
+import './NotificacionesModal.css';
+
+/**
+ * Avisos de SIMDES. Panel propio, no un apartado de Preferencias.
+ *
+ * Estuvo un rato dentro de Preferencias, bajo el interruptor de Notificaciones,
+ * y se reportó que no pintaba nada ahí. Y es cierto: Preferencias es donde se
+ * DECIDE si quieres avisos; leerlos es otra cosa y merece su sitio, igual que en
+ * cualquier sistema operativo el interruptor está en Ajustes y los avisos en su
+ * propia bandeja. Aquí solo hay avisos, nada más.
+ *
+ * Se abre desde la campana de la barra superior (components/AppHeader.jsx) y,
+ * en escritorio, desde el raíl lateral (components/MainTabs.jsx).
+ *
+ * ── El único tipo de aviso real: "Primeros pasos" ──────────────────────────
+ * No hay backend push ni WebSocket detrás de esto (ver utils/primerosPasos.js
+ * para el porqué: no hace falta, el cliente puede simplemente PREGUNTAR).
+ * Cada paso desaparece solo cuando su condición real deja de cumplirse — no
+ * hay "marcar como visto". Sin pasos pendientes, se enseña el estado vacío de
+ * verdad: no hay ningún otro tipo de aviso conectado todavía.
+ */
+
+const PasoOnboarding = ({ icono, titulo, cuerpo, onClick }) => (
+    <article className="aviso aviso--accion" onClick={onClick} role="button" tabIndex={0}>
+        <div className="aviso__cabecera">
+            <span className="aviso__ic">
+                <IonIcon icon={icono} aria-hidden="true" />
+            </span>
+            <span className="aviso__app">SIMDES · Primeros pasos</span>
+        </div>
+        <p className="aviso__titulo">{titulo}</p>
+        <p className="aviso__cuerpo">{cuerpo}</p>
+        <IonIcon className="aviso__flecha" icon={chevronForwardOutline} aria-hidden="true" />
+    </article>
+);
+
+const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
+    const router = useIonRouter();
+    const { pasos, cargando } = usePrimerosPasos();
+    const { perfil } = useAuth();
+    const primerNombre = perfil?.nombre?.split(' ')[0];
+
+    const ir = (ruta) => {
+        onDidDismiss();
+        router.push(ruta, 'forward');
+    };
+
+    return (
+        <IonModal
+            className="avisos"
+            isOpen={isOpen}
+            onDidDismiss={onDidDismiss}
+            // Hoja arrastrable, igual que el resto de paneles de la app. Aquí no
+            // hay nada que perder al cerrar —solo se lee—, así que sin `canDismiss`
+            // ni confirmación: se baja y ya.
+            breakpoints={[0, 1]}
+            initialBreakpoint={1}
+            handle
+        >
+            <IonHeader>
+                <IonToolbar>
+                    <IonTitle>Avisos</IonTitle>
+                    <IonButtons slot="end">
+                        <IonButton strong={esModoIOS()} onClick={onDidDismiss}>
+                            Listo
+                        </IonButton>
+                    </IonButtons>
+                </IonToolbar>
+            </IonHeader>
+
+            <IonContent className="avisos__contenido">
+                {primerNombre && (
+                    <p className="avisos__saludo">{saludoPorHora()}, {primerNombre}</p>
+                )}
+
+                {cargando ? (
+                    <div className="avisos__vacio">
+                        <IonSpinner name="dots" />
+                    </div>
+                ) : pasos.length > 0 ? (
+                    <>
+                        <p className="avisos__etiqueta">Primeros pasos</p>
+                        <div className="avisos__lista lq-stagger">
+                            {pasos.map((p) => (
+                                <PasoOnboarding key={p.id} {...p} onClick={() => ir(p.ruta)} />
+                            ))}
+                        </div>
+                    </>
+                ) : (
+                    // Estado real: no hay avisos pendientes. Se dice con todas las
+                    // letras — inventar avisos aquí se leería como recibidos.
+                    <div className="avisos__vacio">
+                        <IonIcon icon={notificationsOffOutline} aria-hidden="true" />
+                        <p className="avisos__vacio-titulo">Todavía no tienes avisos</p>
+                        <IonNote className="avisos__vacio-sub">
+                            Cuando tu propuesta de riego esté lista o toque un mantenimiento,
+                            aparecerá aquí.
+                        </IonNote>
+                    </div>
+                )}
+            </IonContent>
+        </IonModal>
+    );
+};
+
+export default NotificacionesModal;

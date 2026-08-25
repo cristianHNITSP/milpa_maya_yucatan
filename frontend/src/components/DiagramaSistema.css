@@ -1,0 +1,313 @@
+/* Diagrama del sistema de riego solar (DiagramaSistema.jsx).
+
+   Todos los colores salen de VARIABLES propias declaradas aquí y resueltas
+   contra los tokens de `theme/variables.css`. Así el dibujo cambia con el tema
+   —claro, oscuro, alto contraste y las dos paletas— sin tocar el JSX, que es la
+   razón de que sea un SVG en línea y no una imagen. */
+
+/* ── Cuánto ocupa, según la pantalla ─────────────────────────────────────────
+   Se reportó que en escritorio salía diminuto, perdido en medio de una hoja
+   ancha, cuando ahí es donde más sitio sobra. El dibujo es PANORÁMICO —mide
+   420 × 232, casi el doble de ancho que de alto— así que crece a lo ancho hasta
+   donde sigue leyéndose, y se para ahí: estirado de borde a borde en un monitor
+   grande dejaría de ser un esquema y pasaría a ser un banner.
+
+   Los cortes salen del tamaño real del aparato, no de nombres redondos:
+     · teléfono   → todo el ancho disponible, que es poco y se aprovecha entero
+     · tableta    → 40rem, cabe entera sin obligar a bajar
+     · escritorio → 52rem, que es donde el trazo fino del cable y las celdas del
+                    panel siguen viéndose sin engordar. */
+.diagrama {
+    margin: 0.75rem 1rem 0;
+    padding: 0;
+}
+
+.diagrama__svg {
+    display: block;
+    width: 100%;
+    /* Ancho entero y ALTO FIJO, en los tres tramos. Con alto libre, a ~930 px
+       de ancho la lámina se estiraba tanto que empujaba las frases fuera de la
+       pantalla y había que bajar con scroll para leerlas (reportado). El dibujo
+       sin sus frases no explica nada, así que el alto manda y el ancho se
+       llena: el `viewBox` se recalcula para que coincidan, ver
+       `useAnchoEscena` en el JSX.
+
+       En `rem` y no en píxeles: sube con la escala de tipografía del sistema,
+       igual que el texto de al lado. */
+    width: 100%;
+    max-width: 100%;
+    height: 11rem;
+    margin-inline: auto;
+
+    /* ── Paleta del dibujo ───────────────────────────────────────────────── */
+    --dg-cielo: color-mix(in srgb, var(--ion-color-primary) 7%, var(--surface-raised));
+    --dg-tierra: color-mix(in srgb, #8a6a45 30%, var(--surface-raised));
+    --dg-roca: color-mix(in srgb, #6b6f63 26%, var(--surface-raised));
+    --dg-linea: color-mix(in srgb, var(--text-strong) 22%, transparent);
+    --dg-sol: #e8a33d;
+    --dg-agua: #3d9bd6;
+    --dg-planta: #4c8a3f;
+    --dg-tubo: #5aa9dd;
+    --dg-metal: color-mix(in srgb, var(--text-strong) 55%, transparent);
+}
+
+/* ── Fondo ───────────────────────────────────────────────────────────────── */
+
+.dg-cielo { fill: var(--dg-cielo); }
+.dg-tierra { fill: var(--dg-tierra); }
+.dg-roca { fill: var(--dg-roca); }
+
+.dg-linea-suelo {
+    stroke: var(--dg-linea);
+    stroke-width: 1.5;
+}
+
+/* ── El sol ──────────────────────────────────────────────────────────────── */
+
+.dg-sol circle {
+    fill: color-mix(in srgb, var(--dg-sol) 85%, transparent);
+}
+
+.dg-rayos line {
+    stroke: var(--dg-sol);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+}
+
+/* Los rayos de luz que caen sobre el panel: más finos y a media tinta, para que
+   se lean como luz y no como cables. */
+.dg-luz line {
+    stroke: color-mix(in srgb, var(--dg-sol) 55%, transparent);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-dasharray: 4 5;
+}
+
+/* ── Los paneles ─────────────────────────────────────────────────────────── */
+
+.dg-panel-cara {
+    fill: color-mix(in srgb, var(--ion-color-primary) 78%, transparent);
+    stroke: var(--ion-color-primary-shade);
+    stroke-width: 2;
+    stroke-linejoin: round;
+}
+
+.dg-panel-celda {
+    stroke: color-mix(in srgb, #ffffff 55%, transparent);
+    stroke-width: 1.5;
+}
+
+.dg-panel-poste {
+    stroke: var(--dg-metal);
+    stroke-width: 3.5;
+    stroke-linecap: round;
+}
+
+/* Cable: discontinuo, para que no se confunda con el tubo del agua. */
+.dg-cable {
+    fill: none;
+    stroke: var(--dg-metal);
+    stroke-width: 2;
+    stroke-dasharray: 5 4;
+    stroke-linecap: round;
+}
+
+/* ── El pozo ─────────────────────────────────────────────────────────────── */
+
+.dg-pozo-boca {
+    fill: var(--dg-metal);
+}
+
+/* El hueco tiene que leerse como HUECO, o sea oscuro de verdad. Con una mezcla
+   suave sobre el color de la roca salía un gris claro que parecía un tanque
+   apoyado en el suelo en vez de un agujero. */
+.dg-pozo-hueco {
+    fill: color-mix(in srgb, #000000 72%, var(--dg-roca));
+}
+
+.dg-agua {
+    fill: color-mix(in srgb, var(--dg-agua) 70%, transparent);
+}
+
+.dg-agua-linea {
+    fill: none;
+    stroke: color-mix(in srgb, #ffffff 65%, transparent);
+    stroke-width: 2;
+}
+
+.dg-bomba {
+    fill: var(--surface-solid);
+    stroke: var(--dg-metal);
+    stroke-width: 2;
+}
+
+.dg-bomba-eje {
+    fill: var(--dg-metal);
+}
+
+/* ── El agua en movimiento ───────────────────────────────────────────────── */
+
+.dg-tubo {
+    fill: none;
+    stroke: var(--dg-tubo);
+    stroke-width: 5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.dg-gota path {
+    fill: none;
+    stroke: var(--dg-agua);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-dasharray: 3 6;
+    /* El agua CORRE. Es la única animación del dibujo y es la que convierte un
+       esquema quieto en algo que se entiende sin leer: se ve por dónde va.
+       Va en `stroke-dashoffset`, no en `transform` — §1.4 prohíbe `translate` y
+       además desplazar el trazo movería la manguera entera en vez del chorro. */
+    animation: dg-corre 1.6s linear infinite;
+}
+
+@keyframes dg-corre {
+    to { stroke-dashoffset: -18; }
+}
+
+/* ── La milpa ────────────────────────────────────────────────────────────── */
+
+.dg-tallo {
+    stroke: var(--dg-planta);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+}
+
+.dg-hoja {
+    fill: none;
+    stroke: var(--dg-planta);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+}
+
+.dg-surco {
+    stroke: color-mix(in srgb, var(--text-strong) 14%, transparent);
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+
+/* ── Los números del dibujo ──────────────────────────────────────────────── */
+
+.dg-numero circle {
+    fill: var(--ion-color-primary);
+}
+
+.dg-numero text {
+    fill: var(--ion-color-primary-contrast);
+    font-size: 13px;
+    font-weight: 700;
+    text-anchor: middle;
+}
+
+/* ── Las frases ──────────────────────────────────────────────────────────── */
+
+.diagrama__pies {
+    max-width: 100%;
+    margin: 0.75rem auto 0;
+}
+
+.diagrama__pie {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin: 0 0 0.4rem;
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    color: var(--text-secondary);
+}
+
+.diagrama__n {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 50%;
+    background: var(--ion-color-primary);
+    color: var(--ion-color-primary-contrast);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    /* Los números y el texto arrancan alineados por arriba, así que la píldora
+       necesita bajar el pelo que le falta para centrarse con la primera línea. */
+    margin-top: 0.05rem;
+}
+
+/* Reducir movimiento: el agua se queda quieta. El dibujo sigue contando lo
+   mismo —el tubo y los chorros están ahí—, solo deja de correr. */
+@media (prefers-reduced-motion: reduce) {
+    .dg-gota path {
+        animation: none;
+    }
+}
+
+/* Alto contraste: fuera los rellenos a media tinta, que ahí no cumplen ratio.
+   Todo pasa a trazo marcado sobre la superficie de fondo. */
+.ion-palette-high-contrast .diagrama__svg {
+    --dg-cielo: var(--surface-solid);
+    --dg-tierra: var(--surface-sunken);
+    --dg-roca: var(--surface-sunken);
+    --dg-linea: var(--text-strong);
+    --dg-metal: var(--text-strong);
+}
+
+.ion-palette-high-contrast .dg-panel-cara,
+.ion-palette-high-contrast .dg-agua,
+.ion-palette-high-contrast .dg-sol circle {
+    stroke: var(--text-strong);
+    stroke-width: 2;
+}
+
+/* ── Tableta ─────────────────────────────────────────────────────────────── */
+@media (min-width: 34rem) {
+    .diagrama__svg {
+        height: 13rem;
+    }
+}
+
+/* ── Escritorio ──────────────────────────────────────────────────────────────
+   Aquí el JSX ya sirve la escena PANORÁMICA (660 × 214, más de 3:1), así que el
+   dibujo es más bajo en proporción y puede ocupar más ancho sin comerse la
+   pantalla a lo alto. El corte es el mismo `isDesktop` del hook (992 px = 62rem)
+   para que el ancho y la escena cambien EN EL MISMO PUNTO; si no coincidieran,
+   habría un tramo con la escena compacta estirada, que es justo lo que se
+   reportó. */
+@media (min-width: 62rem) {
+    .diagrama {
+        margin-top: 1.25rem;
+    }
+
+    /* Antes iba topada a 56rem y centrada, así que en una hoja ancha quedaba
+       una lámina en medio con hueco a los lados. Ahora el alto no se mueve y el ancho es el que haya; el `viewBox`
+       se recalcula para que coincidan (ver `useAnchoEscena` en el JSX), así que
+       no hay bandas ni deformación: simplemente se ve más terreno.
+
+       El alto en `rem` y no en píxeles: sube con la escala de tipografía del
+       sistema, igual que el texto de al lado. */
+    .diagrama__svg {
+        height: 17rem;
+    }
+
+    /* Con el dibujo ancho, las tres frases apiladas debajo dejaban una columna
+       estrecha de texto bajo un panorama: se reparten en fila, cada una bajo su
+       tercio, que además es más o menos donde cae su número en el dibujo. */
+    .diagrama__pies {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 0.75rem 1.5rem;
+        max-width: none;
+        margin-top: 1rem;
+    }
+
+    .diagrama__pie {
+        margin: 0;
+        font-size: 0.875rem;
+    }
+}

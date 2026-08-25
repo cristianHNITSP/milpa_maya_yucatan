@@ -3,7 +3,6 @@ import {
     IonPage,
     IonContent,
     IonInput,
-    IonNote,
     IonIcon,
     IonText,
     IonCheckbox,
@@ -18,22 +17,23 @@ import {
     arrowBackOutline,
 } from 'ionicons/icons';
 import LqBtn from '../components/ui/LqBtn';
+import { useAuth } from '../context/AuthContext';
 import logoCicy from '../assets/logo-cicy.png';
 import './LoginPage.css';
 
+// Mismos topes que el backend (auth/schemas.py) — sin esto, alguien podía
+// escribir un valor de sobra largo en el formulario y enterarse recién al
+// enviar, con el error de marshmallow crudo.
+const PASSWORD_MAX = 128;
+const NOMBRE_MAX = 150;
+const APELLIDO_MAX = 100;
+const EMAIL_MAX = 254;
+
 /**
- * Pantalla de REGISTRO.
- *
- * ── Solo interfaz, a propósito ──────────────────────────────────────────────
- *
- * No crea ninguna cuenta: no hay `POST /api/auth/register` conectado y no se
- * guarda nada en ningún sitio. Al enviar avisa de eso mismo en pantalla, con
- * todas las letras, en vez de fingir un alta que no existe — un formulario que
- * dice "listo" sin haber creado nada es peor que uno que reconoce que aún no
- * está.
- *
- * Cuando exista el endpoint, el único cambio es sustituir `enviar` por la
- * llamada real; la validación y la forma ya están.
+ * Pantalla de REGISTRO — conectada a POST /api/auth/register
+ * (AuthContext.jsx::registrarse). Validación en el cliente ANTES de mandar
+ * nada, para el error de dedo evidente; el servidor manda el mensaje real
+ * si algo se le escapa a esta validación (correo duplicado, etc.).
  *
  * ── Por qué reutiliza LoginPage.css ─────────────────────────────────────────
  *
@@ -44,21 +44,23 @@ import './LoginPage.css';
  * esa misma hoja, junto a las que extienden.
  */
 const RegistroPage = ({ onVolver }) => {
+    const { registrarse } = useAuth();
     const [nombre, setNombre] = useState('');
+    const [apellidoPaterno, setApellidoPaterno] = useState('');
+    const [apellidoMaterno, setApellidoMaterno] = useState('');
     const [correo, setCorreo] = useState('');
     const [password, setPassword] = useState('');
     const [repetir, setRepetir] = useState('');
     const [acepta, setAcepta] = useState(false);
     const [verPass, setVerPass] = useState(false);
     const [error, setError] = useState(null);
-    const [aviso, setAviso] = useState(null);
+    const [enviando, setEnviando] = useState(false);
 
-    // Validación en el cliente, que es lo único que hay hoy. El orden de las
+    // Validación en el cliente ANTES de mandar nada. El orden de las
     // comprobaciones va de lo más evidente a lo más sutil, para que el primer
     // mensaje sea siempre el más útil.
-    const enviar = (e) => {
+    const enviar = async (e) => {
         e?.preventDefault();
-        setAviso(null);
         setError(null);
 
         if (!nombre.trim()) return setError('Escribe tu nombre.');
@@ -71,10 +73,30 @@ const RegistroPage = ({ onVolver }) => {
             return setError('Ese correo no parece completo.');
         }
         if (password.length < 8) return setError('La contraseña necesita al menos 8 caracteres.');
+        if (password.length > PASSWORD_MAX) return setError(`La contraseña no puede pasar de ${PASSWORD_MAX} caracteres.`);
         if (password !== repetir) return setError('Las dos contraseñas no coinciden.');
-        if (!acepta) return setError('Falta aceptar el uso de tus datos.');
+        // Sin aceptar no hay cuenta, pero eso NO es un callejón sin salida y el
+        // mensaje tiene que decirlo. Lo que se acepta es justo lo que una cuenta
+        // hace —guardar tus parcelas y tu contacto—, así que a quien no quiera
+        // eso no le sirve una cuenta: le sirve entrar sin ella, que la app
+        // permite y donde el mapa y las medidas funcionan igual.
+        if (!acepta) {
+            return setError(
+                'Para crear una cuenta hay que aceptar el uso de tus datos. '
+                + 'Si prefieres no hacerlo, puedes entrar sin cuenta: verás el mapa y '
+                + 'podrás medir, solo que nada se guardará.',
+            );
+        }
 
-        setAviso('Todo correcto. El alta de cuentas todavía no está conectada, así que por ahora no se creó nada.');
+        setEnviando(true);
+        const r = await registrarse(nombre, apellidoPaterno, apellidoMaterno, correo, password, acepta);
+        if (!r.ok) {
+            setError(r.error);
+            setEnviando(false);
+        }
+        // Si sale bien no se apaga `enviando`: la sesión ya quedó iniciada
+        // (registrarse() la deja lista, igual que iniciarSesion()) y este
+        // componente se desmonta al reemplazarse por la app.
     };
 
     return (
@@ -120,8 +142,41 @@ const RegistroPage = ({ onVolver }) => {
                                     labelPlacement="floating"
                                     autocomplete="name"
                                     autocapitalize="words"
+                                    maxlength={NOMBRE_MAX}
                                     value={nombre}
                                     onIonInput={(e) => setNombre(e.detail.value ?? '')}
+                                />
+                            </label>
+
+                            {/* Apellidos por separado (convención mexicana:
+                                paterno + materno) — ambos opcionales, igual
+                                que en Mi Perfil (PerfilUpdateSchema), quien no
+                                los tenga puede dejarlos en blanco. */}
+                            <label className="login__campo">
+                                <IonIcon className="login__campo-ic" icon={personOutline} aria-hidden="true" />
+                                <IonInput
+                                    type="text"
+                                    label="Apellido paterno"
+                                    labelPlacement="floating"
+                                    autocomplete="family-name"
+                                    autocapitalize="words"
+                                    maxlength={APELLIDO_MAX}
+                                    value={apellidoPaterno}
+                                    onIonInput={(e) => setApellidoPaterno(e.detail.value ?? '')}
+                                />
+                            </label>
+
+                            <label className="login__campo">
+                                <IonIcon className="login__campo-ic" icon={personOutline} aria-hidden="true" />
+                                <IonInput
+                                    type="text"
+                                    label="Apellido materno"
+                                    labelPlacement="floating"
+                                    autocomplete="additional-name"
+                                    autocapitalize="words"
+                                    maxlength={APELLIDO_MAX}
+                                    value={apellidoMaterno}
+                                    onIonInput={(e) => setApellidoMaterno(e.detail.value ?? '')}
                                 />
                             </label>
 
@@ -133,6 +188,7 @@ const RegistroPage = ({ onVolver }) => {
                                     labelPlacement="floating"
                                     autocomplete="email"
                                     inputmode="email"
+                                    maxlength={EMAIL_MAX}
                                     value={correo}
                                     onIonInput={(e) => setCorreo(e.detail.value ?? '')}
                                 />
@@ -145,6 +201,7 @@ const RegistroPage = ({ onVolver }) => {
                                     label="Contraseña"
                                     labelPlacement="floating"
                                     autocomplete="new-password"
+                                    maxlength={PASSWORD_MAX}
                                     value={password}
                                     onIonInput={(e) => setPassword(e.detail.value ?? '')}
                                 />
@@ -170,6 +227,7 @@ const RegistroPage = ({ onVolver }) => {
                                     label="Repite la contraseña"
                                     labelPlacement="floating"
                                     autocomplete="new-password"
+                                    maxlength={PASSWORD_MAX}
                                     value={repetir}
                                     onIonInput={(e) => setRepetir(e.detail.value ?? '')}
                                 />
@@ -196,24 +254,14 @@ const RegistroPage = ({ onVolver }) => {
                             </p>
                         )}
 
-                        {aviso && (
-                            <p className="login__aviso" role="status">
-                                {aviso}
-                            </p>
-                        )}
-
                         <LqBtn
                             type="submit"
                             expand="block"
                             className="login__cta"
+                            loading={enviando}
                             keepLabel
-                            label="Crear cuenta"
+                            label={enviando ? 'Creando cuenta…' : 'Crear cuenta'}
                         />
-
-                        <IonNote className="login__invitado-nota">
-                            El alta de cuentas todavía no está conectada. Mientras
-                            tanto puedes entrar sin cuenta y usar el mapa.
-                        </IonNote>
                     </form>
                 </div>
             </IonContent>

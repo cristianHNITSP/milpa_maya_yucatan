@@ -14,7 +14,7 @@ import TrazadoPanel from '../components/TrazadoPanel';
 import '../components/TrazadoPanel.css';
 import NuevaParcelaModal from '../components/NuevaParcelaModal';
 import { seCruza, areaPoligonoM2, mecatesDe, MAX_MECATES_PARCELA } from '../utils/mecates';
-import { guardarParcelaTrazada, consumirModoDibujo } from '../utils/parcelasGuardadas';
+import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirModoEdicion } from '../utils/parcelasGuardadas';
 import { pointInFeature } from '../utils/geo';
 import yucatanFrontera from './data/yucatan-frontera.json';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -79,6 +79,12 @@ const MapPage = () => {
     // El terreno (DEM) está listo cuando el mapa quedó 'idle' tras cargar los
     // tiles visibles; hasta entonces mostramos un loading y bloqueamos clics.
     const [terrainReady, setTerrainReady] = useState(false);
+    // Negocios DENUE/INEGI en vuelo (MapView.jsx::pedirDenue) — un
+    // cache-miss en el backend puede tardar hasta 6s (ver denue.py). Sin
+    // ninguna señal, ese tiempo se siente como que la app se congeló; con
+    // esto se pinta un indicador sutil que no bloquea el mapa (a diferencia
+    // de `terrainReady`, que sí bloquea clics mientras carga el terreno).
+    const [cargandoDenue, setCargandoDenue] = useState(false);
     // Marcador del punto elegido, gestionado por MapView (se borra con null).
     const [marker, setMarker] = useState(null);
     // Qué aviso mostrar (clave de AVISOS) o null si no hay ninguno abierto.
@@ -128,6 +134,11 @@ const MapPage = () => {
     const [vertices, setVertices] = useState([]);
     const [dibujoCerrado, setDibujoCerrado] = useState(false);
     const [formAbierto, setFormAbierto] = useState(false);
+    // Parcela que se está EDITANDO (viene de MecateCard.jsx vía
+    // utils/parcelasGuardadas.js::pedirModoEdicion) — `null` en el alta
+    // normal. Con esto puesto, `handleGuardarParcela` hace PATCH en vez de
+    // POST y el trazo no se pide de nuevo: ya existe (`parcela.vertices`).
+    const [parcelaEnEdicion, setParcelaEnEdicion] = useState(null);
 
     // La "limpieza de pantalla" del modo dibujo (ocultar capa base/capas/
     // terreno/buscador/dosel, subir zoom+compás y créditos) es SOLO para
@@ -171,15 +182,33 @@ const MapPage = () => {
     // gancho de Ionic que sí se dispara cada vez que la pestaña pasa a estar
     // activa, incluida la primera.
     useIonViewWillEnter(() => {
-        // La bandera se consume igualmente aunque sea invitado: si no, se
-        // quedaría puesta y arrancaría el modo dibujo al entrar más tarde con
-        // una cuenta de verdad, sin que nadie lo hubiera pedido.
+        // Las dos banderas se consumen igualmente aunque sea invitado: si no,
+        // se quedarían puestas y arrancarían el modo correspondiente al
+        // entrar más tarde con una cuenta de verdad, sin que nadie lo hubiera
+        // pedido. `consumirModoEdicion()` se revisa primero: son excluyentes
+        // (nunca se piden los dos a la vez), pero si algún día lo fueran,
+        // editar una parcela concreta gana sobre "empezar una nueva".
+        const parcela = consumirModoEdicion();
+        if (parcela && !esInvitado) {
+            setReadout(null);
+            setMarker(null);
+            // El trazo ya existe — se entra con el polígono puesto y CERRADO
+            // de una, sin pasar por "toca el mapa para marcarlo".
+            setVertices(parcela.vertices ?? []);
+            setDibujoCerrado(true);
+            setModoDibujo(true);
+            setParcelaEnEdicion(parcela);
+            setFormAbierto(true);
+            return;
+        }
+
         if (!consumirModoDibujo() || esInvitado) return;
         setReadout(null);
         setMarker(null);
         setVertices([]);
         setDibujoCerrado(false);
         setModoDibujo(true);
+        setParcelaEnEdicion(null);
     });
 
     const salirDeDibujo = () => {
@@ -187,6 +216,7 @@ const MapPage = () => {
         setVertices([]);
         setDibujoCerrado(false);
         setFormAbierto(false);
+        setParcelaEnEdicion(null);
     };
 
     const entrarEnDibujo = () => {
@@ -197,15 +227,39 @@ const MapPage = () => {
         setModoDibujo(true);
     };
 
-    const handleGuardarParcela = (datos) => {
-        guardarParcelaTrazada(datos);
-        salirDeDibujo();
-        presentToast({
-            message: `${datos.nombre} guardada en Mis Parcelas`,
-            duration: 2600,
-            position: 'bottom',
-            color: 'success',
-        });
+    const handleGuardarParcela = async (datos) => {
+        // Editando: mismo trazo, mismo id — PATCH sobre la parcela existente.
+        // Nueva: POST crea una fila. `geometry` viaja igual en los dos casos
+        // (NuevaParcelaModal no distingue), pero el PATCH la ignora a
+        // propósito (ver actualizar_parcela() en backend/app/gis/routes.py:
+        // cambiar el trazo de una parcela ya guardada es otra parcela).
+        const editando = Boolean(parcelaEnEdicion);
+        try {
+            if (editando) {
+                const idNumerico = Number(parcelaEnEdicion.id.split('-')[1]);
+                await actualizarParcelaTrazada(idNumerico, datos);
+            } else {
+                await guardarParcelaTrazada(datos);
+            }
+            salirDeDibujo();
+            presentToast({
+                message: editando
+                    ? `${datos.nombre} actualizada`
+                    : `${datos.nombre} guardada en Mis Parcelas`,
+                duration: 2600,
+                position: 'bottom',
+                color: 'success',
+            });
+        } catch (err) {
+            // No se sale del modo dibujo: el usuario sigue viendo su
+            // trazado y el formulario, y puede reintentar sin perder nada.
+            presentToast({
+                message: err?.data?.error || 'No se pudo guardar la parcela. Intenta de nuevo.',
+                duration: 3200,
+                position: 'bottom',
+                color: 'danger',
+            });
+        }
     };
 
     const toqueIdRef = useRef(0);
@@ -214,9 +268,77 @@ const MapPage = () => {
     // resultado del buscador (ver handleSeleccionarLugar). Un ref y no
     // estado: cambia sin que nada deba re-renderizar por ello.
     const mapaRef = useRef(null);
+    // Ídem, pero en ESTADO — hace falta para poder pasarla como prop a
+    // NuevaParcelaModal/PintorMecates.jsx: leer `mapaRef.current` dentro del
+    // JSX no dispara ningún re-render cuando el mapa queda listo (el mismo
+    // motivo que ya documentaba PintorMecates.jsx para su propio `mapa` de
+    // estado, antes de este cambio). Los dos se escriben juntos en
+    // `handleReady`, nunca por separado.
+    const [mapaListo, setMapaListo] = useState(null);
+
+    // ── Espejo real para PintorMecates.jsx (paso "Qué siembras") ───────────
+    // Antes ese paso montaba su PROPIO <MapView> — terreno, dosel, árboles
+    // 3D, edificios, todo desde cero — mientras ESTE mapa seguía vivo debajo
+    // del modal (es un overlay, no un cambio de ruta). Dos motores de mapa a
+    // la vez, reportado explícito como "mega lento". Ahora el pintor pide
+    // prestado ESTE mapa (ver el prop `portalDestino` en MapView.jsx): cero
+    // terreno/árboles/edificios recalculados, es literalmente la misma
+    // sesión de MapLibre.
+    //
+    // `destinoPintor`: el nodo DOM (el recuadro del modal) donde debe
+    // aparecer el lienzo mientras el pintor está activo; null = el lienzo
+    // vive en su lugar normal de página completa.
+    const [destinoPintor, setDestinoPintor] = useState(null);
+    // Lo que hay que devolver EXACTO al terminar — se captura UNA vez, al
+    // entrar (no en cada remuestreo): cámara y capa base de antes de que el
+    // pintor tomara el mapa prestado. Un ref porque no dispara render por sí
+    // solo — solo se lee al salir.
+    const estadoAntesDePintorRef = useRef(null);
+    // Lo que antes eran props DIRECTAS de PintorMecates.jsx a su propio
+    // <MapView> (celdasPintadas/rejilla/celdaResaltada/edificiosTenues) —
+    // ahora, como solo hay UN <MapView> real (este), el pintor las REPORTA
+    // con `onCapasCambian` y aquí se guarda el último valor recibido, para
+    // pasárselo a la capa mientras `destinoPintor` esté activo.
+    const [capasPintor, setCapasPintor] = useState(null);
+
+    const handlePintorMontado = (nodo) => {
+        const map = mapaRef.current;
+        if (map) {
+            estadoAntesDePintorRef.current = {
+                center: map.getCenter(),
+                zoom: map.getZoom(),
+                bearing: map.getBearing(),
+                pitch: map.getPitch(),
+                baseLayer,
+            };
+        }
+        setDestinoPintor(nodo);
+    };
+
+    const handlePintorDesmontado = () => {
+        setDestinoPintor(null);
+        const previo = estadoAntesDePintorRef.current;
+        const map = mapaRef.current;
+        if (previo && map) {
+            // `jumpTo`, no `flyTo`: el usuario no movió la cámara, así que
+            // no hay ningún "viaje" que animar de vuelta — una animación
+            // aquí solo confundiría (¿por qué se mueve el mapa solo?).
+            map.jumpTo({
+                center: previo.center, zoom: previo.zoom,
+                bearing: previo.bearing, pitch: previo.pitch,
+            });
+            setBaseLayer(previo.baseLayer);
+        }
+        estadoAntesDePintorRef.current = null;
+        // El reparto pintado deja de tener sentido en el mapa normal — sin
+        // esto, la última celda señalada o el resaltado del pintor se
+        // quedarían pegados en la vista principal tras salir.
+        setCapasPintor(null);
+    };
 
     const handleReady = (map) => {
         mapaRef.current = map;
+        setMapaListo(map);
         // Se comprueba lo que de verdad importa —que el DEM ya responda— en
         // vez de esperar al evento 'idle'.
         //
@@ -496,7 +618,17 @@ const MapPage = () => {
                 dibujoCerrable={vertices.length >= 3 && !trazadoInvalido && !trazadoEnorme}
                 onReady={handleReady}
                 onClick={handleClick}
+                onCargandoDenue={setCargandoDenue}
                 style={{ position: 'absolute', inset: 0 }}
+                portalDestino={destinoPintor}
+                // Mientras el pintor está activo (`destinoPintor` no nulo),
+                // estos cuatro vienen de lo último que PintorMecates.jsx
+                // reportó (`onCapasCambian`, ver más arriba) — fuera de ahí,
+                // el mapa normal no tiene reparto de mecates que pintar.
+                celdasPintadas={destinoPintor ? (capasPintor?.celdasPintadas ?? null) : null}
+                rejilla={destinoPintor ? (capasPintor?.rejilla ?? null) : null}
+                celdaResaltada={destinoPintor ? (capasPintor?.celdaResaltada ?? null) : null}
+                edificiosTenues={destinoPintor ? (capasPintor?.edificiosTenues ?? false) : false}
             />
 
             {/* Los chips y el panel de trazado ocupan la MISMA franja
@@ -564,11 +696,20 @@ const MapPage = () => {
             <NuevaParcelaModal
                 isOpen={formAbierto}
                 vertices={vertices}
+                parcelaExistente={parcelaEnEdicion}
                 onGuardar={handleGuardarParcela}
                 // Cancelar el formulario NO tira el trazado: se vuelve al mapa
                 // con el polígono puesto para poder ajustarlo. Perder el dibujo
                 // por cerrar un modal sería un castigo desproporcionado.
                 onCancelar={() => setFormAbierto(false)}
+                // Espejo real del mapa principal para PintorMecates.jsx — ver
+                // el comentario grande junto a `destinoPintor` más arriba.
+                mapa={mapaListo}
+                onPintorMontado={handlePintorMontado}
+                onPintorDesmontado={handlePintorDesmontado}
+                baseLayerActual={baseLayer}
+                onCambiarBaseLayer={setBaseLayer}
+                onCapasCambian={setCapasPintor}
             />
 
             {/* Los controles del mapa se reparten por FUNCIÓN, no por hueco
@@ -666,6 +807,14 @@ const MapPage = () => {
                 {!modoDibujo && <LeyendaRaster />}
                 {mostrarDosel && !modoDibujo && <LeyendaVegetacion />}
             </div>
+            {/* Indicador sutil, NO bloqueante (a diferencia del overlay de
+                terreno de abajo) — el mapa sigue usándose mientras carga. */}
+            {cargandoDenue && (
+                <div className="denue-cargando-chip">
+                    <IonSpinner name={esModoIOS() ? 'lines' : 'crescent'} />
+                    <span>Buscando negocios cercanos…</span>
+                </div>
+            )}
             {!terrainReady && (
                 <div className="map-loading-overlay">
                     <div className="map-loading-card">

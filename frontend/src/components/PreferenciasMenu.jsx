@@ -19,6 +19,8 @@ import {
     IonRange,
     IonSegment,
     IonSegmentButton,
+    IonRadioGroup,
+    IonRadio,
     IonChip,
     useIonAlert,
     useIonToast,
@@ -37,10 +39,7 @@ import {
     phonePortraitOutline,
     refreshOutline,
     personCircleOutline,
-    chevronForwardOutline,
-    leafOutline,
     colorPaletteOutline,
-    checkmarkOutline,
     cloudDownloadOutline,
     layersOutline,
 } from 'ionicons/icons';
@@ -50,7 +49,7 @@ import { PALETAS } from '../context/themeOptions';
 import { useAccessibility, ESCALA_MIN, ESCALA_MAX, ESCALA_PASO } from '../context/AccessibilityContext';
 import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { useBreakpoint } from '../hooks/useBreakpoint';
-import { USUARIO, ROLES } from '../pages/data/perfil.data';
+import { ROLES } from '../pages/data/perfil.data';
 import { useAuth } from '../context/AuthContext';
 import AcercaDeModal from './AcercaDeModal';
 import DescargasRelieveModal from './DescargasRelieveModal';
@@ -84,25 +83,6 @@ const cargarGeneral = () => {
  * contraste, escala de texto y negrita sin tener que cerrar Preferencias y
  * recorrer la app. Usa exactamente los mismos tokens que el resto del sistema.
  */
-const VistaPrevia = () => (
-    <div className="prefs-preview lq-fade" aria-hidden="true">
-        <div className="prefs-preview__row">
-            <span className="ident-ic ident-ic--secondary">
-                <IonIcon icon={leafOutline} />
-            </span>
-            <div className="prefs-preview__text">
-                <strong>Parcela San Antonio</strong>
-                <span className="prefs-preview__sub"><span className="mono">2.4</span> ha en Motul</span>
-            </div>
-        </div>
-        <div className="chain">
-            <span className="chain__seg">Maíz</span>
-            <span className="chain__seg">HSP 5.6</span>
-            <span className="chain__tag">Viable</span>
-        </div>
-    </div>
-);
-
 const PreferenciasMenu = ({ type = 'push' }) => {
     const { modo, setModo, dark, paleta, setPaleta, paletaFijaModo } = useTheme();
     const {
@@ -129,8 +109,9 @@ const PreferenciasMenu = ({ type = 'push' }) => {
         localStorage.setItem(STORAGE_GENERAL, JSON.stringify(general));
     }, [general]);
 
-    const rol = ROLES[USUARIO.rol] ?? ROLES.productor;
-    const { esInvitado } = useAuth();
+    const { esInvitado, perfil } = useAuth();
+    const rol = perfil ? (ROLES[perfil.rol] ?? { label: perfil.rol, tono: 'medium' }) : null;
+    const mostrarRol = perfil && perfil.rol !== 'agricultor';
 
     const confirmarRestablecer = () =>
         presentAlert({
@@ -185,19 +166,21 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                 <div className="lq-stagger">
                     {/* ── Cuenta ──────────────────────────────────────────── */}
                     <IonList inset>
+                        {/* `detail` y no un IonIcon de chevron a mano: es el
+                            mismo glifo, colocado y coloreado por Ionic según la
+                            piel, y de paso marca la fila como navegable para
+                            lectores de pantalla. */}
                         <IonItem
                             button
-                            detail={false}
+                            detail
                             lines="none"
                             routerLink="/perfil"
                             routerDirection="root"
                             onClick={irAPerfil}
                         >
-                            {/* Una fila con dos columnas: los datos de la cuenta
-                                (nombre, correo, rol) apilados, y el chevron
-                                centrado aparte. El rol va DENTRO de la columna
-                                de datos, no en slot="end": ahí competía con el
-                                chevron y descuadraba la fila. */}
+                            {/* El rol va DENTRO de la columna de datos, no en
+                                `slot="end"`: ahí competía con el chevron y
+                                descuadraba la fila. */}
                             <span className="ident-ic prefs-cuenta__ic" slot="start">
                                 <IonIcon icon={personCircleOutline} />
                             </span>
@@ -208,63 +191,67 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 con el botón para entrar (ui/RequiereCuenta). */}
                             <IonLabel className="prefs-cuenta">
                                 <h2 className="prefs-cuenta__nombre">
-                                    {esInvitado ? 'Sin cuenta' : `${USUARIO.nombres} ${USUARIO.apellidoPaterno}`}
+                                    {esInvitado ? 'Sin cuenta' : `${perfil?.nombre ?? ''} ${perfil?.apellido_paterno ?? ''}`}
                                 </h2>
                                 <IonNote className="prefs-cuenta__correo">
                                     {esInvitado
                                         ? 'Entra con tu cuenta para ver tu perfil y tus parcelas'
-                                        : USUARIO.correo}
+                                        : perfil?.email}
                                 </IonNote>
-                                {!esInvitado && (
+                                {mostrarRol && (
                                     <IonChip className={`chip-tint chip-tint--${rol.tono}`}>
                                         {rol.label}
                                     </IonChip>
                                 )}
                             </IonLabel>
-                            <IonIcon slot="end" icon={chevronForwardOutline} color="medium" aria-hidden="true" />
                         </IonItem>
                     </IonList>
 
-                    {/* ── Tema (paleta / design system) ───────────────────── */}
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Tema</IonLabel>
-                        </IonListHeader>
+                    {/* ── Apariencia ──────────────────────────────────────────
+                        La paleta y el modo claro/oscuro eran DOS listas
+                        separadas, "Tema" y "Apariencia", y no tenía sentido:
+                        son la misma decisión —cómo se ve la app— y además la
+                        segunda depende de la primera (la paleta Deep es oscura
+                        nativa y desactiva el modo). Juntas, se leen como lo que
+                        son; separadas, parecían dos ajustes sin relación.
 
-                        {PALETAS.map((p) => (
-                            <IonItem
-                                key={p.valor}
-                                button
-                                detail={false}
-                                lines={p.valor === PALETAS[PALETAS.length - 1].valor ? 'none' : 'full'}
-                                onClick={() => setPaleta(p.valor)}
-                            >
-                                <IonIcon
-                                    slot="start"
-                                    icon={colorPaletteOutline}
-                                    color={paleta === p.valor ? 'primary' : 'medium'}
-                                    aria-hidden="true"
-                                />
-                                <IonLabel>
-                                    {p.label}
-                                    <IonNote className="prefs-hint">
-                                        {p.valor === 'deep'
-                                            ? 'Azul profundo, oscuro nativo (Yucatán Milpa).'
-                                            : 'Paleta CICY mate, con modo claro y oscuro.'}
-                                    </IonNote>
-                                </IonLabel>
-                                {paleta === p.valor && (
-                                    <IonIcon slot="end" icon={checkmarkOutline} color="primary" aria-hidden="true" />
-                                )}
-                            </IonItem>
-                        ))}
-                    </IonList>
-
-                    {/* ── Apariencia ──────────────────────────────────────── */}
+                        La paleta pasa a `IonRadioGroup` + `IonRadio`, que es el
+                        componente de Ionic para "elige uno de estos". Antes era
+                        una lista de botones con un icono de check pintado a
+                        mano en el elegido: se veía parecido, pero ni anunciaba
+                        el grupo a un lector de pantalla ni respondía a las
+                        flechas del teclado (§1.5). */}
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Apariencia</IonLabel>
                         </IonListHeader>
+
+                        <IonRadioGroup value={paleta} onIonChange={(e) => setPaleta(e.detail.value)}>
+                            {PALETAS.map((p) => (
+                                <IonItem key={p.valor}>
+                                    <IonIcon
+                                        slot="start"
+                                        icon={colorPaletteOutline}
+                                        color={paleta === p.valor ? 'primary' : 'medium'}
+                                        aria-hidden="true"
+                                    />
+                                    {/* `justify="space-between"` deja la marca
+                                        pegada al borde derecho, que es donde la
+                                        pone iOS; por defecto se acerca al texto
+                                        y queda flotando a media fila. */}
+                                    <IonRadio value={p.valor} justify="space-between" labelPlacement="start">
+                                        <IonLabel>
+                                            {p.label}
+                                            <IonNote className="prefs-hint">
+                                                {p.valor === 'deep'
+                                                    ? 'Azul profundo, oscuro nativo (Yucatán Milpa).'
+                                                    : 'Paleta CICY mate, con modo claro y oscuro.'}
+                                            </IonNote>
+                                        </IonLabel>
+                                    </IonRadio>
+                                </IonItem>
+                            ))}
+                        </IonRadioGroup>
 
                         <IonItem lines="none">
                             <IonSegment
@@ -291,20 +278,20 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                             </IonSegment>
                         </IonItem>
 
-                        <IonItem lines="none">
-                            <IonNote className="prefs-hint">
-                                {paletaFijaModo
-                                    ? 'El tema SIMDES Deep es oscuro nativo: el modo claro/oscuro no aplica.'
-                                    : modo === 'sistema'
-                                      ? `Sigue al dispositivo, que ahora pide tema ${dark ? 'oscuro' : 'claro'}.`
-                                      : `Siempre en tema ${modo}, sin importar el ajuste del dispositivo.`}
-                            </IonNote>
-                        </IonItem>
-
-                        <IonItem lines="none">
-                            <VistaPrevia />
-                        </IonItem>
                     </IonList>
+
+                    {/* Nota AL PIE del grupo, fuera de la lista. Estaba dentro,
+                        en un `IonItem` sin nada más, y un renglón de texto
+                        metido en una fila de lista se lee como una opción que
+                        no responde al tocarla. Debajo del grupo es donde iOS
+                        pone las explicaciones, y ahí no finge ser una fila. */}
+                    <IonNote className="prefs-nota">
+                        {paletaFijaModo
+                            ? 'El tema SIMDES Deep es oscuro nativo: el modo claro/oscuro no aplica.'
+                            : modo === 'sistema'
+                              ? `Sigue al dispositivo, que ahora pide tema ${dark ? 'oscuro' : 'claro'}.`
+                              : `Siempre en tema ${modo}, sin importar el ajuste del dispositivo.`}
+                    </IonNote>
 
                     {/* ── General ─────────────────────────────────────────── */}
                     <IonList inset>
@@ -339,6 +326,58 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                     </IonNote>
                                 </IonLabel>
                             </IonToggle>
+                        </IonItem>
+
+                    </IonList>
+
+                    {/* Aquí SOLO se decide si quieres avisos. Leerlos es otra
+                        cosa y vive en su propio panel, que se abre desde la
+                        campana de la barra superior y desde el raíl de
+                        escritorio (components/NotificacionesModal.jsx). Estuvo
+                        aquí una muestra del aviso y se reportó que no pintaba
+                        nada en Preferencias — es la misma separación que hace
+                        cualquier sistema entre Ajustes y la bandeja. */}
+                    <IonNote className="prefs-nota">
+                        {general.notif
+                            ? 'Los avisos que recibas se leen en la campana de arriba.'
+                            : 'Con los avisos apagados no te llegará nada, ni de mantenimiento ni de propuestas nuevas.'}
+                    </IonNote>
+
+                    {/* ── Mapa y datos ───────────────────────────────────────
+                        Las dos entradas van JUNTAS y bajo una cabecera. Estaban
+                        en dos listas sueltas —una sin título siquiera— y con
+                        otra lista metida en medio, cuando las dos hacen lo
+                        mismo: abrir un modal con ajustes del mapa. Sueltas se
+                        leían como cajones perdidos; agrupadas, como un apartado.
+
+                        Vegetación y capas de datos abren un MODAL propio
+                        (components/AjustesMapaModal.jsx). Se probó como
+                        IonAccordion plegado aquí mismo (empujaba el resto de
+                        Preferencias hacia abajo) y como pantalla con ruta
+                        propia (ver ese archivo: transparencia entre páginas,
+                        arrastre del armazón en escritorio y copias apiladas).
+                        El modal es el mismo gesto que el resto de este panel. */}
+                    <IonList inset>
+                        <IonListHeader>
+                            <IonLabel>Mapa y datos</IonLabel>
+                        </IonListHeader>
+                        <IonItem button detail onClick={() => setAjustesMapaAbierto(true)}>
+                            <IonIcon slot="start" icon={layersOutline} color="medium" aria-hidden="true" />
+                            <IonLabel>
+                                Ajustes avanzados del mapa
+                                <IonNote className="prefs-hint">
+                                    Cómo se ve la vegetación y qué datos se pintan encima.
+                                </IonNote>
+                            </IonLabel>
+                        </IonItem>
+                        <IonItem button detail lines="none" onClick={() => setDescargasAbierto(true)}>
+                            <IonIcon slot="start" icon={cloudDownloadOutline} color="medium" aria-hidden="true" />
+                            <IonLabel>
+                                Relieve por municipio
+                                <IonNote className="prefs-hint">
+                                    Descarga el terreno de tu zona para usarlo en el mapa sin internet.
+                                </IonNote>
+                            </IonLabel>
                         </IonItem>
                     </IonList>
 
@@ -380,13 +419,35 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 step={Math.round(ESCALA_PASO * 100)}
                                 snaps
                                 ticks
-                                pin
-                                pinFormatter={(v) => `${v}%`}
+                                /* Sin `pin`. Su burbuja es un círculo de tamaño
+                                   FIJO en Material —relleno horizontal cero y
+                                   una gota de 26 px dibujada con `::before`, ver
+                                   range.md.css— así que `100%` se sale por los
+                                   lados, y no se puede ensanchar desde fuera:
+                                   `.range-pin` vive en el shadow DOM y este
+                                   componente solo expone las partes `bar` y
+                                   `label`.
+
+                                   Se probó sustituir `IonRange` por un control
+                                   propio con `<input type="range">`. Se
+                                   descartó: dentro del menú, arrastrarlo
+                                   secuestraba el gesto de deslizar el panel y la
+                                   UI se movía entera. `IonRange` bloquea ese
+                                   conflicto con el controlador de gestos de
+                                   Ionic, y reimplementarlo es rehacer lo que el
+                                   componente ya resuelve.
+
+                                   El valor no se pierde: va al lado, en la
+                                   etiqueta de la derecha. Visible siempre, sin
+                                   depender de una burbuja que no cabe. */
                                 value={Math.round(escalaTexto * 100)}
                                 onIonInput={(e) => setEscalaTexto(e.detail.value / 100)}
                             >
                                 <IonLabel slot="start" style={{ fontSize: '0.8rem' }} aria-hidden="true">A</IonLabel>
-                                <IonLabel slot="end" style={{ fontSize: '1.4rem' }} aria-hidden="true">A</IonLabel>
+                                <IonLabel slot="end" aria-hidden="true">
+                                    <span style={{ fontSize: '1.4rem' }}>A</span>
+                                    <span className="prefs-escala-valor">{Math.round(escalaTexto * 100)}%</span>
+                                </IonLabel>
                             </IonRange>
                             {/* SIN badge de porcentaje al lado. Había uno fijo y
                                 sobraba por dos motivos:
@@ -424,7 +485,15 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                         <IonItem>
                             <IonIcon slot="start" icon={textOutline} color="medium" aria-hidden="true" />
                             <IonToggle checked={negrita} onIonChange={(e) => setNegrita(e.detail.checked)}>
-                                Texto en negrita
+                                {/* Con pista, como sus dos vecinos. Era el
+                                    único de los tres sin ella y la fila se veía
+                                    a media altura entre las otras dos. */}
+                                <IonLabel>
+                                    Texto en negrita
+                                    <IonNote className="prefs-hint">
+                                        Engrosa la letra de toda la app sin cambiar su tamaño.
+                                    </IonNote>
+                                </IonLabel>
                             </IonToggle>
                         </IonItem>
 
@@ -441,47 +510,6 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                     </IonNote>
                                 </IonLabel>
                             </IonToggle>
-                        </IonItem>
-                    </IonList>
-
-                    {/* ── Ajustes avanzados del mapa ──────────────────────────
-                        Vegetación y capas de datos abren un MODAL propio
-                        (components/AjustesMapaModal.jsx). Se probó como
-                        IonAccordion plegado aquí mismo (empujaba el resto de
-                        Preferencias hacia abajo) y como pantalla con ruta
-                        propia (ver ese archivo: transparencia entre páginas,
-                        arrastre del armazón en escritorio y copias apiladas).
-                        El modal es el mismo gesto que el resto de este panel. */}
-                    <IonList inset>
-                        <IonItem
-                            button
-                            detail
-                            lines="none"
-                            onClick={() => setAjustesMapaAbierto(true)}
-                        >
-                            <IonIcon slot="start" icon={layersOutline} color="medium" aria-hidden="true" />
-                            <IonLabel>
-                                Ajustes avanzados del mapa
-                                <IonNote className="prefs-hint">
-                                    Cómo se ve la vegetación y qué datos se pintan encima.
-                                </IonNote>
-                            </IonLabel>
-                        </IonItem>
-                    </IonList>
-
-                    {/* ── Datos sin conexión ──────────────────────────────── */}
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Datos sin conexión</IonLabel>
-                        </IonListHeader>
-                        <IonItem button detail lines="none" onClick={() => setDescargasAbierto(true)}>
-                            <IonIcon slot="start" icon={cloudDownloadOutline} color="medium" aria-hidden="true" />
-                            <IonLabel>
-                                Relieve por municipio
-                                <IonNote className="prefs-hint">
-                                    Descarga el terreno de tu zona para usarlo en el mapa sin internet.
-                                </IonNote>
-                            </IonLabel>
                         </IonItem>
                     </IonList>
 

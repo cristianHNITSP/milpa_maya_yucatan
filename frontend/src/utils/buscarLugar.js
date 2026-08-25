@@ -1,3 +1,4 @@
+import { ENTORNO } from './entorno';
 // Buscador de lugares del mapa: municipio, pueblo, comisaría, ciudad...
 // Dos fuentes, cada una para lo que sabe (mismo criterio que arbolesDatos.js
 // con foto+dosel):
@@ -26,7 +27,9 @@
 // arregla el caso real reportado.
 import { GIS_BASE } from './gisRasterDatos';
 
-const PHOTON_URL = 'https://photon.komoot.io/api/';
+// Del entorno (utils/entorno.js): el servicio de búsqueda es un tercero y
+// puede cambiarse o auto-hospedarse sin tocar este archivo.
+const PHOTON_URL = ENTORNO.BUSCADOR_LUGARES;
 
 // Caja de Yucatán (mismo bbox que usa el backend para los rasters — ver
 // backend/app/gis/_helpers.py) — limita Photon a resultados relevantes: sin
@@ -38,7 +41,7 @@ const BBOX_YUCATAN = { lonMin: -90.4, lonMax: -87.5, latMin: 19.5, latMax: 21.7 
 // lo mismo. Se le quita el acento (NFD + quitar marcas combinantes), se pasa
 // a minúsculas y se quita TODO el espacio — no solo se colapsa — porque un
 // espacio de más/de menos es justo el tipo de error que se quiere tolerar.
-function normalizar(texto) {
+export function normalizar(texto) {
     return texto
         .normalize('NFD')
         .replace(/[̀-ͯ]/g, '') // marcas diacríticas combinantes (acentos)
@@ -70,8 +73,11 @@ function distanciaLevenshtein(a, b) {
 }
 
 // ── Catálogo de municipios: una sola descarga, cacheada en memoria ─────────
+// Exportado además de usarse aquí: ProfilePage.jsx lo reutiliza para el
+// <IonSelect> de municipio (antes una lista fija de 6 nombres a mano) — es
+// el mismo catálogo completo, no hace falta pedirlo dos veces por separado.
 let promesaMunicipios = null;
-function municipios() {
+export function municipios() {
     if (!promesaMunicipios) {
         promesaMunicipios = fetch(`${GIS_BASE}/municipios`)
             .then((res) => (res.ok ? res.json() : []))

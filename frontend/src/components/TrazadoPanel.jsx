@@ -99,7 +99,8 @@ const TrazadoPanel = ({ vertices, cerrado, invalido, onDeshacer, onCerrar, onCan
     if (invalido) ayuda = 'Los lados no pueden cruzarse';
     else if (demasiadoGrande) ayuda = `Máximo ${MAX_MECATES_PARCELA.toLocaleString('es-MX')} mecates`;
     else if (vertices.length === 0) ayuda = `Un mecate son ${MECATE_LADO_M} × ${MECATE_LADO_M} metros`;
-    else if (!cerrado && vertices.length >= 3) ayuda = 'Toca la primera esquina para cerrar';
+    // "Unir el trazo" y no "cerrar": ver el botón, más abajo.
+    else if (!cerrado && vertices.length >= 3) ayuda = 'Toca la primera esquina para unir el trazo';
     else ayuda = '\u00A0';
 
     return (
@@ -204,7 +205,19 @@ const TrazadoPanel = ({ vertices, cerrado, invalido, onDeshacer, onCerrar, onCan
                         abierta al invitado, la palabra "Guardar" aquí
                         prometía algo que un invitado no puede hacer todavía
                         en este punto del flujo. */}
-                    {cerrado ? 'Dimensionar' : 'Cerrar'}
+                    {/* "Unir el trazo" y no "Cerrar". Se reportó: "este
+                        mensaje de cerrar no se entiende, ¿cerrar qué?" — y con
+                        razón, por dos motivos a la vez. Uno: "cerrar" es lo que
+                        se le hace a una ventana, no a una línea, así que se
+                        leía como "salir de aquí". Dos: justo al lado hay un
+                        botón que se llama "Salir", o sea que las dos palabras
+                        que más se parecían hacían cosas opuestas.
+
+                        "Unir" dice lo que de verdad pasa: la última esquina se
+                        junta con la primera y el contorno queda cerrado. Es
+                        además lo mismo que dice la pista de arriba, con las
+                        mismas palabras. */}
+                    {cerrado ? 'Dimensionar' : 'Unir el trazo'}
                 </IonButton>
             </div>
             </div>

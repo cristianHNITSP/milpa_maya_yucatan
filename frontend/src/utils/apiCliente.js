@@ -1,3 +1,4 @@
+import { ENTORNO } from './entorno';
 // Cliente HTTP contra la API real. Patrón fijado en docs/CLAUDE.md: el JWT
 // viaja en cookies HttpOnly (el navegador las manda solo, nunca se leen ni
 // se guardan a mano) y la protección es CSRF *double-submit* — el backend
@@ -6,7 +7,17 @@
 // la lea y la reenvíe en la cabecera `X-CSRF-TOKEN` de toda petición que
 // mute estado. No hay "guardar el token" en ningún lado de este archivo —
 // es justo lo que evita el esquema de cookies.
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+// Base del API.
+//
+// Vacía por defecto = MISMO ORIGEN que la app, y el servidor de desarrollo
+// reenvía `/api` al backend (ver el `proxy` en vite.config.js). Así el
+// navegador nunca ve dos sitios distintos y las cookies de sesión no se
+// rechazan por cross-site — pasaba al entrar por `127.0.0.1` en vez de por
+// `localhost`, y también desde el teléfono por IP.
+//
+// `VITE_API_BASE_URL` sigue mandando si está puesta: en producción el API vive
+// en otro dominio y ahí sí hace falta la URL absoluta.
+const API_BASE = ENTORNO.API_BASE;
 
 function leerCookie(nombre) {
     const fila = document.cookie.split('; ').find((f) => f.startsWith(`${nombre}=`));

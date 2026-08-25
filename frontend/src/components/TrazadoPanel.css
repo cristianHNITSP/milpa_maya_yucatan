@@ -178,16 +178,17 @@
    mismo material que ya usa la barra de pestañas de esta app (TabPill.css), así
    que además unifica el lenguaje de los dos elementos flotantes.
 
-   Se conserva un fondo bastante opaco (0.82) porque debajo hay foto satelital
-   de cualquier color y el contraste del texto no puede depender de ella.
+   Material compartido `--surface-glass` + `--fx-lente`, SIN `blur()` (§1.8):
+   el panel vive sobre el mapa, que se redibuja en cada cuadro mientras marcas
+   esquinas, y ahí un desenfoque del fondo se recalcularía entero cada vez. La
+   lente sí se queda: es lo que normaliza la foto satelital de debajo para que
+   el contraste del texto no dependa de ella.
 
    Solo `html.ios`. En Material la superficie sólida es lo correcto. */
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    html.ios .trazado-panel {
-        background: color-mix(in srgb, var(--surface-solid) 82%, transparent);
-        backdrop-filter: saturate(180%) blur(20px);
-        -webkit-backdrop-filter: saturate(180%) blur(20px);
-    }
+html.ios .trazado-panel {
+    background: var(--surface-glass);
+    backdrop-filter: var(--fx-lente);
+    -webkit-backdrop-filter: var(--fx-lente);
 }
 
 /* Reducir movimiento (Accesibilidad y preferencia del sistema): el panel sigue

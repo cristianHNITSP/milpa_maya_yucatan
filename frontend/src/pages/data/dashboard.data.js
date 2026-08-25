@@ -20,8 +20,8 @@ export const dashboard = {
         { id: 'USR-001', nombre: 'Cristian Pech', email: 'cpech@simdes.mx', rol: 'admin', activo: true },
         { id: 'USR-002', nombre: 'Ana Uc', email: 'auc@simdes.mx', rol: 'tecnico', activo: true },
         { id: 'USR-003', nombre: 'Manuel Canul', email: 'mcanul@simdes.mx', rol: 'tecnico', activo: true },
-        { id: 'USR-004', nombre: 'Rosa Dzib', email: 'rdzib@simdes.mx', rol: 'consultor', activo: true },
-        { id: 'USR-005', nombre: 'Jorge Ek', email: 'jek@simdes.mx', rol: 'consultor', activo: false },
+        { id: 'USR-004', nombre: 'Rosa Dzib', email: 'rdzib@simdes.mx', rol: 'agricultor', activo: true },
+        { id: 'USR-005', nombre: 'Jorge Ek', email: 'jek@simdes.mx', rol: 'agricultor', activo: false },
         { id: 'USR-006', nombre: 'Lucía Poot', email: 'lpoot@simdes.mx', rol: 'tecnico', activo: false },
     ],
 

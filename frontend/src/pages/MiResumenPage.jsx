@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     IonAvatar,
     IonCard,
@@ -19,14 +19,19 @@ import {
     IonToolbar,
     IonSegment,
     IonSegmentButton,
+    useIonRouter,
+    IonButton,
+    IonButtons,
+    useIonAlert,
+    useIonToast,
 } from '@ionic/react';
 import {
     leafOutline,
     flashOutline,
     cashOutline,
     documentTextOutline,
-    buildOutline,
     sunnyOutline,
+    chevronForwardOutline,
     waterOutline,
     rainyOutline,
     layersOutline,
@@ -34,15 +39,26 @@ import {
     gridOutline,
     alertCircleOutline,
     checkmarkCircleOutline,
+    trashOutline,
+    refreshOutline,
+    eyeOutline,
+    eyeOffOutline,
 } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import AvatarImg from '../components/ui/AvatarImg';
 import { SkeletonKpis, SkeletonList } from '../components/LoadingSkeletons';
-import { useSimulatedLoad } from '../hooks/useSimulatedLoad';
-import { usuarioResumen, rolLabel, climaMunicipio, reportesRecientes } from './data/miResumen.data';
-import { parcelas, estadoProyectoColor } from './data/mecates.data';
+import { apiFetch } from '../utils/apiCliente';
+import {
+    obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
+    recargarParcelasTrazadas,
+} from '../utils/parcelasGuardadas';
+import {
+    eliminarProyecto, obtenerProyectosEliminados, restaurarProyecto, eliminarProyectoPermanente,
+} from '../utils/dimensionamiento';
+import { ROLES } from './data/perfil.data';
+import { estadoProyectoColor } from './data/mecates.data';
 
 // El estilo del toolbar de segmentos vive en CSS, no aquí: cambia según el modo
 // (iOS = tarjeta flotante con pill; Material = barra a ancho completo con
@@ -50,27 +66,35 @@ import { parcelas, estadoProyectoColor } from './data/mecates.data';
 // y §5.3 del sistema de diseño. La clase `.toolbar-segment` que usan esos
 // selectores la añade Ionic sola a todo IonToolbar que contenga un IonSegment.
 
-// Indicadores derivados de las parcelas del usuario.
-const totalParcelas = parcelas.length;
-const superficieHa = parcelas.reduce((s, p) => s + p.areaM2, 0) / 10000;
-const inversionTotal = parcelas.reduce((s, p) => s + p.propuesta.costoMxn, 0);
-const potenciaTotal = parcelas.reduce((s, p) => s + p.propuesta.potenciaFvKwp, 0);
+// Color por estado de UN PROYECTO calculado (calculos.proyecto_dimensionamiento
+// .estado_proyecto: borrador/calculado/aprobado/instalado) — vocabulario
+// DISTINTO al de `estadoProyectoColor` (que es el de la PARCELA:
+// Borrador/Revisión/Dimensionado), así que no comparten mapa.
+const estadoProyectoDbColor = {
+    borrador: 'medium',
+    calculado: 'primary',
+    aprobado: 'success',
+    instalado: 'success',
+};
+const estadoProyectoDbLabel = {
+    borrador: 'Borrador',
+    calculado: 'Calculado',
+    aprobado: 'Aprobado',
+    instalado: 'Instalado',
+};
 
-// Último proyecto calculado (más reciente dimensionado, para el detalle técnico).
-const ultimoProyecto = parcelas.find((p) => p.estadoProyecto === 'Dimensionado') ?? parcelas[0];
-
-// Conteo por estado de proyecto (para la barra de progreso).
-const porEstado = Object.keys(estadoProyectoColor)
-    .map((estado) => ({ estado, cantidad: parcelas.filter((p) => p.estadoProyecto === estado).length }))
-    .filter((e) => e.cantidad > 0);
-
-// Parcelas con datos insuficientes para calcular (vista operativa técnico/admin).
-const parcelasConAlerta = parcelas.filter((p) => !p.municipio || !p.cultivo || !p.areaM2 || !p.hsp);
-
-const reporteColor = { Propuesta: 'primary', Técnico: 'success', Resumen: 'medium' };
-
-// Tono del chip de rol (par tintado, §4). El color vive en el chip.
-const rolTono = { admin: 'primary', tecnico: 'tertiary', consultor: 'secondary' };
+// "Hace 2 días" / "Ahora" — mismo formateador que ya usa ProfilePage.jsx
+// para las sesiones activas.
+const FORMATO_RELATIVO = new Intl.RelativeTimeFormat('es-MX', { numeric: 'auto' });
+function relativo(iso) {
+    if (!iso) return '';
+    const diffMs = new Date(iso).getTime() - Date.now();
+    const dias = Math.round(diffMs / 86_400_000);
+    if (dias === 0) return 'Hoy';
+    if (Math.abs(dias) < 30) return FORMATO_RELATIVO.format(dias, 'day');
+    const meses = Math.round(dias / 30);
+    return FORMATO_RELATIVO.format(meses, 'month');
+}
 
 // Tamaños tipográficos en rem: el ajuste "Tamaño de texto" de Accesibilidad
 // reescala el font-size de la raíz, y un px fijo se lo salta (§12 del sistema
@@ -105,34 +129,216 @@ const KpiCard = ({ icon, color, value, unit, label }) => (
     </IonCard>
 );
 
-// Métrica compacta del detalle de dimensionamiento.
-const DatoProyecto = ({ icon, color, label, value, unit }) => (
+// Métrica compacta del detalle de dimensionamiento. Sin dato, un "—" a secas
+// no dice nada (reportado: "no me dice nada") — cada llamada explica POR QUÉ
+// falta ese dato en concreto (`sinDato`), con un texto genérico solo como
+// último recurso si a alguna no se le pasó uno específico.
+const DatoProyecto = ({ icon, color, label, value, unit, sinDato = 'Sin dato disponible' }) => (
     <IonCol size="6">
         <IonItem lines="none" className="ion-no-padding">
             <IonIcon slot="start" icon={icon} color={color} />
             <IonLabel>
                 <IonNote>{label}</IonNote>
-                <h3 style={{ fontWeight: 600 }}>{value}{unit && <IonText color="medium"> {unit}</IonText>}</h3>
+                {value != null ? (
+                    <h3 style={{ fontWeight: 600 }}>{value}{unit && <IonText color="medium"> {unit}</IonText>}</h3>
+                ) : (
+                    <p className="ion-text-wrap" style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                        {sinDato}
+                    </p>
+                )}
             </IonLabel>
         </IonItem>
     </IonCol>
 );
 
-// Segmentos visibles según el rol del usuario. La vista operativa (Alertas) es
-// exclusiva de técnico/admin — el consultor solo ve lectura rápida sin acciones críticas.
-const puedeVerOperativo = usuarioResumen.rol === 'tecnico' || usuarioResumen.rol === 'admin';
-const SEGMENTOS = [
-    { value: 'resumen', label: 'Resumen', icon: leafOutline },
-    { value: 'proyecto', label: 'Proyecto', icon: flashOutline },
-    { value: 'clima', label: 'Clima', icon: sunnyOutline },
-    { value: 'reportes', label: 'Reportes', icon: documentTextOutline },
-    ...(puedeVerOperativo ? [{ value: 'alertas', label: 'Alertas', icon: alertCircleOutline }] : []),
-];
-
 const MiResumenPage = () => {
-    const { esInvitado } = useAuth();
+    const { esInvitado, perfil, puedeAdministrar } = useAuth();
     const [segmento, setSegmento] = useState('resumen');
-    const [cargando, handleRefresh] = useSimulatedLoad();
+    const [presentAlert] = useIonAlert();
+    const [presentToast] = useIonToast();
+
+    // Proyectos eliminados (soft delete) — vista propia dentro de
+    // "Reportes", nunca mezclada con Auditoría (que aquí ni existe para un
+    // usuario final).
+    const [verEliminadosProyectos, setVerEliminadosProyectos] = useState(false);
+    const [proyectosElim, setProyectosElim] = useState([]);
+    const [cargandoProyectosElim, setCargandoProyectosElim] = useState(false);
+
+    // Parcelas reales — mismo pub-sub que Mis Parcelas (utils/parcelasGuardadas.js).
+    const [parcelas, setParcelas] = useState(obtenerParcelasTrazadas);
+    const [cargandoParcelas, setCargandoParcelas] = useState(parcelasTrazadasCargando);
+    useEffect(() => onCambioParcelasTrazadas((lista, cargandoLista) => {
+        setParcelas(lista);
+        setCargandoParcelas(cargandoLista);
+    }), []);
+
+    // Proyectos calculados y guardados (GET /api/calculos/proyectos) — de
+    // aquí salen potencia/inversión totales y el "Último proyecto calculado".
+    const [proyectos, setProyectos] = useState([]);
+    const [cargandoProyectos, setCargandoProyectos] = useState(true);
+    const cargarProyectos = useCallback(() => apiFetch('/api/calculos/proyectos')
+        .then(({ proyectos: p }) => setProyectos(p))
+        .catch(() => setProyectos([]))
+        .finally(() => setCargandoProyectos(false)), []);
+
+    // Mismo motivo del `Promise.resolve().then(...)` que ya usa
+    // `cargarClima` más abajo: setState diferido para no dispararse
+    // síncrono desde el cuerpo del efecto que lo llama.
+    const cargarProyectosElim = () =>
+        Promise.resolve().then(() => setCargandoProyectosElim(true))
+            .then(() => obtenerProyectosEliminados())
+            .then(setProyectosElim)
+            .catch(() => setProyectosElim([]))
+            .finally(() => setCargandoProyectosElim(false));
+
+    const eliminarProyectoAccion = (p) =>
+        presentAlert({
+            header: 'Eliminar proyecto',
+            message: `"${p.nombre_proyecto}" pasará a "Eliminados". Se puede restaurar después.`,
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar',
+                    role: 'destructive',
+                    handler: async () => {
+                        try {
+                            await eliminarProyecto(p.id);
+                            setProyectos((prev) => prev.filter((x) => x.id !== p.id));
+                            presentToast({ message: 'Proyecto eliminado.', duration: 2000, color: 'success' });
+                        } catch (err) {
+                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                        }
+                    },
+                },
+            ],
+        });
+
+    const restaurarProyectoAccion = async (p) => {
+        try {
+            await restaurarProyecto(p.id);
+            setProyectosElim((prev) => prev.filter((x) => x.id !== p.id));
+            cargarProyectos();
+            presentToast({ message: 'Proyecto restaurado.', duration: 2000, color: 'success' });
+        } catch (err) {
+            presentToast({ message: err.data?.error || 'No se pudo restaurar.', duration: 2600, color: 'danger' });
+        }
+    };
+
+    const eliminarProyectoPermanenteAccion = (p) =>
+        presentAlert({
+            header: 'Eliminar permanentemente',
+            message: `Esto borra "${p.nombre_proyecto}" para siempre. No se puede deshacer.`,
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar para siempre',
+                    role: 'destructive',
+                    handler: async () => {
+                        try {
+                            await eliminarProyectoPermanente(p.id);
+                            setProyectosElim((prev) => prev.filter((x) => x.id !== p.id));
+                            presentToast({ message: 'Eliminado permanentemente.', duration: 2000, color: 'success' });
+                        } catch (err) {
+                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                        }
+                    },
+                },
+            ],
+        });
+
+    // Clima del municipio — el del perfil si lo tiene; si no, el de su
+    // primera parcela (varios usuarios de prueba tienen parcelas pero no
+    // llenaron el municipio en Mi Perfil).
+    // Para llevar al usuario a donde puede RESOLVER lo que le falta: un estado
+    // vacío que solo describe el hueco lo deja a él buscando la pantalla.
+    const router = useIonRouter();
+
+    const municipioIdClima = perfil?.municipio_id ?? parcelas[0]?.municipio_id ?? null;
+    const [clima, setClima] = useState(null);
+    const [cargandoClima, setCargandoClima] = useState(true);
+    // Sin `setCargandoClima(true)` al principio a propósito (mismo patrón que
+    // ProfilePage.jsx::cargarResumen): ya arranca en `true` por el useState
+    // de arriba para el primer montaje, y la rama "sin municipio" se resuelve
+    // en un `.then()` en vez de en línea — un setState síncrono alcanzable
+    // directo desde el cuerpo de un efecto dispara
+    // react-hooks/set-state-in-effect.
+    const cargarClima = useCallback((municipioId) => {
+        if (!municipioId) {
+            return Promise.resolve().then(() => {
+                setClima(null);
+                setCargandoClima(false);
+            });
+        }
+        return apiFetch(`/api/calculos/clima-municipio?municipio_id=${municipioId}`)
+            .then(setClima)
+            .catch(() => setClima(null))
+            .finally(() => setCargandoClima(false));
+    }, []);
+
+    useEffect(() => {
+        if (esInvitado) return;
+        recargarParcelasTrazadas();
+        cargarProyectos();
+    }, [esInvitado, cargarProyectos]);
+    // Aparte: depende de `municipioIdClima`, que solo se conoce una vez que
+    // `perfil` o `parcelas` ya llegaron — un efecto propio evita pedirlo de
+    // más (cargarClima no cambia de identidad, pero municipioIdClima sí).
+    useEffect(() => {
+        if (esInvitado) return;
+        cargarClima(municipioIdClima);
+    }, [esInvitado, municipioIdClima, cargarClima]);
+    useEffect(() => {
+        if (segmento === 'reportes' && verEliminadosProyectos) cargarProyectosElim();
+    }, [segmento, verEliminadosProyectos]);
+
+    const cargando = cargandoParcelas || cargandoProyectos || cargandoClima;
+
+    const handleRefresh = async (event) => {
+        await Promise.all([recargarParcelasTrazadas(), cargarProyectos(), cargarClima(municipioIdClima)]);
+        event?.detail?.complete?.();
+    };
+
+    // Indicadores derivados de las parcelas + proyectos reales del usuario.
+    const totalParcelas = parcelas.length;
+    const superficieHa = useMemo(() => parcelas.reduce((s, p) => s + (p.areaM2 || 0), 0) / 10000, [parcelas]);
+    const potenciaTotal = useMemo(() => proyectos.reduce((s, p) => s + (p.potencia_fv_kwp || 0), 0), [proyectos]);
+    const inversionTotal = useMemo(() => proyectos.reduce((s, p) => s + (p.costo_total_mxn || 0), 0), [proyectos]);
+
+    // Conteo por estado de PARCELA (Borrador/Revisión/Dimensionado/Inactivo)
+    // para la barra de progreso — mismo vocabulario que Mis Parcelas.
+    const porEstado = useMemo(() => Object.keys(estadoProyectoColor)
+        .map((estado) => ({ estado, cantidad: parcelas.filter((p) => p.estadoProyecto === estado).length }))
+        .filter((e) => e.cantidad > 0), [parcelas]);
+
+    // Último proyecto calculado (el backend ya los manda ordenados por
+    // fecha, más reciente primero) + la parcela a la que pertenece, para
+    // mostrar cultivo/municipio junto al detalle técnico.
+    const ultimoProyecto = proyectos[0] ?? null;
+    const parcelaDelUltimo = useMemo(() => {
+        if (!ultimoProyecto) return null;
+        return parcelas.find((p) => Number(p.id.split('-')[1]) === ultimoProyecto.parcela_id) ?? null;
+    }, [ultimoProyecto, parcelas]);
+
+    // Parcelas trazadas que todavía no se dimensionaron — vista operativa
+    // para técnico/admin, mismo permiso que ya decide el resto de la app
+    // (AuthContext.jsx::puedeAdministrar, AdminResumenPage.jsx).
+    const parcelasSinDimensionar = useMemo(
+        () => parcelas.filter((p) => p.estadoProyecto === 'Borrador'),
+        [parcelas],
+    );
+
+    const SEGMENTOS = [
+        { value: 'resumen', label: 'Resumen', icon: leafOutline },
+        { value: 'proyecto', label: 'Proyecto', icon: flashOutline },
+        { value: 'clima', label: 'Clima', icon: sunnyOutline },
+        { value: 'reportes', label: 'Reportes', icon: documentTextOutline },
+        ...(puedeAdministrar ? [{ value: 'alertas', label: 'Alertas', icon: alertCircleOutline }] : []),
+    ];
+
+    // Mismo criterio que ProfilePage.jsx/PreferenciasMenu.jsx: el rol no es
+    // información de interés para quien traza sus propias parcelas.
+    const mostrarRol = perfil && perfil.rol !== 'agricultor';
+    const rol = perfil ? (ROLES[perfil.rol] ?? { label: perfil.rol, tono: 'medium' }) : null;
 
     // Sin cuenta no hay resumen: todo lo de esta pantalla (parcelas, proyectos,
     // clima de TU municipio) cuelga de un usuario. Ver ui/RequiereCuenta.
@@ -155,7 +361,7 @@ const MiResumenPage = () => {
             <IonList inset className="lq-enter">
                 <IonItem lines="none">
                     <IonAvatar slot="start">
-                        <AvatarImg alt="Avatar" src={usuarioResumen.avatar} cargando={cargando} />
+                        <AvatarImg alt="Avatar" src={perfil?.avatar_url ?? 'https://ionicframework.com/docs/img/demos/avatar.svg'} cargando={cargando} />
                     </IonAvatar>
                     <IonLabel>
                         {cargando ? (
@@ -165,14 +371,14 @@ const MiResumenPage = () => {
                             </>
                         ) : (
                             <>
-                                <h2>Hola, {usuarioResumen.nombre.split(' ')[0]}</h2>
-                                <IonNote>{usuarioResumen.municipio}</IonNote>
+                                <h2>Hola, {(perfil?.nombre || 'agricultor').split(' ')[0]}</h2>
+                                <IonNote>{perfil?.municipio ?? 'Sin municipio registrado'}</IonNote>
                             </>
                         )}
                     </IonLabel>
-                    {!cargando && (
-                        <IonChip slot="end" className={`chip-tint chip-tint--${rolTono[usuarioResumen.rol] ?? 'primary'}`}>
-                            {rolLabel[usuarioResumen.rol]}
+                    {!cargando && mostrarRol && (
+                        <IonChip slot="end" className={`chip-tint chip-tint--${rol.tono}`}>
+                            {rol.label}
                         </IonChip>
                     )}
                 </IonItem>
@@ -204,7 +410,7 @@ const MiResumenPage = () => {
                 cargando ? (
                     <>
                         <SkeletonKpis count={4} />
-                        <SkeletonList title="Mis proyectos" rows={porEstado.length} />
+                        <SkeletonList title="Mis proyectos" rows={3} />
                     </>
                 ) : (
                     <>
@@ -225,21 +431,33 @@ const MiResumenPage = () => {
                             </IonRow>
                         </IonGrid>
 
-                        <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Mis proyectos</IonLabel>
-                            </IonListHeader>
-                            {porEstado.map((e, i) => (
-                                <IonItem key={e.estado} lines={i === porEstado.length - 1 ? 'none' : 'full'}>
-                                    <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoColor[e.estado]} />
-                                    <IonLabel>
-                                        <h3>{e.estado}</h3>
-                                        <IonProgressBar value={e.cantidad / totalParcelas} color={estadoProyectoColor[e.estado]} style={{ marginTop: 8 }} />
+                        {totalParcelas === 0 ? (
+                            <IonList inset>
+                                <IonItem lines="none">
+                                    <IonIcon slot="start" icon={leafOutline} color="medium" />
+                                    <IonLabel className="ion-text-wrap">
+                                        Todavía no tienes parcelas
+                                        <IonNote> traza una desde Mis Parcelas para ver tu resumen aquí.</IonNote>
                                     </IonLabel>
-                                    <IonNote slot="end">{e.cantidad}</IonNote>
                                 </IonItem>
-                            ))}
-                        </IonList>
+                            </IonList>
+                        ) : (
+                            <IonList inset>
+                                <IonListHeader>
+                                    <IonLabel>Mis proyectos</IonLabel>
+                                </IonListHeader>
+                                {porEstado.map((e, i) => (
+                                    <IonItem key={e.estado} lines={i === porEstado.length - 1 ? 'none' : 'full'}>
+                                        <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoColor[e.estado]} />
+                                        <IonLabel>
+                                            <h3>{e.estado}</h3>
+                                            <IonProgressBar value={e.cantidad / totalParcelas} color={estadoProyectoColor[e.estado]} style={{ marginTop: 8 }} />
+                                        </IonLabel>
+                                        <IonNote slot="end">{e.cantidad}</IonNote>
+                                    </IonItem>
+                                ))}
+                            </IonList>
+                        )}
                     </>
                 )
             )}
@@ -248,33 +466,88 @@ const MiResumenPage = () => {
             {segmento === 'proyecto' && (
                 cargando ? (
                     <SkeletonList title="Último proyecto calculado" rows={4} />
-                ) : ultimoProyecto && (
+                ) : ultimoProyecto ? (
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Último proyecto calculado</IonLabel>
                             <IonNote slot="end" style={{ paddingInlineEnd: 16 }}>
-                                <IonChip color={estadoProyectoColor[ultimoProyecto.estadoProyecto]} outline>
-                                    <IonLabel>{ultimoProyecto.estadoProyecto}</IonLabel>
+                                <IonChip color={estadoProyectoDbColor[ultimoProyecto.estado_proyecto] ?? 'medium'} outline>
+                                    <IonLabel>{estadoProyectoDbLabel[ultimoProyecto.estado_proyecto] ?? ultimoProyecto.estado_proyecto}</IonLabel>
                                 </IonChip>
                             </IonNote>
                         </IonListHeader>
                         <IonItem lines="full">
                             <IonIcon slot="start" icon={leafOutline} color="success" />
                             <IonLabel>
-                                <h3 style={{ fontWeight: 600 }}>{ultimoProyecto.nombre}</h3>
-                                <IonNote>{ultimoProyecto.cultivo} en {ultimoProyecto.municipio}</IonNote>
+                                <h3 style={{ fontWeight: 600 }}>{ultimoProyecto.nombre_proyecto}</h3>
+                                <IonNote>
+                                    {parcelaDelUltimo
+                                        ? (parcelaDelUltimo.municipio
+                                            ? `${parcelaDelUltimo.cultivo} en ${parcelaDelUltimo.municipio}`
+                                            : parcelaDelUltimo.cultivo)
+                                        : 'Parcela'}
+                                </IonNote>
                             </IonLabel>
                         </IonItem>
                         <IonGrid className="ion-padding-horizontal">
                             <IonRow>
-                                <DatoProyecto icon={waterOutline} color="primary" label="Déficit hídrico" value={ultimoProyecto.propuesta.deficitM3Dia} unit="m³/día" />
-                                <DatoProyecto icon={layersOutline} color="medium" label="CDT" value={ultimoProyecto.propuesta.cdtM} unit="m" />
-                                <DatoProyecto icon={flashOutline} color="warning" label="Potencia FV" value={ultimoProyecto.propuesta.potenciaFvKwp} unit="kWp" />
-                                <DatoProyecto icon={gridOutline} color="primary" label="Paneles" value={ultimoProyecto.propuesta.numPaneles} />
-                                <DatoProyecto icon={hardwareChipOutline} color="medium" label="Bomba" value={ultimoProyecto.propuesta.bomba} />
-                                <DatoProyecto icon={cashOutline} color="success" label="Costo estimado" value={`$${ultimoProyecto.propuesta.costoMxn.toLocaleString('es-MX')}`} />
+                                <DatoProyecto
+                                    icon={waterOutline} color="primary" label="Déficit hídrico"
+                                    value={ultimoProyecto.deficit_m3_dia} unit="m³/día"
+                                    sinDato="No se pudo calcular el déficit hídrico de este proyecto"
+                                />
+                                <DatoProyecto
+                                    icon={layersOutline} color="medium" label="CDT"
+                                    value={ultimoProyecto.cdt_m} unit="m"
+                                    sinDato="No se pudo calcular la carga dinámica total"
+                                />
+                                <DatoProyecto
+                                    icon={flashOutline} color="warning" label="Potencia FV"
+                                    value={ultimoProyecto.potencia_fv_kwp} unit="kWp"
+                                    sinDato="No se pudo calcular la potencia fotovoltaica"
+                                />
+                                <DatoProyecto
+                                    icon={gridOutline} color="primary" label="Paneles"
+                                    value={ultimoProyecto.num_paneles}
+                                    sinDato="Ningún panel del catálogo calza con esta potencia"
+                                />
+                                <DatoProyecto
+                                    icon={hardwareChipOutline} color="medium" label="Bomba"
+                                    value={ultimoProyecto.bomba}
+                                    sinDato="Ninguna bomba del catálogo calza con este proyecto"
+                                />
+                                <DatoProyecto
+                                    icon={cashOutline} color="success" label="Costo estimado"
+                                    value={ultimoProyecto.costo_total_mxn != null ? `$${ultimoProyecto.costo_total_mxn.toLocaleString('es-MX')}` : null}
+                                    sinDato="Sin equipo seleccionado, no hay costo que estimar"
+                                />
                             </IonRow>
                         </IonGrid>
+                    </IonList>
+                ) : (
+                    <IonList inset>
+                        <IonListHeader>
+                            <IonLabel>Último proyecto calculado</IonLabel>
+                        </IonListHeader>
+                        <IonItem lines="none">
+                            <IonIcon slot="start" icon={flashOutline} color="medium" />
+                            <IonLabel className="ion-text-wrap">
+                                Aún no calculas ningún proyecto
+                                <IonNote> abre una parcela en Mis Parcelas y dimensiónala.</IonNote>
+                            </IonLabel>
+                            {/* El estado vacío LLEVA a donde se resuelve. Decir
+                                qué falta sin decir dónde arreglarlo deja al
+                                usuario buscando la pantalla por su cuenta. */}
+                            <IonButton
+                                slot="end"
+                                fill="clear"
+                                size="small"
+                                onClick={() => router.push('/Parcelas', 'forward')}
+                            >
+                                Ir a Mis Parcelas
+                                <IonIcon slot="end" icon={chevronForwardOutline} />
+                            </IonButton>
+                        </IonItem>
                     </IonList>
                 )
             )}
@@ -282,100 +555,185 @@ const MiResumenPage = () => {
             {/* Clima: resumen climático del municipio (promedios históricos) */}
             {segmento === 'clima' && (
                 cargando ? (
-                    <SkeletonList title={`Clima de ${climaMunicipio.municipio.split(',')[0]}`} rows={4} />
-                ) : (
+                    <SkeletonList title="Clima de tu municipio" rows={4} />
+                ) : clima ? (
                     <IonList inset>
                         <IonListHeader>
-                            <IonLabel>Clima de {climaMunicipio.municipio.split(',')[0]}</IonLabel>
+                            <IonLabel>Clima de {clima.municipio ?? 'tu municipio'}</IonLabel>
                         </IonListHeader>
                         <IonGrid>
                             <IonRow>
-                                <DatoProyecto icon={sunnyOutline} color="warning" label="HSP" value={climaMunicipio.hsp} unit="h" />
-                                <DatoProyecto icon={waterOutline} color="primary" label="ET0" value={climaMunicipio.et0MmDia} unit="mm/día" />
-                                <DatoProyecto icon={rainyOutline} color="primary" label="Precipitación" value={climaMunicipio.precipitacionMm} unit="mm/mes" />
-                                <DatoProyecto icon={layersOutline} color="medium" label="Nivel freático" value={climaMunicipio.nivelFreaticoM} unit="m" />
+                                <DatoProyecto
+                                    icon={sunnyOutline} color="warning" label="HSP"
+                                    value={clima.hsp} unit="h"
+                                    sinDato="Sin datos de irradiación para tu municipio"
+                                />
+                                <DatoProyecto
+                                    icon={waterOutline} color="primary" label="ET0"
+                                    value={clima.et0_mm_dia} unit="mm/día"
+                                    sinDato="Sin datos de evapotranspiración para tu municipio"
+                                />
+                                <DatoProyecto
+                                    icon={rainyOutline} color="primary" label="Precipitación"
+                                    value={clima.precipitacion_mm} unit="mm/mes"
+                                    sinDato="Sin datos de precipitación para tu municipio"
+                                />
+                                <DatoProyecto
+                                    icon={layersOutline} color="medium" label="Nivel freático"
+                                    value={clima.nivel_freatico_m} unit="m"
+                                    sinDato="Sin pozos con mediciones registradas cerca de tu municipio"
+                                />
                             </IonRow>
                         </IonGrid>
+                    </IonList>
+                ) : (
+                    <IonList inset>
+                        <IonListHeader>
+                            <IonLabel>Clima</IonLabel>
+                        </IonListHeader>
+                        <IonItem lines="none">
+                            <IonIcon slot="start" icon={sunnyOutline} color="medium" />
+                            <IonLabel className="ion-text-wrap">
+                                Falta un municipio para saber tu clima
+                                <IonNote> agrégalo en Mi Perfil o traza una parcela con municipio.</IonNote>
+                            </IonLabel>
+                            <IonButton
+                                slot="end"
+                                fill="clear"
+                                size="small"
+                                onClick={() => router.push('/perfil', 'forward')}
+                            >
+                                Elegir municipio
+                                <IonIcon slot="end" icon={chevronForwardOutline} />
+                            </IonButton>
+                        </IonItem>
                     </IonList>
                 )
             )}
 
-            {/* Reportes: trazabilidad + mantenimiento sugerido */}
-            {segmento === 'reportes' && (
-                cargando ? (
-                    <>
-                        <SkeletonList title="Reportes recientes" rows={reportesRecientes.length} />
-                        <SkeletonList title="Mantenimiento sugerido" rows={parcelas.length} />
-                    </>
-                ) : (
-                    <>
-                        <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Reportes recientes</IonLabel>
-                            </IonListHeader>
-                            {reportesRecientes.map((r, i) => (
-                                <IonItem key={r.id} lines={i === reportesRecientes.length - 1 ? 'none' : 'full'}>
-                                    <IonIcon slot="start" icon={documentTextOutline} color={reporteColor[r.tipo] ?? 'medium'} />
-                                    <IonLabel>
-                                        <h3>{r.parcela}</h3>
-                                        <IonNote>{r.fecha}</IonNote>
-                                    </IonLabel>
-                                    <IonChip slot="end" color={reporteColor[r.tipo] ?? 'medium'} outline>
-                                        <IonLabel>{r.tipo}</IonLabel>
-                                    </IonChip>
-                                </IonItem>
-                            ))}
-                        </IonList>
-
-                        <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Mantenimiento sugerido</IonLabel>
-                            </IonListHeader>
-                            {parcelas.map((p, i) => (
-                                <IonItem key={p.id} lines={i === parcelas.length - 1 ? 'none' : 'full'}>
-                                    <IonIcon slot="start" icon={buildOutline} color="medium" />
-                                    <IonLabel>
-                                        <h3>{p.nombre}</h3>
-                                        <IonNote>Limpieza de paneles</IonNote>
-                                    </IonLabel>
-                                    <IonChip slot="end" color="medium">
-                                        <IonLabel>cada {p.mantenimientoDias} días</IonLabel>
-                                    </IonChip>
-                                </IonItem>
-                            ))}
-                        </IonList>
-
-                        <IonNote className="ion-text-center" style={{ display: 'block', padding: '4px 16px 24px', fontSize: '0.75rem' }}>
-                            El intervalo de mantenimiento es una estimación basada en la climatología del municipio.
-                        </IonNote>
-                    </>
-                )
-            )}
-
-            {/* Alertas: vista operativa (solo técnico/admin) — parcelas sin datos suficientes */}
-            {segmento === 'alertas' && puedeVerOperativo && (
-                cargando ? (
-                    <SkeletonList title="Alertas de parcelas" rows={2} />
+            {/* Reportes: los proyectos calculados, con trazabilidad de fecha/estado
+                — y su propia vista de "Eliminados" (soft delete). */}
+            {segmento === 'reportes' && verEliminadosProyectos && (
+                cargandoProyectosElim ? (
+                    <SkeletonList title="Proyectos eliminados" rows={2} />
                 ) : (
                     <IonList inset>
                         <IonListHeader>
-                            <IonLabel>Alertas de parcelas</IonLabel>
+                            <IonLabel>Proyectos eliminados</IonLabel>
+                            <IonButtons slot="end">
+                                <IonButton onClick={() => setVerEliminadosProyectos(false)}>
+                                    <IonIcon slot="start" icon={eyeOutline} />
+                                    Ver proyectos
+                                </IonButton>
+                            </IonButtons>
                         </IonListHeader>
-                        {parcelasConAlerta.length === 0 ? (
+                        {proyectosElim.length === 0 && (
+                            <IonItem lines="none">
+                                <IonNote>No hay proyectos eliminados.</IonNote>
+                            </IonItem>
+                        )}
+                        {proyectosElim.map((p, i) => (
+                            <IonItem key={p.id} lines={i === proyectosElim.length - 1 ? 'none' : 'full'}>
+                                <IonLabel>
+                                    <h3 style={{ fontWeight: 600 }}>{p.nombre_proyecto}</h3>
+                                    <IonNote>{relativo(p.created_at)}</IonNote>
+                                </IonLabel>
+                                <IonButtons slot="end">
+                                    <IonButton onClick={() => restaurarProyectoAccion(p)}>
+                                        <IonIcon slot="start" icon={refreshOutline} />
+                                        Restaurar
+                                    </IonButton>
+                                    <IonButton color="danger" onClick={() => eliminarProyectoPermanenteAccion(p)}>
+                                        <IonIcon slot="start" icon={trashOutline} />
+                                        Eliminar
+                                    </IonButton>
+                                </IonButtons>
+                            </IonItem>
+                        ))}
+                    </IonList>
+                )
+            )}
+
+            {segmento === 'reportes' && !verEliminadosProyectos && (
+                cargando ? (
+                    <SkeletonList title="Proyectos calculados" rows={3} />
+                ) : proyectos.length === 0 ? (
+                    <IonList inset>
+                        <IonListHeader>
+                            <IonLabel>Proyectos calculados</IonLabel>
+                            <IonButtons slot="end">
+                                <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                    <IonIcon slot="start" icon={eyeOffOutline} />
+                                    Eliminados
+                                </IonButton>
+                            </IonButtons>
+                        </IonListHeader>
+                        <IonItem lines="none">
+                            <IonIcon slot="start" icon={documentTextOutline} color="medium" />
+                            <IonLabel className="ion-text-wrap">Aún no tienes proyectos calculados.</IonLabel>
+                        </IonItem>
+                    </IonList>
+                ) : (
+                    <IonList inset>
+                        <IonListHeader>
+                            <IonLabel>Proyectos calculados</IonLabel>
+                            <IonButtons slot="end">
+                                <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                    <IonIcon slot="start" icon={eyeOffOutline} />
+                                    Eliminados
+                                </IonButton>
+                            </IonButtons>
+                        </IonListHeader>
+                        {proyectos.map((p, i) => (
+                            <IonItem key={p.id} lines={i === proyectos.length - 1 ? 'none' : 'full'}>
+                                <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
+                                <IonLabel>
+                                    <h3>{p.nombre_proyecto}</h3>
+                                    <IonNote>{relativo(p.created_at)}</IonNote>
+                                </IonLabel>
+                                <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
+                                    <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
+                                </IonChip>
+                                <IonButton
+                                    slot="end"
+                                    fill="clear"
+                                    color="danger"
+                                    onClick={() => eliminarProyectoAccion(p)}
+                                    aria-label={`Eliminar ${p.nombre_proyecto}`}
+                                >
+                                    <IonIcon slot="icon-only" icon={trashOutline} />
+                                </IonButton>
+                            </IonItem>
+                        ))}
+                    </IonList>
+                )
+            )}
+
+            {/* Alertas: vista operativa (solo técnico/admin) — parcelas trazadas
+                que todavía no se dimensionaron. */}
+            {segmento === 'alertas' && puedeAdministrar && (
+                cargando ? (
+                    <SkeletonList title="Parcelas sin dimensionar" rows={2} />
+                ) : (
+                    <IonList inset>
+                        <IonListHeader>
+                            <IonLabel>Parcelas sin dimensionar</IonLabel>
+                        </IonListHeader>
+                        {parcelasSinDimensionar.length === 0 ? (
                             <IonItem lines="none">
                                 <IonIcon slot="start" icon={checkmarkCircleOutline} color="success" />
                                 <IonLabel>
-                                    <h3>Sin alertas</h3>
-                                    <IonNote>Todas tus parcelas tienen los datos necesarios para calcular.</IonNote>
+                                    <h3>Sin pendientes</h3>
+                                    <IonNote>Todas las parcelas ya tienen un proyecto calculado.</IonNote>
                                 </IonLabel>
                             </IonItem>
                         ) : (
-                            parcelasConAlerta.map((p, i) => (
-                                <IonItem key={p.id} lines={i === parcelasConAlerta.length - 1 ? 'none' : 'full'}>
+                            parcelasSinDimensionar.map((p, i) => (
+                                <IonItem key={p.id} lines={i === parcelasSinDimensionar.length - 1 ? 'none' : 'full'}>
                                     <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
                                     <IonLabel>
                                         <h3>{p.nombre}</h3>
-                                        <IonNote>Faltan datos para calcular el dimensionamiento</IonNote>
+                                        <IonNote>Falta calcular el sistema de riego</IonNote>
                                     </IonLabel>
                                 </IonItem>
                             ))

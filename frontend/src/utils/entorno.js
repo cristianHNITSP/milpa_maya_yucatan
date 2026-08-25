@@ -1,0 +1,126 @@
+/**
+ * Configuración de entorno del frontend — punto ÚNICO.
+ *
+ * Antes cada módulo leía `import.meta.env` por su cuenta, o directamente traía
+ * la URL del servicio escrita a mano en medio del código: el buscador de
+ * lugares, el geocodificador inverso, las teselas de satélite, las de relieve,
+ * el servidor de glifos. Eso tiene tres problemas, y los tres se pagan tarde:
+ *
+ *   1. No se puede cambiar sin recompilar. Si mañana el proyecto se auto-hospeda
+ *      un servidor de teselas, hay que buscar la URL por seis archivos.
+ *   2. No se puede saber qué necesita la app para arrancar. No hay una lista.
+ *   3. Falla EN SILENCIO. Una variable ausente daba `undefined` metido en una
+ *      plantilla de texto, así que se pedía `https://undefined/...` y lo que se
+ *      veía era un mapa en blanco, no un error.
+ *
+ * ── Fail fast ───────────────────────────────────────────────────────────────
+ * Lo que este módulo hace distinto: si falta algo REQUERIDO, la app no arranca.
+ * Lanza en cuanto se importa, con la lista completa de lo que falta y dónde
+ * ponerlo. Es el mismo criterio que el `requiredEnv` del backend y el de RSBO
+ * (los `config/index.js` de cada servicio): más vale un error ruidoso en el arranque
+ * que una pantalla a medias que nadie sabe explicar.
+ *
+ * ── Qué es "requerido" y qué no ─────────────────────────────────────────────
+ * Requerido = sin esto la app no funciona, punto. Opcional = degrada una
+ * función pero el resto sigue en pie (el token de Cesium, por ejemplo: sin él
+ * el mapa 3D pierde el relieve, pero el mapa sigue).
+ *
+ * Los valores por defecto SOLO existen para servicios públicos y gratuitos que
+ * no requieren cuenta. Nada con credencial tiene valor por defecto: eso sería
+ * hornear un secreto en el código.
+ */
+
+/** Cada entrada declara de dónde sale, si hace falta y qué pasa si no está. */
+const DEFINICION = {
+    // ── API propia ──────────────────────────────────────────────────────────
+    // Vacía = mismo origen (el proxy de Vite en dev, Nginx en producción). Por
+    // eso NO es requerida: la ausencia es un valor válido y significativo.
+    API_BASE: { env: 'VITE_API_BASE_URL', defecto: '' },
+
+    // ── Mapa base ───────────────────────────────────────────────────────────
+    TESELAS_SATELITE: {
+        env: 'VITE_TESELAS_SATELITE',
+        defecto: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile',
+    },
+    TESELAS_ROTULOS: {
+        env: 'VITE_TESELAS_ROTULOS',
+        defecto: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile',
+    },
+    TESELAS_TOPO: {
+        env: 'VITE_TESELAS_TOPO',
+        defecto: 'https://{s}.tile.opentopomap.org',
+    },
+    TESELAS_RELIEVE: {
+        env: 'VITE_TESELAS_RELIEVE',
+        defecto: 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium',
+    },
+    GLIFOS: {
+        env: 'VITE_GLIFOS',
+        defecto: 'https://tiles.openfreemap.org/fonts',
+    },
+
+    // ── Geocodificación ─────────────────────────────────────────────────────
+    BUSCADOR_LUGARES: { env: 'VITE_BUSCADOR_LUGARES', defecto: 'https://photon.komoot.io/api/' },
+    GEOCODIFICADOR_INVERSO: {
+        env: 'VITE_GEOCODIFICADOR_INVERSO',
+        defecto: 'https://nominatim.openstreetmap.org/reverse',
+    },
+
+    // ── Credenciales de terceros ────────────────────────────────────────────
+    // Sin valor por defecto A PROPÓSITO: una clave escrita en el código es una
+    // clave filtrada. Opcionales porque cada una degrada solo su función.
+    CESIUM_ION_TOKEN: { env: 'VITE_CESIUM_ION_TOKEN', defecto: '', degrada: 'el relieve 3D del mapa' },
+    GOOGLE_MAPS_API_KEY: { env: 'VITE_GOOGLE_MAPS_API_KEY', defecto: '', degrada: 'la vista "Foto 3D"' },
+};
+
+const leer = (clave) => {
+    const { env, defecto } = DEFINICION[clave];
+    const valor = import.meta.env[env];
+    return valor === undefined || valor === '' ? defecto : valor;
+};
+
+/**
+ * Variables sin las que la app NO puede arrancar.
+ *
+ * Hoy la lista está vacía y eso es correcto, no un descuido: todo lo que la app
+ * necesita para funcionar tiene o un valor por defecto público, o un significado
+ * válido cuando está vacío (`API_BASE` vacía = mismo origen).
+ *
+ * Existe igual, con su comprobación puesta, porque el día que se añada algo
+ * imprescindible —una clave de un proveedor de pago, el dominio de un servidor
+ * propio— basta con nombrarlo aquí para que la app se niegue a arrancar sin él,
+ * en vez de descubrirlo por una pantalla en blanco.
+ */
+const REQUERIDAS = [];
+
+const faltantes = REQUERIDAS.filter((clave) => !leer(clave));
+if (faltantes.length > 0) {
+    const detalle = faltantes.map((c) => `  · ${DEFINICION[c].env}`).join('\n');
+    throw new Error(
+        `[ENTORNO] Faltan variables obligatorias:\n${detalle}\n\n`
+        + 'Ponlas en frontend/.env (hay una plantilla en frontend/.env.example) '
+        + 'y reinicia el servidor de desarrollo.',
+    );
+}
+
+/**
+ * Avisa de lo OPCIONAL que falta. No detiene nada — por definición la app
+ * funciona sin ello— pero deja dicho en la consola qué función queda mermada,
+ * que es justo lo que antes había que adivinar.
+ *
+ * Solo en desarrollo: en producción un aviso en consola no lo lee nadie y sí lo
+ * lee cualquiera que abra las herramientas.
+ */
+if (import.meta.env.DEV) {
+    for (const [clave, def] of Object.entries(DEFINICION)) {
+        if (def.degrada && !leer(clave)) {
+            console.warn(`[ENTORNO] Sin ${def.env}: no funcionará ${def.degrada}.`);
+        }
+    }
+}
+
+export const ENTORNO = Object.fromEntries(
+    Object.keys(DEFINICION).map((clave) => [clave, leer(clave)]),
+);
+
+export default ENTORNO;

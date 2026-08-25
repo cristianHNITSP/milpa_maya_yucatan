@@ -174,12 +174,19 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                                         max={80}
                                         step={5}
                                         snaps
-                                        pin
-                                        pinFormatter={(v) => `${v}%`}
+                                        /* Sin `pin`: su burbuja es un círculo de
+                                           tamaño fijo en Material y el
+                                           porcentaje se le sale. El valor va en
+                                           la etiqueta de la derecha, siempre
+                                           visible. Ver el comentario largo en
+                                           PreferenciasMenu.jsx. */
                                         value={Math.round(rasterCapa.opacidad * 100)}
                                         onIonInput={(e) => establecerRasterOpacidad(e.detail.value / 100)}
                                     >
                                         <IonLabel slot="start" style={{ fontSize: '0.75rem' }}>Opacidad</IonLabel>
+                                        <IonLabel slot="end" className="prefs-escala-valor">
+                                            {Math.round(rasterCapa.opacidad * 100)}%
+                                        </IonLabel>
                                     </IonRange>
                                 </IonItem>
                             </div>

@@ -38,18 +38,18 @@ export const CREDITOS = [
                 capa: BASE_LAYERS.TOPO,
             },
             {
-                // "edificios" ya no en el detalle: por defecto vienen de
-                // Overture (ver MapView.jsx::FUENTE_EDIFICIOS) — esta fuente
-                // sigue dando calles/agua/verde/rótulos siempre.
+                // Calles/agua/rótulos/POI ya NO vienen de aquí (antes tiles
+                // vectoriales remotos de OpenFreeMap, ~900-970ms por tile
+                // medidos en vivo — ver el comentario grande en
+                // MapView.jsx::sources) — ahora es PMTiles propio generado
+                // con datos de OSM (backend/scripts/osm_calles.py), ya
+                // cubierto por el crédito "OpenStreetMap" de arriba. Sigue
+                // usándose SOLO para la tipografía de los rótulos
+                // (`glyphs` en MapView.jsx), de ahí que el crédito se quede,
+                // con el detalle actualizado.
                 nombre: 'OpenFreeMap',
-                detalle: 'Tiles vectoriales (calles, agua) · sin llave',
+                detalle: 'Tipografía de los rótulos del mapa · sin llave',
                 url: 'https://openfreemap.org/',
-                capa: BASE_LAYERS.CIUDAD3D,
-            },
-            {
-                nombre: 'OpenMapTiles',
-                detalle: 'Esquema de datos vectorial · licencia BSD',
-                url: 'https://openmaptiles.org/',
                 capa: BASE_LAYERS.CIUDAD3D,
             },
             {

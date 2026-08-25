@@ -452,6 +452,27 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     lista.sort((p, q) => p.d - q.d);
     const elegidos = lista.slice(0, maxChunksPara());
 
+    // ── Precarga del dosel para el siguiente anillo ──────────────────────
+    // `lista` ya trae, GRATIS, las teselas del margen (`MARGEN_VISTA`) que
+    // no entraron en `elegidos` por tope de presupuesto (`maxChunksPara`) —
+    // hoy se tiraban sin más. Un paneo corto las vuelve a pedir dentro de
+    // ese mismo margen, así que vale la pena adelantar SOLO su dato de
+    // dosel (`superficieDoselCompartida` — descarga+decodifica+ruido, sin
+    // el cómputo de candidatos/árboles, que si de verdad hiciera falta
+    // llegaría con `chunkCacheado` de todos modos) mientras el usuario
+    // sigue mirando la vista actual. Sin awaitear nada: si no se usa nunca,
+    // solo costó ancho de banda de fondo; si se usa, la tesela ya está
+    // caliente en `cacheSuperficie` (doselSuperficie.js) cuando de verdad
+    // haga falta.
+    //
+    // Tope chico (8) y no todo el remanente: sigue siendo ancho de banda
+    // de verdad, y de sobra para cubrir el borde inmediato sin competir con
+    // los fetches de `elegidos`, que sí bloquean lo que se ve ahora mismo.
+    const PRECARGA_ANILLO = 8;
+    for (const { x, y } of lista.slice(maxChunksPara(), maxChunksPara() + PRECARGA_ANILLO)) {
+        superficieDoselCompartida(z, x, y).catch(() => {});
+    }
+
     // Reparto del presupuesto PONDERADO por cercanía, NO uniforme entre
     // todas las teselas elegidas. `elegidos` ya viene ordenado del más
     // cercano al más lejano (por el `.sort()` de arriba).

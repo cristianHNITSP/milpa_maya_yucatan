@@ -1,5 +1,8 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { apiFetch } from '../utils/apiCliente';
+import { cargarCatalogos } from '../utils/catalogos';
+import { cargarPrimerosPasos } from '../utils/primerosPasos';
+import { ROLES_ADMIN } from '../pages/data/perfil.data';
 
 const AuthContext = createContext(null);
 
@@ -10,13 +13,15 @@ const AuthContext = createContext(null);
 // que no hay nada que el servidor pueda contestar por él.
 const CLAVE_INVITADO = 'sesion-invitado';
 
-// Roles con acceso al panel de Administración. Se declara aquí, junto a la
-// sesión, para que no haya dos listas que puedan discrepar.
+// Roles con acceso al panel de Administración — ROLES_ADMIN se importa de
+// pages/data/perfil.data.js (derivado de ROLES[clave].administra), no se
+// vuelve a declarar aquí: antes esta lista vivía SOLO en este archivo y
+// AdminResumenPage.jsx tenía la suya propia para roles asignables
+// (ROLES_ASIGNABLES) — dos listas que podían discrepar sin que nada avisara.
 //
 // ⚠️ Esto solo decide qué se PINTA. No es un control de acceso: el filtro real
 // lo tiene que imponer la API en cada endpoint, porque el cliente es
 // manipulable (ver el aviso del provider).
-const ROLES_ADMIN = ['admin', 'tecnico'];
 
 /**
  * Sesión de la app. Tres estados posibles:
@@ -57,6 +62,24 @@ export const AuthProvider = ({ children }) => {
     // hay sesión hasta que /api/auth/me conteste (ver el efecto de abajo).
     const [cargandoSesion, setCargandoSesion] = useState(() => !eraInvitado());
 
+    // Catálogos de cultivo/método de riego (utils/catalogos.js) — se piden
+    // UNA vez al arrancar la app, con o sin sesión: los endpoints son
+    // públicos a propósito, porque hasta un invitado trazando una parcela
+    // necesita ver los chips de cultivo (ver PintorMecates.jsx).
+    useEffect(() => { cargarCatalogos(); }, []);
+
+    // Primeros pasos (utils/primerosPasos.js) — se recalculan cada vez que
+    // cambia la sesión: login, registro, logout (perfil → null, limpia los
+    // avisos) y también cuando ProfilePage.jsx actualiza el perfil en
+    // memoria (actualizarPerfil, más abajo), que es justo el momento en que
+    // el paso "Completa tu información" puede dejar de aplicar.
+    useEffect(() => {
+        cargarPrimerosPasos(
+            sesion?.tipo === 'usuario' ? sesion.perfil : null,
+            sesion?.tipo === 'invitado',
+        );
+    }, [sesion]);
+
     useEffect(() => {
         // El invitado ya quedó resuelto en el estado inicial de arriba —
         // nada que hacer aquí, y sobre todo, no llamar a /api/auth/me: no
@@ -77,15 +100,17 @@ export const AuthProvider = ({ children }) => {
     }, []);
 
     /**
+     * @param {string} identificador correo O username — el backend acepta
+     * cualquiera de los dos (ver LoginSchema/login() en auth/routes.py).
      * @returns {Promise<{ ok: true } | { ok: false, error: string }>} el error
      * viene en español y listo para pintar; la pantalla de acceso no traduce
      * nada.
      */
-    const iniciarSesion = useCallback(async (correo, password) => {
+    const iniciarSesion = useCallback(async (identificador, password, recordar = true) => {
         try {
             const { user } = await apiFetch('/api/auth/login', {
                 method: 'POST',
-                body: JSON.stringify({ email: String(correo || '').trim().toLowerCase(), password }),
+                body: JSON.stringify({ identificador: String(identificador || '').trim(), password, recordar }),
             });
             setSesion({ tipo: 'usuario', perfil: user });
             return { ok: true };
@@ -101,6 +126,47 @@ export const AuthProvider = ({ children }) => {
             // El backend YA responde así (A07); aquí solo se respeta.
             return { ok: false, error: 'Correo o contraseña incorrectos.' };
         }
+    }, []);
+
+    /** @returns {Promise<{ ok: true } | { ok: false, error: string }>} */
+    const registrarse = useCallback(async (nombre, apellidoPaterno, apellidoMaterno, correo, password, aceptaDatos) => {
+        try {
+            const { user } = await apiFetch('/api/auth/register', {
+                method: 'POST',
+                body: JSON.stringify({
+                    nombre: String(nombre || '').trim(),
+                    apellido_paterno: String(apellidoPaterno || '').trim() || null,
+                    apellido_materno: String(apellidoMaterno || '').trim() || null,
+                    email: String(correo || '').trim().toLowerCase(),
+                    password,
+                    // Consentimiento del aviso de datos. El servidor lo exige
+                    // (RegisterSchema) y guarda la fecha y la versión aceptada,
+                    // así que no basta con que la casilla frene el formulario:
+                    // tiene que VIAJAR o no queda constancia de nada.
+                    acepta_datos: aceptaDatos === true,
+                }),
+            });
+            setSesion({ tipo: 'usuario', perfil: user });
+            return { ok: true };
+        } catch (err) {
+            if (err.status === 409) {
+                return { ok: false, error: 'Ese correo ya tiene una cuenta.' };
+            }
+            // 400 trae el detalle de marshmallow (p. ej. "contraseña muy
+            // corta") — es un mensaje seguro de mostrar tal cual, no filtra
+            // nada sensible, solo reglas de formato ya visibles en el form.
+            const detalle = err.data?.detalle;
+            const primerError = detalle && Object.values(detalle)[0]?.[0];
+            return { ok: false, error: primerError || 'No se pudo crear la cuenta. Intenta de nuevo.' };
+        }
+    }, []);
+
+    // Actualiza el perfil en memoria tras un PATCH /api/auth/me exitoso
+    // (ProfilePage.jsx) — sin esto, el resto de la app (PreferenciasMenu.jsx,
+    // el chip de rol) seguiría mostrando los datos de antes de guardar
+    // hasta la próxima recarga.
+    const actualizarPerfil = useCallback((user) => {
+        setSesion((s) => (s?.tipo === 'usuario' ? { ...s, perfil: user } : s));
     }, []);
 
     const entrarComoInvitado = useCallback(() => {
@@ -158,9 +224,11 @@ export const AuthProvider = ({ children }) => {
         puedeAdministrar:
             sesion?.tipo === 'usuario' && ROLES_ADMIN.includes(sesion.perfil?.rol),
         iniciarSesion,
+        registrarse,
+        actualizarPerfil,
         entrarComoInvitado,
         cerrarSesion,
-    }), [sesion, cargandoSesion, iniciarSesion, entrarComoInvitado, cerrarSesion]);
+    }), [sesion, cargandoSesion, iniciarSesion, registrarse, actualizarPerfil, entrarComoInvitado, cerrarSesion]);
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

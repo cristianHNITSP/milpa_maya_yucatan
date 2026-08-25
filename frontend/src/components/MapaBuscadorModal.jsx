@@ -163,7 +163,13 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                     resultados"), nunca los dos a la vez. */}
                 {!buscando && texto.trim().length === 0 && recientes.length > 0 && (
                     <IonList inset>
-                        <IonItem lines="full" className="ion-no-padding">
+                        {/* Sin `ion-no-padding`: esa clase le quita al item TODO el
+                            relleno, incluido el de arranque, y el rótulo quedaba
+                            pegado al filo de la tarjeta —casi desbordándose,
+                            reportado con captura— mientras las filas de debajo sí
+                            respetaban el margen. Se veía torcido justo donde una
+                            cabecera tiene que alinear con lo que encabeza. */}
+                        <IonItem lines="full">
                             <IonLabel color="medium">Recientes</IonLabel>
                             <IonButton fill="clear" size="small" onClick={limpiarRecientes}>
                                 <IonIcon slot="icon-only" icon={trashOutline} aria-label="Borrar recientes" />

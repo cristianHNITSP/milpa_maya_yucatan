@@ -157,17 +157,19 @@
     animation: leyenda-aparece 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
-/* Vidrio de iOS: una tarjeta flotante sobre contenido, en iOS, es translúcida
-   y desenfoca lo de detrás — mismo material que el panel de trazado y la barra
-   de pestañas. Se conserva bastante opacidad porque debajo hay foto satelital
-   de cualquier color y el contraste del texto no puede depender de ella. */
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    html.ios .leyenda-veg,
-    html.ios .leyenda-veg--plegada {
-        background: color-mix(in srgb, var(--surface-solid) 82%, transparent);
-        backdrop-filter: saturate(180%) blur(20px);
-        -webkit-backdrop-filter: saturate(180%) blur(20px);
-    }
+/* Vidrio de iOS: una tarjeta flotante sobre contenido, en iOS, es translúcida —
+   mismo material que el panel de trazado y la barra de pestañas.
+
+   Material compartido `--surface-glass` + `--fx-lente`, SIN `blur()` (§1.8):
+   flota sobre el mapa, que se redibuja en cada cuadro al hacer paneo o zoom, y
+   un desenfoque del fondo se recalcularía entero 60 veces por segundo. La
+   lente sí se queda: normaliza la foto de debajo para que el contraste del
+   texto no dependa de ella. */
+html.ios .leyenda-veg,
+html.ios .leyenda-veg--plegada {
+    background: var(--surface-glass);
+    backdrop-filter: var(--fx-lente);
+    -webkit-backdrop-filter: var(--fx-lente);
 }
 
 @media (prefers-reduced-motion: reduce) {

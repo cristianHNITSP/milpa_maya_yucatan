@@ -197,7 +197,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                                 <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
                                     {capasDescargadas
                                         ? `Disponibles sin conexión (${formatoKB(capasTamano)})`
-                                        : 'Del mes actual, para todo el estado — para verlas en el mapa sin internet.'}
+                                        : 'Del mes actual, para todo el estado. Para verlas en el mapa sin internet.'}
                                 </IonNote>
                             )}
                         </IonLabel>
@@ -224,8 +224,8 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                             <p>
                                 Descarga el relieve de un municipio para verlo en el mapa sin internet. Puedes
                                 marcar hasta {MAX_MUNICIPIOS_ACTIVOS} a la vez
-                                (<IonIcon icon={checkboxOutline} style={{ verticalAlign: '-2px' }} />) — útil si
-                                tu parcela cae en el borde entre dos municipios: el relieve se ve continuo
+                                (<IonIcon icon={checkboxOutline} style={{ verticalAlign: '-2px' }} />). Es útil
+                                si tu parcela cae en el borde entre dos municipios: el relieve se ve continuo
                                 entre los que marques, en vez de cortarse en la línea municipal.
                             </p>
                         </IonLabel>

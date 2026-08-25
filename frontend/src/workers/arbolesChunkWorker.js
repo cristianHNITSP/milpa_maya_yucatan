@@ -49,7 +49,10 @@
 import { superficieDosel } from '../utils/doselSuperficie';
 import { esquinaTile, azar, verdor, ALTURA_MINIMA, separacionPara, factorEscalaPorZoom } from '../utils/arbolesGeom';
 
-const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile';
+// La URL llega por mensaje desde el hilo principal (ver arbolesWorkerPool):
+// un worker no puede importar `utils/entorno.js`, que depende de
+// `import.meta.env`, sin arrastrar la validación entera a cada hilo.
+let ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile';
 
 // Mismo tope y misma técnica (AbortController real) que tenía
 // arbolesDatos.js — ver el comentario grande que había ahí para el porqué
