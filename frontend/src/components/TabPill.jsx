@@ -35,6 +35,21 @@ import './TabPill.css';
  *        se movió la pastilla, para que la transición de página acompañe el
  *        gesto en vez de entrar siempre por el mismo lado.
  */
+// Cada cuánto se comprueba que la barra no se haya movido. NO es la
+// frecuencia de la animación —esa la lleva el muelle a 60 fps—, solo la de
+// reenganchar la capa si la página se reacomodó (teclado, rotación).
+// Medirlo en cada frame forzaba un recálculo de layout 60 veces por
+// segundo de forma permanente, que es lo que hacía sentir la pastilla
+// pesada en iOS.
+const CHEQUEO_BARRA_MS = 200;
+
+// Paso de la simulación: 1/60 s. NO es "la animación va a 60 fps" — es el
+// tamaño del salto de física. El bucle da los pasos que hagan falta según
+// el tiempo real transcurrido, así que en una pantalla de 120 Hz se pinta
+// más fino y en una que pierde frames se pierde suavidad, pero la
+// animación siempre tarda lo mismo en asentar.
+const PASO_MS = 1000 / 60;
+
 const TabPill = ({ activeIndex, onSelect }) => {
     const { reducirMovimiento } = useAccessibility();
 
@@ -69,6 +84,11 @@ const TabPill = ({ activeIndex, onSelect }) => {
         sobreX: 0,
         escalaX: 1, escalaY: 1, origen: '50%',
         raf: null,
+        // Reloj del muelle: `tsPrev` es el timestamp del frame anterior y
+        // `acumulado` el tiempo pendiente de simular. Con ellos la física va
+        // por TIEMPO y no por frames — ver el bucle.
+        tsPrev: 0,
+        acumulado: 0,
         montado: false,
         // `plano` se lee desde el bucle, así que se refleja aquí para no tener
         // que recrear el bucle cuando el usuario cambia la preferencia.
@@ -238,11 +258,36 @@ const TabPill = ({ activeIndex, onSelect }) => {
             if (w) est.destinoW = w;
         };
 
-        const bucle = () => {
+        const bucle = (ts = 0) => {
             const STIFF = 0.20;
             const DAMP = 0.74;
 
             if (est.pdown) destinoDesdeGesto();
+
+            // Cuántos pasos de física tocan en este frame.
+            //
+            // Antes se daba EXACTAMENTE UNO por frame, dando por hecho 60 fps.
+            // Con esa suposición, un dispositivo que pierde frames no ve la
+            // animación "entrecortada": la ve EN CÁMARA LENTA — el muelle
+            // avanza lo mismo por frame, así que a 30 fps tarda el doble en
+            // llegar. Eso es lo que se sentía como "va muy atrasado, tiene
+            // mucho delay" en iOS, y ninguna optimización de render lo
+            // arreglaba porque el problema no era el pintado sino el reloj.
+            //
+            // Ahora los pasos se derivan del tiempo transcurrido, así que la
+            // animación tarda LO MISMO en asentar vaya el aparato a 120, 60 o
+            // 30 fps: al perder frames pierde suavidad, nunca velocidad.
+            //
+            // El paso sigue siendo de 1/60 s y la matemática del muelle no se
+            // toca: a 60 fps sale un paso por frame, o sea el tacto es
+            // idéntico al de la referencia (DynamicTabs.vue de RSBOApp).
+            const dt = est.tsPrev ? ts - est.tsPrev : PASO_MS;
+            est.tsPrev = ts;
+            // Tope de 4 pasos: al volver de segundo plano o tras un tirón
+            // largo del hilo principal, `dt` puede valer segundos. Sin tope,
+            // el bucle intentaría ponerse al día con cientos de pasos en un
+            // solo frame y provocaría justo el tirón que se quiere evitar.
+            est.acumulado = Math.min(est.acumulado + dt, PASO_MS * 4);
 
             const prevX = est.pos;
             const prevW = est.posW;
@@ -256,12 +301,15 @@ const TabPill = ({ activeIndex, onSelect }) => {
             // retraso elástico ES la sensación del componente, y quitarlo lo
             // dejaba seco. La referencia de tacto es el original, no una idea
             // mía de lo que debería sentirse.
-            est.vel = (est.vel + (est.destinoX - est.pos) * STIFF) * DAMP;
-            est.pos += est.vel;
-            est.velW = (est.velW + (est.destinoW - est.posW) * STIFF) * DAMP;
-            est.posW += est.velW;
-            est.tironV = (est.tironV + (est.destinoTiron - est.tiron) * STIFF) * DAMP;
-            est.tiron += est.tironV;
+            while (est.acumulado >= PASO_MS) {
+                est.acumulado -= PASO_MS;
+                est.vel = (est.vel + (est.destinoX - est.pos) * STIFF) * DAMP;
+                est.pos += est.vel;
+                est.velW = (est.velW + (est.destinoW - est.posW) * STIFF) * DAMP;
+                est.posW += est.velW;
+                est.tironV = (est.tironV + (est.destinoTiron - est.tiron) * STIFF) * DAMP;
+                est.tiron += est.tironV;
+            }
 
             // Modo plano: el muelle CONDUCE igual (misma aceleración, misma
             // sensación), pero no se pasa de largo — en cuanto cruzaría el
@@ -319,6 +367,11 @@ const TabPill = ({ activeIndex, onSelect }) => {
                 est.escalaX = 1; est.escalaY = 1; est.origen = '50%';
                 pintar();
                 est.raf = null;
+                // Se olvida el reloj: si no, al volver a arrancar el `dt`
+                // sería "todo el tiempo que estuvo quieta" y el muelle
+                // pegaría un salto.
+                est.tsPrev = 0;
+                est.acumulado = 0;
                 return;
             }
             est.raf = requestAnimationFrame(bucle);
@@ -489,11 +542,28 @@ const TabPill = ({ activeIndex, onSelect }) => {
         // en el DOM cuando algo cambió de verdad: en reposo no invalida estilo.
         let rafSync = null;
         let ultimo = '';
-        const vigilar = () => {
+        let ultimoChequeo = 0;
+        const vigilar = (ts = 0) => {
             rafSync = requestAnimationFrame(vigilar);
             // Con overlay abierto la capa está oculta por CSS: no hay nada que
             // medir y forzar layout sería trabajo tirado.
             if (document.body.classList.contains('backdrop-no-scroll')) return;
+
+            // NO se mide en cada frame. `getBoundingClientRect` obliga al
+            // navegador a recalcular layout ahí mismo, y hacerlo 60 veces por
+            // segundo PARA SIEMPRE —aunque nada se mueva— era el grueso del
+            // tirón que se notaba en iOS: además, cuando el muelle estaba
+            // pintando, esta lectura caía justo después de sus escrituras y
+            // forzaba un layout síncrono por frame (layout thrashing).
+            //
+            // Lo que se vigila aquí es que la BARRA no se haya movido, y la
+            // barra solo se mueve en un reacomodo de la página (teclado,
+            // rotación, cambio de orientación) — no mientras la pastilla
+            // viaja. Comprobarlo unas 5 veces por segundo la reengancha sin
+            // que se note y deja el hilo principal libre para el muelle.
+            if (ts - ultimoChequeo < CHEQUEO_BARRA_MS) return;
+            ultimoChequeo = ts;
+
             const bar = barra();
             if (!bar) return;
             const r = bar.getBoundingClientRect();

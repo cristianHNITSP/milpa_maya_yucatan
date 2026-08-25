@@ -108,7 +108,13 @@ html.ios body.backdrop-no-scroll .tabpill-layer:not(:has(.tabpill.is-dragging)) 
         inset 0 1px 0 rgba(255, 255, 255, 0.55),
         inset 0 0 0 0.5px rgba(255, 255, 255, 0.40);
     pointer-events: none;
-    will-change: left, width, transform;
+    /* Solo `transform`. Antes decía `left, width, transform`: `will-change`
+       sobre propiedades de LAYOUT no le sirve de nada al navegador (no se
+       pueden componer, hay que recalcular layout igual) y a cambio deja la
+       pastilla promovida a su propia capa permanentemente. Con un
+       `backdrop-filter` encima, esa capa extra se re-filtra sin motivo
+       incluso con la pastilla quieta. */
+    will-change: transform;
 
     /* SIN transición en left/width/transform, y es importante: el bucle de
        físicas (TabPill.jsx) ya escribe esas tres propiedades CADA FRAME. Una
