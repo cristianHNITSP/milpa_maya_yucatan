@@ -1,0 +1,86 @@
+# docker-compose.override.yml — sólo desarrollo local (Docker Compose la carga
+# automáticamente junto con docker-compose.yml). Publica el API en localhost
+# para que las tools/HTML y los tests directos puedan llegar al backend sin
+# pasar por Nginx. En producción, NO copiar este archivo al servidor.
+# sudo systemctl stop docker containerd docker.socket
+# sudo systemctl start docker containerd docker.socket
+
+
+services:
+  # La base de datos, accesible solo desde esta máquina, para poder abrirla
+  # con un cliente (pgAdmin, psql, DBeaver) mientras se desarrolla. En
+  # producción no se publica ni en localhost: se entra por
+  # `docker compose exec simdes-db psql`.
+  simdes-db:
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  simdes-api:
+    # Código montado en caliente: el recargador de Flask ve los cambios sin
+    # reconstruir. Vive AQUÍ y no en docker-compose.yml porque en producción
+    # lo que debe correr es la imagen construida y verificada — montar el
+    # árbol del host encima la deja de adorno (y con ella su `--chown`, sus
+    # exclusiones de .dockerignore y la garantía de que lo desplegado es lo
+    # que se construyó). Mismo criterio que simdes-frontend.
+    #
+    # `:-./backend` como valor por defecto a propósito: sin él, un .env sin
+    # CODE_VOLUME rompe TODO el compose con "invalid spec: :/app: empty
+    # section between colons", que no dice nada sobre qué falta.
+    volumes:
+      - ${CODE_VOLUME:-./backend}:/app
+    ports:
+      # 0.0.0.0 y no 127.0.0.1: publicar en todas las interfaces es lo que
+      # permite que el teléfono, en la misma wifi, llegue al API en
+      # http://<ip-de-tu-pc>:5000. Con 127.0.0.1 el puerto solo existía dentro
+      # de esta máquina y desde el móvil la conexión se rechazaba.
+      #
+      # Qué implica, para tenerlo presente: cualquiera en la misma red puede
+      # alcanzar el API de desarrollo. En una red de casa es lo que se quiere;
+      # en una wifi compartida (cafetería, campus, coworking) conviene volver a
+      # "127.0.0.1:5000:5000" al terminar.
+      #
+      # Este archivo es SOLO desarrollo y no debe copiarse al servidor, así que
+      # esto no afecta a producción — allí manda Nginx (perfil `prod`).
+      - "0.0.0.0:5000:5000"
+
+  simdes-frontend:
+    # Código montado en caliente: es lo que hace que Vite recargue al guardar.
+    # Vive AQUÍ y no en docker-compose.yml porque en producción el target
+    # `prod` ya trae los estáticos compilados dentro de la imagen y montar el
+    # código fuente encima no aporta nada.
+    volumes:
+      - ./frontend:/app
+      # Volumen con nombre para node_modules: sin esto, el bind mount de
+      # arriba taparía el node_modules instalado DENTRO de la imagen Linux
+      # con el del host — mismo gotcha clásico de Node+Docker (binarios
+      # nativos de esbuild/rollup compilados para el SO equivocado).
+      - frontend_node_modules:/app/node_modules
+    ports:
+      # Mismo razonamiento que simdes-api arriba: 0.0.0.0 para que el
+      # teléfono en la misma wifi llegue a Vite.
+      #
+      # Host 5174, NO 5173: el puerto 5173 en este host ya lo tiene tomado
+      # el contenedor `rsboapp-frontend-dev` de otro proyecto (confirmado en
+      # vivo: "port is already allocated" al intentar publicar 5173) — se
+      # decidió NO tocar ese otro contenedor y correr SIMDES en 5174 en su
+      # lugar. Adentro del contenedor Vite sigue escuchando en su puerto de
+      # siempre (5173, ver Dockerfile/vite.config.js); Docker mapea el 5174
+      # externo al 5173 interno, así que no hace falta cambiar nada de la
+      # config de Vite — el HMR funciona igual porque el navegador ya
+      # conectó por el 5174 y ahí mismo intenta reconectar el websocket.
+      #
+      # Para acceder: http://localhost:5174 (PC) o http://<ip-de-tu-pc>:5174
+      # (teléfono en la misma wifi) — y hay que abrir el 5174 en ufw, no el
+      # 5173 (ese lo sigue usando rsboapp).
+      - "0.0.0.0:5174:5173"
+
+  # Worker y beat corren el MISMO código que el API; en desarrollo también
+  # deben recargarlo del host, o una tarea de Celery se quedaría ejecutando
+  # la versión de la última construcción.
+  simdes-worker:
+    volumes:
+      - ${CODE_VOLUME:-./backend}:/app
+
+  simdes-beat:
+    volumes:
+      - ${CODE_VOLUME:-./backend}:/app

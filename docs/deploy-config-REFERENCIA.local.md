@@ -48,17 +48,41 @@ a medias).
 | `POSTGRES_PASSWORD` | Su contraseña | `openssl rand -base64 32` |
 | `POSTGRES_DB` | Nombre de la base | — |
 | `CORS_ORIGINS` | Dominios permitidos, separados por coma | `https://tu-dominio` |
+| `DOMINIO` | El dominio público, **sin** `https://` | `simdes.ejemplo.mx` |
 
 > `DATABASE_URL` debe coincidir con los tres `POSTGRES_*`: son la misma base
 > vista desde dos sitios. Si no cuadran, el API arranca y falla en la primera
 > consulta.
+
+> `DOMINIO` alimenta el `server_name` de Nginx **y** la prueba de humo, así que
+> tiene que ser el mismo valor que el host de `CORS_ORIGINS` (allí con esquema,
+> aquí sin él). No tiene valor por defecto a propósito: un default tipo
+> `localhost` haría que el smoke pasara contra un `server_name` que en el
+> dominio real no responde — justo el fallo que esa prueba existe para atrapar.
+
+#### Cómo llega el dominio a Nginx
+
+`backend/nginx/nginx.conf` **ya no existe en el repo**: ahora es
+`nginx.conf.template` y se monta en `/etc/nginx/templates/`. La imagen oficial
+de Nginx corre `envsubst` sobre todo lo que hay ahí al arrancar, así que
+`${SIMDES_DOMINIO}` queda resuelto antes de que Nginx lea nada.
+
+El detalle que importa: `docker-compose.yml` fija
+`NGINX_ENVSUBST_FILTER: "^SIMDES_"`. **Sin ese filtro, `envsubst` sustituiría
+también las variables PROPIAS de Nginx** (`$host`, `$remote_addr`,
+`$proxy_add_x_forwarded_for`…), que quedarían vacías y dejarían la
+configuración inservible — el proxy perdería el `Host` y el `X-Forwarded-For`.
+Por eso toda variable nuestra en la plantilla lleva el prefijo `SIMDES_`.
+
+Comprobado en la imagen real: con el filtro puesto, `server_name` sale
+sustituido, las 12 variables de Nginx sobreviven intactas y `nginx -t` pasa.
 
 ### 1.2 `.env` — opcionales
 
 | Variable | Por defecto | Para qué |
 |---|---|---|
 | `FLASK_ENV` | lo fija `docker-compose.prod.yml` | Si lo pones a mano en `.env`, **gana el `.env`**. `deploy.sh` aborta si no es `production`: con `development` la app queda con DEBUG activo, cookies sin `Secure` y CORS abierto |
-| `CODE_VOLUME` | `./backend` | Solo desarrollo |
+| `CODE_VOLUME` | `./backend` | **Solo desarrollo.** Qué se monta sobre `/app` para recargar en caliente. En producción no se monta nada: corre la imagen |
 | `ENABLE_SWAGGER` | `false` | Documentación de la API. En producción, apagada |
 | `ENABLE_ADMIN_PANEL` | `false` | Panel Flask-Admin. Si se enciende, **restringir `/admin` por IP en Nginx** |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | vacías | Correo saliente |
@@ -92,6 +116,13 @@ como `build.args`, no como variables del contenedor.
 4. **Migra** (`flask db upgrade`). Va después de levantar (necesita la base
    viva) y antes de verificar: una migración pendiente deja la app
    respondiendo 500 en cuanto alguien toca la tabla que falta.
+
+   Las migraciones **viajan dentro de la imagen**. No siempre fue así:
+   `backend/.dockerignore` excluía `migrations/versions/`, de modo que la
+   imagen de producción no traía ninguna (comprobado: 24 en el repo, 0 en la
+   imagen). Alembic sin revisiones no da error — "actualiza" a cero y sigue.
+   Pasaba desapercibido porque el bind-mount del código reponía lo que
+   faltaba; al quitar ese mount, el fallo habría sido una base sin migrar.
 5. **Verifica en dos niveles**, y esto no es ceremonia:
    - *Salud*: el API llega a `healthy`.
    - *Humo*: HTTP real a través de Nginx — que `/` sirva la app y
@@ -121,6 +152,13 @@ Internet ──► 443 ──► simdes-nginx ──┬── /            ─�
 
 Topes de memoria en `docker-compose.prod.yml`: API 1 GB, Postgres 1.5 GB,
 worker 768 MB, beat 256 MB, frontend y Nginx 128 MB cada uno.
+
+**Nada de código se monta por volumen en producción** — ni backend ni
+frontend. Lo que corre es la imagen que se construyó y se verificó; montar el
+árbol del host encima la dejaría de adorno y haría que lo desplegado no sea
+necesariamente lo que se construyó. El bind-mount de `/app` existe solo en
+`docker-compose.override.yml`, que es de desarrollo y no debe llegar al
+servidor.
 
 El frontend se **proxea**, no se monta como volumen: el target `prod` de
 `frontend/Dockerfile` ya compila con Vite y sirve con su propio Nginx (gzip
@@ -204,9 +242,13 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml \
 
 | Síntoma | Dónde mirar |
 |---|---|
-| El dominio da 404 | ¿Existe `location /` en `backend/nginx/nginx.conf`? ¿`simdes-frontend` levantó? |
+| El dominio da 404 | ¿Existe `location /` en `backend/nginx/nginx.conf.template`? ¿`simdes-frontend` levantó? |
+| El dominio da 404 en el dominio real pero funciona en `localhost` | `DOMINIO` del `.env` ≠ `server_name`. `docker compose exec simdes-nginx grep server_name /etc/nginx/nginx.conf` |
+| Nginx no arranca / el proxy pierde el `Host` | Falta `NGINX_ENVSUBST_FILTER=^SIMDES_`: envsubst vació las variables propias de Nginx (§1.1) |
 | El dominio da 502 | El frontend no arrancó. `docker compose ... logs simdes-frontend` |
 | El API responde 500 en todo | ¿Migraciones aplicadas? ¿Secretos presentes? |
+| `flask db upgrade` dice que no hay nada que aplicar, pero faltan tablas | La imagen se construyó sin `migrations/versions/`. `docker compose ... exec simdes-api ls migrations/versions \| wc -l` |
+| `invalid spec: :/app: empty section between colons` | Falta `CODE_VOLUME` en el `.env` de desarrollo (en producción no se usa) |
 | Se ven Postgres o Vite desde fuera | El `override.yml` se coló al servidor |
 | El mapa sin relieve | Falta `backend/scripts/data/relieve` |
 | El mapa sin negocios | `SELECT COUNT(*) FROM gis.denue_negocio` — si es 0, corre `denue_carga.py` |

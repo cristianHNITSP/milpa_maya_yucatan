@@ -5,7 +5,13 @@ __pycache__/
 *.pyd
 .env
 .env.*
-migrations/versions/
+# migrations/versions/ NO se excluye, aunque lo estuvo: la imagen TIENE que
+# poder migrarse a sí misma. `deploy.sh` corre `flask db upgrade` dentro del
+# contenedor, y sin estos archivos Alembic no encuentra ninguna revisión y
+# "actualiza" a cero — sin error. Eso pasaba desapercibido solo porque el
+# bind-mount del host reponía lo que la imagen no traía; al quitarlo (el
+# código de producción sale de la imagen, ver docker-compose.yml) la base
+# se habría quedado sin migrar y la app respondiendo 500. Son unos KB.
 *.egg-info/
 dist/
 build/
