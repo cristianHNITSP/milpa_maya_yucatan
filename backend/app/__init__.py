@@ -4,11 +4,13 @@ import re
 import sys
 
 from flask import Flask
+from flask_compress import Compress
 from flask_caching import Cache
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
+from flask_mail import Mail
 from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
 from flask_talisman import Talisman
@@ -21,8 +23,78 @@ db = SQLAlchemy()
 jwt = JWTManager()
 migrate = Migrate()
 cache = Cache()
+# Compresión de respuestas. En producción Nginx ya comprime y este se hace a
+# un lado (no recomprime lo ya comprimido); existe para que en DESARROLLO
+# —que sirve directo desde Flask, sin Nginx delante— la API viaje igual de
+# ligera. Medido en la consulta de negocios de Mérida: 180 KB -> 23 KB.
+compress = Compress()
 limiter = Limiter(key_func=get_remote_address)
+mail = Mail()
 metrics = PrometheusMetrics.for_app_factory()
+
+
+# ─────────────────────────────────────────────────────────────
+# Validación de entorno — FAIL FAST
+# ─────────────────────────────────────────────────────────────
+
+# Lo que el proceso necesita para arrancar, por entorno. La lista se declara
+# aquí, en un solo sitio y por su nombre, para que se pueda leer de un vistazo
+# qué hace falta desplegar — antes había que deducirlo leyendo config.py entero.
+#
+# Mismo patrón que usan los servicios de RSBO (el `requiredEnv` de cada
+# `config/index.js`) y que el `utils/entorno.js` del frontend: si falta algo, el
+# proceso NO ARRANCA. Un contenedor que se cae al segundo con un mensaje claro
+# es infinitamente más barato que uno que levanta y falla a la tercera petición
+# de un usuario, o —peor— que arranca con `SECRET_KEY = "change-me"` y firma
+# sesiones con un secreto que está publicado en el repositorio.
+_REQUERIDAS = {
+    # En desarrollo casi todo tiene un valor por defecto razonable en
+    # config.py, así que la lista está vacía a propósito: obligar a rellenar un
+    # .env para levantar el proyecto en local es fricción sin beneficio.
+    "development": [],
+    "default": [],
+    "testing": [],
+    # En producción no hay valor por defecto que valga.
+    "production": [
+        "SECRET_KEY",
+        "JWT_SECRET_KEY",
+        "DATABASE_URL",
+        "CORS_ORIGINS",
+    ],
+}
+
+# Valores que existen pero NO cuentan como configurados: son los marcadores de
+# posición de config.py. Sin esto, `SECRET_KEY=change-me` pasaba la comprobación
+# de "está definida" y el fallo se descubría el día que alguien firmara un token
+# con ella.
+_MARCADORES = {"change-me", "jwt-change-me", "PRUEBA", "", "changeme", "todo"}
+
+
+def _validar_entorno(app: Flask, env: str) -> None:
+    """Aborta el arranque si falta configuración obligatoria.
+
+    Se comprueba la VARIABLE DE ENTORNO, no el valor ya resuelto en la
+    configuración: `app.config` puede traer un valor por defecto de config.py y
+    entonces la comprobación no comprobaría nada.
+    """
+    faltantes = []
+    for nombre in _REQUERIDAS.get(env, []):
+        valor = (os.getenv(nombre) or "").strip()
+        if not valor or valor.lower() in _MARCADORES:
+            faltantes.append(nombre)
+
+    if faltantes:
+        detalle = "\n".join(f"  · {n}" for n in faltantes)
+        raise RuntimeError(
+            "\n"
+            "═══════════════════════════════════════════════════════════════\n"
+            f" CONFIGURACIÓN INCOMPLETA. El entorno '{env}' no puede arrancar\n"
+            "═══════════════════════════════════════════════════════════════\n"
+            f"Faltan estas variables (o tienen un valor de marcador):\n{detalle}\n\n"
+            "Defínelas en el entorno del contenedor (docker-compose.yml → env_file\n"
+            "o environment) o en backend/.env. Hay una plantilla en\n"
+            "backend/.env.example con todas las que existen y para qué son.\n"
+        )
 
 
 def create_app(env: str | None = None) -> Flask:
@@ -32,13 +104,7 @@ def create_app(env: str | None = None) -> Flask:
     app = Flask(__name__)
     app.config.from_object(config[env])
 
-    # Validación estricta para producción (Evita fallos silenciosos por falta de secretos)
-    if env == "production":
-        for secret in ["SECRET_KEY", "JWT_SECRET_KEY", "SQLALCHEMY_DATABASE_URI"]:
-            if not app.config.get(secret) or app.config[secret] in ["change-me", "jwt-change-me"]:
-                raise RuntimeError(f"FALTA SECRETO CRÍTICO EN PRODUCCIÓN: {secret}")
-        if not app.config.get("CORS_ORIGINS"):
-            raise RuntimeError("CORS_ORIGINS no configurado en producción")
+    _validar_entorno(app, env)
 
     # ── Flask-Talisman — Headers de seguridad HTTP (OWASP / NIST CSF) ────────
     #
@@ -99,7 +165,9 @@ def create_app(env: str | None = None) -> Flask:
     db.init_app(app)
     jwt.init_app(app)
     cache.init_app(app)
+    compress.init_app(app)
     limiter.init_app(app)
+    mail.init_app(app)
 
     # ── Evitar rate-limiting en preflight de CORS ─────────────────────────────
     @limiter.request_filter
@@ -209,11 +277,22 @@ def create_app(env: str | None = None) -> Flask:
     from app.gis.routes import gis_bp
     from app.calculos.routes import calculos_bp
     from app.relieve.routes import relieve_bp
+    from app.parcelas.routes import parcelas_bp
+    from app.catalogo.routes import catalogo_bp
 
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(gis_bp, url_prefix="/api/gis")
     app.register_blueprint(calculos_bp, url_prefix="/api/calculos")
     app.register_blueprint(relieve_bp, url_prefix="/api/relieve")
+    app.register_blueprint(parcelas_bp, url_prefix="/api/parcelas")
+    app.register_blueprint(catalogo_bp, url_prefix="/api/catalogo")
+
+    # Panel admin interno de respaldo (/admin) — ver app/admin_panel.py.
+    # No expuesto públicamente por defecto: en prod, Nginx debe restringir
+    # esta ruta (o dejarla solo accesible dentro de la red interna).
+    if app.config.get("ENABLE_ADMIN_PANEL", app.config.get("DEBUG", False)):
+        from app.admin_panel import init_admin_panel
+        init_admin_panel(app)
 
     # ── Rate limits específicos por blueprint ─────────────────────────────────
     # El límite global (config.RATELIMIT_DEFAULT) aplica a todos los endpoints.

@@ -43,3 +43,36 @@ flasgger==0.9.7.1                   # Generación automática de Swagger UI a pa
 celery==5.4.0
 redis==5.0.4
 requests==2.32.4
+Flask-Mail==0.10.0
+
+# Scraping de precios de catálogo (tarea verificar_precios_catalogo)
+beautifulsoup4==4.12.3
+lxml==5.3.0
+
+# Panel admin interno de respaldo (/admin) — ver app/admin_panel.py
+# Flask-Admin 1.6.1 (la última "estable" durante mucho tiempo) NO es
+# compatible con SQLAlchemy 2.0 — cualquier formulario de crear/editar
+# rompe con "'tuple' object has no attribute 'items'" sin importar la
+# versión de WTForms (se probó con 3.2, 3.0 y 2.3, mismo error: el bug
+# está en el propio Flask-Admin, no en WTForms). Flask-Admin 2.x sí lo
+# soporta — probado en vivo end-to-end (listar, editar, CSRF).
+Flask-Admin==2.2.0
+Flask-WTF==1.2.1
+WTForms==3.2.2
+
+# Lectura de fichas técnicas en PDF — la tarea `validar_fichas_catalogo`
+# (app/tasks.py) comprueba las especificaciones del catálogo contra la
+# ficha oficial del fabricante, y esas fichas SON PDFs. Sin esto la tarea
+# leía el PDF crudo como si fuera HTML y reportaba "el modelo ya no
+# aparece en su ficha" para modelos que sí estaban ahí (falso positivo
+# detectado en pruebas). Pura Python, sin dependencias del sistema.
+pypdf==5.1.0
+
+# Compresión gzip de las respuestas de la API.
+#
+# En producción Nginx ya comprime `application/json` (nginx/nginx.conf), pero
+# en desarrollo se sirve directo desde Flask y ahí no comprimía nada — que es
+# justo donde se prueba desde el teléfono por la red local. Medido con la
+# consulta de negocios de Mérida: 180,948 bytes sin comprimir contra 23,504
+# con gzip, un 87% menos.
+Flask-Compress==1.15

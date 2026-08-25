@@ -8,7 +8,7 @@ import logging
 from celery import Celery, group, chord
 from celery.schedules import crontab
 from sqlalchemy import text
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from app import create_app, db
 from app.gis.models import Municipio, HistoricoET0, ClimatologiaET0, IrradiacionMunicipio, FuenteDatoClimatico
@@ -22,6 +22,11 @@ from app.services.weather import NASAWeatherClient
 REDIS_URL = os.getenv("CELERY_BROKER_URL", "redis://simdes-redis:6379/0")
 celery_app = Celery("simdes_tasks", broker=REDIS_URL, backend=REDIS_URL)
 celery_app.conf.broker_connection_retry_on_startup = True
+# El servidor corre en UTC por defecto (Docker), sin esto los `crontab(...)`
+# de más abajo se evalúan en UTC y hay que estar convirtiendo mentalmente
+# cada hora a la hora real de Yucatán — con esto, los horarios del
+# beat_schedule de abajo SÍ son hora de Mérida tal cual están escritos.
+celery_app.conf.timezone = "America/Merida"
 
 
 # Logging
@@ -130,7 +135,7 @@ def update_municipio_climatology(self, municipio_id):
             if not fuente_nasa:
                 fuente_nasa = FuenteDatoClimatico(
                     clave=FUENTE_IRRADIACION_PREFERIDA,
-                    nombre="Irradiación Solar — NASA POWER (ALLSKY_SFC_SW_DWN)",
+                    nombre="Irradiación Solar · NASA POWER (ALLSKY_SFC_SW_DWN)",
                     url="https://power.larc.nasa.gov",
                     notas="Se actualiza junto con ET0 en la misma rutina anual. Sustituye en uso a INIFAP-IRRAD (seed), que se conserva sin borrar pero deja de consultarse.",
                 )
@@ -247,14 +252,757 @@ def purgar_token_blocklist():
         return borrados
 
 
-# Configuración de Celery Beat (Revisión mensual)
+@celery_app.task(name="enviar_correo_registro")
+def enviar_correo_registro(usuario_id):
+    """Avisa por correo que se registró una cuenta con esa dirección.
+
+    Sin MAIL_USERNAME configurado se omite (solo log): el registro no debe
+    fallar ni bloquearse por falta de credenciales SMTP en desarrollo.
+    """
+    app = create_app()
+    with app.app_context():
+        from flask_mail import Message
+        from app import mail
+        from app.auth.models import Usuario
+
+        usuario = Usuario.query.get(usuario_id)
+        if not usuario or not app.config.get("MAIL_USERNAME"):
+            logger.info("Correo de registro omitido (sin MAIL_USERNAME o usuario %s inexistente)", usuario_id)
+            return
+        msg = Message(
+            "Te registraste en SIMDES",
+            recipients=[usuario.email],
+            body=(
+                f"Se creó una cuenta en SIMDES con el correo {usuario.email}.\n\n"
+                "Si no fuiste tú, puedes ignorar este mensaje."
+            ),
+        )
+        mail.send(msg)
+        logger.info("Correo de registro enviado a %s", usuario.email)
+
+
+@celery_app.task(name="verificar_precios_catalogo")
+def verificar_precios_catalogo():
+    """Revisa una vez al día si los precios del catálogo (bombas, paneles,
+    controladores) cambiaron, y detecta descuentos.
+
+    Recorre TODOS los enlaces de compra de cada producto
+    (`catalogo.enlace_producto`: Amazon, Mercado Libre, el distribuidor
+    local...), no una sola URL — cada tienda guarda su propio precio, que
+    es lo que permite comparar entre ellas. El `precio_mxn` del producto
+    queda como derivado: el más barato de sus enlaces.
+
+    No es un scraper masivo: es una verificación puntual por producto
+    (ver `app/scraping/cliente.py` para las medidas de buen comportamiento
+    — pausa aleatoria, respeto de robots.txt, sin reintentos contra
+    bloqueos activos). Sitios con protección anti-bot fuerte (Amazon en
+    particular) fallarán la mayoría de las veces — eso se registra como
+    `exito=False` en `HistorialPrecio.error`, no se intenta evadir la
+    protección.
+
+    Varios productos del catálogo comparten la misma `proveedor_url`
+    (páginas de categoría del distribuidor, no de un SKU específico —
+    ej. los 5 modelos GRUNDFOS SQF apuntan todos a la misma página de
+    Comegasa). Para esos casos: (a) solo se pide la página UNA vez por
+    URL, no una vez por producto — más respetuoso con el sitio, y (b) el
+    precio encontrado NUNCA se atribuye a ninguno de los productos que
+    comparten esa URL ni puede disparar una alerta de descuento, porque
+    no hay forma de saber a cuál de los SKU corresponde ese precio (una
+    prueba real mostró que si se atribuye igual, genera descuentos falsos
+    de hasta 90%).
+
+    Cada intento (éxito o fallo) queda en `catalogo.historial_precio` con
+    su duración individual; al final se loguea la duración total de la
+    corrida completa, para poder ver "cuánto tarda" en los logs de
+    `simdes-worker`.
+    """
+    app = create_app()
+    with app.app_context():
+        from app.catalogo.models import (
+            Bomba, PanelSolar, Controlador, HistorialPrecio, EnlaceProducto, enlaces_de,
+        )
+        from app.scraping.cliente import obtener_html
+        from app.scraping.divisas import a_pesos
+        from app.scraping.extractor import extraer_precio_con_moneda, vigencia_de_oferta
+        from app.scraping.mercadolibre import item_id_de_url, precio_de_item
+
+        inicio_total = datetime.now(timezone.utc)
+        modelos = [
+            ("bomba", Bomba),
+            ("panel_solar", PanelSolar),
+            ("controlador", Controlador),
+        ]
+
+        # Se recorren los ENLACES, no los productos: cada producto puede
+        # tener varias tiendas (Amazon, Mercado Libre, el distribuidor
+        # local) y cada una su propio precio, que es lo que permite
+        # comparar. Antes solo existía `proveedor_url`, una por producto.
+        #
+        # Se salta el producto inactivo o soft-eliminado: no tiene caso
+        # gastar peticiones contra sitios de terceros por algo que ya no se
+        # le ofrece a nadie.
+        pendientes: list[tuple[str, object, object]] = []
+        conteo_url: dict[str, int] = {}
+        for tipo_producto, Modelo in modelos:
+            productos = {
+                p.id: p for p in Modelo.query.filter(
+                    Modelo.activo.is_(True),
+                    Modelo.deleted_at.is_(None),
+                ).all()
+            }
+            if not productos:
+                continue
+            enlaces = EnlaceProducto.query.filter(
+                EnlaceProducto.tipo_producto == tipo_producto,
+                EnlaceProducto.producto_id.in_(list(productos)),
+                EnlaceProducto.activo.is_(True),
+                EnlaceProducto.url.isnot(None),
+            ).all()
+            for enlace in enlaces:
+                pendientes.append((tipo_producto, productos[enlace.producto_id], enlace))
+                conteo_url[enlace.url] = conteo_url.get(enlace.url, 0) + 1
+
+        cache_por_url: dict[str, tuple[float | None, str | None, str | None]] = {}
+
+        total_ok = 0
+        total_fallo = 0
+        total_descuentos = 0
+        total_ambiguos = 0
+        # Productos cuyo precio de referencia hay que recalcular al final
+        # (el más barato de sus enlaces pudo cambiar) — {(tipo, id): producto}.
+        tocados: dict[tuple[str, int], object] = {}
+
+        for tipo_producto, producto, enlace in pendientes:
+            url = enlace.url
+            # Un enlace de ML apunta a UNA publicación concreta, así que
+            # nunca es ambiguo aunque otro producto use la misma URL — se
+            # resuelve por id de publicación, no por el contenido de una
+            # página compartida.
+            item_ml = item_id_de_url(url)
+            url_compartida = conteo_url[url] > 1 and not item_ml
+            detalle_ml = None
+            precio_original = None
+            vigencia = None
+            moneda_enlace = "MXN"
+            cambio = None
+            fecha_cambio = None
+            inicio = datetime.now(timezone.utc)
+
+            if url_compartida:
+                # No se pide la página por cada producto que la comparte
+                # — se usa/guarda una sola vez y se reutiliza el mismo
+                # resultado solo para el registro histórico, nunca para
+                # atribuir precio.
+                if url not in cache_por_url:  # noqa: SIM401 — se guarda tupla, no valor simple
+                    html, error = obtener_html(url)
+                    precio_pagina, metodo_pagina = (None, None)
+                    if html is not None:
+                        precio_pagina, metodo_pagina = extraer_precio(html)
+                    cache_por_url[url] = (precio_pagina, metodo_pagina, error)
+                precio_nuevo, metodo, error = None, None, (
+                    "URL compartida con otros %d enlace(s) del catálogo — "
+                    "no se puede saber a cuál SKU corresponde el precio de "
+                    "la página, no se atribuye" % (conteo_url[url] - 1)
+                )
+                total_ambiguos += 1
+            elif item_ml:
+                # Mercado Libre por su API OFICIAL, no scrapeando: ML
+                # bloquea el scraping, y evadir su protección va contra sus
+                # términos y se rompe cada vez que la cambian. La API da el
+                # mismo dato de forma estable y permitida — además del
+                # precio de LISTA, con el que el descuento se puede afirmar
+                # de verdad en vez de deducirlo comparando contra la
+                # captura anterior.
+                precio_nuevo, detalle_ml, error = precio_de_item(item_ml)
+                metodo = "api_ml" if precio_nuevo is not None else None
+            else:
+                html, error = obtener_html(url)
+                precio_nuevo, metodo = (None, None)
+                if html is not None:
+                    # Se lee el precio CON su moneda. Si la tienda publica
+                    # en dólares o euros, no se descarta: se guarda tal
+                    # cual y se convierte a pesos dejando registrado el
+                    # tipo de cambio y la fecha. Lo único prohibido es
+                    # suponer que un número sin moneda son pesos — así
+                    # entraron USD 2,875 de una Grundfos como si fueran
+                    # $2,875 MXN.
+                    bruto, moneda_pag, metodo = extraer_precio_con_moneda(html, url)
+                    # Hasta cuándo vale el precio, si la tienda lo publica
+                    # (schema.org/Offer::priceValidUntil). Casi ninguna lo
+                    # pone, y por eso el campo también se captura a mano.
+                    vigencia = vigencia_de_oferta(html)
+                    if bruto is None:
+                        error = "no se encontró un precio reconocible en la página"
+                    elif not moneda_pag:
+                        precio_nuevo, metodo = None, None
+                        error = ("la página no declara moneda y su dominio no la sugiere; "
+                                 "no se atribuye precio para no suponer pesos")
+                    else:
+                        precio_original = bruto
+                        moneda_enlace = moneda_pag
+                        precio_nuevo, cambio, fecha_cambio = a_pesos(bruto, moneda_pag)
+                        if precio_nuevo is None:
+                            error = (f"precio {bruto} {moneda_pag} sin tipo de cambio disponible; "
+                                     "se guarda en su moneda sin equivalente en pesos")
+
+            duracion_ms = int((datetime.now(timezone.utc) - inicio).total_seconds() * 1000)
+
+            # El precio anterior es el DE ESTA TIENDA, no el del producto:
+            # comparar el precio de Amazon contra el precio más barato del
+            # producto (que puede venir de otra tienda) inventaría
+            # "descuentos" que en realidad son solo la diferencia normal
+            # entre dos comercios.
+            precio_anterior = float(enlace.precio_mxn) if enlace.precio_mxn is not None else None
+            # Solo 'jsonld'/'meta' (datos estructurados publicados por la
+            # propia tienda) son confiables para marcar un descuento —
+            # 'texto' (regex sobre HTML visible) puede capturar cifras
+            # que no son el precio del producto (p. ej. un aviso de envío
+            # gratis) y NUNCA debe disparar una alerta de descuento sola.
+            # Tampoco 'jsonld'/'meta' son infalibles: una prueba real
+            # capturó un `itemprop="price"` de un elemento equivocado de
+            # la página (no el precio del producto). Como filtro de
+            # sensatez adicional: una caída >50% en un solo día es más
+            # probable que sea un error de extracción que un descuento
+            # real — se guarda el precio para referencia pero no se
+            # marca como descuento.
+            descuento_detectado = False
+            descuento_pct = None
+            # Mercado Libre publica el precio de LISTA junto al vigente, así
+            # que ahí el descuento no se deduce comparando contra la captura
+            # de ayer: lo afirma la propia tienda, hoy, sin depender de que
+            # hubiera una medición anterior. Es el caso más sólido de todos
+            # y por eso va primero.
+            if precio_nuevo is not None and detalle_ml and detalle_ml.get("precio_lista_mxn"):
+                lista = detalle_ml["precio_lista_mxn"]
+                if lista > precio_nuevo:
+                    descuento_detectado = True
+                    descuento_pct = round((1 - precio_nuevo / lista) * 100, 2)
+                    precio_anterior = lista
+            elif precio_nuevo is not None and precio_anterior and metodo in ("jsonld", "meta"):
+                if precio_nuevo < precio_anterior:
+                    caida_pct = (1 - precio_nuevo / precio_anterior) * 100
+                    if caida_pct <= 50:
+                        descuento_detectado = True
+                        descuento_pct = round(caida_pct, 2)
+                    else:
+                        error = (
+                            f"precio_mxn=${precio_nuevo:.2f} implica una caída de "
+                            f"{caida_pct:.0f}%. Demasiado grande para confiar, "
+                            "no se marca como descuento (revisar manualmente)"
+                        )
+
+            # `error` dobla como nota general: cuando exito=True normalmente
+            # es None, salvo el caso de caída de precio implausible de
+            # arriba, que sí queremos conservar aunque el precio se haya
+            # extraído "con éxito" — es información, no un fallo de red.
+            registro = HistorialPrecio(
+                tipo_producto=tipo_producto,
+                producto_id=producto.id,
+                tienda=enlace.tienda,
+                url=url,
+                precio_mxn=precio_nuevo,
+                precio_anterior_mxn=precio_anterior,
+                metodo_extraccion=metodo,
+                descuento_detectado=descuento_detectado,
+                descuento_pct=descuento_pct,
+                exito=precio_nuevo is not None,
+                error=error if precio_nuevo is None or error else None,
+                duracion_ms=duracion_ms,
+            )
+            db.session.add(registro)
+
+            # El precio verificado se guarda EN EL ENLACE — es lo que hace
+            # que la comparación entre tiendas del catálogo sea un dato
+            # real y no una captura manual que envejece.
+            # LO QUE ESCRIBE UNA PERSONA MANDA.
+            #
+            # Un enlace de origen 'manual' lo capturó alguien —muchas veces
+            # confirmando el precio por teléfono con el distribuidor, que es
+            # más fiable que lo que diga una página—. La rutina NO lo
+            # sobrescribe: anota lo que vio en `precio_observado_*` para que
+            # se pueda enseñar "la tienda ahora marca $X" y que una persona
+            # decida. El historial (`historial_precio`) se guarda igual, así
+            # que la lectura no se pierde.
+            #
+            # Antes la corrida machacaba cualquier enlace y un precio
+            # confirmado a mano desaparecía sin que nadie se enterara.
+            if precio_nuevo is not None and enlace.origen == "manual":
+                if enlace.precio_mxn is None:
+                    # Enlace manual SIN precio: aquí no hay nada que
+                    # respetar, así que se rellena. Es ayuda, no pisar.
+                    enlace.precio_mxn = precio_nuevo
+                    enlace.moneda = moneda_enlace
+                    enlace.precio_original = precio_original if precio_original is not None else precio_nuevo
+                    enlace.tipo_cambio = cambio if cambio is not None else 1.0
+                    enlace.tipo_cambio_fecha = fecha_cambio
+                    enlace.precio_verificado_en = datetime.now(timezone.utc)
+                    # Se rellenó un precio que faltaba: el más barato del
+                    # producto pudo cambiar, hay que recalcularlo.
+                    tocados[(tipo_producto, producto.id)] = producto
+                else:
+                    enlace.precio_observado_mxn = precio_nuevo
+                    enlace.precio_observado_en = datetime.now(timezone.utc)
+                    if abs(float(enlace.precio_mxn) - precio_nuevo) > 0.01:
+                        logger.info(
+                            "Enlace manual %s#%s (%s): la tienda marca $%.2f y el catálogo tiene $%.2f "
+                            "— NO se sobrescribe, queda como sugerencia",
+                            tipo_producto, producto.id, enlace.tienda,
+                            precio_nuevo, float(enlace.precio_mxn),
+                        )
+            elif precio_nuevo is not None:
+                enlace.precio_mxn = precio_nuevo
+                enlace.moneda = moneda_enlace
+                enlace.precio_original = precio_original if precio_original is not None else precio_nuevo
+                enlace.tipo_cambio = cambio if cambio is not None else 1.0
+                enlace.tipo_cambio_fecha = fecha_cambio
+                enlace.precio_verificado_en = datetime.now(timezone.utc)
+                enlace.descuento_pct = descuento_pct if descuento_detectado else None
+                # El origen junto al porcentaje: sin esto la app solo podía
+                # enseñar "−36%" sin decir desde qué precio ni con qué
+                # respaldo.
+                enlace.descuento_precio_antes_mxn = precio_anterior if descuento_detectado else None
+                enlace.descuento_metodo = metodo if descuento_detectado else None
+                if descuento_detectado and vigencia:
+                    try:
+                        enlace.descuento_vigente_hasta = date.fromisoformat(vigencia)
+                    except ValueError:
+                        # Fecha en un formato que no se entiende: se deja sin
+                        # vigencia en vez de inventar una. Un descuento sin
+                        # fecha se sigue mostrando; uno con fecha inventada
+                        # podría ocultarse o durar de más.
+                        pass
+                elif not descuento_detectado:
+                    enlace.descuento_vigente_hasta = None
+                tocados[(tipo_producto, producto.id)] = producto
+
+            db.session.commit()
+
+            if precio_nuevo is not None:
+                total_ok += 1
+                if descuento_detectado:
+                    total_descuentos += 1
+                    logger.info(
+                        "Descuento detectado: %s#%s bajó de $%.2f a $%.2f (%s%%, %s, método=%s)",
+                        tipo_producto, producto.id, precio_anterior, precio_nuevo,
+                        descuento_pct, enlace.tienda, metodo,
+                    )
+            else:
+                total_fallo += 1
+                logger.info(
+                    "Verificación de precio fallida: %s#%s (%s) — %s",
+                    tipo_producto, producto.id, enlace.tienda, error,
+                )
+
+        # El `precio_mxn` del producto es un derivado: el más barato de sus
+        # enlaces activos. Se recalcula al final (no dentro del bucle) para
+        # que un producto con 3 tiendas se actualice UNA vez, ya con las
+        # tres verificadas.
+        for (tipo_producto, _pid), producto in tocados.items():
+            precios = [
+                e.precio_mxn for e in enlaces_de(tipo_producto, producto.id)
+                if e.precio_mxn is not None
+            ]
+            if precios and producto.precio_mxn != min(precios):
+                logger.info(
+                    "Precio de referencia actualizado: %s#%s $%s -> $%s (el más barato de %d tienda(s))",
+                    tipo_producto, producto.id, producto.precio_mxn, min(precios), len(precios),
+                )
+                producto.precio_mxn = min(precios)
+        db.session.commit()
+
+        duracion_total_s = (datetime.now(timezone.utc) - inicio_total).total_seconds()
+        logger.info(
+            "verificar_precios_catalogo terminó en %.1fs — %s ok, %s fallidos (%s por URL ambigua), %s descuentos detectados",
+            duracion_total_s, total_ok, total_fallo, total_ambiguos, total_descuentos,
+        )
+        return {
+            "duracion_s": duracion_total_s,
+            "ok": total_ok,
+            "fallidos": total_fallo,
+            "ambiguos_url_compartida": total_ambiguos,
+            "descuentos": total_descuentos,
+        }
+
+
+# Configuración de Celery Beat — horarios en hora de Mérida/Yucatán
+# (celery_app.conf.timezone = "America/Merida", arriba). Antes no había
+# timezone configurada y Celery evaluaba estos crontab en UTC (el
+# contenedor Docker corre en UTC por defecto) — "03:00" terminaba siendo
+# las 21:00 del día anterior en Yucatán, no las 3 AM que sugiere el número.
 celery_app.conf.beat_schedule = {
     "verificacion-climatica-mensual": {
         "task": "sync_climatology_nasa_power",
-        "schedule": crontab(minute=0, hour=0, day_of_month='1'), # El día 1 de cada mes a medianoche
+        "schedule": crontab(minute=0, hour=0, day_of_month='1'), # El día 1 de cada mes, medianoche hora de Mérida
     },
     "purga-token-blocklist-diaria": {
         "task": "purgar_token_blocklist",
-        "schedule": crontab(minute=0, hour=3),  # cada día 03:00 UTC
+        "schedule": crontab(minute=0, hour=3),  # cada día 03:00 hora de Mérida
+    },
+    "verificacion-precios-catalogo-diaria": {
+        "task": "verificar_precios_catalogo",
+        "schedule": crontab(minute=0, hour=5),  # cada día 05:00 hora de Mérida
+    },
+    # Semanal y no diaria: un producto no se descatalogá de un día para
+    # otro, y cada corrida pide la ficha de cada producto a sitios de
+    # terceros — hacerlo a diario sería molestarlos sin ganar nada.
+    # Lunes 05:30, después de los precios para no solaparse.
+    # Día 3 de cada mes a las 04:00. Barata: normalmente solo hace un HEAD y
+    # se sale (ver el docstring de actualizar_denue). El día 3 y no el 1 por
+    # si INEGI publica a principios de mes y tarda en propagar.
+    "actualizacion-denue-mensual": {
+        "task": "actualizar_denue",
+        "schedule": crontab(minute=0, hour=4, day_of_month="3"),
+    },
+    "validacion-fichas-catalogo-semanal": {
+        "task": "validar_fichas_catalogo",
+        "schedule": crontab(minute=30, hour=5, day_of_week=1),
     },
 }
+
+
+def _texto_de_pdf(crudo: bytes) -> str | None:
+    """Texto de una ficha técnica en PDF, o None si no se pudo leer.
+
+    Recibe BYTES, no texto: decodificar un PDF a str lo corrompe y pypdf
+    falla con "Cannot find Root object in pdf" (comprobado en vivo con la
+    ficha de Solarever) — por eso existe `obtener_bytes` en
+    app/scraping/cliente.py.
+    """
+    try:
+        import io
+
+        from pypdf import PdfReader
+
+        lector = PdfReader(io.BytesIO(crudo))
+        return "\n".join((pagina.extract_text() or "") for pagina in lector.pages)
+    except Exception as e:  # PDF escaneado (sin capa de texto), cifrado, corrupto
+        logger.info("No se pudo extraer texto del PDF: %s", e)
+        return None
+
+
+@celery_app.task(name="validar_fichas_catalogo")
+def validar_fichas_catalogo():
+    """Comprueba que lo que dice el catálogo siga siendo cierto — no solo el
+    precio, sino el producto.
+
+    Qué revisa, por cada producto con `ficha_tecnica_url` o `specs_fuente`:
+      · Que la página siga existiendo. Un 404/410 en la ficha oficial del
+        fabricante es la señal más clara de que el modelo se descatalogó.
+      · Que el MODELO siga apareciendo en ella. Un distribuidor que
+        reemplaza una generación por otra deja la URL viva pero con otro
+        producto — y el catálogo se quedaría recomendando algo que ya no
+        está en esa página.
+      · Señales explícitas de fin de vida ("descontinuado", "agotado",
+        "producto no disponible").
+
+    Qué NO hace: sobrescribir especificaciones con lo que lea de la página.
+    Extraer specs de HTML arbitrario es justo lo que ya falló con los
+    precios (el extractor llegó a tomar el "$1,000" de un aviso de envío
+    gratis). Aquí se MARCA lo dudoso y se deja el dato como está, para que
+    una persona decida — sobrescribir a ciegas corrompería el catálogo sin
+    que nadie se entere.
+
+    `descontinuado` solo se activa solo con la señal fuerte (404/410 en la
+    ficha del FABRICANTE). Lo demás queda en el log para revisión.
+    """
+    app = create_app()
+    with app.app_context():
+        from app.catalogo.models import Bomba, PanelSolar, Controlador
+        from app.scraping.cliente import obtener_bytes, obtener_html
+
+        SEÑALES_FIN = (
+            "descontinuado", "discontinued", "producto no disponible",
+            "ya no está disponible", "fuera de línea", "end of life",
+        )
+
+        inicio_total = datetime.now(timezone.utc)
+        revisados = 0
+        marcados = 0
+        sospechosos = 0
+        sin_ficha = 0
+
+        for tipo_producto, Modelo in (("bomba", Bomba), ("panel_solar", PanelSolar), ("controlador", Controlador)):
+            productos = Modelo.query.filter(
+                Modelo.deleted_at.is_(None),
+                Modelo.descontinuado.is_(False),
+            ).all()
+            for producto in productos:
+                url = producto.ficha_tecnica_url or producto.specs_fuente
+                if not url:
+                    sin_ficha += 1
+                    continue
+
+                revisados += 1
+                # Las fichas técnicas son PDFs y hay que bajarlas como
+                # binario; una página de producto normal, como texto.
+                es_pdf = url.lower().split("?")[0].endswith(".pdf")
+                if es_pdf:
+                    crudo, error = obtener_bytes(url)
+                    html = _texto_de_pdf(crudo) if crudo is not None else None
+                    if crudo is not None and html is None:
+                        logger.info(
+                            "No se pudo leer el PDF de %s#%s (%s) — se deja sin validar",
+                            tipo_producto, producto.id, producto.modelo,
+                        )
+                        continue
+                else:
+                    html, error = obtener_html(url)
+
+                if html is None:
+                    # Solo un 404/410 sobre la ficha del fabricante se toma
+                    # como "ya no existe". Un timeout o un bloqueo anti-bot
+                    # dicen algo del servidor, no del producto.
+                    if error and ("404" in error or "410" in error) and producto.ficha_tecnica_url == url:
+                        producto.descontinuado = True
+                        producto.specs_verificadas_en = datetime.now(timezone.utc)
+                        marcados += 1
+                        logger.info(
+                            "Descontinuado por ficha inexistente: %s#%s %s — %s",
+                            tipo_producto, producto.id, producto.modelo, error,
+                        )
+                    else:
+                        logger.info(
+                            "No se pudo validar %s#%s (%s) — %s",
+                            tipo_producto, producto.id, producto.modelo, error,
+                        )
+                    continue
+
+                texto = html.lower()
+                modelo = (producto.modelo or "").lower().strip()
+                # Se compara contra el modelo sin separadores: las fichas
+                # escriben "TSM-NE19R" y el catálogo a veces "TSM NE19R".
+                compacto = "".join(c for c in modelo if c.isalnum())
+                texto_compacto = "".join(c for c in texto if c.isalnum())
+                modelo_presente = bool(compacto) and compacto in texto_compacto
+                fin_de_vida = next((s for s in SEÑALES_FIN if s in texto), None)
+
+                producto.specs_verificadas_en = datetime.now(timezone.utc)
+                if not modelo_presente or fin_de_vida:
+                    sospechosos += 1
+                    logger.info(
+                        "Revisar %s#%s '%s': %s (%s)",
+                        tipo_producto, producto.id, producto.modelo,
+                        "el modelo ya no aparece en su ficha" if not modelo_presente
+                        else f"la página dice '{fin_de_vida}'",
+                        url,
+                    )
+                db.session.commit()
+
+        duracion = (datetime.now(timezone.utc) - inicio_total).total_seconds()
+        logger.info(
+            "validar_fichas_catalogo terminó en %.1fs — %s revisados, %s marcados descontinuados, "
+            "%s por revisar a mano, %s sin ficha registrada",
+            duracion, revisados, marcados, sospechosos, sin_ficha,
+        )
+        return {
+            "duracion_s": duracion,
+            "revisados": revisados,
+            "marcados_descontinuados": marcados,
+            "por_revisar": sospechosos,
+            "sin_ficha": sin_ficha,
+        }
+
+
+@celery_app.task(name="buscar_tiendas_catalogo")
+def buscar_tiendas_catalogo(limite_productos: int = 0, solo_sin_enlaces: bool = True):
+    """Busca cada producto del catálogo en TODAS las tiendas conocidas y
+    registra dónde aparece y a qué precio.
+
+    Resuelve el problema de fondo del catálogo: cada producto tenía una
+    sola tienda, así que la comparación de precios no tenía con qué
+    comparar. Aquí se recorren las tiendas de `app/scraping/tiendas.py`
+    (sitemap → fichas candidatas por marca → confirmar modelo en la
+    página → extraer precio).
+
+    El precio es SIEMPRE del día: la petición se hace en vivo en cada
+    corrida y queda sellada en `precio_verificado_en`. No hay caché de
+    precios de por medio.
+
+    Lo que NO hace:
+      · No inventa un enlace si no confirmó el modelo EN la página. Una
+        coincidencia de marca en el slug no basta — así es como se
+        acabaría registrando "bomba Grundfos" apuntando a otra bomba
+        Grundfos distinta.
+      · No toca los enlaces que ya existen; solo agrega los que faltan
+        (se identifica por URL).
+      · No evade ningún bloqueo. Una tienda que responde 403 se registra
+        como fallida y se sigue con la siguiente.
+
+    Args:
+        limite_productos: 0 = todos. Un número los limita, para probar.
+        solo_sin_enlaces: True = solo productos con menos de 2 tiendas
+            (los que de verdad necesitan comparación).
+    """
+    app = create_app()
+    with app.app_context():
+        from app.catalogo.models import (
+            Bomba, PanelSolar, Controlador, EnlaceProducto, enlaces_de,
+        )
+        from app.scraping.cliente import obtener_html
+        from app.scraping.extractor import extraer_precio
+        from app.scraping.tiendas import (
+            TIENDAS, candidatos, confirma_modelo, indice_de_productos,
+        )
+
+        inicio = datetime.now(timezone.utc)
+
+        # El índice de cada tienda se baja UNA vez por corrida y se
+        # reutiliza para los 56 productos — bajarlo por producto sería
+        # multiplicar por 56 el trabajo que se le pide a la tienda.
+        indices: dict[str, list[str]] = {}
+        for clave in TIENDAS:
+            urls, error = indice_de_productos(clave)
+            indices[clave] = urls
+            logger.info(
+                "Índice de %s: %s fichas%s",
+                TIENDAS[clave]["nombre"], len(urls), f" (error: {error})" if error else "",
+            )
+
+        nuevos = 0
+        revisados = 0
+        sin_hallazgo = 0
+
+        for tipo_producto, Modelo in (("bomba", Bomba), ("panel_solar", PanelSolar), ("controlador", Controlador)):
+            productos = Modelo.query.filter(
+                Modelo.deleted_at.is_(None),
+                Modelo.descontinuado.is_(False),
+            ).all()
+            for producto in productos:
+                existentes = enlaces_de(tipo_producto, producto.id)
+                if solo_sin_enlaces and len(existentes) >= 2:
+                    continue
+                if limite_productos and revisados >= limite_productos:
+                    break
+                revisados += 1
+                ya_registradas = {e.url for e in existentes if e.url}
+                hallazgos = 0
+
+                for clave, tienda in TIENDAS.items():
+                    for url in candidatos(indices.get(clave, []), producto.marca or "", producto.modelo or ""):
+                        if url in ya_registradas:
+                            continue
+                        html, error = obtener_html(url)
+                        if not html or not confirma_modelo(html, producto.modelo or ""):
+                            continue
+                        precio, metodo = extraer_precio(html)
+                        db.session.add(EnlaceProducto(
+                            tipo_producto=tipo_producto,
+                            producto_id=producto.id,
+                            tienda=tienda["nombre"],
+                            url=url,
+                            precio_mxn=precio,
+                            precio_verificado_en=datetime.now(timezone.utc) if precio else None,
+                            # Lo encontró la rutina, así que ella lo puede
+                            # seguir actualizando. Los que captura una
+                            # persona nacen 'manual' (el valor por defecto)
+                            # y quedan protegidos de la corrida.
+                            origen="rutina",
+                        ))
+                        nuevos += 1
+                        hallazgos += 1
+                        logger.info(
+                            "Encontrado %s#%s '%s' en %s — precio %s (%s)",
+                            tipo_producto, producto.id, producto.modelo,
+                            tienda["nombre"], precio, metodo or "sin precio legible",
+                        )
+                        break  # una ficha por tienda basta
+
+                if hallazgos == 0:
+                    sin_hallazgo += 1
+                db.session.commit()
+
+        duracion = (datetime.now(timezone.utc) - inicio).total_seconds()
+        logger.info(
+            "buscar_tiendas_catalogo terminó en %.1fs — %s productos revisados, "
+            "%s enlaces nuevos, %s sin hallazgo",
+            duracion, revisados, nuevos, sin_hallazgo,
+        )
+        return {
+            "duracion_s": duracion,
+            "revisados": revisados,
+            "enlaces_nuevos": nuevos,
+            "sin_hallazgo": sin_hallazgo,
+        }
+
+
+@celery_app.task(name="actualizar_denue")
+def actualizar_denue():
+    """Recarga el DENUE de Yucatán, pero SOLO si INEGI publicó algo nuevo.
+
+    Frecuencia y por qué: INEGI libera DENUE para todo el país de una vez, y
+    lo hace un par de veces al año (comprobado: los archivos de Yucatán,
+    CDMX y Aguascalientes tienen la MISMA fecha de publicación). Así que:
+
+      · Diario o semanal sería tirar 10 MB y 37 s de recarga para volver a
+        cargar exactamente lo mismo, decenas de veces por cada publicación
+        real.
+      · Anual (como el clima) se quedaría corto: si INEGI publica en mayo y
+        la tarea corre en enero, el catálogo de negocios se queda medio año
+        desactualizado.
+
+    El punto medio es MENSUAL, y barato: la tarea no descarga nada de
+    entrada — pregunta por la fecha de publicación con un HEAD (una petición
+    diminuta) y solo si cambió respecto a la última vez baja el archivo y
+    recarga la tabla. O sea el trabajo pesado ocurre las ~2 veces al año que
+    de verdad hay datos nuevos, y las otras 10 corridas cuestan una cabecera
+    HTTP.
+
+    A diferencia del clima, esto NO pone la app en mantenimiento: la recarga
+    usa TRUNCATE + INSERT dentro de una transacción, así que quien consulte
+    el mapa mientras tanto sigue viendo los negocios de antes hasta que la
+    transacción cierra.
+    """
+    import subprocess
+    import tempfile
+    import urllib.request
+    from pathlib import Path
+
+    from sqlalchemy import text
+
+    URL = "https://www.inegi.org.mx/contenidos/masiva/denue/denue_31_csv.zip"
+    CLAVE_META = "denue:publicado"
+
+    try:
+        req = urllib.request.Request(URL, method="HEAD",
+                                     headers={"User-Agent": "SIMDES-milpa-maya-yucatan/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            publicado = resp.headers.get("Last-Modified", "")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("No se pudo consultar la fecha de publicación de DENUE: %s", exc)
+        return {"estado": "sin_respuesta", "error": str(exc)}
+
+    app = create_app()
+    with app.app_context():
+        anterior = db.session.execute(
+            text("SELECT valor FROM gis.metadato WHERE clave = :c"), {"c": CLAVE_META},
+        ).scalar() or ""
+
+    if publicado and publicado == anterior:
+        logger.info("DENUE sin cambios (publicado %s) — no se descarga nada", publicado)
+        return {"estado": "sin_cambios", "publicado": publicado}
+
+    logger.info("DENUE nuevo (%s, antes %s) — descargando y recargando", publicado, anterior or "nunca")
+    guion = Path(__file__).resolve().parent.parent / "scripts" / "denue_carga.py"
+    # Directorio TEMPORAL, no `scripts/data/`: dentro del contenedor esta
+    # tarea corre como `appuser` (uid 1001) y ese directorio pertenece al
+    # host (uid 1000) — falla con `Permission denied`, comprobado al
+    # ejecutarla. El CSV es solo un intermedio; lo que se conserva es la
+    # tabla, así que un temporal es exactamente lo que corresponde.
+    with tempfile.TemporaryDirectory(prefix="denue-") as tmp:
+        res = subprocess.run(  # noqa: S603
+            ["python", str(guion), "--destino", tmp],
+            capture_output=True, text=True, timeout=1800,
+        )
+    if res.returncode != 0:
+        logger.error("La recarga de DENUE falló: %s", res.stderr[-800:])
+        return {"estado": "fallo", "error": res.stderr[-800:]}
+
+    with app.app_context():
+        db.session.execute(text("""
+            INSERT INTO gis.metadato (clave, valor, actualizado_en)
+            VALUES (:c, :v, now())
+            ON CONFLICT (clave) DO UPDATE SET valor = :v, actualizado_en = now()
+        """), {"c": CLAVE_META, "v": publicado})
+        db.session.commit()
+    logger.info("DENUE recargado. %s", res.stdout.strip().splitlines()[-1] if res.stdout else "")
+    return {"estado": "recargado", "publicado": publicado}
