@@ -35,6 +35,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      TZ: America/Merida
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
@@ -82,6 +83,7 @@ services:
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
       CELERY_RESULT_BACKEND: redis://simdes-redis:6379/0
       FLASK_APP: run.py
+      TZ: America/Merida
     volumes:
       - ${CODE_VOLUME}:/app
     networks:
@@ -99,6 +101,54 @@ services:
       start_period: 20s
 
   # ────────────────────────────────────────────────────────────────────────────
+  # Frontend — Vite/HMR (dev) / Nginx sirviendo estáticos (prod)
+  # ────────────────────────────────────────────────────────────────────────────
+  simdes-frontend:
+    container_name: simdes-frontend
+    build:
+      context: ./frontend
+      target: ${DOCKER_TARGET}
+      # Vite resuelve `import.meta.env.VITE_*` en build time — para el target
+      # `prod` (build de producción) tienen que llegar como ARG, no como
+      # `environment:` de abajo (eso solo lo lee el proceso de Vite en dev).
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+        VITE_CESIUM_ION_TOKEN: ${VITE_CESIUM_ION_TOKEN}
+        VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY}
+    restart: unless-stopped
+    # Sin `depends_on: simdes-api`, todavía a propósito. Con el proxy de Vite
+    # este contenedor SÍ habla con el API (antes solo lo hacía el navegador),
+    # pero el proxy tolera que el backend arranque después: mientras no esté,
+    # /api devuelve 502 y en cuanto levanta empieza a responder. Acoplar los
+    # ciclos de vida solo serviría para que el frontend no arranque cuando el
+    # backend tarda.
+    env_file:
+      - frontend/.env
+    environment:
+      # A dónde reenvía el PROXY de Vite (ver el `proxy` en
+      # frontend/vite.config.js). Va aquí y no en frontend/.env porque el valor
+      # correcto depende de DÓNDE corre Vite:
+      #
+      #   · dentro de este contenedor → `simdes-api`, el nombre del servicio en
+      #     la red de Docker. `localhost` aquí sería este mismo contenedor, donde
+      #     no escucha nadie — daba 502 en cada llamada a /api.
+      #   · en la máquina del desarrollador (npm run dev a pelo) → localhost:5000,
+      #     que es el valor por defecto de frontend/.env.
+      #
+      # Ojo: esto NO llega al navegador. El navegador siempre pide al mismo
+      # origen; quien resuelve esta dirección es el proceso de Vite.
+      VITE_API_TARGET: http://simdes-api:5000
+    volumes:
+      - ./frontend:/app
+      # Volumen con nombre para node_modules: sin esto, el bind mount de
+      # arriba taparía el node_modules instalado DENTRO de la imagen Linux
+      # con el del host — mismo gotcha clásico de Node+Docker (binarios
+      # nativos de esbuild/rollup compilados para el SO equivocado).
+      - frontend_node_modules:/app/node_modules
+    networks:
+      - internal
+
+  # ────────────────────────────────────────────────────────────────────────────
   # Celery Worker — Procesamiento asíncrono (ETL Penman-Monteith)
   # ────────────────────────────────────────────────────────────────────────────
   simdes-worker:
@@ -114,6 +164,7 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
       CELERY_RESULT_BACKEND: redis://simdes-redis:6379/0
+      TZ: America/Merida
     volumes:
       - ${CODE_VOLUME}:/app
     networks:
@@ -139,6 +190,7 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL}
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
+      TZ: America/Merida
     volumes:
       - ${CODE_VOLUME}:/app
     networks:
@@ -179,6 +231,30 @@ services:
   # Levantar:  docker compose --profile monitoring up -d simdes-prometheus simdes-grafana
   # Acceso:    http://localhost:9095
   # ────────────────────────────────────────────────────────────────────────────
+# ── Fuera de producción ───────────────────────────────────────────────────────
+# Los tres servicios de aquí abajo (Prometheus, Grafana y pgAdmin) NO entran a
+# producción. Es una decisión, no un descuido: en el servidor solo corre lo que
+# atiende a la app.
+#
+# El mecanismo ya es el correcto y por eso no hace falta comentarlos: llevan
+# `profiles`, así que un `docker compose up` normal ni los mira. Solo arrancan
+# si se piden a mano:
+#
+#     docker compose --profile monitoring up -d    # Prometheus + Grafana
+#     docker compose --profile dev up -d           # pgAdmin
+#
+# Comentarlos sería peor: se perdería la configuración y habría que rehacerla
+# cada vez que alguien quiera mirar métricas en local.
+#
+# Lo que se ahorra dejándolos fuera del servidor, medido sobre las imágenes
+# reales: Grafana 1.46 GB, pgAdmin 745 MB, Prometheus 578 MB. En total 2.8 GB de
+# disco y algo menos de 1 GB de RAM, que es lo que baja el servidor de 8 GB
+# recomendados a 6 GB holgados.
+#
+# Si algún día entran a producción, Grafana y Prometheus necesitan además su
+# propio volumen con retención acotada: la serie temporal crece sin parar y sin
+# límite se come el disco del servidor sin avisar.
+
   simdes-prometheus:
     container_name: simdes-prometheus
     profiles: [ "monitoring" ]
@@ -251,3 +327,4 @@ volumes:
   nginx_logs:
   prometheus_data:
   grafana_data:
+  frontend_node_modules:

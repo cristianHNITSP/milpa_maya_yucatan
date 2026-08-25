@@ -12,3 +12,21 @@ build/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# ── Datos generados: los 14 GB que hacían el build inviable ─────────────
+#
+# Medido: sin estas dos líneas, `docker compose build simdes-api` mandaba
+# ~14 GB de contexto al daemon y se quedaba minutos en "transferring
+# context" sin llegar a instalar dependencias (las imágenes acababan en
+# 19.2 GB). Nada de esto hace falta DENTRO de la imagen:
+#   · el código se monta en runtime (CODE_VOLUME=./backend -> /app),
+#   · los PMTiles se sirven por bind mount
+#     (scripts/data/relieve -> /var/www/relieve:ro, ver docker-compose.yml),
+#   · y git tampoco los versiona (backend/scripts/data/ en .gitignore).
+#
+# DEM, dosel, edificios, calles, agua, rótulos, POI y recortes por
+# municipio — los producen los scripts de scripts/*.py.
+scripts/data/
+# Binarios vendorizados que solo usan esos scripts de generación
+# (go-pmtiles, duckdb); no se ejecutan dentro del contenedor.
+scripts/.vendor-bin/
