@@ -1,11 +1,12 @@
-import { useRef, useEffect, useState } from 'react';
+import { useRef, useEffect, useLayoutEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useIonViewDidEnter } from '@ionic/react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './MapView.css';
 import { BASE_LAYERS } from './mapBaseLayers';
 import { fuentePmtilesLocal, fuentePmtilesCombo, fuentePmtilesRemota, registrarProtocoloCombo } from '../utils/relieveProtocol';
-import { edificiosUrl } from '../utils/relieveConfig';
+import { edificiosUrl, callesUrl, aguaUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
 import { registrarProtocoloHibrido, HYBRID_DEM_TILES } from '../utils/relieveHybrid';
 import { registrarProtocoloDoselColor, doselColorTiles } from '../utils/dosel';
 import { registrarProtocoloFusion, RELIEVE_VEG_TILES } from '../utils/relieveVegetacion';
@@ -21,8 +22,10 @@ import { obtenerRasterCapa, onCambioRasterCapa } from '../utils/rasterCapaEstilo
 import { calidadEfectiva, onCambioCalidadVisual } from '../utils/calidadVisual';
 import { registrarProtocoloRasterColor, rasterColorTiles } from '../utils/rasterCapaColor';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
-import { CLASE_A_ICONO_POI, CLASES_CON_ICONO_POI, registrarIconosPoi, manejarIconoPoiFaltante } from '../utils/poiIconos';
-import { negociosDenueGeoJSON } from '../utils/denueDatos';
+import { CLASE_A_ICONO_POI, CLASES_CON_ICONO_POI, GRUPOS_CON_ICONO, registrarIconosPoi, manejarIconoPoiFaltante } from '../utils/poiIconos';
+import { celdasDeVista, celdaCargada, cargarCelda, negociosAcumulados, enEspera } from '../utils/denueDatos';
+import { esArmazonAncho, onCambioArmazon } from '../utils/armazon';
+import { ENTORNO } from '../utils/entorno';
 
 registrarProtocoloHibrido();
 registrarProtocoloDoselColor();
@@ -145,7 +148,7 @@ const aplicarCalidad = (map, calidad) => {
 // nada de servicios que dependan de una key para funcionar).
 const satelliteSource = () => ({
     type: 'raster',
-    tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+    tiles: [`${ENTORNO.TESELAS_SATELITE}/{z}/{y}/{x}`],
     tileSize: 256,
     // Esri no tiene imagen de alta resolución en zonas rurales de Yucatán a
     // partir de cierto zoom: en vez de foto real, sirve una tile placeholder
@@ -201,27 +204,60 @@ const RANGO_DOSEL = { minzoom: 6, maxzoom: 15 };
 
 // Capas de la base "ciudad 3D" — se prenden/apagan juntas al alternar
 // BASE_LAYERS (ver el useEffect([baseLayer]) más abajo).
+// Capas de POI que vienen de OSM. Se apagan cuando DENUE ya trajo negocios
+// para la zona: es el MISMO comercio en dos fuentes y salía por duplicado —
+// "Super Pizza" (OSM, capitalizado) junto a "SUPER PIZZA" (DENUE, en
+// mayúsculas), uno encima del otro.
+//
+// Gana DENUE porque es el registro oficial del INEGI y es muchísimo más
+// completo aquí: 2000+ negocios en 1.5 km de Tekax contra 7469 POI de OSM
+// en TODO Yucatán. Si DENUE no trae nada (falló, o esa zona no tiene), los
+// de OSM vuelven a encenderse — así nunca se queda sin referencias.
+const CAPAS_POI_OSM = ['ciudad3d-poi-iconos', 'ciudad3d-poi-rotulos'];
+
+function aplicarPoiOsm(map, visible) {
+    CAPAS_POI_OSM.forEach((id) => {
+        if (map.getLayer(id)) {
+            map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+        }
+    });
+}
+
+// OJO: aquí NO van las capas de POI de OSM — las gobierna `aplicarPoiOsm`
+// entera, porque su visibilidad depende de DOS cosas (la base activa y si
+// DENUE trajo negocios) y tenerlas en dos sitios hacía que el último en
+// correr pisara al otro.
+//
+// De paso: esta lista decía 'ciudad3d-poi-puntos', un id que NO EXISTE (la
+// capa real se llama 'ciudad3d-poi-iconos'). Como `getLayer` devolvía null,
+// esa línea no hacía nada y los íconos de POI de OSM nunca se apagaban al
+// cambiar de base — se quedaban encima de la vista satélite o del relieve.
 const CAPAS_CIUDAD3D = [
-    'ciudad3d-fondo', 'ciudad3d-verde', 'ciudad3d-agua', 'ciudad3d-calles',
-    'ciudad3d-edificios', 'ciudad3d-rotulos', 'ciudad3d-poi-puntos', 'ciudad3d-poi-rotulos',
+    'ciudad3d-fondo', 'ciudad3d-oceano', 'ciudad3d-agua', 'ciudad3d-calles',
+    'ciudad3d-edificios', 'ciudad3d-rotulos',
 ];
 
-// Fuente de EDIFICIOS de 'ciudad3d' (calles/agua/verde/rótulos no cambian,
-// siguen siendo OpenFreeMap siempre). Cambiar esta constante y recargar
-// vuelve a la versión anterior sin tocar nada más — NINGUNA de las dos
-// rutas se borra nunca, las dos quedan escritas más abajo.
+// Fuente de EDIFICIOS de 'ciudad3d' (calles/agua/rótulos/poi ya no dependen
+// de esto — desde que se reemplazó OpenFreeMap por PMTiles propio, ver el
+// comentario grande junto a las fuentes 'ciudad3d-*' en buildStyle). Cambiar
+// esta constante y recargar vuelve a la versión anterior sin tocar nada
+// más — NINGUNA de las dos rutas se borra nunca, las dos quedan escritas
+// más abajo.
 //   · 'overture'    → PMTiles propio (backend/scripts/overture_edificios.py):
 //                      fusiona OSM + Microsoft ML Buildings + Google Open
 //                      Buildings — mucha mejor cobertura en poblados chicos
 //                      de Yucatán, donde OSM solo casi no tiene nada
 //                      (verificado con Overpass: 0 edificios en un poblado
 //                      de prueba vs. 72 en un área comparable de Mérida).
-//   · 'openfreemap' → source-layer 'building' de la fuente 'ciudad3d' de
-//                      abajo — la que ya funcionaba antes de esto.
+//   · 'openfreemap' → source-layer 'building' de la extinta fuente
+//                      'ciudad3d' (OpenFreeMap) — YA NO FUNCIONA, esa
+//                      fuente se quitó del estilo entero; se deja la rama
+//                      solo por si algún día se vuelve a agregar.
 const FUENTE_EDIFICIOS = 'overture';
 
-// Clases de la capa 'poi' (esquema OpenMapTiles, la que trae 'ciudad3d') que
-// sirven de REFERENCIA real de un pueblo — ver 'ciudad3d-poi-*' más abajo.
+// Clases de la capa 'poi' (esquema OpenMapTiles, mismo vocabulario que
+// osm_calles.py normaliza al generar 'ciudad3d-poi-fuente') que sirven de
+// REFERENCIA real de un pueblo — ver 'ciudad3d-poi-*' más abajo.
 // Esa capa también trae bancas, botes de basura, bocas de riego... esas se
 // dejan fuera a propósito: no ayudan a nadie a ubicarse, solo ensucian.
 //
@@ -230,6 +266,12 @@ const FUENTE_EDIFICIOS = 'overture';
 // aquí, para que una clase no pueda quedar filtrada pero sin ícono (o
 // viceversa).
 const CLASES_POI = CLASES_CON_ICONO_POI;
+
+// Zoom a partir del cual se muestran negocios (íconos de OSM) y se pide
+// DENUE. Una sola constante para los dos: si el mapa dibuja los de OSM
+// pero no pide los del INEGI —o al revés— el usuario ve media referencia
+// y no hay forma de saber por qué.
+const ZOOM_MIN_NEGOCIOS = 12.5;
 
 // Expresión de MapLibre "clase → id de imagen registrada" para
 // 'ciudad3d-poi-iconos' más abajo — se arma una sola vez a partir del mismo
@@ -240,6 +282,25 @@ const ICONO_POI_EXPR = [
     ['get', 'class'],
     ...Object.entries(CLASE_A_ICONO_POI).flat(),
     'poi-servicios', // fallback — no debería alcanzarse: el filtro ya deja pasar solo clases con ícono
+];
+
+// Ícono de un negocio de DENUE. Su `categoria` YA es el grupo (la calcula
+// gis/denue.py::_grupo_icono), así que bastaría con pegarle el prefijo…
+// pero NO se usa ['concat', 'poi-', ['get','categoria']], y el motivo es un
+// bug real: con `concat` el id de la imagen solo se conoce DENTRO del worker
+// al maquetar el símbolo, y si en ese instante la insignia todavía no está
+// registrada (`map.addImage` es asíncrono, ver utils/poiIconos.js) el
+// negocio se dibuja SIN ícono. Se veía justo así: los nombres de los
+// comercios salían y las insignias no, ninguna.
+//
+// Con un `match` de salidas LITERALES —el mismo patrón de ICONO_POI_EXPR,
+// que sí funciona— MapLibre conoce de antemano el conjunto de imágenes
+// posibles y las resuelve bien.
+const ICONO_DENUE_EXPR = [
+    'match',
+    ['get', 'categoria'],
+    ...GRUPOS_CON_ICONO.flatMap((g) => [g, `poi-${g}`]),
+    'poi-servicios',
 ];
 
 // Relieve real fusionado con altura de dosel (utils/relieveVegetacion.js) —
@@ -288,7 +349,7 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
         // Solo lo usan los rótulos de 'ciudad3d' (symbol/text-field) — las
         // otras dos bases son raster y no llevan texto propio del estilo.
         // Inofensivo tenerlo siempre presente aunque esa base no esté activa.
-        glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+        glyphs: `${ENTORNO.GLIFOS}/{fontstack}/{range}.pbf`,
         sources: {
             satelite: satelliteSource(),
             // Etiquetas (nombres de pueblos/carreteras) aparte de la imagen
@@ -296,7 +357,7 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             etiquetas: {
                 type: 'raster',
                 tiles: [
-                    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+                    `${ENTORNO.TESELAS_ROTULOS}/{z}/{y}/{x}`,
                 ],
                 tileSize: 256,
                 maxzoom: 19,
@@ -305,9 +366,7 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             topo: {
                 type: 'raster',
                 tiles: [
-                    'https://a.tile.opentopomap.org/{z}/{x}/{y}.png',
-                    'https://b.tile.opentopomap.org/{z}/{x}/{y}.png',
-                    'https://c.tile.opentopomap.org/{z}/{x}/{y}.png',
+                    ...['a', 'b', 'c'].map((s) => ENTORNO.TESELAS_TOPO.replace('{s}', s) + '/{z}/{x}/{y}.png'),
                 ],
                 tileSize: 256,
                 maxzoom: 17,
@@ -335,13 +394,30 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             // precipitación/ET0/evaporación/nivel freático/aptitud) — 2D
             // plana, no toca el terreno (ver utils/rasterCapaColor.js).
             'raster-capa-color': { type: 'raster', tiles: rasterColorTiles(rasterCapa.dimension), tileSize: 256 },
-            // Tercera base ("Ciudad 3D"): calles/agua/verde/edificios
-            // vectoriales, OpenFreeMap (esquema OpenMapTiles, sin llave — ver
-            // mapBaseLayers.js::CREDITOS). `url` (no `tiles`) porque es un
-            // puntero TileJSON: MapLibre resuelve ahí la plantilla real de
-            // tiles, que OpenFreeMap reconstruye a diario con otra URL — fijar
-            // esa URL a mano se habría roto solo con el tiempo.
-            ciudad3d: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
+            // Tercera base ("Ciudad 3D"): calles/agua/rótulos/POI, PMTiles
+            // PROPIO (OSM vía Overpass, ver backend/scripts/osm_calles.py) —
+            // reemplaza al vector tile remoto de OpenFreeMap
+            // (tiles.openfreemap.org) que se usaba antes: medido en vivo,
+            // ~900-970ms por tile contra ese servidor de terceros, sin
+            // ningún control sobre esa latencia — el mayor contribuyente
+            // medido a los picos de 2-5s reportados navegando el mapa. Un
+            // PMTiles se sirve con range-requests desde este mismo backend,
+            // mismo patrón que 'ciudad3d-edificios-overture' de abajo.
+            // Se pierde a propósito la capa de relleno de suelo
+            // (bosque/pastizal/parque/cultivo, antes 'ciudad3d-verde',
+            // esquema OpenMapTiles 'landcover') — no se generó un dataset
+            // propio para eso en esta primera pasada (haría falta otra
+            // consulta a Overpass, natural=wood/scrub + landuse=farmland,
+            // etc.); el fondo llano (`ciudad3d-fondo`) se queda como base.
+            'ciudad3d-calles': { type: 'vector', url: fuentePmtilesRemota(callesUrl()) },
+            'ciudad3d-agua': { type: 'vector', url: fuentePmtilesRemota(aguaUrl()) },
+            // Mar abierto, fuente aparte del agua interior: llega solo a z10
+            // (relleno plano de un área enorme — a z15 serían cientos de
+            // miles de teselas idénticas). MapLibre reescala la tesela del
+            // maxzoom al acercarse, así que el color liso se ve igual.
+            'ciudad3d-oceano': { type: 'vector', url: fuentePmtilesRemota(oceanoUrl()) },
+            'ciudad3d-rotulos-fuente': { type: 'vector', url: fuentePmtilesRemota(rotulosUrl()) },
+            'ciudad3d-poi-fuente': { type: 'vector', url: fuentePmtilesRemota(poiUrl()) },
             // Edificios alternativos (Overture, auto-hospedado) — ver
             // FUENTE_EDIFICIOS más arriba. Se declara SIEMPRE (no solo
             // cuando está activa esa rama): así cambiar la constante y
@@ -373,40 +449,93 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             // hillshade (ver más abajo) y el dosel siguen activos encima de
             // esta base también, sombreando y tiñendo el terreno vectorial.
             { id: 'ciudad3d-fondo', type: 'background', paint: { 'background-color': colors.ciudadFondo }, layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) } },
+            // 'ciudad3d-verde' (relleno de bosque/pastizal/parque/cultivo,
+            // esquema OpenMapTiles 'landcover') se quitó junto con
+            // OpenFreeMap — no se generó un dataset propio para eso en esta
+            // primera pasada (ver el comentario grande junto a las fuentes
+            // 'ciudad3d-*' de arriba). El fondo llano de 'ciudad3d-fondo'
+            // queda como única base de color de suelo por ahora.
+            // El mar va ANTES del agua interior (se dibuja debajo): son dos
+            // fuentes distintas y en la costa se solapan un poco, así que el
+            // orden decide cuál gana ahí. Mismo color, así que la costura no
+            // se nota.
             {
-                id: 'ciudad3d-verde',
+                id: 'ciudad3d-oceano',
                 type: 'fill',
-                source: 'ciudad3d',
-                'source-layer': 'landcover',
-                filter: ['in', ['get', 'class'], ['literal', ['wood', 'grass', 'park', 'farmland']]],
-                paint: { 'fill-color': colors.ciudadVerde },
+                source: 'ciudad3d-oceano',
+                'source-layer': 'oceano',
+                paint: { 'fill-color': colors.ciudadAgua },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
             },
             {
                 id: 'ciudad3d-agua',
                 type: 'fill',
-                source: 'ciudad3d',
-                'source-layer': 'water',
+                source: 'ciudad3d-agua',
+                'source-layer': 'agua',
+                // Solo polígonos reales (natural=water) — el GeoJSON fuente
+                // también trae ríos/arroyos como LineString (waterway=*),
+                // que un layer 'fill' ignora por diseño de MapLibre (filtra
+                // por tipo de geometría según el `type` del layer); esos
+                // simplemente no se pintan en esta primera pasada.
                 paint: { 'fill-color': colors.ciudadAgua },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
             },
             {
                 id: 'ciudad3d-calles',
                 type: 'line',
-                source: 'ciudad3d',
-                'source-layer': 'transportation',
-                // Ancho por clase de vía: motorway/primary más gruesas que un
-                // camino residencial — mismo criterio visual que cualquier
-                // mapa de calles, sin inventar categorías propias.
+                source: 'ciudad3d-calles',
+                'source-layer': 'calles',
+                // Ancho por clase de vía — mismo criterio que antes, pero
+                // leyendo la etiqueta OSM cruda `highway` (el dato que trae
+                // este PMTiles propio) en vez de la `class` que resolvía
+                // OpenMapTiles a partir de ella.
                 paint: {
                     'line-color': colors.ciudadCalle,
                     'line-width': [
                         'interpolate', ['linear'], ['zoom'],
-                        12, ['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 1.2, 0.5],
-                        16, ['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 6, 2.5],
+                        12, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 1.2, 0.5],
+                        16, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 6, 2.5],
                     ],
                 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'round', 'line-join': 'round' },
+            },
+            // Nombres de calle. Faltaban por completo: al reemplazar
+            // OpenFreeMap por el PMTiles propio se trajeron las geometrías
+            // de las vías pero ninguna capa dibujaba su `name`, y el dato
+            // SÍ venía (72,470 vías, 1000+ nombres distintos en el archivo).
+            // Sin esto el mapa se queda sin la referencia más básica para
+            // ubicarse en un pueblo, y había que acercarse hasta z14 —
+            // donde recién aparecen los POI— para reconocer dónde estás.
+            {
+                id: 'ciudad3d-calles-rotulos',
+                type: 'symbol',
+                source: 'ciudad3d-calles',
+                'source-layer': 'calles',
+                minzoom: 13,
+                filter: ['has', 'name'],
+                layout: {
+                    visibility: vis(BASE_LAYERS.CIUDAD3D),
+                    'text-field': ['get', 'name'],
+                    'text-font': ['Noto Sans Regular'],
+                    // El rótulo va SOBRE la línea y se repite cada tanto:
+                    // en una retícula como la de los pueblos yucatecos, una
+                    // sola etiqueta por calle deja media cuadrícula sin
+                    // identificar.
+                    'symbol-placement': 'line',
+                    'symbol-spacing': 250,
+                    'text-size': ['interpolate', ['linear'], ['zoom'], 13, 9, 17, 12],
+                    'text-rotation-alignment': 'map',
+                    'text-pitch-alignment': 'viewport',
+                    'text-max-angle': 35,
+                },
+                paint: {
+                    'text-color': colors.ciudadRotulo,
+                    // Halo del color del FONDO (no de la calle): el texto va
+                    // encima de la propia vía, y con el halo del color de la
+                    // calle se perdía justo donde más falta hace.
+                    'text-halo-color': colors.ciudadFondo,
+                    'text-halo-width': 1.4,
+                },
             },
             ...(withTerrain
                 ? [{
@@ -509,9 +638,13 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             {
                 id: 'ciudad3d-rotulos',
                 type: 'symbol',
-                source: 'ciudad3d',
-                'source-layer': 'place',
-                filter: ['in', ['get', 'class'], ['literal', ['city', 'town', 'village']]],
+                source: 'ciudad3d-rotulos-fuente',
+                'source-layer': 'rotulos',
+                // `place`, no `class`: este PMTiles propio trae la etiqueta
+                // OSM cruda (osm_calles.py), no la reclasificación de
+                // OpenMapTiles — mismo vocabulario (city/town/village), solo
+                // cambia el nombre de la propiedad.
+                filter: ['in', ['get', 'place'], ['literal', ['city', 'town', 'village']]],
                 layout: {
                     visibility: vis(BASE_LAYERS.CIUDAD3D),
                     'text-field': ['get', 'name'],
@@ -563,9 +696,15 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             {
                 id: 'ciudad3d-poi-iconos',
                 type: 'symbol',
-                source: 'ciudad3d',
+                source: 'ciudad3d-poi-fuente',
                 'source-layer': 'poi',
-                minzoom: 14,
+                // 12.5 y no 14: a z14 ya estás casi encima de una manzana,
+                // así que el mapa llegaba sin una sola referencia de
+                // negocio hasta que te acercabas muchísimo (reportado
+                // desde el teléfono). La colisión de símbolos que ya trae
+                // esta capa (sin icon-allow-overlap) evita que a zoom bajo
+                // se amontonen: MapLibre esconde las que chocarían.
+                minzoom: ZOOM_MIN_NEGOCIOS,
                 filter: ['in', ['get', 'class'], ['literal', CLASES_POI]],
                 layout: {
                     visibility: vis(BASE_LAYERS.CIUDAD3D),
@@ -603,7 +742,7 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             {
                 id: 'ciudad3d-poi-rotulos',
                 type: 'symbol',
-                source: 'ciudad3d',
+                source: 'ciudad3d-poi-fuente',
                 'source-layer': 'poi',
                 // Un zoom más que los puntos: con las dos cosas a la vez desde
                 // 14, el pueblo se llenaba de texto encimado apenas se
@@ -644,17 +783,44 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                 id: 'denue-poi-iconos',
                 type: 'symbol',
                 source: 'denue-poi',
-                minzoom: 14,
+                // MISMO umbral con el que se PIDEN los negocios. Estaba en 14
+                // mientras la petición ya se hacía desde 12.5: entre esos dos
+                // zooms la app descargaba los negocios y no los dibujaba —
+                // trabajo tirado y, sobre todo, un tramo donde parecía que
+                // "no cargan". Una sola constante para pedir y para pintar.
+                minzoom: ZOOM_MIN_NEGOCIOS,
                 layout: {
                     visibility: vis(BASE_LAYERS.CIUDAD3D),
-                    'icon-image': ['concat', 'poi-', ['get', 'categoria']],
+                    'icon-image': ICONO_DENUE_EXPR,
                     'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.17, 18, 0.26],
+                    // SIN 'symbol-sort-key'. Se probó uno por categoría
+                    // (salud > servicios > … > tienda) para que al colisionar
+                    // ganara siempre el mismo ícono y dejaran de "bailar".
+                    // Resultado reportado en vivo: los rótulos de texto
+                    // seguían saliendo pero las insignias DESAPARECIERON.
+                    //
+                    // Es exactamente el mismo desenlace que ya documenta la
+                    // capa de POI de OSM más arriba con ['get','rank']: una
+                    // `symbol-sort-key` que MapLibre no digiere no falla
+                    // "solo esa propiedad", tumba el dibujado de la capa. Que
+                    // la expresión se vea válida —un `match` con valor por
+                    // defecto, que siempre resuelve a número— no bastó, así
+                    // que se quita y punto: no vale perder los íconos por
+                    // ordenar mejor un empate.
+                    //
+                    // El problema real que se quería atacar (a lo lejos se
+                    // ven pocos negocios de los miles que hay) NO se
+                    // resuelve por aquí: es colisión de símbolos, y la
+                    // salida sería agrupar en racimos (`cluster` en la
+                    // fuente GeoJSON), que es otra tarea.
                 },
             },
             {
                 id: 'denue-poi-rotulos',
                 type: 'symbol',
                 source: 'denue-poi',
+                // Los NOMBRES sí siguen pidiendo más acercamiento que los
+                // íconos: a 12.5 serían miles de textos encimados.
                 minzoom: 15.5,
                 layout: {
                     visibility: vis(BASE_LAYERS.CIUDAD3D),
@@ -958,11 +1124,76 @@ const MapView = ({
     // posición en vez de sumar alto+márgenes a mano (probado y falló dos
     // veces: hueco enorme primero, solape después).
     topeTrazado = null,
+    // Nodo DOM donde debe aparecer el LIENZO del mapa (vía React Portal),
+    // en vez de su posición normal dentro de este componente — pensado para
+    // PintorMecates.jsx: antes montaba su PROPIO <MapView> completo (terreno,
+    // dosel, árboles 3D, edificios) cada vez que se abría el paso "Qué
+    // siembras", así que había DOS motores de mapa corriendo a la vez.
+    // Reportado explícito: "se siente mega lento... como si cargara dos
+    // instancias en vez de reflejar lo que ya se dimensionó". Con
+    // `portalDestino`, el MISMO nodo `containerRef` (con el <canvas> y su
+    // contexto WebGL ya vivo) se teletransporta al recuadro del pintor sin
+    // destruirse ni recrearse — `createPortal` no desmonta el hijo, solo
+    // cambia su padre en el DOM. El resto de este componente (todos los
+    // efectos de abajo) no se entera del cambio: siguen usando `mapRef`
+    // exactamente igual.
+    portalDestino = null,
     onReady,
     onClick,
+    onCargandoDenue,
     style,
 }) => {
     const containerRef = useRef(null);
+    // Nodo "ancla" del lienzo — creado A MANO (no vía JSX), UNA sola vez,
+    // para toda la vida de este componente. Es el ÚNICO argumento que
+    // `createPortal` recibirá jamás como destino (ver más abajo) — a
+    // propósito, tras dos intentos fallidos:
+    //
+    //   1º intento: alternar entre lienzo INLINE (sin portal) y envuelto en
+    //   `createPortal` según hubiera o no `portalDestino`. React ve eso como
+    //   un CAMBIO DE TIPO en esa posición del árbol (de "elemento normal" a
+    //   "objeto portal") y por eso destruía/recreaba el div viejo — con el
+    //   <canvas> de MapLibre vivo adentro.
+    //
+    //   2º intento: SIEMPRE `createPortal`, pero variando el destino
+    //   (`portalDestino ?? destinoPorDefecto`) entre renders. Parecía
+    //   correcto — pero confirmado en vivo con un espía en
+    //   `Node.prototype.removeChild` capturando el stack real: React
+    //   reconcilia un Portal comparando el CONTENEDOR por identidad
+    //   (`child.stateNode.containerInfo === element.containerInfo`, en su
+    //   código fuente) — si el contenedor cambia, para React es un Portal
+    //   DISTINTO, así que borra el árbol viejo entero y monta uno nuevo en
+    //   el contenedor nuevo. Mismo síntoma que el 1º intento, solo que
+    //   disparado por la prop en vez de por la rama inline/portal.
+    //
+    // La solución real: el argumento de `createPortal` NUNCA cambia (siempre
+    // este mismo nodo). Cuando hay que "mover" el lienzo de la página normal
+    // al recuadro del pintor (o viceversa), se hace con DOM puro
+    // (`appendChild`, ver el efecto de abajo) — el navegador REUBICA el nodo
+    // sin destruirlo (mismo <canvas>, mismo contexto WebGL), y React ni se
+    // entera: para su modelo, el Portal siempre apuntó al mismo contenedor.
+    const anclaRef = useRef(null);
+    if (anclaRef.current === null) {
+        anclaRef.current = document.createElement('div');
+        anclaRef.current.style.position = 'absolute';
+        anclaRef.current.style.inset = '0';
+    }
+    const buscadorCtrlRef = useRef(null);
+    const esquinaBuscadorRef = useRef(null);
+    const outerRef = useRef(null);
+    // Reubica el ancla (con el lienzo ya adentro) hacia `portalDestino`, o de
+    // vuelta a su lugar normal de página completa cuando es null — con
+    // `appendChild` nativo, nunca cambiando el contenedor que ve `createPortal`
+    // (ver el comentario grande de `anclaRef`). `useLayoutEffect`, no
+    // `useEffect`: tiene que quedar en su sitio ANTES de que el navegador
+    // pinte, y ANTES del efecto de montaje del mapa más abajo (que necesita
+    // `containerRef.current` ya conectado al documento en su primera pasada).
+    useLayoutEffect(() => {
+        const destino = portalDestino ?? outerRef.current;
+        if (destino && anclaRef.current.parentElement !== destino) {
+            destino.appendChild(anclaRef.current);
+        }
+    }, [portalDestino]);
     const mapRef = useRef(null);
     const markerRef = useRef(null);
     const baseCtrlRef = useRef(null);
@@ -972,6 +1203,8 @@ const MapView = ({
     onClickRef.current = onClick;
     const onReadyRef = useRef(onReady);
     onReadyRef.current = onReady;
+    const onCargandoDenueRef = useRef(onCargandoDenue);
+    onCargandoDenueRef.current = onCargandoDenue;
     const onBaseLayerChangeRef = useRef(onBaseLayerChange);
     onBaseLayerChangeRef.current = onBaseLayerChange;
     const onAbrirCapasRef = useRef(onAbrirCapas);
@@ -993,6 +1226,11 @@ const MapView = ({
     useEffect(() => onCambioEstiloDosel(setEstiloDosel), []);
     const estiloDoselRef = useRef(estiloDosel);
     estiloDoselRef.current = estiloDosel;
+    // ¿DENUE trajo negocios para lo que se está viendo? Se comparte entre el
+    // efecto de DENUE y el de cambio de base, que son dos sitios distintos
+    // que tocan la MISMA visibilidad de las capas de POI de OSM — sin un
+    // punto común, el último en correr pisaba al otro.
+    const denueConDatosRef = useRef(false);
     const capaArbolesRef = useRef(null);
     const capaTrazadoRef = useRef(null);
 
@@ -1165,10 +1403,19 @@ const MapView = ({
             //
             // En móvil se queda en la columna de la derecha: arriba competiría
             // con los chips de coordenadas, que ahí ocupan todo el ancho.
-            map.addControl(
-                new BuscadorControl(() => onAbrirBuscadorRef.current?.()),
-                window.matchMedia('(min-width: 768px)').matches ? 'top-left' : 'bottom-right',
-            );
+            // MISMA condición que el armazón (utils/armazon.js), no una media
+            // query aparte: con el zoom de página el viewport encoge, aquella
+            // dejaba de cumplirse y el buscador se bajaba solo a la esquina
+            // inferior mientras el raíl seguía arriba.
+            //
+            // Se guarda la instancia porque esto NO es una decisión de una vez:
+            // la esquina hay que rehacerla al girar (ver el efecto de más
+            // abajo). Sin eso, un mapa creado en vertical se quedaba con el
+            // buscador abajo a la derecha para siempre, apilado bajo el botón
+            // de dosel — que es como se veía tumbado.
+            buscadorCtrlRef.current = new BuscadorControl(() => onAbrirBuscadorRef.current?.());
+            esquinaBuscadorRef.current = esArmazonAncho() ? 'top-left' : 'bottom-right';
+            map.addControl(buscadorCtrlRef.current, esquinaBuscadorRef.current);
         }
 
         // Agrega (o vuelve a agregar) las capas custom de Three.js. Aparte
@@ -1322,6 +1569,12 @@ const MapView = ({
         const map = mapRef.current;
         if (!map) return;
         const cont = map.getContainer();
+        // Marca el modo trazado en el propio contenedor. Lo usa el CSS: mientras
+        // se dibuja, los controles NO se reacomodan en pantalla baja (ver el
+        // bloque de pantalla baja en MapView.css). Ahí quedan cuatro botones
+        // contados y el panel de trazado manda en la composición, así que
+        // acostarlos los movía de donde ya estaban bien puestos.
+        cont.classList.toggle('mapa-en-dibujo', Boolean(enDibujo));
         const visibilidad = ocultarControlesExtra ? 'none' : '';
         cont.querySelectorAll('.base-layer-ctrl, .raster-ctrl').forEach((el) => {
             el.style.display = visibilidad;
@@ -1364,6 +1617,9 @@ const MapView = ({
             CAPAS_CIUDAD3D.forEach((id) => {
                 if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ciudad ? 'visible' : 'none');
             });
+            // Los POI de OSM se apagan si DENUE ya trajo negocios — ver
+            // `aplicarPoiOsm` más abajo (el mismo negocio salía DOS veces).
+            aplicarPoiOsm(map, ciudad && !denueConDatosRef.current);
             // Toque "tipo iOS": al entrar a ciudad 3D, inclina la cámara si
             // no lo estaba ya (sin forzarla si el usuario ya tenía más
             // inclinación) — los edificios extruidos no se leen en plano.
@@ -1374,15 +1630,26 @@ const MapView = ({
             // TEMP PERF: cuánto tarda en asentarse Ciudad 3D — para comparar
             // con los logs de dosel/árboles (que son de OTRO sistema,
             // independiente de la base activa, y no sirven para esto).
-            // Cuenta peticiones por fuente ('ciudad3d' = OpenFreeMap:
-            // calles/agua/verde/rótulos; 'ciudad3d-edificios-overture' =
-            // PMTiles propio) y mide desde que se pide el cambio hasta que
-            // el mapa vuelve a quedar 'idle' con todo cargado. Quitar cuando
-            // quede confirmado el diagnóstico (mismo criterio que el resto
-            // de instrumentación TEMP PERF de este archivo).
+            // Cuenta peticiones por fuente y mide desde que se pide el
+            // cambio hasta que el mapa vuelve a quedar 'idle' con todo
+            // cargado. Antes contaba 'ciudad3d' (OpenFreeMap, remoto) vs
+            // 'ciudad3d-edificios-overture' (PMTiles propio) — ahora TODAS
+            // son PMTiles propios (calles/agua/rótulos/poi, ver
+            // backend/scripts/osm_calles.py), así que este mismo log sirve
+            // para confirmar en la consola del navegador que el tiempo bajó
+            // vs. lo medido antes con OpenFreeMap (~900-970ms por tile).
+            // Quitar cuando quede confirmado el diagnóstico (mismo criterio
+            // que el resto de instrumentación TEMP PERF de este archivo).
             if (ciudad) {
                 const tPerfCiudad0 = performance.now();
-                const conteo = { ciudad3d: 0, 'ciudad3d-edificios-overture': 0 };
+                const conteo = {
+                    'ciudad3d-calles': 0,
+                    'ciudad3d-agua': 0,
+                    'ciudad3d-oceano': 0,
+                    'ciudad3d-rotulos-fuente': 0,
+                    'ciudad3d-poi-fuente': 0,
+                    'ciudad3d-edificios-overture': 0,
+                };
                 const alCargarFuente = (e) => {
                     if (e.dataType === 'source' && conteo[e.sourceId] !== undefined) conteo[e.sourceId] += 1;
                 };
@@ -1391,7 +1658,7 @@ const MapView = ({
                     map.off('sourcedataloading', alCargarFuente);
                     console.log(
                         `[perf][ciudad3d] listo tras ${(performance.now() - tPerfCiudad0).toFixed(1)}ms | `
-                        + `peticiones openfreemap=${conteo.ciudad3d} edificios-overture=${conteo['ciudad3d-edificios-overture']}`,
+                        + `peticiones: ${JSON.stringify(conteo)}`,
                     );
                 });
             }
@@ -1669,30 +1936,67 @@ const MapView = ({
         let cancelado = false;
         let rebote = null;
         let controlador = null;
-
-        const pedirDenue = () => {
+        const pedirDenue = async () => {
             const fuente = map.getSource('denue-poi');
             if (!fuente) return;
             // Solo con Ciudad 3D activa y a un zoom donde los íconos de
-            // OSM ya se muestran (minzoom 14 de 'ciudad3d-poi-iconos') —
-            // pedirlo a cualquier zoom/base sería trabajo tirado, nadie lo
-            // vería.
-            if (baseLayerRef.current !== BASE_LAYERS.CIUDAD3D || map.getZoom() < 14) {
+            // OSM ya se muestran (ZOOM_MIN_NEGOCIOS, el mismo minzoom que
+            // 'ciudad3d-poi-iconos') — pedirlo a cualquier zoom/base sería
+            // trabajo tirado, nadie lo vería.
+            if (baseLayerRef.current !== BASE_LAYERS.CIUDAD3D || map.getZoom() < ZOOM_MIN_NEGOCIOS) {
                 fuente.setData({ type: 'FeatureCollection', features: [] });
+                denueConDatosRef.current = false;
+                aplicarPoiOsm(map, baseLayerRef.current === BASE_LAYERS.CIUDAD3D);
+                onCargandoDenueRef.current?.(false);
                 return;
             }
+
+            // Qué celdas de la rejilla toca lo que se está viendo. Las que ya
+            // se pidieron antes NO se vuelven a pedir: los negocios de DENUE
+            // son un registro oficial, no cambian mientras te mueves, así que
+            // volver a consultarlos es gasto puro (ver utils/denueDatos.js).
+            const pendientes = celdasDeVista(map.getBounds(), map.getCenter())
+                .filter((c) => !celdaCargada(c.clave));
+
+            // Lo que YA se tiene se pinta de inmediato, sin esperar a la red.
+            // Antes se esperaba a que terminara la petición entera para pintar
+            // cualquier cosa; al hacer zoom eso se sentía como que el mapa se
+            // quedaba vacío.
+            const pintarLoQueHay = () => {
+                const acumulado = negociosAcumulados();
+                map.getSource('denue-poi')?.setData(acumulado);
+                const hay = acumulado.features.length > 0;
+                denueConDatosRef.current = hay;
+                aplicarPoiOsm(map, !hay);
+            };
+            pintarLoQueHay();
+
+            // INEGI nos rechazó hace poco: se respeta la espera en vez de
+            // insistir (insistir alarga el castigo, ver utils/denueDatos.js).
+            // Lo ya cargado sigue en pantalla, que es lo que importa.
+            if (pendientes.length === 0 || enEspera()) {
+                onCargandoDenueRef.current?.(false);
+                return;
+            }
+
             controlador?.abort();
             controlador = new AbortController();
-            const centro = map.getCenter();
-            const metrosPorPixel = (156543.03392 * Math.cos((centro.lat * Math.PI) / 180)) / 2 ** map.getZoom();
-            const lienzo = map.getCanvas();
-            // Radio de la vista, con el mismo tope (3000m) que ya aplica el
-            // backend — pedir de más no trae más, solo tarda más.
-            const radio = Math.min(3000, metrosPorPixel * Math.min(lienzo.clientWidth, lienzo.clientHeight) * 0.5);
-            negociosDenueGeoJSON(centro.lat, centro.lng, radio, controlador.signal).then((geojson) => {
-                if (cancelado) return;
-                map.getSource('denue-poi')?.setData(geojson);
-            });
+            const miControlador = controlador;
+            onCargandoDenueRef.current?.(true);
+
+            // Celda por celda, pintando conforme llegan. Si el usuario se
+            // mueve otra vez, el `abort` corta las que falten en lugar de
+            // seguir pidiendo zonas que ya no se ven.
+            for (const celda of pendientes) {
+                if (cancelado || miControlador !== controlador) return;
+                const ok = await cargarCelda(celda, miControlador.signal);
+                if (cancelado || miControlador !== controlador) return;
+                if (ok) pintarLoQueHay();
+            }
+
+            if (!cancelado && miControlador === controlador) {
+                onCargandoDenueRef.current?.(false);
+            }
         };
 
         const alMoveend = () => {
@@ -2554,15 +2858,102 @@ const MapView = ({
         mapRef.current?.resize();
     });
 
+    // Cuando `portalDestino` entra o sale, el lienzo cambia de tamaño REAL
+    // (página completa ↔ recuadro del pintor, o viceversa) — MapLibre no se
+    // entera solo, hay que decírselo, EN LOS DOS SENTIDOS: reportado que al
+    // volver del pintor el mapa PRINCIPAL también se quedaba en blanco, no
+    // solo el recuadro chico al entrar — el mismo problema de raíz de los
+    // dos lados, el lienzo se reacomoda de padre pero MapLibre se queda con
+    // las medidas viejas.
+    //
+    // UN SOLO `requestAnimationFrame` no bastaba (reportado, en vivo): un
+    // solo cuadro de margen alcanza para que el DOM mueva el nodo, pero no
+    // siempre para que el navegador termine de resolver el layout nuevo
+    // completo (más aún saliendo de un modal de Ionic, que sigue con su
+    // propia transición un rato). Varios intentos escalonados —dos cuadros
+    // seguidos y dos temporizadores cortos— cubren el caso lento sin
+    // esperar a ciegas un tiempo fijo largo: el primero que encuentre ya el
+    // tamaño correcto no cambia nada al repetir un resize() de más, así que
+    // no hay riesgo en llamarlo varias veces.
+    // ── El buscador cambia de esquina con el armazón ────────────────────────
+    //
+    // Arriba a la izquierda con armazón ancho; abajo a la derecha en móvil,
+    // donde arriba lo ocuparían los chips de coordenadas. La esquina se elige
+    // al REGISTRAR el control, así que sin esto queda congelada la del momento
+    // en que se creó el mapa: abrir la app en vertical y girar dejaba el
+    // buscador abajo, debajo del botón de dosel.
+    //
+    // MapLibre no sabe mover un control de esquina: se quita y se vuelve a
+    // poner, que es barato y conserva la misma instancia (y con ella el estado
+    // de si está oculto por modo dibujo).
+    useEffect(() => onCambioArmazon((ancho) => {
+        const map = mapRef.current;
+        const ctrl = buscadorCtrlRef.current;
+        if (!map || !ctrl) return;
+        const esquina = ancho ? 'top-left' : 'bottom-right';
+        if (esquina === esquinaBuscadorRef.current) return;
+        map.removeControl(ctrl);
+        map.addControl(ctrl, esquina);
+        esquinaBuscadorRef.current = esquina;
+    }), []);
+
+    // ── Remedir SIEMPRE que el contenedor cambie de tamaño ──────────────────
+    //
+    // Lo de abajo cubre un caso concreto (volver al mapa desde otra pantalla) a
+    // base de reintentos escalonados. Esto cubre TODOS, y sin adivinar cuándo.
+    //
+    // El que faltaba era girar el aparato. MapLibre trae `trackResize` y escucha
+    // el `resize` de la ventana, pero en iOS ese evento llega ANTES de que el
+    // layout termine de acomodarse: mide un tamaño intermedio, se queda con él y
+    // ya no vuelve a mirar. El lienzo queda más corto que su caja y aparece una
+    // franja muerta abajo — reportado como "hay una zona muerta en blanco, no
+    // ocupa todo el espacio".
+    //
+    // Un ResizeObserver no depende de la puntería: se dispara cuando la CAJA ha
+    // cambiado de verdad, que es justo la condición que hay que atender. Es el
+    // mismo remedio que ya lleva el mini-mapa del pincel (PintorMecates.jsx), y
+    // por eso ahí este fallo no se daba.
+    useEffect(() => {
+        const caja = containerRef.current;
+        if (!caja) return undefined;
+        const ro = new ResizeObserver(() => mapRef.current?.resize());
+        ro.observe(caja);
+        return () => ro.disconnect();
+    }, []);
+
+    useEffect(() => {
+        if (!mapRef.current) return undefined;
+        const rafId1 = requestAnimationFrame(() => {
+            mapRef.current?.resize();
+            requestAnimationFrame(() => mapRef.current?.resize());
+        });
+        const t1 = setTimeout(() => mapRef.current?.resize(), 120);
+        const t2 = setTimeout(() => mapRef.current?.resize(), 350);
+        return () => {
+            cancelAnimationFrame(rafId1);
+            clearTimeout(t1);
+            clearTimeout(t2);
+        };
+    }, [portalDestino]);
+
     // El overlay de pantalla (LluviaOverlay.jsx, tsParticles) es un hijo
     // ABSOLUTO dentro del mismo recuadro que el mapa — por eso `style` (que
     // trae `position: absolute` de todos los consumidores actuales, ver el
     // comentario del prop `precipitacionMm`) se mueve al contenedor de
     // afuera, y el lienzo del mapa pasa a llenarlo con `inset: 0` en vez de
     // heredar `style` directo.
+    //
+    // El lienzo (`containerRef`) se renderiza vía `createPortal` hacia
+    // `anclaRef.current` — SIEMPRE el mismo nodo, nunca `portalDestino`
+    // directo. Mover el lienzo entre la página normal y el recuadro del
+    // pintor es cosa del efecto de arriba (DOM puro), no de este `createPortal`
+    // — ver el comentario grande junto a `anclaRef` para por qué darle un
+    // destino CAMBIANTE a `createPortal` (lo que había antes) rompía esto
+    // igual que alternar portal/no-portal.
+    const lienzo = <div ref={containerRef} style={ESTILO_LIENZO} />;
     return (
-        <div style={style}>
-            <div ref={containerRef} style={ESTILO_LIENZO} />
+        <div ref={outerRef} style={style}>
+            {createPortal(lienzo, anclaRef.current)}
             {/* Descartada — LLUVIA_HABILITADA en utils/lluviaEstilo.js. Con la
                 bandera explícita aquí, ni siquiera queda la duda de si
                 `lluviaActiva` pudiera colarse en `true` por algún resquicio

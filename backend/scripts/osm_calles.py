@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""Descarga y procesa calles/agua/rótulos de OpenStreetMap para Yucatán, como
+basemap propio en PMTiles — reemplaza a OpenFreeMap (proveedor remoto de
+terceros) en el estilo "Ciudad 3D" del mapa (ver MapView.jsx).
+
+Por qué: medido en vivo (curl), una sola petición a OpenFreeMap
+(style.json o una tile) tarda ~900-970ms — sin ningún control sobre esa
+latencia, es el mayor contribuyente medido a los picos de 2-5s reportados
+navegando el mapa. La app ya resuelve el mismo problema para edificios
+(overture_edificios.py) y relieve (inegi_cem.py) sirviendo PMTiles
+propios — este script sigue EXACTAMENTE el mismo patrón, sin herramientas
+nuevas.
+
+Pipeline:
+    1. Consulta Overpass API (bbox de Yucatán, mismas constantes que
+       backend/app/gis/_helpers.py::LON_MIN/MAX/LAT_MIN/MAX, duplicadas
+       aquí porque este script vive fuera del paquete `app`, igual que
+       sus hermanos overture_edificios.py/inegi_cem.py) por 3 capas
+       mínimas — no un OpenMapTiles completo, solo lo que el estilo
+       actual necesita: calles (`highway=*`), agua (`natural=water` +
+       `waterway=*`), rótulos de lugar (`place=*`). Exporta cada una a
+       GeoJSON.
+    2. Tilea cada GeoJSON a MBTiles con `ogr2ogr` (GDAL) — MISMO comando
+       que overture_edificios.py::a_mbtiles. NO se usa tippecanoe ni
+       Planetiler: tippecanoe no publica binario prebuilt (compilarlo
+       pide cmake+libsqlite3-dev+zlib1g-dev, sin sudo en este entorno) y
+       Planetiler necesita Java 21+, no confirmado aquí — misma clase de
+       problema, se prioriza reusar lo que ya funciona.
+    3. Convierte cada MBTiles a PMTiles con el mismo binario vendorizado
+       go-pmtiles (.vendor-bin/pmtiles) que ya usan inegi_cem.py y
+       overture_edificios.py, y los fusiona en un solo PMTiles final (una
+       fuente por capa, mismo archivo — go-pmtiles soporta múltiples
+       capas vectoriales en un solo archivo igual que un MBTiles normal).
+
+Salida final: tres archivos, uno por capa —
+backend/scripts/data/relieve/<clave_edo>_calles.pmtiles,
+<clave_edo>_agua.pmtiles, <clave_edo>_rotulos.pmtiles (mismo
+directorio/convención que sus hermanos — Nginx y el blueprint Flask de
+respaldo ya lo sirven sin tocar configuración, ver
+backend/app/relieve/routes.py::relieve_calles/relieve_agua/relieve_rotulos).
+Tres archivos y no uno solo con tres capas porque go-pmtiles no fusiona
+archivos PMTiles existentes — MapLibre igual puede usar varias fuentes
+`pmtiles://` sin problema (mismo patrón que ya usa
+`ciudad3d-edificios-overture` junto al DEM).
+
+Uso:
+    python3 backend/scripts/osm_calles.py --clave 31
+
+Es un script MANUAL/ocasional (igual que sus hermanos): no corre en
+Celery beat. Overpass es un servicio público compartido y rate-limited —
+no se pensó para correr seguido, solo para refrescar el dato de vez en
+cuando.
+"""
+import argparse
+import json
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+DATA_DIR = Path(__file__).parent / "data"
+
+# Mismo bbox que backend/app/gis/_helpers.py::LON_MIN/LON_MAX/LAT_MIN/LAT_MAX
+# — duplicado a propósito (este script no importa el paquete `app`, igual
+# que sus hermanos overture_edificios.py/inegi_cem.py/dosel_canopy.py).
+LON_MIN, LON_MAX = -91.0, -87.4
+LAT_MIN, LAT_MAX = 19.5, 21.7
+
+# El OCÉANO se construye contra un recuadro MUCHO más grande que el de las
+# demás capas, y por eso su costa se consulta aparte (QUERY_COSTA).
+#
+# Motivo, medido: la costa norte de Yucatán está en lat ~21.5-21.62 y el
+# recuadro de arriba corta en 21.70 — cerrando el mar contra ÉL, el océano
+# resultaba una franja de 10-20 km que se acababa en una línea recta a
+# mitad de pantalla (reportado varias veces como "solo pinta una parte del
+# agua"; el polígono medía exactamente lon[-91.000,-87.400]
+# lat[19.500,21.700], o sea el recuadro entero).
+#
+# Este recuadro abarca todo el Golfo/Caribe que puede quedar a la vista y,
+# sobre todo, la costa REAL de Campeche, Yucatán, Quintana Roo y Belice:
+# como la línea de costa completa entra en la consulta, el lado del mar
+# queda bien definido en todas direcciones — no hace falta adivinar ni
+# extender el polígono a mano fuera del área con datos.
+# Medido: con minZoom=7 (MapPage.jsx) la pantalla abarca ~7.7° de latitud,
+# así que centrada en la costa de Yucatán llega hasta ~lat 25.5. Con el
+# recuadro anterior (hasta 24) el mar se cortaba en una recta a media
+# pantalla al alejar del todo — reportado. Este cubre lo que se puede ver
+# con holgura.
+OCEANO_LON_MIN, OCEANO_LON_MAX = -97.0, -82.0
+OCEANO_LAT_MIN, OCEANO_LAT_MAX = 14.5, 27.0
+OCEANO_BBOX = (OCEANO_LON_MIN, OCEANO_LON_MAX, OCEANO_LAT_MIN, OCEANO_LAT_MAX)
+# Tope de zoom para la capa de océano — ver el comentario en main().
+ZOOM_MAX_OCEANO = 10
+
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# Identificación real, no el default de urllib — Overpass responde 406 sin
+# esto (confirmado en vivo). Política de uso de Overpass pide un
+# User-Agent que identifique el proyecto, no un contacto personal.
+USER_AGENT = "SIMDES-milpa-maya-yucatan/1.0 (+https://github.com/cristianHNITSP)"
+
+# Una consulta por capa, no una sola gigante: Overpass limita tiempo/memoria
+# por petición, y separarlas deja reintentar una sola si falla en vez de
+# repetir las tres. `out geom` trae las coordenadas ya resueltas (sin nodos
+# aparte), que es lo que necesita la conversión a GeoJSON de más abajo.
+CAPAS = {
+    # Filtrado a clases de vía "de basemap" — no cada vereda/sendero
+    # (`footway`/`path`/`track`, la mayoría del volumen real de OSM en el
+    # campo). Un `way["highway"]` sin filtrar sobre el estado completo dio
+    # 504 Gateway Timeout contra Overpass (confirmado en vivo) — demasiado
+    # para una sola petición al servicio público compartido. Estas son las
+    # clases que de verdad se ven en un basemap a los zooms que usa
+    # MapView.jsx (10-15), coherente con lo que trae un estilo tipo
+    # OpenMapTiles/OpenFreeMap para carreteras y calles urbanas.
+    "calles": f"""
+        [out:json][timeout:180];
+        way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+        out geom;
+    """,
+    "agua": f"""
+        [out:json][timeout:180];
+        (
+          way["natural"="water"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+          way["waterway"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+          way["natural"="wetland"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+        );
+        out geom;
+    """,
+    "rotulos": f"""
+        [out:json][timeout:180];
+        node["place"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+        out;
+    """,
+    # Puntos de interés — mismas categorías que MapView.jsx::CLASES_POI /
+    # utils/poiIconos.js::GRUPOS_POI (esquema OpenMapTiles). Se piden por
+    # TAG real de OSM (regex sobre las llaves shop/amenity/healthcare) y se
+    # renombran a la clase que espera el frontend en `_poi_a_clase` más
+    # abajo — así la capa 'ciudad3d-poi-*' no necesita cambiar su filtro ni
+    # su expresión de ícono, solo la fuente.
+    "poi": f"""
+        [out:json][timeout:180];
+        (
+          node["shop"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+          node["amenity"~"^(pharmacy|hospital|clinic|doctors|school|kindergarten|college|university|place_of_worship|townhall|police|post_office|bank|fuel|restaurant|fast_food|cafe|bus_station)$"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+          node["highway"="bus_stop"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+        );
+        out;
+    """,
+}
+
+# `natural=coastline` (líneas, no polígonos) aparte de CAPAS: no es una capa
+# del estilo, es la materia prima para construir el polígono de OCÉANO — ver
+# _construir_oceano más abajo. El mar NUNCA viene como polígono
+# `natural=water` en OSM (esa etiqueta es para agua interior: lagos,
+# lagunas, cenotes) — se modela con líneas de costa que hay que cerrar a
+# mano contra el recuadro de la consulta, que es justo lo que faltaba y
+# dejaba el océano sin pintar (reportado: "ya no carga el oceano").
+QUERY_COSTA = f"""
+    [out:json][timeout:300];
+    way["natural"="coastline"]({OCEANO_LAT_MIN},{OCEANO_LON_MIN},{OCEANO_LAT_MAX},{OCEANO_LON_MAX});
+    out geom;
+"""
+
+# Puntos de control para decidir, de las dos formas posibles de cerrar una
+# línea de costa contra el recuadro, cuál es el lado del MAR: el polígono
+# bueno no contiene NINGUNA de estas ciudades y sí contiene mar abierto.
+# Repartidos por todo OCEANO_BBOX a propósito — con un solo punto (antes,
+# solo Mérida) una cadena lejana podía pasar la prueba por los dos lados.
+PUNTOS_TIERRA = [
+    (-89.62, 20.97),   # Mérida
+    (-90.53, 19.85),   # Campeche
+    (-88.20, 20.69),   # Valladolid
+    (-86.85, 21.16),   # Cancún
+    (-88.30, 18.50),   # Chetumal
+    (-92.93, 17.99),   # Villahermosa
+    (-89.60, 17.20),   # Petén (Guatemala)
+]
+PUNTOS_MAR = [
+    (-92.00, 22.50),   # Golfo de México, mar adentro
+    (-89.66, 22.30),   # Golfo, al norte de Progreso
+    (-86.00, 19.50),   # Mar Caribe
+]
+
+
+def _mezclar_cadenas(ways: list[list[tuple]]) -> list[list[tuple]]:
+    """Une ways de costa que comparten un extremo (mismo nodo) en cadenas más
+    largas — Overpass entrega cada way por separado, pero varias suelen ser
+    tramos consecutivos de la misma línea de costa real."""
+    cadenas = [list(w) for w in ways if len(w) >= 2]
+    cambiado = True
+    while cambiado:
+        cambiado = False
+        for i, a in enumerate(cadenas):
+            if a is None:
+                continue
+            for j, b in enumerate(cadenas):
+                if j <= i or b is None:
+                    continue
+                if a[-1] == b[0]:
+                    cadenas[i] = a + b[1:]
+                elif a[-1] == b[-1]:
+                    cadenas[i] = a + list(reversed(b))[1:]
+                elif a[0] == b[-1]:
+                    cadenas[i] = b + a[1:]
+                elif a[0] == b[0]:
+                    cadenas[i] = list(reversed(b)) + a[1:]
+                else:
+                    continue
+                cadenas[j] = None
+                cambiado = True
+                a = cadenas[i]
+    return [c for c in cadenas if c]
+
+
+def _lado_del_recuadro(punto: tuple, bbox: tuple) -> float:
+    """Parámetro de perímetro (0 a 4) yendo en sentido horario NO->NE->SE->SW->NO
+    — para poder cerrar una línea de costa abierta caminando por el borde del
+    recuadro entre sus dos extremos."""
+    lon_min, lon_max, lat_min, lat_max = bbox
+    lon, lat = punto
+    d_norte, d_sur = abs(lat - lat_max), abs(lat - lat_min)
+    d_oeste, d_este = abs(lon - lon_min), abs(lon - lon_max)
+    minimo = min(d_norte, d_sur, d_oeste, d_este)
+    if minimo == d_norte:
+        return (lon - lon_min) / (lon_max - lon_min)
+    if minimo == d_este:
+        return 1 + (lat_max - lat) / (lat_max - lat_min)
+    if minimo == d_sur:
+        return 2 + (lon_max - lon) / (lon_max - lon_min)
+    return 3 + (lat - lat_min) / (lat_max - lat_min)
+
+
+def _esquinas(bbox: tuple) -> list[tuple]:
+    lon_min, lon_max, lat_min, lat_max = bbox
+    return [(0, (lon_min, lat_max)), (1, (lon_max, lat_max)), (2, (lon_max, lat_min)), (3, (lon_min, lat_min))]
+
+
+def _cerrar_por_recuadro(desde_t: float, hasta_t: float, bbox: tuple) -> list[tuple]:
+    """Puntos del borde del recuadro (incluidas las esquinas que haga falta)
+    yendo en sentido horario desde `desde_t` hasta `hasta_t`."""
+    # Se recorren en el ORDEN en que de verdad se cruzan (por su `t`
+    # ajustado), no en el orden fijo de las esquinas — con una cadena que
+    # necesita más de una esquina para cerrarse, devolverlas en el orden
+    # equivocado dibuja un polígono que se autointersecta (visto en vivo:
+    # cerraba NO->NE->SO en vez de SO->NO->NE, un "moño" en vez de un
+    # rectángulo, y el parche de Buffer(0) para esa figura inválida colaba
+    # un pedazo de tierra firme enorme).
+    incluidas = []
+    for esquina_t, esquina in _esquinas(bbox):
+        t = esquina_t if esquina_t >= desde_t else esquina_t + 4
+        if desde_t < t < (hasta_t if hasta_t > desde_t else hasta_t + 4):
+            incluidas.append((t, esquina))
+    incluidas.sort(key=lambda par: par[0])
+    return [esquina for _, esquina in incluidas]
+
+
+def _signo_shoelace(coords: list[tuple]) -> float:
+    """>0 antihorario (CCW), <0 horario (CW) — fórmula del área con signo."""
+    total = 0.0
+    for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
+        total += x1 * y2 - x2 * y1
+    return total
+
+
+def _forzar_ccw(poligono: "ogr.Geometry") -> "ogr.Geometry":
+    """RFC 7946 (GeoJSON) exige anillo exterior antihorario (regla de la mano
+    derecha) y huecos horarios — MVT en cambio quiere lo contrario en su
+    propio espacio de tesela (Y invertido). Da igual, mientras el GeoJSON
+    intermedio sea CONSISTENTE con RFC 7946: es la convención que ogr2ogr
+    espera al leerlo, y con un anillo de +20 mil vértices en el sentido
+    equivocado se vio en vivo que el teselador de vectores lo cubre solo a
+    medias — pinta bien una tesela y dejaba otras vacías, en vez de
+    rechazarlo entero o corregirlo solo."""
+    from osgeo import ogr
+    nuevo = ogr.Geometry(ogr.wkbPolygon)
+    for i in range(poligono.GetGeometryCount()):
+        anillo_orig = poligono.GetGeometryRef(i)
+        coords = [anillo_orig.GetPoint(j)[:2] for j in range(anillo_orig.GetPointCount())]
+        es_ccw = _signo_shoelace(coords) > 0
+        quiere_ccw = i == 0  # anillo 0 = exterior; el resto son huecos (CW)
+        if es_ccw != quiere_ccw:
+            coords = list(reversed(coords))
+        anillo = ogr.Geometry(ogr.wkbLinearRing)
+        for lon, lat in coords:
+            anillo.AddPoint(lon, lat)
+        nuevo.AddGeometry(anillo)
+    return nuevo
+
+
+def _anillo_valido(coords: list[tuple]) -> "ogr.Geometry | None":
+    from osgeo import ogr
+    anillo = ogr.Geometry(ogr.wkbLinearRing)
+    for lon, lat in coords:
+        anillo.AddPoint(lon, lat)
+    if coords[0] != coords[-1]:
+        anillo.AddPoint(*coords[0])
+    poligono = ogr.Geometry(ogr.wkbPolygon)
+    poligono.AddGeometry(anillo)
+    if not poligono.IsValid():
+        poligono = poligono.Buffer(0)  # autolimpia auto-intersecciones menores
+    if poligono is None or poligono.Area() <= 0:
+        return None
+    poligono.FlattenTo2D()  # AddPoint(x, y) igual deja Z=0 de sobra en el WKB
+    if poligono.GetGeometryName() == "POLYGON":
+        poligono = _forzar_ccw(poligono)
+    return poligono
+
+
+def _recuadro_poligono(bbox: tuple) -> "ogr.Geometry":
+    from osgeo import ogr
+    lon_min, lon_max, lat_min, lat_max = bbox
+    anillo = ogr.Geometry(ogr.wkbLinearRing)
+    for lon, lat in [(lon_min, lat_min), (lon_max, lat_min), (lon_max, lat_max), (lon_min, lat_max), (lon_min, lat_min)]:
+        anillo.AddPoint(lon, lat)
+    poligono = ogr.Geometry(ogr.wkbPolygon)
+    poligono.AddGeometry(anillo)
+    return poligono
+
+
+def _recortar_contra_recuadro(ways: list[list[tuple]], bbox: tuple) -> list[list[tuple]]:
+    """Overpass NO recorta la geometría de un way contra el recuadro de la
+    consulta — devuelve el way COMPLETO en cuanto una parte cae dentro,
+    aunque el resto se salga kilómetros (confirmado: así se generaban
+    triángulos raros en vez de una franja de mar pegada a toda la costa,
+    porque el cierre contra el borde partía de un extremo que en realidad
+    estaba muy lejos del recuadro). Se recorta aquí, a mano, contra el
+    mismo rectángulo de la consulta antes de armar el océano."""
+    from osgeo import ogr
+
+    recuadro = _recuadro_poligono(bbox)
+    recortados = []
+    for way in ways:
+        if len(way) < 2:
+            continue
+        linea = ogr.Geometry(ogr.wkbLineString)
+        for lon, lat in way:
+            linea.AddPoint(lon, lat)
+        interseccion = linea.Intersection(recuadro)
+        if interseccion is None or interseccion.IsEmpty():
+            continue
+        tipo = interseccion.GetGeometryType()
+        piezas = [interseccion] if tipo in (ogr.wkbLineString, ogr.wkbLineString25D) else \
+            [interseccion.GetGeometryRef(i) for i in range(interseccion.GetGeometryCount())]
+        for pieza in piezas:
+            if pieza is None or pieza.GetGeometryType() not in (ogr.wkbLineString, ogr.wkbLineString25D):
+                continue
+            coords = [pieza.GetPoint(i)[:2] for i in range(pieza.GetPointCount())]
+            if len(coords) >= 2:
+                recortados.append(coords)
+    return recortados
+
+
+def _simplificar_oceano(poligono: "ogr.Geometry") -> "ogr.Geometry":
+    """La cadena de costa completa trae ~25 mil vértices (cada wiggle de
+    manglar que digitalizó alguien en OSM) — se ve bien en un basemap a
+    zoom 10-15, pero un polígono así de complejo resultó DEMASIADO para el
+    recorte por tesela de ogr2ogr: confirmado en vivo con
+    `ogr2ogr ... -oo ZOOM_LEVEL=12 -clipsrc <bbox de prueba>` — 0 features
+    en zonas donde el polígono sí cubre esa área en el GeoJSON de origen,
+    es decir el recorte fallaba en silencio para varias teselas en vez de
+    tirar error (el patrón "se pinta una franja sí y el resto no" que se
+    reportó). Simplificado (Douglas-Peucker, ~30m de tolerancia) baja a
+    unos pocos miles de vértices — imperceptible a estos zooms, mucho más
+    robusto de recortar."""
+    from osgeo import ogr
+    simplificado = poligono.Simplify(0.0003)
+    if simplificado is None or simplificado.IsEmpty():
+        return poligono
+    if simplificado.GetGeometryName() == "MULTIPOLYGON":
+        # Simplify puede partir el anillo en la pieza real + astillas de
+        # área casi nula (residuo numérico) — se queda solo la más grande.
+        # .Clone() es obligatorio: GetGeometryRef() solo da una VISTA
+        # ligada a `simplificado` — sin clonar, en cuanto se reasigna esa
+        # variable el multipolígono original queda sin referencias, Python
+        # lo recolecta, y la vista pasa a apuntar a memoria liberada
+        # (confirmado en vivo: segfault en el siguiente uso).
+        mayor = max(
+            (simplificado.GetGeometryRef(i) for i in range(simplificado.GetGeometryCount())),
+            key=lambda p: p.Area(),
+        )
+        simplificado = mayor.Clone()
+    simplificado.FlattenTo2D()
+    return _forzar_ccw(simplificado)
+
+
+def _construir_oceano(elementos_costa: list[dict], bbox: tuple = OCEANO_BBOX) -> list[dict]:
+    """A partir de los `way` de `natural=coastline`, arma el/los polígono(s)
+    de MAR: se recorta cada way contra `bbox` (ver
+    _recortar_contra_recuadro), se funden en cadenas, y cada cadena abierta
+    se cierra caminando por el borde del recuadro entre sus dos extremos, en
+    las DOS direcciones posibles — se queda con la que cae del lado del agua
+    según los puntos de control de abajo.
+
+    `bbox` es OCEANO_BBOX (mucho mayor que el de las demás capas) a
+    propósito: el mar tiene que seguir existiendo bastante más allá del
+    borde del estado, o se corta en una recta a media pantalla."""
+    from osgeo import ogr
+
+    ways = []
+    for el in elementos_costa:
+        if el.get("type") == "way" and "geometry" in el:
+            ways.append([(p["lon"], p["lat"]) for p in el["geometry"]])
+    if not ways:
+        print("  Sin natural=coastline en el recuadro — no hay océano que construir.", file=sys.stderr)
+        return []
+    ways = _recortar_contra_recuadro(ways, bbox)
+    if not ways:
+        print("  El recorte contra el recuadro dejó 0 tramos de costa.", file=sys.stderr)
+        return []
+
+    def _puntos(coords: list[tuple]) -> list["ogr.Geometry"]:
+        geoms = []
+        for lon, lat in coords:
+            p = ogr.Geometry(ogr.wkbPoint)
+            p.AddPoint(lon, lat)
+            geoms.append(p)
+        return geoms
+
+    tierras, mares = _puntos(PUNTOS_TIERRA), _puntos(PUNTOS_MAR)
+
+    features = []
+    for cadena in _mezclar_cadenas(ways):
+        if cadena[0] == cadena[-1]:
+            # Anillo cerrado por sí solo = una isla (tierra), no mar — se
+            # descarta, no se cierra contra el recuadro.
+            continue
+        # Las dos formas de cerrar la cadena contra el recuadro son las dos
+        # mitades COMPLEMENTARIAS de su borde: la que pasa por las esquinas
+        # entre (fin -> inicio) yendo hacia adelante, y la que pasa por las
+        # esquinas del arco contrario (inicio -> fin), recorrida al revés
+        # para que siga empezando en `fin`. Juntas cubren el borde completo
+        # sin traslape — una da el lado del mar, la otra el de tierra.
+        t_inicio = _lado_del_recuadro(cadena[0], bbox)
+        t_fin = _lado_del_recuadro(cadena[-1], bbox)
+        candidatos = [
+            cadena + _cerrar_por_recuadro(t_fin, t_inicio, bbox) + [cadena[0]],
+            cadena + list(reversed(_cerrar_por_recuadro(t_inicio, t_fin, bbox))) + [cadena[0]],
+        ]
+        # Se descarta todo candidato que contenga UNA SOLA ciudad de tierra
+        # firme; entre los que quedan gana el que contenga más puntos de mar
+        # conocidos (y a igualdad, el de menor área). Con el recuadro grande
+        # el mar puede ser MÁS extenso que la tierra, así que "el más
+        # chico" dejó de ser un criterio fiable por sí solo — de ahí los
+        # puntos de control explícitos en vez de una heurística de tamaño.
+        mejor = None
+        for candidato in candidatos:
+            poligono = _anillo_valido(candidato)
+            if poligono is None or any(poligono.Contains(t) for t in tierras):
+                continue
+            marcador = (sum(poligono.Contains(m) for m in mares), -poligono.Area())
+            if mejor is None or marcador > mejor[0]:
+                mejor = (marcador, poligono)
+        if mejor is None:
+            # Los dos candidatos incluyen tierra (cadena rara/aislada,
+            # p. ej. una laguna costera cortada por el recuadro) — se
+            # descarta antes que pintar tierra firme de azul.
+            continue
+        elegido = mejor[1]
+        elegido = _simplificar_oceano(elegido)
+        features.append({
+            "type": "Feature",
+            "properties": {"natural": "water", "water": "sea"},
+            "geometry": json.loads(elegido.ExportToJson()),
+        })
+    return features
+
+
+# OSM (llave, valor) -> clase que espera el frontend (MapView.jsx::CLASES_POI
+# / utils/poiIconos.js::GRUPOS_POI, esquema OpenMapTiles). Solo hace falta
+# donde el nombre difiere; `shop` con cualquier otro valor cae al genérico
+# 'shop' vía el fallback de `_poi_a_clase`.
+_POI_RENOMBRES = {
+    ("amenity", "townhall"): "town_hall",
+    ("amenity", "post_office"): "post",
+    ("amenity", "bus_station"): "bus",
+    ("highway", "bus_stop"): "bus",
+}
+_POI_SHOP_CONOCIDOS = {"supermarket", "marketplace", "convenience", "grocery", "bakery"}
+
+
+def _poi_a_clase(tags: dict) -> str | None:
+    for (llave, valor), clase in _POI_RENOMBRES.items():
+        if tags.get(llave) == valor:
+            return clase
+    if "amenity" in tags:
+        return tags["amenity"]
+    if "shop" in tags:
+        return tags["shop"] if tags["shop"] in _POI_SHOP_CONOCIDOS else "shop"
+    return None
+
+
+def consultar_overpass(query: str) -> dict:
+    req = urllib.request.Request(
+        OVERPASS_URL,
+        data=f"data={query}".encode(),
+        headers={"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"},
+    )
+    with urllib.request.urlopen(req, timeout=200) as resp:
+        return json.loads(resp.read().decode())
+
+
+def overpass_a_geojson(osm_json: dict, tipo_geom: str, capa: str) -> dict:
+    """Convierte la respuesta JSON de Overpass a GeoJSON — sin dependencia
+    nueva (no usa `osmtogeojson`, que es JS/npm): las consultas de este
+    script son simples (ways con `geometry` resuelta por `out geom`, o
+    nodes sueltos), así que alcanza con mapear a mano."""
+    features = []
+    for el in osm_json.get("elements", []):
+        tags = el.get("tags", {})
+        if el["type"] == "node" and tipo_geom == "Point":
+            geometry = {"type": "Point", "coordinates": [el["lon"], el["lat"]]}
+        elif el["type"] == "way" and "geometry" in el:
+            coords = [[p["lon"], p["lat"]] for p in el["geometry"]]
+            if tipo_geom == "Polygon" and coords and coords[0] == coords[-1] and len(coords) >= 4:
+                geometry = {"type": "Polygon", "coordinates": [coords]}
+            else:
+                geometry = {"type": "LineString", "coordinates": coords}
+        else:
+            continue
+
+        if capa == "poi":
+            # `properties.class` es lo único que lee la capa 'ciudad3d-poi-*'
+            # del frontend (filtro + expresión de ícono) — se renombra aquí
+            # en vez de mandar los tags de OSM crudos, ver _poi_a_clase.
+            clase = _poi_a_clase(tags)
+            if clase is None:
+                continue
+            props = {"class": clase, "name": tags.get("name", "")}
+        else:
+            props = tags
+
+        features.append({"type": "Feature", "properties": props, "geometry": geometry})
+    return {"type": "FeatureCollection", "features": features}
+
+
+def a_mbtiles(geojson_path: Path, capa: str, zoom_min: int, zoom_max: int) -> Path:
+    salida = geojson_path.with_suffix(".mbtiles")
+    salida.unlink(missing_ok=True)
+    subprocess.run(
+        [
+            "ogr2ogr", "-f", "MBTILES", str(salida), str(geojson_path),
+            "-dsco", f"MINZOOM={zoom_min}", "-dsco", f"MAXZOOM={zoom_max}",
+            "-dsco", f"NAME={capa}", "-dsco", f"DESCRIPTION=Yucatan {capa}",
+            "-nln", capa,
+            # Mismo motivo que overture_edificios.py::a_mbtiles: miles de
+            # escrituras SQLite pequeñas de golpe, archivo derivado y
+            # reproducible.
+            "--config", "OGR_SQLITE_SYNCHRONOUS", "OFF",
+        ],
+        check=True,
+    )
+    return salida
+
+
+def a_pmtiles(mbtiles_path: Path, pmtiles_bin: Path, salida: Path) -> Path:
+    salida.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [str(pmtiles_bin), "convert", str(mbtiles_path), str(salida), "--force"],
+        check=True,
+    )
+    return salida
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--clave", default="31", help="Clave de entidad (31 = Yucatán)")
+    ap.add_argument("--zoom-min", type=int, default=10)
+    ap.add_argument("--zoom-max", type=int, default=15)
+    ap.add_argument("--pmtiles-bin", default=str(Path(__file__).parent / ".vendor-bin" / "pmtiles"))
+    ap.add_argument("--skip-query", action="store_true", help="Reusa los GeoJSON ya descargados en data/calles_tmp/")
+    ap.add_argument("--solo-capa", choices=list(CAPAS) + ["oceano"], default=None, help="Solo procesa una capa (para probar rápido)")
+    args = ap.parse_args()
+
+    tmp_dir = DATA_DIR / "calles_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    tipo_geom = {"calles": "LineString", "agua": "Polygon", "rotulos": "Point", "poi": "Point"}
+
+    # El océano se procesa como una capa más, pero con su propia consulta
+    # (QUERY_COSTA, recuadro OCEANO_BBOX) y su propio armado geométrico.
+    todas = {**CAPAS, "oceano": QUERY_COSTA}
+    capas = {args.solo_capa: todas[args.solo_capa]} if args.solo_capa else todas
+    pmtiles_por_capa = []
+
+    for nombre, query in capas.items():
+        geojson_path = tmp_dir / f"{nombre}.geojson"
+        if not args.skip_query:
+            print(f"Consultando Overpass: {nombre}...")
+            osm_json = consultar_overpass(query)
+            if nombre == "oceano":
+                # El mar NO viene como polígono en OSM (`natural=water` es
+                # solo agua interior: lagos, lagunas, cenotes) — se arma
+                # cerrando las líneas `natural=coastline` contra el recuadro
+                # grande, ver _construir_oceano.
+                oceano = _construir_oceano(osm_json.get("elements", []))
+                geojson = {"type": "FeatureCollection", "features": oceano}
+            else:
+                geojson = overpass_a_geojson(osm_json, tipo_geom[nombre], nombre)
+            geojson_path.write_text(json.dumps(geojson))
+            print(f"  {len(geojson['features'])} features -> {geojson_path}")
+        elif not geojson_path.exists():
+            print(f"No existe {geojson_path}, quita --skip-query", file=sys.stderr)
+            sys.exit(1)
+
+        # El océano se tesela solo hasta ZOOM_MAX_OCEANO, no hasta el 15 de
+        # las demás capas: es un relleno plano de un área gigante (todo el
+        # Golfo y el Caribe a la vista), y a z15 eso son CIENTOS DE MILES de
+        # teselas idénticas — medido: la teselación no terminaba ni en 5
+        # minutos y el archivo se disparaba. MapLibre reescala solo la
+        # tesela del maxzoom del origen al acercarse (overzoom), y para un
+        # color liso el resultado es idéntico.
+        zoom_max = min(args.zoom_max, ZOOM_MAX_OCEANO) if nombre == "oceano" else args.zoom_max
+        mbtiles_path = a_mbtiles(geojson_path, nombre, args.zoom_min, zoom_max)
+        print(f"  MBTiles: {mbtiles_path} (z{args.zoom_min}-{zoom_max})")
+
+        pmtiles_capa = a_pmtiles(mbtiles_path, Path(args.pmtiles_bin), tmp_dir / f"{nombre}.pmtiles")
+        pmtiles_por_capa.append(pmtiles_capa)
+
+    # go-pmtiles no fusiona archivos PMTiles distintos en uno solo con
+    # varias capas — MapLibre sí puede usar varias FUENTES `pmtiles://`
+    # apuntando a archivos separados sin problema (mismo patrón que ya usa
+    # `ciudad3d-edificios-overture` junto al DEM), así que cada capa se deja
+    # como su propio .pmtiles en vez de forzar una fusión artificial.
+    salida_dir = DATA_DIR / "relieve"
+    salida_dir.mkdir(parents=True, exist_ok=True)
+    for pmtiles_capa in pmtiles_por_capa:
+        nombre = pmtiles_capa.stem
+        destino = salida_dir / f"{args.clave}_{nombre}.pmtiles"
+        destino.write_bytes(pmtiles_capa.read_bytes())
+        print(f"PMTiles listo: {destino}")
+
+
+if __name__ == "__main__":
+    main()

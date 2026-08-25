@@ -57,6 +57,11 @@ const GRUPOS_POI = {
     transporte: ['bus'],
 };
 
+// Los 6 grupos que tienen insignia. Se exporta para que MapView arme el
+// `match` de DENUE con estos mismos ids y no pueda discrepar: una categoría
+// listada allá pero sin insignia aquí se quedaría sin ícono en silencio.
+export const GRUPOS_CON_ICONO = ['tienda', 'salud', 'educacion', 'servicios', 'comida', 'transporte'];
+
 const ICONO_POR_GRUPO = {
     tienda: storefront,
     salud: medkit,

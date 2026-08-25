@@ -56,6 +56,58 @@ def relieve_edificios(clave_edo):
     return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_edificios.pmtiles")
 
 
+@relieve_bp.route("/<string:clave_edo>_calles.pmtiles")
+def relieve_calles(clave_edo):
+    # Calles (OSM, clases de basemap: motorway..residential, sin
+    # footway/path/track) — ver backend/scripts/osm_calles.py. Reemplaza a
+    # OpenFreeMap (remoto, ~900ms medidos por tile) en el estilo "Ciudad 3D"
+    # del mapa. Mismo directorio/blueprint que el DEM y edificios.
+    if not clave_edo.isalnum():
+        raise NotFound()
+    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_calles.pmtiles")
+
+
+@relieve_bp.route("/<string:clave_edo>_agua.pmtiles")
+def relieve_agua(clave_edo):
+    # Agua (OSM: natural=water + waterway=*) — hermana de relieve_calles,
+    # ver backend/scripts/osm_calles.py.
+    if not clave_edo.isalnum():
+        raise NotFound()
+    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_agua.pmtiles")
+
+
+@relieve_bp.route("/<string:clave_edo>_oceano.pmtiles")
+def relieve_oceano(clave_edo):
+    # Mar abierto, aparte del agua interior: en OSM el océano no existe como
+    # polígono (`natural=water` es solo agua interior), se arma cerrando las
+    # líneas `natural=coastline` contra un recuadro mucho mayor que el del
+    # estado — ver backend/scripts/osm_calles.py::_construir_oceano. Archivo
+    # propio y no dentro de `_agua` porque su zoom máximo es MUCHO menor
+    # (relleno plano de un área enorme; ver ZOOM_MAX_OCEANO en ese script).
+    if not clave_edo.isalnum():
+        raise NotFound()
+    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_oceano.pmtiles")
+
+
+@relieve_bp.route("/<string:clave_edo>_rotulos.pmtiles")
+def relieve_rotulos(clave_edo):
+    # Rótulos de lugar (OSM: place=*) — hermana de relieve_calles, ver
+    # backend/scripts/osm_calles.py.
+    if not clave_edo.isalnum():
+        raise NotFound()
+    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_rotulos.pmtiles")
+
+
+@relieve_bp.route("/<string:clave_edo>_poi.pmtiles")
+def relieve_poi(clave_edo):
+    # Puntos de interés (OSM: shop=*/amenity=*, renombrados a la clase que
+    # espera MapView.jsx::CLASES_POI) — hermana de relieve_calles, ver
+    # backend/scripts/osm_calles.py.
+    if not clave_edo.isalnum():
+        raise NotFound()
+    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_poi.pmtiles")
+
+
 @relieve_bp.route("/municipios/manifest.json")
 def relieve_manifest():
     return send_from_directory(current_app.config["RELIEVE_DATA_DIR"] + "/municipios", "manifest.json")
