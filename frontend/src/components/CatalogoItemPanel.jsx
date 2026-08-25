@@ -1,0 +1,222 @@
+import { useState } from 'react';
+import {
+    IonButton,
+    IonIcon,
+    IonInput,
+    IonSelect,
+    IonSelectOption,
+    IonTextarea,
+    IonToggle,
+    IonNote,
+} from '@ionic/react';
+import { alertCircle, closeOutline, createOutline } from 'ionicons/icons';
+import './CatalogoItemPanel.css';
+
+/**
+ * Crear / editar un ítem del catálogo, DESPLEGADO en la propia lista.
+ *
+ * Es el mismo componente para los tres recursos (bombas, paneles,
+ * controladores): los campos se generan desde `pages/data/catalogoCampos.data`,
+ * así que la FORMA del formulario vive en un solo sitio y aquí no hay tres
+ * versiones de lo mismo. `item` en `null` = crear; con datos = editar.
+ *
+ * ── Por qué panel y no modal ────────────────────────────────────────────────
+ * Nació como `CatalogoItemModal`. Un modal tapa la pantalla para editar una
+ * fila de esa misma pantalla: pierdes de vista el listado —qué más hay, en qué
+ * fila estabas— y a cambio no ganas nada, porque no es un flujo nuevo, es el
+ * mismo dato un nivel más adentro. El modal queda para donde de verdad no cabe
+ * desplegar; en una lista siempre cabe.
+ *
+ * Mismo patrón que `EditarUsuarioPanel`: se abre debajo de su fila empujando el
+ * resto, y la altura se anima con `grid-template-rows: 0fr → 1fr` — sin medir
+ * con JavaScript, sin un `max-height` inventado que corte el contenido cuando
+ * alguien sube el tamaño de letra, y sin `translate` (§1.4). Por eso sigue
+ * siendo responsivo solo: la altura la decide el contenido.
+ *
+ * ── Los campos ──────────────────────────────────────────────────────────────
+ * No son `IonItem` dentro de `IonList`. Etiqueta arriba en versalitas, valor
+ * debajo, y una línea fina que marca dónde se escribe. Los COMPONENTES siguen
+ * siendo nativos (el `IonInput` que escribe, el `IonSelect` que despliega); lo
+ * que cambia es cómo se presenta la información alrededor.
+ */
+const CatalogoItemPanel = ({ abierto, titulo, campos, item, onGuardar, onCerrar }) => {
+    // El formulario nace con los valores del ítem, con inicializador perezoso.
+    // Que cambie de ítem lo resuelve el `key` con el que la página monta este
+    // componente — sin copiar props a estado en un efecto, que es el patrón que
+    // React desaconseja y que dejaba lo escrito del ítem anterior.
+    const [form, setForm] = useState(() => {
+        const inicial = {};
+        for (const { clave, tipo } of campos) {
+            const valor = item ? item[clave] : undefined;
+            inicial[clave] = tipo === 'toggle' ? (valor ?? false) : (valor ?? '');
+        }
+        return inicial;
+    });
+    const [guardando, setGuardando] = useState(false);
+    const [error, setError] = useState(null);
+    // MODO LECTURA por defecto al abrir un ítem que ya existe: los campos
+    // se ven pero no se tocan hasta dar "Editar". Un formulario que nace
+    // editable invita a modificar sin querer un dato del catálogo que ya
+    // estaba bien — y aquí basta un roce para cambiar un precio.
+    // Un ítem NUEVO (item == null) nace editable: no hay nada que leer.
+    const [editando, setEditando] = useState(!item);
+    const soloLectura = !editando;
+
+    const set = (clave) => (e) => setForm((f) => ({ ...f, [clave]: e.detail.value }));
+    const setToggle = (clave) => (e) => setForm((f) => ({ ...f, [clave]: e.detail.checked }));
+
+    const requeridosVacios = campos
+        .filter((c) => c.requerido)
+        .filter((c) => !String(form[c.clave] ?? '').trim());
+
+    const guardar = async () => {
+        setError(null);
+        // Los numéricos vacíos van como `null`, no como cadena vacía: el backend
+        // los declara `allow_none=True` y no acepta ''.
+        const datos = {};
+        for (const { clave, tipo } of campos) {
+            const valor = form[clave];
+            if (tipo === 'numero') {
+                datos[clave] = valor === '' || valor === null || valor === undefined ? null : Number(valor);
+            } else if (tipo === 'toggle') {
+                datos[clave] = Boolean(valor);
+            } else {
+                datos[clave] = valor === '' ? null : valor;
+            }
+        }
+
+        setGuardando(true);
+        try {
+            await onGuardar(datos);
+            onCerrar();
+        } catch (err) {
+            setError(err.data?.detalle
+                ? Object.values(err.data.detalle).flat().join(' · ')
+                : err.data?.error || err.message || 'No se pudo guardar.');
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    const campo = ({ clave, label, tipo, opciones, requerido }) => {
+        const etiqueta = (
+            <span className="campo__etiqueta">
+                {label}{requerido && <span className="campo__req" aria-hidden="true"> *</span>}
+            </span>
+        );
+
+        if (tipo === 'toggle') {
+            // El interruptor es la excepción: su etiqueta va al lado, no encima
+            // — un conmutador con la etiqueta arriba parece un campo vacío.
+            return (
+                <label className="campo campo--toggle" key={clave}>
+                    <IonToggle checked={Boolean(form[clave])} disabled={soloLectura} onIonChange={setToggle(clave)}>
+                        {label}
+                    </IonToggle>
+                </label>
+            );
+        }
+
+        return (
+            <label className={`campo${tipo === 'select' ? ' campo--select' : ''}${tipo === 'textarea' ? ' campo--ancho' : ''}`} key={clave}>
+                {etiqueta}
+                {tipo === 'select' ? (
+                    <IonSelect value={form[clave] ?? ''} interface="popover" disabled={soloLectura} onIonChange={set(clave)}>
+                        {opciones.map((o) => (
+                            <IonSelectOption key={o.valor} value={o.valor}>{o.label}</IonSelectOption>
+                        ))}
+                    </IonSelect>
+                ) : tipo === 'textarea' ? (
+                    <IonTextarea autoGrow readonly={soloLectura} value={form[clave] ?? ''} onIonInput={set(clave)} />
+                ) : (
+                    <IonInput
+                        type={tipo === 'numero' ? 'number' : 'text'}
+                        inputmode={tipo === 'numero' ? 'decimal' : undefined}
+                        readonly={soloLectura}
+                        value={form[clave] ?? ''}
+                        onIonInput={set(clave)}
+                    />
+                )}
+            </label>
+        );
+    };
+
+    return (
+        <div className={`panel-edicion${abierto ? ' panel-edicion--abierto' : ''}`}>
+            <div className="panel-edicion__caja">
+                {abierto && (
+                    <div className="panel-edicion__cuerpo">
+                        <header className="panel-edicion__cabecera">
+                            <p className="panel-edicion__quien">
+                                {item ? `Editar ${titulo}` : `Nuevo ${titulo}`}
+                            </p>
+                            <IonButton
+                                fill="clear"
+                                size="small"
+                                className="sin-medallon"
+                                aria-label="Cerrar el formulario"
+                                onClick={onCerrar}
+                            >
+                                <IonIcon slot="icon-only" icon={closeOutline} />
+                            </IonButton>
+                        </header>
+
+                        <div className={`panel-edicion__campos panel-catalogo__campos${soloLectura ? ' panel-edicion__campos--lectura' : ''}`}>
+                            {campos.map(campo)}
+                        </div>
+
+                        {!soloLectura && (error || requeridosVacios.length > 0) && (
+                            <p className="panel-edicion__error" role="alert">
+                                <IonIcon icon={alertCircle} aria-hidden="true" />
+                                {error ?? `Falta ${requeridosVacios.map((c) => c.label.toLowerCase()).join(', ')}.`}
+                            </p>
+                        )}
+
+                        <div className="panel-edicion__pie">
+                            <IonNote className="panel-edicion__nota">
+                                {soloLectura
+                                    ? 'Solo lectura. Da en Editar para cambiar algo.'
+                                    : <>Los campos con <span aria-hidden="true">*</span> son obligatorios.</>}
+                            </IonNote>
+                            <div className="panel-edicion__acciones">
+                                {soloLectura ? (
+                                    <>
+                                        <IonButton fill="clear" size="small" onClick={onCerrar}>Cerrar</IonButton>
+                                        <IonButton size="small" onClick={() => setEditando(true)}>
+                                            <IonIcon slot="start" icon={createOutline} />
+                                            Editar
+                                        </IonButton>
+                                    </>
+                                ) : (
+                                    <>
+                                        {/* Con un ítem existente, "Cancelar" vuelve a
+                                            LECTURA en vez de cerrar el panel: se
+                                            descarta la edición sin perder de vista el
+                                            producto. En uno nuevo no hay lectura a la
+                                            que volver, así que cierra. */}
+                                        <IonButton
+                                            fill="clear"
+                                            size="small"
+                                            onClick={() => (item ? setEditando(false) : onCerrar())}
+                                        >
+                                            Cancelar
+                                        </IonButton>
+                                        <IonButton
+                                            size="small"
+                                            disabled={guardando || requeridosVacios.length > 0}
+                                            onClick={guardar}
+                                        >
+                                            {guardando ? 'Guardando…' : 'Guardar'}
+                                        </IonButton>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+};
+
+export default CatalogoItemPanel;

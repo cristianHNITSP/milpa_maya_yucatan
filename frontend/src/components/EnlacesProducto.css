@@ -1,0 +1,305 @@
+/* Enlaces de compra de un producto del catálogo (EnlacesProducto.jsx).
+
+   Se despliega DENTRO de la fila del catálogo, así que no vuelve a dibujar una
+   caja con fondo propio: se apoya en una línea de acento a la izquierda para
+   leerse como "esto pertenece a la fila de arriba" sin construir otra tarjeta
+   dentro de la tarjeta. */
+
+.enlaces {
+    padding: 0.5rem 0 0.25rem 0.75rem;
+    border-left: 2px solid var(--ion-color-step-150, #e0e0e0);
+    margin-left: 0.25rem;
+}
+
+.enlaces__cabecera {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+/* Versalitas: mismo recurso que usan las etiquetas de campo del panel de
+   edición para un encabezado que ordena sin competir con el nombre del
+   producto. */
+.enlaces__titulo {
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 600;
+    color: var(--ion-color-medium);
+    margin-right: auto;
+}
+
+.enlaces__vacio {
+    display: block;
+    font-size: 0.8125rem;
+    padding: 0.25rem 0 0.5rem;
+}
+
+.enlaces__lista {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.enlace {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.375rem 0;
+}
+
+.enlace + .enlace {
+    border-top: 1px solid var(--ion-color-step-100, #f0f0f0);
+}
+
+.enlace__datos {
+    min-width: 0;
+    flex: 1;
+}
+
+.enlace__tienda {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    /* Los nombres de proveedor del catálogo pueden ser largos (vienen de una
+       investigación de mercado, con notas dentro): se recortan en vez de
+       romper la fila en tres renglones. */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.enlace__oficial {
+    color: var(--ion-color-primary);
+    font-size: 0.875rem;
+    flex: none;
+}
+
+.enlace__meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.125rem;
+}
+
+/* El precio en mono y tabular: los importes de varias tiendas se leen en
+   columna y deben alinearse dígito con dígito para poder compararlos de un
+   vistazo — que es todo el punto de tener varias. */
+.enlace__precio {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.8125rem;
+    color: var(--ion-color-medium-shade);
+}
+
+.enlace__precio--barato {
+    color: var(--ion-color-success-shade, #2a7a4b);
+    font-weight: 700;
+}
+
+.enlace__precio--sin {
+    font-family: inherit;
+    font-style: italic;
+}
+
+.enlace__descuento {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.1875rem;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    padding: 0.0625rem 0.375rem;
+    border-radius: 999px;
+    background: var(--ion-color-danger-tint, #ff6b6b);
+    color: #fff;
+}
+
+.enlace__verificado {
+    font-size: 0.6875rem;
+    color: var(--ion-color-medium);
+}
+
+.enlace__acciones {
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+    flex: none;
+}
+
+/* Los enlaces externos son <a> y no IonButton: deben poder abrirse en otra
+   pestaña, copiarse y ser reconocibles como enlaces por un lector de
+   pantalla. Se les da el mismo tamaño de golpe que a los botones de al lado. */
+.enlace__ir {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    color: var(--ion-color-primary);
+    font-size: 1.0625rem;
+}
+
+.enlaces__form {
+    padding: 0.5rem 0 0.25rem;
+}
+
+.enlaces__form-campos {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.5rem 1rem;
+}
+
+@media (min-width: 34rem) {
+    .enlaces__form-campos {
+        grid-template-columns: 1fr 1fr;
+    }
+}
+
+.enlace-campo {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+}
+
+.enlace-campo__etiqueta {
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ion-color-medium);
+}
+
+/* Input nativo con solo una línea abajo — mismo lenguaje que los campos de
+   `EditarUsuarioPanel.css`, sin caja ni relleno propios. */
+.enlace-campo__input {
+    border: 0;
+    border-bottom: 1px solid var(--ion-color-step-200, #d0d0d0);
+    background: transparent;
+    color: var(--ion-text-color);
+    font: inherit;
+    font-size: 0.875rem;
+    padding: 0.25rem 0;
+    width: 100%;
+}
+
+.enlace-campo__input:focus {
+    outline: none;
+    border-bottom-color: var(--ion-color-primary);
+}
+
+.enlace-campo--check {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    font-size: 0.8125rem;
+}
+
+.enlaces__error {
+    color: var(--ion-color-danger);
+    font-size: 0.8125rem;
+    margin: 0.5rem 0 0;
+}
+
+.enlaces__form-acciones {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.25rem;
+    margin-top: 0.25rem;
+}
+
+/* El descuento explicado, bajo la línea de precios. Va en su propio renglón
+   y no como otro chip en `.enlace__meta`: es una frase, no una etiqueta, y
+   apretada entre chips se leía como ruido. */
+.enlace__origen {
+    display: block;
+    font-size: 0.6875rem;
+    color: var(--ion-color-medium);
+    margin-top: 0.125rem;
+}
+
+.enlace__origen s {
+    opacity: 0.75;
+}
+
+/* Aviso de moneda extranjera. En ámbar y no en gris: que el precio en pesos
+   sea una conversión NUESTRA —y no lo que esa tienda cobra— es justo lo que
+   no debe pasar desapercibido al comparar. */
+.enlace__moneda {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    padding: 0.0625rem 0.375rem;
+    border-radius: 999px;
+    background: var(--ion-color-warning-tint, #ffd534);
+    color: var(--ion-color-warning-contrast, #000);
+}
+
+/* Un descuento vencido no se oculta: se enseña apagado y con la palabra
+   "vencido". Ocultarlo dejaría al técnico sin saber por qué el precio ya no
+   cuadra con lo que recordaba, y no poder verlo es justo lo que impide
+   corregirlo o actualizar la fecha. */
+.enlace__descuento--vencido {
+    background: var(--ion-color-medium-tint, #a2a4ab);
+    text-decoration: line-through;
+}
+
+/* Separador dentro del formulario de tienda: el descuento es otro asunto que
+   los datos de contacto y conviene que se lea como tal. */
+.enlaces__subtitulo {
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 600;
+    color: var(--ion-color-medium);
+    margin: 0.75rem 0 0.25rem;
+}
+
+/* Sugerencia de la rutina sobre un enlace MANUAL. En su propio renglón y con
+   acción explícita: el dato capturado por una persona no se cambia solo, se
+   ofrece la corrección y ella decide. */
+.enlace__sugerencia {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.6875rem;
+    color: var(--ion-color-medium-shade);
+    margin-top: 0.125rem;
+}
+
+.enlace__aceptar {
+    border: 1px solid var(--ion-color-primary);
+    background: transparent;
+    color: var(--ion-color-primary);
+    font: inherit;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    padding: 0.0625rem 0.5rem;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+/* "auto": lo trajo la búsqueda automática. Sirve para saber de un vistazo
+   cuáles mantiene la rutina y cuáles son responsabilidad de una persona. */
+.enlace__marca-origen {
+    font-size: 0.5625rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 0 0.25rem;
+    border-radius: 3px;
+    background: var(--ion-color-step-150, #e0e0e0);
+    color: var(--ion-color-medium-shade);
+}
+
+/* Contenedor de la fila desplegada dentro de la lista del catálogo.
+   Reproduce el margen horizontal de un ion-item para que el bloque quede
+   alineado con el nombre del producto de arriba, SIN envolverlo en un
+   ion-item —que lo recortaba, porque maqueta con flex y altura mínima
+   dentro de su shadow DOM. */
+.catalogo-enlaces-fila {
+    padding: 0 1rem 0.75rem;
+    background: var(--ion-item-background, var(--ion-background-color));
+}

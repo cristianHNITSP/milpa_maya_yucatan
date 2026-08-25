@@ -1,0 +1,83 @@
+/* Panel de catálogo (CatalogoItemPanel.jsx).
+
+   Reutiliza entero el lenguaje de `EditarUsuarioPanel.css` —la caja que se
+   despliega, el campo con etiqueta arriba y línea fina abajo— y solo añade lo
+   propio de este formulario, que tiene bastantes más campos.
+
+   El import de aquel se hace desde el JSX de usuarios; para que estas reglas
+   funcionen aunque la pantalla de usuarios no se haya visitado, el archivo
+   base se importa también aquí. */
+@import './EditarUsuarioPanel.css';
+
+/* Con muchos campos, dos columnas ya desde tableta: un formulario de nueve
+   campos en una sola columna obliga a bajar y perder de vista lo de arriba.
+   Los cortes son los mismos que usa el resto de la app. */
+@media (min-width: 34rem) {
+    .panel-catalogo__campos {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem 1.5rem;
+    }
+}
+
+@media (min-width: 62rem) {
+    .panel-catalogo__campos {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+
+/* Lo que necesita la fila entera: los textos largos y el interruptor, que con
+   media fila al lado de un campo de texto se lee como si fueran lo mismo. */
+.panel-catalogo__campos .campo--ancho,
+.panel-catalogo__campos .campo--toggle {
+    grid-column: 1 / -1;
+}
+
+/* El asterisco de obligatorio, en el color de acento y sin ganar peso: marca
+   sin gritar. */
+.campo__req {
+    color: var(--ion-color-primary);
+}
+
+/* El interruptor conserva su forma nativa —etiqueta al lado— pero se separa del
+   resto con el mismo filo que usan los campos, para que la lista de campos siga
+   leyéndose como una sola ficha. */
+.campo--toggle {
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--id-filo, var(--border-light));
+}
+
+.campo--toggle ion-toggle {
+    --padding-start: 0;
+    --padding-end: 0;
+    width: 100%;
+    font-size: 0.9rem;
+}
+
+/* El área de texto sigue la misma línea fina que los demás campos. */
+.campo ion-textarea {
+    --padding-start: 0;
+    --padding-end: 0;
+    --padding-top: 0.1rem;
+    --padding-bottom: 0.3rem;
+    --background: transparent;
+    min-height: 0;
+    border-bottom: 1px solid var(--id-filo, var(--border-light));
+    font-size: 0.95rem;
+    color: var(--text-strong);
+}
+
+.campo ion-textarea.has-focus {
+    border-bottom: 2px solid var(--ion-color-primary);
+    padding-bottom: calc(0.3rem - 1px);
+}
+
+/* Ionic dibuja SU PROPIA línea de foco en Material (el `highlight` del campo),
+   además de la nuestra: al enfocar salían DOS rayas, una sobre otra. Se apaga la
+   suya con `--highlight-height: 0`, que es la variable que expone justo para
+   esto, y se queda solo el filo que define este lenguaje de campo. */
+.campo ion-input,
+.campo ion-select,
+.campo ion-textarea {
+    --highlight-height: 0;
+}

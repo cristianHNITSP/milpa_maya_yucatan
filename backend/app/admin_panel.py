@@ -1,0 +1,299 @@
+"""Panel admin interno de respaldo (`/admin`) — Flask-Admin.
+
+No sustituye el panel de administración de usuarios de la app (Ionic,
+`AdminResumenPage.jsx` + `/api/auth/admin/usuarios`): ese es lo que ven
+los admins reales dentro de la app. Este es un panel HTML aparte, pensado
+para que un desarrollador corrija algo rápido (un precio, un
+`riesgo_stock`, dar de baja un usuario) sin tener que abrir `psql` a
+mano — el equivalente de "en un apuro" al admin de Django.
+
+Autenticación: reutiliza el mismo JWT en cookies que ya usa el resto de
+la API (login en `/api/auth/login`) — sin sesión ni login propios.
+EXCLUSIVO DE ADMIN, todo el panel (`nivel_minimo` = NIVEL_ADMIN, el
+default de `_AccesoMixin`, sin overrides) — técnico no entra a `/admin`
+en absoluto. El catálogo (Bombas/Paneles/Controladores) sí lo administra
+también técnico, pero desde la app Ionic (endpoints REST propios, ver
+`app/catalogo/routes.py` y el frontend), no desde este panel.
+
+CSRF: las peticiones POST/PUT/DELETE que genera Flask-Admin son formularios
+HTML propios (no llamadas a `/api/...`), así que NO pasan por el esquema
+CSRF de doble cookie de Flask-JWT-Extended (pensado para peticiones AJAX
+con la cabecera `X-CSRF-TOKEN`). Se usa en su lugar el CSRF de Flask-WTF
+(token de sesión, integrado de forma nativa en los formularios de
+Flask-Admin) — por eso `is_accessible()` decodifica el JWT directamente
+en vez de llamar a `verify_jwt_in_request()`, que exigiría también la
+cabecera X-CSRF-TOKEN y rompería los formularios propios de Flask-Admin.
+"""
+
+from __future__ import annotations
+
+from flask import abort, current_app, redirect, request, url_for
+from flask_admin import Admin, AdminIndexView, expose
+from flask_admin.contrib.sqla import ModelView
+from flask_admin.theme import Bootstrap4Theme
+from flask_jwt_extended import decode_token
+from wtforms import PasswordField
+from wtforms.validators import Length
+from wtforms.validators import Optional as WtfOptional
+from flask_wtf import CSRFProtect
+
+from app import db
+from app.common.decorators import NIVEL_ADMIN
+
+
+def _claims_desde_cookie(nivel_minimo: int) -> dict | None:
+    """Decodifica el JWT de la cookie de acceso y valida el nivel mínimo.
+
+    Deliberadamente NO usa verify_jwt_in_request(): ese helper exige
+    también el CSRF de doble cookie (X-CSRF-TOKEN) pensado para las
+    llamadas AJAX de /api/..., que los formularios propios de
+    Flask-Admin no envían. El CSRF de este panel lo cubre Flask-WTF por
+    separado (ver módulo). Esto solo verifica identidad/rol, no
+    reemplaza protección CSRF.
+    """
+    cookie_name = current_app.config.get("JWT_ACCESS_COOKIE_NAME", "access_token_cookie")
+    token = request.cookies.get(cookie_name)
+    if not token:
+        return None
+    try:
+        claims = decode_token(token)
+    except Exception:
+        return None
+    if claims.get("nivel", 0) < nivel_minimo:
+        return None
+    return claims
+
+
+class _AccesoMixin:
+    # Nivel mínimo para entrar a la vista — todo este panel es exclusivo
+    # de admin, ninguna vista lo baja (ver docstring del módulo).
+    nivel_minimo = NIVEL_ADMIN
+
+    def is_accessible(self):
+        return _claims_desde_cookie(self.nivel_minimo) is not None
+
+    def inaccessible_callback(self, name, **kwargs):
+        if _claims_desde_cookie(self.nivel_minimo) is None and not request.cookies.get(
+            current_app.config.get("JWT_ACCESS_COOKIE_NAME", "access_token_cookie")
+        ):
+            # Sin sesión iniciada del todo — manda a la pantalla de login
+            # de la app en vez de un 403 seco.
+            return redirect("/login")
+        abort(403)
+
+
+class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
+    # Exclusivo de admin (nivel_minimo por defecto) — este panel completo
+    # (/admin, Flask) ya NO es territorio de técnico (decisión explícita:
+    # el catálogo lo administra desde la app Ionic, no desde aquí — ver
+    # las vistas de Catálogo más abajo, que volvieron a admin-only).
+    @expose("/")
+    def index(self):
+        return super().index()
+
+
+class UsuarioAdminView(_AccesoMixin, ModelView):
+    # Alta "oficial" sigue viviendo en POST /api/auth/admin/usuarios
+    # (asigna rol, registra auditoría, dispara el correo de aviso) — esto
+    # de aquí es el atajo de emergencia: crea la cuenta con contraseña
+    # bien hasheada (ver Usuario.password en auth/models.py), pero SIN
+    # rol asignado (usuario_rol no se toca desde esta vista) ni las demás
+    # cortesías del alta real.
+    can_create = True
+    can_delete = False
+    # 'roles'/'sesiones': EXCLUIDOS A PROPÓSITO — bug real, encontrado en
+    # vivo, dos veces. Usuario tiene relaciones uno-a-muchos hacia
+    # UsuarioRol y Sesion (auth/models.py) que Flask-Admin, si no se
+    # excluyen, expone como widgets editables en el formulario:
+    #   · 'roles' sin excluir: editar/crear un usuario CUALQUIERA reescribió
+    #     por accidente la fila de rol de OTRO usuario (confirmado en vivo:
+    #     le borró el rol admin a admin@milpa.mx y le puso 'admin' a una
+    #     cuenta de prueba que nunca debía tener rol).
+    #   · 'sesiones' sin excluir: un guardado intentó poner `usuario_id =
+    #     NULL` en filas de `sesion` de otro usuario (confirmado en vivo:
+    #     violó la restricción NOT NULL de esa columna — Postgres lo
+    #     rechazó, no llegó a corromper nada, pero la intención maliciosa/
+    #     accidental del formulario era la misma).
+    # Ambas relaciones se administran por su propio camino explícito
+    # (roles: POST /api/auth/admin/usuarios; sesiones:
+    # DELETE /api/auth/sessions[/<id>]) — nunca desde este formulario
+    # genérico.
+    form_excluded_columns = ["password_hash", "ubicacion", "uuid", "roles", "sesiones"]
+    column_exclude_list = ["password_hash", "ubicacion"]
+    column_searchable_list = ["email", "username", "nombre"]
+    column_filters = ["activo", "email_verificado"]
+    column_default_sort = ("created_at", True)
+
+    # Campo virtual, NO llamado 'password' — el nombre importa. Flask-Admin
+    # hace `form.populate_obj(model)` (setattr por cada campo) ANTES de
+    # llamar a on_model_change, en creación Y edición. Si este campo se
+    # llamara igual que el setter de auth/models.py::Usuario.password, dejar
+    # la casilla en blanco al EDITAR dispararía ese setter con '' y
+    # resetearía la contraseña real a un hash de cadena vacía — con un
+    # nombre que no coincide con ninguna property/columna real, ese setattr
+    # automático solo crea un atributo Python suelto sin efecto; la única
+    # vía que de verdad toca password_hash es el `if nueva:` explícito de
+    # on_model_change, más abajo.
+    form_extra_fields = {
+        "nueva_contrasena": PasswordField(
+            "Nueva contraseña",
+            validators=[WtfOptional(), Length(min=8, max=128)],  # mismo tope que PASSWORD_MAX, auth/schemas.py
+        ),
+    }
+
+    def on_model_change(self, form, model, is_created):
+        # Este panel es la única vía donde un admin podría editar CUALQUIER
+        # Usuario a través de un formulario genérico de SQLAlchemy — sin
+        # este guard, el `PATCH /admin/usuarios/<id>/activo` (que sí se
+        # protege contra auto-edición, ver auth/routes.py) se podría saltar
+        # entrando aquí y desactivando/editando la propia cuenta directo.
+        claims = _claims_desde_cookie(self.nivel_minimo)
+        if claims and str(model.id) == str(claims.get("sub")):
+            from wtforms.validators import ValidationError
+            raise ValidationError("No puedes editar tu propia cuenta desde este panel.")
+
+        nueva = form.nueva_contrasena.data
+        if is_created and not nueva:
+            from wtforms.validators import ValidationError
+            raise ValidationError("La contraseña es requerida al crear un usuario")
+        if nueva:
+            model.password = nueva  # dispara Usuario.password (auth/models.py) — hashea una sola vez
+
+        return super().on_model_change(form, model, is_created)
+
+
+class RolAdminView(_AccesoMixin, ModelView):
+    # Roles queda exclusivo de admin (nivel_minimo por defecto) — cambiar
+    # el nivel/clave de un rol es más sensible que tocar el catálogo, y
+    # un técnico no debería poder alterar los propios niveles con los que
+    # se calculan sus permisos.
+    column_default_sort = "nivel"
+    # 'asignaciones'/'permisos' EXCLUIDOS — mismo bug real que se encontró
+    # y arregló en UsuarioAdminView (ver el comentario grande ahí): son
+    # relaciones uno-a-muchos/muchos-a-muchos que Flask-Admin expondría
+    # como widget editable si no se excluyen, y aquí el alcance es peor —
+    # 'asignaciones' es TODA la tabla usuario_rol que apunta a este rol,
+    # de TODOS los usuarios que lo tienen, no solo uno.
+    form_excluded_columns = ["asignaciones", "permisos"]
+
+
+# ─── Catálogo — EXCLUSIVO DE ADMIN (nivel_minimo por defecto). Técnico
+#     ya no administra el catálogo desde aquí — decisión explícita: lo
+#     hace desde la app Ionic (ver frontend, sección de catálogo del
+#     panel de administración). Este panel de Flask es solo de respaldo
+#     para admin, no territorio de técnico en absoluto. ──────────────
+
+class BombaAdminView(_AccesoMixin, ModelView):
+    column_searchable_list = ["clave", "marca", "modelo"]
+    column_filters = ["tipo_bomba", "activo", "riesgo_stock"]
+    column_default_sort = "marca"
+
+
+class PanelSolarAdminView(_AccesoMixin, ModelView):
+    column_searchable_list = ["marca", "modelo"]
+    column_filters = ["activo", "riesgo_stock"]
+    column_default_sort = "marca"
+
+
+class ControladorAdminView(_AccesoMixin, ModelView):
+    # 'bombas' EXCLUIDO — mismo patrón de bug que UsuarioAdminView/
+    # RolAdminView (ver el comentario grande en UsuarioAdminView): es la
+    # relación uno-a-muchos hacia Bomba.controlador_id: sin excluirla,
+    # editar un controlador expondría un widget editable de TODAS las
+    # bombas que lo referencian, con el mismo riesgo de reasignar/romper
+    # esa relación por accidente.
+    form_excluded_columns = ["bombas"]
+    column_searchable_list = ["marca", "modelo"]
+    column_filters = ["tipo", "activo", "riesgo_stock"]
+    column_default_sort = "marca"
+
+
+class EnlaceProductoAdminView(_AccesoMixin, ModelView):
+    """Tiendas donde comprar cada producto — varias por producto.
+
+    Existe aquí además de en la app Ionic porque se pidió poder hacerlo
+    desde los dos sitios. Es la MISMA tabla, así que lo que se capture en
+    cualquiera de los dos lo ve el otro.
+
+    OJO al editar precios aquí: un enlace de `origen='manual'` está
+    protegido de la tarea automática (ver verificar_precios_catalogo), y
+    poner `origen='rutina'` a mano lo deja expuesto a que la corrida
+    diaria lo sobrescriba. Si el precio se confirmó por teléfono con el
+    distribuidor, debe quedarse en 'manual'.
+
+    `precio_observado_mxn` es de solo referencia: es lo que la rutina vio
+    en un enlace manual pero NO aplicó, para que una persona decida.
+    """
+    column_list = [
+        "tipo_producto", "producto_id", "tienda", "precio_mxn", "moneda",
+        "descuento_pct", "descuento_vigente_hasta", "origen", "activo",
+        "precio_verificado_en",
+    ]
+    column_searchable_list = ["tienda", "url"]
+    column_filters = ["tipo_producto", "origen", "activo", "principal", "moneda"]
+    column_default_sort = ("precio_verificado_en", True)
+    # Se calculan solos en la tarea de precios; escribirlos a mano dejaría
+    # un rastro de conversión que no corresponde a ninguna consulta real.
+    form_excluded_columns = ["tipo_cambio", "tipo_cambio_fecha", "precio_observado_en"]
+    column_labels = {
+        "tipo_producto": "Tipo",
+        "producto_id": "Id del producto",
+        "precio_mxn": "Precio (MXN)",
+        "precio_original": "Precio publicado",
+        "descuento_pct": "Descuento %",
+        "descuento_precio_antes_mxn": "Antes de la oferta",
+        "descuento_vigente_hasta": "La oferta vence el",
+        "precio_verificado_en": "Verificado",
+        "precio_observado_mxn": "La tienda marca (sin aplicar)",
+        "origen": "Capturado por",
+    }
+
+
+class HistorialPrecioAdminView(_AccesoMixin, ModelView):
+    # Solo lectura — es un log generado por la tarea Celery
+    # verificar_precios_catalogo, no algo que se edite a mano.
+    can_create = False
+    can_edit = False
+    can_delete = False
+    column_filters = ["tipo_producto", "exito", "descuento_detectado"]
+    column_default_sort = ("capturado_en", True)
+
+
+def init_admin_panel(app):
+    """Registra el panel en /admin. Llamar desde create_app() DESPUÉS de
+    registrar los blueprints de /api/... (necesita eximirlos, ver abajo)."""
+    app.config.setdefault("WTF_CSRF_TIME_LIMIT", None)
+    csrf = CSRFProtect(app)
+
+    # CSRFProtect de Flask-WTF, por defecto, protege TODAS las rutas de la
+    # app (cualquier POST/PUT/PATCH/DELETE) — incluida toda la API JSON de
+    # /api/..., que ya tiene su propio esquema CSRF (doble cookie de
+    # Flask-JWT-Extended, cabecera X-CSRF-TOKEN) y NO envía el token de
+    # sesión que Flask-WTF espera. Sin este exempt, login/register y
+    # cualquier endpoint que muta estado se rompen con "CSRF token
+    # missing" — se detectó justo así en pruebas en vivo. Solo debe
+    # proteger las rutas propias que registra Flask-Admin más abajo.
+    for _bp_name in ("auth", "gis", "calculos", "relieve", "parcelas", "catalogo"):
+        _bp = app.blueprints.get(_bp_name)
+        if _bp is not None:
+            csrf.exempt(_bp)
+
+    from app.auth.models import Usuario, Rol
+    from app.catalogo.models import (
+        Bomba, PanelSolar, Controlador, HistorialPrecio, EnlaceProducto,
+    )
+
+    admin = Admin(
+        app,
+        name="SIMDES — Panel interno",
+        theme=Bootstrap4Theme(swatch="flatly"),
+        index_view=SimdesAdminIndexView(url="/admin"),
+    )
+    admin.add_view(UsuarioAdminView(Usuario, db.session, name="Usuarios", category="Cuentas"))
+    admin.add_view(RolAdminView(Rol, db.session, name="Roles", category="Cuentas"))
+    admin.add_view(BombaAdminView(Bomba, db.session, name="Bombas", category="Catálogo"))
+    admin.add_view(PanelSolarAdminView(PanelSolar, db.session, name="Paneles solares", category="Catálogo"))
+    admin.add_view(ControladorAdminView(Controlador, db.session, name="Controladores", category="Catálogo"))
+    admin.add_view(EnlaceProductoAdminView(EnlaceProducto, db.session, name="Tiendas / enlaces", category="Catálogo"))
+    admin.add_view(HistorialPrecioAdminView(HistorialPrecio, db.session, name="Historial de precios", category="Catálogo"))
+    return admin

@@ -1,4 +1,6 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app import db
 
@@ -17,6 +19,7 @@ class Controlador(db.Model):
         db.Index("ix_controlador_marca", "marca"),
         db.Index("ix_controlador_tipo", "tipo"),
         db.Index("ix_controlador_activo", "activo"),
+        db.Index("ix_controlador_deleted_at", "deleted_at"),
         {"schema": "catalogo"},
     )
 
@@ -28,16 +31,49 @@ class Controlador(db.Model):
     voltaje_salida_v = db.Column(db.String(50), nullable=True)
     potencia_max_w = db.Column(db.Integer, nullable=True)
     precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+    # Dónde conseguirlo de verdad — sin esto el catálogo eran solo
+    # specs/precio, sin ningún camino real para comprarlo. `proveedor_url`
+    # puede ser la ficha del producto o la página general del distribuidor,
+    # lo que se haya encontrado. `riesgo_stock`: el proveedor reporta que
+    # este modelo se agota seguido — no descalifica el producto (puede
+    # seguir siendo la opción más barata), solo avisa que conviene
+    # confirmar existencia antes de comprometerse con él.
+    proveedor = db.Column(db.String(200), nullable=True)
+    proveedor_telefono = db.Column(db.String(50), nullable=True)
+    proveedor_url = db.Column(db.String(500), nullable=True)
+    riesgo_stock = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
     activo = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
+    # ── Ficha técnica y validación ───────────────────────────────
+    # De dónde salió cada dato y cuándo se comprobó. Sin esto el catálogo
+    # no podía decir si un registro seguía siendo cierto — y `descontinuado`
+    # marca lo que ya no se vende, que resultó ser buena parte de él.
+    ficha_tecnica_url = db.Column(db.String(500), nullable=True)
+    garantia_anios = db.Column(db.Integer, nullable=True)
+    specs_fuente = db.Column(db.String(500), nullable=True)
+    specs_verificadas_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    descontinuado = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+
+    corriente_max_a = db.Column(db.Numeric(6, 2), nullable=True)
+    eficiencia_pct = db.Column(db.Numeric(5, 2), nullable=True)
+    proteccion_ip = db.Column(db.String(10), nullable=True)
+    fases = db.Column(db.String(20), nullable=True)
+
+    # Soft delete — mismo patrón que Usuario.deleted_at (auth/models.py):
+    # NULL = visible/activo en el catálogo; con fecha = "eliminado", oculto
+    # de listados y del dimensionador (calculos/brain.py, calculos/routes.py
+    # ya filtran por esto), pero recuperable. Un DELETE de verdad
+    # (db.session.delete) es un paso aparte, solo permitido si esta columna
+    # ya tiene fecha — ver catalogo/routes.py.
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     bombas = db.relationship("Bomba", back_populates="controlador")
 
-    def to_dict(self) -> dict:
+    def to_dict(self, enlaces=None) -> dict:
         return {
             "id": self.id,
             "marca": self.marca,
@@ -45,7 +81,22 @@ class Controlador(db.Model):
             "tipo": self.tipo,
             "potencia_max_w": self.potencia_max_w,
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
+            "proveedor": self.proveedor,
+            "proveedor_telefono": self.proveedor_telefono,
+            "proveedor_url": self.proveedor_url,
+            "riesgo_stock": self.riesgo_stock,
             "activo": self.activo,
+            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
+            "ficha_tecnica_url": self.ficha_tecnica_url,
+            "garantia_anios": self.garantia_anios,
+            "specs_fuente": self.specs_fuente,
+            "specs_verificadas_en": self.specs_verificadas_en.isoformat() if self.specs_verificadas_en else None,
+            "descontinuado": self.descontinuado,
+            "corriente_max_a": float(self.corriente_max_a) if self.corriente_max_a is not None else None,
+            "eficiencia_pct": float(self.eficiencia_pct) if self.eficiencia_pct is not None else None,
+            "proteccion_ip": self.proteccion_ip,
+            "fases": self.fases,
+            **resumen_enlaces("controlador", self.id, self.precio_mxn, enlaces),
         }
 
     def __repr__(self):
@@ -59,10 +110,15 @@ class Controlador(db.Model):
 class Bomba(db.Model):
     __tablename__ = "bomba"
     __table_args__ = (
+        db.CheckConstraint(
+            "tipo_bomba IN ('sumergible','superficie')",
+            name="ck_bomba_tipo_bomba",
+        ),
         db.Index("ix_bomba_marca", "marca"),
         db.Index("ix_bomba_tipo_motor", "tipo_motor"),
         db.Index("ix_bomba_activo", "activo"),
         db.Index("ix_bomba_controlador_id", "controlador_id"),
+        db.Index("ix_bomba_deleted_at", "deleted_at"),
         {"schema": "catalogo"},
     )
 
@@ -72,6 +128,16 @@ class Bomba(db.Model):
     modelo = db.Column(db.String(100), nullable=False)
     alimentacion = db.Column(db.String(50), nullable=False)
     tipo_motor = db.Column(db.String(100), nullable=False)
+    # `tipo_bomba` + `profundidad_max_m` — antes NO existían, y
+    # seleccionar_bomba() (calculos/selector.py) recomendaba equipo sin
+    # tener idea de si alcanzaba el pozo: una bomba de superficie (límite
+    # físico de succión ~7-8 m, por presión atmosférica, sin importar la
+    # marca) podía "recomendarse" para un pozo de 50 m. `profundidad_max_m`
+    # es la profundidad máxima real a la que esa bomba en concreto llega —
+    # para sumergibles, la profundidad de instalación/bombeo que soporta el
+    # motor; para superficie, el límite físico de succión.
+    tipo_bomba = db.Column(db.String(20), nullable=True)
+    profundidad_max_m = db.Column(db.Numeric(6, 2), nullable=True)
     controlador_recomendado = db.Column(db.String(200), nullable=True)
     controlador_id = db.Column(
         db.Integer,
@@ -83,6 +149,12 @@ class Bomba(db.Model):
     protecciones = db.Column(db.Text, nullable=True)
     observaciones = db.Column(db.Text, nullable=True)
     precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+    # Dónde conseguirla de verdad — ver el comentario grande junto a estos
+    # mismos campos en Controlador, arriba.
+    proveedor = db.Column(db.String(200), nullable=True)
+    proveedor_telefono = db.Column(db.String(50), nullable=True)
+    proveedor_url = db.Column(db.String(500), nullable=True)
+    riesgo_stock = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
     activo = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -95,10 +167,32 @@ class Bomba(db.Model):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+    # ── Ficha técnica y validación ── (ver Controlador para el porqué)
+    ficha_tecnica_url = db.Column(db.String(500), nullable=True)
+    garantia_anios = db.Column(db.Integer, nullable=True)
+    specs_fuente = db.Column(db.String(500), nullable=True)
+    specs_verificadas_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    descontinuado = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+
+    # Curva de la bomba. El sistema YA calcula el caudal requerido
+    # (demanda_max_m3_dia) y la carga dinámica total (cdt_m), pero
+    # `selector.py` elige por rango de potencia FV y profundidad porque
+    # estos dos datos no existían — con ellos la selección puede hacerse
+    # contra la capacidad real del equipo.
+    caudal_max_m3h = db.Column(db.Numeric(8, 2), nullable=True)
+    carga_max_m = db.Column(db.Numeric(8, 2), nullable=True)
+    potencia_hp = db.Column(db.Numeric(5, 2), nullable=True)
+    diametro_descarga_pulg = db.Column(db.Numeric(4, 2), nullable=True)
+
+    # Soft delete — ver el comentario grande junto a este mismo campo en
+    # Controlador, arriba. Los 5 sitios que arman el catálogo para el
+    # dimensionador (calculos/brain.py, calculos/routes.py) filtran por
+    # `deleted_at IS NULL`.
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     controlador = db.relationship("Controlador", back_populates="bombas")
 
-    def to_dict(self) -> dict:
+    def to_dict(self, enlaces=None) -> dict:
         return {
             "id": self.id,
             "clave": self.clave,
@@ -106,11 +200,28 @@ class Bomba(db.Model):
             "modelo": self.modelo,
             "alimentacion": self.alimentacion,
             "tipo_motor": self.tipo_motor,
+            "tipo_bomba": self.tipo_bomba,
+            "profundidad_max_m": float(self.profundidad_max_m) if self.profundidad_max_m else None,
             "fv_min_kwp": float(self.fv_min_kwp) if self.fv_min_kwp else None,
             "fv_max_kwp": float(self.fv_max_kwp) if self.fv_max_kwp else None,
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
+            "proveedor": self.proveedor,
+            "proveedor_telefono": self.proveedor_telefono,
+            "proveedor_url": self.proveedor_url,
+            "riesgo_stock": self.riesgo_stock,
             "controlador_id": self.controlador_id,
             "activo": self.activo,
+            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
+            "ficha_tecnica_url": self.ficha_tecnica_url,
+            "garantia_anios": self.garantia_anios,
+            "specs_fuente": self.specs_fuente,
+            "specs_verificadas_en": self.specs_verificadas_en.isoformat() if self.specs_verificadas_en else None,
+            "descontinuado": self.descontinuado,
+            "caudal_max_m3h": float(self.caudal_max_m3h) if self.caudal_max_m3h is not None else None,
+            "carga_max_m": float(self.carga_max_m) if self.carga_max_m is not None else None,
+            "potencia_hp": float(self.potencia_hp) if self.potencia_hp is not None else None,
+            "diametro_descarga_pulg": float(self.diametro_descarga_pulg) if self.diametro_descarga_pulg is not None else None,
+            **resumen_enlaces("bomba", self.id, self.precio_mxn, enlaces),
         }
 
     def __repr__(self):
@@ -127,6 +238,7 @@ class PanelSolar(db.Model):
         db.Index("ix_panel_solar_marca", "marca"),
         db.Index("ix_panel_solar_potencia_w", "potencia_w"),
         db.Index("ix_panel_solar_activo", "activo"),
+        db.Index("ix_panel_solar_deleted_at", "deleted_at"),
         {"schema": "catalogo"},
     )
 
@@ -142,14 +254,40 @@ class PanelSolar(db.Model):
     eficiencia_pct = db.Column(db.Numeric(5, 2), nullable=True)
     area_m2 = db.Column(db.Numeric(5, 2), nullable=True)
     precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+    # Dónde conseguirlo de verdad — ver el comentario grande junto a estos
+    # mismos campos en Controlador, arriba.
+    proveedor = db.Column(db.String(200), nullable=True)
+    proveedor_telefono = db.Column(db.String(50), nullable=True)
+    proveedor_url = db.Column(db.String(500), nullable=True)
+    riesgo_stock = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
     activo = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
+    # ── Ficha técnica y validación ── (ver Controlador para el porqué)
+    ficha_tecnica_url = db.Column(db.String(500), nullable=True)
+    garantia_anios = db.Column(db.Integer, nullable=True)
+    specs_fuente = db.Column(db.String(500), nullable=True)
+    specs_verificadas_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    descontinuado = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
 
-    def to_dict(self) -> dict:
+    num_celdas = db.Column(db.Integer, nullable=True)
+    largo_mm = db.Column(db.Integer, nullable=True)
+    ancho_mm = db.Column(db.Integer, nullable=True)
+    espesor_mm = db.Column(db.Integer, nullable=True)
+    peso_kg = db.Column(db.Numeric(5, 2), nullable=True)
+    # Coeficiente de temperatura de Pmax (%/°C, negativo). En Yucatán el
+    # panel trabaja muy por encima de los 25 °C de la ficha STC, así que es
+    # de los datos que más mueven la producción real.
+    coef_temp_pmax_pct = db.Column(db.Numeric(5, 3), nullable=True)
+
+    # Soft delete — ver el comentario grande junto a este mismo campo en
+    # Controlador, arriba.
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    def to_dict(self, enlaces=None) -> dict:
         return {
             "id": self.id,
             "marca": self.marca,
@@ -158,11 +296,482 @@ class PanelSolar(db.Model):
             "tipo_celda": self.tipo_celda,
             "eficiencia_pct": float(self.eficiencia_pct) if self.eficiencia_pct else None,
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
+            "proveedor": self.proveedor,
+            "proveedor_telefono": self.proveedor_telefono,
+            "proveedor_url": self.proveedor_url,
+            "riesgo_stock": self.riesgo_stock,
             "activo": self.activo,
+            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
+            "ficha_tecnica_url": self.ficha_tecnica_url,
+            "garantia_anios": self.garantia_anios,
+            "specs_fuente": self.specs_fuente,
+            "specs_verificadas_en": self.specs_verificadas_en.isoformat() if self.specs_verificadas_en else None,
+            "descontinuado": self.descontinuado,
+            "num_celdas": self.num_celdas,
+            "largo_mm": self.largo_mm,
+            "ancho_mm": self.ancho_mm,
+            "espesor_mm": self.espesor_mm,
+            "peso_kg": float(self.peso_kg) if self.peso_kg is not None else None,
+            "coef_temp_pmax_pct": float(self.coef_temp_pmax_pct) if self.coef_temp_pmax_pct is not None else None,
+            **resumen_enlaces("panel_solar", self.id, self.precio_mxn, enlaces),
         }
 
     def __repr__(self):
         return f"<PanelSolar {self.marca} {self.modelo} {self.potencia_w}W>"
 
 
+# ─────────────────────────────────────────────────────────────
+# catalogo.historial_precio
+# ─────────────────────────────────────────────────────────────
+#
+# Una fila por cada intento de verificación de precio (tarea Celery
+# `verificar_precios_catalogo`, diaria). Polimórfica a propósito
+# (`tipo_producto` + `producto_id` en vez de 3 FK separadas): guarda el
+# historial de Bomba/PanelSolar/Controlador en una sola tabla, ya que la
+# consulta típica ("¿cómo ha variado el precio de este producto?") no
+# necesita un JOIN tipado, solo el par (tipo_producto, producto_id).
+class HistorialPrecio(db.Model):
+    __tablename__ = "historial_precio"
+    __table_args__ = (
+        db.CheckConstraint(
+            "tipo_producto IN ('bomba','panel_solar','controlador')",
+            name="ck_historial_precio_tipo_producto",
+        ),
+        db.Index("ix_historial_precio_producto", "tipo_producto", "producto_id"),
+        db.Index("ix_historial_precio_capturado_en", "capturado_en"),
+        {"schema": "catalogo"},
+    )
 
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    tipo_producto = db.Column(db.String(20), nullable=False)
+    producto_id = db.Column(db.Integer, nullable=False)
+    tienda = db.Column(db.String(200), nullable=True)
+    url = db.Column(db.String(500), nullable=True)
+    precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+    precio_anterior_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+    # 'jsonld' | 'meta' | 'texto' — ver app/scraping/extractor.py. Solo
+    # jsonld/meta son lo bastante confiables para disparar
+    # `descuento_detectado`; 'texto' se guarda para referencia pero un
+    # descuento nunca se marca solo con ese método (regex sobre HTML
+    # visible: capturó "$1,000" de un aviso de envío gratis en una
+    # prueba real, no del precio del producto).
+    metodo_extraccion = db.Column(db.String(20), nullable=True)
+    descuento_detectado = db.Column(db.Boolean, nullable=False, default=False)
+    descuento_pct = db.Column(db.Numeric(5, 2), nullable=True)
+    exito = db.Column(db.Boolean, nullable=False, default=True)
+    error = db.Column(db.Text, nullable=True)
+    duracion_ms = db.Column(db.Integer, nullable=True)
+    capturado_en = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    def descuento_vigente(self) -> bool:
+        """¿El descuento sigue valiendo hoy?
+
+        Un descuento con fecha pasada no es un descuento: enseñarlo manda a
+        alguien a la tienda esperando un precio que ya no existe. Sin fecha
+        se da por vigente — hay tiendas que no publican vencimiento — y es
+        `precio_verificado_en` quien dice de cuándo es el dato.
+        """
+        if self.descuento_pct is None:
+            return False
+        if self.descuento_vigente_hasta is None:
+            return True
+        return self.descuento_vigente_hasta >= date.today()
+
+    def to_dict(self) -> dict:
+        vigente = self.descuento_vigente()
+        return {
+            "id": self.id,
+            "tipo_producto": self.tipo_producto,
+            "producto_id": self.producto_id,
+            "tienda": self.tienda,
+            "url": self.url,
+            "precio_mxn": float(self.precio_mxn) if self.precio_mxn is not None else None,
+            "precio_anterior_mxn": float(self.precio_anterior_mxn) if self.precio_anterior_mxn is not None else None,
+            "metodo_extraccion": self.metodo_extraccion,
+            "descuento_detectado": self.descuento_detectado,
+            "descuento_pct": float(self.descuento_pct) if self.descuento_pct is not None else None,
+            "exito": self.exito,
+            "error": self.error,
+            "duracion_ms": self.duracion_ms,
+            "capturado_en": self.capturado_en.isoformat() if self.capturado_en else None,
+        }
+
+    def __repr__(self):
+        return f"<HistorialPrecio {self.tipo_producto}#{self.producto_id} {self.precio_mxn}>"
+
+
+# ─────────────────────────────────────────────────────────────
+# catalogo.enlace_producto
+# ─────────────────────────────────────────────────────────────
+#
+# Dónde comprar un producto — VARIOS por producto (Amazon, Mercado Libre,
+# el distribuidor local...), no uno solo.
+#
+# Antes esto vivía en tres columnas del propio producto
+# (`proveedor`/`proveedor_telefono`/`proveedor_url`), o sea UN solo lugar
+# donde conseguirlo. Con eso no había forma de comparar precios entre
+# tiendas, que es justo lo que decide una compra real — y el scraper diario
+# solo podía verificar esa única URL.
+#
+# Polimórfica con el MISMO par (tipo_producto, producto_id) que
+# `historial_precio` de arriba, a propósito: las dos tablas se consultan
+# juntas ("los enlaces de este producto y cómo ha variado el precio de cada
+# uno") y compartir la forma de la llave evita traducir entre dos esquemas.
+# Las columnas `tienda`/`url` de historial_precio ya anticipaban esto.
+class EnlaceProducto(db.Model):
+    __tablename__ = "enlace_producto"
+    __table_args__ = (
+        db.CheckConstraint(
+            "tipo_producto IN ('bomba','panel_solar','controlador')",
+            name="ck_enlace_producto_tipo_producto",
+        ),
+        db.CheckConstraint(
+            "origen IN ('manual','rutina')",
+            name="ck_enlace_producto_origen",
+        ),
+        db.Index("ix_enlace_producto_producto", "tipo_producto", "producto_id"),
+        db.Index("ix_enlace_producto_activo", "activo"),
+        {"schema": "catalogo"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    tipo_producto = db.Column(db.String(20), nullable=False)
+    producto_id = db.Column(db.Integer, nullable=False)
+    # Nombre de la tienda tal como se le enseña al agricultor ("Amazon
+    # México", "Ferretería Solar Mérida"). Es lo único que ve en la lista de
+    # "dónde comprarlo", así que se guarda como texto libre en vez de un
+    # catálogo cerrado de tiendas: el distribuidor local de un pueblo no
+    # está en ninguna lista.
+    tienda = db.Column(db.String(200), nullable=False)
+    url = db.Column(db.String(500), nullable=True)
+    telefono = db.Column(db.String(50), nullable=True)
+    # Precio EN ESTA TIENDA. Es lo que permite comparar — el `precio_mxn`
+    # del producto pasa a ser un derivado (el más barato de sus enlaces
+    # activos, ver `precio_referencia` más abajo).
+    # `precio_mxn` es el número COMPARABLE (todo el sistema ordena por él).
+    # Si la tienda publica en otra moneda, aquí va el equivalente y el
+    # original queda en `precio_original` + `moneda`, con el tipo de
+    # cambio y la fecha usados — para que el número se pueda auditar en
+    # vez de aparecer sin explicación. Ver app/scraping/divisas.py.
+    precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+    moneda = db.Column(db.String(3), nullable=False, default="MXN", server_default="MXN")
+    precio_original = db.Column(db.Numeric(10, 2), nullable=True)
+    tipo_cambio = db.Column(db.Numeric(12, 6), nullable=True)
+    tipo_cambio_fecha = db.Column(db.Date, nullable=True)
+    # Última verificación automática de ESTE enlace (tarea Celery
+    # `verificar_precios_catalogo`). `descuento_pct` se copia del último
+    # `HistorialPrecio` con descuento confirmado, para no tener que
+    # recorrer el historial entero solo para pintar una etiqueta de
+    # "-15%" en la lista.
+    precio_verificado_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    descuento_pct = db.Column(db.Numeric(5, 2), nullable=True)
+    # De DÓNDE sale el descuento. Un "−36%" a secas no le dice nada a
+    # nadie: hay que poder decir "de $5,772 a $3,955 en Ferrepat, según la
+    # propia tienda, el 25 de agosto". El precio de antes y el método van
+    # aquí (la tienda ya es `tienda` y la fecha `precio_verificado_en`)
+    # en vez de consultarse en `historial_precio`, que obligaría a un
+    # JOIN por fila solo para pintar una etiqueta en la lista.
+    #
+    # `descuento_metodo`: 'api_ml' (Mercado Libre publica su precio de
+    # lista — el más sólido, lo afirma la tienda hoy mismo),
+    # 'jsonld'/'meta' (datos estructurados de la tienda, comparados contra
+    # la captura anterior).
+    descuento_precio_antes_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+    descuento_metodo = db.Column(db.String(20), nullable=True)
+    # Hasta cuándo vale. Con fecha pasada el descuento deja de contar — ver
+    # `descuento_vigente()`. NULL = la tienda no publicó vencimiento, que es
+    # lo más común; entonces se apoya en `precio_verificado_en` para decir
+    # de cuándo es la lectura.
+    descuento_vigente_hasta = db.Column(db.Date, nullable=True)
+    # ── Procedencia ──────────────────────────────────────────────────────
+    # 'manual' = lo capturó una persona en el panel; 'rutina' = lo encontró
+    # la búsqueda automática. Lo que escribe una persona MANDA: la tarea de
+    # precios no toca los enlaces manuales (ver `verificar_precios_catalogo`).
+    origen = db.Column(db.String(10), nullable=False, default="manual", server_default="manual")
+    # Lo que la rutina VIO en un enlace manual pero no aplicó. Permite
+    # enseñar "la tienda ahora marca $X" y que alguien decida, en vez de
+    # machacar el dato bueno o perder la corrección.
+    precio_observado_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+    precio_observado_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    # El enlace "oficial" del producto — el que se muestra primero si
+    # ninguno tiene precio con el que ordenar. No implica ser el más
+    # barato.
+    principal = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+    activo = db.Column(db.Boolean, nullable=False, default=True, server_default="true")
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    def descuento_vigente(self) -> bool:
+        """¿El descuento sigue valiendo hoy?
+
+        Un descuento con fecha pasada no es un descuento: enseñarlo manda a
+        alguien a la tienda esperando un precio que ya no existe. Sin fecha
+        se da por vigente — hay tiendas que no publican vencimiento — y es
+        `precio_verificado_en` quien dice de cuándo es el dato.
+        """
+        if self.descuento_pct is None:
+            return False
+        if self.descuento_vigente_hasta is None:
+            return True
+        return self.descuento_vigente_hasta >= date.today()
+
+    def to_dict(self) -> dict:
+        vigente = self.descuento_vigente()
+        return {
+            "id": self.id,
+            "tipo_producto": self.tipo_producto,
+            "producto_id": self.producto_id,
+            "tienda": self.tienda,
+            "url": self.url,
+            "telefono": self.telefono,
+            "precio_mxn": float(self.precio_mxn) if self.precio_mxn is not None else None,
+            "moneda": self.moneda,
+            "precio_original": float(self.precio_original) if self.precio_original is not None else None,
+            "tipo_cambio": float(self.tipo_cambio) if self.tipo_cambio is not None else None,
+            "tipo_cambio_fecha": self.tipo_cambio_fecha.isoformat() if self.tipo_cambio_fecha else None,
+            "precio_verificado_en": self.precio_verificado_en.isoformat() if self.precio_verificado_en else None,
+            "descuento_pct": float(self.descuento_pct) if self.descuento_pct is not None else None,
+            "descuento_precio_antes_mxn": float(self.descuento_precio_antes_mxn) if self.descuento_precio_antes_mxn is not None else None,
+            "descuento_metodo": self.descuento_metodo,
+            "descuento_vigente_hasta": self.descuento_vigente_hasta.isoformat() if self.descuento_vigente_hasta else None,
+            # Calculado, no guardado: depende de la fecha de HOY, así que
+            # guardarlo quedaría obsoleto solo.
+            "descuento_vigente": vigente,
+            "origen": self.origen,
+            "precio_observado_mxn": float(self.precio_observado_mxn) if self.precio_observado_mxn is not None else None,
+            "precio_observado_en": self.precio_observado_en.isoformat() if self.precio_observado_en else None,
+            "principal": self.principal,
+            "activo": self.activo,
+        }
+
+    def __repr__(self):
+        return f"<EnlaceProducto {self.tipo_producto}#{self.producto_id} {self.tienda}>"
+
+
+# tipo_producto -> clase, para resolver el par polimórfico sin repetir el
+# mapeo en cada sitio que lo necesita (rutas, tarea de precios, seed).
+TIPOS_PRODUCTO = {
+    "bomba": "Bomba",
+    "panel_solar": "PanelSolar",
+    "controlador": "Controlador",
+}
+
+
+def _ordenar_enlaces(enlaces: list["EnlaceProducto"]) -> list["EnlaceProducto"]:
+    """Del más barato al más caro; los que no tienen precio van al final (no
+    se pueden comparar, pero siguen siendo un lugar donde conseguirlo)."""
+    return sorted(
+        enlaces,
+        key=lambda e: (e.precio_mxn is None, e.precio_mxn or 0, not e.principal),
+    )
+
+
+def enlaces_de(tipo_producto: str, producto_id: int) -> list["EnlaceProducto"]:
+    """Enlaces activos de UN producto. Para listas usa `enlaces_por_producto`
+    — este hace una consulta por producto (N+1)."""
+    return _ordenar_enlaces(
+        EnlaceProducto.query.filter_by(
+            tipo_producto=tipo_producto, producto_id=producto_id, activo=True
+        ).all()
+    )
+
+
+def enlaces_por_producto(tipo_producto: str, producto_ids: list[int]) -> dict[int, list["EnlaceProducto"]]:
+    """Enlaces activos de VARIOS productos en UNA sola consulta, agrupados
+    por `producto_id` — para listar el catálogo sin un SELECT por fila."""
+    if not producto_ids:
+        return {}
+    filas = EnlaceProducto.query.filter(
+        EnlaceProducto.tipo_producto == tipo_producto,
+        EnlaceProducto.producto_id.in_(producto_ids),
+        EnlaceProducto.activo.is_(True),
+    ).all()
+    agrupado: dict[int, list[EnlaceProducto]] = {}
+    for enlace in filas:
+        agrupado.setdefault(enlace.producto_id, []).append(enlace)
+    return {pid: _ordenar_enlaces(lista) for pid, lista in agrupado.items()}
+
+
+def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces=None) -> dict:
+    """Fragmento de `to_dict()` común a Bomba/PanelSolar/Controlador: los
+    enlaces de compra y lo que se deriva de ellos para poder COMPARAR
+    precios (que es lo que el catálogo no mostraba).
+
+    `precio_referencia` es el más barato de los enlaces con precio; si
+    ninguno tiene, cae al `precio_mxn` capturado a mano en el producto —
+    así el catálogo sigue funcionando igual para un producto al que
+    todavía no se le han puesto enlaces.
+
+    `enlaces` se puede pasar ya cargado (ver `enlaces_por_producto`) para
+    no disparar una consulta por producto al listar.
+    """
+    if enlaces is None:
+        enlaces = enlaces_de(tipo_producto, producto_id)
+    precios = [e.precio_mxn for e in enlaces if e.precio_mxn is not None]
+    # Solo descuentos VIGENTES: uno vencido no debe inflar el resumen
+    # del producto ni pintarse como oferta en la lista del catálogo.
+    con_descuento = [e for e in enlaces if e.descuento_vigente()]
+    descuentos = [e.descuento_pct for e in con_descuento]
+    # De QUÉ tienda es el mejor descuento. Sin esto la lista enseñaba un
+    # "−31.5%" colgado del producto, como si el producto entero estuviera
+    # rebajado — y una oferta siempre es de UNA tienda concreta.
+    mejor = max(con_descuento, key=lambda e: e.descuento_pct, default=None)
+    barato = min(precios) if precios else None
+    caro = max(precios) if precios else None
+    return {
+        "enlaces": [e.to_dict() for e in enlaces],
+        # El más barato encontrado, y de qué tienda — es el par que hace
+        # falta para pintar "desde $X en Amazon" sin recorrer la lista.
+        "precio_referencia_mxn": float(barato) if barato is not None else (
+            float(precio_propio) if precio_propio is not None else None
+        ),
+        "precio_max_mxn": float(caro) if caro is not None else None,
+        # Cuánto se ahorra eligiendo el más barato en vez del más caro —
+        # 0 (o None) si solo hay una tienda con precio, que es cuando no
+        # hay nada que comparar.
+        "ahorro_mxn": float(caro - barato) if barato is not None and caro is not None and caro > barato else None,
+        "tiendas_con_precio": len(precios),
+        "mejor_descuento_pct": float(max(descuentos)) if descuentos else None,
+        "mejor_descuento_tienda": mejor.tienda if mejor else None,
+        "mejor_descuento_vence": (
+            mejor.descuento_vigente_hasta.isoformat()
+            if mejor is not None and mejor.descuento_vigente_hasta else None
+        ),
+    }
+
+
+
+
+
+# ─────────────────────────────────────────────────────────────
+# catalogo.version_producto
+# ─────────────────────────────────────────────────────────────
+#
+# Respaldo de cada producto ANTES de cada cambio, para poder volver atrás.
+#
+# La rutina de investigación (scripts/catalogo_investigacion.py) ACTUALIZA
+# productos que ya existen. Sin esto, una corrida con un dato mal leído de
+# una ficha pisaba el valor bueno sin dejar rastro ni forma de recuperarlo.
+#
+# Se guarda la FOTO COMPLETA (`to_dict()` en JSONB) y no un diff: restaurar
+# es entonces "escribe esto tal cual" en vez de deshacer cambios en orden
+# inverso, y una foto vieja se sigue entendiendo aunque el modelo haya
+# ganado columnas después.
+#
+# Distinto de `common.auditoria` (quién hizo qué en el sistema) y de
+# `historial_precio` (cómo varió un precio): esto es "cómo era este
+# producto el martes, y devuélvemelo así".
+class VersionProducto(db.Model):
+    __tablename__ = "version_producto"
+    __table_args__ = (
+        db.CheckConstraint(
+            "tipo_producto IN ('bomba','panel_solar','controlador')",
+            name="ck_version_producto_tipo_producto",
+        ),
+        db.UniqueConstraint(
+            "tipo_producto", "producto_id", "version",
+            name="uq_version_producto_consecutivo",
+        ),
+        db.Index("ix_version_producto_producto", "tipo_producto", "producto_id"),
+        db.Index("ix_version_producto_creado_en", "creado_en"),
+        {"schema": "catalogo"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    tipo_producto = db.Column(db.String(20), nullable=False)
+    producto_id = db.Column(db.Integer, nullable=False)
+    version = db.Column(db.Integer, nullable=False)
+    datos = db.Column(JSONB, nullable=False)
+    motivo = db.Column(db.String(40), nullable=False)
+    detalle = db.Column(db.Text, nullable=True)
+    usuario_id = db.Column(db.Integer, nullable=True)
+    creado_en = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "tipo_producto": self.tipo_producto,
+            "producto_id": self.producto_id,
+            "version": self.version,
+            "motivo": self.motivo,
+            "detalle": self.detalle,
+            "usuario_id": self.usuario_id,
+            "creado_en": self.creado_en.isoformat() if self.creado_en else None,
+            "datos": self.datos,
+        }
+
+    def __repr__(self):
+        return f"<VersionProducto {self.tipo_producto}#{self.producto_id} v{self.version}>"
+
+
+# Campos que NUNCA se restauran: identidad y rastro de la propia fila.
+# Sobrescribir `id` rompería la PK; `created_at` es cuándo nació el
+# producto, no cuándo se guardó la foto.
+_NO_RESTAURABLES = {
+    "id", "created_at", "enlaces", "precio_referencia_mxn", "precio_max_mxn",
+    "ahorro_mxn", "tiendas_con_precio", "mejor_descuento_pct",
+}
+
+
+def guardar_version(tipo_producto: str, producto, motivo: str,
+                    detalle: str | None = None, usuario_id: int | None = None) -> "VersionProducto":
+    """Guarda una foto del producto TAL COMO ESTÁ AHORA, antes de cambiarlo.
+
+    Se llama ANTES de tocar el objeto: lo que queda archivado es el estado
+    al que se podría volver. El consecutivo se calcula por producto para
+    que "restaurar la versión 3" no dependa de ids globales.
+    """
+    ultima = db.session.query(db.func.max(VersionProducto.version)).filter(
+        VersionProducto.tipo_producto == tipo_producto,
+        VersionProducto.producto_id == producto.id,
+    ).scalar() or 0
+    version = VersionProducto(
+        tipo_producto=tipo_producto,
+        producto_id=producto.id,
+        version=ultima + 1,
+        # `enlaces=[]` para no arrastrar las tiendas dentro de la foto del
+        # producto: los enlaces tienen su propio ciclo de vida y
+        # restaurarlos junto con las specs borraría tiendas agregadas
+        # después de esa versión.
+        datos=producto.to_dict(enlaces=[]),
+        motivo=motivo,
+        detalle=detalle,
+        usuario_id=usuario_id,
+    )
+    db.session.add(version)
+    return version
+
+
+def restaurar_version(tipo_producto: str, producto, version: "VersionProducto",
+                      usuario_id: int | None = None) -> None:
+    """Devuelve el producto al estado de `version`.
+
+    Antes de escribir, archiva el estado ACTUAL (motivo 'restauracion') —
+    así una restauración equivocada también se puede deshacer, en vez de
+    ser el único cambio sin vuelta atrás.
+    """
+    guardar_version(
+        tipo_producto, producto, motivo="restauracion",
+        detalle=f"estado previo a restaurar la versión {version.version}",
+        usuario_id=usuario_id,
+    )
+    for campo, valor in version.datos.items():
+        if campo in _NO_RESTAURABLES or not hasattr(producto, campo):
+            continue
+        # Las fechas viajan como texto en JSON; se dejan como están si el
+        # modelo espera datetime — restaurar un ISO string en una columna
+        # DateTime reventaría al hacer commit.
+        if campo.endswith("_at") or campo.endswith("_en"):
+            continue
+        setattr(producto, campo, valor)

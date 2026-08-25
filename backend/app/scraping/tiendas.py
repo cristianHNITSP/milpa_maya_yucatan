@@ -1,0 +1,134 @@
+"""Búsqueda de un producto del catálogo en VARIAS tiendas mexicanas.
+
+Para qué: el catálogo tenía una sola tienda por producto, así que no había
+nada que comparar. Esto recorre las tiendas conocidas y devuelve dónde
+aparece cada producto y a qué precio HOY (la petición es en vivo en cada
+corrida; no hay caché de precios de por medio).
+
+Cómo encuentra las fichas — y por qué NO por el buscador de la tienda:
+se probaron los buscadores de las 6 tiendas y el resultado fue inservible
+(0, 0, 0 fichas; una devolvió un enlace a Google Play y otra la propia URL
+de búsqueda). Cada tienda maqueta sus resultados distinto y varias
+prohíben en robots.txt justamente las URLs de búsqueda (rebacas).
+
+Se usa el SITEMAP, que es el índice que cada tienda publica precisamente
+para que lo lean programas, está permitido y trae el catálogo completo de
+una vez en lugar de resultados paginados. Medido: aquatienda.mx expone
+1,001 fichas en su primer sub-sitemap de productos; tecnoligente, 118.
+
+Reglas que se respetan sin excepción (heredadas de `cliente.py`):
+  · robots.txt manda. Si una tienda lo prohíbe, no se consulta — punto.
+    Ya quedaron fuera por eso ecologicosolar.com y enertik.com/mx.
+  · Pausa entre peticiones y sin reintentos contra un bloqueo activo.
+  · No se evade ninguna protección anti-bot. Si una tienda no quiere ser
+    leída por un programa, no se insiste con otra técnica.
+"""
+import re
+
+from app.scraping.cliente import obtener_html
+
+# Tiendas comprobadas en vivo: alcanzables y permitidas por su robots.txt.
+# `nombre` es el que se le enseña al agricultor en "Dónde comprarlo", así
+# que va corto y reconocible.
+TIENDAS = {
+    "aquatienda": {
+        "nombre": "Aquatienda",
+        "base": "https://aquatienda.mx",
+        "sitemap": "https://aquatienda.mx/sitemap.xml",
+    },
+    "tecnoligente": {
+        "nombre": "Tecnoligente",
+        "base": "https://www.tecnoligente.com",
+        "sitemap": "https://www.tecnoligente.com/sitemap.xml",
+    },
+    "rebacas": {
+        "nombre": "Rebacas",
+        "base": "https://www.rebacas.com",
+        "sitemap": "https://www.rebacas.com/1_index_sitemap.xml",
+    },
+    "tiendasolar": {
+        "nombre": "Tienda Solar",
+        "base": "https://www.tiendasolar.mx",
+        "sitemap": "http://www.tiendasolar.mx/sitemap.xml",
+    },
+}
+
+# Tiendas EXCLUIDAS a propósito, para que nadie las vuelva a agregar sin
+# saber por qué se quitaron.
+EXCLUIDAS = {
+    "ecologicosolar.com": "su robots.txt prohíbe la consulta automatizada",
+    "enertik.com/mx": "su robots.txt prohíbe la consulta automatizada",
+    "mercadolibre.com.mx": "descartado por decisión del proyecto (API cerrada, requiere credenciales)",
+    "amazon.com.mx": "descartado por decisión del proyecto (bloquea scraping; evadirlo va contra sus términos)",
+}
+
+_RE_LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.I)
+
+
+def _normalizar(texto: str) -> str:
+    """Solo letras y números, en minúsculas — para poder comparar
+    'SE-182*91-550M-144' contra 'se-182-91-550m-144' en un slug."""
+    return re.sub(r"[^a-z0-9]", "", (texto or "").lower())
+
+
+def indice_de_productos(clave_tienda: str, max_sub: int = 4) -> tuple[list[str], str | None]:
+    """URLs de ficha de producto de una tienda, leídas de su sitemap.
+
+    `max_sub` limita cuántos sub-sitemaps se abren: una tienda grande los
+    parte en decenas y bajarlos todos sería mucho trabajo para ella y para
+    nosotros. Devuelve (urls, error).
+    """
+    tienda = TIENDAS.get(clave_tienda)
+    if not tienda:
+        return [], f"tienda desconocida: {clave_tienda}"
+
+    xml, error = obtener_html(tienda["sitemap"])
+    if not xml:
+        return [], error
+
+    entradas = _RE_LOC.findall(xml)
+    # Un sitemap puede ser un ÍNDICE (apunta a otros sitemaps) o la lista
+    # de URLs directa. Se distingue por si las entradas son .xml.
+    sub = [e for e in entradas if e.lower().split("?")[0].endswith(".xml")]
+    if not sub:
+        return entradas, None
+
+    # Se priorizan los sub-sitemaps que dicen ser de productos.
+    sub.sort(key=lambda u: 0 if ("product" in u.lower() or "producto" in u.lower()) else 1)
+    urls: list[str] = []
+    for s in sub[:max_sub]:
+        xml2, _ = obtener_html(s.replace("&amp;", "&"))
+        if xml2:
+            urls.extend(_RE_LOC.findall(xml2))
+    return urls, None
+
+
+def candidatos(urls: list[str], marca: str, modelo: str, tope: int = 6) -> list[str]:
+    """Fichas que PODRÍAN ser este producto, filtrando por el slug.
+
+    Se filtra primero por marca y no se abre ficha por ficha: un índice
+    trae más de mil URLs y bajarlas todas para buscar un modelo sería
+    abusivo con la tienda. La marca en el slug reduce a unas pocas, y esas
+    sí se abren para confirmar el modelo en la página.
+    """
+    m_marca = _normalizar(marca)
+    m_modelo = _normalizar(modelo)
+    if not m_marca and not m_modelo:
+        return []
+
+    exactos, por_marca = [], []
+    for u in urls:
+        slug = _normalizar(u)
+        if m_modelo and len(m_modelo) >= 5 and m_modelo in slug:
+            exactos.append(u)
+        elif m_marca and len(m_marca) >= 4 and m_marca in slug:
+            por_marca.append(u)
+    # Los que ya traen el modelo en la URL van primero: son casi seguro el
+    # producto, y así el tope no se gasta en coincidencias solo de marca.
+    return (exactos + por_marca)[:tope]
+
+
+def confirma_modelo(html: str, modelo: str) -> bool:
+    """¿La página habla de ESTE modelo? Se compara normalizado porque las
+    tiendas escriben el mismo modelo de mil formas ('11 SQF-2', '11SQF2')."""
+    return bool(modelo) and _normalizar(modelo) in _normalizar(html)
