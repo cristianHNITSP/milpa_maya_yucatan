@@ -13,13 +13,23 @@ que fuera solo un tile de OpenFreeMap desactualizado). No es un problema de
 procesamiento de este lado — es que la fuente OSM está genuinamente
 incompleta ahí, y DENUE la complementa con datos reales del gobierno.
 """
+import os
 import logging
 
 import requests
 
 logger = logging.getLogger(__name__)
 
-DENUE_URL_BUSCAR = "https://www.inegi.org.mx/app/api/denue/v1/consulta/buscar/todos/{lat},{lng}/{radio}/{token}"
+# Tope de negocios por consulta. Sin él, 3 km sobre Mérida devuelven decenas
+# de miles de puntos: el navegador no los dibuja y solo sirven para hacer
+# pesada la respuesta. 1500 ya satura de sobra cualquier pantalla.
+TOPE_RESULTADOS = 1500
+
+# Del entorno (config.py::DENUE_API_URL).
+DENUE_URL_BUSCAR = (
+    os.getenv("DENUE_API_URL", "https://www.inegi.org.mx/app/api/denue/v1/consulta/buscar/todos")
+    + "/{lat},{lng}/{radio}/{token}"
+)
 
 # Clase de ícono (MISMOS 6 grupos que utils/poiIconos.js en el frontend —
 # tienda/salud/educacion/servicios/comida/transporte — para que un negocio de
@@ -65,6 +75,68 @@ def _grupo_icono(clase_actividad):
 
 
 def negocios_denue(lat, lng, radio_m=1500):
+    """Negocios de DENUE en un radio (metros) alrededor de un punto, desde
+    NUESTRA base — ya no desde la API de INEGI.
+
+    El cambio no fue por gusto: la API limita por uso y con el token de
+    demostración nos bloqueaba a los pocos movimientos del mapa (medido en
+    los logs: `HTTP/1.1 000` a todo durante minutos, también llamándola
+    directo y con radio chico). Además tardaba 2-6 s por consulta. Y el
+    dato no es vivo — DENUE se publica cada varios meses.
+
+    Ahora es una consulta espacial local sobre índice GiST: milisegundos,
+    sin límites y sin depender de que INEGI esté disponible. Los datos los
+    baja `backend/scripts/denue_carga.py` (146,257 negocios de Yucatán) y
+    se vuelve a correr cuando INEGI publique una actualización.
+
+    Sigue devolviendo `None` si algo falla, para que la ruta responda 503 y
+    el mapa conserve lo que ya tenía pintado en vez de vaciarse.
+    """
+    from app import db
+    from sqlalchemy import text
+
+    try:
+        filas = db.session.execute(text("""
+            -- Solo lo que el mapa DIBUJA. `telefono`, `actividad`,
+            -- `municipio` y `www` están en la tabla pero no se piden: el
+            -- mapa solo pinta nombre + ícono, y mandarlos igual eran ~20
+            -- bytes por negocio × 1500 por consulta que nadie leía.
+            --
+            -- ROUND a 5 decimales ≈ 1 metro, de sobra para un punto en el
+            -- mapa. Venían con 8 (precisión de milímetros) y cada dígito de
+            -- más son 1500 bytes por consulta, dos veces (lat y lng).
+            SELECT nombre, categoria,
+                   ROUND(ST_Y(punto)::numeric, 5) AS lat,
+                   ROUND(ST_X(punto)::numeric, 5) AS lng
+              FROM gis.denue_negocio
+             -- ST_DWithin sobre geography = metros de verdad, y usa el
+             -- índice GiST (un ST_Distance en el WHERE no lo usaría).
+             WHERE ST_DWithin(punto::geography,
+                              ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
+                              :radio)
+             -- Tope duro: sin él, un radio grande sobre una ciudad devuelve
+             -- decenas de miles de filas que el mapa no puede ni dibujar.
+             -- Se ordena por cercanía para que lo que se recorte sea lo más
+             -- lejano, no algo al azar.
+             ORDER BY punto <-> ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)
+             LIMIT :tope
+        """), {"lat": lat, "lng": lng, "radio": int(radio_m), "tope": TOPE_RESULTADOS}).mappings().all()
+    except Exception as exc:  # noqa: BLE001 — cualquier fallo de BD es "no se pudo saber"
+        logger.warning("No se pudo consultar denue_negocio para (%s, %s): %s", lat, lng, exc)
+        return None
+
+    return [
+        {
+            "nombre": f["nombre"],
+            "categoria": f["categoria"],
+            "lat": float(f["lat"]),
+            "lng": float(f["lng"]),
+        }
+        for f in filas
+    ]
+
+
+def _negocios_denue_api_inegi(lat, lng, radio_m=1500):
     """
     Negocios reales de DENUE en un radio (metros) alrededor de un punto.
     Devuelve [{nombre, categoria, lat, lng}] — mismo shape simplificado que
@@ -96,15 +168,29 @@ def negocios_denue(lat, lng, radio_m=1500):
     token = current_app.config["DENUE_TOKEN"]
     url = DENUE_URL_BUSCAR.format(lat=lat, lng=lng, radio=int(radio_m), token=token)
     try:
-        res = requests.get(url, timeout=15)
+        # 6s, no 15: en un cache-miss (zona nueva del mapa) este timeout es
+        # tiempo real que el usuario espera de más antes de ver los negocios
+        # cercanos (o de que se dé por vencido). 15s coincidía sospechosamente
+        # con los picos de "hasta 5000ms" reportados en el mapa — INEGI que
+        # tarda varios segundos en responder, no llega a los 15 pero igual se
+        # siente como que la app se congeló. Si de verdad está caído, 6s
+        # basta para notarlo sin hacer esperar tanto.
+        res = requests.get(url, timeout=6)
         res.raise_for_status()
         crudo = res.json()
     except (requests.exceptions.RequestException, ValueError) as exc:
         logger.warning("DENUE no respondió para (%s, %s): %s", lat, lng, exc)
-        return []  # SIN cache.set — un fallo transitorio no debe quedar guardado
+        # `None`, NO lista vacía. Son cosas distintas y confundirlas se veía
+        # en el mapa: la ruta devolvía [] con 200 OK, el frontend lo leía
+        # como "aquí no hay negocios" y BORRABA los que ya estaban pintados.
+        # Con None la ruta puede responder 503 y el mapa deja lo que tenía.
+        # SIN cache.set — un fallo transitorio no debe quedar guardado.
+        return None
 
     if not isinstance(crudo, list):
-        return []
+        # Respuesta con una forma que no se entiende: tampoco es "no hay
+        # negocios", es "no se pudo saber".
+        return None
 
     negocios = []
     for e in crudo:

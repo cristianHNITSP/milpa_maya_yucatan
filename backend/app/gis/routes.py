@@ -1,10 +1,13 @@
+from datetime import datetime, timezone
+
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 
 from app import cache
 
 from app import db
-from app.parcelas.models import Parcela
+from app.parcelas.models import Parcela, ParcelaCelda
+from app.common.audit import log_accion
 from app.gis.services import (
     calcular_area_ha,
     analizar_superposicion,
@@ -44,6 +47,34 @@ gis_bp = Blueprint("gis", __name__)
 # CRUD de parcelas
 # ---------------------------------------------------------------------------
 
+def _construir_celdas(parcela_id: int, celdas_payload: dict) -> list[ParcelaCelda]:
+    """Arma las filas `ParcelaCelda` a partir de `{clave: {cultivo_id, esquinas}}`.
+
+    `esquinas` son los vértices reales que YA calcula el frontend
+    (celdasMecate/microceldasBorde en rejillaMecates.js) — este backend no
+    recalcula geometría de rejilla, solo la persiste tal cual llega. Un
+    mecate "sin usar" manda `cultivo_id: null`.
+    """
+    from shapely.geometry import shape as shapely_shape
+
+    filas = []
+    for clave, info in (celdas_payload or {}).items():
+        esquinas = info.get("esquinas")
+        if not esquinas or len(esquinas) < 3:
+            continue
+        anillo = [*esquinas, esquinas[0]]  # GeoJSON exige el anillo cerrado
+        geom_wkt = shapely_shape({"type": "Polygon", "coordinates": [anillo]}).wkt
+        area_ha = calcular_area_ha({"type": "Polygon", "coordinates": [anillo]})
+        filas.append(ParcelaCelda(
+            parcela_id=parcela_id,
+            clave_celda=str(clave),
+            cultivo_id=info.get("cultivo_id"),
+            geom=f"SRID=4326;{geom_wkt}",
+            area_m2=round(area_ha * 10_000, 2),
+        ))
+    return filas
+
+
 @gis_bp.get("/parcelas")
 @jwt_required()
 def listar_parcelas():
@@ -55,6 +86,12 @@ def listar_parcelas():
       tags: [Parcelas]
       security:
         - BearerAuth: []
+      parameters:
+        - in: query
+          name: esquinas
+          schema:
+            type: boolean
+          description: Si es "1", incluye los vértices de cada mecate (payload más pesado).
       responses:
         '200':
           description: OK
@@ -72,11 +109,28 @@ def listar_parcelas():
     identity = int(get_jwt_identity())
 
     if claims.get("nivel", 0) >= NIVEL_ADMIN:
-        parcelas = Parcela.query.all()
+        query = Parcela.query
     else:
-        parcelas = Parcela.query.filter_by(usuario_id=identity).all()
+        query = Parcela.query.filter_by(usuario_id=identity)
 
-    return jsonify({"parcelas": [p.to_dict() for p in parcelas]}), 200
+    # ?eliminados=1 invierte el filtro — es la vista de "Parcelas
+    # eliminadas" (mismo criterio que catalogo/routes.py y
+    # /api/auth/admin/usuarios). Antes eliminar_parcela hacía DELETE
+    # directo (sin deleted_at que filtrar); ahora es soft delete, así que
+    # sin este filtro una parcela "eliminada" seguiría apareciendo aquí.
+    if request.args.get("eliminados") == "1":
+        query = query.filter(Parcela.deleted_at.isnot(None))
+    else:
+        query = query.filter(Parcela.deleted_at.is_(None))
+    parcelas = query.all()
+
+    incluir_esquinas = request.args.get("esquinas") == "1"
+    return jsonify({
+        "parcelas": [
+            p.to_dict(incluir_celdas=True, incluir_esquinas=incluir_esquinas)
+            for p in parcelas
+        ],
+    }), 200
 
 
 @gis_bp.post("/parcelas")
@@ -125,27 +179,119 @@ def crear_parcela():
     area_ha = calcular_area_ha(geojson_geom)
 
     from shapely.geometry import shape
-    geom_wkt = shape(geojson_geom).wkt
+    geom_shapely = shape(geojson_geom)
+    geom_wkt = geom_shapely.wkt
+    centroide_wkt = geom_shapely.centroid.wkt
+
+    # El frontend manda el municipio como NOMBRE (geocodificación inversa
+    # del centro del trazado, ver utils/lugarCercano.js), no como id — se
+    # resuelve aquí contra gis.municipio. Sin match (nombre raro, o el
+    # geocodificador dio algo que no es un municipio de Yucatán) se guarda
+    # sin municipio_id en vez de rechazar la parcela entera por esto.
+    municipio_id = data.get("municipio_id")
+    municipio_nombre = data.get("municipio")
+    if not municipio_id and municipio_nombre:
+        from app.gis.models import Municipio
+        municipio = Municipio.query.filter(
+            db.func.lower(Municipio.nomgeo) == municipio_nombre.strip().lower(),
+        ).first()
+        municipio_id = municipio.id if municipio else None
 
     parcela = Parcela(
         nombre=nombre,
         usuario_id=identity,
         geom=f"SRID=4326;{geom_wkt}",
+        centroide=f"SRID=4326;{centroide_wkt}",
         area_m2=round(area_ha * 10_000, 2),
         cultivo_id=data.get("cultivo_id"),
+        metodo_riego_id=data.get("metodo_riego_id"),
         ciclo_riego=data.get("ciclo_riego"),
-        estado_parcela=data.get("estado_parcela", "activo"),
+        municipio_id=municipio_id,
+        # Nace 'borrador': existe el terreno, pero nadie ha corrido aún el
+        # cálculo del sistema de riego (ver ProyectoDimensionamiento).
+        estado_parcela=data.get("estado_parcela", "borrador"),
+        rejilla_meta={"expandidas": data.get("expandidas", [])},
     )
     db.session.add(parcela)
+    db.session.flush()  # necesita parcela.id para las celdas
+
+    for celda in _construir_celdas(parcela.id, data.get("celdas")):
+        db.session.add(celda)
+
     db.session.commit()
-    return jsonify({"parcela": parcela.to_dict()}), 201
+    return jsonify({"parcela": parcela.to_dict(incluir_celdas=True)}), 201
+
+
+@gis_bp.patch("/parcelas/<int:parcela_id>")
+@jwt_required()
+def actualizar_parcela(parcela_id: int):
+    """
+    Actualiza una parcela existente — nombre, método de riego, estado y/o el
+    reparto de cultivo por mecate. La geometría (`geom`) NO se toca aquí: si
+    cambia el trazado, es una parcela nueva.
+    ---
+    patch:
+      summary: Actualiza parcela
+      tags: [Parcelas]
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: parcela_id
+          schema:
+            type: integer
+          required: true
+      responses:
+        '200':
+          description: OK
+        '403':
+          description: Sin permisos
+        '404':
+          description: Parcela no encontrada
+    """
+    claims = get_jwt()
+    identity = int(get_jwt_identity())
+    data = request.get_json(silent=True) or {}
+
+    parcela = db.session.get(Parcela, parcela_id)
+    if not parcela:
+        return jsonify({"error": "Parcela no encontrada"}), 404
+    if parcela.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
+        return jsonify({"error": "Sin permisos para editar esta parcela"}), 403
+
+    if "nombre" in data:
+        nombre = (data.get("nombre") or "").strip()
+        if not nombre:
+            return jsonify({"error": "nombre no puede quedar vacío"}), 400
+        parcela.nombre = nombre
+    if "cultivo_id" in data:
+        parcela.cultivo_id = data.get("cultivo_id")
+    if "metodo_riego_id" in data:
+        parcela.metodo_riego_id = data.get("metodo_riego_id")
+    if "ciclo_riego" in data:
+        parcela.ciclo_riego = data.get("ciclo_riego")
+    if "estado_parcela" in data:
+        parcela.estado_parcela = data.get("estado_parcela")
+    if "expandidas" in data:
+        parcela.rejilla_meta = {"expandidas": data.get("expandidas", [])}
+
+    # El reparto se reemplaza completo, no se parchea celda por celda: es
+    # justo como el frontend lo maneja (todo el objeto `celdas` a la vez,
+    # ver NuevaParcelaModal.jsx::guardarDeVerdad).
+    if "celdas" in data:
+        ParcelaCelda.query.filter_by(parcela_id=parcela.id).delete()
+        for celda in _construir_celdas(parcela.id, data.get("celdas")):
+            db.session.add(celda)
+
+    db.session.commit()
+    return jsonify({"parcela": parcela.to_dict(incluir_celdas=True)}), 200
 
 
 @gis_bp.delete("/parcelas/<int:parcela_id>")
 @jwt_required()
 def eliminar_parcela(parcela_id: int):
     """
-    Elimina una parcela.
+    Elimina una parcela (soft delete — recuperable, ver /restaurar).
     ---
     delete:
       summary: Eliminar parcela
@@ -171,15 +317,81 @@ def eliminar_parcela(parcela_id: int):
     identity = int(get_jwt_identity())
 
     parcela = db.session.get(Parcela, parcela_id)
-    if not parcela:
+    if not parcela or parcela.deleted_at is not None:
         return jsonify({"error": "Parcela no encontrada"}), 404
 
     if parcela.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
         return jsonify({"error": "Sin permisos para eliminar esta parcela"}), 403
 
-    db.session.delete(parcela)
+    parcela.deleted_at = datetime.now(timezone.utc)
+    log_accion(
+        accion="PARCELA_BAJA", tabla_afectada="parcelas.parcela",
+        registro_id=parcela.id, usuario_id=identity,
+    )
     db.session.commit()
     return jsonify({"message": "Parcela eliminada"}), 200
+
+
+@gis_bp.post("/parcelas/<int:parcela_id>/restaurar")
+@jwt_required()
+def restaurar_parcela(parcela_id: int):
+    claims = get_jwt()
+    identity = int(get_jwt_identity())
+
+    parcela = db.session.get(Parcela, parcela_id)
+    if not parcela:
+        return jsonify({"error": "Parcela no encontrada"}), 404
+    if parcela.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
+        return jsonify({"error": "Sin permisos para restaurar esta parcela"}), 403
+    if parcela.deleted_at is None:
+        return jsonify({"error": "Esta parcela no está eliminada"}), 400
+
+    parcela.deleted_at = None
+    log_accion(
+        accion="PARCELA_RESTAURAR", tabla_afectada="parcelas.parcela",
+        registro_id=parcela.id, usuario_id=identity,
+    )
+    db.session.commit()
+    return jsonify({"parcela": parcela.to_dict()}), 200
+
+
+@gis_bp.delete("/parcelas/<int:parcela_id>/permanente")
+@jwt_required()
+def eliminar_parcela_permanente(parcela_id: int):
+    """Hard delete real — exige que ya esté soft-eliminada.
+    `proyecto_dimensionamiento` referencia con ON DELETE NO ACTION
+    (verificado en vivo contra la BD, no asumido): si esta parcela tiene
+    un proyecto de dimensionamiento guardado, se avisa con 409 en vez de
+    dejar que Postgres reviente con un IntegrityError crudo.
+    `parcela_celda` sí es CASCADE real y sin relación ORM declarada en
+    Parcela, así que ese borrado lo resuelve la propia base de datos
+    limpio, sin el rodeo que hizo falta para usuario_rol/sesion en
+    auth/routes.py."""
+    claims = get_jwt()
+    identity = int(get_jwt_identity())
+
+    parcela = db.session.get(Parcela, parcela_id)
+    if not parcela:
+        return jsonify({"error": "Parcela no encontrada"}), 404
+    if parcela.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
+        return jsonify({"error": "Sin permisos para eliminar esta parcela"}), 403
+    if parcela.deleted_at is None:
+        return jsonify({"error": "Primero hay que eliminar la parcela (soft delete) antes de purgarla"}), 400
+
+    from app.calculos.models import ProyectoDimensionamiento
+    if ProyectoDimensionamiento.query.filter_by(parcela_id=parcela.id).first():
+        return jsonify({
+            "error": "No se puede purgar: tiene un proyecto de dimensionamiento guardado. "
+                     "Elimina ese proyecto primero o deja la parcela solo con baja (soft delete)."
+        }), 409
+
+    log_accion(
+        accion="PARCELA_BAJA_PERMANENTE", tabla_afectada="parcelas.parcela",
+        registro_id=parcela.id, usuario_id=identity, datos_antes=parcela.to_dict(),
+    )
+    db.session.delete(parcela)
+    db.session.commit()
+    return jsonify({"message": "Parcela eliminada permanentemente"}), 200
 
 
 # ---------------------------------------------------------------------------
@@ -363,7 +575,7 @@ def estadisticas():
     """
     parcelas = Parcela.query.with_entities(
         Parcela.cultivo, Parcela.area_ha
-    ).all()
+    ).filter(Parcela.deleted_at.is_(None)).all()
     data = [{"cultivo": p.cultivo, "area_ha": p.area_ha} for p in parcelas]
     stats = estadisticas_cultivo(data)
     return jsonify(stats), 200
@@ -383,9 +595,9 @@ def layer_parcelas():
     claims = get_jwt()
     identity = int(get_jwt_identity())
     if claims.get("nivel", 0) >= NIVEL_ADMIN:
-        parcelas = Parcela.query.all()
+        parcelas = Parcela.query.filter(Parcela.deleted_at.is_(None)).all()
     else:
-        parcelas = Parcela.query.filter_by(usuario_id=identity).all()
+        parcelas = Parcela.query.filter_by(usuario_id=identity).filter(Parcela.deleted_at.is_(None)).all()
     features = []
     for p in parcelas:
         geom = to_shape(p.geom)
@@ -702,7 +914,7 @@ def analisis_pozos_cercanos():
     claims = get_jwt()
     identity = int(get_jwt_identity())
     if claims.get("nivel", 0) < NIVEL_ADMIN:
-        ids_usuario = {p.id for p in Parcela.query.filter_by(usuario_id=identity).all()}
+        ids_usuario = {p.id for p in Parcela.query.filter_by(usuario_id=identity).filter(Parcela.deleted_at.is_(None)).all()}
         resultado = [r for r in resultado if r.get("parcela_id") in ids_usuario]
 
     return jsonify({"distancia_m": distancia_m, "total": len(resultado), "parcelas": resultado}), 200
@@ -744,7 +956,7 @@ def analisis_parcelas_clima():
     identity = int(get_jwt_identity())
     if claims.get("nivel", 0) < NIVEL_ADMIN:
         from app.parcelas.models import Parcela as _Parcela
-        ids_usuario = {p.id for p in _Parcela.query.filter_by(usuario_id=identity).all()}
+        ids_usuario = {p.id for p in _Parcela.query.filter_by(usuario_id=identity).filter(_Parcela.deleted_at.is_(None)).all()}
         resultado = [r for r in resultado if r["parcela_id"] in ids_usuario]
 
     return jsonify({"mes": mes, "total": len(resultado), "parcelas": resultado}), 200
@@ -865,7 +1077,7 @@ def analisis_score_raster():
     claims = get_jwt()
     identity = int(get_jwt_identity())
     if claims.get("nivel", 0) < NIVEL_ADMIN:
-        ids_usuario = {p.id for p in Parcela.query.filter_by(usuario_id=identity).all()}
+        ids_usuario = {p.id for p in Parcela.query.filter_by(usuario_id=identity).filter(Parcela.deleted_at.is_(None)).all()}
         resultado = [r for r in resultado if r["parcela_id"] in ids_usuario]
 
     return jsonify({"mes": mes, "total": len(resultado), "parcelas": resultado}), 200
@@ -1108,6 +1320,12 @@ def denue_negocios():
 
     try:
         negocios = negocios_denue(lat, lng, radio)
+        if negocios is None:
+            # INEGI no contestó. 503 y no 200-con-lista-vacía: el mapa
+            # necesita distinguir "no hay negocios aquí" de "no se pudo
+            # saber" — si no, un timeout le borra los que ya tenía
+            # pintados (ver utils/denueDatos.js).
+            return jsonify({"error": "El servicio DENUE de INEGI no respondió"}), 503
     except Exception:
         return safe_500("GIS endpoint")
 
