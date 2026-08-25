@@ -182,3 +182,9 @@ backend/scripts/data/
 # Caché de Vite cuando el servidor se arranca desde la raíz del repo en vez de
 # desde frontend/ (el proyecto vive en frontend/, esto solo aparece por error).
 .vite/
+
+# Copia del doc de despliegue CON los secretos reales pegados. La versión del
+# repo (docs/deploy-config-REFERENCIA.local.md) solo DICE qué variables hay y
+# de dónde salen, así que esa sí se versiona; en cuanto alguien le pega los
+# valores del servidor, se renombra a este nombre y deja de subirse.
+docs/deploy-config.local.md

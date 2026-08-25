@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# ============================================================================
+# deploy.sh — corre EN EL SERVIDOR. Levanta o actualiza el stack de SIMDES.
+#
+# Verifica en DOS niveles y, si algo falla, REVIERTE a las imágenes anteriores:
+#
+#   1) Salud   — el API queda `healthy` (el proceso vive y su /api/health
+#                responde).
+#   2) Humo    — comportamiento HTTP REAL a través de Nginx: que la SPA se
+#                sirva en `/` y que el API conteste en `/api/health`. Esto
+#                atrapa fallos de RUTEO que el health-check no ve — por
+#                ejemplo el que tenía este proyecto: Nginx no tenía ningún
+#                `location /`, así que el API respondía perfecto y el dominio
+#                devolvía 404. Con solo el health-check, ese despliegue
+#                habría pasado por bueno.
+#
+# Uso:
+#     ./scripts/deploy.sh              # despliega
+#     ./scripts/deploy.sh --dry-run    # valida todo SIN tocar nada
+#
+# Variables (del entorno o del .env del servidor):
+#     APP_DIR        ruta del proyecto en el servidor   (default: /opt/simdes)
+#     DOMINIO        dominio público, para el smoke     (default: localhost)
+#     SIN_MIGRAR=1   salta `flask db upgrade`
+# ============================================================================
+set -euo pipefail
+
+APP_DIR="${APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+DOMINIO="${DOMINIO:-localhost}"
+DRY_RUN=0
+[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+
+cd "$APP_DIR"
+
+COMPOSE=(docker compose
+  -f docker-compose.yml
+  -f docker-compose.prod.yml
+  --profile prod)
+
+rojo()  { printf '\033[31m%s\033[0m\n' "$*"; }
+verde() { printf '\033[32m%s\033[0m\n' "$*"; }
+paso()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+
+# ── 1. Comprobaciones previas ───────────────────────────────────────────────
+# Todo lo que puede salir mal se comprueba ANTES de tocar nada que esté
+# corriendo. Un despliegue que se cae a la mitad es peor que uno que no
+# empieza.
+paso "Comprobaciones previas"
+
+# El override es SOLO de desarrollo y Docker Compose lo carga por su cuenta:
+# si alguien lo copió al servidor, publicaría Postgres y el Vite de
+# desarrollo en puertos abiertos, saltándose Nginx y TLS. No es hipotético —
+# el propio archivo lleva escrito "En producción, NO copiar al servidor", y
+# eso depende de que alguien recuerde un comentario.
+if [[ -f docker-compose.override.yml ]]; then
+    rojo "✗ Existe docker-compose.override.yml, que es SOLO de desarrollo."
+    rojo "  Docker Compose lo carga solo y publicaría Postgres y Vite al exterior."
+    rojo "  Bórralo del servidor: rm docker-compose.override.yml"
+    exit 1
+fi
+
+if [[ ! -f .env ]]; then
+    rojo "✗ Falta el archivo .env. Ver docs/deploy-config-REFERENCIA.local.md"
+    exit 1
+fi
+
+# `frontend/.env` lo exige docker-compose.yml (`env_file`) y sin él Compose
+# ni siquiera compone: falla con "env file not found" DESPUÉS de haber
+# tumbado el servicio si el fallo llega tarde. Se comprueba aquí.
+if [[ ! -f frontend/.env ]]; then
+    rojo "✗ Falta frontend/.env (lo exige docker-compose.yml en env_file)."
+    rojo "  Basta un archivo vacío si no se usan las claves de Cesium/Google."
+    exit 1
+fi
+
+# Fail-fast de secretos. El backend ya revienta al arrancar si faltan
+# (backend/config.py::ProductionConfig no les da valor por defecto), pero
+# fallar AQUÍ evita bajar el servicio para levantarlo roto.
+faltan=()
+for var in SECRET_KEY JWT_SECRET_KEY DATABASE_URL POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB CORS_ORIGINS; do
+    valor="$(grep -E "^${var}=" .env | tail -1 | cut -d= -f2- || true)"
+    [[ -z "${valor// }" ]] && faltan+=("$var")
+done
+if (( ${#faltan[@]} )); then
+    rojo "✗ Faltan variables en .env: ${faltan[*]}"
+    rojo "  Ver docs/deploy-config-REFERENCIA.local.md"
+    exit 1
+fi
+
+# FLASK_ENV lo fija docker-compose.prod.yml, pero si el .env trae otra cosa
+# gana el .env y la app arrancaría con la config de desarrollo: DEBUG activo,
+# cookies sin Secure y CORS abierto. Es exactamente el fallo silencioso que
+# esta capa de producción existe para evitar.
+entorno="$(grep -E '^FLASK_ENV=' .env | tail -1 | cut -d= -f2- || true)"
+if [[ -n "$entorno" && "$entorno" != "production" ]]; then
+    rojo "✗ El .env fija FLASK_ENV=$entorno; en producción debe ser 'production' o no estar."
+    exit 1
+fi
+
+# Los datos pesados (relieve, DENUE) se sirven por volumen, no van en la
+# imagen. Sin ellos el mapa carga pero sin relieve ni PMTiles propios.
+if [[ ! -d backend/scripts/data/relieve ]]; then
+    rojo "⚠ No existe backend/scripts/data/relieve: el mapa quedará sin relieve."
+    rojo "  Genera o copia los PMTiles antes de dar por bueno el despliegue."
+fi
+
+verde "✓ Comprobaciones previas correctas"
+
+if (( DRY_RUN )); then
+    paso "Validando la composición (--dry-run)"
+    "${COMPOSE[@]}" config >/dev/null
+    verde "✓ La composición de producción es válida"
+    "${COMPOSE[@]}" config --services | sed 's/^/    /'
+    paso "DRY RUN — no se tocó nada"
+    exit 0
+fi
+
+# ── 2. Guardar a qué volver ─────────────────────────────────────────────────
+# Se anotan las imágenes que corren AHORA. Si el despliegue nuevo no pasa las
+# verificaciones, se vuelve a estas.
+paso "Anotando la versión actual (para poder revertir)"
+declare -A ANTERIOR
+for svc in $("${COMPOSE[@]}" config --services); do
+    cid="$("${COMPOSE[@]}" ps -q "$svc" 2>/dev/null || true)"
+    if [[ -n "$cid" ]]; then
+        ANTERIOR[$svc]="$(docker inspect -f '{{.Image}}' "$cid")"
+    fi
+done
+echo "    ${#ANTERIOR[@]} servicio(s) corriendo actualmente"
+
+revertir() {
+    rojo "✗ El despliegue falló — revirtiendo"
+    for svc in "${!ANTERIOR[@]}"; do
+        docker tag "${ANTERIOR[$svc]}" "simdes-rollback-$svc:latest" 2>/dev/null || true
+    done
+    "${COMPOSE[@]}" up -d --no-build 2>/dev/null || true
+    rojo "  Revertido a la versión anterior. Revisa los logs:"
+    rojo "  docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail 80"
+    exit 1
+}
+
+# ── 3. Construir y levantar ─────────────────────────────────────────────────
+paso "Construyendo imágenes de producción"
+"${COMPOSE[@]}" build || revertir
+
+paso "Levantando el stack"
+"${COMPOSE[@]}" up -d --remove-orphans || revertir
+
+# ── 4. Migraciones ──────────────────────────────────────────────────────────
+# Después de levantar (necesitan la base viva) y ANTES de verificar: una
+# migración pendiente deja la app respondiendo 500 en cuanto alguien toca la
+# tabla que falta.
+if [[ "${SIN_MIGRAR:-0}" != "1" ]]; then
+    paso "Aplicando migraciones"
+    "${COMPOSE[@]}" exec -T simdes-api flask db upgrade || revertir
+fi
+
+# ── 5. Verificación 1: salud ────────────────────────────────────────────────
+paso "Esperando a que el API esté sano"
+sano=0
+for _ in $(seq 1 30); do
+    estado="$("${COMPOSE[@]}" ps --format json simdes-api 2>/dev/null \
+              | python3 -c 'import sys,json
+for l in sys.stdin:
+    l=l.strip()
+    if l:
+        print(json.loads(l).get("Health",""))' 2>/dev/null | tail -1)"
+    if [[ "$estado" == "healthy" ]]; then sano=1; break; fi
+    sleep 3
+done
+(( sano )) || { rojo "✗ El API no llegó a 'healthy'"; revertir; }
+verde "✓ API sano"
+
+# ── 6. Verificación 2: humo (HTTP real a través de Nginx) ───────────────────
+# Lo que de verdad importa: que un navegador reciba la app. El health-check
+# del API no habría detectado que Nginx no servía `/`.
+paso "Prueba de humo a través de Nginx"
+fallos=0
+comprobar() {
+    local ruta="$1" esperado="$2" descripcion="$3"
+    local code
+    code="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 15 \
+            -H "Host: $DOMINIO" "https://localhost${ruta}" || echo 000)"
+    if [[ "$code" == "$esperado" ]]; then
+        verde "  ✓ ${descripcion} (${ruta} → $code)"
+    else
+        rojo  "  ✗ ${descripcion} (${ruta} → $code, se esperaba $esperado)"
+        fallos=$((fallos+1))
+    fi
+}
+comprobar "/"            200 "La app se sirve"
+comprobar "/api/health"  200 "El API responde"
+
+(( fallos == 0 )) || revertir
+
+paso "Despliegue correcto"
+verde "  https://${DOMINIO}"
+"${COMPOSE[@]}" ps

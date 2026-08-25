@@ -28,9 +28,11 @@ services:
   simdes-db:
     container_name: simdes-db
     image: postgis/postgis:16-3.4-alpine
+    # El puerto 5432 NO se publica aquí: lo hace docker-compose.override.yml,
+    # que es solo de desarrollo. Compose FUSIONA los `ports` de las capas y no
+    # hay forma de quitar uno desde la capa de producción, así que si se
+    # publica en el base queda publicado también en el servidor.
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:5432:5432" # <-- Exponer solo en localhost para seguridad y desarrollo
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -69,7 +71,7 @@ services:
     container_name: simdes-api
     build:
       context: ./backend
-      target: ${DOCKER_TARGET}
+      target: ${DOCKER_TARGET:-dev}
     restart: unless-stopped
     # SEGURIDAD: en prod, el tráfico entra exclusivamente por Nginx vía red
     # interna `internal`. NO se publican puertos al host. Para acceso directo
@@ -107,7 +109,7 @@ services:
     container_name: simdes-frontend
     build:
       context: ./frontend
-      target: ${DOCKER_TARGET}
+      target: ${DOCKER_TARGET:-dev}
       # Vite resuelve `import.meta.env.VITE_*` en build time — para el target
       # `prod` (build de producción) tienen que llegar como ARG, no como
       # `environment:` de abajo (eso solo lo lee el proceso de Vite en dev).
@@ -138,13 +140,14 @@ services:
       # Ojo: esto NO llega al navegador. El navegador siempre pide al mismo
       # origen; quien resuelve esta dirección es el proceso de Vite.
       VITE_API_TARGET: http://simdes-api:5000
-    volumes:
-      - ./frontend:/app
-      # Volumen con nombre para node_modules: sin esto, el bind mount de
-      # arriba taparía el node_modules instalado DENTRO de la imagen Linux
-      # con el del host — mismo gotcha clásico de Node+Docker (binarios
-      # nativos de esbuild/rollup compilados para el SO equivocado).
-      - frontend_node_modules:/app/node_modules
+    # Los volúmenes de código (bind mount + node_modules) viven ahora en
+    # docker-compose.override.yml, que es SOLO desarrollo: montar `./frontend`
+    # encima del contenedor tiene sentido con Vite (recarga en caliente), pero
+    # con el target `prod` la imagen ya lleva los estáticos compilados dentro
+    # y montar el código fuente encima solo confunde a quien lea esto en el
+    # servidor.
+    expose:
+      - "80"   # target prod (Nginx). En desarrollo el override publica el 5173.
     networks:
       - internal
 
@@ -155,7 +158,7 @@ services:
     container_name: simdes-worker
     build:
       context: ./backend
-      target: ${DOCKER_TARGET}
+      target: ${DOCKER_TARGET:-dev}
     restart: unless-stopped
     command: celery -A app.tasks.celery_app worker --loglevel=info
     env_file:
@@ -182,7 +185,7 @@ services:
     container_name: simdes-beat
     build:
       context: ./backend
-      target: ${DOCKER_TARGET}
+      target: ${DOCKER_TARGET:-dev}
     restart: unless-stopped
     command: celery -A app.tasks.celery_app beat --loglevel=info -s /tmp/celerybeat-schedule
     env_file:
@@ -221,6 +224,11 @@ services:
     depends_on:
       simdes-api:
         condition: service_healthy
+      # Sin esto Nginx puede arrancar antes que el frontend y quedarse con
+      # que ese nombre no resuelve: `location /` responde 502 hasta que
+      # alguien lo reinicie a mano.
+      simdes-frontend:
+        condition: service_started
 
   # ────────────────────────────────────────────────────────────────────────────
   # Prometheus — Scrape de /metrics vía túnel SSH del servidor remoto

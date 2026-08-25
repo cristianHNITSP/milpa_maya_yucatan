@@ -1,0 +1,116 @@
+# ============================================================================
+# SIMDES — capa de PRODUCCIÓN
+# ============================================================================
+#
+# Se usa SIEMPRE junto al base, nunca sola:
+#
+#     docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+#                    --profile prod up -d
+#
+# Por qué una capa aparte y no una variable `DOCKER_TARGET=prod`:
+#
+#   · FAIL-FAST. Con una variable, olvidarla o escribirla mal levanta el
+#     servidor de desarrollo en producción SIN avisar: arranca, responde, y
+#     nadie se entera hasta que alguien mira la RAM o nota que no hay caché.
+#     Aquí producción es explícita — o se pasa este archivo o no hay
+#     producción, no hay un estado intermedio silencioso.
+#   · `docker-compose.override.yml` se carga SOLA (Docker Compose lo hace por
+#     su cuenta) y es solo de desarrollo. Si alguien la copia al servidor,
+#     este archivo se aplica DESPUÉS y deshace lo que aquella hubiera
+#     abierto — los puertos publicados vuelven a quedar cerrados.
+#
+# Lo que NO va aquí: secretos. Viven en el `.env` del servidor, y el backend
+# ya revienta al arrancar si falta alguno (backend/config.py::ProductionConfig
+# no da valores por defecto a SECRET_KEY, JWT_SECRET_KEY ni DATABASE_URL).
+# Ver docs/deploy-config-REFERENCIA.local.md.
+
+services:
+
+  # ── App (SPA de React) ──────────────────────────────────────────────────
+  # `target: prod` compila con Vite y sirve los estáticos con su propio
+  # Nginx (frontend/nginx.conf: gzip + caché de /assets/ de un año). El
+  # servidor de desarrollo de Vite NO tiene nada que hacer aquí: sin
+  # compresión, sin cacheado, y con el compilador entero cargado en memoria.
+  simdes-frontend:
+    build:
+      target: prod
+    restart: unless-stopped
+    # Sin `ports`: solo lo alcanza el Nginx de borde por la red interna. Si
+    # el override de desarrollo se coló al servidor, esto NO revierte su
+    # `ports` (Compose los fusiona) — por eso el override no debe copiarse,
+    # y el deploy.sh lo comprueba antes de levantar.
+    expose:
+      - "80"
+    deploy:
+      resources:
+        limits:
+          # Nginx sirviendo estáticos no necesita más; es casi todo caché
+          # de página del kernel, que no cuenta contra este límite.
+          memory: 128M
+
+  # ── API (Flask/Gunicorn) ────────────────────────────────────────────────
+  simdes-api:
+    build:
+      target: prod
+    restart: unless-stopped
+    environment:
+      FLASK_ENV: production
+    deploy:
+      resources:
+        limits:
+          # 4 workers × 2 hilos (ver backend/Dockerfile). Cada worker carga
+          # geopandas/shapely/pyproj, que no son ligeros.
+          memory: 1G
+
+  # ── Celery ──────────────────────────────────────────────────────────────
+  simdes-worker:
+    build:
+      target: prod
+    restart: unless-stopped
+    environment:
+      FLASK_ENV: production
+    deploy:
+      resources:
+        limits:
+          # La tarea más pesada es la recarga de DENUE: ~146 mil filas en
+          # lotes de 2000, no el archivo entero en memoria.
+          memory: 768M
+
+  simdes-beat:
+    build:
+      target: prod
+    restart: unless-stopped
+    environment:
+      FLASK_ENV: production
+    deploy:
+      resources:
+        limits:
+          # Beat solo despierta y encola; el trabajo lo hace el worker.
+          memory: 256M
+
+  # ── Base de datos ───────────────────────────────────────────────────────
+  simdes-db:
+    restart: unless-stopped
+    # Sin `ports`: en desarrollo el override publica 127.0.0.1:5432 para
+    # poder conectarse con un cliente. En producción no se expone ni a
+    # localhost — se entra por `docker compose exec`.
+    deploy:
+      resources:
+        limits:
+          # PostGIS con los índices espaciales de DENUE (146 mil puntos) y
+          # las geometrías de parcelas/municipios.
+          memory: 1536M
+
+  simdes-redis:
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  simdes-nginx:
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128M
