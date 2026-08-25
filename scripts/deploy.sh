@@ -20,13 +20,18 @@
 #
 # Variables (del entorno o del .env del servidor):
 #     APP_DIR        ruta del proyecto en el servidor   (default: /opt/simdes)
-#     DOMINIO        dominio público, para el smoke     (default: localhost)
+#     DOMINIO        dominio público. Obligatorio, sale del .env — es el mismo
+#                    que Nginx pone en `server_name`
 #     SIN_MIGRAR=1   salta `flask db upgrade`
 # ============================================================================
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-DOMINIO="${DOMINIO:-localhost}"
+# El dominio NO tiene valor por defecto: sale del .env y es el mismo que usa
+# Nginx en su `server_name`. Un default tipo "localhost" haría que la prueba
+# de humo pasara con una configuración que en el dominio real da 404 — que es
+# justo el fallo que esa prueba existe para atrapar.
+DOMINIO="${DOMINIO:-}"
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
 
@@ -77,7 +82,7 @@ fi
 # (backend/config.py::ProductionConfig no les da valor por defecto), pero
 # fallar AQUÍ evita bajar el servicio para levantarlo roto.
 faltan=()
-for var in SECRET_KEY JWT_SECRET_KEY DATABASE_URL POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB CORS_ORIGINS; do
+for var in SECRET_KEY JWT_SECRET_KEY DATABASE_URL POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB CORS_ORIGINS DOMINIO; do
     valor="$(grep -E "^${var}=" .env | tail -1 | cut -d= -f2- || true)"
     [[ -z "${valor// }" ]] && faltan+=("$var")
 done
@@ -91,6 +96,9 @@ fi
 # gana el .env y la app arrancaría con la config de desarrollo: DEBUG activo,
 # cookies sin Secure y CORS abierto. Es exactamente el fallo silencioso que
 # esta capa de producción existe para evitar.
+# Se lee del .env para el smoke y para avisar si no coincide con Nginx.
+[[ -z "$DOMINIO" ]] && DOMINIO="$(grep -E '^DOMINIO=' .env | tail -1 | cut -d= -f2- || true)"
+
 entorno="$(grep -E '^FLASK_ENV=' .env | tail -1 | cut -d= -f2- || true)"
 if [[ -n "$entorno" && "$entorno" != "production" ]]; then
     rojo "✗ El .env fija FLASK_ENV=$entorno; en producción debe ser 'production' o no estar."

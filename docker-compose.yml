@@ -86,8 +86,9 @@ services:
       CELERY_RESULT_BACKEND: redis://simdes-redis:6379/0
       FLASK_APP: run.py
       TZ: America/Merida
-    volumes:
-      - ${CODE_VOLUME}:/app
+    # Sin bind-mount del código: en producción lo que corre es la imagen.
+    # El montaje de `./backend` sobre /app vive en docker-compose.override.yml
+    # (solo desarrollo), igual que el del frontend y por el mismo motivo.
     networks:
       - internal
     depends_on:
@@ -168,8 +169,9 @@ services:
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
       CELERY_RESULT_BACKEND: redis://simdes-redis:6379/0
       TZ: America/Merida
-    volumes:
-      - ${CODE_VOLUME}:/app
+    # Sin bind-mount del código: en producción lo que corre es la imagen.
+    # El montaje de `./backend` sobre /app vive en docker-compose.override.yml
+    # (solo desarrollo), igual que el del frontend y por el mismo motivo.
     networks:
       - internal
     depends_on:
@@ -194,8 +196,9 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
       TZ: America/Merida
-    volumes:
-      - ${CODE_VOLUME}:/app
+    # Sin bind-mount del código: en producción lo que corre es la imagen.
+    # El montaje de `./backend` sobre /app vive en docker-compose.override.yml
+    # (solo desarrollo), igual que el del frontend y por el mismo motivo.
     networks:
       - internal
     depends_on:
@@ -214,8 +217,24 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      # Dominio público. Sin él, `server_name` queda vacío y Nginx no arranca
+      # — que es justo lo que se quiere: fallar al desplegar, no servir con
+      # una configuración a medias.
+      SIMDES_DOMINIO: ${DOMINIO:?Falta DOMINIO en .env}
+      # Solo se sustituyen las variables que empiezan por SIMDES_. Sin este
+      # filtro, envsubst reemplazaría también las variables propias de Nginx
+      # ($$host, $$remote_addr…) y dejaría la configuración inservible.
+      NGINX_ENVSUBST_FILTER: "^SIMDES_"
+      # El archivo es un nginx.conf completo (lleva su bloque http), no un
+      # fragmento de conf.d: por eso el resultado va a /etc/nginx.
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
     volumes:
-      - ./backend/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # PLANTILLA, no la configuración final: la imagen oficial de Nginx pasa
+      # envsubst sobre /etc/nginx/templates al arrancar y escribe el resultado
+      # en NGINX_ENVSUBST_OUTPUT_DIR. Así el dominio sale del .env y no de un
+      # archivo versionado que hay que acordarse de editar.
+      - ./backend/nginx/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
       - ./backend/nginx/certs:/etc/nginx/certs:ro # Let's Encrypt via Certbot
       - ./backend/scripts/data/relieve:/var/www/relieve:ro # DEM (PMTiles) — ver backend/scripts/inegi_cem.py
       - nginx_logs:/var/log/nginx

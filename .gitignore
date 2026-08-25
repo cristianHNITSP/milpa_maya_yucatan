@@ -164,6 +164,10 @@ diagramas_funcionales/_controls.js
 informes/
 
 docker-compose.override.yml
+# …pero su PLANTILLA sí se versiona: sin ella, un clon nuevo se queda sin el
+# montaje de código en caliente y sin los puertos de desarrollo, y no hay
+# dónde mirar cómo eran. Se copia con `cp` al empezar (ver README/CLAUDE.md).
+!docker-compose.override.yml.example
 
 # Dependencias de Python vendorizadas para backend/scripts. Es un árbol de
 # ~1460 archivos (numpy, rasterio, attrs…) que se regenera con pip: no tiene
@@ -188,3 +192,9 @@ backend/scripts/data/
 # de dónde salen, así que esa sí se versiona; en cuanto alguien le pega los
 # valores del servidor, se renombra a este nombre y deja de subirse.
 docs/deploy-config.local.md
+
+# Excepción a los patrones `.env.example*` de arriba: esta plantilla NO tiene
+# valores, solo los nombres de las variables y para qué sirve cada una, y es
+# la referencia que CLAUDE.md manda leer. Excluirla dejaba a quien clonara el
+# repositorio sin saber siquiera qué variables existen.
+!backend/.env.example
