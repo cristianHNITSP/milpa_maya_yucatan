@@ -2,7 +2,7 @@ import uuid as _uuid
 from datetime import datetime, timezone
 
 from geoalchemy2 import Geometry
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app import db
 
@@ -25,6 +25,11 @@ class Cultivo(db.Model):
     profundidad_raiz_m = db.Column(db.Numeric(4, 2), nullable=True)
     ciclo_dias = db.Column(db.SmallInteger, nullable=True)
     descripcion = db.Column(db.Text, nullable=True)
+    # Color del chip con el que se pinta este cultivo en el pintor de
+    # mecates (PintorMecates.jsx) — antes vivía SOLO en el frontend
+    # (utils/cultivos.js), hardcodeado junto al Kc. Se guarda aquí para que
+    # el catálogo completo (Kc + color) salga de un único sitio.
+    color = db.Column(db.String(7), nullable=True)
     activo = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -44,10 +49,52 @@ class Cultivo(db.Model):
             "kc_medio": float(self.kc_medio) if self.kc_medio else None,
             "kc_final": float(self.kc_final) if self.kc_final else None,
             "ciclo_dias": self.ciclo_dias,
+            "color": self.color,
         }
 
     def __repr__(self):
         return f"<Cultivo {self.clave}>"
+
+
+# ─────────────────────────────────────────────────────────────
+# parcelas.metodo_riego
+# ─────────────────────────────────────────────────────────────
+
+class MetodoRiego(db.Model):
+    """Técnica de aplicación de agua (goteo, aspersión, ...) — DISTINTO de
+    `Parcela.ciclo_riego` (que es el régimen temporal/continuo del ciclo,
+    no la técnica). Antes vivía hardcodeado en el frontend
+    (`RIEGOS` en NuevaParcelaModal.jsx), sin ningún valor de eficiencia
+    asociado.
+    """
+    __tablename__ = "metodo_riego"
+    __table_args__ = ({"schema": "parcelas"},)
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(30), unique=True, nullable=False)
+    nombre = db.Column(db.String(100), nullable=False)
+    # Fracción del agua aplicada que de verdad aprovecha el cultivo (0-1) —
+    # "cuánto se aprovecha", el dato que hoy no existe en ningún lado.
+    aprovechamiento = db.Column(db.Numeric(3, 2), nullable=True)
+    activo = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    parcelas = db.relationship("Parcela", back_populates="metodo_riego")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "clave": self.clave,
+            "nombre": self.nombre,
+            "aprovechamiento": float(self.aprovechamiento) if self.aprovechamiento is not None else None,
+        }
+
+    def __repr__(self):
+        return f"<MetodoRiego {self.clave}>"
 
 
 # ─────────────────────────────────────────────────────────────
@@ -62,11 +109,12 @@ class Parcela(db.Model):
             name="ck_parcela_ciclo_riego",
         ),
         db.CheckConstraint(
-            "estado_parcela IN ('activo','evaluacion','inactivo')",
+            "estado_parcela IN ('borrador','activo','evaluacion','inactivo')",
             name="ck_parcela_estado",
         ),
         db.Index("ix_parcela_usuario_id", "usuario_id"),
         db.Index("ix_parcela_cultivo_id", "cultivo_id"),
+        db.Index("ix_parcela_metodo_riego_id", "metodo_riego_id"),
         db.Index("ix_parcela_estado_id", "estado_id"),
         db.Index("ix_parcela_municipio_id", "municipio_id"),
         db.Index("ix_parcela_estado_parcela", "estado_parcela"),
@@ -85,6 +133,11 @@ class Parcela(db.Model):
     cultivo_id = db.Column(
         db.Integer, db.ForeignKey("parcelas.cultivo.id"), nullable=True
     )
+    # Técnica real de riego (Goteo/Aspersión/...) — `ciclo_riego`, abajo, es
+    # otra cosa (régimen temporal/continuo) y se queda como estaba.
+    metodo_riego_id = db.Column(
+        db.Integer, db.ForeignKey("parcelas.metodo_riego.id"), nullable=True
+    )
     ciclo_riego = db.Column(db.String(20), nullable=True)
     estado_id = db.Column(
         db.Integer, db.ForeignKey("gis.estado.id"), nullable=True
@@ -96,12 +149,22 @@ class Parcela(db.Model):
     centroide = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
     area_m2 = db.Column(db.Numeric(12, 2), nullable=True)
     perimetro_m = db.Column(db.Numeric(10, 2), nullable=True)
-    estado_parcela = db.Column(db.String(20), nullable=False, default="activo")
+    # 'borrador': parcela trazada, sin ProyectoDimensionamiento todavía —
+    # nace así (ver gis/routes.py::crear_parcela). Es el mismo concepto que
+    # `estadoProyecto: 'Borrador'` que el frontend guardaba suelto.
+    estado_parcela = db.Column(db.String(20), nullable=False, default="borrador")
     distancia_pozo_m = db.Column(db.Numeric(8, 2), nullable=True)
     altura_bombeo_m = db.Column(db.Numeric(6, 2), nullable=True)
     pozo_id = db.Column(
         db.BigInteger, db.ForeignKey("gis.pozo.id"), nullable=True
     )
+    # Metadata de reconstrucción visual de la rejilla de mecates — NO es
+    # dato de negocio (a diferencia de `celdas`/`ParcelaCelda`, que sí
+    # tienen geometría y cultivo real): solo qué mecates se partieron a
+    # mano en el pintor (frontend/src/utils/rejillaMecates.js). El ancla de
+    # la rejilla no hace falta guardarla aparte — es el primer vértice de
+    # `geom`.
+    rejilla_meta = db.Column(JSONB, nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -117,28 +180,138 @@ class Parcela(db.Model):
 
     usuario = db.relationship("Usuario", foreign_keys=[usuario_id])
     cultivo = db.relationship("Cultivo", back_populates="parcelas")
+    metodo_riego = db.relationship("MetodoRiego", back_populates="parcelas")
     estado = db.relationship("Estado", foreign_keys=[estado_id])
     municipio = db.relationship("Municipio", foreign_keys=[municipio_id])
     pozo = db.relationship("Pozo", foreign_keys=[pozo_id])
+    celdas = db.relationship(
+        "ParcelaCelda", back_populates="parcela",
+        cascade="all, delete-orphan",
+    )
 
-    def to_dict(self) -> dict:
-        return {
+    def _centroide_lnglat(self) -> list[float] | None:
+        """[lng, lat] del centroide — lo necesita el frontend para el
+        mini-mapa de cada tarjeta (MecateCard.jsx::parcela.coords)."""
+        if not self.centroide:
+            return None
+        from geoalchemy2.shape import to_shape
+        punto = to_shape(self.centroide)
+        return [punto.x, punto.y]
+
+    def _vertices_lnglat(self) -> list:
+        """Anillo exterior del polígono, abierto (sin el punto de cierre
+        repetido) — mismo formato que `vertices` en el frontend
+        (MapPage.jsx). Hace falta para "Editar parcela": sin esto no había
+        forma de recuperar el trazo original, solo el centroide."""
+        from geoalchemy2.shape import to_shape
+        poligono = to_shape(self.geom)
+        coords = list(poligono.exterior.coords)
+        # El anillo de Shapely repite el primer punto al final para cerrar
+        # — se quita, porque `vertices[0]` es el ancla de la rejilla de
+        # mecates (utils/rejillaMecates.js) y duplicarlo la desalinearía.
+        if len(coords) > 1 and coords[0] == coords[-1]:
+            coords = coords[:-1]
+        return [[x, y] for x, y in coords]
+
+    def to_dict(self, incluir_celdas: bool = False, incluir_esquinas: bool = False) -> dict:
+        data = {
             "id": self.id,
             "uuid": str(self.uuid),
             "usuario_id": self.usuario_id,
             "nombre": self.nombre,
             "cultivo_id": self.cultivo_id,
+            "cultivo": self.cultivo.nombre if self.cultivo else None,
+            "metodo_riego_id": self.metodo_riego_id,
+            "metodo_riego": self.metodo_riego.nombre if self.metodo_riego else None,
             "ciclo_riego": self.ciclo_riego,
             "estado_id": self.estado_id,
             "municipio_id": self.municipio_id,
+            "municipio": self.municipio.nomgeo if self.municipio else None,
+            "centroide": self._centroide_lnglat(),
+            "vertices": self._vertices_lnglat(),
             "area_m2": float(self.area_m2) if self.area_m2 else None,
             "perimetro_m": float(self.perimetro_m) if self.perimetro_m else None,
             "estado_parcela": self.estado_parcela,
             "distancia_pozo_m": float(self.distancia_pozo_m) if self.distancia_pozo_m else None,
             "altura_bombeo_m": float(self.altura_bombeo_m) if self.altura_bombeo_m else None,
+            "rejilla_meta": self.rejilla_meta,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
         }
+        if incluir_celdas:
+            data["celdas"] = {
+                c.clave_celda: c.to_dict(incluir_esquinas=incluir_esquinas)
+                for c in self.celdas
+            }
+        return data
 
     def __repr__(self):
         return f"<Parcela {self.nombre}>"
+
+
+# ─────────────────────────────────────────────────────────────
+# parcelas.parcela_celda
+# ─────────────────────────────────────────────────────────────
+
+class ParcelaCelda(db.Model):
+    """Reparto de cultivo por mecate (20×20 m, o micromecate si el usuario
+    lo partió a mano en el pintor). `geom`/`area_m2` son el polígono real
+    de ESTA celda —no un cuadro asumido de 400 m²—: los mecates que tocan
+    el borde de la parcela quedan más chicos (ver
+    frontend/src/utils/rejillaMecates.js::microceldasBorde), así que el
+    área real importa para el balance hídrico por cultivo.
+    """
+    __tablename__ = "parcela_celda"
+    __table_args__ = (
+        db.UniqueConstraint("parcela_id", "clave_celda", name="uq_parcela_celda_clave"),
+        db.Index("ix_parcela_celda_parcela_id", "parcela_id"),
+        db.Index("ix_parcela_celda_cultivo_id", "cultivo_id"),
+        db.Index("ix_parcela_celda_geom", "geom", postgresql_using="gist"),
+        {"schema": "parcelas"},
+    )
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    parcela_id = db.Column(
+        db.BigInteger,
+        db.ForeignKey("parcelas.parcela.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # Clave tal cual la genera rejillaMecates.js ("col,fila", o
+    # "col,fila:0".."col,fila:3" para micromecates) — opaca para el
+    # backend, solo se usa para emparejar con el frontend.
+    clave_celda = db.Column(db.String(40), nullable=False)
+    # NULL = mecate marcado "sin usar" (no consume agua, pero sí cuenta
+    # para la superficie de la parcela).
+    cultivo_id = db.Column(
+        db.Integer, db.ForeignKey("parcelas.cultivo.id"), nullable=True
+    )
+    # `spatial_index=False`: el índice GiST ya está declarado a mano arriba
+    # (`ix_parcela_celda_geom`, en `__table_args__`) — sin esto, GeoAlchemy2
+    # asume que quiere crear TAMBIÉN su propio índice automático
+    # (`idx_parcela_celda_geom`), duplicado del mismo dato. La migración que
+    # creó esta tabla ya lo excluyó a mano; esto hace que el modelo
+    # coincida con lo que de verdad hay en la base, para que un futuro
+    # `flask db migrate` no lo vuelva a proponer.
+    geom = db.Column(Geometry(geometry_type="POLYGON", srid=4326, spatial_index=False), nullable=False)
+    area_m2 = db.Column(db.Numeric(10, 2), nullable=True)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    parcela = db.relationship("Parcela", back_populates="celdas")
+    cultivo = db.relationship("Cultivo")
+
+    def to_dict(self, incluir_esquinas: bool = False) -> dict:
+        data = {
+            "cultivo_id": self.cultivo_id,
+            "area_m2": float(self.area_m2) if self.area_m2 is not None else None,
+        }
+        if incluir_esquinas:
+            from geoalchemy2.shape import to_shape
+            data["esquinas"] = list(to_shape(self.geom).exterior.coords)
+        return data
+
+    def __repr__(self):
+        return f"<ParcelaCelda {self.clave_celda} parcela={self.parcela_id}>"

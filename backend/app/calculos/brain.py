@@ -110,9 +110,20 @@ def dimensionar_proyecto(
         ))
 
     # 5. Selección de Hardware (Motor Lógico)
-    bombas = [b.to_dict() for b in Bomba.query.filter_by(activo=True).all()]
-    paneles = [p.to_dict() for p in PanelSolar.query.filter_by(activo=True).all()]
-    controladores = [c.to_dict() for c in Controlador.query.filter_by(activo=True).all()]
+    # descontinuado.is_(False): un producto que ya no se fabrica ni se
+    # vende no puede recomendarse — la propuesta diría "compra esto" de
+    # algo que nadie surte. Es distinto de `activo` (decisión nuestra de
+    # no ofrecerlo) y de `deleted_at` (baja del catálogo): aquí el
+    # producto existió y sigue siendo válido como historia, solo que el
+    # fabricante lo descatalogó.
+    #
+    # deleted_at.is_(None): un ítem soft-eliminado del catálogo (ver
+    # catalogo/routes.py) nunca debe llegar a proponerse, aunque siga
+    # `activo=True` en la fila (activo es otro campo, "disponible ahora
+    # mismo" — deleted_at es "ya no existe en el catálogo").
+    bombas = [b.to_dict() for b in Bomba.query.filter_by(activo=True).filter(Bomba.deleted_at.is_(None), Bomba.descontinuado.is_(False)).all()]
+    paneles = [p.to_dict() for p in PanelSolar.query.filter_by(activo=True).filter(PanelSolar.deleted_at.is_(None), PanelSolar.descontinuado.is_(False)).all()]
+    controladores = [c.to_dict() for c in Controlador.query.filter_by(activo=True).filter(Controlador.deleted_at.is_(None), Controlador.descontinuado.is_(False)).all()]
 
 
     seleccion = seleccionar_componentes(

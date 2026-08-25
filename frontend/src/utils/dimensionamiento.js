@@ -1,0 +1,169 @@
+// Dimensionar (simular el sistema de riego solar) y guardar (persistirlo)
+// son DOS acciones distintas — pedido explícito. `dimensionarParcela` solo
+// llama a GET /api/calculos/dimensionar (el propio backend lo documenta
+// como "simulación sin persistencia": se puede recalcular cuantas veces
+// haga falta, no cambia nada en la BD). `guardarProyecto` es la acción
+// aparte que sí escribe: crea el ProyectoDimensionamiento vinculado a la
+// parcela y el usuario.
+//
+// Kc (factor de cultivo) y método de riego YA están en el frontend —
+// vienen de utils/catalogos.js (GET /api/parcelas/cultivos,
+// /metodos-riego) — así que no hace falta pedirle nada nuevo al backend
+// para armar la simulación: se arma aquí, con lo que ya se tiene cargado.
+
+import { apiFetch } from './apiCliente';
+import { obtenerCatalogos } from './catalogos';
+
+// Kc de respaldo (FAO-56, fase media típica de hortaliza) para el caso
+// límite de una parcela cuyos mecates están todos "sin usar" — sin esto no
+// habría ningún Kc con el que correr el cálculo.
+const KC_RESPALDO = 0.85;
+
+// El motor de cálculo (backend/app/calculos/brain.py::MAPEO_EFICIENCIA)
+// solo tiene eficiencia para 'goteo'/'aspersion'. Microaspersión y riego
+// manual (los otros dos métodos del catálogo, ver seed.py) se aproximan al
+// más parecido en vez de bloquear el dimensionamiento por completo.
+const TIPO_RIEGO_SOPORTADO = {
+    goteo: 'goteo',
+    aspersion: 'aspersion',
+    microaspersion: 'aspersion',
+    manual: 'goteo',
+};
+
+/** Kc ponderado por área entre los mecates con cultivo asignado. */
+function kcPonderado(celdas) {
+    const { cultivos } = obtenerCatalogos();
+    const porId = new Map(cultivos.map((c) => [c.id, c]));
+    let areaTotal = 0;
+    let acumulado = 0;
+    Object.values(celdas || {}).forEach(({ cultivo_id: cultivoId, area_m2: areaM2 }) => {
+        const cultivo = cultivoId != null ? porId.get(cultivoId) : null;
+        if (!cultivo || cultivo.kc == null || !areaM2) return;
+        areaTotal += areaM2;
+        acumulado += cultivo.kc * areaM2;
+    });
+    return areaTotal > 0 ? acumulado / areaTotal : KC_RESPALDO;
+}
+
+function tipoRiegoDe(parcela) {
+    const { metodosRiego } = obtenerCatalogos();
+    const metodo = metodosRiego.find((m) => m.id === parcela.metodo_riego_id);
+    return TIPO_RIEGO_SOPORTADO[metodo?.clave] ?? 'goteo';
+}
+
+/** Si la parcela tiene lo mínimo para poder dimensionarse (superficie y
+ * alguna forma de ubicarla climáticamente). */
+export function puedeDimensionar(parcela) {
+    return (
+        (parcela.area_m2 || 0) > 0
+        && (parcela.municipio_id != null || Array.isArray(parcela.centroide))
+    );
+}
+
+/** Simulación al vuelo — no persiste nada (ver docstring de la ruta en el
+ * backend). Puede llamarse tantas veces como se quiera. */
+export async function dimensionarParcela(parcela) {
+    const areaHa = (parcela.area_m2 || 0) / 10_000;
+    const kc = kcPonderado(parcela.celdas);
+    const tipoRiego = tipoRiegoDe(parcela);
+
+    const params = new URLSearchParams({
+        area_ha: areaHa.toFixed(4),
+        kc: kc.toFixed(2),
+        tipo_riego: tipoRiego,
+    });
+    if (parcela.municipio_id != null) {
+        params.set('municipio_id', parcela.municipio_id);
+    } else {
+        const [lng, lat] = parcela.centroide;
+        params.set('lng', lng);
+        params.set('lat', lat);
+    }
+
+    const { simulacion } = await apiFetch(`/api/calculos/dimensionar?${params}`);
+    return simulacion;
+}
+
+/** Persiste un resultado ya calculado (el objeto que devuelve
+ * `dimensionarParcela`) como ProyectoDimensionamiento de esta parcela. */
+export function guardarProyecto(parcelaId, resultado, nombreProyecto) {
+    const body = { parcela_id: parcelaId, resultado };
+    if (nombreProyecto) body.nombre_proyecto = nombreProyecto;
+    return apiFetch('/api/calculos/proyectos/guardar', {
+        method: 'POST',
+        body: JSON.stringify(body),
+    });
+}
+
+/** Traduce la respuesta de /dimensionar a la forma que YA leen
+ * MecateCard.jsx/MecateDetalleModal.jsx (antes venía del mock
+ * pages/data/mecates.data.js, mismos nombres de campo — se adapta el dato
+ * que llega, no esas pantallas). */
+export function resultadoAPropuesta(resultado) {
+    const { ingenieria, seleccion, hidraulica } = resultado;
+    const bomba = seleccion?.bomba;
+    return {
+        deficitM3Dia: ingenieria?.demanda_max_m3_dia ?? 0,
+        cdtM: hidraulica?.cdt_calculada_m ?? 0,
+        potenciaFvKwp: ingenieria?.potencia_fv_kwp ?? 0,
+        numPaneles: seleccion?.num_paneles ?? 0,
+        bomba: bomba ? `${bomba.marca} ${bomba.modelo}` : 'Sin bomba disponible en catálogo',
+        costoMxn: seleccion?.costo_total_mxn ?? 0,
+        // Los tres componentes tal como los devuelve el catálogo, con sus
+        // `enlaces` de compra dentro — para poder decirle al agricultor
+        // DÓNDE conseguir cada pieza, no solo cuánto cuesta el conjunto.
+        // Antes esta información llegaba del backend y se tiraba aquí.
+        componentes: [
+            bomba && { etiqueta: 'Bomba', recurso: 'bombas', producto: bomba },
+            seleccion?.panel && {
+                etiqueta: seleccion.num_paneles > 1
+                    ? `Paneles (${seleccion.num_paneles})`
+                    : 'Panel solar',
+                recurso: 'paneles',
+                producto: seleccion.panel,
+                cantidad: seleccion.num_paneles,
+            },
+            seleccion?.controlador && {
+                etiqueta: 'Controlador', recurso: 'controladores', producto: seleccion.controlador,
+            },
+        ].filter(Boolean),
+        // TODO lo que cumple con el cálculo, no una recomendación única.
+        // El sistema no debe señalar un equipo concreto como "el que hay
+        // que comprar" —eso es recomendar comercialmente el producto de
+        // un tercero—; lo que el cálculo respalda es "estos cumplen con lo
+        // que necesita tu parcela". Ver
+        // backend/app/calculos/selector.py::bombas_compatibles.
+        opciones: seleccion?.opciones ?? { bombas: [], paneles: [], controladores: [] },
+    };
+}
+
+/** Elimina (soft delete, recuperable) un proyecto guardado. */
+export function eliminarProyecto(proyectoId) {
+    return apiFetch(`/api/calculos/proyectos/${proyectoId}`, { method: 'DELETE' });
+}
+
+/** Lista de proyectos eliminados (misma consulta que la normal, invertida)
+ * — para la vista "Eliminados" de MiResumenPage.jsx. */
+export async function obtenerProyectosEliminados() {
+    const { proyectos } = await apiFetch('/api/calculos/proyectos?eliminados=1');
+    return proyectos;
+}
+
+export function restaurarProyecto(proyectoId) {
+    return apiFetch(`/api/calculos/proyectos/${proyectoId}/restaurar`, { method: 'POST' });
+}
+
+export function eliminarProyectoPermanente(proyectoId) {
+    return apiFetch(`/api/calculos/proyectos/${proyectoId}/permanente`, { method: 'DELETE' });
+}
+
+/** HSP y precipitación promedio del año simulado — mismos campos que antes
+ * vivían sueltos en el mock de la parcela, aquí derivados del desglose
+ * mensual real que ya trae el resultado. */
+export function resumenClimaticoDe(resultado) {
+    const desglose = resultado?.agronomia?.desglose_mensual ?? [];
+    if (!desglose.length) return { hsp: null, precipitacionMm: null };
+    const hsp = desglose.reduce((s, r) => s + (r.hsp ?? 0), 0) / desglose.length;
+    const precipitacionMm = desglose.reduce((s, r) => s + (r.precipitacion_mm ?? 0), 0) / desglose.length;
+    return { hsp: Math.round(hsp * 10) / 10, precipitacionMm: Math.round(precipitacionMm) };
+}

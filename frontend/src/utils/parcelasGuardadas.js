@@ -1,95 +1,123 @@
-// Parcelas que el usuario traza en el mapa. Mismo patrón pub-sub que
-// utils/doselEstilo.js y utils/calidadVisual.js: `obtenerX` / `onCambioX`, con
-// `cb` llamado de entrada con el valor actual.
+// Parcelas que el usuario traza en el mapa — antes vivían SOLO en
+// localStorage (mock, sin backend conectado); ahora hablan con la API real
+// (POST/GET/PATCH /api/gis/parcelas). Mismo patrón pub-sub que
+// utils/doselEstilo.js: `obtenerX`/`onCambioX`, con `cb` llamado de
+// entrada con el valor actual — eso NO cambió, así que MiParcelasPage.jsx
+// no necesita saber que la fuente cambió de sitio.
 //
-// ── Por qué localStorage y no el backend ────────────────────────────────────
-//
-// ESTE MÓDULO NO HABLA CON EL BACKEND. No hay fetch, no hay axios, no hay
-// ninguna petición: guardar es una llamada a `localStorage.setItem` y nada
-// más. Nada de lo que el usuario traza sale del navegador.
-//
-// La app todavía no tiene API conectada (ver CLAUDE.md: los datos viven en
-// pages/data/*.data.js como mock). Esto guarda en el navegador para que lo
-// trazado sobreviva a un recargar.
-//
-// La forma de cada objeto imita deliberadamente la de `parcelas` en
-// pages/data/mecates.data.js —mismos nombres de campo— para que el día que se
-// conecte el backend baste con cambiar la fuente, sin tocar la UI que las
-// pinta. Eso es una previsión de diseño, no algo que ocurra hoy.
-//
-// Lo que NO hace, y conviene tener claro antes de confiarle nada: no sincroniza
-// entre dispositivos, no sobrevive a borrar los datos del navegador y no lo ve
-// nadie más. Es un borrador local, no un registro.
+// `normalizar()` traduce el snake_case de `Parcela.to_dict()` (backend) a
+// los nombres que YA leen Mecates.jsx/MecateCard.jsx/MecateDetalleModal.jsx
+// — esos componentes son la parte "ya terminada" del frontend (pedido
+// explícito), así que se adapta el dato que llega, no esas pantallas.
 
-const STORAGE_KEY = 'parcelas-trazadas';
+import { apiFetch } from './apiCliente';
 
-const leer = () => {
-    try {
-        const crudo = JSON.parse(localStorage.getItem(STORAGE_KEY));
-        return Array.isArray(crudo) ? crudo : [];
-    } catch {
-        // JSON corrupto (edición a mano, escritura a medias): se empieza de
-        // cero en vez de romper la pantalla entera de Mis Parcelas.
-        return [];
-    }
+const ESTADO_LABEL = {
+    borrador: 'Borrador',
+    evaluacion: 'Revisión',
+    activo: 'Dimensionado',
+    inactivo: 'Inactivo',
 };
 
-let parcelas = leer();
+function normalizar(p) {
+    return {
+        ...p,
+        // MecateCard hace `parcela.id.split('-')[1]` para el badge — el id
+        // del backend es numérico, no un string "TRZ-XXXX" como el mock.
+        id: `PRC-${p.id}`,
+        areaM2: p.area_m2,
+        coords: p.centroide,
+        cultivo: p.cultivo ?? 'Sin asignar',
+        // OJO: `cicloRiego` aquí es la TÉCNICA de riego (Goteo/Aspersión/...)
+        // como la mostraba el mock — nombre igual, dato distinto de
+        // `Parcela.ciclo_riego` en el backend (temporal/continuo). Se llena
+        // con `metodo_riego` (la técnica real) para no tocar
+        // MecateDetalleModal.jsx.
+        cicloRiego: p.metodo_riego ?? null,
+        estadoProyecto: ESTADO_LABEL[p.estado_parcela] ?? 'Borrador',
+        // `propuesta` (resultado de ProyectoDimensionamiento) no se trae
+        // todavía en esta pasada — queda `undefined`, que es justo lo que
+        // MecateCard.jsx ya sabe leer como "falta dimensionar".
+    };
+}
+
+let parcelas = [];
+let cargando = true;
 const oyentes = new Set();
 
-const avisar = () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(parcelas));
-    oyentes.forEach((cb) => cb(parcelas));
-};
+const avisar = () => oyentes.forEach((cb) => cb(parcelas, cargando));
 
 export const obtenerParcelasTrazadas = () => parcelas;
+export const parcelasTrazadasCargando = () => cargando;
 
 export function onCambioParcelasTrazadas(cb) {
     oyentes.add(cb);
-    cb(parcelas);
+    cb(parcelas, cargando);
     return () => oyentes.delete(cb);
 }
 
-/**
- * Identificador corto y único.
- *
- * Corto porque MecateCard lo pinta en una insignia como `#${id.split('-')[1]}`:
- * con la marca de tiempo entera salía "#MSW5VLQQ" junto a "#001" y se leía como
- * otra clase de dato. Se usan los últimos 4 dígitos en base 36.
- *
- * Truncar puede colisionar (cuatro dígitos base 36 dan la vuelta cada ~17
- * días), y una colisión de id no es cosmética: rompe las keys de React y haría
- * que borrar una parcela se llevara la otra. Por eso se comprueba contra las
- * que ya hay y se alarga solo si hace falta — el caso normal se queda en cuatro
- * caracteres.
- */
-function idCorto() {
-    const base = Date.now().toString(36).slice(-4).toUpperCase();
-    let candidato = `TRZ-${base}`;
-    let sufijo = 1;
-    while (parcelas.some((p) => p.id === candidato)) {
-        candidato = `TRZ-${base}${sufijo.toString(36).toUpperCase()}`;
-        sufijo++;
+/** Trae la lista real del backend — se llama al entrar a Mis Parcelas
+ * (MiParcelasPage.jsx) y de nuevo tras guardar/borrar, para no llevar
+ * cache propia desincronizada del servidor. */
+export async function recargarParcelasTrazadas() {
+    cargando = true;
+    avisar();
+    try {
+        const { parcelas: lista } = await apiFetch('/api/gis/parcelas');
+        parcelas = lista.map(normalizar);
+    } catch {
+        // Sin sesión (invitado) o sin red: se deja la lista vacía — la
+        // pantalla ya tiene su propio aviso de "necesitas una cuenta" para
+        // el caso de invitado (ver MiParcelasPage.jsx).
+        parcelas = [];
     }
-    return candidato;
+    cargando = false;
+    avisar();
 }
 
-/** Guarda una parcela nueva y devuelve el objeto ya con su id. */
-export function guardarParcelaTrazada(datos) {
-    const parcela = {
-        ...datos,
-        id: idCorto(),
-        trazada: true, // la distingue de las de mecates.data.js al pintarlas
-        creadaEn: new Date().toISOString(),
-    };
-    parcelas = [parcela, ...parcelas];
-    avisar();
+/** Guarda una parcela nueva (POST) y refresca la lista. */
+export async function guardarParcelaTrazada(datos) {
+    const { parcela } = await apiFetch('/api/gis/parcelas', {
+        method: 'POST',
+        body: JSON.stringify(datos),
+    });
+    await recargarParcelasTrazadas();
     return parcela;
 }
 
-export function borrarParcelaTrazada(id) {
-    parcelas = parcelas.filter((p) => p.id !== id);
-    avisar();
+/** Actualiza una parcela existente (reparto de cultivo, método de riego,
+ * estado, nombre) y refresca la lista. */
+export async function actualizarParcelaTrazada(id, datos) {
+    const { parcela } = await apiFetch(`/api/gis/parcelas/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(datos),
+    });
+    await recargarParcelasTrazadas();
+    return parcela;
+}
+
+/** Elimina (soft delete, recuperable) una parcela y refresca la lista. */
+export async function borrarParcelaTrazada(id) {
+    await apiFetch(`/api/gis/parcelas/${id}`, { method: 'DELETE' });
+    await recargarParcelasTrazadas();
+}
+
+/** Lista de parcelas eliminadas (misma consulta que la normal, invertida) —
+ * para la vista "Parcelas eliminadas" de MiParcelasPage.jsx. No pasa por
+ * `normalizar()`/el estado pub-sub de arriba: es una vista aparte, no la
+ * lista principal de la app. */
+export async function obtenerParcelasEliminadas() {
+    const { parcelas: lista } = await apiFetch('/api/gis/parcelas?eliminados=1');
+    return lista.map(normalizar);
+}
+
+export async function restaurarParcelaTrazada(id) {
+    await apiFetch(`/api/gis/parcelas/${id}/restaurar`, { method: 'POST' });
+    await recargarParcelasTrazadas();
+}
+
+export async function eliminarParcelaTrazadaPermanente(id) {
+    await apiFetch(`/api/gis/parcelas/${id}/permanente`, { method: 'DELETE' });
 }
 
 // ── Petición de trazado desde otra pestaña ──────────────────────────────────
@@ -110,4 +138,23 @@ export function consumirModoDibujo() {
     const pedido = dibujoPedido;
     dibujoPedido = false;
     return pedido;
+}
+
+// ── Edición de una parcela ya trazada ───────────────────────────────────────
+//
+// Mismo mecanismo que el modo dibujo de arriba (bandera de un solo uso que
+// MapPage consume al entrar), pero cargando la parcela entera: el trazo
+// (`vertices`) ya existe, así que no hay nada que dibujar — MapPage la usa
+// para abrir NuevaParcelaModal directo en el paso de reparto, sin pasar por
+// "tocar el mapa para marcar el terreno" (eso sigue bloqueado a propósito:
+// cambiar el trazo de una parcela ya guardada crea una parcela nueva, ver
+// backend/app/gis/routes.py::actualizar_parcela).
+let parcelaAEditar = null;
+
+export const pedirModoEdicion = (parcela) => { parcelaAEditar = parcela; };
+
+export function consumirModoEdicion() {
+    const parcela = parcelaAEditar;
+    parcelaAEditar = null;
+    return parcela;
 }

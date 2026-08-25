@@ -1,0 +1,159 @@
+// "Primeros pasos" — el único tipo de aviso real que existe hoy (los demás,
+// en components/NotificacionesModal.jsx, seguían siendo ejemplos). No hace
+// falta backend push ni WebSocket para esto: la comunicación que hacía
+// falta era del servidor hacia el cliente avisando "ya pasó algo", pero acá
+// no pasa nada del lado del servidor que el cliente no pueda simplemente
+// PREGUNTAR — perfil, parcelas y proyectos ya se piden por HTTP normal. Cada
+// paso se deriva del estado real y desaparece SOLO cuando su condición deja
+// de cumplirse: no hay "marcar como visto" ni una tabla de avisos aparte,
+// se recalcula siempre desde los datos de verdad.
+//
+// Mismo patrón pub-sub que utils/catalogos.js / utils/parcelasGuardadas.js.
+
+import { leafOutline, locationOutline, personOutline, personAddOutline } from 'ionicons/icons';
+import { apiFetch } from './apiCliente';
+import { obtenerParcelasTrazadas, onCambioParcelasTrazadas, recargarParcelasTrazadas } from './parcelasGuardadas';
+
+export const PASOS = [
+    {
+        id: 'municipio',
+        icono: locationOutline,
+        titulo: 'Agrega tu municipio',
+        cuerpo: 'Lo usamos para calcular el clima de tu zona en cada propuesta.',
+        ruta: '/perfil',
+        completo: ({ perfil }) => Boolean(perfil?.municipio_id),
+    },
+    {
+        id: 'info',
+        icono: personOutline,
+        titulo: 'Completa tu información',
+        cuerpo: 'Teléfono, organización o apellidos. Lo que le falte a tu perfil.',
+        ruta: '/perfil',
+        completo: ({ perfil }) => Boolean(perfil?.telefono || perfil?.organizacion || perfil?.apellido_paterno),
+    },
+    {
+        id: 'dimensionar',
+        icono: leafOutline,
+        titulo: 'Dimensiona tu primera parcela',
+        cuerpo: 'Traza un mecate en Mis Parcelas y calcula su sistema de riego solar.',
+        ruta: '/Parcelas',
+        completo: ({ proyectos }) => proyectos.length > 0,
+    },
+];
+
+/**
+ * Pasos para quien entró SIN CUENTA.
+ *
+ * Antes el invitado no tenía ninguno: `calcular()` devolvía la lista vacía en
+ * cuanto no había perfil, así que la campana estaba muda justo para quien más
+ * le hace falta una pista de qué hacer. Y no era por falta de nada que decir —
+ * al invitado le falta lo más importante de todo.
+ *
+ * Es un paso solo, a propósito. Al invitado le falta UNA cosa; llenarle la
+ * bandeja de tareas que no puede hacer sin cuenta sería ruido, no ayuda.
+ *
+ * No lleva `completo`: mientras seas invitado está pendiente por definición, y
+ * en cuanto dejes de serlo esta lista ya no es la que se usa.
+ */
+export const PASOS_INVITADO = [
+    {
+        id: 'crear-cuenta',
+        icono: personAddOutline,
+        titulo: 'Crea una cuenta para guardar tus parcelas',
+        cuerpo: 'Sin cuenta puedes ver el mapa y medir, pero lo que marques no se guarda.',
+        ruta: '/perfil',
+    },
+];
+
+let perfilActual = null;
+// Entró sin cuenta. Se guarda aparte de `perfilActual` porque "invitado" y "sin
+// sesión" son cosas distintas que antes se confundían en un mismo `null`: el
+// primero está usando la app y merece su paso; el segundo ni siquiera ha
+// llegado a la pantalla.
+let esInvitadoActual = false;
+let proyectos = [];
+let parcelas = obtenerParcelasTrazadas();
+let cargando = true;
+const oyentes = new Set();
+
+function calcular() {
+    if (esInvitadoActual) return PASOS_INVITADO;
+    if (!perfilActual) return [];
+    // Los 3 pasos (municipio, info de perfil, dimensionar TU primera
+    // parcela) hablan como si la cuenta fuera de un agricultor dueño de
+    // parcelas propias — un técnico administra las de otros, así que
+    // "dimensiona tu primera parcela" no aplica y el resto suena a onboarding
+    // que no le corresponde. Pedido explícito: a un técnico no se le muestra
+    // el mensaje de primeros pasos.
+    if (perfilActual.rol === 'tecnico') return [];
+    return PASOS.filter((p) => !p.completo({ perfil: perfilActual, parcelas, proyectos }));
+}
+
+const avisar = () => {
+    const pasos = calcular();
+    oyentes.forEach((cb) => cb(pasos, cargando));
+};
+
+export function onCambioPrimerosPasos(cb) {
+    oyentes.add(cb);
+    cb(calcular(), cargando);
+    return () => oyentes.delete(cb);
+}
+
+// Suscripción permanente: este módulo es un singleton de toda la sesión de
+// la app, igual que parcelasGuardadas.js — cuando cambian las parcelas
+// (trazar una nueva, borrar una), el paso "dimensionar" se recalcula solo.
+onCambioParcelasTrazadas((lista) => {
+    parcelas = lista;
+    avisar();
+});
+
+/** Se llama cada vez que cambia la sesión (login, registro, refresco al abrir
+ * la app, logout → null) — ver AuthContext.jsx.
+ *
+ * @param {object|null} perfil      el del usuario con cuenta; `null` si no hay.
+ * @param {boolean} [esInvitado]    entró sin cuenta. Es distinto de "sin
+ *        sesión": el invitado sí tiene un paso (crear cuenta), y sin este
+ *        segundo argumento los dos casos caían en el mismo `null` y se quedaba
+ *        sin ninguno.
+ */
+export async function cargarPrimerosPasos(perfil, esInvitado = false) {
+    perfilActual = perfil;
+    esInvitadoActual = esInvitado;
+    if (!perfil) {
+        // Ni invitado ni sin sesión tienen proyectos que consultar: los dos
+        // endpoints piden cuenta. Nada de red, y `cargando` se apaga ya — si
+        // no, el panel del invitado se quedaría girando para siempre.
+        proyectos = [];
+        cargando = false;
+        avisar();
+        return;
+    }
+    cargando = true;
+    avisar();
+    try {
+        const [, resProyectos] = await Promise.all([
+            recargarParcelasTrazadas(),
+            apiFetch('/api/calculos/proyectos'),
+        ]);
+        proyectos = resProyectos.proyectos ?? [];
+    } catch {
+        proyectos = [];
+    }
+    cargando = false;
+    avisar();
+}
+
+/** Re-consulta solo los proyectos (no todo el perfil) — para el momento
+ * exacto en que se termina de dimensionar+guardar una parcela
+ * (MecateDetalleModal.jsx), sin esperar a que cambie la sesión. */
+export async function recargarPrimerosPasos() {
+    if (!perfilActual) return;
+    try {
+        const { proyectos: p } = await apiFetch('/api/calculos/proyectos');
+        proyectos = p;
+    } catch {
+        // sin red: se deja lo que ya había, no se borra un paso completado por error de conexión
+    }
+    avisar();
+}

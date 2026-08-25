@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 MAX_INTENTOS_FALLIDOS = 5
 DURACION_BLOQUEO = timedelta(minutes=15)
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import (
     get_jwt,
     get_jwt_identity,
@@ -26,15 +26,56 @@ from flask_jwt_extended import (
 )
 
 from app import db
-from app.auth.models import TokenBlocklist, Usuario
-from app.auth.schemas import LoginSchema, RegisterSchema
+from app.auth.models import Rol, Sesion, TokenBlocklist, Usuario, UsuarioRol
+from app.auth.schemas import AdminAltaUsuarioSchema, AdminEditarUsuarioSchema, CambiarPasswordSchema, LoginSchema, PerfilUpdateSchema, RegisterSchema
 from app.auth.utils import generate_tokens, hash_password, verify_password
 from app.common.audit import log_accion
+from app.auth.geoip import ubicacion_de_ip
+from app.common.decorators import admin_required, investigador_required, NIVEL_ADMIN
 
 auth_bp = Blueprint("auth", __name__)
 
 _register_schema = RegisterSchema()
 _login_schema = LoginSchema()
+_perfil_update_schema = PerfilUpdateSchema()
+_cambiar_password_schema = CambiarPasswordSchema()
+_admin_alta_schema = AdminAltaUsuarioSchema()
+_admin_editar_schema = AdminEditarUsuarioSchema()
+
+# Versión del aviso de datos que se acepta al registrarse. Se guarda junto a la
+# fecha en `Usuario.consentimiento_version`.
+#
+# SUBIRLA cada vez que cambie el texto del aviso: sin eso, el registro solo
+# prueba que la persona aceptó "algo", y no se puede saber si aceptó lo que hoy
+# dice el aviso o una redacción anterior. Es también lo que permite pedir de
+# nuevo el consentimiento a quien aceptó una versión vieja.
+AVISO_DATOS_VERSION = "1.0" 
+
+
+def _hash_token(token: str) -> str:
+    """Hash de un JWT para guardarlo en `Sesion.refresh_token_hash` — SHA-256
+    (no bcrypt: un JWT ya es de alta entropía, no una contraseña de baja
+    entropía que haga falta encarecer contra fuerza bruta)."""
+    import hashlib
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _username_desde_correo(email: str) -> str:
+    """Genera un username a partir de la parte local del correo — el
+    formulario de registro (RegistroPage.jsx) no pide username, solo
+    nombre/correo/contraseña. Sanitiza a solo alfanumérico+guion_bajo
+    (mismo patrón que ya exige `RegisterSchema.username_alfanumerico`) y
+    añade un sufijo numérico si ya existe, en vez de fallar el registro por
+    una colisión que al usuario no le importa."""
+    import re
+    base = re.sub(r"[^a-zA-Z0-9_]", "", email.split("@")[0]).lower() or "usuario"
+    base = base[:140]  # deja margen para el sufijo dentro del límite de 150
+    candidato = base
+    sufijo = 1
+    while Usuario.query.filter_by(username=candidato).first():
+        sufijo += 1
+        candidato = f"{base}{sufijo}"
+    return candidato
 
 
 # ─────────────────────────────────────────────────────────────
@@ -80,8 +121,11 @@ def register():
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
 
     email = data["email"].strip().lower()
-    username = data["username"].strip()
+    nombre = data["nombre"].strip()
+    apellido_paterno = (data.get("apellido_paterno") or "").strip() or None
+    apellido_materno = (data.get("apellido_materno") or "").strip() or None
     password = data["password"]
+    username = data.get("username", "").strip() or _username_desde_correo(email)
 
     if Usuario.query.filter(
         (Usuario.email == email) | (Usuario.username == username)
@@ -91,10 +135,28 @@ def register():
     usuario = Usuario(
         email=email,
         username=username,
+        nombre=nombre,
+        apellido_paterno=apellido_paterno,
+        apellido_materno=apellido_materno,
         password_hash=hash_password(password),
+        # Constancia del consentimiento: cuándo y a qué versión del aviso.
+        # El esquema ya exigió que llegara en `true` (RegisterSchema), así que
+        # llegar aquí significa que se aceptó.
+        consentimiento_en=datetime.now(timezone.utc),
+        consentimiento_version=AVISO_DATOS_VERSION,
     )
     db.session.add(usuario)
     db.session.flush()  # obtiene usuario.id antes del commit
+
+    # Rol por defecto: 'agricultor' — quien se registra solo (sin que un
+    # admin lo dé de alta) es la audiencia principal de la app, la persona
+    # que traza sus propias parcelas. Antes de esto register() no asignaba
+    # NINGÚN rol — el usuario quedaba con "sin_rol"/nivel 0 (ver
+    # Usuario.to_dict()), lo cual rompía cualquier pantalla que dependiera
+    # del rol (Mi Perfil, el filtro de rol en PreferenciasMenu.jsx).
+    rol_agricultor = Rol.query.filter_by(clave="agricultor").first()
+    if rol_agricultor:
+        db.session.add(UsuarioRol(usuario_id=usuario.id, rol_id=rol_agricultor.id))
 
     # A09 — Auditoría de registro
     log_accion(
@@ -102,9 +164,19 @@ def register():
         tabla_afectada="auth.usuario",
         registro_id=usuario.id,
         usuario_id=usuario.id,
-        datos_despues={"username": username, "email": email},
+        datos_despues={
+            "username": username,
+            "email": email,
+            "consentimiento_version": AVISO_DATOS_VERSION,
+        },
     )
     db.session.commit()
+
+    # Aviso de registro — asíncrono, no bloquea la respuesta del registro
+    # (ver app/tasks.py::enviar_correo_registro; sin MAIL_USERNAME configurado
+    # se omite en silencio, no falla el registro).
+    from app.tasks import enviar_correo_registro
+    enviar_correo_registro.delay(usuario.id)
 
     tokens = generate_tokens(usuario.id)
     response = jsonify({"user": usuario.to_dict(), "message": "Registro exitoso"})
@@ -125,7 +197,7 @@ def login():
     tags:
       - Autenticación
     summary: "Autenticar un usuario existente"
-    description: "Inicia sesión con email y password. Retorna tokens de acceso y actualización, así como la información del usuario."
+    description: "Inicia sesión con correo o username y password. Retorna tokens de acceso y actualización, así como la información del usuario."
     requestBody:
       required: true
       content:
@@ -161,10 +233,22 @@ def login():
     if errors:
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
 
-    email = data["email"].strip().lower()
+    identificador = data["identificador"].strip()
     password = data["password"]
+    # .validate() solo revisa forma, no aplica load_default (eso es de .load())
+    # — así que el default del schema no rellena nada aquí; se replica a mano.
+    recordar = data.get("recordar", True)
 
-    usuario = Usuario.query.filter_by(email=email).first()
+    # Correo o username, sin que el usuario tenga que decir cuál de los dos
+    # está escribiendo — ambos son únicos en la tabla, así que no hay
+    # ambigüedad real. `func.lower()` en los dos lados porque el username no
+    # se fuerza a minúsculas al registrarse (a diferencia del autogenerado,
+    # ver _username_desde_correo) — sin esto, "JuanPerez" no podía entrar
+    # escribiendo "juanperez".
+    usuario = Usuario.query.filter(
+        (db.func.lower(Usuario.email) == identificador.lower())
+        | (db.func.lower(Usuario.username) == identificador.lower())
+    ).first()
 
     # A07 — Respuesta genérica para no filtrar si el email existe
     if not usuario or not usuario.activo:
@@ -214,19 +298,58 @@ def login():
     )
     db.session.commit()
 
+    # "Mantener sesión iniciada": sin marcarla, el refresh dura poco (1 día)
+    # Y la cookie se manda SIN `max_age` (cookie de sesión de navegador —
+    # desaparece al cerrarlo). Marcada, es el de siempre: 90 días
+    # (JWT_REFRESH_TOKEN_EXPIRES) con cookie persistente. El acceso normal
+    # (24h, JWT_ACCESS_TOKEN_EXPIRES) no cambia en ningún caso — lo único
+    # que varía es cuánto puede el navegador renovarlo solo sin volver a
+    # pedir contraseña.
+    duracion_refresh = (
+        current_app.config["JWT_REFRESH_TOKEN_EXPIRES"] if recordar else timedelta(days=1)
+    )
+
+    # ── Sesión activa (para "Mi perfil" → sesiones) ─────────────────────────
+    # `Sesion` se crea ANTES de firmar los tokens para poder meter su propio
+    # `id` como claim `sid` en los dos (ver generate_tokens) — así una
+    # petición normal, autenticada solo con el access token, puede saber a
+    # qué sesión pertenece sin tocar el refresh token (que nunca viaja en
+    # esas peticiones). `refresh_token_hash` se completa después de generar
+    # el token porque hace falta el token para hashearlo.
+    sesion = Sesion(
+        usuario_id=usuario.id,
+        refresh_token_hash="",
+        ip_origen=request.remote_addr,
+        user_agent=request.headers.get("User-Agent"),
+        expira_en=datetime.now(timezone.utc) + duracion_refresh,
+        recordar=recordar,
+    )
+    db.session.add(sesion)
+    db.session.flush()
+
     from flask_jwt_extended import decode_token
-    tokens = generate_tokens(usuario.id)
+    tokens = generate_tokens(
+        usuario.id,
+        additional_claims={"sid": sesion.id},
+        refresh_expires_delta=duracion_refresh,
+    )
     access_csrf = decode_token(tokens["access_token"]).get("csrf")
     refresh_csrf = decode_token(tokens["refresh_token"]).get("csrf")
-    
+
+    sesion.refresh_token_hash = _hash_token(tokens["refresh_token"])
+    db.session.commit()
+
     response = jsonify({
-        "user": usuario.to_dict(), 
+        "user": usuario.to_dict(),
         "message": "Login exitoso",
         "csrf_access_token": access_csrf,
         "csrf_refresh_token": refresh_csrf
     })
     set_access_cookies(response, tokens["access_token"])
-    set_refresh_cookies(response, tokens["refresh_token"])
+    set_refresh_cookies(
+        response, tokens["refresh_token"],
+        max_age=int(duracion_refresh.total_seconds()) if recordar else None,
+    )
     return response, 200
 
 
@@ -263,9 +386,28 @@ def refresh():
     if not usuario or not usuario.activo:
         return jsonify({"error": "Usuario no encontrado o inactivo"}), 404
 
+    # Misma `Sesion` (mismo `sid`) que el refresh saliente — NO se crea una
+    # fila nueva en cada refresh, solo se actualiza (ver login(), donde nace
+    # la fila y el claim `sid`, y el comentario grande de generate_tokens).
+    sid_previo = get_jwt().get("sid")
+    sesion = db.session.get(Sesion, sid_previo) if sid_previo else None
+
+    # Misma duración que el login original guardó (`Sesion.recordar`) — sin
+    # esto, la PRIMERA renovación ya perdía el "no mantener sesión iniciada"
+    # y volvía a los 90 días de siempre (ver el comentario grande de
+    # `Sesion.recordar`, auth/models.py).
+    recordar = sesion.recordar if sesion else True
+    duracion_refresh = (
+        current_app.config["JWT_REFRESH_TOKEN_EXPIRES"] if recordar else timedelta(days=1)
+    )
+
     # Re-emite access token con claims de rol actualizados
     from flask_jwt_extended import decode_token
-    tokens = generate_tokens(usuario.id)
+    tokens = generate_tokens(
+        usuario.id,
+        additional_claims={"sid": sid_previo} if sid_previo else None,
+        refresh_expires_delta=duracion_refresh,
+    )
     access_csrf = decode_token(tokens["access_token"]).get("csrf")
 
     # ── Rotación deslizante del refresh token ─────────────────────────────
@@ -291,14 +433,22 @@ def refresh():
             usuario_id=usuario.id,
             expira_en=datetime.fromtimestamp(int(exp_previo), tz=timezone.utc),
         ))
-        db.session.commit()
+
+    if sesion and not sesion.revocada:
+        sesion.refresh_token_hash = _hash_token(tokens["refresh_token"])
+        sesion.expira_en = datetime.now(timezone.utc) + duracion_refresh
+
+    db.session.commit()
 
     response = jsonify({
         "message": "Token renovado exitosamente",
         "csrf_access_token": access_csrf
     })
     set_access_cookies(response, tokens["access_token"])
-    set_refresh_cookies(response, tokens["refresh_token"])
+    set_refresh_cookies(
+        response, tokens["refresh_token"],
+        max_age=int(duracion_refresh.total_seconds()) if recordar else None,
+    )
     return response, 200
 
 # ─────────────────────────────────────────────────────────────
@@ -337,6 +487,12 @@ def logout():
         except (TypeError, ValueError):
             usuario_id = None
         db.session.add(TokenBlocklist(jti=jti, usuario_id=usuario_id, expira_en=expira_en))
+
+        sid = payload.get("sid")
+        if sid:
+            sesion = db.session.get(Sesion, sid)
+            if sesion:
+                sesion.revocada = True
 
         # A09 — Auditar cierre de sesión
         log_accion(
@@ -388,3 +544,827 @@ def me():
     if not usuario:
         return jsonify({"error": "Usuario no encontrado"}), 404
     return jsonify({"user": usuario.to_dict()}), 200
+
+
+# ─────────────────────────────────────────────────────────────
+# PATCH /api/auth/me
+# ─────────────────────────────────────────────────────────────
+
+@auth_bp.patch("/me")
+@jwt_required()
+def actualizar_perfil():
+    """
+    Actualiza los datos del usuario actual (Mi Perfil → Datos personales).
+    ---
+    patch:
+      summary: Actualiza el perfil propio
+      tags: [Autenticación]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+        '400':
+          description: Datos inválidos
+        '401':
+          description: Contraseña incorrecta (requerida para cambiar el correo)
+        '409':
+          description: Correo ya en uso
+    """
+    identity = int(get_jwt_identity())
+    usuario = db.session.get(Usuario, identity)
+    if not usuario:
+        return jsonify({"error": "Usuario no encontrado"}), 404
+
+    data = request.get_json(silent=True) or {}
+    errors = _perfil_update_schema.validate(data)
+    if errors:
+        return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
+
+    # Username/email cambian identidad de acceso — piden confirmar la
+    # contraseña actual antes de aplicarse (no basta con tener la sesión
+    # abierta). Nombre y apellidos, en cambio, son de SOLO LECTURA aquí a
+    # propósito — no llegan en `PerfilUpdateSchema`, así que si alguien los
+    # manda, marshmallow ya los rechazó arriba como campos desconocidos.
+    if "username" in data:
+        nuevo = data["username"].strip()
+        # Solo se pide contraseña si de verdad va a cambiar — reenviar el
+        # mismo username (el formulario manda solo lo que cambió, pero la
+        # API no debe asumirlo) no es un cambio de identidad.
+        if nuevo != usuario.username:
+            password = data.get("password") or ""
+            if not password or not verify_password(password, usuario.password_hash):
+                return jsonify({"error": "Contraseña incorrecta"}), 401
+        if Usuario.query.filter(Usuario.username == nuevo, Usuario.id != usuario.id).first():
+            return jsonify({"error": "Ese nombre de usuario ya está en uso"}), 409
+        usuario.username = nuevo
+    if "email" in data:
+        nuevo = data["email"].strip().lower()
+        if Usuario.query.filter(Usuario.email == nuevo, Usuario.id != usuario.id).first():
+            return jsonify({"error": "Ese correo ya está en uso"}), 409
+        if nuevo != usuario.email:
+            # El correo es la otra identidad sensible (además del username,
+            # que ya no se puede tocar) — se pide la contraseña igual que se
+            # le pedía al username. La reverificación real (mandar un enlace
+            # o código al correo nuevo) todavía no existe como sistema; por
+            # ahora solo se deja constancia en el log de que este es el
+            # punto donde debería dispararse, y se marca `email_verificado`
+            # en falso (tampoco había reverificación antes de este cambio —
+            # ver seed.py, se marca True a mano — así que no se pierde nada
+            # que ya funcionara).
+            password = data.get("password") or ""
+            if not password or not verify_password(password, usuario.password_hash):
+                return jsonify({"error": "Contraseña incorrecta"}), 401
+            current_app.logger.info(
+                "TODO: enviar correo de verificación a %s (usuario_id=%s) — "
+                "sistema de reverificación de correo aún no implementado",
+                nuevo, usuario.id,
+            )
+            usuario.email_verificado = False
+        usuario.email = nuevo
+    if "telefono" in data:
+        usuario.telefono = (data["telefono"] or "").strip() or None
+    if "organizacion" in data:
+        usuario.organizacion = (data["organizacion"] or "").strip() or None
+    if "municipio" in data:
+        nombre_municipio = (data["municipio"] or "").strip()
+        if nombre_municipio:
+            from app.gis.models import Municipio
+            municipio = Municipio.query.filter(
+                db.func.lower(Municipio.nomgeo) == nombre_municipio.lower(),
+            ).first()
+            usuario.municipio_id = municipio.id if municipio else usuario.municipio_id
+        else:
+            usuario.municipio_id = None
+
+    db.session.commit()
+    return jsonify({"user": usuario.to_dict()}), 200
+
+
+# ─────────────────────────────────────────────────────────────
+# POST /api/auth/password
+# ─────────────────────────────────────────────────────────────
+
+@auth_bp.post("/password")
+@jwt_required()
+def cambiar_password():
+    """
+    Cambia la contraseña del usuario actual (Mi Perfil → Seguridad).
+    Pide la contraseña ACTUAL (no basta con tener la sesión abierta — mismo
+    criterio que cambiar el username) y compara la nueva contra el hash ya
+    guardado para rechazarla si es igual a la que ya tenía.
+    ---
+    post:
+      summary: Cambia la contraseña propia
+      tags: [Autenticación]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+        '400':
+          description: Datos inválidos, o la nueva contraseña es igual a la actual
+        '401':
+          description: Contraseña actual incorrecta
+    """
+    identity = int(get_jwt_identity())
+    usuario = db.session.get(Usuario, identity)
+    if not usuario:
+        return jsonify({"error": "Usuario no encontrado"}), 404
+
+    data = request.get_json(silent=True) or {}
+    errors = _cambiar_password_schema.validate(data)
+    if errors:
+        return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
+
+    actual = data["actual"]
+    nueva = data["nueva"]
+
+    # A07 — hay que demostrar que se sabe la contraseña de verdad, no solo
+    # tener el access token a mano (pudo quedarse abierto en un aparato
+    # compartido). `verify_password` es timing-safe (scrypt vía Werkzeug,
+    # ver auth/utils.py).
+    if not verify_password(actual, usuario.password_hash):
+        return jsonify({"error": "Contraseña actual incorrecta"}), 401
+
+    # Se trae el hash YA guardado (usuario.password_hash, cargado con el
+    # resto de la fila — no hace falta una consulta aparte) y se compara la
+    # nueva contra él con el mismo verificador que usa login(): si "coincide
+    # con la actual" se rechaza el cambio en vez de guardar un hash nuevo
+    # que produce la misma contraseña de siempre.
+    if verify_password(nueva, usuario.password_hash):
+        return jsonify({"error": "La nueva contraseña debe ser diferente de la actual"}), 400
+
+    usuario.password_hash = hash_password(nueva)
+
+    # Cambiar la contraseña cierra las DEMÁS sesiones activas (lo que ya
+    # anunciaba el modal del frontend, sin cumplirlo todavía) — se marcan
+    # `revocada` para que ninguna pueda renovar su access token (ver
+    # refresh(): `if sesion and not sesion.revocada`); el access token que
+    # ya tuvieran en mano sigue vivo hasta que expira solo (24h, no hay jti
+    # guardado por sesión para tumbarlo al instante), pero no consigue uno
+    # nuevo. La sesión ACTUAL (`sid` del propio access token de esta
+    # petición) se deja intacta — cambiar tu contraseña no debe cerrarte tu
+    # propia sesión de encima.
+    sid_actual = get_jwt().get("sid")
+    Sesion.query.filter(
+        Sesion.usuario_id == usuario.id,
+        Sesion.revocada.is_(False),
+        Sesion.id != sid_actual,
+    ).update({"revocada": True}, synchronize_session=False)
+
+    log_accion(
+        accion="CAMBIO_PASSWORD",
+        tabla_afectada="auth.usuario",
+        registro_id=usuario.id,
+        usuario_id=usuario.id,
+    )
+    db.session.commit()
+    return jsonify({"message": "Contraseña actualizada"}), 200
+
+
+# ─────────────────────────────────────────────────────────────
+# GET /api/auth/me/resumen
+# ─────────────────────────────────────────────────────────────
+
+@auth_bp.get("/me/resumen")
+@jwt_required()
+def me_resumen():
+    """
+    Resumen de la cuenta (parcelas / propuestas / borradores) — lo que pinta
+    la tarjeta de "Mi perfil" (antes RESUMEN_CUENTA, mock).
+    ---
+    get:
+      summary: Resumen de la cuenta del usuario actual
+      tags: [Autenticación]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+    """
+    from app.parcelas.models import Parcela
+    from app.calculos.models import ProyectoDimensionamiento
+
+    identity = int(get_jwt_identity())
+
+    parcelas = Parcela.query.filter_by(usuario_id=identity).filter(
+        Parcela.estado_parcela != "borrador",
+    ).count()
+    borradores = Parcela.query.filter_by(usuario_id=identity, estado_parcela="borrador").count()
+    propuestas = ProyectoDimensionamiento.query.filter_by(usuario_id=identity).count()
+
+    return jsonify({
+        "resumen": [
+            {"clave": "parcelas", "label": "Parcelas", "valor": parcelas},
+            {"clave": "propuestas", "label": "Propuestas", "valor": propuestas},
+            {"clave": "borradores", "label": "Borradores", "valor": borradores},
+        ],
+    }), 200
+
+
+# ─────────────────────────────────────────────────────────────
+# GET /api/auth/sessions · DELETE /api/auth/sessions/<id>
+# ─────────────────────────────────────────────────────────────
+
+def _dispositivo_de(user_agent: str | None) -> str:
+    """Parseo simple de user-agent → 'Navegador · SO', sin librería nueva.
+    Basta para lo que pide "Mi perfil" (no es detección forense)."""
+    if not user_agent:
+        return "Dispositivo desconocido"
+    ua = user_agent
+    if "Android" in ua:
+        so = "Android"
+    elif "iPhone" in ua or "iPad" in ua:
+        so = "iOS"
+    elif "Windows" in ua:
+        so = "Windows"
+    elif "Macintosh" in ua or "Mac OS" in ua:
+        so = "macOS"
+    elif "Linux" in ua:
+        so = "Linux"
+    else:
+        so = "Desconocido"
+
+    if "Edg/" in ua:
+        nav = "Edge"
+    elif "Chrome/" in ua:
+        nav = "Chrome"
+    elif "Firefox/" in ua:
+        nav = "Firefox"
+    elif "Safari/" in ua:
+        nav = "Safari"
+    else:
+        nav = "Navegador"
+
+    return f"{nav} · {so}"
+
+
+@auth_bp.get("/sessions")
+@jwt_required()
+def listar_sesiones():
+    """
+    Sesiones activas del usuario actual (para "Mi perfil" → seguridad).
+    `ubicacion` es aproximada, resuelta por IP (ver auth/geoip.py) — `null`
+    si la IP es privada/local o el servicio externo no respondió.
+    ---
+    get:
+      summary: Lista sesiones activas
+      tags: [Autenticación]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK
+    """
+    identity = int(get_jwt_identity())
+    sid_actual = get_jwt().get("sid")
+
+    sesiones = Sesion.query.filter_by(usuario_id=identity, revocada=False).filter(
+        Sesion.expira_en > datetime.now(timezone.utc),
+    ).order_by(Sesion.created_at.desc()).all()
+
+    return jsonify({
+        "sesiones": [
+            {
+                "id": s.id,
+                "dispositivo": _dispositivo_de(s.user_agent),
+                "ubicacion": ubicacion_de_ip(s.ip_origen),
+                "ultimo_acceso": s.created_at.isoformat(),
+                "actual": s.id == sid_actual,
+            }
+            for s in sesiones
+        ],
+    }), 200
+
+
+@auth_bp.delete("/sessions/<int:sesion_id>")
+@jwt_required()
+def cerrar_sesion(sesion_id: int):
+    """
+    Revoca una sesión propia (cerrarla desde otro dispositivo).
+    ---
+    delete:
+      summary: Cierra una sesión
+      tags: [Autenticación]
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: sesion_id
+          schema:
+            type: integer
+          required: true
+      responses:
+        '200':
+          description: OK
+        '403':
+          description: No es una sesión propia
+        '404':
+          description: Sesión no encontrada
+    """
+    identity = int(get_jwt_identity())
+    sesion = db.session.get(Sesion, sesion_id)
+    if not sesion:
+        return jsonify({"error": "Sesión no encontrada"}), 404
+    if sesion.usuario_id != identity:
+        return jsonify({"error": "Sin permisos sobre esta sesión"}), 403
+
+    sesion.revocada = True
+    db.session.commit()
+    return jsonify({"message": "Sesión cerrada"}), 200
+
+
+@auth_bp.delete("/sessions")
+@jwt_required()
+def cerrar_otras_sesiones():
+    """
+    Revoca TODAS las sesiones propias salvo la actual (botón "Cerrar todas
+    las demás sesiones" en Mi Perfil). Mismo mecanismo que ya usa
+    cambiar_password() al cambiar la contraseña — se reutiliza aquí en vez
+    de duplicarlo: marca `revocada` para que ninguna pueda renovar su
+    access token (ver refresh(): `if sesion and not sesion.revocada`); el
+    access token que ya tuvieran en mano sigue vivo hasta que expira solo,
+    pero no consigue uno nuevo.
+    ---
+    delete:
+      summary: Cierra todas las sesiones salvo la actual
+      tags: [Autenticación]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: OK, incluye cuántas se cerraron
+    """
+    identity = int(get_jwt_identity())
+    sid_actual = get_jwt().get("sid")
+
+    cerradas = Sesion.query.filter(
+        Sesion.usuario_id == identity,
+        Sesion.revocada.is_(False),
+        Sesion.id != sid_actual,
+    ).update({"revocada": True}, synchronize_session=False)
+
+    log_accion(
+        accion="CERRAR_OTRAS_SESIONES",
+        tabla_afectada="auth.sesion",
+        registro_id=identity,
+        usuario_id=identity,
+        datos_despues={"cerradas": cerradas},
+    )
+    db.session.commit()
+    return jsonify({"message": "Sesiones cerradas", "cerradas": cerradas}), 200
+
+
+# ─────────────────────────────────────────────────────────────
+# Administración de usuarios (admin y técnico) — el registro público
+# (POST /register, arriba) SOLO asigna 'agricultor'; un rol como técnico o
+# admin únicamente se crea desde aquí.
+#
+# Técnico y admin comparten esta pantalla (el panel /admin de Flask-Admin
+# es aparte y SÍ es exclusivo de admin — ver app/admin_panel.py), pero no
+# tienen el mismo permiso dentro de ella: un técnico puede dar de alta
+# técnicos/agricultores pero NUNCA otro admin — ver el check
+# de `rol_clave == "admin"` en crear_usuario_admin(). Solo un admin puede
+# crear otro admin.
+# ─────────────────────────────────────────────────────────────
+
+@auth_bp.get("/admin/usuarios")
+@jwt_required()
+@investigador_required
+def listar_usuarios_admin():
+    """
+    Padrón de usuarios, con su rol vigente — para el panel de administración.
+    ---
+    get:
+      summary: Lista usuarios (admin)
+      tags: [Autenticación]
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: rol
+          schema:
+            type: string
+          required: false
+      responses:
+        '200':
+          description: OK
+        '403':
+          description: Sin permisos de administrador
+    """
+    # ?eliminados=1 invierte el filtro — es la vista de "Eliminados" del
+    # panel de usuarios, la misma consulta con deleted_at IS NOT NULL en
+    # vez de IS NULL (mismo criterio que catalogo/routes.py).
+    if request.args.get("eliminados") == "1":
+        query = Usuario.query.filter(Usuario.deleted_at.isnot(None))
+    else:
+        query = Usuario.query.filter(Usuario.deleted_at.is_(None))
+    rol_filtro = request.args.get("rol", "").strip().lower()
+
+    usuarios = [u.to_dict() for u in query.order_by(Usuario.created_at.desc()).all()]
+
+    # Un técnico NO ve las cuentas de administrador.
+    #
+    # El permiso para tocarlas ya estaba bien puesto —togglear_activo_admin()
+    # devuelve 403 si un técnico intenta activar o desactivar un admin— pero el
+    # listado no filtraba nada, así que se las enseñaba igual. El resultado era
+    # una pantalla con filas sobre las que el propio servidor ya sabía que no se
+    # iba a poder actuar: se veía un interruptor apagado sin explicación y se
+    # reportó como "me salen usuarios de tipo admin y no debería ser así".
+    #
+    # Un listado no debe enseñar lo que su acción va a rechazar. Y además es
+    # información de más: quién administra el sistema no le hace falta a un
+    # técnico para su trabajo.
+    if get_jwt().get("nivel", 0) < NIVEL_ADMIN:
+        usuarios = [u for u in usuarios if u.get("rol") != "admin"]
+
+    if rol_filtro:
+        usuarios = [u for u in usuarios if u.get("rol") == rol_filtro]
+
+    return jsonify({"usuarios": usuarios}), 200
+
+
+@auth_bp.post("/admin/usuarios")
+@jwt_required()
+@investigador_required
+def crear_usuario_admin():
+    """
+    Alta de usuario con rol explícito (técnico, admin, agricultor, ...).
+    Un técnico puede dar de alta técnicos/agricultores, pero
+    NUNCA otro admin — solo un admin puede crear otro admin.
+    ---
+    post:
+      summary: Crea un usuario con rol (admin o técnico)
+      tags: [Autenticación]
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Creado
+        '400':
+          description: Datos inválidos o rol inexistente
+        '403':
+          description: Sin permisos suficientes (o técnico intentando crear un admin)
+        '409':
+          description: Email o username ya en uso
+    """
+    data = request.get_json(silent=True) or {}
+
+    errors = _admin_alta_schema.validate(data)
+    if errors:
+        return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
+
+    email = data["email"].strip().lower()
+    nombre = data["nombre"].strip()
+    apellido_paterno = (data.get("apellido_paterno") or "").strip() or None
+    apellido_materno = (data.get("apellido_materno") or "").strip() or None
+    password = data["password"]
+    rol_clave = data["rol"].strip().lower()
+    username = data.get("username", "").strip() or _username_desde_correo(email)
+
+    rol = Rol.query.filter_by(clave=rol_clave).first()
+    if not rol:
+        return jsonify({"error": "Datos inválidos", "detalle": {"rol": [f"El rol '{rol_clave}' no existe"]}}), 400
+
+    # `nivel` del JWT ya refleja el rol vigente del actor (generate_tokens).
+    # Un admin tiene nivel 100 (>= NIVEL_ADMIN=80); un técnico nivel 50 —
+    # entra a este endpoint (investigador_required) pero no puede asignar
+    # el rol 'admin' a nadie, ni siquiera a sí mismo.
+    if rol_clave == "admin" and get_jwt().get("nivel", 0) < NIVEL_ADMIN:
+        return jsonify({"error": "Solo un administrador puede crear otro administrador"}), 403
+
+    if Usuario.query.filter(
+        (Usuario.email == email) | (Usuario.username == username)
+    ).first():
+        return jsonify({"error": "El email o username ya está registrado"}), 409
+
+    usuario = Usuario(
+        email=email,
+        username=username,
+        nombre=nombre,
+        apellido_paterno=apellido_paterno,
+        apellido_materno=apellido_materno,
+        password_hash=hash_password(password),
+        # ── Consentimiento en un alta hecha por otra persona ─────────────────
+        # Se registra igual que en el registro público, y no queda en NULL.
+        #
+        # El caso real es un técnico dando de alta a un agricultor que está
+        # DELANTE de él, en campo: el consentimiento se dio de viva voz y quien
+        # captura lo está recogiendo. Dejar la casilla vacía describiría mal esa
+        # situación, y además dejaría a esas cuentas en un estado —"no consta"—
+        # que no se puede resolver después sin volver a buscar a la persona.
+        #
+        # Lo que hace que esto NO sea inventar evidencia es que quién lo capturó
+        # queda escrito: la entrada ADMIN_ALTA_USUARIO de auditoría lleva el id
+        # del técnico o admin que hizo el alta (`usuario_id=admin_id`, más
+        # abajo). Así, para cualquier cuenta se puede responder no solo "aceptó"
+        # sino "aceptó ante quién". Un `true` suelto sin esa segunda mitad sí
+        # sería un dato sin valor.
+        consentimiento_en=datetime.now(timezone.utc),
+        consentimiento_version=AVISO_DATOS_VERSION,
+    )
+    db.session.add(usuario)
+    db.session.flush()
+
+    admin_id = int(get_jwt_identity())
+    db.session.add(UsuarioRol(usuario_id=usuario.id, rol_id=rol.id, asignado_por=admin_id))
+
+    log_accion(
+        accion="ADMIN_ALTA_USUARIO",
+        tabla_afectada="auth.usuario",
+        registro_id=usuario.id,
+        usuario_id=admin_id,
+        datos_despues={
+            "username": username,
+            "email": email,
+            "rol": rol_clave,
+            # Queda claro en la auditoría que el consentimiento se recogió en un
+            # alta presencial y ante quién (el `usuario_id` de arriba).
+            "consentimiento_version": AVISO_DATOS_VERSION,
+            "consentimiento_origen": "alta-presencial",
+        },
+    )
+    db.session.commit()
+
+    return jsonify({"usuario": usuario.to_dict()}), 201
+
+
+@auth_bp.patch("/admin/usuarios/<int:usuario_id>")
+@jwt_required()
+@investigador_required
+def editar_usuario_admin(usuario_id: int):
+    """
+    Edita los datos y el rol de OTRO usuario, desde el panel de administración.
+
+    Las mismas tres reglas que ya gobiernan el resto del panel, aquí también —
+    no son nuevas, es que este endpoint no existía y por eso la pantalla no
+    tenía forma de editar a nadie:
+
+      1. Nadie se edita a sí mismo desde aquí (tu cuenta se cambia en Mi Perfil).
+      2. Un técnico no toca cuentas de admin.
+      3. Un técnico no puede ASCENDER a nadie a admin — ni a otro ni a sí mismo
+         por interpósita cuenta. Sin esta tercera, las otras dos no valen nada:
+         bastaría con hacer admin a un agricultor cualquiera y entrar con él.
+    ---
+    patch:
+      summary: Edita un usuario y su rol (admin o técnico)
+      tags: [Autenticación]
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: usuario_id
+          schema:
+            type: integer
+          required: true
+      responses:
+        '200':
+          description: OK
+        '400':
+          description: Datos inválidos, rol inexistente, o es tu propia cuenta
+        '403':
+          description: Sin permisos (técnico sobre cuenta admin, o asignando admin)
+        '404':
+          description: Usuario no encontrado
+        '409':
+          description: Correo ya en uso
+    """
+    data = request.get_json(silent=True) or {}
+    errors = _admin_editar_schema.validate(data)
+    if errors:
+        return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
+
+    usuario = db.session.get(Usuario, usuario_id)
+    if not usuario or usuario.deleted_at is not None:
+        return jsonify({"error": "Usuario no encontrado"}), 404
+
+    actor_id = int(get_jwt_identity())
+    nivel_actor = get_jwt().get("nivel", 0)
+
+    if usuario.id == actor_id:
+        return jsonify({"error": "No puedes editar tu propia cuenta desde aquí"}), 400
+
+    if nivel_actor < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
+        return jsonify({"error": "Solo un administrador puede modificar una cuenta de administrador"}), 403
+
+    # Se guarda el ANTES completo para la auditoría. Un registro que solo diga
+    # "se editó" no sirve para reconstruir qué pasó; lo que hace falta es de
+    # qué a qué.
+    antes = {
+        "nombre": usuario.nombre,
+        "apellido_paterno": usuario.apellido_paterno,
+        "apellido_materno": usuario.apellido_materno,
+        "email": usuario.email,
+        "telefono": usuario.telefono,
+        "organizacion": usuario.organizacion,
+        "rol": usuario.to_dict().get("rol"),
+    }
+
+    if "email" in data:
+        nuevo_email = data["email"].strip().lower()
+        if Usuario.query.filter(Usuario.email == nuevo_email, Usuario.id != usuario.id).first():
+            return jsonify({"error": "Ese correo ya está en uso"}), 409
+        usuario.email = nuevo_email
+
+    for campo in ("nombre", "apellido_paterno", "apellido_materno", "telefono", "organizacion"):
+        if campo in data:
+            valor = data[campo]
+            # Cadena vacía = "borrar este dato", no "guardar un vacío". Solo
+            # para los opcionales: `nombre` no se puede dejar en blanco y el
+            # esquema ya lo impide con min=1.
+            setattr(usuario, campo, (valor.strip() or None) if isinstance(valor, str) else valor)
+
+    if "rol" in data:
+        rol_clave = data["rol"].strip().lower()
+        rol = Rol.query.filter_by(clave=rol_clave).first()
+        if not rol:
+            return jsonify({"error": "Datos inválidos", "detalle": {"rol": [f"El rol '{rol_clave}' no existe"]}}), 400
+        if rol_clave == "admin" and nivel_actor < NIVEL_ADMIN:
+            return jsonify({"error": "Solo un administrador puede asignar el rol de administrador"}), 403
+
+        # El rol vigente se reemplaza, no se acumula: `Usuario.to_dict()` lee el
+        # de mayor nivel, así que dejar el anterior puesto haría que quitarle
+        # permisos a alguien no le quitara nada.
+        UsuarioRol.query.filter_by(usuario_id=usuario.id).delete()
+        db.session.add(UsuarioRol(usuario_id=usuario.id, rol_id=rol.id))
+        db.session.flush()
+
+    despues = usuario.to_dict()
+    log_accion(
+        accion="ADMIN_EDITAR_USUARIO",
+        tabla_afectada="auth.usuario",
+        registro_id=usuario.id,
+        usuario_id=actor_id,
+        datos_antes=antes,
+        datos_despues={k: despues.get(k) for k in antes},
+    )
+    db.session.commit()
+
+    return jsonify({"usuario": usuario.to_dict()}), 200
+
+
+@auth_bp.delete("/admin/usuarios/<int:usuario_id>")
+@jwt_required()
+@investigador_required
+def eliminar_usuario_admin(usuario_id: int):
+    """Soft delete de una cuenta — mismas protecciones que
+    togglear_activo_admin: nadie se elimina a sí mismo, un técnico no
+    toca cuentas de admin."""
+    usuario = db.session.get(Usuario, usuario_id)
+    if not usuario or usuario.deleted_at is not None:
+        return jsonify({"error": "Usuario no encontrado"}), 404
+    if usuario.id == int(get_jwt_identity()):
+        return jsonify({"error": "No puedes eliminar tu propia cuenta"}), 400
+    if get_jwt().get("nivel", 0) < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
+        return jsonify({"error": "Solo un administrador puede eliminar una cuenta de administrador"}), 403
+
+    usuario.deleted_at = datetime.now(timezone.utc)
+    log_accion(
+        accion="ADMIN_USUARIO_BAJA", tabla_afectada="auth.usuario",
+        registro_id=usuario.id, usuario_id=int(get_jwt_identity()),
+    )
+    db.session.commit()
+    return jsonify({"message": "Usuario eliminado"}), 200
+
+
+@auth_bp.post("/admin/usuarios/<int:usuario_id>/restaurar")
+@jwt_required()
+@investigador_required
+def restaurar_usuario_admin(usuario_id: int):
+    usuario = db.session.get(Usuario, usuario_id)
+    if not usuario:
+        return jsonify({"error": "Usuario no encontrado"}), 404
+    if usuario.deleted_at is None:
+        return jsonify({"error": "Este usuario no está eliminado"}), 400
+    if get_jwt().get("nivel", 0) < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
+        return jsonify({"error": "Solo un administrador puede restaurar una cuenta de administrador"}), 403
+
+    usuario.deleted_at = None
+    log_accion(
+        accion="ADMIN_USUARIO_RESTAURAR", tabla_afectada="auth.usuario",
+        registro_id=usuario.id, usuario_id=int(get_jwt_identity()),
+    )
+    db.session.commit()
+    return jsonify({"usuario": usuario.to_dict()}), 200
+
+
+@auth_bp.delete("/admin/usuarios/<int:usuario_id>/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_usuario_permanente(usuario_id: int):
+    """Hard delete real — exige que ya esté soft-eliminado. A diferencia
+    del catálogo, aquí SÍ hay tablas con `ondelete` en modo NO ACTION
+    (parcela, proyecto_dimensionamiento, reporte — verificado en vivo
+    contra la BD real, no asumido): si el usuario tiene algo ahí, Postgres
+    rechazaría el DELETE con un IntegrityError crudo — se anticipa con un
+    409 claro en vez de dejarlo reventar como 500."""
+    usuario = db.session.get(Usuario, usuario_id)
+    if not usuario:
+        return jsonify({"error": "Usuario no encontrado"}), 404
+    if usuario.deleted_at is None:
+        return jsonify({"error": "Primero hay que eliminar la cuenta (soft delete) antes de purgarla"}), 400
+    if get_jwt().get("nivel", 0) < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
+        return jsonify({"error": "Solo un administrador puede purgar una cuenta de administrador"}), 403
+
+    from app.parcelas.models import Parcela
+    from app.calculos.models import ProyectoDimensionamiento
+    from app.reportes.models import Reporte
+    bloqueos = []
+    if Parcela.query.filter_by(usuario_id=usuario.id).first():
+        bloqueos.append("tiene parcelas registradas")
+    if ProyectoDimensionamiento.query.filter_by(usuario_id=usuario.id).first():
+        bloqueos.append("tiene proyectos de dimensionamiento guardados")
+    if Reporte.query.filter_by(usuario_id=usuario.id).first():
+        bloqueos.append("tiene reportes generados")
+    if bloqueos:
+        return jsonify({
+            "error": "No se puede purgar: " + "; ".join(bloqueos)
+            + ". Elimina primero esos registros o deja la cuenta solo con baja (soft delete)."
+        }), 409
+
+    log_accion(
+        accion="ADMIN_USUARIO_BAJA_PERMANENTE", tabla_afectada="auth.usuario",
+        registro_id=usuario.id, usuario_id=int(get_jwt_identity()),
+        datos_antes=usuario.to_dict(),
+    )
+    # Borrado en bloque de usuario_rol/sesion ANTES del delete del usuario
+    # — probado en vivo, hace falta: aunque la BD tiene ON DELETE CASCADE
+    # real en esas dos FK, el ORM de SQLAlchemy gestiona la relación
+    # `Usuario.roles`/`Usuario.sesiones` a su manera por defecto (intenta
+    # poner usuario_id=NULL en las filas relacionadas ANTES de dejar que
+    # la BD cascadee) y esas columnas son NOT NULL — reventaba con
+    # IntegrityError. Un delete en bloque, fuera de la relación ORM, evita
+    # ese paso intermedio y deja que sea un borrado limpio.
+    UsuarioRol.query.filter_by(usuario_id=usuario.id).delete()
+    Sesion.query.filter_by(usuario_id=usuario.id).delete()
+    db.session.delete(usuario)
+    db.session.commit()
+    return jsonify({"message": "Usuario eliminado permanentemente"}), 200
+
+
+@auth_bp.patch("/admin/usuarios/<int:usuario_id>/activo")
+@jwt_required()
+@investigador_required
+def togglear_activo_admin(usuario_id: int):
+    """
+    Activa o desactiva una cuenta. Nadie puede editarse/desactivarse a sí
+    mismo desde aquí (evita que el único admin se bloquee solo, y evita
+    que cualquiera se "autoadministre"). Un técnico, además, no puede
+    tocar cuentas de admin — solo otro admin puede.
+    ---
+    patch:
+      summary: Activa/desactiva un usuario (admin o técnico)
+      tags: [Autenticación]
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: usuario_id
+          schema:
+            type: integer
+          required: true
+      responses:
+        '200':
+          description: OK
+        '400':
+          description: No puedes editar tu propia cuenta desde aquí
+        '403':
+          description: Sin permisos suficientes (o técnico intentando tocar una cuenta admin)
+        '404':
+          description: Usuario no encontrado
+    """
+    data = request.get_json(silent=True) or {}
+    if "activo" not in data or not isinstance(data["activo"], bool):
+        return jsonify({"error": "Datos inválidos", "detalle": {"activo": ["Requerido, booleano"]}}), 400
+
+    usuario = db.session.get(Usuario, usuario_id)
+    if not usuario:
+        return jsonify({"error": "Usuario no encontrado"}), 404
+
+    # Nadie se edita a sí mismo desde el panel de administración de
+    # usuarios (ni admin ni técnico) — el cambio de tu propia cuenta pasa
+    # por Mi Perfil, no por aquí. Antes solo se bloqueaba desactivarse;
+    # ahora se bloquea cualquier cambio sobre la propia cuenta.
+    if usuario.id == int(get_jwt_identity()):
+        return jsonify({"error": "No puedes editar tu propia cuenta desde aquí"}), 400
+
+    # Un técnico no puede tocar cuentas de admin — solo dar de baja/alta
+    # a técnicos o agricultores.
+    if get_jwt().get("nivel", 0) < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
+        return jsonify({"error": "Solo un administrador puede modificar una cuenta de administrador"}), 403
+
+    admin_id = int(get_jwt_identity())
+
+    usuario.activo = data["activo"]
+
+    log_accion(
+        accion="ADMIN_TOGGLE_ACTIVO",
+        tabla_afectada="auth.usuario",
+        registro_id=usuario.id,
+        usuario_id=admin_id,
+        datos_despues={"activo": usuario.activo},
+    )
+    db.session.commit()
+
+    return jsonify({"usuario": usuario.to_dict()}), 200

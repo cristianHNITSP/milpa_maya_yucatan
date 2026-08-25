@@ -16,17 +16,23 @@ Endpoints:
   GET  /api/calculos/proyectos            — proyectos guardados del usuario
   POST /api/calculos/proyectos/<id>/guardar — persiste resultado en BD
 """
+from datetime import datetime, timezone
+
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
 
+from app.common.audit import log_accion
 from app.common.error_handlers import safe_500
 
 from app import db
+from app.auth.models import Usuario
 from app.calculos.brain import dimensionar_proyecto
 from app.calculos.models import ProyectoDimensionamiento, ResultadoCalculo
+from app.calculos.queries import obtener_clima_municipio, obtener_profundidad_pozo
 from app.catalogo.models import Bomba, Controlador, PanelSolar
 from app.common.decorators import NIVEL_ADMIN
 from app.common.maintenance import check_maintenance
+from app.gis.models import Municipio
 from app.parcelas.models import Parcela
 
 calculos_bp = Blueprint("calculos", __name__)
@@ -146,6 +152,66 @@ def dimensionar():
 
 
 # ─────────────────────────────────────────────────────────────
+# GET /api/calculos/clima-municipio — Resumen climático anual
+# ─────────────────────────────────────────────────────────────
+
+@calculos_bp.get("/clima-municipio")
+@jwt_required()
+def clima_municipio():
+    """
+    Climatología promedio del municipio (HSP, ET0, precipitación, nivel
+    freático) — resumen anual de referencia, no una simulación de riego
+    (para eso está /dimensionar). Usado por "Mi Resumen" → Clima.
+    ---
+    tags:
+      - calculos
+    summary: Clima promedio de un municipio
+    parameters:
+      - in: query
+        name: municipio_id
+        schema:
+          type: integer
+        description: Si no llega, usa el municipio del perfil del usuario actual.
+    responses:
+      '200':
+        description: Resumen climático
+      '400':
+        description: Sin municipio (ni en la query ni en el perfil)
+      '404':
+        description: Sin datos climáticos para ese municipio
+    """
+    municipio_id = request.args.get("municipio_id", type=int)
+    if municipio_id is None:
+        identity = int(get_jwt_identity())
+        usuario = db.session.get(Usuario, identity)
+        municipio_id = usuario.municipio_id if usuario else None
+
+    if municipio_id is None:
+        return jsonify({"error": "Falta municipio_id (o el usuario no tiene municipio en su perfil)"}), 400
+
+    datos = obtener_clima_municipio(municipio_id)
+    if not datos:
+        return jsonify({"error": "Sin datos climáticos para ese municipio"}), 404
+
+    hsp = sum(d.hsp for d in datos) / len(datos)
+    # DatoClimatico.et0_mm_mes es mm/MES — se pasa a mm/día (lo que ya
+    # mostraba el mock) con el promedio de días por mes (365.25/12).
+    et0_mm_dia = sum(d.et0_mm_mes for d in datos) / len(datos) / 30.44
+    precipitacion_mm = sum(d.precipitacion_mm_mes for d in datos) / len(datos)
+    nivel_freatico_m = obtener_profundidad_pozo(municipio_id)
+    municipio = db.session.get(Municipio, municipio_id)
+
+    return jsonify({
+        "municipio_id": municipio_id,
+        "municipio": municipio.nomgeo if municipio else None,
+        "hsp": round(hsp, 2),
+        "et0_mm_dia": round(et0_mm_dia, 2),
+        "precipitacion_mm": round(precipitacion_mm, 1),
+        "nivel_freatico_m": round(nivel_freatico_m, 1) if nivel_freatico_m is not None else None,
+    }), 200
+
+
+# ─────────────────────────────────────────────────────────────
 # POST /api/calculos/proyectos/guardar — Persistencia dedicada
 # ─────────────────────────────────────────────────────────────
 
@@ -224,25 +290,39 @@ def guardar_proyecto():
         hidraulica = resultado.get("hidraulica", {})
         agronomia = resultado.get("agronomia", {})
 
-        proyecto = ProyectoDimensionamiento(
-            parcela_id=parcela_id,
-            usuario_id=identity,
-            nombre_proyecto=data.get("nombre_proyecto", f"Proyecto {parcela.alias or parcela_id}"),
-            metodo_demanda="fao-56-nasa",
-            area_ha=float(parcela.area_m2 / 10_000) if parcela.area_m2 else 0.5,
-            deficit_m3_dia=ingenieria.get("demanda_max_m3_dia"),
-            cdt_m=hidraulica.get("cdt_calculada_m"),
-            potencia_hidraulica_w=ingenieria.get("potencia_hidraulica_w"),
-            potencia_fv_kwp=ingenieria.get("potencia_fv_kwp"),
-            hsp_promedio=sum(r["hsp"] for r in agronomia.get("desglose_mensual", [])) / 12 if agronomia.get("desglose_mensual") else 0,
-            num_paneles=seleccion.get("num_paneles"),
-            bomba_id=seleccion.get("bomba", {}).get("id") if seleccion.get("bomba") else None,
-            panel_id=seleccion.get("panel", {}).get("id") if seleccion.get("panel") else None,
-            controlador_id=seleccion.get("controlador", {}).get("id") if seleccion.get("controlador") else None,
-            costo_total_mxn=seleccion.get("costo_total_mxn"),
-            estado_proyecto="calculado",
+        # Redimensionar REEMPLAZA el proyecto existente de esta parcela, no
+        # crea uno nuevo — "Propuestas" es 1 por parcela (la más reciente),
+        # no un historial de cada recálculo (decisión explícita, no lo que
+        # hacía antes).
+        proyecto = ProyectoDimensionamiento.query.filter_by(
+            parcela_id=parcela_id, deleted_at=None,
+        ).first()
+        es_nuevo = proyecto is None
+        if es_nuevo:
+            proyecto = ProyectoDimensionamiento(parcela_id=parcela_id, usuario_id=identity)
+            db.session.add(proyecto)
+        else:
+            # Los resultados mensuales del cálculo anterior ya no aplican —
+            # se reemplazan junto con el proyecto, no se acumulan.
+            ResultadoCalculo.query.filter_by(proyecto_id=proyecto.id).delete()
+
+        proyecto.nombre_proyecto = data.get("nombre_proyecto") or proyecto.nombre_proyecto or f"Proyecto {parcela.nombre or parcela_id}"
+        proyecto.metodo_demanda = "fao-56-nasa"
+        proyecto.area_ha = float(parcela.area_m2 / 10_000) if parcela.area_m2 else 0.5
+        proyecto.deficit_m3_dia = ingenieria.get("demanda_max_m3_dia")
+        proyecto.cdt_m = hidraulica.get("cdt_calculada_m")
+        proyecto.potencia_hidraulica_w = ingenieria.get("potencia_hidraulica_w")
+        proyecto.potencia_fv_kwp = ingenieria.get("potencia_fv_kwp")
+        proyecto.hsp_promedio = (
+            sum(r["hsp"] for r in agronomia.get("desglose_mensual", [])) / 12
+            if agronomia.get("desglose_mensual") else 0
         )
-        db.session.add(proyecto)
+        proyecto.num_paneles = seleccion.get("num_paneles")
+        proyecto.bomba_id = seleccion.get("bomba", {}).get("id") if seleccion.get("bomba") else None
+        proyecto.panel_id = seleccion.get("panel", {}).get("id") if seleccion.get("panel") else None
+        proyecto.controlador_id = seleccion.get("controlador", {}).get("id") if seleccion.get("controlador") else None
+        proyecto.costo_total_mxn = seleccion.get("costo_total_mxn")
+        proyecto.estado_proyecto = "calculado"
         db.session.flush()
 
         for r in agronomia.get("desglose_mensual", []):
@@ -254,9 +334,10 @@ def guardar_proyecto():
                 irradiancia_kwh_m2=r["hsp"],
             )
             db.session.add(res_mes)
-        
+
         db.session.commit()
-        return jsonify({"message": "Proyecto guardado con éxito", "proyecto_id": proyecto.id}), 201
+        mensaje = "Proyecto guardado con éxito" if es_nuevo else "Proyecto recalculado y actualizado"
+        return jsonify({"message": mensaje, "proyecto_id": proyecto.id}), 201 if es_nuevo else 200
 
     except Exception:
         db.session.rollback()
@@ -291,7 +372,7 @@ def listar_bombas():
                   items:
                     type: object
     """
-    bombas = Bomba.query.filter_by(activo=True).order_by(Bomba.precio_mxn).all()
+    bombas = Bomba.query.filter_by(activo=True).filter(Bomba.deleted_at.is_(None), Bomba.descontinuado.is_(False)).order_by(Bomba.precio_mxn).all()
     return jsonify({"bombas": [b.to_dict() for b in bombas]}), 200
 
 
@@ -318,7 +399,7 @@ def listar_paneles():
                   items:
                     type: object
     """
-    paneles = PanelSolar.query.filter_by(activo=True).order_by(PanelSolar.potencia_w).all()
+    paneles = PanelSolar.query.filter_by(activo=True).filter(PanelSolar.deleted_at.is_(None), PanelSolar.descontinuado.is_(False)).order_by(PanelSolar.potencia_w).all()
     return jsonify({"paneles": [p.to_dict() for p in paneles]}), 200
 
 
@@ -345,7 +426,7 @@ def listar_controladores():
                   items:
                     type: object
     """
-    ctrl = Controlador.query.filter_by(activo=True).order_by(Controlador.precio_mxn).all()
+    ctrl = Controlador.query.filter_by(activo=True).filter(Controlador.deleted_at.is_(None), Controlador.descontinuado.is_(False)).order_by(Controlador.precio_mxn).all()
     return jsonify({"controladores": [c.to_dict() for c in ctrl]}), 200
 
 
@@ -382,18 +463,109 @@ def listar_proyectos():
     identity = int(get_jwt_identity())
     claims = get_jwt()
 
+    # ?eliminados=1 invierte el filtro — vista de "Proyectos eliminados"
+    # (mismo criterio que catalogo/routes.py, /api/gis/parcelas,
+    # /api/auth/admin/usuarios).
+    filtro_deleted = ProyectoDimensionamiento.deleted_at.isnot(None) \
+        if request.args.get("eliminados") == "1" \
+        else ProyectoDimensionamiento.deleted_at.is_(None)
+
     if claims.get("nivel", 0) >= NIVEL_ADMIN:
         proyectos = ProyectoDimensionamiento.query.filter(
-            ProyectoDimensionamiento.deleted_at.is_(None)
+            filtro_deleted
         ).order_by(ProyectoDimensionamiento.created_at.desc()).all()
     else:
         proyectos = ProyectoDimensionamiento.query.filter_by(
             usuario_id=identity
         ).filter(
-            ProyectoDimensionamiento.deleted_at.is_(None)
+            filtro_deleted
         ).order_by(ProyectoDimensionamiento.created_at.desc()).all()
 
     return jsonify({"proyectos": [p.to_dict() for p in proyectos]}), 200
+
+
+@calculos_bp.delete("/proyectos/<int:proyecto_id>")
+@jwt_required()
+def eliminar_proyecto(proyecto_id: int):
+    """Soft delete de un proyecto — mismo patrón que Parcela/Usuario/Catálogo."""
+    identity = int(get_jwt_identity())
+    claims = get_jwt()
+
+    proyecto = db.session.get(ProyectoDimensionamiento, proyecto_id)
+    if not proyecto or proyecto.deleted_at is not None:
+        return jsonify({"error": "Proyecto no encontrado"}), 404
+    if proyecto.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
+        return jsonify({"error": "Sin permisos"}), 403
+
+    proyecto.deleted_at = datetime.now(timezone.utc)
+    log_accion(
+        accion="PROYECTO_BAJA", tabla_afectada="calculos.proyecto_dimensionamiento",
+        registro_id=proyecto.id, usuario_id=identity,
+    )
+    db.session.commit()
+    return jsonify({"message": "Proyecto eliminado"}), 200
+
+
+@calculos_bp.post("/proyectos/<int:proyecto_id>/restaurar")
+@jwt_required()
+def restaurar_proyecto(proyecto_id: int):
+    identity = int(get_jwt_identity())
+    claims = get_jwt()
+
+    proyecto = db.session.get(ProyectoDimensionamiento, proyecto_id)
+    if not proyecto:
+        return jsonify({"error": "Proyecto no encontrado"}), 404
+    if proyecto.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
+        return jsonify({"error": "Sin permisos"}), 403
+    if proyecto.deleted_at is None:
+        return jsonify({"error": "Este proyecto no está eliminado"}), 400
+
+    proyecto.deleted_at = None
+    log_accion(
+        accion="PROYECTO_RESTAURAR", tabla_afectada="calculos.proyecto_dimensionamiento",
+        registro_id=proyecto.id, usuario_id=identity,
+    )
+    db.session.commit()
+    return jsonify({"proyecto": proyecto.to_dict()}), 200
+
+
+@calculos_bp.delete("/proyectos/<int:proyecto_id>/permanente")
+@jwt_required()
+def eliminar_proyecto_permanente(proyecto_id: int):
+    """Hard delete real — exige que ya esté soft-eliminado.
+    `reportes.reporte` referencia con ON DELETE NO ACTION (verificado en
+    vivo): si hay un reporte generado de este proyecto, se avisa con 409.
+    `resultado_calculo` sí es CASCADE real, pero SÍ tiene relación ORM
+    (`ProyectoDimensionamiento.resultados`) con columna NOT NULL — mismo
+    caso que usuario_rol/sesion en auth/routes.py: se borra en bloque
+    antes, fuera de la relación, para no toparse con el intento del ORM
+    de poner proyecto_id=NULL antes de dejar cascadear a la BD."""
+    identity = int(get_jwt_identity())
+    claims = get_jwt()
+
+    proyecto = db.session.get(ProyectoDimensionamiento, proyecto_id)
+    if not proyecto:
+        return jsonify({"error": "Proyecto no encontrado"}), 404
+    if proyecto.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
+        return jsonify({"error": "Sin permisos"}), 403
+    if proyecto.deleted_at is None:
+        return jsonify({"error": "Primero hay que eliminar el proyecto (soft delete) antes de purgarlo"}), 400
+
+    from app.reportes.models import Reporte
+    if Reporte.query.filter_by(proyecto_id=proyecto.id).first():
+        return jsonify({
+            "error": "No se puede purgar: tiene un reporte generado. "
+                     "Elimina ese reporte primero o deja el proyecto solo con baja (soft delete)."
+        }), 409
+
+    log_accion(
+        accion="PROYECTO_BAJA_PERMANENTE", tabla_afectada="calculos.proyecto_dimensionamiento",
+        registro_id=proyecto.id, usuario_id=identity, datos_antes=proyecto.to_dict(),
+    )
+    ResultadoCalculo.query.filter_by(proyecto_id=proyecto.id).delete()
+    db.session.delete(proyecto)
+    db.session.commit()
+    return jsonify({"message": "Proyecto eliminado permanentemente"}), 200
 
 
 @calculos_bp.get("/proyectos/<int:proyecto_id>")

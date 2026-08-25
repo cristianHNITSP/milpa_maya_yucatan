@@ -1,0 +1,224 @@
+/* Panel de edición desplegable (EditarUsuarioPanel.jsx).
+
+   Se abre DEBAJO de la fila que tocaste, empujando el resto de la lista. No es
+   un modal: el modal es el último recurso, para cuando de verdad no cabe
+   desplegar. Aquí cabe, y desplegando no pierdes de vista dónde estabas.
+
+   ── La animación, sin medir nada ────────────────────────────────────────────
+   `grid-template-rows: 0fr → 1fr`. Es lo que permite ir de "cerrado" a "la
+   altura que haga falta" sin JavaScript que mida, sin un `max-height` inventado
+   que corte el contenido en cuanto alguien sube el tamaño de letra, y sin
+   `translate` (§1.4). Y por eso sigue siendo responsivo solo: la altura la
+   decide el contenido, no un número escrito a mano.
+
+   El hijo lleva `overflow: hidden` — sin eso, mientras la fila mide 0fr el
+   contenido asomaría por fuera en vez de quedarse recortado.
+
+   ── Los campos ──────────────────────────────────────────────────────────────
+   NO son `IonItem` dentro de un `IonList`. Etiqueta arriba en versalitas, valor
+   debajo, y una sola línea fina que marca dónde se escribe. Una lista de
+   ajustes es de sistema y se ve de sistema; los COMPONENTES siguen siendo
+   nativos (el `IonInput` que escribe, el `IonSelect` que despliega), lo que
+   cambia es cómo se PRESENTA la información alrededor. */
+
+.panel-edicion {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows var(--lq-dur-in, 0.55s) var(--lq-in, cubic-bezier(0.22, 0.61, 0.36, 1));
+}
+
+.panel-edicion--abierto {
+    grid-template-rows: 1fr;
+}
+
+.panel-edicion__caja {
+    overflow: hidden;
+}
+
+/* Superficie HUNDIDA respecto de la lista: el panel pertenece a la fila de
+   arriba, no es una tarjeta nueva flotando. El filo superior es lo que lo cose
+   a su fila. */
+.panel-edicion__cuerpo {
+    padding: 1rem 1.15rem 0.85rem;
+    background: var(--surface-sunken);
+    border-top: 1px solid var(--id-filo, var(--border-light));
+}
+
+.panel-edicion__cabecera {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.9rem;
+}
+
+.panel-edicion__quien {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ion-color-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.panel-edicion__campos {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+/* ── El campo ────────────────────────────────────────────────────────────────
+   Etiqueta fija arriba, no flotante: la flotante ahorra alto a cambio de que la
+   etiqueta se mueva y cambie de tamaño mientras escribes, y en cinco campos
+   seguidos ese baile es ruido. Quieta, la columna de etiquetas se lee de un
+   vistazo aunque todos tengan contenido. */
+.campo {
+    display: block;
+}
+
+.campo__etiqueta {
+    display: block;
+    margin-bottom: 0.05rem;
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+/* La línea de escritura: un filo abajo y nada más. Sin caja, sin fondo, sin
+   relleno — el campo no es un objeto, es un renglón donde se escribe. Es lo que
+   hace que cinco campos seguidos se lean como una ficha y no como cinco cajas. */
+.campo ion-input,
+.campo ion-select {
+    --padding-start: 0;
+    --padding-end: 0;
+    --padding-top: 0.1rem;
+    --padding-bottom: 0.3rem;
+    --background: transparent;
+    min-height: 0;
+    border-bottom: 1px solid var(--id-filo, var(--border-light));
+    font-size: 0.95rem;
+    color: var(--text-strong);
+}
+
+/* Al escribir, el filo se tiñe de marca y engorda medio píxel. Es el único
+   momento en que este formulario usa color, y por eso se nota. */
+.campo ion-input.has-focus,
+.campo ion-select.select-expanded {
+    border-bottom: 2px solid var(--ion-color-primary);
+    padding-bottom: calc(0.3rem - 1px);
+}
+
+.campo ion-input.ion-invalid.ion-touched {
+    border-bottom-color: var(--ion-color-danger);
+}
+
+.campo--select ion-select {
+    width: 100%;
+    max-width: none;
+}
+
+/* ── Errores y pie ───────────────────────────────────────────────────────── */
+
+.panel-edicion__error {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.4rem;
+    margin: 0.9rem 0 0;
+    font-size: 0.8rem;
+    line-height: 1.35;
+    color: var(--ion-color-danger);
+}
+
+.panel-edicion__error ion-icon {
+    flex: 0 0 auto;
+    margin-top: 0.1rem;
+    font-size: 0.95rem;
+}
+
+.panel-edicion__pie {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 1rem;
+    flex-wrap: wrap;
+}
+
+.panel-edicion__nota {
+    flex: 1;
+    min-width: 10rem;
+    font-size: 0.75rem;
+    line-height: 1.35;
+    color: var(--text-muted);
+    white-space: normal;
+}
+
+.panel-edicion__acciones {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex: 0 0 auto;
+}
+
+/* ── Escritorio ──────────────────────────────────────────────────────────────
+   Los campos en dos columnas: a lo ancho de un monitor, cinco renglones de un
+   campo cada uno dejan la etiqueta y el valor a un palmo del borde derecho
+   vacío. El rol ocupa la fila entera porque es el que decide permisos y merece
+   leerse solo. */
+@media (min-width: 48rem) {
+    .panel-edicion__campos {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem 1.5rem;
+    }
+
+    .campo--select {
+        grid-column: 1 / -1;
+    }
+}
+
+/* Reducir movimiento: se abre y se cierra sin recorrido. Se pierde la pista de
+   "esto salió de aquí", que es lo que esta preferencia pide sacrificar. */
+@media (prefers-reduced-motion: reduce) {
+    .panel-edicion {
+        transition: none;
+    }
+}
+
+/* Ionic dibuja SU PROPIA línea de foco en Material (el `highlight` del campo),
+   además de la nuestra: al enfocar salían DOS rayas, una sobre otra. Se apaga la
+   suya con `--highlight-height: 0`, que es la variable que expone justo para
+   esto, y se queda solo el filo que define este lenguaje de campo. */
+.campo ion-input,
+.campo ion-select,
+.campo ion-textarea {
+    --highlight-height: 0;
+}
+
+
+/* ── Modo lectura ────────────────────────────────────────────────────────────
+   Compartido por TODOS los paneles de edición (usuarios, catálogo…): un
+   registro se abre para VERSE, y hay que dar en "Editar" para poder tocarlo.
+   Evita cambiar sin querer el dato de alguien más con un roce.
+
+   Los campos siguen viéndose como DATOS, no como un formulario apagado: Ionic
+   pone los controles deshabilitados translúcidos (opacity .3), que aquí sería
+   justo lo contrario de lo que se quiere — el dato tiene que LEERSE bien. Lo
+   que no debe invitar a escribir es la línea del campo, y esa sí se quita. */
+.panel-edicion__campos--lectura ion-input,
+.panel-edicion__campos--lectura ion-textarea,
+.panel-edicion__campos--lectura ion-select,
+.panel-edicion__campos--lectura ion-toggle {
+    opacity: 1;
+    --opacity: 1;
+}
+
+.panel-edicion__campos--lectura .campo {
+    border-bottom-color: transparent;
+}

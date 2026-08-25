@@ -95,11 +95,44 @@ class Usuario(db.Model):
     email = db.Column(db.String(254), unique=True, nullable=False)
     email_verificado = db.Column(db.Boolean, nullable=False, default=False)
     password_hash = db.Column(db.String(255), nullable=False)
+
+    # Setter de conveniencia — ADITIVO, no reemplaza a hash_password()/
+    # verify_password() (auth/utils.py), que siguen siendo lo que usan
+    # register()/login()/cambiar_password()/crear_usuario_admin() en
+    # routes.py, sin cambios. Pensado para UsuarioAdminView
+    # (admin_panel.py): el formulario genérico de Flask-Admin no sabía
+    # que `password_hash` necesita pasar por hash_password() antes de
+    # guardarse — con esto, `usuario.password = "algo"` hashea solo,
+    # una vez, sobre el texto plano que le llegue. Solo-escritura a
+    # propósito (el getter revienta) para que nadie intente leer una
+    # contraseña "de vuelta" de aquí — no existe, nunca se guarda plana.
+    @property
+    def password(self):
+        raise AttributeError("password no es legible, solo escribible. Usa verify_password() contra password_hash")
+
+    @password.setter
+    def password(self, valor: str):
+        # Import local: mismo motivo que get_claims_usuario en
+        # auth/utils.py (utils ← app ← routes ← utils, circular si fuera
+        # a nivel de módulo).
+        from app.auth.utils import hash_password
+        self.password_hash = hash_password(valor)
+
     nombre = db.Column(db.String(150), nullable=True)
     apellido_paterno = db.Column(db.String(100), nullable=True)
     apellido_materno = db.Column(db.String(100), nullable=True)
     telefono = db.Column(db.String(20), nullable=True)
     organizacion = db.Column(db.String(200), nullable=True)
+
+    # Consentimiento del aviso de datos, aceptado al registrarse.
+    #
+    # Dos columnas y no un booleano: `true` no dice desde cuándo ni a qué texto
+    # se dijo que sí, y el aviso cambia con el tiempo. Anulables porque las
+    # cuentas anteriores a esto —y las que crea un admin desde el panel, que no
+    # pasan por el formulario público— no tienen consentimiento: NULL significa
+    # "no consta", que es la verdad. Ver la migración f3a7c21b8d40.
+    consentimiento_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    consentimiento_version = db.Column(db.String(20), nullable=True)
     pais_id = db.Column(
         db.Integer, db.ForeignKey("gis.pais.id"), nullable=False, default=1
     )
@@ -163,6 +196,9 @@ class Usuario(db.Model):
             "apellido_materno": self.apellido_materno,
             "telefono": self.telefono,
             "organizacion": self.organizacion,
+            "municipio_id": self.municipio_id,
+            "municipio": self.municipio.nomgeo if self.municipio else None,
+            "avatar_url": self.avatar_url,
             "idioma": self.idioma,
             "zona_horaria": self.zona_horaria,
             "rol": rol_info["rol"],
@@ -170,6 +206,9 @@ class Usuario(db.Model):
             "activo": self.activo,
             "ultimo_login": self.ultimo_login.isoformat() if self.ultimo_login else None,
             "created_at": self.created_at.isoformat(),
+            # `None` significa "no consta", no "no aceptó" — ver las columnas.
+            "consentimiento_en": self.consentimiento_en.isoformat() if self.consentimiento_en else None,
+            "consentimiento_version": self.consentimiento_version,
         }
 
     def __repr__(self):
@@ -239,6 +278,11 @@ class Sesion(db.Model):
     user_agent = db.Column(db.Text, nullable=True)
     expira_en = db.Column(db.DateTime(timezone=True), nullable=False)
     revocada = db.Column(db.Boolean, nullable=False, default=False)
+    # "Mantener sesión iniciada" del login que la creó — se guarda para que
+    # /refresh sepa cuánto volver a extenderla en CADA rotación (ver
+    # routes.py::refresh()). Sin esto, la segunda renovación perdería el
+    # "no recordar" y volvería a los 90 días de siempre.
+    recordar = db.Column(db.Boolean, nullable=False, default=True, server_default="true")
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,

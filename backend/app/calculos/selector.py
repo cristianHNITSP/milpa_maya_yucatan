@@ -114,6 +114,25 @@ REGLAS_BOMBA: list[Clausula] = [
             <= float(b.get("fv_max_kwp") or 9_999)
         ),
     ),
+    # Regla 3 — alcance hidráulico real: profundidad_alcanza(B, Ppozo) :-
+    #   profundidad_max_m(B) ≥ Ppozo.
+    #
+    # ANTES no existía esta regla — `seleccionar_bomba` nunca miraba la
+    # profundidad del pozo (ni siquiera llegaba en el contexto), así que una
+    # bomba de SUPERFICIE (límite físico real de succión ≈ 7-8 m, por
+    # presión atmosférica, sin importar la marca) podía "recomendarse" para
+    # un pozo de 50 m — imposible de instalar así. Una bomba sin
+    # `profundidad_max_m` clasificada (dato desconocido/sin verificar) se
+    # EXCLUYE en vez de asumirse compatible: recomendar equipo para una
+    # profundidad que nunca se confirmó que alcance es exactamente el error
+    # que esta regla existe para cerrar.
+    Clausula(
+        "profundidad_alcanza",
+        lambda b, ctx: (
+            b.get("profundidad_max_m") is not None
+            and float(b["profundidad_max_m"]) >= ctx["profundidad_pozo_m"]
+        ),
+    ),
 ]
 
 REGLAS_PANEL: list[Clausula] = [
@@ -193,8 +212,29 @@ def _minimo_costo(candidatos: list[dict]) -> dict | None:
 # Selectores públicos — uno por tipo de componente
 # ─────────────────────────────────────────────────────────────
 
+def bombas_compatibles(bombas: list[dict], contexto: dict) -> list[dict]:
+    """TODAS las bombas que cumplen los requisitos del cálculo, de la más
+    barata a la más cara.
+
+    Existe aparte de `seleccionar_bomba` por una razón que no es técnica:
+    el sistema no debe señalar UN equipo como "el que hay que comprar".
+    Decir "compra esta bomba" es una recomendación comercial sobre un
+    producto de un tercero, con las implicaciones que eso trae si el
+    equipo falla o no rinde. Lo que sí puede afirmar —y es lo que el
+    cálculo respalda— es "estas bombas cumplen con lo que necesita tu
+    parcela"; elegir entre ellas es del agricultor y su técnico.
+    """
+    compatibles = _resolver(bombas, REGLAS_BOMBA, contexto)
+    return sorted(compatibles, key=lambda b: float(b.get("precio_mxn") or float("inf")))
+
+
 def seleccionar_bomba(bombas: list[dict], contexto: dict) -> dict | None:
-    """Resuelve las cláusulas de bomba y retorna la de menor costo."""
+    """La más barata de las compatibles.
+
+    Se conserva para el cálculo de costo estimado del sistema (hay que
+    poner UN número en el presupuesto), no como recomendación: la lista
+    completa va en `bombas_compatibles`.
+    """
     compatibles = _resolver(bombas, REGLAS_BOMBA, contexto)
     return _minimo_costo(compatibles)
 
@@ -208,6 +248,18 @@ def seleccionar_panel(
     ctx = {**contexto, "num_paneles_max": num_paneles_max}
     compatibles = _resolver(paneles, REGLAS_PANEL, ctx)
     return _minimo_costo(compatibles)
+
+
+def paneles_compatibles(
+    paneles: list[dict],
+    contexto: dict,
+    num_paneles_max: int = 16,
+) -> list[dict]:
+    """TODOS los paneles que cumplen — ver `bombas_compatibles` para el
+    porqué de listar en vez de recomendar."""
+    ctx = {**contexto, "num_paneles_max": num_paneles_max}
+    compatibles = _resolver(paneles, REGLAS_PANEL, ctx)
+    return sorted(compatibles, key=lambda p: float(p.get("precio_mxn") or float("inf")))
 
 
 
@@ -231,6 +283,10 @@ def seleccionar_componentes(
     contexto: dict = {
         "pfv_kwp": potencia_fv_kwp,
         "potencia_hidraulica_w": potencia_hidraulica_w,
+        # Antes NUNCA llegaba al contexto — REGLAS_BOMBA no podía filtrar
+        # por profundidad aunque el parámetro ya se recibiera aquí (ver el
+        # comentario grande junto a "profundidad_alcanza" arriba).
+        "profundidad_pozo_m": profundidad_pozo_m,
     }
 
     bomba = seleccionar_bomba(bombas, contexto)
@@ -259,11 +315,28 @@ def seleccionar_componentes(
 
     costo_total_mxn = costo_bomba + costo_paneles + costo_controlador
 
+    # Opciones que CUMPLEN, no una recomendación. `bomba`/`panel` siguen
+    # siendo la más barata de cada lista y sirven para poner un número en
+    # el presupuesto; lo que se le enseña al agricultor es la lista
+    # completa (ver el docstring de `bombas_compatibles`).
+    opciones_bomba = bombas_compatibles(bombas, contexto)
+    opciones_panel = paneles_compatibles(paneles, contexto)
+    # Los controladores compatibles son los que alguna de las bombas
+    # candidatas referencia — no todo el catálogo: un controlador que
+    # ninguna de estas bombas usa no "cumple con el dimensionamiento".
+    ids_ctrl = {str(b.get("controlador_id")) for b in opciones_bomba if b.get("controlador_id")}
+    opciones_controlador = [c for c in controladores if str(c.get("id")) in ids_ctrl]
+
     return {
         "bomba": bomba,
         "panel": panel,
         "num_paneles": num_paneles,
         "controlador": controlador,
+        "opciones": {
+            "bombas": opciones_bomba,
+            "paneles": opciones_panel,
+            "controladores": opciones_controlador,
+        },
         "costo_equipos_mxn": round(costo_total_mxn, 2),
         "costo_total_mxn": round(costo_total_mxn, 2),
         "potencia_fv_kwp": potencia_fv_kwp,

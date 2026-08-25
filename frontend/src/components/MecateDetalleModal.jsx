@@ -16,6 +16,9 @@ import {
     IonChip,
     IonBadge,
     IonToggle,
+    IonSpinner,
+    useIonAlert,
+    useIonToast,
 } from '@ionic/react';
 import {
     close,
@@ -31,12 +34,30 @@ import {
     cashOutline,
     buildOutline,
     trendingUpOutline,
+    calculatorOutline,
+    saveOutline,
+    checkmarkCircle,
+    alertCircleOutline,
+    trashOutline,
+    openOutline,
+    callOutline,
 } from 'ionicons/icons';
 import MapView from './MapView';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva } from '../utils/lluviaEstilo';
+import {
+    puedeDimensionar,
+    dimensionarParcela,
+    guardarProyecto,
+    resultadoAPropuesta,
+    resumenClimaticoDe,
+} from '../utils/dimensionamiento';
+import { actualizarParcelaTrazada, borrarParcelaTrazada } from '../utils/parcelasGuardadas';
+import { recargarPrimerosPasos } from '../utils/primerosPasos';
 
 const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
+    const [presentAlert] = useIonAlert();
+    const [presentToast] = useIonToast();
     // Preferencia GLOBAL (utils/lluviaEstilo.js) — este interruptor prende o
     // apaga la lluvia en TODOS los mini-mapas 3D de la app a la vez (el de
     // aquí abajo y el de cada tarjeta en Mis Parcelas, MecateCard.jsx), no
@@ -48,10 +69,91 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
         establecerLluviaActiva(activo);
     };
 
+    // Dimensionar (calcular) y guardar (persistir) son DOS pasos distintos:
+    // `resultadoCrudo` es lo que devuelve /dimensionar (una simulación, no
+    // cambia nada en la BD hasta que se le da a "Guardar propuesta"). Vive
+    // en estado LOCAL a propósito — reabrir el modal vuelve a mostrar "Falta
+    // dimensionar" aunque la parcela ya tenga un proyecto guardado de antes
+    // (el backend no trae el detalle del último proyecto en la lista de
+    // parcelas); recalcular es gratis y siempre da el dato más fresco.
+    const [resultadoCrudo, setResultadoCrudo] = useState(null);
+    const [calculando, setCalculando] = useState(false);
+    const [guardando, setGuardando] = useState(false);
+    const [guardado, setGuardado] = useState(false);
+    const [error, setError] = useState(null);
+
     if (!parcela) return null;
     // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
-    const p = parcela.propuesta;
+    const p = resultadoCrudo ? resultadoAPropuesta(resultadoCrudo) : parcela.propuesta;
+    const { hsp: hspCalculado, precipitacionMm: precipitacionCalculada } = resultadoCrudo
+        ? resumenClimaticoDe(resultadoCrudo)
+        : { hsp: null, precipitacionMm: null };
     const hectareas = (parcela.areaM2 / 10000).toFixed(2);
+
+    const calcular = async () => {
+        setError(null);
+        setCalculando(true);
+        try {
+            const resultado = await dimensionarParcela(parcela);
+            setResultadoCrudo(resultado);
+            setGuardado(false);
+        } catch (err) {
+            setError(err.data?.error || err.message || 'No se pudo calcular el dimensionamiento.');
+        } finally {
+            setCalculando(false);
+        }
+    };
+
+    const guardar = async () => {
+        if (!resultadoCrudo) return;
+        setError(null);
+        setGuardando(true);
+        // `parcela.id` viene normalizado como "PRC-<id numérico>" (ver
+        // utils/parcelasGuardadas.js) — el backend necesita el numérico.
+        const idNumerico = Number(parcela.id.split('-')[1]);
+        try {
+            await guardarProyecto(idNumerico, resultadoCrudo, parcela.nombre);
+            // Marca la parcela como dimensionada — mismo campo que ya lee
+            // ESTADO_LABEL en parcelasGuardadas.js ('activo' → 'Dimensionado').
+            await actualizarParcelaTrazada(idNumerico, { estado_parcela: 'activo' });
+            // El paso "Dimensiona tu primera parcela" (utils/primerosPasos.js)
+            // depende de los proyectos guardados — sin esto, la campana
+            // seguía marcando el paso pendiente hasta el próximo login.
+            recargarPrimerosPasos();
+            setGuardado(true);
+        } catch (err) {
+            setError(err.data?.error || err.message || 'No se pudo guardar la propuesta.');
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    // Soft delete (recuperable) — mismo endpoint DELETE de siempre, ahora
+    // reversible del lado del backend. La parcela desaparece de "Mis
+    // Parcelas" y solo queda visible en su vista de "Eliminadas"
+    // (MiParcelasPage.jsx), no en Auditoría.
+    const eliminarParcela = () =>
+        presentAlert({
+            header: 'Eliminar parcela',
+            message: `"${parcela.nombre}" pasará a "Eliminadas". Se puede restaurar después.`,
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar',
+                    role: 'destructive',
+                    handler: async () => {
+                        try {
+                            const idNumerico = Number(parcela.id.split('-')[1]);
+                            await borrarParcelaTrazada(idNumerico);
+                            presentToast({ message: 'Parcela eliminada.', duration: 2000, color: 'success' });
+                            onDidDismiss();
+                        } catch (err) {
+                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                        }
+                    },
+                },
+            ],
+        });
 
     return (
         <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
@@ -59,6 +161,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                 <IonToolbar>
                     <IonTitle>{parcela.nombre}</IonTitle>
                     <IonButtons slot="end">
+                        <IonButton color="danger" onClick={eliminarParcela} aria-label="Eliminar parcela">
+                            <IonIcon slot="icon-only" icon={trashOutline} />
+                        </IonButton>
                         <IonButton onClick={onDidDismiss}>
                             <IonIcon slot="icon-only" icon={close} />
                         </IonButton>
@@ -149,7 +254,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                         <IonItem>
                             <IonIcon slot="start" icon={sunnyOutline} color="warning" />
                             <IonLabel>HSP promedio</IonLabel>
-                            <IonNote slot="end">{parcela.hsp} h/día</IonNote>
+                            <IonNote slot="end">{(hspCalculado ?? parcela.hsp) != null ? `${hspCalculado ?? parcela.hsp} h/día` : 'Sin dato'}</IonNote>
                         </IonItem>
                         {/* Precipitación de temporada de lluvias — el mismo dato
                             que ya usa el backend para calcular el déficit
@@ -160,7 +265,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                         <IonItem>
                             <IonIcon slot="start" icon={rainyOutline} color="primary" />
                             <IonLabel>Precipitación</IonLabel>
-                            <IonNote slot="end">{parcela.precipitacionMm} mm/mes</IonNote>
+                            <IonNote slot="end">{(precipitacionCalculada ?? parcela.precipitacionMm) != null ? `${precipitacionCalculada ?? parcela.precipitacionMm} mm/mes` : 'Sin dato'}</IonNote>
                         </IonItem>
                         {/* Descartada — LLUVIA_HABILITADA en utils/lluviaEstilo.js.
                             Era un adorno (no dato), y tras varias rondas de
@@ -191,28 +296,193 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                             <IonLabel>Paneles</IonLabel>
                             <IonNote slot="end">{p.numPaneles} uds</IonNote>
                         </IonItem>
-                        <IonItem lines="none">
+                        <IonItem lines={resultadoCrudo ? 'full' : 'none'}>
                             <IonIcon slot="start" icon={hardwareChipOutline} color="medium" />
-                            <IonLabel>Bomba recomendada</IonLabel>
+                            {/* "de referencia", no "recomendada": este
+                                renglón existe para poder poner UN precio en
+                                el presupuesto (la más barata de las que
+                                cumplen), no para señalar qué comprar — esa
+                                lista completa va más abajo. */}
+                            <IonLabel>Bomba de referencia</IonLabel>
                             <IonNote slot="end">{p.bomba}</IonNote>
                         </IonItem>
+                        {/* Recalcular siempre está disponible (la simulación no
+                            persiste nada); "Guardar propuesta" solo aparece con
+                            un cálculo fresco EN ESTA sesión — es la acción
+                            aparte que sí escribe en la base (pedido explícito:
+                            dimensionar y guardar no son lo mismo). */}
+                        {resultadoCrudo && (
+                            <IonItem lines="none">
+                                <IonButton
+                                    slot="start"
+                                    fill="clear"
+                                    size="small"
+                                    disabled={calculando}
+                                    onClick={calcular}
+                                >
+                                    <IonIcon slot="start" icon={calculando ? undefined : calculatorOutline} />
+                                    {calculando ? <IonSpinner name="dots" /> : 'Recalcular'}
+                                </IonButton>
+                                <IonButton
+                                    slot="end"
+                                    fill="solid"
+                                    size="small"
+                                    color={guardado ? 'success' : 'primary'}
+                                    disabled={guardando || guardado}
+                                    onClick={guardar}
+                                >
+                                    <IonIcon slot="start" icon={guardado ? checkmarkCircle : saveOutline} />
+                                    {guardando ? <IonSpinner name="dots" /> : (guardado ? 'Guardada' : 'Guardar propuesta')}
+                                </IonButton>
+                            </IonItem>
+                        )}
                     </IonList>
                 ) : (
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Propuesta de dimensionamiento</IonLabel>
                         </IonListHeader>
-                        <IonItem lines="none">
+                        <IonItem lines="full">
                             <IonIcon slot="start" icon={sunnyOutline} color="medium" />
                             <IonLabel className="ion-text-wrap">
                                 Falta dimensionar
                                 <IonNote> Ya tienes el terreno; falta calcular el sistema de riego.</IonNote>
                             </IonLabel>
                         </IonItem>
+                        <IonItem lines="none">
+                            <IonButton
+                                slot="end"
+                                fill="solid"
+                                size="small"
+                                disabled={calculando || !puedeDimensionar(parcela)}
+                                onClick={calcular}
+                            >
+                                <IonIcon slot="start" icon={calculatorOutline} />
+                                {calculando ? <IonSpinner name="dots" /> : 'Dimensionar'}
+                            </IonButton>
+                        </IonItem>
+                        {!puedeDimensionar(parcela) && (
+                            <IonItem lines="none">
+                                <IonIcon slot="start" icon={alertCircleOutline} color="medium" />
+                                <IonNote className="ion-text-wrap">
+                                    Falta superficie o ubicación para poder calcular.
+                                </IonNote>
+                            </IonItem>
+                        )}
                     </IonList>
                 )}
 
-                {/* Inversión + mantenimiento estimado por clima */}
+                {error && (
+                    <IonList inset>
+                        <IonItem lines="none">
+                            <IonIcon slot="start" icon={alertCircleOutline} color="danger" />
+                            <IonNote color="danger" className="ion-text-wrap">{error}</IonNote>
+                        </IonItem>
+                    </IonList>
+                )}
+
+                {/* Equipos que CUMPLEN con el cálculo — no una
+                    recomendación. Señalar un solo equipo como "el que hay
+                    que comprar" es recomendar comercialmente el producto de
+                    un tercero; lo que el cálculo respalda es cuáles
+                    cumplen. Elegir entre ellos es del agricultor y su
+                    técnico. Ver backend/app/calculos/selector.py. */}
+                {p?.opciones?.bombas?.length > 0 && (
+                    <IonList inset>
+                        <IonListHeader>
+                            <IonLabel>Equipos que cumplen</IonLabel>
+                        </IonListHeader>
+                        <IonItem lines="full">
+                            <IonNote className="ion-text-wrap">
+                                Con los datos de tu parcela, estos equipos cubren lo que
+                                necesitas. El sistema no elige por ti: compara precio y
+                                disponibilidad, y confírmalo con tu técnico.
+                            </IonNote>
+                        </IonItem>
+                        {[
+                            ['Bombas', p.opciones.bombas],
+                            ['Paneles', p.opciones.paneles],
+                            ['Controladores', p.opciones.controladores],
+                        ].filter(([, lista]) => lista?.length).map(([titulo, lista], gi, grupos) => (
+                            <IonItem key={titulo} lines={gi === grupos.length - 1 ? 'none' : 'full'}>
+                                <IonLabel className="ion-text-wrap">
+                                    <h3>{titulo} <IonNote>({lista.length})</IonNote></h3>
+                                    <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                        {lista.map((x) => (
+                                            <div key={`${x.id}-${x.modelo}`} style={{ display: 'flex', gap: 8 }}>
+                                                <span style={{ flex: 1, minWidth: 0 }}>
+                                                    {x.marca} {x.modelo}
+                                                </span>
+                                                {x.precio_referencia_mxn != null && (
+                                                    <span className="mono" style={{ whiteSpace: 'nowrap' }}>
+                                                        ${Number(x.precio_referencia_mxn).toLocaleString('es-MX')}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </IonLabel>
+                            </IonItem>
+                        ))}
+                    </IonList>
+                )}
+
+                {/* Dónde comprar cada pieza. La propuesta decía qué equipo
+                    hace falta y cuánto cuesta, pero no dónde conseguirlo —
+                    y sin eso el agricultor se queda con una cifra y ningún
+                    siguiente paso. Los precios vienen por tienda del
+                    catálogo (catalogo.enlace_producto), así que aquí se
+                    enseña el más barato de cada componente. */}
+                {p?.componentes?.length > 0 && (
+                    <IonList inset>
+                        <IonListHeader>
+                            <IonLabel>Dónde comprarlo</IonLabel>
+                        </IonListHeader>
+                        {p.componentes.map(({ etiqueta, producto }, i) => {
+                            const tiendas = (producto.enlaces ?? []).filter((e) => e.url || e.telefono);
+                            return (
+                                <IonItem key={etiqueta} lines={i === p.componentes.length - 1 ? 'none' : 'full'}>
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>{etiqueta}</h3>
+                                        <IonNote>{producto.marca} {producto.modelo}</IonNote>
+                                        {tiendas.length === 0 ? (
+                                            <p style={{ margin: '4px 0 0' }}>
+                                                <IonNote>Todavía no hay tiendas registradas para esta pieza.</IonNote>
+                                            </p>
+                                        ) : (
+                                            <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                                {tiendas.map((e) => (
+                                                    <IonChip
+                                                        key={e.id}
+                                                        outline
+                                                        // Un chip que ES un enlace, no un botón con
+                                                        // onClick: así se puede abrir en otra pestaña,
+                                                        // copiar, y un lector de pantalla lo anuncia
+                                                        // como enlace.
+                                                        href={e.url || `tel:${e.telefono}`}
+                                                        target={e.url ? '_blank' : undefined}
+                                                        rel={e.url ? 'noreferrer noopener' : undefined}
+                                                    >
+                                                        <IonIcon icon={e.url ? openOutline : callOutline} />
+                                                        <IonLabel>
+                                                            {e.tienda}
+                                                            {e.precio_mxn != null && ` · $${Number(e.precio_mxn).toLocaleString('es-MX')}`}
+                                                        </IonLabel>
+                                                    </IonChip>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </IonLabel>
+                                </IonItem>
+                            );
+                        })}
+                    </IonList>
+                )}
+
+                {/* Inversión + mantenimiento estimado por clima. Sin propuesta
+                    ni dato de mantenimiento no hay nada que poner aquí — una
+                    IonList vacía no debe montarse. */}
+                {(p || parcela.mantenimientoDias != null) && (
                 <IonList inset>
                     {p && (
                         <IonItem>
@@ -223,15 +493,21 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                             </IonNote>
                         </IonItem>
                     )}
-                    <IonItem lines="none">
-                        <IonIcon slot="start" icon={buildOutline} color="medium" />
-                        <IonLabel className="ion-text-wrap">
-                            Limpieza de paneles sugerida
-                            <IonNote> (estimada por clima)</IonNote>
-                        </IonLabel>
-                        <IonNote slot="end">cada {parcela.mantenimientoDias} días</IonNote>
-                    </IonItem>
+                    {/* `mantenimientoDias` no lo calcula el backend todavía (no
+                        hay endpoint para eso) — se oculta en vez de enseñar
+                        "cada undefined días" para una parcela real. */}
+                    {parcela.mantenimientoDias != null && (
+                        <IonItem lines="none">
+                            <IonIcon slot="start" icon={buildOutline} color="medium" />
+                            <IonLabel className="ion-text-wrap">
+                                Limpieza de paneles sugerida
+                                <IonNote> (estimada por clima)</IonNote>
+                            </IonLabel>
+                            <IonNote slot="end">cada {parcela.mantenimientoDias} días</IonNote>
+                        </IonItem>
+                    )}
                 </IonList>
+                )}
             </IonContent>
         </IonModal>
     );
