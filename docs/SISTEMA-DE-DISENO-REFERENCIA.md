@@ -71,6 +71,45 @@
 
 7. **Animación liquid glass** para entradas (blur→0, escala que respira). Ver §11.
 
+8. **La translucidez se hace con ALFA, no con `backdrop-filter: blur()`.**
+   El aspecto de vidrio de iOS se consigue con un fondo semitransparente
+   (`color-mix(in srgb, var(--surface-raised) 60%, transparent)` o `rgba()`) más
+   un filo interior de medio píxel por `box-shadow: inset`. Eso es composición
+   alfa: prácticamente gratis, la hace el compositor sin trabajo extra.
+
+   **`backdrop-filter: blur()` es otra cosa y es caro.** Obliga al navegador a
+   (1) sacar una instantánea de todo lo que hay detrás del elemento, (2) pasarle
+   un desenfoque gaussiano —multipaso, no una operación por píxel— y (3)
+   componer el resultado. Y no se paga una vez: se repite **cada vez que cambia
+   el fondo**. Sobre un mapa que se redibuja a 60 fps, eso es 60 desenfoques por
+   segundo, por cada elemento que lo lleve.
+
+   El coste va por **área × frecuencia de cambio del fondo**, así que la regla
+   práctica es:
+
+   | Situación | Qué usar |
+   |---|---|
+   | Cualquier superficie sobre el **mapa** (controles, rótulos, paneles, leyendas) | Alfa. **Nunca `blur()`** — el fondo cambia en cada cuadro |
+   | Algo que **se mueve o se arrastra** | Alfa. El fondo cambia mientras se mueve |
+   | **Muchas instancias** del mismo elemento (un rótulo por vértice) | Alfa. El coste se multiplica por N |
+   | Panel quieto sobre contenido quieto, una sola instancia | `blur()` aceptable si de verdad aporta |
+
+   Ojo con la distinción dentro del propio `backdrop-filter`: `brightness()` y
+   `saturate()` son operaciones por píxel de una sola pasada, mucho más baratas
+   que `blur()`. Siguen obligando a la instantánea del fondo, así que tampoco son
+   gratis, pero son la salida cuando hace falta una **lente** de verdad — un
+   elemento que no puede pintar fondo propio porque taparía lo que tiene detrás
+   (el caso de `.tabpill`: los glifos viven en el shadow DOM de la barra y no hay
+   forma de meter la pastilla por debajo).
+
+   Y no confundir con **`filter: blur()` sobre el propio elemento**, que es lo
+   que usan las entradas liquid glass (§11): ese desenfoca el elemento, no el
+   fondo, dura lo que dura la animación y termina en 0. Ese sí se queda.
+
+   **Antes de escribir un `backdrop-filter: blur()`, prueba primero con alfa.**
+   A tamaño de control —una píldora, un chip, un rótulo— la diferencia visual es
+   mínima y el coste no se parece.
+
 ---
 
 ## 2. Tokens (la única fuente de color/espaciado)
@@ -307,10 +346,27 @@ junto al resto, con variante clara y oscura. Reglas:
 
 **Nunca** usar como separador/decoración de información:
 
-- `·` (punto medio) · `—` (guion largo/em-dash) · `|` (barra) · ` + ` (más suelto)
+- `—` (guion largo/em-dash), tanto separando ideas dentro de una frase como
+  uniendo datos
+- `|` (barra) y ` + ` (más suelto)
 - Runs decorativos: `----`, `····`, `====`, `~~~~`, `####`, `***`
 - Franjas o bordes de color de acento (`border-left` tonado, anillos por estado)
 - `—` como placeholder de "sin dato" → usar texto real ("Sin dato", "No calculado")
+
+**Sí se permiten**, y son los dos únicos:
+
+- **El punto** (`.`). Es la primera opción: donde había un guion largo,
+  normalmente hay dos frases que se leen mejor separadas. "Sin tiendas
+  registradas. Nadie puede saber dónde conseguirlo."
+- **El punto medio** (`·`), para unir datos cortos del mismo rango cuando
+  partirlos en frases sería peor: nombres de fuente ("Irradiación Solar ·
+  NASA POWER"), o varios mensajes de validación en una línea. No para separar
+  ideas dentro de una frase; para eso está el punto.
+
+El guion largo se prohíbe y estos dos no por una razón concreta: `—` no está en
+el teclado de nadie, obliga a leer una pausa que el punto ya marca, y como
+"sin dato" es un glifo que hay que conocer para entender. El punto y el punto
+medio se leen sin aprender nada.
 
 **Excepción:** cuando el signo **es parte del dato real** (coordenadas
 `-89.6237`, temperaturas `-2 °C`, signos matemáticos). Ahí el `+`/`-` se conserva.
@@ -798,6 +854,12 @@ cuenta.
   El CSS propio se limita a posicionar; el aspecto sale de los tokens.
 - **El estilo del mapa acompaña al tema:** las capas base (`mapBaseLayers.js`)
   tienen variante clara y oscura, y cambian cuando `ThemeContext` cambia.
+- **Nada de `backdrop-filter: blur()` sobre el mapa.** Es el peor caso posible
+  de §1.8: el fondo se redibuja en cada cuadro mientras se hace paneo, zoom o se
+  gira la cámara, así que el desenfoque se recalcula entero 60 veces por segundo
+  y por cada elemento que lo lleve. Los controles, rótulos, paneles y leyendas
+  flotantes se hacen **translúcidos con alfa** y un filo interior. Se ven igual y
+  no cuestan nada.
 - **Marcador de punto: `--map-marker` (terracota mate).** La imagen satelital es
   mayormente **verde** (vegetación), así que un marcador verde (secondary) se
   camufla. Se usa un terracota mate, cálido y de alto contraste contra el verde,
@@ -973,6 +1035,7 @@ Además:
 - [ ] ¿Escritorio: ancho máximo legible, no una tira estirada?
 - [ ] ¿Entrada `lq-enter`/`lq-stagger`; datos después de la animación?
 - [ ] ¿Respeta `prefers-reduced-motion`, `--fx-blur` y la escala de texto (todo en `rem`)?
+- [ ] ¿La translucidez se logra con **alfa** y no con `backdrop-filter: blur()`? (§1.8 — y sobre el mapa, nunca)
 - [ ] ¿Estados vacío/carga(skeleton)/offline cubiertos, con altura fija sin salto?
 - [ ] ¿Textos en español, humanos y sin códigos crudos?
 - [ ] ¿Se ve bien en **los dos modos** (iOS y Material)? Se alternan con `MODO_UI` en `main.jsx` (§14)

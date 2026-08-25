@@ -22,6 +22,33 @@ export default defineConfig({
     // uno: si Vite cambia de puerto, el teléfono deja de conectar y el síntoma
     // es una pantalla en blanco sin ningún mensaje que lo explique.
     port: 5173,
+
+    // ── Proxy del API: que el navegador vea UN SOLO origen ────────────────────
+    // Sin esto, la app se sirve desde Vite (p. ej. :5174) y el API vive en
+    // :5000, así que el navegador ve dos sitios distintos. Con
+    // `JWT_COOKIE_SAMESITE = "Lax"` (backend/config.py, el valor de desarrollo)
+    // eso significa que las cookies de sesión se RECHAZAN — literalmente:
+    //
+    //   Cookie "access_token_cookie" has been rejected because it is in a
+    //   cross-site context and its "SameSite" is "Lax" or "Strict".
+    //
+    // Y era peor de lo que parecía porque dependía de cómo escribieras la URL:
+    // entrando por `http://localhost:5174` coincidía con el `localhost:5000` del
+    // API y funcionaba; entrando por `http://127.0.0.1:5174` ya no, porque para
+    // las cookies `127.0.0.1` y `localhost` son sitios DISTINTOS aunque sean la
+    // misma máquina. Dos URLs de la misma app, una entra y la otra no.
+    //
+    // Con el proxy, el navegador solo habla con el origen de Vite y es Vite
+    // quien reenvía `/api` al backend. Un origen, cero cross-site, y da igual
+    // por dónde entres — incluida la IP de la red local desde el teléfono, que
+    // es el caso que antes no había forma de hacer funcionar (allí
+    // `localhost:5000` es el propio teléfono, no esta máquina).
+    proxy: {
+      '/api': {
+        target: process.env.VITE_API_TARGET || 'http://localhost:5000',
+        changeOrigin: true,
+      },
+    },
     // SIN `strictPort` a propósito: si algo ocupa el 5173, es preferible que
     // Vite arranque en el siguiente libre a que `npm run dev` falle en seco.
     // Cuando eso pase, la URL buena es la que imprime en la línea "Network:", y
