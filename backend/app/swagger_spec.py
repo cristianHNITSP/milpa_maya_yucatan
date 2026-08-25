@@ -50,11 +50,11 @@ swagger_template = {
             },
             "LoginSchema": {
                 "type": "object",
-                "required": ["email", "password"],
+                "required": ["identificador", "password"],
                 "properties": {
-                    "email": {
+                    "identificador": {
                         "type": "string",
-                        "format": "email",
+                        "description": "Correo o nombre de usuario",
                         "example": "usuario@ejemplo.com"
                     },
                     "password": {

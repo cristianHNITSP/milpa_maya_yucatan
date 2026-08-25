@@ -68,6 +68,23 @@ class BaseConfig:
     # entorno.
     DENUE_TOKEN = os.getenv("DENUE_TOKEN", "PRUEBA")
 
+    # ── Servicios externos ────────────────────────────────────────────────────
+    # Estaban escritos a mano dentro de los módulos que los usan. Aquí se pueden
+    # apuntar a otro proveedor, a un espejo o a un doble de pruebas sin tocar
+    # código — que es la razón de que una URL de servicio sea configuración y no
+    # una constante.
+    DENUE_API_URL = os.getenv(
+        "DENUE_API_URL",
+        "https://www.inegi.org.mx/app/api/denue/v1/consulta/buscar/todos",
+    )
+    NASA_POWER_URL = os.getenv(
+        "NASA_POWER_URL",
+        "https://power.larc.nasa.gov/api/temporal/climatology/point",
+    )
+    # Geolocalización por IP para el registro de sesiones. Servicio gratuito y
+    # sin clave; se puede desactivar dejándolo vacío.
+    GEOIP_API_URL = os.getenv("GEOIP_API_URL", "http://ip-api.com/json")
+
     # ── Relieve (DEM) ──────────────────────────────────────────────────────
     # En prod, Nginx sirve /api/relieve/ directo desde este mismo directorio
     # (ver backend/nginx/nginx.conf) — Flask solo lo necesita para dev local
@@ -90,10 +107,22 @@ class BaseConfig:
     # En producción Nginx ya redirige 80→443; Talisman solo agrega el header HSTS.
     FORCE_HTTPS = os.getenv("FORCE_HTTPS", "false").lower() == "true"
 
+    # ── Correo (SMTP) — aviso de registro ─────────────────────────────────────
+    # Sin MAIL_USERNAME configurado, la tarea de envío (app/tasks.py::
+    # enviar_correo_registro) se omite en silencio (solo log) — así el entorno
+    # de desarrollo no se rompe antes de que se carguen credenciales reales.
+    MAIL_SERVER = os.getenv("MAIL_SERVER", "smtp.gmail.com")
+    MAIL_PORT = int(os.getenv("MAIL_PORT", "587"))
+    MAIL_USE_TLS = os.getenv("MAIL_USE_TLS", "true").lower() == "true"
+    MAIL_USERNAME = os.getenv("MAIL_USERNAME")
+    MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")
+    MAIL_DEFAULT_SENDER = os.getenv("MAIL_DEFAULT_SENDER", MAIL_USERNAME)
+
 
 class DevelopmentConfig(BaseConfig):
     DEBUG = True
     ENABLE_SWAGGER = True
+    ENABLE_ADMIN_PANEL = True
     # Aumentamos límites en dev para ráfagas del simulador (12 meses x click)
     RATELIMIT_DEFAULT = "2000 per day;500 per hour"
     SQLALCHEMY_DATABASE_URI = os.getenv(
@@ -119,6 +148,9 @@ class ProductionConfig(BaseConfig):
     JWT_COOKIE_PARTITIONED = True   # OWASP: CHIPS (Cookies Having Independent Partitioned State)
     # Swagger desactivado salvo opt-in explícito
     ENABLE_SWAGGER = os.getenv("ENABLE_SWAGGER", "false").lower() == "true"
+    # Panel admin (/admin) desactivado salvo opt-in explícito — si se
+    # habilita en prod, restringir la ruta a nivel de Nginx/red interna.
+    ENABLE_ADMIN_PANEL = os.getenv("ENABLE_ADMIN_PANEL", "false").lower() == "true"
     # Rate limiting con Redis en producción (persistente entre reinicios del contenedor)
     # LIMITER_STORAGE_URI = "redis://redis:6379/0"  # habilitar si se agrega Redis
     # CACHE_TYPE = "RedisCache"

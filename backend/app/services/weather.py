@@ -12,7 +12,13 @@ class NASAWeatherClient:
     """
     
     def __init__(self):
-        self.base_url = os.getenv("NASA_POWER_BASE_URL", "https://power.larc.nasa.gov/api/temporal/climatology/point")
+        # `NASA_POWER_URL` es el nombre canónico (config.py); se acepta el antiguo
+        # `NASA_POWER_BASE_URL` para no romper despliegues que ya lo tuvieran.
+        self.base_url = (
+            os.getenv("NASA_POWER_URL")
+            or os.getenv("NASA_POWER_BASE_URL")
+            or "https://power.larc.nasa.gov/api/temporal/climatology/point"
+        )
         self.parameters = os.getenv("NASA_POWER_PARAMETERS", "T2M,T2M_MAX,T2M_MIN,RH2M,WS2M,ALLSKY_SFC_SW_DWN,PRECTOTCORR")
         self.community = os.getenv("NASA_POWER_COMMUNITY", "AG")
 

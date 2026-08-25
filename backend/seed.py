@@ -434,80 +434,109 @@ DATOS_REF = \
 # ─── Catálogo: Controladores
 # (clave_ref, marca, modelo, tipo, voltaje_entrada_v, voltaje_salida_v)
 # tipo ∈ ('inversor','vfd','mppt','directo_dc')
+# (clave_ref, marca, modelo, tipo, voltaje_entrada, voltaje_salida, precio,
+#  proveedor, proveedor_telefono, proveedor_url, riesgo_stock)
+# Precios de SP-PCA30 y EVN-INT corregidos con la investigación de mercado
+# (docs/estudios/catalogo-componentes-solares/README.md): el original traía
+# $5,500 para el Sun Pumps PCA-30M1D (precio real ~$7,600, y el proveedor
+# reporta existencia irregular) y $0.0 para el driver integrado de EVANS
+# (nunca se cargó el precio real).
 CONTROLADORES = [
-    ('INV-120V',  None,              'Inversor senoidal 120V',              'inversor',    'VDC variable', '120 VAC', 4500.0),
-    ('INV-127V',  None,              'Inversor senoidal 127V',              'inversor',    'VDC variable', '127 VAC', 4800.0),
-    ('INV-220V',  None,              'Inversor senoidal 220V',              'inversor',    'VDC variable', '220 VAC', 6500.0),
-    ('INV-230V',  None,              'Inversor senoidal 230V',              'inversor',    'VDC variable', '230 VAC', 6800.0),
-    ('VFD-220T',  'INVT/VEICHI',     'VFD solar 220V trifásico',            'vfd',         '200–800 VDC',  '220 VAC 3φ', 9500.0),
-    ('VFD-230T',  None,              'VFD solar 230V trifásico',            'vfd',         '200–800 VDC',  '230 VAC 3φ', 9800.0),
-    ('MPPT-24V',  'EPEVER/Lorentz',  'Controlador MPPT 24VDC',              'mppt',        '30–60 VDC',    '24 VDC', 3200.0),
-    ('GF-CU200',  'Grundfos',        'CU200/CU202',                         'mppt',        '30–300 VDC',   'N/A (interno)', 8500.0),
-    ('SP-PCA30',  'Sun Pumps',       'PCA-30M1D',                           'mppt',        '12–48 VDC',    '12–30 VDC', 5500.0),
-    ('KOL-72V',   'Kolosal/Connera', 'Controlador Kolosal/Connera 72V MPPT','mppt',        '72–144 VDC',   '72 VDC', 6800.0),
-    ('KOL-48V',   'Kolosal/Connera', 'Controlador Kolosal/Connera 48V MPPT','mppt',        '48–96 VDC',    '48 VDC', 5500.0),
-    ('EVN-INT',   'EVANS',           'Drive/controlador integrado EVANS',   'directo_dc',  '90–360 VDC',   '90–240 VAC', 0.0),
-    ('VICT-120V', 'Victron',         'Victron Phoenix 120V',                'inversor',    'VDC variable', '120 VAC', 5800.0),
+    ('INV-120V',  None,              'Inversor senoidal 120V',              'inversor',    'VDC variable', '120 VAC', 4500.0, None, None, None, False),
+    ('INV-127V',  None,              'Inversor senoidal 127V',              'inversor',    'VDC variable', '127 VAC', 4800.0, None, None, None, False),
+    ('INV-220V',  None,              'Inversor senoidal 220V',              'inversor',    'VDC variable', '220 VAC', 6500.0, None, None, None, False),
+    ('INV-230V',  None,              'Inversor senoidal 230V',              'inversor',    'VDC variable', '230 VAC', 6800.0, None, None, None, False),
+    ('VFD-220T',  'INVT/VEICHI',     'VFD solar 220V trifásico',            'vfd',         '200–800 VDC',  '220 VAC 3φ', 9500.0, None, None, None, False),
+    ('VFD-230T',  None,              'VFD solar 230V trifásico',            'vfd',         '200–800 VDC',  '230 VAC 3φ', 9800.0, None, None, None, False),
+    ('MPPT-24V',  'EPEVER/Lorentz',  'Controlador MPPT 24VDC',              'mppt',        '30–60 VDC',    '24 VDC', 3200.0, None, None, None, False),
+    ('GF-CU200',  'Grundfos',        'CU200/CU202',                         'mppt',        '30–300 VDC',   'N/A (interno)', 8500.0, 'Comegasa / Morton Pumps (México)', None, 'https://www.comegasa.com.mx/catalogo/bombas-sqflex-grundfos/', False),
+    ('SP-PCA30',  'Sun Pumps',       'PCA-30M1D',                           'mppt',        '12–48 VDC',    '12–30 VDC', 7600.0, 'Novusred (Cancún, distribuidor Sun Pumps para la península de Yucatán)', None, 'https://novusred.com/', True),
+    # KOL-72V/KOL-48V no tienen página propia de producto — la investigación
+    # (docs/estudios/catalogo-componentes-solares/README.md) confirmó que
+    # Kolosal/Connera vende el controlador integrado o empaquetado con la
+    # bomba, no como refacción suelta con ficha independiente. proveedor_url
+    # queda en None a propósito (mejor sin URL que una inventada/rota).
+    ('KOL-72V',   'Kolosal/Connera', 'Controlador Kolosal/Connera 72V MPPT','mppt',        '72–144 VDC',   '72 VDC', 6800.0, 'Kolosal / Connera México (integrado/empaquetado con la bomba. TMS México, Tienda Solar)', None, None, False),
+    ('KOL-48V',   'Kolosal/Connera', 'Controlador Kolosal/Connera 48V MPPT','mppt',        '48–96 VDC',    '48 VDC', 5500.0, 'Kolosal / Connera México (integrado/empaquetado con la bomba. TMS México, Tienda Solar)', None, None, False),
+    ('EVN-INT',   'EVANS',           'Drive/controlador integrado EVANS',   'directo_dc',  '90–360 VDC',   '90–240 VAC', 17128.80, 'Evans México (venta directa)', '800 00 38267', 'https://evans.com.mx/', False),
+    ('VICT-120V', 'Victron',         'Victron Phoenix 120V',                'inversor',    'VDC variable', '120 VAC', 5800.0, None, None, None, False),
 ]
 
-# ─── Catálogo: Bombas (Fuente: Selector_Automatico_Bombas.xlsx / BaseDatos)
+# ─── Catálogo: Bombas (Fuente: Selector_Automatico_Bombas.xlsx / BaseDatos,
+#     corregido con la investigación de mercado real —
+#     docs/estudios/catalogo-componentes-solares/README.md, 2026-08-24)
 # (clave, marca, modelo, alimentacion, tipo_motor, controlador_recomendado,
-#  controlador_ref, fv_min_kwp, fv_max_kwp, protecciones, observaciones)
+#  controlador_ref, fv_min_kwp, fv_max_kwp, protecciones, observaciones,
+#  precio, tipo_bomba, profundidad_max_m, proveedor, proveedor_telefono,
+#  proveedor_url, riesgo_stock)
+#
+# `tipo_bomba`/`profundidad_max_m` corregidos contra ficha técnica real
+# donde se encontró (ver el reporte para fuentes exactas). Donde la
+# investigación quedó SIN CONFIRMAR (ej. varios HYUNDAI "HYWP..." que
+# podrían ser sumergibles de hasta 80 m pero no se pudo verificar si el
+# catálogo trae el SKU exacto), se dejó el valor conservador anterior a
+# propósito: subestimar una bomba es una oportunidad perdida, sobreestimarla
+# es una instalación imposible — ante la duda, se elige lo primero.
+# EVANS AQUA-60W (bomba de acuario de 60W, no de riego) y FRANKLIN ELECTRIC
+# C1 (bomba de cisterna, no de pozo profundo) se ELIMINARON del catálogo —
+# ver "Eliminar" en el reporte.
 BOMBAS = [
-    # (clave, marca, modelo, alimentacion, tipo_motor, controlador_recomendado, controlador_ref, fv_min_kwp, fv_max_kwp, protecciones, observaciones, precio)
-    ('AQUA PAK | 05N-H/111522F', 'AQUA PAK', '05N-H/111522F', '115 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'VICT-120V', 1.0, 2.0, 'Termomagnético, DPS, flotador', 'Bomba AC convencional.', 6399.0),
-    ('AQUA PAK | 1 HP', 'AQUA PAK', '1 HP', '127 VAC', 'AC monofásico', 'Inversor senoidal 127V', 'INV-127V', 1.5, 2.5, 'Protección térmica + nivel', 'Úsese con banco DC estable.', 8999.0),
-    ('AQUA PAK | MAX15-H/12303H', 'AQUA PAK', 'MAX15-H/12303H', '230 VAC', 'AC por confirmar', 'Inversor 220V o VFD solar', 'INV-220V', 2.0, 4.0, 'DPS + protección bomba', 'Confirmar motor monofásico/trifásico.', 8799.0),
-    ('EVANS | AQUA-60W', 'EVANS', 'AQUA-60W', '127 VAC', 'AC monofásico', 'Inversor pequeño 120/127V', 'INV-127V', 0.5, 1.0, 'Fusible + flotador', 'Uso doméstico/ligero.', 8690.0),
-    ('EVANS | SD4100ME300G3', 'EVANS', 'SD4100ME300G3', '90–360 VDC / 90–240 VAC', 'Híbrido DC/AC', 'Controlador integrado', 'EVN-INT', 1.5, 2.5, 'Sensor de nivel + seco', 'Acepta DC y AC.', 12965.0),
-    ('EVANS | 5 HP', 'EVANS', '5 HP', '220 VAC', 'AC trifásico', 'VFD solar para bombeo', 'VFD-220T', 4.0, 7.0, 'VFD + térmica + DPS', 'Ideal para motor trifásico.', 10988.0),
-    ('EVANS | AQUA-7457W', 'EVANS', 'AQUA-7457W', '220 VAC', 'AC alta potencia', 'VFD solar 220V trifásico', 'VFD-220T', 6.0, 10.0, 'Sobrecarga + presión + DPS', 'Confirmar motor antes de dimensionar.', 20689.0),
-    ('FRANKLIN ELECTRIC | C1', 'FRANKLIN ELECTRIC', 'C1', '127 VAC', 'AC monofásico', 'Inversor senoidal 127V', 'INV-127V', 1.0, 2.0, 'Protección térmica', 'Bomba AC convencional.', 4499.0),
-    ('HYUNDAI | HYW500G', 'HYUNDAI', 'HYW500G', '110 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 1.5, 'Fusible + flotador', 'Uso ligero.', 2682.0),
-    ('HYUNDAI | HYWSA1000', 'HYUNDAI', 'HYWSA1000', '115 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 2.0, 'Protección térmica', 'No recomendable para solar directo.', 3362.0),
-    ('HYUNDAI | HYWP1500', 'HYUNDAI', 'HYWP1500', '220 VAC', 'AC por confirmar', 'Inversor/VFD según motor', 'INV-220V', 2.0, 3.0, 'DPS + térmico', 'Verificar tipo de motor.', 4540.0),
-    ('HYUNDAI | HYWP3020', 'HYUNDAI', 'HYWP3020', '220 VAC', 'AC trifásico', 'VFD solar 220V', 'VFD-220T', 3.0, 5.0, 'Protección VFD + DPS', 'Bombeo solar trifásico.', 6090.0),
-    ('IGOTO | TBA69', 'IGOTO', 'TBA69', '110 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 1.5, 'Fusible + nivel', 'Uso básico.', 3199.0),
-    ('IUSA | XKS-750PW', 'IUSA', 'XKS-750PW', '127 VAC', 'AC monofásico', 'Inversor senoidal 127V', 'INV-127V', 1.0, 2.0, 'Protección térmica', 'Baja eficiencia solar.', 1799.0),
-    ('Renovables del Sur | RS2460', 'Renovables del Sur', 'RS2460', '24 VDC', 'DC 24V', 'Controlador MPPT 24V', 'MPPT-24V', 0.3, 0.8, 'Nivel + fusible', 'Sistema solar puro pequeña escala.', 4669.0),
-    ('Truper | BOS-1-1/2SP', 'Truper', 'BOS-1-1/2SP', '120 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 2.0, 'Protección térmica', 'Comercial.', 1735.0),
-    ('GRUNDFOS | 3 SQF-3', 'GRUNDFOS', '3 SQF-3', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada.', 45630.0),
-    ('GRUNDFOS | 6 SQF-3', 'GRUNDFOS', '6 SQF-3', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada.', 45630.0),
-    ('GRUNDFOS | 11 SQF 2', 'GRUNDFOS', '11 SQF 2', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada.', 45630.0),
-    ('GRUNDFOS | 25 SQF 3', 'GRUNDFOS', '25 SQF 3', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada.', 45630.0),
-    ('GRUNDFOS | 40 SQF 5', 'GRUNDFOS', '40 SQF 5', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada.', 45630.0),
-    ('SUN PUMPS | SDS SERIES', 'SUN PUMPS', 'SDS SERIES', '12–30 VDC', 'DC brushless', 'PCA-30M1D', 'SP-PCA30', 0.2, 0.6, 'Seco + fusible', 'Optimizado para solar.', 18000.0),
-    ('SUN PUMPS | SDS-T SERIES', 'SUN PUMPS', 'SDS-T SERIES', '12–30 VDC', 'DC brushless', 'PCA-30M1D', 'SP-PCA30', 0.2, 0.6, 'Seco + fusible', 'Optimizado para solar.', 18000.0),
-    ('ALTAMIRA | KOR4.5', 'ALTAMIRA', 'KOR4.5', '230 VAC', 'AC por confirmar', 'VFD solar si 3φ', 'VFD-230T', 3.0, 6.0, 'VFD + DPS', 'Muy usada en México.', 7600.0),
-    ('ALTAMIRA | KOR2', 'ALTAMIRA', 'KOR2', '230 VAC', 'AC por confirmar', 'Inversor o VFD', 'VFD-230T', 2.0, 4.0, 'Térmico + DPS', 'Verificar motor.', 5400.0),
-    ('KOLOSAL | KOLOS3-95-75-7', 'KOLOSAL', 'KOLOS3-95-75-7', '72 VDC', 'DC 72V', 'Controlador Connera 72V', 'KOL-72V', 1.5, 3.0, 'DC + nivel', 'Solar directo.', 12143.5),
-    ('KOLOSAL | KOLOS3-80-60-7', 'KOLOSAL', 'KOLOS3-80-60-7', '72 VDC', 'DC 72V', 'Controlador Connera 72V', 'KOL-72V', 1.0, 2.5, 'DC + nivel', 'Buen rendimiento.', 11130.2),
-    ('KOLOSAL | KOLOS3-47-40-4', 'KOLOSAL', 'KOLOS3-47-40-4', '48 VDC', 'DC 48V', 'Controlador Connera 48V', 'KOL-48V', 0.8, 2.0, 'Fusible + nivel', 'Ideal pequeña parcela.', 10436.98),
+    # (clave, marca, modelo, alimentacion, tipo_motor, controlador_recomendado, controlador_ref, fv_min_kwp, fv_max_kwp, protecciones, observaciones, precio, tipo_bomba, profundidad_max_m, proveedor, proveedor_telefono, proveedor_url, riesgo_stock)
+    ('AQUA PAK | 05N-H/111522F', 'AQUA PAK', '05N-H/111522F', '115 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'VICT-120V', 1.0, 2.0, 'Termomagnético, DPS, flotador', 'Bomba AC convencional de superficie. SKU exacto sin confirmar en investigación de mercado. Verificar con proveedor.', 6399.0, 'superficie', 7.0, 'Aquatienda.mx / Deriego.com (distribuidores Aqua Pak en México)', None, 'https://aquatienda.mx/collections/marcas-aqua-pak', False),
+    ('AQUA PAK | 1 HP', 'AQUA PAK', '1 HP', '127 VAC', 'AC monofásico', 'Inversor senoidal 127V', 'INV-127V', 1.5, 2.5, 'Protección térmica + nivel', 'Úsese con banco DC estable. Superficie. SKU genérico sin confirmar.', 8999.0, 'superficie', 7.0, 'Aquatienda.mx / Deriego.com (distribuidores Aqua Pak en México)', None, 'https://aquatienda.mx/collections/marcas-aqua-pak', False),
+    ('AQUA PAK | MAX15-H/12303H', 'AQUA PAK', 'MAX15-H/12303H', '230 VAC', 'AC por confirmar', 'Inversor 220V o VFD solar', 'INV-220V', 2.0, 4.0, 'DPS + protección bomba', 'CORREGIDO: es sumergible de pozo profundo (serie MAX, acero inoxidable), no de superficie. Profundidad exacta sin confirmar. 30 m es conservador (la serie MAX suele llegar a 30-60 m).', 8799.0, 'sumergible', 30.0, 'Aquatienda.mx / Deriego.com', None, 'https://aquatienda.mx/products/max15-h-12303h', False),
+    ('EVANS | SD4100ME300G3', 'EVANS', 'SD4100ME300G3', '90–360 VDC / 90–240 VAC', 'Híbrido DC/AC', 'Controlador integrado', 'EVN-INT', 1.5, 2.5, 'Sensor de nivel + seco', 'Acepta DC y AC. Sumergible de pozo profundo, 3 HP, confirmado (evans.com.mx).', 12965.0, 'sumergible', 60.0, 'Evans México (venta directa)', '800 00 38267', 'https://evans.com.mx/equipo-riego-sumergible-100gpm-sd4100me300g3.html', False),
+    ('EVANS | 5 HP', 'EVANS', '5 HP', '220 VAC', 'AC trifásico', 'VFD solar para bombeo', 'VFD-220T', 4.0, 7.0, 'VFD + térmica + DPS', 'Ideal para motor trifásico. Superficie. SKU exacto sin confirmar. Evans sí tiene línea de superficie 5 HP.', 10988.0, 'superficie', 7.0, 'Evans México', '800 00 38267', 'https://evans.com.mx/bombas-de-superficie/residencial.html', False),
+    ('EVANS | AQUA-7457W', 'EVANS', 'AQUA-7457W', '220 VAC', 'AC alta potencia', 'VFD solar 220V trifásico', 'VFD-220T', 6.0, 10.0, 'Sobrecarga + presión + DPS', 'Confirmar motor antes de dimensionar. Superficie. SKU exacto sin localizar en la investigación. Posible error de captura, verificar con proveedor.', 20689.0, 'superficie', 7.0, 'Evans México', '800 00 38267', 'https://evans.com.mx/bombas-de-superficie/residencial.html', False),
+    ('HYUNDAI | HYW500G', 'HYUNDAI', 'HYW500G', '110 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 1.5, 'Fusible + flotador', 'CORREGIDO (investigación 2026-08-24): "HYW500G" no existe como producto independiente en ninguna tienda mexicana. Solo se encontró "HYWP500G" (con P), sumergible confirmado a 56 m. Se trata como el mismo modelo (probable typo de captura sin la P); se recomienda además renombrar la clave a HYWP500G para trazabilidad.', 2682.0, 'sumergible', 56.0, 'Amazon México / Agrocoyote / MercadoLibre', None, 'https://www.amazon.com.mx/s?k=HYWP500G', False),
+    ('HYUNDAI | HYWSA1000', 'HYUNDAI', 'HYWSA1000', '115 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 2.0, 'Protección térmica', 'CORREGIDO: es sumergible agrícola (confirmado, Ferrepat), no de superficie. Su profundidad de ficha real es de solo 8 m.', 3362.0, 'sumergible', 8.0, 'Ferrepat', None, 'https://www.ferrepat.com/sku/bomba-agricola-sumergible-hyundai-hywsa1000-de-1-hp-16500-lh/6780', False),
+    ('HYUNDAI | HYWP1500', 'HYUNDAI', 'HYWP1500', '220 VAC', 'AC por confirmar', 'Inversor/VFD según motor', 'INV-220V', 2.0, 3.0, 'DPS + térmico', 'CORREGIDO (investigación 2026-08-24): SKU exacto confirmado sumergible, 133 m, 1.5 HP (Amazon MX, The Garden Shop Maya, bombasumergible.com.mx). Mismo producto que HYWP1500G.', 4540.0, 'sumergible', 133.0, 'Amazon México / The Garden Shop Maya / bombasumergible.com.mx', None, 'https://www.amazon.com.mx/s?k=HYWP1500', False),
+    ('HYUNDAI | HYWP3020', 'HYUNDAI', 'HYWP3020', '220 VAC', 'AC trifásico', 'VFD solar 220V', 'VFD-220T', 3.0, 5.0, 'Protección VFD + DPS', 'CORREGIDO (investigación 2026-08-24): SKU exacto confirmado sumergible, 80 m, precio real $7,917 MXN (bombasumergible.com.mx, ordena.com). Mismo producto que HYWP3020G.', 7917.0, 'sumergible', 80.0, 'bombasumergible.com.mx / ordena.com', None, 'https://www.bombasumergible.com.mx/', False),
+    ('IGOTO | TBA69', 'IGOTO', 'TBA69', '110 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 1.5, 'Fusible + nivel', 'CORREGIDO: es sumergible tipo "bala" de pozo, 90 m confirmado (Walmart, Tauber). El catálogo la traía como superficie, error de clasificación grave.', 3199.0, 'sumergible', 90.0, 'Walmart México / Tauber / MercadoLibre', None, 'https://www.walmart.com.mx/ip/plomeria-y-bano/bomba-sumergible-tipo-bala-1-hp-igoto-tba69/00750046200739', False),
+    ('IUSA | XKS-750PW', 'IUSA', 'XKS-750PW', '127 VAC', 'AC monofásico', 'Inversor senoidal 127V', 'INV-127V', 1.0, 2.0, 'Protección térmica', 'CORREGIDO: es sumergible de achique/drenado (confirmado), no de superficie. El límite de 7 m de profundidad de inmersión sigue siendo correcto.', 1799.0, 'sumergible', 7.0, 'Walmart México / Hidroymas', None, 'https://www.hidroymas.com/product/bomba-sumergible-xks-750pw-1hp-220v', False),
+    ('Renovables del Sur | RS2460', 'Renovables del Sur', 'RS2460', '24 VDC', 'DC 24V', 'Controlador MPPT 24V', 'MPPT-24V', 0.3, 0.8, 'Nivel + fusible', 'CORREGIDO: es un kit de bombeo solar SUMERGIBLE 24V directo sin batería, hasta 100 m de carga confirmado por el fabricante. El catálogo la traía como superficie/7m, error grave (a esta profundidad con este rango de potencia el caudal cae mucho, ~250 L/h).', 4669.0, 'sumergible', 100.0, 'Renovables del Sur (Guadalajara, tienda propia + MercadoLibre)', None, 'https://renovablesdelsur.com/en/24v-solar-pumps/515-rs-2460-solar-pump-up-to-100mts-24v-8437026190088.html', False),
+    ('Truper | BOS-1-1/2SP', 'Truper', 'BOS-1-1/2SP', '120 VAC', 'AC monofásico', 'Inversor senoidal 120V', 'INV-120V', 1.0, 2.0, 'Protección térmica', 'CORREGIDO: es sumergible de achique/agua sucia (confirmado), no de superficie. El límite de 7 m sigue siendo correcto para este tipo de bomba.', 1735.0, 'sumergible', 7.0, 'Amazon México / Cyberpuerta', None, 'https://www.cyberpuerta.mx/Hogar/Herramientas/Plomeria-y-Griferia/Bombas-de-Agua/Truper-Bomba-Sumergible-BOS-1-1-2SP-233L-min-1-100W-Naranja-Negro.html', False),
+    ('GRUNDFOS | 3 SQF-3', 'GRUNDFOS', '3 SQF-3', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada. Sumergible helicoidal SQFlex, fabricado en San Luis Potosí. Profundidad CORREGIDA (antes 100 m parejo para las 5. La familia varía mucho por modelo, ver KOLOS de abajo el mismo criterio): conservador dentro del rango helicoidal (hasta 250 m según ficha del 6 SQF-3).', 45630.0, 'sumergible', 150.0, 'Comegasa / Morton Pumps (México)', None, 'https://www.comegasa.com.mx/catalogo/bombas-sqflex-grundfos/', False),
+    ('GRUNDFOS | 6 SQF-3', 'GRUNDFOS', '6 SQF-3', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada. Sumergible helicoidal SQFlex. Profundidad CORREGIDA a 200 m (ficha real: hasta 250 m/820 ft, se deja algo conservador).', 45630.0, 'sumergible', 200.0, 'Comegasa / Morton Pumps (México)', None, 'https://thesolarstore.com/products/grundfos-sqflex-6-sqf-3-solar-submersible-pump', False),
+    ('GRUNDFOS | 11 SQF 2', 'GRUNDFOS', '11 SQF 2', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada. Sumergible helicoidal SQFlex. Profundidad CORREGIDA a 120 m (ficha real: hasta 395 ft ≈ 120 m).', 45630.0, 'sumergible', 120.0, 'Comegasa / Morton Pumps (México)', None, 'https://thesolarstore.com/products/grundfos-sqflex-11-sqf-2-solar-submersible-pump', False),
+    ('GRUNDFOS | 25 SQF 3', 'GRUNDFOS', '25 SQF 3', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada. Sumergible centrífugo SQFlex (familia distinta de los helicoidales de arriba, mayor caudal/menor carga). Profundidad ajustada a 150 m. Hay una fuente que sugiere hasta 200 m y otra (menos confiable) solo 15 m según etapas del rotor; verificar con Grundfos antes de subir el valor.', 45630.0, 'sumergible', 150.0, 'Comegasa / Morton Pumps (México)', None, 'https://www.comegasa.com.mx/catalogo/bombas-sqflex-grundfos/', False),
+    ('GRUNDFOS | 40 SQF 5', 'GRUNDFOS', '40 SQF 5', '30–300 VDC', 'DC brushless + inversor interno', 'CU200/CU202', 'GF-CU200', 0.5, 2.5, 'Nivel + seco', 'Electrónica integrada. Sumergible centrífugo SQFlex, el modelo de mayor caudal de la línea. Profundidad ajustada a 100 m. Conservador respecto a los helicoidales por ser centrífugo (más caudal, menos carga).', 45630.0, 'sumergible', 100.0, 'Comegasa / Morton Pumps (México)', None, 'https://www.comegasa.com.mx/catalogo/bombas-sqflex-grundfos/', False),
+    ('SUN PUMPS | SDS SERIES', 'SUN PUMPS', 'SDS SERIES', '12–30 VDC', 'DC brushless', 'PCA-30M1D', 'SP-PCA30', 0.2, 0.6, 'Seco + fusible', 'Optimizado para solar. Sumergible, confirmado disponible en México (Novusred, Cancún. Presencia directa en la península de Yucatán). Profundidad CORREGIDA a 30 m: "SDS SERIES" agrupa varios modelos con rango real de 8 a 45 m, se usa un valor conservador de familia en vez del máximo de la gama.', 18000.0, 'sumergible', 30.0, 'Novusred (Cancún, distribuidor Sun Pumps para la península de Yucatán)', None, 'https://novusred.com/', False),
+    ('SUN PUMPS | SDS-T SERIES', 'SUN PUMPS', 'SDS-T SERIES', '12–30 VDC', 'DC brushless', 'PCA-30M1D', 'SP-PCA30', 0.2, 0.6, 'Seco + fusible', 'Optimizado para solar. Sumergible, misma familia que SDS SERIES ("T" = versión con sensor de temperatura/protección extra). Mismo criterio conservador de profundidad.', 18000.0, 'sumergible', 30.0, 'Novusred (Cancún, distribuidor Sun Pumps para la península de Yucatán)', None, 'https://novusred.com/', False),
+    ('ALTAMIRA | KOR4.5', 'ALTAMIRA', 'KOR4.5', '230 VAC', 'AC por confirmar', 'VFD solar si 3φ', 'VFD-230T', 3.0, 6.0, 'VFD + DPS', 'CORREGIDO: la serie KOR de Altamira es sumergible de pozo profundo (turbina vertical), no de superficie. El catálogo tenía un error grave de clasificación. Profundidad conservadora, verificar ficha exacta del modelo 4.5 HP.', 7600.0, 'sumergible', 40.0, 'Altamira (venta directa, ficha oficial serie KOR. Real, no de un revendedor genérico)', None, 'https://www.bombasaltamira.com.mx/altamira/bombas-sumergibles-kor/', False),
+    ('ALTAMIRA | KOR2', 'ALTAMIRA', 'KOR2', '230 VAC', 'AC por confirmar', 'Inversor o VFD', 'VFD-230T', 2.0, 4.0, 'Térmico + DPS', 'CORREGIDO: mismo caso que KOR4.5. Serie KOR es sumergible de pozo, no de superficie.', 5400.0, 'sumergible', 40.0, 'Altamira (venta directa, ficha oficial serie KOR. Real, no de un revendedor genérico)', None, 'https://www.bombasaltamira.com.mx/altamira/bombas-sumergibles-kor/', False),
+    ('KOLOSAL | KOLOS3-95-75-7', 'KOLOSAL', 'KOLOS3-95-75-7', '72 VDC', 'DC 72V', 'Controlador Connera 72V', 'KOL-72V', 1.5, 3.0, 'DC + nivel', 'Solar directo. Sumergible. NOTA: "KOLOSAL" es la marca comercial; el fabricante real es Connera. Verificar en factura/garantía. Profundidad CORREGIDA a 95 m según ficha técnica real del modelo (antes 90 m, redondeo del catálogo original).', 12143.5, 'sumergible', 95.0, 'Kolosal / Connera México (venta directa + MercadoLibre)', None, 'https://www.aguaequipos.com/products/kolos3-95-75-7-sistema-sumergible-para-aplicaciones-en-bombeo-solar-connera-serie-kolosal-95-m-3-diametro-750-watts-72-vcd', False),
+    ('KOLOSAL | KOLOS3-80-60-7', 'KOLOSAL', 'KOLOS3-80-60-7', '72 VDC', 'DC 72V', 'Controlador Connera 72V', 'KOL-72V', 1.0, 2.5, 'DC + nivel', 'Buen rendimiento. Sumergible. Marca real Connera (ver nota del modelo 95-75-7). Profundidad CORREGIDA a 70 m según ficha técnica real (antes 75 m).', 11130.2, 'sumergible', 70.0, 'TMS México', None, 'https://www.tmsmx.com/bomba-de-agua-solar-connera-kolos3-80-60-7/', False),
+    ('KOLOSAL | KOLOS3-47-40-4', 'KOLOSAL', 'KOLOS3-47-40-4', '48 VDC', 'DC 48V', 'Controlador Connera 48V', 'KOL-48V', 0.8, 2.0, 'Fusible + nivel', 'Ideal pequeña parcela. Sumergible. Marca real Connera (ver nota del modelo 95-75-7). Profundidad CORREGIDA a 45 m según ficha técnica real (antes 50 m).', 10436.98, 'sumergible', 45.0, 'TMS México', None, 'https://www.tmsmx.com/bomba-de-agua-solar-connera-kolos3-47-40-4/', False),
 ]
 
 # ─── Catálogo: Paneles solares de referencia
 # (marca, modelo, potencia_w, tipo_celda, voltaje_mpp_v, corriente_mpp_a,
 #  voltaje_oc_v, corriente_sc_a, eficiencia_pct, area_m2)
+# PERLIGTH PLM-160PT marcado riesgo_stock: es un panel de baja potencia
+# (160W) fuera de la gama que suelen mover los distribuidores mexicanos
+# grandes (mayoría 270W+) — investigación de mercado lo encontró solo en
+# stock irregular/bajo. Ver docs/estudios/catalogo-componentes-solares/.
 PANELES_SOLARES = [
-    # (marca, modelo, potencia_w, tipo_celda, vmpp, impp, voc, isc, eff, area, precio)
-    ('PERLIGTH', 'PLM-160PT', 160, 'Policristalinas', 18.5, 8.65, 22.5, 9.2, 16.5, 1.0, 2469.51),
-    ('Trinasolar', 'ALLMAX TSM-270PT', 270, 'Policristalinas', 31.2, 8.66, 38.4, 9.18, 16.5, 1.64, 3757.04),
-    ('Trinasolar', 'TSM-330PT', 330, 'Policristalinas', 37.1, 8.89, 45.5, 9.39, 17.0, 1.94, 3036.00),
-    ('CSUN', 'Policristalina 275W', 275, 'Policristalinas', 31.5, 8.73, 38.2, 9.25, 16.8, 1.64, 2701.00),
-    ('JASOLAR', 'Policristalina 275W', 275, 'Policristalinas', 31.3, 8.79, 38.3, 9.32, 16.8, 1.64, 2701.69),
-    ('CANADIAN', 'Policristalina 355W', 355, 'Policristalinas', 39.4, 9.02, 46.8, 9.53, 17.9, 1.98, 4158.07),
-    ('JASOLAR', 'Monocristalina 375W', 375, 'Monocristalinas', 40.2, 9.33, 48.5, 9.85, 19.3, 1.94, 4516.89),
-    ('PERLIGTH', 'PLM-280MT', 280, 'Monocristalinas', 31.5, 8.89, 38.6, 9.41, 17.1, 1.64, 2828.33),
-    ('JASOLAR', 'Monocristalina 385W', 385, 'Monocristalinas', 40.5, 9.51, 48.9, 10.0, 19.8, 1.94, 4326.69),
-    ('ERDM', '400W MONOCRISTALINO 72CELDAS', 400, 'Monocristalinas', 41.5, 9.64, 49.5, 10.1, 20.2, 1.98, 3021.35),
-    ('ERDM', '310W POLI', 310, 'Policristalinas', 35.58, 8.47, 42.5, 9.0, 16.0, 1.94, 1837.70),
-    ('TRINA', 'VERTEX 505W', 505, 'Monocristalinas', 43.5, 11.6, 51.5, 12.3, 21.1, 2.4, 5219.42),
-    ('TRINA', 'VERTEX 545W', 545, 'Monocristalinas', 44.5, 12.25, 52.5, 13.0, 21.4, 2.58, 5599.07),
-    ('Inessa', 'FV Certificación UL 380W', 380, 'Monocristalinas', 40.0, 9.5, 48.0, 10.0, 19.5, 1.95, 3200.00),
-    ('JASolar', 'Mono de 540W', 540, 'Monocristalinas', 41.8, 12.92, 50.0, 13.7, 21.0, 2.58, 6600.00),
-    ('Jinko', 'Mono 465w', 465, 'Monocristalinas', 43.1, 10.8, 51.2, 11.4, 20.5, 2.27, 5400.00),
-    ('SOLARSOL', 'Monocristalina 460W', 460, 'Monocristalinas', 42.5, 10.8, 50.5, 11.5, 20.3, 2.27, 5000.00),
-    ('Seraphim', '530 STC', 530, 'Monocristalino', 43.5, 12.2, 51.8, 12.9, 21.0, 2.5, 4992.00),
+    # (marca, modelo, potencia_w, tipo_celda, vmpp, impp, voc, isc, eff, area, precio, riesgo_stock)
+    ('PERLIGTH', 'PLM-160PT', 160, 'Policristalinas', 18.5, 8.65, 22.5, 9.2, 16.5, 1.0, 2469.51, True),
+    ('Trinasolar', 'ALLMAX TSM-270PT', 270, 'Policristalinas', 31.2, 8.66, 38.4, 9.18, 16.5, 1.64, 3757.04, False),
+    ('Trinasolar', 'TSM-330PT', 330, 'Policristalinas', 37.1, 8.89, 45.5, 9.39, 17.0, 1.94, 3036.00, False),
+    ('CSUN', 'Policristalina 275W', 275, 'Policristalinas', 31.5, 8.73, 38.2, 9.25, 16.8, 1.64, 2701.00, False),
+    ('JASOLAR', 'Policristalina 275W', 275, 'Policristalinas', 31.3, 8.79, 38.3, 9.32, 16.8, 1.64, 2701.69, False),
+    ('CANADIAN', 'Policristalina 355W', 355, 'Policristalinas', 39.4, 9.02, 46.8, 9.53, 17.9, 1.98, 4158.07, False),
+    ('JASOLAR', 'Monocristalina 375W', 375, 'Monocristalinas', 40.2, 9.33, 48.5, 9.85, 19.3, 1.94, 4516.89, False),
+    ('PERLIGTH', 'PLM-280MT', 280, 'Monocristalinas', 31.5, 8.89, 38.6, 9.41, 17.1, 1.64, 2828.33, False),
+    ('JASOLAR', 'Monocristalina 385W', 385, 'Monocristalinas', 40.5, 9.51, 48.9, 10.0, 19.8, 1.94, 4326.69, False),
+    ('ERDM', '400W MONOCRISTALINO 72CELDAS', 400, 'Monocristalinas', 41.5, 9.64, 49.5, 10.1, 20.2, 1.98, 3021.35, False),
+    ('ERDM', '310W POLI', 310, 'Policristalinas', 35.58, 8.47, 42.5, 9.0, 16.0, 1.94, 1837.70, False),
+    ('TRINA', 'VERTEX 505W', 505, 'Monocristalinas', 43.5, 11.6, 51.5, 12.3, 21.1, 2.4, 5219.42, False),
+    ('TRINA', 'VERTEX 545W', 545, 'Monocristalinas', 44.5, 12.25, 52.5, 13.0, 21.4, 2.58, 5599.07, False),
+    ('Inessa', 'FV Certificación UL 380W', 380, 'Monocristalinas', 40.0, 9.5, 48.0, 10.0, 19.5, 1.95, 3200.00, False),
+    ('JASolar', 'Mono de 540W', 540, 'Monocristalinas', 41.8, 12.92, 50.0, 13.7, 21.0, 2.58, 6600.00, False),
+    ('Jinko', 'Mono 465w', 465, 'Monocristalinas', 43.1, 10.8, 51.2, 11.4, 20.5, 2.27, 5400.00, False),
+    ('SOLARSOL', 'Monocristalina 460W', 460, 'Monocristalinas', 42.5, 10.8, 50.5, 11.5, 20.3, 2.27, 5000.00, False),
+    ('Seraphim', '530 STC', 530, 'Monocristalino', 43.5, 12.2, 51.8, 12.9, 21.0, 2.5, 4992.00, False),
 ]
 
 # fmt: on
@@ -530,16 +559,16 @@ def seed():
     from datetime import date as _date
 
     print("═" * 55)
-    print("  SEED — Milpa Maya Yucatán")
+    print("  SEED · Milpa Maya Yucatán")
     print("═" * 55)
 
     # ── 1. Fuentes climatológicas ────────────────────────────────
     fuentes_data = [
         dict(clave="INIFAP-IRRAD",
-             nombre="Irradiación Solar por Municipio — INIFAP/CNA Yucatán",
+             nombre="Irradiación Solar por Municipio · INIFAP/CNA Yucatán",
              notas="Promedio histórico HSP (kWh/m²/día) por municipio. SRID 4326."),
         dict(clave="CNA-EVAP",
-             nombre="Evaporación Potencial por Municipio — CNA Yucatán",
+             nombre="Evaporación Potencial por Municipio · CNA Yucatán",
              notas="Promedio mensual evaporación (mm) por municipio."),
         dict(clave="CNA-POZOS-2004",
              nombre="Monitoreo de Pozos CNA Junio 2004",
@@ -558,7 +587,7 @@ def seed():
     # ── 2. Estado Yucatán ────────────────────────────────────────
     pais = Pais.query.filter_by(iso_alpha2="MX").first()
     if not pais:
-        raise RuntimeError("México no encontrado — ejecuta 'flask db upgrade' primero.")
+        raise RuntimeError("México no encontrado. Ejecuta 'flask db upgrade' primero.")
 
     estado = Estado.query.filter_by(cve_ent=31).first()
     if not estado:
@@ -707,13 +736,16 @@ def seed():
     ctrl_id_map: dict[str, int] = {}  # clave_ref → id
     ctrl_created = 0
     for row in CONTROLADORES:
-        clave_ref, marca, modelo, tipo, volt_in, volt_out, precio = row
+        (clave_ref, marca, modelo, tipo, volt_in, volt_out, precio,
+         proveedor, proveedor_telefono, proveedor_url, riesgo_stock) = row
         obj = Controlador.query.filter_by(modelo=modelo).first()
         if not obj:
             obj = Controlador(
                 marca=marca, modelo=modelo, tipo=tipo,
                 voltaje_entrada_v=volt_in, voltaje_salida_v=volt_out,
                 precio_mxn=precio,
+                proveedor=proveedor, proveedor_telefono=proveedor_telefono,
+                proveedor_url=proveedor_url, riesgo_stock=riesgo_stock,
                 activo=True,
             )
             db.session.add(obj)
@@ -722,25 +754,29 @@ def seed():
         ctrl_id_map[clave_ref] = obj.id
     print(f"[8] Controladores: {ctrl_created} creados")
 
-    # ── 9. Bombas (28 modelos) ───────────────────────────────────
+    # ── 9. Bombas (26 modelos, catálogo corregido y ampliado con datos de
+    #      proveedor tras la investigación de mercado —
+    #      docs/estudios/catalogo-componentes-solares/README.md) ──────
+    # [7.5] arriba borra el catálogo completo en cada corrida de seed, así
+    # que esto siempre inserta desde cero (EVANS AQUA-60W y FRANKLIN
+    # ELECTRIC C1 quedaron fuera de BOMBAS y por lo tanto no se reinsertan).
     bombas_created = 0
     for row in BOMBAS:
-        if len(row) == 12:
-            clave, marca, modelo, alim, tipo_motor, ctrl_rec, ctrl_ref, fv_min, fv_max, protec, obs, precio = row
-        else:
-            clave, marca, modelo, alim, tipo_motor, ctrl_rec, ctrl_ref, fv_min, fv_max, protec, obs = row
-            precio = 0.0
+        (clave, marca, modelo, alim, tipo_motor, ctrl_rec, ctrl_ref, fv_min, fv_max,
+         protec, obs, precio, tipo_bomba, profundidad_max_m,
+         proveedor, proveedor_telefono, proveedor_url, riesgo_stock) = row
 
-        if Bomba.query.filter_by(clave=clave).first():
-            continue
         obj = Bomba(
             clave=clave, marca=marca, modelo=modelo,
             alimentacion=alim, tipo_motor=tipo_motor,
+            tipo_bomba=tipo_bomba, profundidad_max_m=profundidad_max_m,
             controlador_recomendado=ctrl_rec,
             controlador_id=ctrl_id_map.get(ctrl_ref),
             fv_min_kwp=fv_min, fv_max_kwp=fv_max,
             protecciones=protec, observaciones=obs,
             precio_mxn=precio,
+            proveedor=proveedor, proveedor_telefono=proveedor_telefono,
+            proveedor_url=proveedor_url, riesgo_stock=riesgo_stock,
             activo=True,
         )
         db.session.add(obj)
@@ -750,29 +786,106 @@ def seed():
     # ── 10. Paneles solares ──────────────────────────────────────
     paneles_created = 0
     for row in PANELES_SOLARES:
-        marca, modelo, potencia_w, tipo_celda, vmpp, impp, voc, isc, eff, area, precio = row
+        (marca, modelo, potencia_w, tipo_celda, vmpp, impp, voc, isc, eff, area,
+         precio, riesgo_stock) = row
         if PanelSolar.query.filter_by(modelo=modelo).first():
             continue
         obj = PanelSolar(
             marca=marca, modelo=modelo, potencia_w=potencia_w,
             tipo_celda=tipo_celda, voltaje_mpp_v=vmpp, corriente_mpp_a=impp,
             voltaje_oc_v=voc, corriente_sc_a=isc,
-            eficiencia_pct=eff, area_m2=area, precio_mxn=precio, activo=True,
+            eficiencia_pct=eff, area_m2=area, precio_mxn=precio,
+            riesgo_stock=riesgo_stock, activo=True,
         )
         db.session.add(obj)
         paneles_created += 1
     print(f"[10] Paneles solares: {paneles_created} creados")
 
-    print(f"[10] Paneles solares: {paneles_created} creados")
+    # ── 11. Cultivos ──────────────────────────────────────────────
+    # Antes vivían SOLO en el frontend (frontend/src/utils/cultivos.js) —
+    # mismos 6, mismo `color` (el chip con el que se pintan en el pintor de
+    # mecates). `kc_medio` es el valor que ya usaba el frontend (fase de
+    # mayor consumo, la que manda al dimensionar); `kc_inicial`/`kc_final`
+    # son aproximaciones de FAO-56 (Allen et al., tabla 12) para el cultivo
+    # más parecido — el frontend nunca los necesitó porque solo usaba el
+    # Kc medio.
+    from app.parcelas.models import Cultivo, MetodoRiego
+    # `0001_initial_schema.py` ya sembró 4 cultivos base (`maiz`, `horta`,
+    # `frutal`, `pastizal`) SIN kc/color — 3 de ellos son el mismo cultivo
+    # que ya vivía en el frontend, solo con otra `clave`. Se completan esos
+    # 3 con UPDATE (no se duplican con una clave nueva) y se agregan de
+    # ALTA los 3 que de verdad son nuevos.
+    CULTIVOS_A_COMPLETAR = [
+        # (clave YA EXISTENTE, kc_inicial, kc_medio, kc_final, color)
+        ("maiz",   0.30, 1.20, 0.35, "#e0a32e"),
+        ("horta",  0.70, 1.05, 0.95, "#4a9b7f"),
+        ("frutal", 0.50, 0.95, 0.70, "#8a6ea8"),
+    ]
+    cultivos_completados = 0
+    for clave, kc_i, kc_m, kc_f, color in CULTIVOS_A_COMPLETAR:
+        obj = Cultivo.query.filter_by(clave=clave).first()
+        if obj and obj.kc_medio is None:
+            obj.kc_inicial, obj.kc_medio, obj.kc_final, obj.color = kc_i, kc_m, kc_f, color
+            cultivos_completados += 1
+    print(f"[11] Cultivos base completados (kc/color): {cultivos_completados}/{len(CULTIVOS_A_COMPLETAR)}")
 
+    CULTIVOS_NUEVOS = [
+        # (clave, nombre, kc_inicial, kc_medio, kc_final, color)
+        ("frijol",         "Frijol",         0.40, 1.15, 0.35, "#7a9b3f"),
+        ("calabaza",       "Calabaza",       0.50, 1.00, 0.80, "#d97b3a"),
+        ("chile_habanero", "Chile habanero", 0.60, 1.05, 0.90, "#c0453f"),
+    ]
+    cultivos_created = 0
+    for clave, nombre, kc_i, kc_m, kc_f, color in CULTIVOS_NUEVOS:
+        obj = Cultivo.query.filter_by(clave=clave).first()
+        if not obj:
+            obj = Cultivo(
+                clave=clave, nombre=nombre,
+                kc_inicial=kc_i, kc_medio=kc_m, kc_final=kc_f,
+                color=color, activo=True,
+            )
+            db.session.add(obj)
+            cultivos_created += 1
+    print(f"[11] Cultivos nuevos: {cultivos_created} creados, {len(CULTIVOS_NUEVOS)-cultivos_created} ya existían")
+
+    # ── 11.1 Métodos de riego ───────────────────────────────────────
+    # Técnica de aplicación de agua — DISTINTO de `Parcela.ciclo_riego`
+    # (régimen temporal/continuo). `aprovechamiento` son eficiencias de
+    # riego estándar (FAO, "Irrigation efficiency"): goteo/microaspersión
+    # con muy poca pérdida, aspersión con pérdida por viento/evaporación,
+    # manual/gravedad con la mayor pérdida.
+    METODOS_RIEGO = [
+        # (clave, nombre, aprovechamiento)
+        ("goteo",          "Goteo",          0.90),
+        ("aspersion",      "Aspersión",      0.75),
+        ("microaspersion", "Microaspersión", 0.85),
+        ("manual",         "Manual",         0.60),
+    ]
+    riego_created = 0
+    for clave, nombre, aprov in METODOS_RIEGO:
+        obj = MetodoRiego.query.filter_by(clave=clave).first()
+        if not obj:
+            obj = MetodoRiego(clave=clave, nombre=nombre, aprovechamiento=aprov, activo=True)
+            db.session.add(obj)
+            riego_created += 1
+    print(f"[11.1] Métodos de riego: {riego_created} creados, {len(METODOS_RIEGO)-riego_created} ya existían")
 
     # ── 12. Roles base ───────────────────────────────────────────
     from app.auth.models import Rol, Usuario, UsuarioRol
     ROLES = [
         ("admin",     "Administrador",  "Acceso total al sistema",       100, True),
         ("tecnico",   "Técnico",        "Gestión de proyectos y parcelas", 50, True),
-        ("consultor", "Consultor",      "Solo lectura de proyectos",       20, True),
     ]
+    # 'consultor' se descartó (2026-08-24): nivel 20, "solo lectura", pero
+    # nunca llegó a tener ningún permiso real distinto de 'agricultor' —
+    # ningún endpoint lo distinguía (consulta_required, el decorador
+    # pensado para eso, no se usaba en ninguna ruta). Rol sin función real,
+    # se quita del todo en vez de dejarlo como placeholder sin usar.
+    # 'agricultor' (nivel 20) — el usuario que traza sus parcelas y
+    # dimensiona su sistema de riego, la audiencia principal de SIMDES —
+    # NO se agrega aquí: ya lo sembró la migración inicial del esquema
+    # (0001_initial_schema.py, junto con 'superadmin'/'lectura'). `rol_map`
+    # abajo lo toma de ahí igual que a cualquier otro.
     rol_map: dict[str, int] = {}  # clave → id
     roles_created = 0
     for clave, nombre, desc, nivel, es_sis in ROLES:
@@ -784,6 +897,11 @@ def seed():
             db.session.flush()
             roles_created += 1
         rol_map[clave] = obj.id
+    # 'agricultor' no está en `ROLES` (ya lo sembró 0001_initial_schema.py)
+    # pero el usuario de desarrollo de abajo sí lo necesita en `rol_map`.
+    agricultor_rol = Rol.query.filter_by(clave="agricultor").first()
+    if agricultor_rol:
+        rol_map["agricultor"] = agricultor_rol.id
     print(f"[12] Roles: {roles_created} creados, {len(ROLES)-roles_created} ya existían")
 
     # ── 13. Usuarios de desarrollo ───────────────────────────────
@@ -794,9 +912,12 @@ def seed():
 
     USUARIOS = [
         # (username, email, password, nombre, apellido, rol_clave)
+        # Sin cuentas demo de consultor/agricultor a propósito (2026-08-24):
+        # 'consultor' se descartó como rol (ver ROLES arriba); 'agricultor'
+        # es la audiencia real de la app (se registra vía /register), no
+        # tiene sentido sembrar una cuenta de prueba con ese rol.
         ("admin",    "admin@milpa.mx",    "admin123",    "Admin",    "Sistema",    "admin"),
         ("tecnico1", "tecnico@milpa.mx",  "tecnico123",  "Técnico",  "Demo",       "tecnico"),
-        ("consultor","consultor@milpa.mx","consultor123","Consultor","Demo",       "consultor"),
     ]
     usuarios_created = 0
     for username, email, pwd, nombre, apellido, rol_clave in USUARIOS:
@@ -828,7 +949,6 @@ def seed():
     print("  Credenciales de acceso:")
     print("  admin@milpa.mx       / admin123")
     print("  tecnico@milpa.mx     / tecnico123")
-    print("  consultor@milpa.mx   / consultor123")
     print("═" * 55)
 
 

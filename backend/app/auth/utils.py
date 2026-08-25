@@ -63,12 +63,29 @@ def get_claims_usuario(usuario_id: int) -> dict:
     return {"rol": mejor.rol.clave, "nivel": mejor.rol.nivel}
 
 
-def generate_tokens(usuario_id: int, additional_claims: dict | None = None) -> dict:
+def generate_tokens(
+    usuario_id: int,
+    additional_claims: dict | None = None,
+    refresh_claims: dict | None = None,
+    refresh_expires_delta=None,
+) -> dict:
     """
     Genera access token (con claims de rol) + refresh token.
 
     El access token lleva {sub, rol, nivel} en su payload,
     lo que permite verificar permisos sin consultar BD en cada request.
+
+    `refresh_claims` (p. ej. `{'sid': <Sesion.id>}`) va TAMBIÉN en el
+    refresh token — así una petición autenticada con el access token puede
+    saber a qué fila de `Sesion` pertenece sin depender del jti del refresh
+    (que el access token nunca ve). Si no se pasa, se reutiliza
+    `additional_claims` — normal si el llamador quiere el mismo `sid` en
+    los dos tokens, que es el caso de uso real (ver auth/routes.py).
+
+    `refresh_expires_delta` — cuánto dura el refresh token. `None` (default)
+    usa `JWT_REFRESH_TOKEN_EXPIRES` de la config (90 días). Lo usa
+    login() para "mantener sesión iniciada": sin marcarlo, se pide un
+    refresh corto (ver routes.py) en vez del de 90 días de siempre.
     """
     claims = get_claims_usuario(usuario_id)
     if additional_claims:
@@ -79,5 +96,9 @@ def generate_tokens(usuario_id: int, additional_claims: dict | None = None) -> d
             identity=str(usuario_id),
             additional_claims=claims,
         ),
-        "refresh_token": create_refresh_token(identity=str(usuario_id)),
+        "refresh_token": create_refresh_token(
+            identity=str(usuario_id),
+            additional_claims=refresh_claims if refresh_claims is not None else additional_claims,
+            expires_delta=refresh_expires_delta,
+        ),
     }
