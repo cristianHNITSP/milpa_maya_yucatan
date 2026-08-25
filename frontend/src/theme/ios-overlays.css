@@ -131,11 +131,11 @@ html.ios .lq-fade {
   animation: none !important;
 }
 
-/* Cristal esmerilado tampoco en iOS: superficie sólida, sin backdrop-blur. */
+/* Cristal esmerilado tampoco en iOS: superficie sólida. (El `backdrop-filter`
+   que esta regla anulaba ya no existe en `.lq-glass` — se migró a alfa por
+   §1.8; queda el fondo sólido, que es lo que esta regla decidía de verdad.) */
 html.ios .lq-glass {
   background: var(--surface-solid);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 /* ── Botones de barra de navegación: azul del sistema ────────────────────────

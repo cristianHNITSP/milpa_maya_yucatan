@@ -41,7 +41,7 @@
   0% {
     opacity: 0;
     transform: scale(0.97); /* solo escala: nada se desplaza */
-    filter: blur(var(--fx-blur, 10px));
+    filter: blur(var(--fx-blur, 6px));
   }
   60% {
     opacity: 1;
@@ -84,7 +84,7 @@
   0% {
     opacity: 0;
     transform: scale(0.96);
-    filter: blur(var(--fx-blur, 10px));
+    filter: blur(var(--fx-blur, 6px));
   }
   60% {
     opacity: 1;
@@ -110,7 +110,7 @@
   0% {
     opacity: 0;
     transform: scale(0.96);
-    filter: blur(var(--fx-blur, 10px));
+    filter: blur(var(--fx-blur, 6px));
   }
   60% {
     opacity: 1;
@@ -131,7 +131,7 @@
 @keyframes lq-fade {
   from {
     opacity: 0;
-    filter: blur(calc(var(--fx-blur, 10px) * 0.4));
+    filter: blur(calc(var(--fx-blur, 6px) * 0.4));
   }
   to {
     opacity: 1;
@@ -140,23 +140,26 @@
 }
 
 /* ── Superficie de cristal ───────────────────────────────────────────────────
-   Para overlays sobre contenido (mapa, cabeceras flotantes). El backdrop-filter
-   crea containing-block: no usar en ancestros de elementos position:fixed. */
+   Para overlays sobre contenido (mapa, cabeceras flotantes).
+
+   SIN `backdrop-filter` (§1.8): la translucidez la da el alfa de
+   `--surface-overlay` y ya está. Antes llevaba un desenfoque del fondo, que
+   obliga al navegador a fotografiar lo que hay detrás y pasarle un gaussiano
+   multipaso CADA VEZ que ese fondo cambia — sobre el mapa, en cada cuadro.
+   Efecto secundario que se va de regalo: `backdrop-filter` creaba
+   containing-block y estropeaba cualquier `position: fixed` que colgara
+   dentro. */
 .lq-glass {
   background: var(--surface-overlay);
-  backdrop-filter: blur(calc(var(--fx-blur, 10px) * 1.4)) saturate(1.4);
-  -webkit-backdrop-filter: blur(calc(var(--fx-blur, 10px) * 1.4)) saturate(1.4);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
 
-/* En alto contraste --fx-blur es 0: el cristal pasa a superficie sólida para
-   no quedarse en un translúcido ilegible. */
+/* En alto contraste, superficie SÓLIDA: un translúcido sobre contenido
+   arbitrario no puede garantizar ratio de contraste. */
 .ion-palette-high-contrast .lq-glass {
   background: var(--surface-solid);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   border-color: var(--border-strong);
 }
 

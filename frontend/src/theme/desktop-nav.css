@@ -25,95 +25,242 @@
     display: contents;
 }
 
-@media (min-width: 768px) {
-    /* Shell = fila flex que llena el ion-page. */
-    .tabs-shell {
-        display: flex;
-        position: absolute;
-        inset: 0;
+/* ── Qué depende del ANCHO y qué del ALTO ────────────────────────────────────
+   Un teléfono en horizontal mide más de 768 px de ancho, así que con un corte
+   de solo anchura entraba entero en el armazón de ESCRITORIO —raíl, encabezado
+   de página grande y dos columnas— con 390 px de alto. Se rompía la interfaz
+   completa, no solo el mapa.
+
+   Pero la respuesta tampoco era mandarlo entero al armazón móvil: tumbado, lo
+   que ese teléfono tiene de sobra es ANCHO y lo que le falta es ALTO, y la barra
+   inferior de pestañas es precisamente lo que cobra en alto. El raíl lateral no
+   cuesta ni un píxel de altura. Así que la decisión se parte en dos:
+
+     · TODO el armazón sigue al ancho (este bloque): raíl, encabezado de página
+       y el retiro de la barra inferior y la cabecera móvil. Con 768 px de ancho
+       caben, y cambiar la barra inferior por el raíl DEVUELVE alto en vez de
+       gastarlo. Se probó dejarle la cabecera móvil al teléfono tumbado, para
+       ahorrarle el encabezado grande: el resultado fue tener las dos cosas a la
+       vez —cabecera de móvil y raíl de escritorio— que es medio armazón de cada
+       uno. O se entra al de escritorio o no se entra.
+     · Solo el CONTENIDO en dos columnas exige además `min-height: 32rem`
+       (≈512 px). Eso no es armazón: es cómo se reparte lo que hay dentro, y en
+       390 px de alto una columna partida en dos no se lee.
+
+   Si añades una regla aquí, pregúntate de qué come: si de ancho, va en este
+   bloque; si de alto, en el de abajo. */
+/* Shell = fila flex que llena el ion-page. */
+html.armazon-ancho .tabs-shell {
+    display: flex;
+    position: absolute;
+    inset: 0;
+}
+html.armazon-ancho .tabs-shell__main {
+    display: block;
+    position: relative; /* contenedor de IonTabs (position:absolute) */
+    flex: 1;
+    min-width: 0;
+}
+
+/* Ocultar el tab bar inferior Y el header móvil en escritorio. El título
+   grande colapsable (.app-header-condense) es un patrón de scroll móvil:
+   en escritorio ya está el título grande de .desktop-page-head. */
+html.armazon-ancho .mobile-tab-bar,
+html.armazon-ancho .app-header,
+html.armazon-ancho .app-header-condense {
+    display: none;
+}
+
+/* Encabezado de página en escritorio: título grande + búsqueda.
+   El inset lateral es 16px, NO 20: es el canónico de la app (`ion-list
+   [inset]`, el margen de `ion-card`, los grids de KPI — §5.3–5.4). Con 20
+   el título quedaba 4px por dentro respecto de las cards de debajo, que se
+   veía como un escalón. Si lo cambias, cámbialo en los tres sitios. */
+html.armazon-ancho .desktop-page-head {
+    display: block;
+    padding: 22px 16px 6px;
+    /* Ancla para el botón de refrescar, que va en la esquina del
+       encabezado. `relative` y no un flex en el contenedor: la búsqueda de
+       debajo ocupa el ancho completo y meterla en una fila con el botón
+       cambiaría el layout, que está dado por bueno. Posicionando solo el
+       botón, nada más se mueve. */
+    position: relative;
+}
+
+/* Refrescar, a la altura del título y pegado al borde derecho — el sitio
+   donde lo ponen las apps de escritorio. Ver AppLayout.jsx: en móvil no se
+   monta, allí el gesto de arrastrar hace este trabajo. */
+html.armazon-ancho .desktop-page-head__refrescar {
+    position: absolute;
+    top: 18px;
+    inset-inline-end: 12px;
+    margin: 0;
+}
+html.armazon-ancho .desktop-page-head h1 {
+    margin: 0 0 10px;
+    font-size: 26px;
+    font-weight: 700;
+}
+html.armazon-ancho .desktop-page-head ion-searchbar {
+    padding: 0;
+    max-width: 440px;
+    --box-shadow: none;
+    --border-radius: 12px;
+}
+
+/* Rail lateral (flex item en flujo, altura completa por stretch). */
+html.armazon-ancho .desktop-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 72px;
+    width: 72px;
+    padding-top: 10px;
+    background: var(--ion-background-color, #fff);
+    border-inline-end: 0.55px solid var(--ion-border-color, rgba(0, 0, 0, 0.12));
+}
+
+/* En temas oscuros el raíl se hundía en el contenido: los dos daban el
+   mismo color y el borde de 0.55px no bastaba para separarlos (ver el
+   comentario largo en PreferenciasMenu.css — misma causa, misma cura).
+   Superficie hundida, igual que el panel de Preferencias, para que las dos
+   superficies de navegación se lean como un mismo plano. */
+html.armazon-ancho.ion-palette-dark .desktop-rail {
+    background: var(--surface-nav);
+    border-inline-end-width: 1px;
+}
+
+/* Botones del rail: pastilla redondeada, icono centrado. */
+html.armazon-ancho .desktop-rail .rail-item {
+    --color: var(--ion-color-medium);
+    --padding-start: 0;
+    --padding-end: 0;
+    --border-radius: 22px;
+    width: 52px;
+    height: 44px;
+    margin: 0;
+}
+html.armazon-ancho .desktop-rail .rail-item ion-icon {
+    font-size: 24px;
+}
+
+/* Activo: color primario + pastilla tintada (estilo WhatsApp). */
+html.armazon-ancho .desktop-rail .rail-item--active {
+    --color: var(--ion-color-primary);
+    --background: rgba(var(--ion-color-primary-rgb), 0.14);
+}
+
+/* Hover sutil en los inactivos. */
+html.armazon-ancho .desktop-rail .rail-item:not(.rail-item--active):hover {
+    --background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.06);
+}
+
+/* Grupo inferior (Preferencias + Perfil) anclado abajo, como WhatsApp. */
+html.armazon-ancho .desktop-rail__bottom {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding-bottom: 10px;
+}
+
+
+/* ── Dos columnas en pantalla ancha ──────────────────────────────────────────
+   Se reportó, y es la otra mitad de por qué la app "se ve Android": en un
+   monitor, cada sección ocupaba el ancho ENTERO y todo caía en una sola columna
+   larguísima. Una fila de lista de 1300 px de ancho con la etiqueta pegada a la
+   izquierda y el valor pegado a la derecha es la forma de un teléfono estirada,
+   no un diseño de escritorio — y hay que barrer la pantalla con la vista para
+   leer un solo dato.
+
+   ── Por qué `columns` y no `grid` ───────────────────────────────────────────
+   Con una rejilla de dos columnas, cada hijo cae en una celda: la lista "Datos
+   personales" a la izquierda y su nota explicativa a la derecha, separada de lo
+   que explica. Con multicolumna el contenido FLUYE — baja por la primera
+   columna y sigue por la segunda—, así que cada nota se queda pegada a su lista,
+   que es lo que se necesita aquí.
+
+   `break-inside: avoid` en los hijos impide que una lista se parta por la mitad
+   entre las dos columnas.
+
+   El corte es 62rem (992 px), el mismo `isDesktop` que usan el raíl lateral y el
+   hook `useBreakpoint`. Por debajo, una sola columna: es lo correcto en un
+   teléfono y en una tableta en vertical, y por eso no se toca nada de lo que ya
+   estaba bien ahí. */
+@media (min-width: 62rem) and (min-height: 32rem) {
+    /* Solo se parte en dos si hay al menos TRES GRUPOS DE DATOS que repartir.
+       Lo que llena una columna es una lista o una tarjeta; lo demás —barras de
+       filtro, rejillas de indicadores, estados vacíos— cruza el ancho entero y
+       no cuenta para nada.
+
+       Contar hijos a secas no servía: Mi Resumen tiene cuatro, pero solo dos
+       son listas, así que se partía en dos y dejaba las dos listas apretadas en
+       la mitad izquierda con la rejilla de indicadores cruzando por encima. Se
+       veía a medias, y con razón.
+
+       `:has(> ion-list:nth-of-type(3))` cuenta LISTAS, no hijos: pide que exista
+       una tercera. Mi Perfil (5) y Administración (4) se parten; Mi Resumen (2)
+       y Mis Parcelas (1), no. */
+    .pagina-columnas:has(> ion-list:nth-of-type(3)),
+    .pagina-columnas:has(> ion-card:nth-of-type(3)) {
+        columns: 2;
+        column-gap: 1rem;
     }
-    .tabs-shell__main {
+
+    /* Nada se parte entre columnas. */
+    .pagina-columnas > * {
+        break-inside: avoid;
+        /* Sin esto, el primer elemento de cada columna arrastra el margen
+           superior de su hermano anterior y las dos columnas empiezan a
+           alturas distintas. */
+        margin-top: 0;
+    }
+
+    /* Lo que manda sobre la página entera CRUZA las dos columnas: la barra de
+       segmentos que cambia de sección, la rejilla de indicadores que ya es
+       multicolumna por su cuenta, y cualquier cabecera. Meterlos en una columna
+       los dejaría a media anchura junto a un hueco. */
+    .pagina-columnas > ion-toolbar,
+    .pagina-columnas > ion-grid,
+    .pagina-columnas > .desktop-page-head,
+    .pagina-columnas > .filtro-pildoras,
+    .pagina-columnas > .col-completa {
+        column-span: all;
+    }
+
+    /* Y todo lo que NO es un grupo de datos. Un estado vacío, un aviso, una nota
+       al pie: son mensajes sobre la pantalla entera, no una de dos columnas.
+       Repartidos, el estado vacío de Mis Parcelas caía a la derecha como si
+       fuera el contenido de esa mitad.
+
+       Se enumera por exclusión —cualquier hijo que no sea lista ni tarjeta—
+       para que una pantalla nueva no tenga que acordarse de marcar nada. */
+    .pagina-columnas > *:not(ion-list):not(ion-card):not(ion-note) {
+        column-span: all;
+    }
+
+    /* Las NOTAS quedan fuera de la regla de arriba. Una nota explica la lista
+       que tiene encima —"tu nombre viene de tu cuenta"— así que tiene que
+       fluir con ella, en su misma columna. Cruzando las dos, el navegador la
+       saca del flujo de columnas y termina montada sobre el grupo que
+       explicaba (visto en Mi Perfil). */
+    .pagina-columnas > ion-note {
         display: block;
-        position: relative; /* contenedor de IonTabs (position:absolute) */
-        flex: 1;
-        min-width: 0;
+        /* Se pega a la lista de arriba: sin esto hereda el margen del bloque
+           siguiente y queda flotando entre dos grupos. */
+        margin-top: -0.25rem;
     }
 
-    /* Ocultar el tab bar inferior Y el header móvil en escritorio. El título
-       grande colapsable (.app-header-condense) es un patrón de scroll móvil:
-       en escritorio ya está el título grande de .desktop-page-head. */
-    .mobile-tab-bar,
-    .app-header,
-    .app-header-condense {
-        display: none;
-    }
-
-    /* Encabezado de página en escritorio: título grande + búsqueda.
-       El inset lateral es 16px, NO 20: es el canónico de la app (`ion-list
-       [inset]`, el margen de `ion-card`, los grids de KPI — §5.3–5.4). Con 20
-       el título quedaba 4px por dentro respecto de las cards de debajo, que se
-       veía como un escalón. Si lo cambias, cámbialo en los tres sitios. */
-    .desktop-page-head {
-        display: block;
-        padding: 22px 16px 6px;
-    }
-    .desktop-page-head h1 {
-        margin: 0 0 10px;
-        font-size: 26px;
-        font-weight: 700;
-    }
-    .desktop-page-head ion-searchbar {
-        padding: 0;
-        max-width: 440px;
-        --box-shadow: none;
-        --border-radius: 12px;
-    }
-
-    /* Rail lateral (flex item en flujo, altura completa por stretch). */
-    .desktop-rail {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 4px;
-        flex: 0 0 72px;
-        width: 72px;
-        padding-top: 10px;
-        background: var(--ion-background-color, #fff);
-        border-inline-end: 0.55px solid var(--ion-border-color, rgba(0, 0, 0, 0.12));
-    }
-
-    /* Botones del rail: pastilla redondeada, icono centrado. */
-    .desktop-rail .rail-item {
-        --color: var(--ion-color-medium);
-        --padding-start: 0;
-        --padding-end: 0;
-        --border-radius: 22px;
-        width: 52px;
-        height: 44px;
-        margin: 0;
-    }
-    .desktop-rail .rail-item ion-icon {
-        font-size: 24px;
-    }
-
-    /* Activo: color primario + pastilla tintada (estilo WhatsApp). */
-    .desktop-rail .rail-item--active {
-        --color: var(--ion-color-primary);
-        --background: rgba(var(--ion-color-primary-rgb), 0.14);
-    }
-
-    /* Hover sutil en los inactivos. */
-    .desktop-rail .rail-item:not(.rail-item--active):hover {
-        --background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.06);
-    }
-
-    /* Grupo inferior (Preferencias + Perfil) anclado abajo, como WhatsApp. */
-    .desktop-rail__bottom {
-        margin-top: auto;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 4px;
-        padding-bottom: 10px;
+    /* Y también cualquier lista que ALBERGUE un panel desplegable. Una lista
+       normal se lee bien a media anchura, pero si de ella sale un formulario
+       —usuarios, catálogo— ese formulario necesita el ancho entero: encajado en
+       una columna, sus campos quedan en tiras estrechas y la mitad derecha de
+       la pantalla se queda vacía mirando.
+       `:has()` lo resuelve sin que ninguna pantalla tenga que acordarse de
+       marcar su lista: si dentro hay un panel, la lista cruza. */
+    .pagina-columnas > ion-list:has(.panel-edicion) {
+        column-span: all;
     }
 }

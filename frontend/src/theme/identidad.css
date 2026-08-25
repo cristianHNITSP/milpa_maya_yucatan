@@ -1,0 +1,392 @@
+/* =============================================================================
+   SIMDES · Capa de IDENTIDAD
+   -----------------------------------------------------------------------------
+   El problema que resuelve, con las palabras con que se reportó: la app "se ve
+   tan nativa que parece un prototipo demo de alguna de ambas marcas. Entonces
+   no tiene personalidad".
+
+   Y es un diagnóstico exacto. Seguir la guía de una plataforma al pie de la
+   letra te da una app que no desentona… y que tampoco es de nadie. Las apps con
+   carácter —WhatsApp es el ejemplo que se puso— no rompen las convenciones de
+   iOS o de Material: las siguen, y encima ponen dos o tres gestos propios que
+   repiten SIEMPRE, en todas partes. Ese "siempre" es lo que se convierte en
+   identidad; usado en dos pantallas sueltas es solo decoración.
+
+   ── Qué hace esta capa ──────────────────────────────────────────────────────
+   No inventa un lenguaje nuevo. Toma el que la app YA tenía suelto en un par de
+   sitios —el medallón de icono tintado, la cabecera de sección en color de
+   marca, el chip tintado— y lo vuelve la norma en todas las pantallas.
+
+   Cuatro gestos, y ninguno pelea con la plataforma:
+
+     1. Las superficies agrupadas tienen BORDE. Un filo finísimo, teñido del
+        verde de marca en vez de gris neutro.
+     2. Los iconos de fila viven en un MEDALLÓN tintado, no sueltos en gris.
+     3. Al tocar una fila, se tiñe de marca — no del gris de fábrica.
+     4. El foco de teclado es un anillo de marca, no el contorno del navegador.
+
+   ── Qué NO toca ─────────────────────────────────────────────────────────────
+   · La barra inferior de iOS (TabPill y ion-tab-bar): terminada, prohibido
+     tocarla — se pidió expresamente.
+   · El mapa y sus superficies flotantes: ya resueltos aparte (§1.8 y §14).
+   · Nada de layout: ni tamaños, ni márgenes, ni rejillas, ni puntos de corte.
+     Todo aquí es color, borde y relleno. La responsividad no se toca porque
+     ninguna regla de este archivo puede moverla.
+
+   Va en un archivo propio y se importa el ÚLTIMO (main.jsx) para que sea fácil
+   de encontrar, de discutir y —si no gusta— de quitar de una sola línea.
+   ========================================================================== */
+
+/* ── 0. Tokens de la capa ─────────────────────────────────────────────────────
+   El filo teñido no es un color nuevo: es el borde de siempre mezclado con el
+   verde de marca. Así sigue el tema —claro, oscuro, deep, alto contraste— sin
+   una segunda paleta que mantener. */
+:root {
+    --id-filo: color-mix(in srgb, var(--ion-color-primary) 14%, var(--border-light));
+    /* El tinte del toque. Muy bajo a propósito: tiene que leerse como "esto
+       responde", no como una selección permanente. */
+    --id-toque: color-mix(in srgb, var(--ion-color-primary) 8%, transparent);
+    --id-foco: color-mix(in srgb, var(--ion-color-primary) 55%, transparent);
+}
+
+/* En temas oscuros el filo se aclara en vez de oscurecerse: sobre fondo oscuro
+   una línea más oscura no existe (misma razón que la escalera de superficies de
+   navegación en PreferenciasMenu.css). */
+.ion-palette-dark {
+    --id-filo: color-mix(in srgb, var(--ion-color-primary) 22%, var(--border));
+}
+
+/* Alto contraste manda sobre la identidad: el filo pasa a ser el borde fuerte
+   del sistema y los tintes desaparecen. Un adorno nunca puede costar
+   legibilidad. */
+.ion-palette-high-contrast {
+    --id-filo: var(--border-strong);
+    --id-toque: transparent;
+    --id-foco: var(--ion-text-color);
+}
+
+/* ── 1. Las superficies agrupadas tienen filo ─────────────────────────────────
+   Era lo que más hacía que todo se viera plano: las listas y las tarjetas
+   flotaban sobre el fondo sin canto, separadas solo por unos pocos puntos de
+   luminancia. Un filo de 1px no las convierte en cajas: les da borde, que es lo
+   que hace que un grupo se lea como grupo.
+
+   `ion-list[inset]` y `ion-card` cubren prácticamente toda la app: Mi Perfil,
+   Preferencias, Mis Parcelas, Mi Resumen, Administración y los modales. */
+/* `.list-inset` y no solo `[inset]`: Ionic React NO refleja la prop `inset`
+   como atributo en el DOM —el elemento sale con `class="list-inset"` y sin
+   `inset=""`—, así que un selector de atributo no casa con nada. Verificado en
+   el navegador: `ion-list[inset]` devolvía cero elementos en pantallas que sí
+   tienen listas inset. Se dejan los dos por si una versión futura sí lo
+   refleja. */
+/* La clase repetida sube la especificidad a (0,2,1). Hace falta: Ionic define
+   el radio de 2px en `.list-ios.list-inset`, que es (0,2,0) y le ganaba a un
+   `ion-list.list-inset` de (0,1,1). Medido: el borde sí entraba pero el radio
+   se quedaba en los 2px de Ionic. */
+ion-list[inset],
+ion-list.list-inset.list-inset,
+ion-card {
+    border: 1px solid var(--id-filo);
+    /* El filo tiene que seguir la FORMA del grupo. La lista inset de Ionic trae
+       un radio propio de 2px, pensado para cuando no hay borde dibujado: con
+       filo, esas esquinas casi vivas contradicen el resto de la app, donde todo
+       lo agrupado es una tarjeta redondeada. Se toma el radio de la escala del
+       tema, así que en iOS y en Material cada uno usa el suyo (§1 de
+       material.css). */
+    border-radius: var(--radius-md);
+    /* Y el contenido se recorta contra esa forma: sin esto, la primera y la
+       última fila pintan sus esquinas cuadradas por encima del filo y se ve un
+       diente en cada punta. */
+    overflow: hidden;
+}
+
+/* En Material la tarjeta ya se separa por elevación (material.css §2): el canto
+   dibujado es recurso de iOS y ahí sobra. */
+html.md ion-card {
+    border: 0;
+}
+
+/* Y la lista de Material va a ANCHO COMPLETO (material.css §3), así que no
+   puede llevar filo a los lados ni esquinas redondeadas: una superficie que
+   toca los dos bordes de la pantalla con borde lateral se ve como una caja mal
+   recortada. Le quedan el canto de arriba y el de abajo, que es justo lo que
+   separa una sección de la siguiente en Material. */
+html.md ion-list[inset],
+html.md ion-list.list-inset.list-inset {
+    border-inline: 0;
+    border-radius: 0;
+}
+
+/* ── 2. El medallón de icono ─────────────────────────────────────────────────
+   El gesto más reconocible de la app, y estaba usado en dos sitios: la fila de
+   cuenta de Preferencias y las tarjetas de Mi Resumen. Aquí pasa a ser lo
+   normal en cualquier fila de lista con icono a la izquierda.
+
+   Se aplica sobre el `ion-icon` con `slot="start"`, que es exactamente el
+   patrón que usan todas las pantallas — así ninguna necesita cambiar su
+   marcado. Los que ya llevan `.ident-ic` a mano quedan fuera (`:not`), o se
+   pintaría un medallón dentro de otro. */
+ion-item ion-icon[slot="start"]:not(.ident-ic):not(.sin-medallon) {
+    box-sizing: content-box;
+    padding: 0.42rem;
+    border-radius: var(--radius-pill);
+    background: var(--tint-primary);
+    /* El color del glifo lo sigue mandando el `color=` de cada pantalla
+       (primary, medium, danger…) — el medallón solo pone el fondo. Así el rojo
+       de "Salir" sigue siendo rojo, sobre un fondo tintado suave. */
+}
+
+/* Los que ya vienen con color de estado llevan su propio fondo, para que el
+   medallón acompañe al glifo en vez de contradecirlo. */
+ion-item ion-icon[slot="start"].ion-color-danger:not(.ident-ic) {
+    background: var(--tint-danger);
+}
+
+ion-item ion-icon[slot="start"].ion-color-success:not(.ident-ic) {
+    background: var(--tint-success);
+}
+
+ion-item ion-icon[slot="start"].ion-color-warning:not(.ident-ic) {
+    background: var(--tint-warning);
+}
+
+/* En alto contraste el medallón desaparece: un fondo tintado bajo un glifo es
+   justo lo que esa paleta quiere quitar de en medio. */
+.ion-palette-high-contrast ion-item ion-icon[slot="start"] {
+    background: transparent;
+    padding: 0;
+}
+
+/* ── 3. El toque se tiñe de marca ─────────────────────────────────────────────
+   Ionic pinta el estado activo de una fila con un gris de sistema. Funciona,
+   pero es el gris de todo el mundo. Con el tinte de marca, cada vez que tocas
+   algo la app te recuerda de qué color es — y es un recuerdo por segundo, no
+   una pantalla decorada. */
+ion-item.ion-activatable {
+    --background-activated: var(--id-toque);
+    --background-activated-opacity: 1;
+    --background-hover: var(--id-toque);
+    --background-hover-opacity: 1;
+}
+
+/* ── 4. El foco de teclado, de marca ──────────────────────────────────────────
+   Quien navega con teclado veía el contorno por defecto del navegador —azul de
+   Chrome, distinto en cada uno—. Un anillo propio es identidad Y accesibilidad
+   en el mismo gesto: se ve mejor y es el mismo en todas partes.
+
+   `:focus-visible` y no `:focus`: solo aparece cuando la navegación es por
+   teclado, nunca al tocar con el dedo o pinchar con el ratón. */
+ion-item.ion-focusable:focus-visible,
+ion-button:focus-visible,
+button:focus-visible,
+a:focus-visible,
+ion-chip:focus-visible,
+ion-segment-button:focus-visible {
+    outline: 2px solid var(--id-foco);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+}
+
+/* ── 5. La cabecera de sección ────────────────────────────────────────────────
+   Ya iba en color de marca; le faltaba el interletrado que la convierte en un
+   rótulo y no en un título más. Es el mismo recurso que usan los rótulos de la
+   app en el mapa y en el panel de avisos, así que aquí solo se está terminando
+   de aplicar algo que ya existía. */
+ion-list-header ion-label {
+    letter-spacing: 0.01em;
+}
+
+/* ── 6. La textura de los surcos ──────────────────────────────────────────────
+   El fondo de la app era un plano de color liso. Eso es lo correcto para una
+   plantilla y lo que hace que cualquier app se vea "de fábrica": no hay nada
+   que mirar entre las tarjetas, así que el ojo solo ve componentes de sistema
+   flotando sobre nada.
+
+   Aquí el fondo pasa a tener SURCOS. Líneas horizontales finísimas, del verde
+   de marca, a una opacidad casi imperceptible — la referencia son los surcos de
+   una milpa vistos desde arriba, que es literalmente lo que la app dibuja en su
+   pantalla principal.
+
+   Tres decisiones que la hacen textura y no rayas:
+
+     · **Casi invisible.** El tinte va al 3.5% sobre el fondo. Si se distingue
+       una línea suelta al mirarla, está mal: tiene que notarse solo cuando
+       falta.
+     · **Sin imagen.** Es un `repeating-linear-gradient`, o sea un solo pintado
+       del compositor. Ni una petición de red, ni un archivo que mantener, ni
+       peso que sumar.
+     · **Separación de 8px.** Más juntas hacen muaré al hacer scroll; más
+       separadas dejan de leerse como trama y se ven como renglones.
+
+   Va en el `ion-content` y no en el `body` porque es lo que de verdad se ve:
+   el body queda tapado por la página entera.
+
+   El selector lleva `.ion-page` delante por especificidad: Ionic declara
+   `--background` dentro del propio componente con `:host`, que pesa (0,1,0) y
+   le gana a un `ion-content` pelado de (0,0,1). Medido: la trama no entraba y
+   el fondo seguía resolviendo al color liso. Con el ancestro son (0,1,1) y
+   gana. */
+.ion-page ion-content {
+    --background:
+        repeating-linear-gradient(
+            to bottom,
+            transparent 0,
+            transparent 7px,
+            color-mix(in srgb, var(--ion-color-primary) 3.5%, transparent) 7px,
+            color-mix(in srgb, var(--ion-color-primary) 3.5%, transparent) 8px
+        ),
+        var(--ion-background-color);
+}
+
+/* En temas oscuros la trama se sube un punto: sobre fondo oscuro el mismo 3.5%
+   se pierde del todo, y un fondo liso vuelve a ser un fondo liso. */
+.ion-palette-dark .ion-page ion-content {
+    --background:
+        repeating-linear-gradient(
+            to bottom,
+            transparent 0,
+            transparent 7px,
+            color-mix(in srgb, var(--ion-color-primary) 7%, transparent) 7px,
+            color-mix(in srgb, var(--ion-color-primary) 7%, transparent) 8px
+        ),
+        var(--ion-background-color);
+}
+
+/* Alto contraste: fondo liso. Cualquier trama bajo el texto es ruido justo para
+   quien activó esa paleta para quitarse ruido de encima. */
+.ion-palette-high-contrast .ion-page ion-content {
+    --background: var(--ion-background-color);
+}
+
+/* El mapa NO lleva surcos: allí el fondo es la foto satelital y la trama se
+   vería como un defecto de la imagen. Mismo criterio para el pintor de mecates
+   y para el diagrama, que ya tienen su propio dibujo. */
+/* El mapa NO lleva surcos: allí el fondo es la foto satelital y la trama se
+   vería como un defecto de la imagen. Tampoco el menú de Preferencias, que ya
+   tiene su propia superficie de navegación (ver PreferenciasMenu.css), ni el
+   pintor de mecates. Doble clase para ganarle al selector de arriba. */
+.ion-page ion-content.map-content,
+.ion-page.map-page ion-content,
+ion-menu ion-content,
+.pintor ion-content {
+    --background: var(--ion-background-color);
+}
+
+ion-menu ion-content.prefs-content {
+    --background: var(--surface-nav, var(--ion-background-color));
+}
+
+/* ── 7. Los números, como en un instrumento ───────────────────────────────────
+   Esta app es de MEDIR: mecates, hectáreas, milímetros, kWp, pesos. Los números
+   son la mitad de lo que se lee en pantalla y estaban en la tipografía del
+   sistema, con anchos distintos por dígito — así una columna de cifras baila y
+   dos cantidades no se pueden comparar de un vistazo.
+
+   `tabular-nums` les da a todos los dígitos el mismo ancho. Es un ajuste de una
+   línea que cambia por completo cómo se leen las tablas y las tarjetas de dato,
+   y es lo que hace que una app de campo se sienta un instrumento y no un
+   folleto. La clase `.mono` ya lo hacía en los sitios donde se aplicó a mano;
+   esto lo vuelve la norma.
+
+   Solo la CIFRA cambia de forma, no la letra: `font-variant-numeric` no toca la
+   tipografía, solo cómo se espacian los dígitos dentro de ella. */
+ion-note,
+ion-badge,
+ion-label h2,
+ion-label h3,
+.kpi__valor,
+.metric__valor {
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── 8. Píldoras de filtro ────────────────────────────────────────────────────
+   Reemplazan a los segmentos anidados. Un `IonSegment` dentro de otro
+   `IonSegment` son dos barras de pestañas apiladas con la misma forma y el
+   mismo subrayado: compiten, y no se ve cuál manda sobre cuál.
+
+   Y es que no son lo mismo. Arriba se NAVEGA entre secciones; en una fila de
+   píldoras se FILTRA qué parte de la sección estás mirando. Al darles formas
+   distintas, la jerarquía se lee sola.
+
+   No es un componente nuevo inventado: es el chip que la app ya usa para contar
+   activos e inactivos, ahora también como control. Por eso encaja — reutiliza un
+   vocabulario existente en vez de traer uno más.
+
+   Se desplaza en horizontal cuando no caben, que es lo que hace cualquier fila
+   de filtros en un teléfono, y sin barra de desplazamiento a la vista. */
+.filtro-pildoras {
+    display: flex;
+    gap: 0.5rem;
+    /* Aire ARRIBA: la fila iba pegada a la barra de secciones y las dos se leían
+       como un solo bloque de navegación, que es justo lo que se quería separar
+       al cambiar el segmento por píldoras. */
+    padding: 1rem 1rem 0.75rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.filtro-pildoras::-webkit-scrollbar {
+    display: none;
+}
+
+.pildora {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex: 0 0 auto;
+    padding: 0.42rem 0.85rem;
+    border: 1px solid var(--id-filo);
+    border-radius: var(--radius-pill);
+    background: var(--surface-solid);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    font-weight: 500;
+    line-height: 1.2;
+    cursor: pointer;
+    /* Sin `translate` (§1.4): lo que cambia al elegir es color y peso, no la
+       posición. */
+    transition:
+        background-color 180ms var(--lq-in, ease),
+        border-color 180ms var(--lq-in, ease),
+        color 180ms var(--lq-in, ease);
+}
+
+.pildora ion-icon {
+    font-size: 1rem;
+}
+
+/* La activa se rellena del tinte de marca — el mismo recurso que §1.2 fija para
+   el estado activo: relleno tintado, nunca una franja ni un borde de acento. */
+.pildora--activa {
+    background: var(--tint-primary);
+    border-color: color-mix(in srgb, var(--ion-color-primary) 35%, transparent);
+    color: var(--tint-primary-fg);
+    font-weight: 600;
+}
+
+/* El conteo, que es la mitad de la información al administrar un catálogo y
+   antes obligaba a entrar en cada pestaña para verlo. En cifra tabular, como el
+   resto de números de la app. */
+.pildora__cuenta {
+    padding-inline-start: 0.15rem;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+
+.pildora--activa .pildora__cuenta {
+    color: inherit;
+    opacity: 0.75;
+}
+
+.pildora:focus-visible {
+    outline: 2px solid var(--id-foco);
+    outline-offset: 2px;
+}
+
+/* Alto contraste: sin relleno tintado, el estado se marca con el borde. */
+.ion-palette-high-contrast .pildora--activa {
+    background: transparent;
+    border-width: 2px;
+    border-color: var(--ion-text-color);
+    color: var(--ion-text-color);
+}

@@ -155,3 +155,71 @@ h2 {
   color: var(--ion-text-color);
 }
 
+
+/* ── El scroll dentro de un modal se queda DENTRO del modal ───────────────────
+   Reportado en el teléfono: al desplazar hacia abajo o hacia arriba dentro de
+   un modal —el de notificaciones, el de elegir municipio, y varios más— la cosa
+   "se buggea" y el menú del navegador intenta ocultarse.
+
+   La causa es el ENCADENAMIENTO del scroll. Cuando el contenido del modal llega
+   a su tope y el dedo sigue, el navegador no se para ahí: pasa el sobrante al
+   siguiente contenedor que pueda desplazarse. En un móvil eso son dos cosas a
+   la vez, y las dos molestan:
+
+     · La hoja de Ionic, que interpreta ese arrastre como "bajar el modal" y
+       empieza a cerrarse a medio scroll.
+     · La página de debajo, cuyo rebote hace que el navegador colapse su barra
+       de direcciones. Al colapsarla cambia la altura del viewport, así que el
+       modal —dimensionado en porcentaje de esa altura— se reajusta de golpe en
+       mitad del gesto. Eso es el salto que se ve.
+
+   `overscroll-behavior: contain` corta el encadenamiento: el sobrante se
+   descarta en vez de propagarse. Dentro del modal el scroll sigue igual, y el
+   gesto de bajar la hoja sigue funcionando desde donde tiene que funcionar —el
+   asa y el borde—, no desde el medio de una lista.
+
+   Va en `::part(scroll)` porque el que se desplaza es ese nodo interno de
+   `ion-content`, no el host. Global a propósito: es un comportamiento del
+   armazón, y arreglarlo modal por modal garantizaba olvidarse de la mitad. */
+ion-modal ion-content::part(scroll) {
+  overscroll-behavior: contain;
+}
+
+/* ── La insignia de la campana no se recorta ─────────────────────────────────
+   Ionic le pone `overflow: hidden` al botón nativo —lo necesita para recortar
+   el destello de Material contra el radio del botón—, y eso se lleva por
+   delante cualquier cosa que asome por fuera. La insignia de avisos asoma por
+   fuera A PROPÓSITO: colgada de la esquina superior del icono es como se marca
+   una campana en cualquier sistema. Metida dentro dejaría de leerse como una
+   insignia y parecería parte del glifo.
+
+   Se destapa SOLO en este botón, no en todos: en el resto ese recorte está
+   haciendo su trabajo. Es icon-only, así que no hay destello que se salga. */
+ion-header .header-avisos::part(native) {
+  overflow: visible;
+}
+
+/* ── Las notas, legibles en las tres paletas ─────────────────────────────────
+   `ion-note` es el renglón gris que explica lo de arriba: la ayuda bajo un
+   campo, el detalle de una opción, el pie de un grupo. Sale por toda la app.
+
+   Ionic le da el color con `--ion-color-step-350`, y un "paso" es por
+   definición un tono CERCANO AL FONDO. Medido en las tres paletas:
+
+     claro   #a7aaa7 sobre #F7F8F2 → 2.40:1
+     oscuro  #5d6463 sobre #131C1E → 2.86:1
+     deep    #606465 sobre #0A1112 → 3.18:1
+
+   Las tres por debajo del 4.5:1 que pide WCAG AA para texto normal, y en las
+   oscuras el resultado es lo que se reportó: un gris casi negro sobre un fondo
+   casi negro, texto que "a pesar de ser blanco está en negro". No es que el
+   paso esté mal calculado —hace justo lo que promete, quedarse cerca del
+   fondo—; es que no sirve para texto que hay que leer.
+
+   `--text-muted` sí está pensado para eso y cada paleta lo declara con su
+   fondo delante: 4.72:1 en claro, 5.63:1 en oscuro, 7.52:1 en deep. Una sola
+   regla, global, porque el fallo era global: cambiarlo nota a nota garantizaba
+   dejarse la mitad. */
+ion-note {
+  --color: var(--text-muted);
+}

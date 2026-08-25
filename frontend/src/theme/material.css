@@ -25,14 +25,29 @@
    ========================================================================== */
 
 /* ── 1. Escala de forma de Material 3 ────────────────────────────────────────
-   MD3 usa esquinas notablemente más redondeadas que iOS. Como los radios son
-   tokens, basta redefinirlos para que TODO el sistema (cards, chips, paneles,
-   sheets, mini-mapas) siga la nueva escala sin tocar un solo componente. */
+   Como los radios son tokens, basta redefinirlos para que TODO el sistema
+   (cards, chips, paneles, sheets, mini-mapas) siga la nueva escala sin tocar un
+   solo componente.
+
+   ── Por qué esta escala BAJÓ, y no es un error ──────────────────────────────
+   Estos valores estuvieron en 12/16/20 con la nota de que "MD3 usa esquinas
+   notablemente más redondeadas que iOS". Comparado con el iOS de manual, es
+   cierto. Pero no comparado con el iOS de ESTA app: aquí la piel de iOS lleva
+   píldoras en casi todo lo flotante y radios de 1.1rem en los globos de aviso,
+   así que con 12/16/20 las dos pieles se veían casi iguales —redondas las dos—
+   y la de Android no se leía como Android (reportado dos veces: "debe verse más
+   puntiagudo", y luego "aún más puntiagudo").
+
+   Bajada a 8/12/16, la diferencia entre pieles se nota de un vistazo sin caer
+   en la esquina viva, que tampoco es MD3. Y como sale de tokens, cambia a la
+   vez en las leyendas, la tarjeta de carga, el panel de trazado y todo lo
+   demás: una sola decisión, no veinte reglas sueltas. */
 html.md {
-    --radius-sm: 12px;
-    --radius-md: 16px;
-    --radius-lg: 20px;
-    /* --radius-pill se queda en 999px: la píldora es igual en ambos. */
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    /* --radius-pill se queda en 999px: la píldora es igual en ambos, y en MD3
+       es la forma correcta de un botón relleno. */
 }
 
 /* ── 2. Superficies: elevación en vez de borde ───────────────────────────────
@@ -252,4 +267,81 @@ html.md ion-modal {
    porque ahí la forma es la que comunica "esto es una etiqueta". */
 html.md ion-chip:not(.chip-tint):not(.map-chip) {
     --border-radius: var(--radius-sm);
+}
+
+/* ── 10. El mapa, en Material ─────────────────────────────────────────────────
+   Todo lo que flota sobre el mapa se diseñó primero para iOS —vidrio, píldoras,
+   filos de medio píxel— y en Android se estaba quedando con esa misma forma,
+   solo que sin el vidrio. Se pidió lo contrario: que Android se vea SUYO, más
+   anguloso.
+
+   La diferencia real entre las dos plataformas aquí no es "más o menos
+   redondeado" a secas, que es fácil de exagerar. Es esto:
+
+     · iOS      → la píldora es la forma por defecto de casi todo lo flotante, y
+                  la superficie es vidrio translúcido con un filo finísimo.
+     · Material → el RECTÁNGULO redondeado es la forma por defecto; la píldora
+                  se reserva a los botones. La superficie es opaca y lo que la
+                  levanta del fondo es la SOMBRA, no un borde (ver §2).
+
+   Los botones se quedan con su píldora también aquí: en MD3 un botón relleno es
+   completamente redondo. Lo que se endereza son las superficies que INFORMAN
+   —rótulos, chips, tarjetas—, que es donde estaba la confusión. */
+
+/* Rótulos de las esquinas del trazado. En iOS son píldoras de vidrio; aquí,
+   fichas rectangulares opacas con elevación. */
+html.md .vertice-rotulo {
+    border-radius: 8px;
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-sm);
+}
+
+/* La primera y la última esquina se distinguen por RELLENO TONAL, no por un
+   anillo alrededor. El anillo de color es recurso de iOS; Material tiñe la
+   propia superficie con el color de estado. */
+html.md .vertice-rotulo--primero,
+html.md .vertice-rotulo--ultimo {
+    background: color-mix(in srgb, var(--map-dibujo, #e8a33d) 20%, var(--surface-solid));
+    box-shadow: var(--shadow-sm);
+}
+
+/* Chips de coordenadas: en MD3 un "assist chip" es un rectángulo de 8dp, no una
+   píldora. */
+html.md .map-chip {
+    border-radius: 8px;
+}
+
+/* Controles del mapa (zoom, brújula, capas) y los del pintor del mini-mapa:
+   superficie opaca elevada, sin el borde de 1px que es el recurso de iOS. */
+html.md .maplibregl-ctrl-group,
+html.md .map-fab-stack,
+html.md .pintor__control {
+    border: 0;
+    box-shadow: var(--shadow-md);
+}
+
+/* "Quitar" y "Partir en 4" dejan de ser píldoras: en Material son botones
+   pequeños de esquina redondeada, no cápsulas. */
+html.md .pintor__control--soltar,
+html.md .pintor__control--expandir {
+    border-radius: 12px;
+}
+
+/* Tarjeta de carga del terreno: es un diálogo, y en MD3 un diálogo lleva la
+   esquina grande de la escala de forma más elevación, sin borde. */
+html.md .map-loading-card {
+    border: 0;
+    border-radius: var(--radius-lg);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-md);
+}
+
+/* Leyendas y panel de trazado: mismas superficies de Material — opacas, sin
+   borde, elevadas. El radio ya lo dan los tokens de la escala de forma (§1). */
+html.md .leyenda-veg,
+html.md .leyenda-raster,
+html.md .trazado-panel {
+    border: 0;
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-md);
 }

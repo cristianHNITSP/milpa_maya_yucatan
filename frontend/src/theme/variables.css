@@ -24,8 +24,25 @@
   --radius-lg: 16px;
   --radius-pill: 999px;
 
-  /* Blur de liquid glass. En alto contraste pasa a 0 (ver el bloque final). */
-  --fx-blur: 10px;
+  /* Desenfoque de las entradas liquid glass (§11): el punto de partida del
+     `filter: blur()` que se va a 0 mientras la pieza cuaja. NO es un
+     `backdrop-filter` — ese no se usa en toda la app, ver §1.8.
+
+     Estuvo en 10 px y se reportó que el efecto pesaba demasiado al entrar y
+     salir de una sección. Y pesaba en los dos sentidos:
+
+       · A la vista — 10 px sobre un panel entero deja los primeros fotogramas
+         completamente ilegibles, así que el cambio se lee como un tirón en vez
+         de como algo que se enfoca.
+       · Y de trabajo — un gaussiano es multipaso y se recalcula en cada
+         fotograma de la animación; el coste sube con el radio y con el área.
+
+     6 px conserva el gesto —se sigue viendo enfocar— y quita las dos cosas.
+     Como es un token, baja a la vez en TODAS las entradas: páginas, overlays
+     del mapa, hojas, controles del pintor y la pantalla de acceso.
+
+     En alto contraste pasa a 0 (ver el bloque final). */
+  --fx-blur: 6px;
 
   /* ── Tipografía ─────────────────────────────────────────────────────────── */
   --ion-font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -225,10 +242,54 @@
   --ion-color-step-950: #1d2527;
   --ion-color-step-1000: #121a1c;
 
-  /* ── Superficies ────────────────────────────────────────────────────────── */
-  --surface-solid: #ffffff;
-  --surface-raised: #fbfcf9;
-  --surface-overlay: rgba(255, 255, 255, 0.72);
+  /* ── Superficies ──────────────────────────────────────────────────────────
+     El fondo de página es crema verdosa (#F7F8F2, o sea rgb 247/248/242) y las
+     tarjetas eran BLANCO PURO. El problema no era cuánto contrastaban sino
+     CÓMO: la diferencia repartida por canal era 8/7/13, casi el doble en el
+     azul, y esa desigualdad es un cambio de TONO — la tarjeta se leía fría
+     sobre una página cálida. De ahí que se reportara como "un contraste
+     bastante significativo, lo veo raro": el ojo no estaba viendo una
+     superficie más clara, estaba viendo otro color.
+
+     Ahora la tarjeta es la misma familia, solo más clara: 6/6/7 de diferencia,
+     pareja en los tres canales. Se sigue distinguiendo del fondo —y el sistema
+     ya le pone borde de 1px y sombra, que es de donde viene de verdad la
+     separación (§5)— pero sin el salto de temperatura.
+
+     El orden se mantiene: página < raised < solid. */
+  --surface-solid: #fdfef9;
+  --surface-raised: #fafbf6;
+  /* Vidrio SIN `backdrop-filter` (§1.8 de la referencia de diseño). El alfa es
+     alto a propósito: sin desenfoque detrás, un velo tenue sobre foto satelital
+     no separa la figura del fondo y el texto se pierde. iOS de verdad usa ~70%
+     PORQUE difumina; sin eso, ~85% es el suelo honesto sobre imagen arbitraria.
+     Sigue dejando ver el mapa, que es de lo que se trataba. */
+  --surface-overlay: rgba(253, 254, 249, 0.85);
+
+  /* ── Material de VIDRIO sobre el mapa (§1.8) ─────────────────────────────
+     Lo que flota encima del mapa —controles, chips, paneles, rótulos— comparte
+     UN material, para que no haya tres lenguajes distintos sobre la misma foto.
+
+     Dos piezas:
+       · `--surface-glass`: el fondo, translúcido (78%). Se ve el mapa a
+         través, que es de lo que se trata, pero se LEE lo que va encima.
+         Estuvo en 60% y se reportó que quedaba "bastante transparente, hasta
+         desapareciendo desde que quitamos el blur" — y es exacto: el
+         desenfoque separaba figura de fondo por sí solo, así que al irse, el
+         mismo alfa dejó de bastar. Sin blur, 78% es donde el material vuelve a
+         leerse como superficie sin dejar de ser vidrio.
+       · `--fx-lente`: `brightness()` + `saturate()` en `backdrop-filter`. NO
+         lleva `blur()` —eso es lo caro, ver §1.8—, pero sí normaliza lo que hay
+         detrás ANTES de mezclarlo: venga playa clara o selva oscura, el
+         resultado cae en un rango previsible y el texto encima siempre
+         contrasta. Sin esto, el glifo se pierde sobre dosel cerrado
+         (reportado con capturas). Son operaciones de una pasada por píxel,
+         mucho más baratas que un gaussiano multipaso.
+
+     En paleta oscura la lente OSCURECE en vez de aclarar, porque ahí el texto
+     de encima va claro. */
+  --surface-glass: color-mix(in srgb, var(--surface-raised) 78%, transparent);
+  --fx-lente: saturate(180%) brightness(1.35);
   --surface-sunken: #eeefe9;
 
   /* ── Texto (jerarquía) ──────────────────────────────────────────────────── */
@@ -381,6 +442,26 @@
   --ion-text-color: #E6E9E3;
   --ion-text-color-rgb: 230, 233, 227;
 
+  /* ── Cromo: tarjetas, filas y barras a las superficies del tema ────────────
+     Estos cuatro YA se mapean en `:root` (arriba del todo), pero hay que
+     REPETIRLOS aquí. Motivo, medido: la paleta oscura de Ionic
+     (@ionic/react/css/palettes/dark.class.css) los redefine bajo
+     `.ion-palette-dark.ios` con `--ion-item-background: #000000` y
+     `--ion-card-background: #1c1c1d`. Ese selector tiene más peso que el
+     `:root` donde estaba nuestro mapeo, así que ganaba Ionic: las tarjetas y
+     las filas de lista salían NEGRAS sobre el fondo verde-gris del tema, que
+     es lo que se reportó ("hay secciones que se ven más oscuras de lo normal").
+
+     Declarados aquí sí ganan: este bloque es `.ion-palette-dark` + dos `:not`,
+     o sea más específico que el de Ionic.
+
+     La paleta Deep ya los repetía por su cuenta (ver más abajo) — precisamente
+     porque allí el problema se había topado antes. */
+  --ion-card-background: var(--surface-solid);
+  --ion-item-background: var(--surface-solid);
+  --ion-toolbar-background: var(--surface-solid);
+  --ion-tab-bar-background: var(--surface-solid);
+
   /* ── Escala de pasos ────────────────────────────────────────────────────── */
   --ion-color-step-0: #131c1e;
   --ion-color-step-50: #1e2628;
@@ -407,8 +488,42 @@
   /* ── Superficies ────────────────────────────────────────────────────────── */
   --surface-solid: #20282a;
   --surface-raised: #2a3334;
-  --surface-overlay: rgba(230, 233, 227, 0.07);
+  /* Vidrio SIN `backdrop-filter` (§1.8 de la referencia de diseño). El alfa es
+     alto a propósito: sin desenfoque detrás, un velo tenue sobre foto satelital
+     no separa la figura del fondo y el texto se pierde. iOS de verdad usa ~70%
+     PORQUE difumina; sin eso, ~85% es el suelo honesto sobre imagen arbitraria.
+     Sigue dejando ver el mapa, que es de lo que se trataba. */
+  --surface-overlay: rgba(42, 51, 52, 0.85);
+
+  /* Ver el bloque de la paleta clara. Aquí la lente oscurece. */
+  --surface-glass: color-mix(in srgb, var(--surface-raised) 78%, transparent);
+  --fx-lente: saturate(180%) brightness(0.55);
   --surface-sunken: #0c1214;
+
+  /* ── Superficie de NAVEGACIÓN (panel de Preferencias y raíl) ───────────────
+     Un plano propio, y por eso un token propio.
+
+     El primer intento fue hundir el panel por debajo de la página. Se midió
+     después y el paso era de 1.09:1 de contraste — o sea, nada: se reportó que
+     "sigo sin ver contraste". Y no era cuestión de afinar el valor: por el lado
+     oscuro no hay recorrido, la página ya está casi en negro, así que bajando
+     el techo son 1.2:1 haga lo que haga.
+
+     Hacia ARRIBA sí hay sitio. De ahí la escalera de tres planos, cada salto
+     por encima de 1.2:1, que es donde un cambio de superficie se empieza a ver
+     de verdad en un tema oscuro:
+
+         página  →  panel (--surface-nav)  →  tarjetas (--surface-nav-item)
+          1.00          1.26                        1.58
+
+     Es la regla de elevación de Material 3 —más alto, más claro— aplicada
+     entera en vez de a medias: si el panel sube, lo que va dentro tiene que
+     subir con él o se queda plano un nivel más adentro.
+
+     En claro NO existe esta escalera: allí la sombra ya separa el panel y estos
+     tonos no hacen falta (probado, y el reporte lo confirmaba). */
+  --surface-nav: #232F31;
+  --surface-nav-item: #303F41;
 
   /* ── Texto ──────────────────────────────────────────────────────────────── */
   --text-strong: #e6e9e3;
@@ -470,6 +585,10 @@
   --surface-solid: var(--ion-background-color);
   --surface-raised: var(--ion-background-color);
   --surface-overlay: var(--ion-background-color);
+  /* Alto contraste manda: un translúcido sobre foto arbitraria no puede
+     garantizar ratio de contraste. Superficie sólida y sin lente. */
+  --surface-glass: var(--ion-background-color);
+  --fx-lente: none;
   --surface-sunken: var(--ion-background-color);
 
   /* Todo el texto al máximo contraste disponible. */
@@ -649,8 +768,20 @@ html[data-theme="deep"]:not(.ion-palette-high-contrast) {
   /* ── Superficies (cards RAISED sobre el fondo) ──────────────────────────── */
   --surface-solid: #18211F;
   --surface-raised: #212B29;
-  --surface-overlay: rgba(255, 255, 255, 0.06);
+  /* Vidrio SIN `backdrop-filter` (§1.8 de la referencia de diseño). El alfa es
+     alto a propósito: sin desenfoque detrás, un velo tenue sobre foto satelital
+     no separa la figura del fondo y el texto se pierde. iOS de verdad usa ~70%
+     PORQUE difumina; sin eso, ~85% es el suelo honesto sobre imagen arbitraria.
+     Sigue dejando ver el mapa, que es de lo que se trataba. */
+  --surface-overlay: rgba(33, 43, 41, 0.85);
+
+  --surface-glass: color-mix(in srgb, var(--surface-raised) 78%, transparent);
+  --fx-lente: saturate(180%) brightness(0.55);
   --surface-sunken: #05090A;
+
+  /* Ver la escalera de navegación en la paleta oscura. */
+  --surface-nav: #1E2A2B;
+  --surface-nav-item: #2C3B39;
 
   /* ── Texto ──────────────────────────────────────────────────────────────── */
   --text-strong: #FFFFFF;
@@ -759,4 +890,41 @@ html[data-theme="deep"]:not(.ion-palette-high-contrast) {
   --ion-color-contrast-rgb: var(--ion-color-descanso-contrast-rgb) !important;
   --ion-color-shade: var(--ion-color-descanso-shade) !important;
   --ion-color-tint: var(--ion-color-descanso-tint) !important;
+}
+
+/* ── Modales: deshacer el atajo de la paleta oscura de Ionic ──────────────────
+   `@ionic/react/css/palettes/dark.class.css` trae esta regla:
+
+       .ion-palette-dark.ios ion-modal {
+           --ion-background-color: var(--ion-background-color-step-100);
+           --ion-toolbar-background: var(--ion-background-color-step-150);
+       }
+
+   O sea: dentro de un modal, cambia el fondo y la barra por dos grises de su
+   escala de pasos. En una app con la paleta por defecto de Ionic tiene sentido
+   —levanta la hoja sobre un fondo negro—, pero aquí rompe el tema: esos pasos
+   se calculan desde el negro de Ionic, no desde nuestro verde-gris, así que el
+   modal salía notablemente más oscuro y más frío que la pantalla que lo abría.
+   Es la otra mitad de lo que se reportó como "secciones más oscuras de lo
+   normal", y la que más se notaba porque el alta de parcela y el panel de
+   avisos son hojas a pantalla completa.
+
+   Aquí se devuelven a los tokens del tema. La elevación de la hoja ya la da
+   `--surface-raised`, que para eso existe, en vez de un gris ajeno a la paleta.
+
+   Va al final del archivo y con el selector calcado —incluida la parte
+   `ion-modal`— porque una declaración sobre el propio elemento gana a la
+   heredada del `html`, por específico que sea aquel: hay que competir en el
+   mismo terreno. */
+.ion-palette-dark.ios ion-modal,
+html[data-theme="deep"] ion-modal {
+    /* El fondo de la hoja, a la superficie ELEVADA del tema — no se puede
+       poner `var(--ion-background-color)` aquí: la propia declaración es la que
+       se estaría leyendo, y una variable que se referencia a sí misma queda
+       inválida. `--surface-raised` es además lo correcto: un modal está por
+       encima de la página, no al mismo nivel. */
+    --ion-background-color: var(--surface-raised);
+    --ion-toolbar-background: var(--surface-solid);
+    --ion-item-background: var(--surface-solid);
+    --ion-card-background: var(--surface-solid);
 }

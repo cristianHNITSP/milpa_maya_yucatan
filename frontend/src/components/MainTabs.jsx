@@ -1,10 +1,14 @@
-import { IonTabs, IonTabBar, IonTabButton, IonIcon, IonLabel, IonRouterOutlet, IonButton } from '@ionic/react';
+import { useState } from 'react';
+import { IonTabs, IonTabBar, IonTabButton, IonIcon, IonBadge, IonLabel, IonRouterOutlet, IonButton } from '@ionic/react';
 import { Route, Redirect, useLocation } from 'react-router';
 import { menuController } from '@ionic/core/components';
 import { useAccessibility } from '../context/AccessibilityContext';
 import { useAuth } from '../context/AuthContext';
 import TabPill from './TabPill';
+import NotificacionesModal from './NotificacionesModal';
+import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
 import { esModoIOS } from '../utils/platform';
+import { rutaInicioPorRol } from '../pages/data/perfil.data';
 
 import {
     map, mapOutline,
@@ -13,6 +17,7 @@ import {
     grid, gridOutline,
     person, personOutline,
     settingsOutline,
+    notificationsOutline,
 } from 'ionicons/icons';
 
 import MapPage          from '../pages/MapPage';
@@ -52,10 +57,16 @@ const RailItem = ({ href, label, on, off, activo }) => (
     </IonButton>
 );
 
-const DesktopRail = ({ pathname }) => {
-    // Perfil va abajo (junto a Preferencias); el resto arriba.
-    const navTabs = TABS.filter((t) => t.tab !== 'perfil');
-    const perfil = TABS.find((t) => t.tab === 'perfil');
+const DesktopRail = ({ pathname, tabs, onAvisos, pasosPendientes }) => {
+    // Perfil va abajo (junto a Preferencias); el resto arriba. `tabs` es
+    // SIEMPRE `tabsVisibles` (calculado en MainTabs, ya filtrado por
+    // `soloAdmin`) — nunca la lista `TABS` cruda: antes este rail la leía
+    // directo de `TABS` e ignoraba el permiso por completo, así que el
+    // ícono de Administración aparecía en el rail de escritorio para
+    // CUALQUIER rol (incluido agricultor), aunque la pestaña móvil de abajo
+    // sí lo ocultaba bien.
+    const navTabs = tabs.filter((t) => t.tab !== 'perfil');
+    const perfil = tabs.find((t) => t.tab === 'perfil');
 
     return (
         <div className="desktop-rail">
@@ -63,8 +74,36 @@ const DesktopRail = ({ pathname }) => {
                 <RailItem key={t.tab} {...t} activo={esActivo(pathname, t.href)} />
             ))}
 
-            {/* Grupo inferior: Preferencias (abre el menú) + Perfil. */}
+            {/* Grupo inferior: Avisos + Preferencias (abre el menú) + Perfil. */}
             <div className="desktop-rail__bottom">
+                {/* La campana JUNTO al engranaje, que es donde se pidió. En
+                    escritorio no hay barra superior con botones —el raíl hace
+                    ese papel—, así que el acceso a los avisos tiene que estar
+                    aquí o no existe en esta plataforma. */}
+                <IonButton
+                    className="rail-item"
+                    fill="clear"
+                    title="Avisos"
+                    aria-label={`Avisos${pasosPendientes.length ? `, ${pasosPendientes.length} pendientes` : ''}`}
+                    onClick={onAvisos}
+                >
+                    <span style={{ position: 'relative', display: 'inline-flex' }}>
+                        <IonIcon slot="icon-only" icon={notificationsOutline} />
+                        {pasosPendientes.length > 0 && (
+                            <IonBadge
+                                color="danger"
+                                style={{
+                                    position: 'absolute', top: -2, right: -6,
+                                    fontSize: '0.6rem', minWidth: 15, height: 15,
+                                    borderRadius: '50%', padding: 0,
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                }}
+                            >
+                                {pasosPendientes.length}
+                            </IonBadge>
+                        )}
+                    </span>
+                </IonButton>
                 <IonButton
                     className="rail-item"
                     fill="clear"
@@ -83,12 +122,24 @@ const DesktopRail = ({ pathname }) => {
 const MainTabs = () => {
     const { pathname } = useLocation();
     const { reducirMovimiento } = useAccessibility();
-    const { puedeAdministrar } = useAuth();
+    const { puedeAdministrar, rol } = useAuth();
+    // A dónde manda "/" — antes SIEMPRE '/map', sin mirar el rol, así que
+    // un técnico entraba al mapa en vez de a su panel de administración.
+    // rutaInicioPorRol (pages/data/perfil.data.js) es el único lugar que
+    // decide esto; agregar/cambiar un rol no toca este archivo.
+    const rutaInicio = rutaInicioPorRol(rol);
 
     // Las pestañas visibles dependen del permiso. Todo lo de abajo (índice
     // activo, pastilla, navegación al soltar) trabaja sobre ESTA lista, no
     // sobre TABS, o los índices se descuadrarían al ocultar una.
     const tabsVisibles = TABS.filter((t) => !t.soloAdmin || puedeAdministrar);
+
+    // Los avisos se abren desde el raíl de escritorio. El estado vive aquí, en
+    // el armazón, y no dentro de `DesktopRail`: el modal tiene que quedar fuera
+    // del raíl para que su fondo cubra la pantalla entera y no solo la columna
+    // de 72 px.
+    const [avisosAbierto, setAvisosAbierto] = useState(false);
+    const { pasos: pasosPendientes } = usePrimerosPasos();
 
     // Índice de la pestaña activa para la pastilla deslizante. -1 (ruta
     // desconocida) se trata como 0 para no dejarla sin sitio donde posarse.
@@ -99,16 +150,31 @@ const MainTabs = () => {
         // hermanas en flujo normal (sin overlaps → clickable). En móvil, el
         // shell usa display:contents (CSS) y todo queda como antes.
         <div className="tabs-shell">
-            <DesktopRail pathname={pathname} />
+            <NotificacionesModal
+                isOpen={avisosAbierto}
+                onDidDismiss={() => setAvisosAbierto(false)}
+            />
+            <DesktopRail
+                pathname={pathname}
+                tabs={tabsVisibles}
+                onAvisos={() => setAvisosAbierto(true)}
+                pasosPendientes={pasosPendientes}
+            />
 
             <div className="tabs-shell__main">
                 <IonTabs>
                     <IonRouterOutlet animated={!reducirMovimiento}>
-                        <Redirect exact path="/" to="/map" />
+                        <Redirect exact path="/" to={rutaInicio} />
                         <Route path="/map"       render={() => <MapPage />}          exact />
                         <Route path="/miresumen" render={() => <MiResumenPage />}    exact />
                         <Route path="/Parcelas"  render={() => <PacelasPage />}      exact />
-                        <Route path="/admin"     render={() => <AdminResumenPage />} exact />
+                        {/* No basta con ocultar el botón de la pestaña: sin esto,
+                            un enlace directo a /admin montaba el componente entero
+                            para cualquier rol (la pantalla ya se defendía con su
+                            propio RequiereCuenta, pero el componente sí llegaba a
+                            correr). Aquí ni siquiera se monta para quien no puede
+                            administrar — redirige antes. */}
+                        <Route path="/admin"     render={() => (puedeAdministrar ? <AdminResumenPage /> : <Redirect to="/map" />)} exact />
                         <Route path="/perfil"    render={() => <ProfilePage />}      exact />
                         {/* DENTRO de este mismo IonRouterOutlet a propósito,
                             aunque no tenga botón propio en la barra de abajo

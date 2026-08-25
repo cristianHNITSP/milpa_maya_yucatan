@@ -41,12 +41,12 @@ html.ios ion-tab-bar.mobile-tab-bar {
     bottom: calc(var(--tabbar-flotante-margen) + var(--ion-safe-area-bottom, 0px));
     width: auto;
 
-    /* El material. El `--background` de Ionic pinta el fondo del :host, así que
-       el blur va sobre el mismo elemento. */
-    --background: color-mix(in srgb, var(--surface-solid) 70%, transparent);
+    /* El material: alfa, sin `backdrop-filter` (§1.8). La barra flota sobre
+       CONTENIDO QUE SE DESPLAZA —listas, el mapa—, así que un desenfoque del
+       fondo aquí se recalcularía en cada cuadro de scroll. Al 85% se sigue
+       intuyendo lo que pasa por debajo sin que los glifos pierdan contraste. */
+    --background: var(--surface-overlay);
     --border: none;
-    backdrop-filter: blur(24px) saturate(180%);
-    -webkit-backdrop-filter: blur(24px) saturate(180%);
 
     border-radius: var(--radius-pill);
     /* Hairline del sistema: define el canto del cristal sin parecer un borde
@@ -87,15 +87,17 @@ html.ios ion-tab-bar.mobile-tab-bar ion-tab-button {
    `--padding-bottom` se SUMA al padding propio de la página, que es lo que
    queremos (una lista con `ion-padding` conserva el suyo y gana este).
 
-   Acotado a móvil por la misma razón que todo lo de arriba: a partir de 768px
-   desktop-nav.css oculta la barra, y este colchón dejaba un hueco muerto al
-   final de cada página en escritorio. */
-@media (max-width: 767px) {
-    html.ios ion-tabs ion-content {
-        --padding-bottom: calc(
-            var(--tabbar-flotante-alto) + var(--tabbar-flotante-margen) * 2 + var(--ion-safe-area-bottom, 0px)
-        );
-    }
+   Acotado a móvil por la misma razón que todo lo de arriba: con el armazón
+   ancho, desktop-nav.css oculta la barra y este colchón dejaba un hueco muerto
+   al final de cada página.
+
+   Cuelga de `armazon-ancho` y NO de una media query, para que sea exactamente
+   la misma condición que decide si la barra existe (utils/armazon.js). Con dos
+   condiciones distintas, el zoom de página descuadraba una sin la otra. */
+html.ios:not(.armazon-ancho) ion-tabs ion-content {
+    --padding-bottom: calc(
+        var(--tabbar-flotante-alto) + var(--tabbar-flotante-margen) * 2 + var(--ion-safe-area-bottom, 0px)
+    );
 }
 
 /* Alto contraste manda: un cristal semitransparente sobre contenido arbitrario
@@ -104,17 +106,8 @@ html.ios ion-tab-bar.mobile-tab-bar ion-tab-button {
 html.ios.ion-palette-high-contrast ion-tab-bar.mobile-tab-bar {
     --background: var(--ion-tab-bar-background);
     --color-selected: var(--ion-color-primary);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
     box-shadow:
         inset 0 0 0 1px var(--ion-text-color),
         var(--shadow-md);
 }
 
-/* Sin soporte de backdrop-filter, un panel al 70% sobre el mapa satelital o
-   sobre una lista queda ilegible: superficie sólida. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    html.ios ion-tab-bar.mobile-tab-bar {
-        --background: var(--ion-tab-bar-background);
-    }
-}

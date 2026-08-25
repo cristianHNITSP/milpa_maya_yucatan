@@ -59,6 +59,16 @@ import './theme/ios-tabbar.css'
    es lo correcto en MD3. */
 import './theme/ios-controls.css'
 
+/* Capa de IDENTIDAD — va la ÚLTIMA a propósito.
+   Los cuatro gestos propios que hacen que la app sea de alguien y no una demo
+   de las guías de Apple y Google: filo teñido en las superficies agrupadas,
+   medallón bajo los iconos de fila, toque tintado de marca y anillo de foco
+   propio. Importada al final para que pueda rematar lo que ponen las capas de
+   plataforma, y para poder quitarla de una sola línea si no convence.
+   No toca la barra inferior de iOS ni el mapa. Ver theme/identidad.css. */
+import './theme/identidad.css'
+
+import { vigilarArmazon } from './utils/armazon.js'
 import App from './App.jsx'
 import { PlatformProvider } from './context/PlatformContext.jsx'
 import { ThemeProvider } from './context/ThemeContext.jsx'
@@ -91,12 +101,16 @@ const a11yGuardado = (() => {
 //  atributo `mode` en el <html>. No se puede alternar en caliente: hay que
 //  recargar. Ver docs/SISTEMA-DE-DISENO-REFERENCIA.md §14.
 // ═══════════════════════════════════════════════════════════════════════════
-const MODO_UI = 'ios' // 'ios' | 'md ';
+const MODO_UI = 'md' // 'ios' | 'md ';
 
 setupIonicReact({
     mode: MODO_UI,
     animated: !a11yGuardado.reducirMovimiento,
   })
+
+// El armazón (raíl o barra inferior) se decide aquí, no con una media query:
+// ver utils/armazon.js. Antes de montar, para que el primer pintado ya salga bien.
+vigilarArmazon()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

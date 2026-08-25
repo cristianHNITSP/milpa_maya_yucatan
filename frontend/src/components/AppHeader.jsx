@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import {
     IonHeader,
@@ -6,6 +7,7 @@ import {
     IonButtons,
     IonButton,
     IonIcon,
+    IonBadge,
     IonProgressBar,
     useIonActionSheet,
 } from '@ionic/react';
@@ -14,11 +16,14 @@ import {
     search,
     ellipsisHorizontal,
     ellipsisVertical,
+    notificationsOutline,
     cog,
     settings,
     exit,
 } from 'ionicons/icons';
 import { useLogoutConfirm } from '../utils/useLogoutConfirm';
+import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
+import NotificacionesModal from './NotificacionesModal';
 
 /**
  * Barra de navegación superior (móvil).
@@ -44,6 +49,11 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
 
     const [present] = useIonActionSheet();
     const confirmLogout = useLogoutConfirm();
+    const [avisosAbierto, setAvisosAbierto] = useState(false);
+    // La chapita sale de la MISMA fuente que el panel (utils/primerosPasos.js,
+    // pub-sub): si cada uno contara por su cuenta, tarde o temprano la campana
+    // diría "2" y el panel enseñaría uno.
+    const { pasos: pasosPendientes } = usePrimerosPasos();
 
     const openOptions = () => present({
         header: 'Opciones',
@@ -82,6 +92,38 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
             <IonTitle>{title}</IonTitle>
 
             <IonButtons slot="end">
+                {/* La campana, ANTES del menú de opciones. Los avisos tienen
+                    panel propio (components/NotificacionesModal.jsx) y no viven
+                    dentro de Preferencias: ahí se decide si los quieres, aquí se
+                    leen. Es la misma separación que hace cualquier sistema
+                    operativo entre Ajustes y la bandeja de notificaciones.
+
+                    A la izquierda del botón de opciones porque en las dos
+                    plataformas lo accesorio va pegado al borde y lo frecuente
+                    hacia dentro. */}
+                {/* `header-avisos`: el botón nativo de Ionic recorta lo que se
+                    sale de él, y la insignia vive A PROPÓSITO fuera de la
+                    esquina del icono —así es como se marca una campana—, así
+                    que salía cortada (reportado con captura). La regla que lo
+                    destapa está en index.css. */}
+                <IonButton className="header-avisos" onClick={() => setAvisosAbierto(true)} aria-label={`Avisos${pasosPendientes.length ? `, ${pasosPendientes.length} pendientes` : ''}`}>
+                    <span style={{ position: 'relative', display: 'inline-flex' }}>
+                        <IonIcon slot="icon-only" icon={notificationsOutline} />
+                        {pasosPendientes.length > 0 && (
+                            <IonBadge
+                                color="danger"
+                                style={{
+                                    position: 'absolute', top: -2, right: -6,
+                                    fontSize: '0.6rem', minWidth: 15, height: 15,
+                                    borderRadius: '50%', padding: 0,
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                }}
+                            >
+                                {pasosPendientes.length}
+                            </IonBadge>
+                        )}
+                    </span>
+                </IonButton>
                 <IonButton onClick={openOptions}>
                     <IonIcon slot="icon-only" ios={ellipsisHorizontal} md={ellipsisVertical} />
                 </IonButton>
@@ -108,6 +150,11 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
                 <IonProgressBar type="indeterminate" color="primary" />
             )}
         </IonToolbar>
+
+        <NotificacionesModal
+            isOpen={avisosAbierto}
+            onDidDismiss={() => setAvisosAbierto(false)}
+        />
     </IonHeader>
     );
 };

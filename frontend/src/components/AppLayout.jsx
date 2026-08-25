@@ -1,5 +1,6 @@
 import { IonContent, IonPage, IonSearchbar, IonRefresher, IonRefresherContent, IonHeader, IonToolbar, IonTitle } from '@ionic/react';
 import AppHeader from './AppHeader';
+import RefreshButton from './ui/RefreshButton';
 
 // scrollY / fullscreen: pasan a IonContent.
 // search: muestra un IonSearchbar en el encabezado de escritorio (por defecto sí).
@@ -8,8 +9,11 @@ import AppHeader from './AppHeader';
 // loading: barra de progreso indeterminada en la barra de NAVEGACIÓN (ver
 // AppHeader). Ojo: la prop ya se pasaba desde alguna página pero AppLayout no
 // la declaraba, así que se ignoraba en silencio.
-// onRefresh: si se pasa, activa pull-to-refresh nativo de Ionic (IonRefresher).
-// Recibe el evento y debe llamar a event.detail.complete() al terminar de recargar.
+// onRefresh: si se pasa, activa pull-to-refresh nativo de Ionic (IonRefresher)
+// EN MÓVIL y un botón "Actualizar" en el encabezado de ESCRITORIO.
+// Recibe el evento y debe llamar a event.detail.complete() al terminar de
+// recargar — el botón le pasa un evento falso con `detail.complete` vacío para
+// que la página no tenga que distinguir de dónde vino la recarga.
 // onSearch: qué hacer al tocar la lupa de la barra MÓVIL (ver AppHeader). Sin
 // esta prop el botón ni se muestra — antes se mostraba siempre sin acción
 // conectada, un botón muerto (ver el comentario largo en AppHeader.jsx).
@@ -84,10 +88,42 @@ const AppLayout = ({
                 <div className="desktop-page-head">
                     <h1>{title}</h1>
                     {search && <IonSearchbar placeholder="Buscar" />}
+                    {/* Refrescar en escritorio.
+                        El pull-to-refresh de arriba es un GESTO: existe en el
+                        teléfono y no existe con un ratón. Así que en escritorio
+                        estas pantallas no tenían forma de recargarse — la única
+                        salida era F5, que recarga la app entera. La referencia
+                        de diseño ya lo decía con todas las letras (§6: "el
+                        RefreshButton queda para escritorio y como alternativa
+                        accesible"), pero el componente existía sin usarse en
+                        ninguna pantalla.
+
+                        Se le pasa un evento con `detail.complete` vacío: las
+                        páginas ya llaman a `event.detail.complete()` al
+                        terminar, así que no tienen que saber si la recarga vino
+                        del gesto o del botón. */}
+                    {onRefresh && (
+                        <RefreshButton
+                            className="desktop-page-head__refrescar"
+                            loading={loading}
+                            onReload={() => onRefresh({ detail: { complete: () => {} } })}
+                        />
+                    )}
                 </div>
             )}
 
-            {children}
+            {/* El contenido de la página va envuelto para poder repartirlo en
+                DOS COLUMNAS en pantalla ancha (ver `.pagina-columnas` en
+                theme/desktop-nav.css). Sin el envoltorio no hay forma: los hijos
+                son ranurados dentro del shadow DOM de `ion-content` y no se
+                pueden maquetar desde fuera.
+
+                El `ion-refresher` y el título grande quedan FUERA a propósito:
+                Ionic exige que sean hijos directos de `ion-content` para
+                encontrarlos. */}
+            <div className="pagina-columnas">
+                {children}
+            </div>
         </IonContent>
     </IonPage>
 );
