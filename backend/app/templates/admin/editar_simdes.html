@@ -1,0 +1,8 @@
+{# La vista estándar de Flask-Admin, con la piel del sistema de diseño.
+   Solo cambia el CSS: la tabla, el formulario y sus acciones son los de
+   Flask-Admin sin tocar. Ver admin/base_simdes.html. #}
+{% extends 'admin/model/edit.html' %}
+{% block head_css %}
+  {{ super() }}
+  {% include 'admin/_piel_simdes.html' %}
+{% endblock %}
