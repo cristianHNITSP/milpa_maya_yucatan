@@ -9,8 +9,21 @@ import {
     IonToggle,
     IonNote,
 } from '@ionic/react';
-import { alertCircle, closeOutline, createOutline } from 'ionicons/icons';
+import { alertCircle, closeOutline, createOutline, timeOutline, refreshOutline } from 'ionicons/icons';
+import { useIonAlert } from '@ionic/react';
+import { avisoOk, avisoError } from '../utils/avisos';
+import { listarVersiones, restaurarVersion } from '../utils/catalogoAdmin';
 import './CatalogoItemPanel.css';
+
+// Cómo se llegó a archivar cada versión, en palabras. 'restauracion' es el
+// estado que había JUSTO ANTES de restaurar otra — se guarda para que
+// restaurar por error tampoco sea definitivo.
+const MOTIVO_VERSION = {
+    edicion: 'antes de editar',
+    baja: 'al dar de baja',
+    restauracion: 'antes de restaurar otra',
+    investigacion: 'rutina de investigación',
+};
 
 /**
  * Crear / editar un ítem del catálogo, DESPLEGADO en la propia lista.
@@ -39,7 +52,7 @@ import './CatalogoItemPanel.css';
  * siendo nativos (el `IonInput` que escribe, el `IonSelect` que despliega); lo
  * que cambia es cómo se presenta la información alrededor.
  */
-const CatalogoItemPanel = ({ abierto, titulo, campos, item, onGuardar, onCerrar }) => {
+const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, onCerrar, onRestaurado }) => {
     // El formulario nace con los valores del ítem, con inicializador perezoso.
     // Que cambie de ítem lo resuelve el `key` con el que la página monta este
     // componente — sin copiar props a estado en un efecto, que es el patrón que
@@ -53,6 +66,41 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, onGuardar, onCerrar 
         return inicial;
     });
     const [guardando, setGuardando] = useState(false);
+    const [presentAlert] = useIonAlert();
+    // Versiones archivadas del producto. `null` = panel cerrado, aún no se ha
+    // pedido nada: son datos que la mayoría de las veces nadie abre.
+    const [versiones, setVersiones] = useState(null);
+
+    const abrirHistorial = async () => {
+        if (versiones) { setVersiones(null); return; }
+        try {
+            setVersiones(await listarVersiones(recurso, item.id));
+        } catch (err) {
+            avisoError(err, 'No se pudo cargar el historial.');
+        }
+    };
+
+    const volverAVersion = (v) => presentAlert({
+        header: `Volver a la versión ${v.version}`,
+        message: 'El estado actual se archiva antes de sobrescribirlo, así que esto también se puede deshacer.',
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            {
+                text: 'Restaurar',
+                handler: async () => {
+                    try {
+                        await restaurarVersion(recurso, item.id, v.version);
+                        setVersiones(await listarVersiones(recurso, item.id));
+                        onRestaurado?.();
+                        avisoOk(`Restaurada la versión ${v.version}.`);
+                    } catch (err) {
+                        avisoError(err, 'No se pudo restaurar la versión.');
+                    }
+                },
+            },
+        ],
+    });
+
     const [error, setError] = useState(null);
     // MODO LECTURA por defecto al abrir un ítem que ya existe: los campos
     // se ven pero no se tocan hasta dar "Editar". Un formulario que nace
@@ -182,6 +230,15 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, onGuardar, onCerrar 
                                 {soloLectura ? (
                                     <>
                                         <IonButton fill="clear" size="small" onClick={onCerrar}>Cerrar</IonButton>
+                                        {/* Solo con ítem existente: uno que
+                                            todavía no se ha guardado no tiene
+                                            historial que enseñar. */}
+                                        {item && (
+                                            <IonButton fill="clear" size="small" onClick={abrirHistorial}>
+                                                <IonIcon slot="start" icon={timeOutline} />
+                                                {versiones ? 'Ocultar historial' : 'Historial'}
+                                            </IonButton>
+                                        )}
                                         <IonButton size="small" onClick={() => setEditando(true)}>
                                             <IonIcon slot="start" icon={createOutline} />
                                             Editar
@@ -212,6 +269,35 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, onGuardar, onCerrar 
                                 )}
                             </div>
                         </div>
+
+                        {versiones && (
+                            <div className="panel-versiones">
+                                <span className="panel-versiones__titulo">Historial de cambios</span>
+                                {versiones.length === 0 ? (
+                                    <IonNote>
+                                        Sin cambios archivados todavía. A partir de la próxima
+                                        edición quedará registro.
+                                    </IonNote>
+                                ) : versiones.map((v) => (
+                                    <div key={v.version} className="panel-versiones__fila">
+                                        <span className="panel-versiones__num">v{v.version}</span>
+                                        <span className="panel-versiones__motivo">
+                                            {MOTIVO_VERSION[v.motivo] ?? v.motivo}
+                                        </span>
+                                        <span className="panel-versiones__fecha">
+                                            {v.creado_en
+                                                ? new Date(v.creado_en).toLocaleDateString('es-MX',
+                                                    { day: '2-digit', month: 'short', year: '2-digit' })
+                                                : '—'}
+                                        </span>
+                                        <IonButton fill="clear" size="small" onClick={() => volverAVersion(v)}>
+                                            <IonIcon slot="start" icon={refreshOutline} />
+                                            Volver a esta
+                                        </IonButton>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 )}
             </div>

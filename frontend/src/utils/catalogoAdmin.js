@@ -102,3 +102,19 @@ export async function historialEnlaces(recurso, productoId) {
     const { historial } = await apiFetch(`/api/catalogo/${recurso}/${productoId}/enlaces/historial`);
     return historial;
 }
+
+/** Versiones archivadas de un producto, más reciente primero.
+ *  La maquinaria existía desde hace tiempo pero ningún CRUD la llamaba: se
+ *  editaba una bomba y no quedaba nada a lo que volver. */
+export async function listarVersiones(recurso, productoId) {
+    const { versiones } = await apiFetch(`/api/catalogo/${recurso}/${productoId}/versiones`);
+    return versiones;
+}
+
+/** Devuelve el producto al estado de esa versión. Archiva antes el estado
+ *  actual, así que restaurar por error tampoco es definitivo. */
+export async function restaurarVersion(recurso, productoId, version) {
+    return apiFetch(`/api/catalogo/${recurso}/${productoId}/versiones/${version}/restaurar`, {
+        method: 'POST',
+    });
+}

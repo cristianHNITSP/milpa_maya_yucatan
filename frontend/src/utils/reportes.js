@@ -13,10 +13,30 @@ export function solicitarReporte(proyectoId, tipo = 'propuesta') {
   });
 }
 
-/** Documentos visibles para la sesión. `proyectoId` acota a uno. */
-export function listarReportes(proyectoId = null) {
-  const q = proyectoId ? `?proyecto_id=${proyectoId}` : '';
-  return apiFetch(`/api/reportes${q}`);
+/** Documentos visibles para la sesión. `proyectoId` acota a uno;
+ *  `eliminados` invierte el filtro (vista de "Eliminados"). */
+export function listarReportes(proyectoId = null, { eliminados = false } = {}) {
+  const params = new URLSearchParams();
+  if (proyectoId) params.set('proyecto_id', proyectoId);
+  if (eliminados) params.set('eliminados', '1');
+  const q = params.toString();
+  return apiFetch(`/api/reportes${q ? `?${q}` : ''}`);
+}
+
+// Baja reversible: el ARCHIVO no se borra, así que restaurar devuelve un
+// documento que se sigue pudiendo descargar.
+export function eliminarReporte(reporteId) {
+  return apiFetch(`/api/reportes/${reporteId}`, { method: 'DELETE' });
+}
+
+export function restaurarReporte(reporteId) {
+  return apiFetch(`/api/reportes/${reporteId}/restaurar`, { method: 'POST' });
+}
+
+// Irreversible: borra la fila Y el PDF del servidor. El backend exige que
+// ya esté dado de baja.
+export function eliminarReportePermanente(reporteId) {
+  return apiFetch(`/api/reportes/${reporteId}/permanente`, { method: 'DELETE' });
 }
 
 /**

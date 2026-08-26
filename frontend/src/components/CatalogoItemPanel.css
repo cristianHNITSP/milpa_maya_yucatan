@@ -81,3 +81,74 @@
 .campo ion-textarea {
     --highlight-height: 0;
 }
+
+/* ── Historial de versiones ──────────────────────────────────────────────
+ * Va dentro del panel, no en otra pantalla: se abre para comprobar qué
+ * cambió y se cierra. Sacarlo fuera obligaría a perder de vista el producto
+ * que se está mirando, que es contra lo que ya se decidió no usar modal.
+ */
+
+.panel-versiones {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--ion-color-step-50, rgba(128, 128, 128, 0.07));
+}
+
+.panel-versiones__titulo {
+    display: block;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ion-color-medium);
+    margin-bottom: 6px;
+}
+
+.panel-versiones__fila {
+    display: grid;
+    /* El número de versión con ancho fijo para que la columna de motivos
+     * arranque siempre en el mismo sitio: con `auto`, v9 y v10 desalinean
+     * toda la lista. */
+    grid-template-columns: 2.25rem minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+    font-size: 0.75rem;
+    border-top: 1px solid var(--ion-color-step-100, rgba(128, 128, 128, 0.12));
+}
+
+.panel-versiones__fila:first-of-type {
+    border-top: none;
+}
+
+.panel-versiones__num {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--ion-color-primary);
+}
+
+.panel-versiones__motivo {
+    color: var(--ion-text-color);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.panel-versiones__fecha {
+    color: var(--ion-color-medium);
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 420px) {
+    .panel-versiones__fila {
+        grid-template-columns: 2.25rem minmax(0, 1fr) auto;
+    }
+
+    /* El botón baja a su propia fila en vez de comprimir el motivo hasta
+     * dejarlo en dos letras y unos puntos suspensivos. */
+    .panel-versiones__fila > :last-child {
+        grid-column: 2 / 4;
+        justify-self: end;
+    }
+}

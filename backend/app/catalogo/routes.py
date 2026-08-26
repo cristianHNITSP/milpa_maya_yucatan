@@ -25,7 +25,8 @@ from app import db
 from app.catalogo.models import (
     HistorialPrecio,
     Bomba, PanelSolar, Controlador, EnlaceProducto,
-    enlaces_de, enlaces_por_producto,
+    enlaces_de, enlaces_por_producto, guardar_version, restaurar_version,
+    VersionProducto,
 )
 from app.catalogo.schemas import (
     BombaCreateSchema, BombaUpdateSchema,
@@ -183,6 +184,11 @@ def editar_bomba(bomba_id: int):
         if Bomba.query.filter_by(clave=data["clave"]).first():
             return jsonify({"error": "Ya existe una bomba con esa clave"}), 409
 
+    # Instantánea ANTES de tocar nada: es el estado al que se puede volver.
+    # No estaba, y por eso una edición equivocada sobre un producto del
+    # catálogo era irreversible — el mismo agujero que costó un enlace.
+    guardar_version("bomba", bomba, motivo="edicion",
+                    usuario_id=int(get_jwt_identity()))
     antes = bomba.to_dict()
     for campo, valor in data.items():
         setattr(bomba, campo, valor)
@@ -202,6 +208,10 @@ def eliminar_bomba(bomba_id: int):
     bomba = db.session.get(Bomba, bomba_id)
     if not bomba or bomba.deleted_at is not None:
         return jsonify({"error": "Bomba no encontrada"}), 404
+    # La baja también archiva: si después se borra en definitivo, la última
+    # versión sigue siendo consultable.
+    guardar_version("bomba", bomba, motivo="baja",
+                    usuario_id=int(get_jwt_identity()))
     bomba.deleted_at = datetime.now(timezone.utc)
     log_accion(
         accion="CATALOGO_BOMBA_BAJA", tabla_afectada="catalogo.bomba",
@@ -303,6 +313,11 @@ def editar_panel(panel_id: int):
         if PanelSolar.query.filter_by(modelo=data["modelo"]).first():
             return jsonify({"error": "Ya existe un panel con ese modelo"}), 409
 
+    # Instantánea ANTES de tocar nada: es el estado al que se puede volver.
+    # No estaba, y por eso una edición equivocada sobre un producto del
+    # catálogo era irreversible — el mismo agujero que costó un enlace.
+    guardar_version("panel_solar", panel, motivo="edicion",
+                    usuario_id=int(get_jwt_identity()))
     antes = panel.to_dict()
     for campo, valor in data.items():
         setattr(panel, campo, valor)
@@ -322,6 +337,10 @@ def eliminar_panel(panel_id: int):
     panel = db.session.get(PanelSolar, panel_id)
     if not panel or panel.deleted_at is not None:
         return jsonify({"error": "Panel no encontrado"}), 404
+    # La baja también archiva: si después se borra en definitivo, la última
+    # versión sigue siendo consultable.
+    guardar_version("panel_solar", panel, motivo="baja",
+                    usuario_id=int(get_jwt_identity()))
     panel.deleted_at = datetime.now(timezone.utc)
     log_accion(
         accion="CATALOGO_PANEL_BAJA", tabla_afectada="catalogo.panel_solar",
@@ -423,6 +442,11 @@ def editar_controlador(controlador_id: int):
         if Controlador.query.filter_by(modelo=data["modelo"]).first():
             return jsonify({"error": "Ya existe un controlador con ese modelo"}), 409
 
+    # Instantánea ANTES de tocar nada: es el estado al que se puede volver.
+    # No estaba, y por eso una edición equivocada sobre un producto del
+    # catálogo era irreversible — el mismo agujero que costó un enlace.
+    guardar_version("controlador", ctrl, motivo="edicion",
+                    usuario_id=int(get_jwt_identity()))
     antes = ctrl.to_dict()
     for campo, valor in data.items():
         setattr(ctrl, campo, valor)
@@ -442,6 +466,10 @@ def eliminar_controlador(controlador_id: int):
     ctrl = db.session.get(Controlador, controlador_id)
     if not ctrl or ctrl.deleted_at is not None:
         return jsonify({"error": "Controlador no encontrado"}), 404
+    # La baja también archiva: si después se borra en definitivo, la última
+    # versión sigue siendo consultable.
+    guardar_version("controlador", ctrl, motivo="baja",
+                    usuario_id=int(get_jwt_identity()))
     ctrl.deleted_at = datetime.now(timezone.utc)
     log_accion(
         accion="CATALOGO_CONTROLADOR_BAJA", tabla_afectada="catalogo.controlador",
@@ -518,6 +546,76 @@ def _resolver_producto(recurso: str, producto_id: int):
     if not producto or producto.deleted_at is not None:
         return tipo, None
     return tipo, producto
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Versiones de un producto
+# ═══════════════════════════════════════════════════════════════════════════
+# La maquinaria (guardar_version/restaurar_version) llevaba tiempo escrita
+# pero NADIE la llamaba desde el CRUD: solo un script de investigación. O
+# sea que editar o dar de baja una bomba desde la app no dejaba nada a lo
+# que volver, y las dos versiones que había en la base ni siquiera se
+# podían consultar. Estas rutas cierran eso.
+
+
+@catalogo_bp.get("/<recurso>/<int:producto_id>/versiones")
+@jwt_required()
+@investigador_required
+def listar_versiones(recurso: str, producto_id: int):
+    tipo, producto = _resolver_producto(recurso, producto_id)
+    if tipo is None:
+        return jsonify({"error": "Recurso desconocido"}), 404
+    if producto is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+
+    filas = (VersionProducto.query
+             .filter_by(tipo_producto=tipo, producto_id=producto_id)
+             .order_by(VersionProducto.version.desc())
+             .limit(50).all())
+    return jsonify({"versiones": [{
+        "version": v.version,
+        "motivo": v.motivo,
+        "detalle": v.detalle,
+        "usuario_id": v.usuario_id,
+        "creado_en": v.creado_en.isoformat() if v.creado_en else None,
+        # El contenido completo va aparte: la lista se usa para ELEGIR una
+        # versión, y mandar el objeto entero de cada una convertiría una
+        # lista de 50 en varios cientos de KB.
+        "datos": v.datos,
+    } for v in filas]}), 200
+
+
+@catalogo_bp.post("/<recurso>/<int:producto_id>/versiones/<int:version>/restaurar")
+@jwt_required()
+@investigador_required
+def restaurar_version_producto(recurso: str, producto_id: int, version: int):
+    """Devuelve el producto al estado de esa versión.
+
+    `restaurar_version` archiva primero el estado ACTUAL (motivo
+    'restauracion'), así que restaurar por error tampoco es definitivo —
+    que es justo lo que le faltaba a todo esto.
+    """
+    tipo, producto = _resolver_producto(recurso, producto_id)
+    if tipo is None:
+        return jsonify({"error": "Recurso desconocido"}), 404
+    if producto is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+
+    fila = VersionProducto.query.filter_by(
+        tipo_producto=tipo, producto_id=producto_id, version=version,
+    ).first()
+    if fila is None:
+        return jsonify({"error": "Versión no encontrada"}), 404
+
+    antes = producto.to_dict(enlaces=[])
+    restaurar_version(tipo, producto, fila, usuario_id=int(get_jwt_identity()))
+    log_accion(
+        accion="CATALOGO_VERSION_RESTAURAR", tabla_afectada=f"catalogo.{tipo}",
+        registro_id=producto_id, usuario_id=int(get_jwt_identity()),
+        datos_antes=antes, datos_despues=producto.to_dict(enlaces=[]),
+    )
+    db.session.commit()
+    return jsonify({"producto": producto.to_dict()}), 200
 
 
 @catalogo_bp.get("/<recurso>/<int:producto_id>/enlaces")
