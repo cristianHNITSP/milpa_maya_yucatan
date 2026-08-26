@@ -100,6 +100,28 @@
      edificios — claro=bajo, oscuro=alto —, no una rampa arcoíris. */
   --map-ciudad-fondo: #ece6d8;
   --map-ciudad-agua: #accfd6;
+  /* Humedal ≠ agua abierta. La ciénaga se pintaba del MISMO azul que el mar
+     y la ría, así que un manglar por el que no navega nadie se leía como
+     laguna. Son tres tonos porque OSM distingue tres subtipos y en Yucatán
+     significan cosas distintas sobre el terreno:
+
+       manglar  — vegetación densa sobre agua salobre: verde profundo, la
+                  masa vegetal manda sobre el agua que hay debajo.
+       ciénaga  — inundable estacional: verde agua, entre el humedal y el
+       (swamp)    monte, porque eso es literalmente.
+       marisma  — lámina somera con sal y pasto: verde oliva claro. NO se
+       (marsh)    tira hacia el azul, aunque tenga más agua que las otras
+                  dos: probado, un tono frío quedaba a ΔE 3.4 del agua
+                  abierta y volvía a leerse como laguna, que es justo el
+                  problema que esto viene a resolver.
+
+     Los tres se apoyan en la MISMA familia de verdes grises apagados que el
+     resto de la base (piedra cálida, nada saturado), y se separan entre sí
+     por luminosidad, no por saturación: así siguen leyéndose distintos con
+     el sol de mediodía sobre la pantalla en el campo. */
+  --map-ciudad-manglar: #6f8f74;
+  --map-ciudad-cienaga: #93ae95;
+  --map-ciudad-marisma: #a4b084;
   --map-ciudad-verde: #cddcc0;
   --map-ciudad-calle: #fbf8f0;
   --map-ciudad-edificio-bajo: #d9d2bf;

@@ -78,6 +78,10 @@ const mapColors = () => ({
     // Tercera base ("Ciudad 3D"): paleta propia, ver variables.css.
     ciudadFondo: token('--map-ciudad-fondo', '#ece6d8'),
     ciudadAgua: token('--map-ciudad-agua', '#accfd6'),
+    // Subtipos de humedal — ver variables.css para por qué son tres.
+    ciudadManglar: token('--map-ciudad-manglar', '#6f8f74'),
+    ciudadCienaga: token('--map-ciudad-cienaga', '#93ae95'),
+    ciudadMarisma: token('--map-ciudad-marisma', '#a4b084'),
     ciudadVerde: token('--map-ciudad-verde', '#cddcc0'),
     ciudadCalle: token('--map-ciudad-calle', '#fbf8f0'),
     ciudadEdificioBajo: token('--map-ciudad-edificio-bajo', '#d9d2bf'),
@@ -233,8 +237,8 @@ function aplicarPoiOsm(map, visible) {
 // esa línea no hacía nada y los íconos de POI de OSM nunca se apagaban al
 // cambiar de base — se quedaban encima de la vista satélite o del relieve.
 const CAPAS_CIUDAD3D = [
-    'ciudad3d-fondo', 'ciudad3d-oceano', 'ciudad3d-agua', 'ciudad3d-calles',
-    'ciudad3d-edificios', 'ciudad3d-rotulos',
+    'ciudad3d-fondo', 'ciudad3d-oceano', 'ciudad3d-humedal', 'ciudad3d-agua',
+    'ciudad3d-calles', 'ciudad3d-edificios', 'ciudad3d-rotulos',
 ];
 
 // Fuente de EDIFICIOS de 'ciudad3d' (calles/agua/rótulos/poi ya no dependen
@@ -468,15 +472,50 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
             },
             {
+                // HUMEDAL, debajo del agua abierta: donde una laguna se
+                // solapa con el manglar que la rodea, manda el agua.
+                //
+                // Va en su propia capa y no como un `case` dentro de la de
+                // agua porque necesita orden de dibujo propio y opacidad
+                // propia; meterlo en la misma obligaría a elegir una sola
+                // para las dos cosas.
+                id: 'ciudad3d-humedal',
+                type: 'fill',
+                source: 'ciudad3d-agua',
+                'source-layer': 'agua',
+                filter: ['==', ['get', 'natural'], 'wetland'],
+                paint: {
+                    // `match` sobre el subtipo de OSM. El valor por defecto
+                    // es el de ciénaga y no el de agua: un humedal sin
+                    // subtipo sigue siendo humedal, y pintarlo azul es el
+                    // error que había.
+                    'fill-color': [
+                        'match', ['get', 'wetland'],
+                        'mangrove', colors.ciudadManglar,
+                        'swamp', colors.ciudadCienaga,
+                        ['marsh', 'saltmarsh', 'tidalflat'], colors.ciudadMarisma,
+                        colors.ciudadCienaga,
+                    ],
+                    // Ligeramente translúcido: deja pasar el relieve de
+                    // abajo, que es lo que da la textura irregular de una
+                    // ciénaga frente al plano liso de una laguna.
+                    'fill-opacity': 0.85,
+                },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
+            },
+            {
                 id: 'ciudad3d-agua',
                 type: 'fill',
                 source: 'ciudad3d-agua',
                 'source-layer': 'agua',
-                // Solo polígonos reales (natural=water) — el GeoJSON fuente
-                // también trae ríos/arroyos como LineString (waterway=*),
-                // que un layer 'fill' ignora por diseño de MapLibre (filtra
-                // por tipo de geometría según el `type` del layer); esos
-                // simplemente no se pintan en esta primera pasada.
+                // Solo agua abierta. Antes esta capa no filtraba y se comía
+                // también los humedales, pintando de azul de laguna un
+                // manglar por el que no navega nadie.
+                //
+                // Sigue siendo solo polígonos: el GeoJSON fuente también
+                // trae ríos/arroyos como LineString (waterway=*), que un
+                // layer 'fill' ignora por diseño de MapLibre.
+                filter: ['!=', ['get', 'natural'], 'wetland'],
                 paint: { 'fill-color': colors.ciudadAgua },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
             },

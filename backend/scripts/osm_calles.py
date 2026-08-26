@@ -92,6 +92,16 @@ OCEANO_BBOX = (OCEANO_LON_MIN, OCEANO_LON_MAX, OCEANO_LAT_MIN, OCEANO_LAT_MAX)
 # Tope de zoom para la capa de océano — ver el comentario en main().
 ZOOM_MAX_OCEANO = 10
 
+# Zoom MÍNIMO por capa, cuando no es el de la línea de comandos. El default
+# general es 10 porque calles/POI/rótulos a menos zoom no se leen y solo
+# engordan el archivo. Pero agua y océano son masas grandes que TIENEN que
+# seguir ahí al alejar el mapa: regenerando `agua` con el default se
+# quedaba en z10-15 y, al hacer zoom out, la ría y las ciénagas
+# desaparecían — el mismo fallo que ya se corrigió una vez con el océano.
+# Se fija aquí para que no dependa de que quien regenere se acuerde del
+# flag.
+ZOOM_MIN_POR_CAPA = {"agua": 6, "oceano": 6}
+
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 # Identificación real, no el default de urllib — Overpass responde 406 sin
 # esto (confirmado en vivo). Política de uso de Overpass pide un
@@ -116,12 +126,21 @@ CAPAS = {
         way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
         out geom;
     """,
+    # `relation[...]` además de `way[...]`, y no es un detalle: en OSM los
+    # humedales y lagunas GRANDES casi siempre se mapean como multipolígono
+    # —el contorno se parte en varios ways y una relación los agrupa—, y
+    # pidiendo solo ways esos no llegan NUNCA. Se reportó como "hay partes
+    # de ciénaga que no se renderizan"; comprobado contra Overpass en la
+    # zona de Progreso: 7 ways y 2 relaciones, una de ellas el manglar
+    # entero. Justo la parte que faltaba.
     "agua": f"""
         [out:json][timeout:180];
         (
           way["natural"="water"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
           way["waterway"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
           way["natural"="wetland"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+          relation["natural"="water"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+          relation["natural"="wetland"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
         );
         out geom;
     """,
@@ -498,6 +517,66 @@ def consultar_overpass(query: str) -> dict:
         return json.loads(resp.read().decode())
 
 
+def _anillos_de_relacion(el: dict) -> list[list[list[list[float]]]] | None:
+    """Un multipolígono de OSM, en coordenadas de GeoJSON MultiPolygon.
+
+    Overpass devuelve la relación como una LISTA DE MIEMBROS, cada uno un
+    trozo de contorno — no un polígono ya armado. Un contorno se parte en
+    varios ways cuando lo editaron distintas personas o cuando comparte
+    tramo con otra cosa (una carretera sobre el dique, por ejemplo), así
+    que hay que volver a unirlos por sus extremos antes de cerrar nada. Es
+    el mismo problema que ya resolvió `_mezclar_cadenas` para la línea de
+    costa, y se reutiliza tal cual.
+
+    Los roles NO se pueden aplanar en una sola lista de anillos. La
+    relación "Manglares" de Progreso tiene 3 miembros `outer` y 18 `inner`:
+    tratarlos como un único polígono —primer anillo el contorno, el resto
+    agujeros, que es lo que dice GeoJSON de un `Polygon`— convertiría dos
+    manglares enteros en huecos del tercero. Son manchas separadas con sus
+    lagunas dentro, o sea un MultiPolygon.
+
+    Cada agujero se cuelga del contorno que lo CONTIENE, comprobado con
+    OGR. Asignarlos por orden de llegada sería recortar el manglar
+    equivocado.
+    """
+    from osgeo import ogr
+
+    tramos = {"outer": [], "inner": []}
+    for m in el.get("members", []):
+        if m.get("type") != "way" or "geometry" not in m:
+            continue
+        rol = "inner" if m.get("role") == "inner" else "outer"
+        tramos[rol].append([(p["lon"], p["lat"]) for p in m["geometry"]])
+
+    def _cerrados(cadenas):
+        # Solo lo que de verdad cierra. Un contorno abierto —le falta un
+        # tramo en los datos, o la relación se sale del recuadro
+        # consultado— no es un polígono, y cerrarlo de golpe inventaría una
+        # orilla recta que no existe.
+        return [[[x, y] for x, y in c] for c in _mezclar_cadenas(cadenas)
+                if len(c) >= 4 and c[0] == c[-1]]
+
+    exteriores = _cerrados(tramos["outer"])
+    if not exteriores:
+        return None
+    interiores = _cerrados(tramos["inner"])
+
+    poligonos = [[ext] for ext in exteriores]
+    cajas = [_anillo_valido([tuple(p) for p in ext]) for ext in exteriores]
+    for hueco in interiores:
+        punto = ogr.Geometry(ogr.wkbPoint)
+        punto.AddPoint_2D(hueco[0][0], hueco[0][1])
+        for i, caja in enumerate(cajas):
+            if caja is not None and caja.Contains(punto):
+                poligonos[i].append(hueco)
+                break
+        # Un `inner` que no cae dentro de ningún `outer` se descarta: o la
+        # relación está mal en OSM o su contorno quedó fuera del recuadro.
+        # Colgarlo del primero por descarte agujerearía algo que sí está
+        # bien.
+    return poligonos
+
+
 def overpass_a_geojson(osm_json: dict, tipo_geom: str, capa: str) -> dict:
     """Convierte la respuesta JSON de Overpass a GeoJSON — sin dependencia
     nueva (no usa `osmtogeojson`, que es JS/npm): las consultas de este
@@ -514,6 +593,14 @@ def overpass_a_geojson(osm_json: dict, tipo_geom: str, capa: str) -> dict:
                 geometry = {"type": "Polygon", "coordinates": [coords]}
             else:
                 geometry = {"type": "LineString", "coordinates": coords}
+        elif el["type"] == "relation" and tipo_geom == "Polygon":
+            # Antes se caía por el `else: continue` de abajo, en silencio:
+            # las relaciones llegaban (o habrían llegado) y se tiraban sin
+            # una sola línea de aviso.
+            poligonos = _anillos_de_relacion(el)
+            if not poligonos:
+                continue
+            geometry = {"type": "MultiPolygon", "coordinates": poligonos}
         else:
             continue
 
@@ -609,8 +696,12 @@ def main():
         # tesela del maxzoom del origen al acercarse (overzoom), y para un
         # color liso el resultado es idéntico.
         zoom_max = min(args.zoom_max, ZOOM_MAX_OCEANO) if nombre == "oceano" else args.zoom_max
-        mbtiles_path = a_mbtiles(geojson_path, nombre, args.zoom_min, zoom_max)
-        print(f"  MBTiles: {mbtiles_path} (z{args.zoom_min}-{zoom_max})")
+        # `min` y no una asignación directa: si alguien pide explícitamente
+        # un zoom-min más bajo, se respeta; lo que no se permite es que el
+        # default lo suba y deje la capa sin los zooms lejanos.
+        zoom_min = min(args.zoom_min, ZOOM_MIN_POR_CAPA.get(nombre, args.zoom_min))
+        mbtiles_path = a_mbtiles(geojson_path, nombre, zoom_min, zoom_max)
+        print(f"  MBTiles: {mbtiles_path} (z{zoom_min}-{zoom_max})")
 
         pmtiles_capa = a_pmtiles(mbtiles_path, Path(args.pmtiles_bin), tmp_dir / f"{nombre}.pmtiles")
         pmtiles_por_capa.append(pmtiles_capa)
