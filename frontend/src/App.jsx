@@ -8,10 +8,23 @@ import LoginPage from './pages/LoginPage';
 import RegistroPage from './pages/RegistroPage';
 import AccesoShell from './components/AccesoShell';
 import { useAuth } from './context/AuthContext';
-import { useState } from 'react';
+import { rutaInicioPorRol, inicioEsExterno } from './pages/data/perfil.data';
+import { useEffect, useState } from 'react';
 
 function App() {
-  const { haySesion, cargandoSesion } = useAuth();
+  const { haySesion, cargandoSesion, rol } = useAuth();
+  // El panel de admin vive FUERA de esta app (Flask, en /interno). Un admin
+  // no entra al SPA: se le saca antes de montar nada.
+  const fueraDelSpa = haySesion && inicioEsExterno(rol);
+
+  // El salto va AQUÍ y no dentro de MainTabs, que es donde estaba: allí el
+  // efecto solo corre DESPUÉS de montar el armazón de pestañas y su página,
+  // así que se veía el panel de la app un instante antes de saltar al de
+  // Flask. Reportado tal cual: "manda primero al admin de la app Ionic y
+  // luego al Flask admin".
+  useEffect(() => {
+    if (fueraDelSpa) window.location.replace(rutaInicioPorRol(rol));
+  }, [fueraDelSpa, rol]);
   // Acceso y registro se alternan con estado local, no con rutas: sin sesión no
   // hay router montado todavía, y montar uno solo para dos pantallas que se
   // turnan sería más maquinaria que problema. Además evita que /registro quede
@@ -25,6 +38,21 @@ function App() {
   // que enseñar y desdecir. Es breve: una sola petición, y de entrada nunca
   // corre para el modo invitado (ver AuthContext.jsx, no pasa por red).
   if (cargandoSesion) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
+        <IonSpinner name="crescent" />
+      </div>
+    );
+  }
+
+  // Rol con panel externo: no se monta el router ni una sola página de la
+  // app. Se enseña el mismo spinner que mientras se resuelve la sesión —
+  // es un instante y ya se está yendo a otro sitio.
+  //
+  // `window.location.replace` y no `assign`: así el panel de Flask no queda
+  // apilado sobre la app en el historial, y el botón "atrás" del navegador
+  // no devuelve a una pantalla que este rol no debe ver.
+  if (fueraDelSpa) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
         <IonSpinner name="crescent" />
