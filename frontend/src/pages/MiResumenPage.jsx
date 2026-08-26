@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { avisoOk, avisoError } from '../utils/avisos';
 import {
     IonAvatar,
     IonCard,
@@ -23,7 +24,6 @@ import {
     IonButton,
     IonButtons,
     useIonAlert,
-    useIonToast,
 } from '@ionic/react';
 import {
     leafOutline,
@@ -40,6 +40,8 @@ import {
     alertCircleOutline,
     checkmarkCircleOutline,
     trashOutline,
+    downloadOutline,
+    hourglassOutline,
     refreshOutline,
     eyeOutline,
     eyeOffOutline,
@@ -57,6 +59,8 @@ import {
 import {
     eliminarProyecto, obtenerProyectosEliminados, restaurarProyecto, eliminarProyectoPermanente,
 } from '../utils/dimensionamiento';
+import { solicitarReporte, listarReportes, descargarReporte } from '../utils/reportes';
+import { iniciarHub, suscribir } from '../utils/hubSocket';
 import { ROLES } from './data/perfil.data';
 import { estadoProyectoColor } from './data/mecates.data';
 
@@ -155,11 +159,17 @@ const MiResumenPage = () => {
     const { esInvitado, perfil, puedeAdministrar } = useAuth();
     const [segmento, setSegmento] = useState('resumen');
     const [presentAlert] = useIonAlert();
-    const [presentToast] = useIonToast();
 
     // Proyectos eliminados (soft delete) — vista propia dentro de
     // "Reportes", nunca mezclada con Auditoría (que aquí ni existe para un
     // usuario final).
+    // Documentos PDF ya generados. Son cosa distinta de los proyectos: un
+    // proyecto es el cálculo guardado; un documento es el archivo que el
+    // agricultor se lleva, y de un mismo proyecto puede haber varios (se
+    // regenera cuando cambian los precios del catálogo).
+    const [documentos, setDocumentos] = useState([]);
+    const [generando, setGenerando] = useState(null);
+
     const [verEliminadosProyectos, setVerEliminadosProyectos] = useState(false);
     const [proyectosElim, setProyectosElim] = useState([]);
     const [cargandoProyectosElim, setCargandoProyectosElim] = useState(false);
@@ -204,9 +214,9 @@ const MiResumenPage = () => {
                         try {
                             await eliminarProyecto(p.id);
                             setProyectos((prev) => prev.filter((x) => x.id !== p.id));
-                            presentToast({ message: 'Proyecto eliminado.', duration: 2000, color: 'success' });
+                            avisoOk('Proyecto eliminado.');
                         } catch (err) {
-                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                            avisoError(err, 'No se pudo eliminar.');
                         }
                     },
                 },
@@ -218,9 +228,9 @@ const MiResumenPage = () => {
             await restaurarProyecto(p.id);
             setProyectosElim((prev) => prev.filter((x) => x.id !== p.id));
             cargarProyectos();
-            presentToast({ message: 'Proyecto restaurado.', duration: 2000, color: 'success' });
+            avisoOk('Proyecto restaurado.');
         } catch (err) {
-            presentToast({ message: err.data?.error || 'No se pudo restaurar.', duration: 2600, color: 'danger' });
+            avisoError(err, 'No se pudo restaurar.');
         }
     };
 
@@ -237,9 +247,9 @@ const MiResumenPage = () => {
                         try {
                             await eliminarProyectoPermanente(p.id);
                             setProyectosElim((prev) => prev.filter((x) => x.id !== p.id));
-                            presentToast({ message: 'Eliminado permanentemente.', duration: 2000, color: 'success' });
+                            avisoOk('Eliminado permanentemente.');
                         } catch (err) {
-                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                            avisoError(err, 'No se pudo eliminar.');
                         }
                     },
                 },
@@ -290,6 +300,50 @@ const MiResumenPage = () => {
     useEffect(() => {
         if (segmento === 'reportes' && verEliminadosProyectos) cargarProyectosElim();
     }, [segmento, verEliminadosProyectos]);
+
+    const cargarDocumentos = useCallback(() => {
+        listarReportes()
+            .then((r) => setDocumentos(r.reportes || []))
+            // Silencioso: la lista de documentos es un añadido de la
+            // pantalla. Si falla, el resto de Mi Resumen sigue sirviendo, y
+            // un aviso rojo aquí sugeriría que se rompió algo importante.
+            .catch(() => setDocumentos([]));
+    }, []);
+
+    useEffect(() => {
+        if (esInvitado) return undefined;
+        // Diferida un microtask: llamar a la carga en el cuerpo del efecto
+        // encadena un render extra (react-hooks/set-state-in-effect).
+        Promise.resolve().then(cargarDocumentos);
+        iniciarHub();
+        // El PDF se genera en Celery y tarda unos segundos: cuando termina,
+        // el hub avisa SOLO a quien lo pidió. Sin esto habría que refrescar
+        // a mano para ver aparecer el documento, o peor, poner un sondeo.
+        return suscribir('REPORTE_LISTO', () => {
+            setGenerando(null);
+            cargarDocumentos();
+            avisoOk('Tu documento está listo.');
+        });
+    }, [esInvitado, cargarDocumentos]);
+
+    const generarDocumento = useCallback(async (proyecto) => {
+        setGenerando(proyecto.id);
+        try {
+            await solicitarReporte(proyecto.id);
+            avisoOk('Generando el documento. Te avisamos al terminar.');
+        } catch (err) {
+            setGenerando(null);
+            avisoError(err, 'No se pudo pedir el documento.');
+        }
+    }, []);
+
+    const descargarDocumento = useCallback(async (doc) => {
+        try {
+            await descargarReporte(doc.id, `${doc.titulo || 'propuesta'}.pdf`);
+        } catch (err) {
+            avisoError(err, 'No se pudo descargar el documento.');
+        }
+    }, []);
 
     const cargando = cargandoParcelas || cargandoProyectos || cargandoClima;
 
@@ -697,6 +751,19 @@ const MiResumenPage = () => {
                                 <IonButton
                                     slot="end"
                                     fill="clear"
+                                    onClick={() => generarDocumento(p)}
+                                    disabled={generando === p.id}
+                                    aria-label={`Generar documento de ${p.nombre_proyecto}`}
+                                >
+                                    {/* El botón se desactiva mientras dura la
+                                        generación: sin eso, dos toques seguidos
+                                        encolan dos tareas y salen dos PDF
+                                        idénticos con distinta marca de tiempo. */}
+                                    <IonIcon slot="icon-only" icon={generando === p.id ? hourglassOutline : downloadOutline} />
+                                </IonButton>
+                                <IonButton
+                                    slot="end"
+                                    fill="clear"
                                     color="danger"
                                     onClick={() => eliminarProyectoAccion(p)}
                                     aria-label={`Eliminar ${p.nombre_proyecto}`}
@@ -707,6 +774,48 @@ const MiResumenPage = () => {
                         ))}
                     </IonList>
                 )
+            )}
+
+            {/* Documentos generados: los PDF que el agricultor se lleva. Van
+                aparte de la lista de proyectos porque son cosas distintas —
+                un proyecto es el cálculo; el documento es el archivo, y de un
+                mismo proyecto puede haber varios (se regenera cuando cambian
+                los precios del catálogo). */}
+            {segmento === 'reportes' && !verEliminadosProyectos && (
+                <IonList inset>
+                    <IonListHeader>
+                        <IonLabel>Documentos generados</IonLabel>
+                    </IonListHeader>
+                    {documentos.length === 0 ? (
+                        <IonItem lines="none">
+                            <IonIcon slot="start" icon={documentTextOutline} color="medium" />
+                            <IonLabel className="ion-text-wrap">
+                                <h3>Todavía no has generado ninguno</h3>
+                                <IonNote>
+                                    Usa el botón de descarga en un proyecto calculado para
+                                    crear su propuesta en PDF.
+                                </IonNote>
+                            </IonLabel>
+                        </IonItem>
+                    ) : documentos.map((d, i) => (
+                        <IonItem
+                            key={d.id}
+                            button
+                            detail={false}
+                            onClick={() => descargarDocumento(d)}
+                            lines={i === documentos.length - 1 ? 'none' : 'full'}
+                        >
+                            <IonIcon slot="start" icon={documentTextOutline} color="primary" />
+                            <IonLabel className="ion-text-wrap">
+                                <h3>{d.proyecto || d.titulo}</h3>
+                                <IonNote>
+                                    {relativo(d.created_at)} · {Math.round((d.tamano_bytes || 0) / 1024)} KB
+                                </IonNote>
+                            </IonLabel>
+                            <IonIcon slot="end" icon={downloadOutline} color="medium" />
+                        </IonItem>
+                    ))}
+                </IonList>
             )}
 
             {/* Alertas: vista operativa (solo técnico/admin) — parcelas trazadas
