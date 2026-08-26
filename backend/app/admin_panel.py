@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from flask import abort, current_app, redirect, request, url_for
 from flask_admin import Admin, AdminIndexView, expose
+from flask_admin.menu import MenuLink
 from flask_admin.contrib.sqla import ModelView
 from flask_admin.theme import Bootstrap4Theme
 from flask_jwt_extended import decode_token
@@ -61,6 +62,13 @@ def _claims_desde_cookie(nivel_minimo: int) -> dict | None:
     Flask-Admin no envían. El CSRF de este panel lo cubre Flask-WTF por
     separado (ver módulo). Esto solo verifica identidad/rol, no
     reemplaza protección CSRF.
+
+    Pero saltarse ese helper significaba saltarse también la LISTA DE
+    REVOCADOS, que flask-jwt-extended consulta dentro de él
+    (token_in_blocklist_loader en app/__init__.py). O sea que un token
+    cerrado seguía abriendo este panel: comprobado en vivo tras añadir el
+    botón de salir — la cookie vieja devolvía 200. Se consulta aquí a
+    mano.
     """
     cookie_name = current_app.config.get("JWT_ACCESS_COOKIE_NAME", "access_token_cookie")
     token = request.cookies.get(cookie_name)
@@ -71,6 +79,11 @@ def _claims_desde_cookie(nivel_minimo: int) -> dict | None:
     except Exception:
         return None
     if claims.get("nivel", 0) < nivel_minimo:
+        return None
+    # ¿Se cerró esta sesión? Misma comprobación que hace el API.
+    from app.auth.models import TokenBlocklist
+    jti = claims.get("jti")
+    if jti and db.session.query(TokenBlocklist.id).filter_by(jti=jti).first():
         return None
     return claims
 
@@ -84,12 +97,18 @@ class _AccesoMixin:
         return _claims_desde_cookie(self.nivel_minimo) is not None
 
     def inaccessible_callback(self, name, **kwargs):
-        if _claims_desde_cookie(self.nivel_minimo) is None and not request.cookies.get(
-            current_app.config.get("JWT_ACCESS_COOKIE_NAME", "access_token_cookie")
-        ):
-            # Sin sesión iniciada del todo — manda a la pantalla de login
-            # de la app en vez de un 403 seco.
+        # Se distingue "no hay sesión" de "hay sesión sin permiso", y NO por
+        # si existe la cookie: una cookie revocada o caducada existe igual.
+        # Antes se miraba solo su presencia, así que tras cerrar sesión
+        # —cuando la cookie sigue en el navegador hasta que se borre— salía
+        # un 403 seco en vez de mandar a volver a entrar.
+        #
+        # `_claims_desde_cookie(0)`: nivel 0 = "¿esta cookie vale para
+        # algo?", sin exigir permiso todavía.
+        if _claims_desde_cookie(0) is None:
             return redirect("/login")
+        # Sesión buena, pero de un rol que no entra aquí (técnico). Eso sí
+        # es un 403: no se gana nada volviendo a iniciar sesión.
         abort(403)
 
 
@@ -101,6 +120,52 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
     @expose("/")
     def index(self):
         return super().index()
+
+    @expose("/salir")
+    def salir(self):
+        """Cierra la sesión desde aquí.
+
+        Hace falta porque un admin YA NO ENTRA a la app Ionic (App.jsx lo
+        manda a este panel antes de montar nada), así que sin esto se
+        quedaba encerrado: el único botón de cerrar sesión vivía en una app
+        a la que no puede llegar.
+
+        Revoca de verdad, igual que POST /api/auth/logout: mete el `jti` en
+        la blocklist, marca la sesión como revocada y lo audita. Borrar
+        solo las cookies dejaría el token válido en el servidor hasta que
+        caducara, y quien lo tuviera podría seguir usándolo.
+        """
+        from datetime import datetime, timezone
+
+        from flask_jwt_extended import unset_jwt_cookies
+        from flask import make_response
+
+        from app.auth.models import Sesion, TokenBlocklist
+        from app.common.audit import log_accion
+
+        claims = _claims_desde_cookie(0) or {}
+        jti, exp, sub = claims.get("jti"), claims.get("exp"), claims.get("sub")
+        if jti and exp:
+            try:
+                usuario_id = int(sub) if sub is not None else None
+            except (TypeError, ValueError):
+                usuario_id = None
+            db.session.add(TokenBlocklist(
+                jti=jti, usuario_id=usuario_id,
+                expira_en=datetime.fromtimestamp(int(exp), tz=timezone.utc),
+            ))
+            sid = claims.get("sid")
+            if sid:
+                sesion = db.session.get(Sesion, sid)
+                if sesion:
+                    sesion.revocada = True
+            log_accion(accion="LOGOUT", tabla_afectada="auth.token_blocklist",
+                       registro_id=usuario_id, usuario_id=usuario_id)
+            db.session.commit()
+
+        respuesta = make_response(redirect("/login"))
+        unset_jwt_cookies(respuesta)
+        return respuesta
 
 
 class UsuarioAdminView(_AccesoMixin, ModelView):
@@ -353,4 +418,9 @@ def init_admin_panel(app):
     admin.add_view(ControladorAdminView(Controlador, db.session, name="Controladores", category="Catálogo"))
     admin.add_view(EnlaceProductoAdminView(EnlaceProducto, db.session, name="Tiendas / enlaces", category="Catálogo"))
     admin.add_view(HistorialPrecioAdminView(HistorialPrecio, db.session, name="Historial de precios", category="Catálogo"))
+
+    # Salir, a la vista. Un admin ya no entra a la app Ionic (App.jsx lo
+    # trae aquí antes de montar nada), así que sin este enlace el único
+    # botón de cerrar sesión quedaba en una app a la que no puede llegar.
+    admin.add_link(MenuLink(name="Cerrar sesión", url="/interno/salir"))
     return admin
