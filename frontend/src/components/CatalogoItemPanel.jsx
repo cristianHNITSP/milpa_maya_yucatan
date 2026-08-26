@@ -21,7 +21,7 @@ import './CatalogoItemPanel.css';
 const MOTIVO_VERSION = {
     edicion: 'antes de editar',
     baja: 'al dar de baja',
-    restauracion: 'antes de restaurar otra',
+    restauracion: 'antes de restaurar',
     investigacion: 'rutina de investigación',
 };
 
@@ -288,7 +288,7 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
                                             {v.creado_en
                                                 ? new Date(v.creado_en).toLocaleDateString('es-MX',
                                                     { day: '2-digit', month: 'short', year: '2-digit' })
-                                                : '—'}
+                                                : 'Sin fecha'}
                                         </span>
                                         <IonButton fill="clear" size="small" onClick={() => volverAVersion(v)}>
                                             <IonIcon slot="start" icon={refreshOutline} />

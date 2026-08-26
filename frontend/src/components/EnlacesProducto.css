@@ -14,7 +14,22 @@
 .enlaces__cabecera {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    /* `wrap` porque la cabecera pasó de dos elementos a cuatro (título,
+       Agregar tienda, Eliminadas, Historial) y en un teléfono de 430 px el
+       último se salía del borde, cortado. Envolver es preferible a encoger
+       los botones: un botón recortado no se puede pulsar, y uno con el texto
+       partido no se entiende. */
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+}
+
+/* El título ocupa la primera línea entera para que los botones caigan juntos
+   debajo, alineados entre sí, en vez de quedar uno arriba y dos abajo según
+   lo largo que sea el rótulo. */
+@media (max-width: 560px) {
+    .enlaces__titulo {
+        flex-basis: 100%;
+    }
 }
 
 /* Versalitas: mismo recurso que usan las etiquetas de campo del panel de

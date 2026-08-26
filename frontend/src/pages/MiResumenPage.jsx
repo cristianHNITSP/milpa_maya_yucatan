@@ -23,6 +23,7 @@ import {
     useIonRouter,
     IonButton,
     IonButtons,
+    IonItemDivider,
     useIonAlert,
 } from '@ionic/react';
 import {
@@ -919,9 +920,14 @@ const MiResumenPage = () => {
 
                     {documentosElim && (
                         <>
-                            <IonItem lines="full">
-                                <IonNote>Eliminados ({documentosElim.length})</IonNote>
-                            </IonItem>
+                            {/* IonItemDivider y no un IonItem con una nota:
+                                un item se lee como una fila más de la lista
+                                —parecía contenido saliéndose de la tarjeta— y
+                                esto es un corte de sección. Es el componente
+                                que Ionic tiene justo para eso. */}
+                            <IonItemDivider>
+                                <IonLabel>Eliminados ({documentosElim.length})</IonLabel>
+                            </IonItemDivider>
                             {documentosElim.length === 0 && (
                                 <IonItem lines="none">
                                     <IonLabel color="medium">Ninguno. Nada que recuperar.</IonLabel>
