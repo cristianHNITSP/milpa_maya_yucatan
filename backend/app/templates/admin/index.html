@@ -1,30 +1,22 @@
 {# Portada del panel interno.
 
    Estaba vacía: solo decía "Home" y había que adivinar que el contenido
-   vivía en los menús desplegables de arriba. Se reportó tal cual ("no hay
-   nada en Home").
+   vivía en los menús desplegables de arriba.
 
-   Ahora dice de un vistazo qué hay dentro y cuánto, y cada tarjeta lleva
-   a su tabla. Los conteos los pasa SimdesAdminIndexView (admin_panel.py).
+   Ahora dice de un vistazo qué hay dentro y cuánto, y cada tarjeta lleva a
+   su tabla. Sin texto explicativo alrededor: quien entra aquí ya sabe qué
+   es esto, y un párrafo de introducción en una herramienta interna es ruido
+   que hay que saltarse cada vez. Los conteos los pasa
+   SimdesAdminIndexView (admin_panel.py).
 #}
 {% extends 'admin/base_simdes.html' %}
 
-{# La portada trae su propio encabezado, así que se silencia el que pone
-   Flask-Admin con el nombre de la vista: salía un "Home" suelto encima de
-   "Panel interno". En las tablas SÍ se conserva, que ahí sí nombra lo que
-   se está viendo. #}
+{# La portada no necesita el encabezado que pone Flask-Admin con el nombre
+   de la vista: salía un "Home" suelto sobre las tarjetas. En las tablas SÍ
+   se conserva, que ahí nombra lo que se está viendo. #}
 {% block page_title %}{% endblock %}
 
 {% block body %}
-  <div class="simdes-intro">
-    <h1>Panel interno</h1>
-    <p>
-      Acceso directo a las tablas del sistema, para revisar o corregir a mano lo
-      que la aplicación no cubre. Es una herramienta de respaldo. El trabajo del
-      día a día se hace desde la app.
-    </p>
-  </div>
-
   <div class="simdes-rejilla">
     {% for t in tarjetas %}
       <a class="simdes-tarjeta" href="{{ t.url }}">
@@ -33,21 +25,5 @@
         <div class="simdes-tarjeta__pie">{{ t.pie }}</div>
       </a>
     {% endfor %}
-  </div>
-
-  <div class="simdes-aviso">
-    <p style="margin: 0 0 0.5rem;">
-      <span class="simdes-etiqueta">Antes de tocar algo</span>
-    </p>
-    <p style="margin: 0 0 0.4rem;">
-      Este panel escribe <b>directo en la base de datos</b>. No pasa por las
-      validaciones ni por el registro de auditoría que sí aplican las rutas de la
-      aplicación, y no avisa a nadie de lo que cambias.
-    </p>
-    <p style="margin: 0;">
-      El catálogo tiene aquí <b>el borrado desactivado</b> a propósito. Dar de baja
-      un producto o una tienda se hace desde la app, que guarda una versión previa
-      y permite restaurar.
-    </p>
   </div>
 {% endblock %}

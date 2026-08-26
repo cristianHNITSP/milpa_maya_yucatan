@@ -13,6 +13,7 @@
       --text-primary: #2d3536;
       --text-secondary: #646a69;
       --text-muted: #6e7372;
+      --text-subtle: #a5a8a5;
       --border-light: #e0e2dd;
       --border: #d2d4d0;
       --tint-primary: #d9e2e0;
@@ -113,8 +114,39 @@
       border-color: var(--marca);
       box-shadow: 0 0 0 3px rgba(35, 92, 116, 0.14);
     }
-    .pagination .page-link { color: var(--marca); border-color: var(--border-light); }
-    .pagination .active .page-link { background: var(--marca); border-color: var(--marca); }
+    /* ── Paginador ──────────────────────────────────────────────────────
+       El de "flatly" es un bloque verde saturado, sin separación entre
+       números y con la página activa marcada por un relleno más oscuro que
+       apenas se distingue. Se rehace: botones sueltos, superficie clara,
+       borde de 1px, y la página activa por relleno tintado (§1.2). */
+    .pagination { gap: 0.25rem; flex-wrap: wrap; }
+    .pagination .page-item { margin: 0; }
+    .pagination .page-link {
+      background: var(--surface-solid);
+      border: 1px solid var(--border-light);
+      border-radius: 8px;
+      color: var(--text-secondary);
+      min-width: 2rem;
+      text-align: center;
+      padding: 0.3rem 0.55rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .pagination .page-link:hover {
+      background: var(--tint-primary);
+      color: var(--tint-primary-fg);
+      border-color: var(--border);
+    }
+    .pagination .page-item.active .page-link {
+      background: var(--tint-primary);
+      border-color: var(--tint-primary-fg);
+      color: var(--tint-primary-fg);
+      font-weight: 700;
+    }
+    .pagination .page-item.disabled .page-link {
+      background: var(--surface-sunken);
+      color: var(--text-subtle, #a5a8a5);
+      border-color: var(--border-light);
+    }
 
     /* El tema "flatly" pinta TODO enlace de turquesa, incluidos los
        encabezados de columna y las acciones de la tabla. Queda fuera de la
