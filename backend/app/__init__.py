@@ -163,6 +163,12 @@ def create_app(env: str | None = None) -> Flask:
 
     # Extensions
     db.init_app(app)
+
+    # Avisos en vivo al hub de WebSockets. Se engancha a la sesión de
+    # SQLAlchemy y no a cada ruta: ver app/common/eventos.py. Aquí, después
+    # de init_app, porque necesita db.session ya configurada.
+    from app.common.eventos import registrar_eventos_orm
+    registrar_eventos_orm(db)
     jwt.init_app(app)
     cache.init_app(app)
     compress.init_app(app)
@@ -279,6 +285,8 @@ def create_app(env: str | None = None) -> Flask:
     from app.relieve.routes import relieve_bp
     from app.parcelas.routes import parcelas_bp
     from app.catalogo.routes import catalogo_bp
+    from app.panel.routes import panel_bp
+    from app.reportes.routes import reportes_bp
 
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(gis_bp, url_prefix="/api/gis")
@@ -286,6 +294,8 @@ def create_app(env: str | None = None) -> Flask:
     app.register_blueprint(relieve_bp, url_prefix="/api/relieve")
     app.register_blueprint(parcelas_bp, url_prefix="/api/parcelas")
     app.register_blueprint(catalogo_bp, url_prefix="/api/catalogo")
+    app.register_blueprint(panel_bp, url_prefix="/api/panel")
+    app.register_blueprint(reportes_bp, url_prefix="/api/reportes")
 
     # Panel admin interno de respaldo (/admin) — ver app/admin_panel.py.
     # No expuesto públicamente por defecto: en prod, Nginx debe restringir

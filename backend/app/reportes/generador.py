@@ -1,0 +1,339 @@
+"""
+Generación del documento de propuesta — SIMDES.
+
+Produce el PDF que el agricultor se lleva: qué necesita su parcela, qué
+equipo lo cubre y cuánto cuesta.
+
+Dos orígenes distintos, y la diferencia importa:
+
+  · Los NÚMEROS DEL DIMENSIONAMIENTO (déficit, CDT, potencia, los doce
+    meses) se leen del `ProyectoDimensionamiento` guardado, sin recalcular.
+    El documento debe decir exactamente lo que decía la pantalla cuando se
+    guardó; recalcular haría que el PDF de un proyecto viejo no coincidiera
+    con el proyecto.
+  · La LISTA DE EQUIPO se resuelve contra el catálogo del momento en que se
+    genera, porque el proyecto solo guarda el equipo elegido, no todos los
+    que cumplían. Eso es lo deseable —los precios y la disponibilidad
+    cambian— pero obliga a que el documento diga de cuándo son esos
+    precios, y por eso lleva la fecha de generación en la portada.
+
+Sobre el equipo: se listan TODAS las opciones que cumplen, con sus precios,
+no una recomendación única. Es una decisión del proyecto, no técnica —
+señalar un solo producto convertiría la propuesta en una recomendación
+comercial, y ni el proyecto ni quien lo firma están en condiciones de
+responder por eso. El documento da los criterios y los candidatos; quien
+elige es el usuario.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import cm
+from reportlab.platypus import (
+    KeepTogether,
+    PageBreak,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+# Dónde se guardan los PDF. Volumen con nombre y NO `scripts/data/`: ese
+# directorio pertenece al host (uid 1000) y los contenedores corren como
+# `appuser` (uid 1001) — escribir ahí falla con Permission denied, que es
+# exactamente lo que ya nos pasó con la carga del DENUE.
+DIRECTORIO = Path(os.getenv("REPORTES_DIR", "/var/lib/simdes/reportes"))
+
+MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun",
+         "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
+
+VERDE = colors.HexColor("#2D6A4F")
+GRIS = colors.HexColor("#6B7280")
+GRIS_SUAVE = colors.HexColor("#F3F4F6")
+
+
+def _estilos():
+    hojas = getSampleStyleSheet()
+    return {
+        "titulo": ParagraphStyle("t", parent=hojas["Title"], fontSize=20,
+                                 textColor=VERDE, spaceAfter=2),
+        "subtitulo": ParagraphStyle("s", parent=hojas["Normal"], fontSize=10,
+                                    textColor=GRIS, alignment=TA_CENTER,
+                                    spaceAfter=16),
+        "seccion": ParagraphStyle("h", parent=hojas["Heading2"], fontSize=13,
+                                  textColor=VERDE, spaceBefore=14, spaceAfter=6),
+        "cuerpo": ParagraphStyle("p", parent=hojas["Normal"], fontSize=9.5,
+                                 leading=13),
+        "nota": ParagraphStyle("n", parent=hojas["Normal"], fontSize=8,
+                               textColor=GRIS, leading=11),
+    }
+
+
+def _mxn(valor) -> str:
+    """Formato de moneda. Devuelve '—' en vez de '$0.00' cuando no hay dato:
+    un precio ausente y un precio de cero no son lo mismo, y en una
+    propuesta de compra confundirlos es caro."""
+    if valor is None:
+        return "—"
+    return f"${float(valor):,.2f}"
+
+
+def _num(valor, decimales=2, sufijo="") -> str:
+    if valor is None:
+        return "—"
+    return f"{float(valor):,.{decimales}f}{sufijo}"
+
+
+def _tabla(datos, anchos, alineaciones=None):
+    t = Table(datos, colWidths=anchos, repeatRows=1)
+    estilo = [
+        ("BACKGROUND", (0, 0), (-1, 0), VERDE),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#D1D5DB")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, GRIS_SUAVE]),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]
+    for col, alin in (alineaciones or {}).items():
+        estilo.append(("ALIGN", (col, 1), (col, -1), alin))
+    t.setStyle(TableStyle(estilo))
+    return t
+
+
+def _grafica_barras(valores, etiquetas, ancho, alto, titulo, color=VERDE):
+    """Barras dibujadas a mano sobre un Drawing.
+
+    Se usa el módulo de gráficas mínimo de ReportLab en vez de generar una
+    imagen con matplotlib: matplotlib son ~60 MB y un backend gráfico que
+    hay que forzar a 'Agg' dentro del contenedor. Para doce barras no
+    compensa.
+    """
+    from reportlab.graphics.shapes import Drawing, Line, Rect, String
+
+    d = Drawing(ancho, alto)
+    margen_izq, margen_inf, margen_sup = 34, 22, 16
+    util_ancho = ancho - margen_izq - 6
+    util_alto = alto - margen_inf - margen_sup
+
+    d.add(String(0, alto - 10, titulo, fontName="Helvetica-Bold",
+                 fontSize=8.5, fillColor=VERDE))
+
+    maximo = max([v for v in valores if v is not None] or [0])
+    if maximo <= 0:
+        # Sin datos no se dibuja un eje vacío que parezca una gráfica rota:
+        # se dice que no hay datos.
+        d.add(String(margen_izq, alto / 2, "Sin datos mensuales registrados",
+                     fontName="Helvetica-Oblique", fontSize=8, fillColor=GRIS))
+        return d
+
+    # Eje y con tres marcas: suficiente para leer magnitudes sin convertir
+    # la gráfica en una tabla.
+    for i in range(4):
+        y = margen_inf + util_alto * i / 3
+        d.add(Line(margen_izq, y, ancho - 6, y,
+                   strokeColor=colors.HexColor("#E5E7EB"), strokeWidth=0.4))
+        d.add(String(0, y - 3, f"{maximo * i / 3:,.0f}",
+                     fontName="Helvetica", fontSize=6, fillColor=GRIS))
+
+    paso = util_ancho / len(valores)
+    for i, v in enumerate(valores):
+        if v is None:
+            continue
+        h = util_alto * (v / maximo)
+        x = margen_izq + i * paso
+        d.add(Rect(x + paso * 0.15, margen_inf, paso * 0.7, h,
+                   fillColor=color, strokeColor=None))
+        d.add(String(x + paso * 0.5, margen_inf - 9, etiquetas[i],
+                     fontName="Helvetica", fontSize=6, fillColor=GRIS,
+                     textAnchor="middle"))
+    return d
+
+
+def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
+    """Arma el documento en memoria y devuelve los bytes.
+
+    En memoria y no a disco directamente para poder calcular el hash del
+    contenido ANTES de escribirlo: así el archivo y la fila de la base
+    nunca discrepan (si el hash se calculara releyendo el archivo, un fallo
+    entre escribir y leer dejaría una fila apuntando a algo distinto).
+    """
+    est = _estilos()
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=letter,
+        leftMargin=2 * cm, rightMargin=2 * cm,
+        topMargin=1.8 * cm, bottomMargin=1.8 * cm,
+        title=f"Propuesta de dimensionamiento — {proyecto.nombre_proyecto or proyecto.id}",
+        author="SIMDES",
+    )
+    hist = []
+
+    parcela = proyecto.parcela
+    hist.append(Paragraph("Propuesta de sistema de riego solar", est["titulo"]))
+    hist.append(Paragraph(
+        f"{proyecto.nombre_proyecto or 'Proyecto ' + str(proyecto.id)} · "
+        f"generada el {datetime.now(timezone.utc).astimezone().strftime('%d/%m/%Y')}",
+        est["subtitulo"]))
+
+    # ── 1. La parcela ───────────────────────────────────────────────────
+    hist.append(Paragraph("1. Parcela", est["seccion"]))
+    hist.append(_tabla([
+        ["Concepto", "Valor"],
+        ["Parcela", parcela.nombre if parcela else "—"],
+        ["Superficie", _num(proyecto.area_ha, 2, " ha")],
+        ["Método de demanda", proyecto.metodo_demanda or "—"],
+        ["Estado del proyecto", (proyecto.estado_proyecto or "").capitalize()],
+    ], [7 * cm, 9.5 * cm]))
+
+    # ── 2. Lo que se calculó ────────────────────────────────────────────
+    hist.append(Paragraph("2. Resultados del dimensionamiento", est["seccion"]))
+    hist.append(_tabla([
+        ["Parámetro", "Valor", "Qué significa"],
+        ["Déficit hídrico", _num(proyecto.deficit_m3_dia, 2, " m³/día"),
+         "Agua que hay que reponer con riego"],
+        ["Carga dinámica total (CDT)", _num(proyecto.cdt_m, 2, " m"),
+         "Altura efectiva contra la que trabaja la bomba"],
+        ["Potencia hidráulica", _num(proyecto.potencia_hidraulica_w, 1, " W"),
+         "Trabajo útil sobre el agua"],
+        ["Potencia fotovoltaica", _num(proyecto.potencia_fv_kwp, 3, " kWp"),
+         "Tamaño del arreglo solar"],
+        ["Número de paneles", str(proyecto.num_paneles or "—"),
+         "Con el panel de referencia del catálogo"],
+        ["HSP promedio", _num(proyecto.hsp_promedio, 2, " h"),
+         "Horas de sol pico del municipio"],
+        ["Calibre de cable", f"{proyecto.calibre_cable_awg} AWG"
+         if proyecto.calibre_cable_awg else "—", "Para la caída de tensión admisible"],
+    ], [5 * cm, 4 * cm, 7.5 * cm]))
+
+    # ── 3. Comportamiento a lo largo del año ────────────────────────────
+    if resultados:
+        hist.append(Paragraph("3. Comportamiento mensual", est["seccion"]))
+        hist.append(Paragraph(
+            "El sistema no trabaja igual todo el año. Estos son los doce meses "
+            "según la climatología del municipio: el déficit manda en secas y "
+            "la energía disponible manda en nublados.", est["cuerpo"]))
+        hist.append(Spacer(1, 8))
+
+        por_mes = {r.mes: r for r in resultados}
+        deficit = [float(por_mes[m].deficit_hidrico_m3)
+                   if m in por_mes and por_mes[m].deficit_hidrico_m3 is not None
+                   else None for m in range(1, 13)]
+        balance = [float(por_mes[m].balance_energetico)
+                   if m in por_mes and por_mes[m].balance_energetico is not None
+                   else None for m in range(1, 13)]
+
+        hist.append(_grafica_barras(deficit, MESES, 16 * cm, 4.4 * cm,
+                                    "Déficit hídrico mensual (m³)"))
+        hist.append(Spacer(1, 12))
+        hist.append(_grafica_barras(balance, MESES, 16 * cm, 4.4 * cm,
+                                    "Balance energético mensual (kWh)",
+                                    colors.HexColor("#B45309")))
+        hist.append(Spacer(1, 10))
+
+        filas = [["Mes", "ET₀ (mm/d)", "Irradiancia", "Déficit (m³)",
+                  "E. requerida", "E. disponible", "Balance"]]
+        for m in range(1, 13):
+            r = por_mes.get(m)
+            filas.append([
+                MESES[m - 1],
+                _num(r.eto_mm_dia if r else None),
+                _num(r.irradiancia_kwh_m2 if r else None),
+                _num(r.deficit_hidrico_m3 if r else None),
+                _num(r.energia_requerida_kwh if r else None),
+                _num(r.energia_disponible_kwh if r else None),
+                _num(r.balance_energetico if r else None),
+            ])
+        hist.append(_tabla(filas, [1.6 * cm] + [2.5 * cm] * 6,
+                           {c: "RIGHT" for c in range(1, 7)}))
+
+    hist.append(PageBreak())
+
+    # ── 4. Equipo que cumple ────────────────────────────────────────────
+    hist.append(Paragraph("4. Equipo que cumple los requisitos", est["seccion"]))
+    hist.append(Paragraph(
+        "<b>Esto es una lista de opciones, no una recomendación de compra.</b> "
+        "Todo el equipo listado cumple con lo que la parcela necesita según el "
+        "cálculo anterior. El precio y la disponibilidad cambian, y la elección "
+        "depende de a qué proveedor tenga acceso cada quien.", est["cuerpo"]))
+    hist.append(Spacer(1, 8))
+
+    etiquetas = {
+        "bombas": ("4.1 Bombas", ["Marca", "Modelo", "Tipo", "Potencia", "Carga máx.", "Precio"]),
+        "paneles": ("4.2 Paneles", ["Marca", "Modelo", "Potencia", "Celda", "Eficiencia", "Precio"]),
+        "controladores": ("4.3 Controladores", ["Marca", "Modelo", "Tipo", "Potencia", "Corriente", "Precio"]),
+    }
+    for clave, (titulo, cabecera) in etiquetas.items():
+        filas_datos = candidatos.get(clave) or []
+        bloque = [Paragraph(titulo, est["seccion"])]
+        if not filas_datos:
+            bloque.append(Paragraph(
+                "No hay equipo en el catálogo que cumpla con estos requisitos. "
+                "Consulte con el técnico antes de comprar.", est["nota"]))
+        else:
+            bloque.append(_tabla([cabecera] + filas_datos,
+                                 [2.6 * cm, 4.2 * cm, 2.4 * cm, 2.2 * cm,
+                                  2.2 * cm, 2.9 * cm],
+                                 {5: "RIGHT"}))
+        hist.append(KeepTogether(bloque))
+
+    # ── 5. Costo ────────────────────────────────────────────────────────
+    hist.append(Paragraph("5. Costo estimado", est["seccion"]))
+    hist.append(_tabla([
+        ["Concepto", "Monto"],
+        ["Costo total estimado del sistema", _mxn(proyecto.costo_total_mxn)],
+    ], [11 * cm, 5.5 * cm], {1: "RIGHT"}))
+    hist.append(Spacer(1, 6))
+    hist.append(Paragraph(
+        "El monto sale de los precios registrados en el catálogo el día del "
+        "cálculo y <b>no incluye</b> instalación, obra civil, tubería, "
+        "estructura de montaje ni flete. Los precios de tienda cambian: "
+        "confírmelos antes de comprar.", est["nota"]))
+
+    # ── 6. Alcance ──────────────────────────────────────────────────────
+    hist.append(Paragraph("6. Alcance de este documento", est["seccion"]))
+    hist.append(Paragraph(
+        "SIMDES dimensiona y propone; no vende, no instala y no da "
+        "seguimiento en operación. Este documento sirve para que usted arme "
+        "su propio sistema o lo lleve a un instalador. Los cálculos usan datos "
+        "climatológicos promedio del municipio (NASA POWER): un año seco o uno "
+        "muy lluvioso se apartarán de estos números.", est["nota"]))
+
+    def _pie(canvas, documento):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(GRIS)
+        canvas.drawString(2 * cm, 1.1 * cm,
+                          f"SIMDES · Proyecto {proyecto.id} · {proyecto.uuid}")
+        canvas.drawRightString(letter[0] - 2 * cm, 1.1 * cm,
+                               f"Página {documento.page}")
+        canvas.restoreState()
+
+    doc.build(hist, onFirstPage=_pie, onLaterPages=_pie)
+    return buffer.getvalue()
+
+
+def escribir(proyecto, contenido: bytes) -> tuple[Path, str]:
+    """Guarda el PDF y devuelve (ruta, sha256).
+
+    El nombre lleva el UUID del proyecto y la marca de tiempo: así dos
+    generaciones del mismo proyecto no se pisan y queda el histórico. Un
+    nombre fijo por proyecto haría que regenerar destruyera el documento
+    que quizá ya se le entregó a alguien.
+    """
+    DIRECTORIO.mkdir(parents=True, exist_ok=True)
+    sello = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    ruta = DIRECTORIO / f"propuesta-{proyecto.uuid}-{sello}.pdf"
+    ruta.write_bytes(contenido)
+    return ruta, hashlib.sha256(contenido).hexdigest()

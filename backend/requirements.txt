@@ -42,6 +42,15 @@ flasgger==0.9.7.1                   # Generación automática de Swagger UI a pa
 # Background tasks & External APIs
 celery==5.4.0
 redis==5.0.4
+# Hub de WebSockets (backend/hub/servidor.py). Puro Python, sin binarios ni
+# dependencias del sistema: sirve el socket a los navegadores en un proceso
+# aparte del API, que corre con workers síncronos de Gunicorn.
+websockets==12.0
+# Generación del documento de propuesta (app/reportes/generador.py).
+# ReportLab y no WeasyPrint: WeasyPrint necesita Pango/Cairo del sistema
+# (~50 MB de paquetes apt en una imagen slim) y aquí no hace falta maquetar
+# HTML — es un documento tabular con una gráfica.
+reportlab==4.2.5
 requests==2.32.4
 Flask-Mail==0.10.0
 

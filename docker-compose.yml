@@ -89,6 +89,13 @@ services:
     # Sin bind-mount del código: en producción lo que corre es la imagen.
     # El montaje de `./backend` sobre /app vive en docker-compose.override.yml
     # (solo desarrollo), igual que el del frontend y por el mismo motivo.
+    volumes:
+      # Los PDF generados. Volumen con nombre y no un directorio del host:
+      # los contenedores corren como `appuser` (uid 1001) y `scripts/data/`
+      # pertenece al host (uid 1000) — escribir ahí da Permission denied,
+      # que es exactamente lo que ya nos pasó con la carga del DENUE.
+      # El API solo los LEE para servirlos; quien escribe es el worker.
+      - reportes_data:/var/lib/simdes/reportes
     networks:
       - internal
     depends_on:
@@ -141,6 +148,7 @@ services:
       # Ojo: esto NO llega al navegador. El navegador siempre pide al mismo
       # origen; quien resuelve esta dirección es el proceso de Vite.
       VITE_API_TARGET: http://simdes-api:5000
+      VITE_HUB_TARGET: ws://simdes-hub:8765
     # Los volúmenes de código (bind mount + node_modules) viven ahora en
     # docker-compose.override.yml, que es SOLO desarrollo: montar `./frontend`
     # encima del contenedor tiene sentido con Vite (recarga en caliente), pero
@@ -169,6 +177,9 @@ services:
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
       CELERY_RESULT_BACKEND: redis://simdes-redis:6379/0
       TZ: America/Merida
+    volumes:
+      # Quien ESCRIBE los PDF (la generación corre aquí, no en el API).
+      - reportes_data:/var/lib/simdes/reportes
     # Sin bind-mount del código: en producción lo que corre es la imagen.
     # El montaje de `./backend` sobre /app vive en docker-compose.override.yml
     # (solo desarrollo), igual que el del frontend y por el mismo motivo.
@@ -177,6 +188,42 @@ services:
     depends_on:
       simdes-db:
         condition: service_healthy
+      simdes-redis:
+        condition: service_healthy
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Hub de WebSockets — avisos en vivo al navegador
+  # ────────────────────────────────────────────────────────────────────────────
+  # Proceso APARTE del API por dos motivos que no son de estilo (el detalle
+  # largo está en backend/hub/servidor.py):
+  #   · Gunicorn corre workers SÍNCRONOS. Un socket abierto durante horas
+  #     dentro de ese modelo obligaría a cambiar a gevent y a parchear
+  #     psycopg2, tocando el camino de TODAS las peticiones.
+  #   · Son 4 workers, o sea 4 procesos: un evento nacido en uno no vería
+  #     los sockets de los otros. Hace falta un pub/sub igualmente, y ya que
+  #     hace falta, quien escucha es un único proceso.
+  # Usa la MISMA imagen del backend (ya lleva el código y las dependencias);
+  # solo cambia el comando. No abre puertos al exterior: se llega por Nginx.
+  simdes-hub:
+    container_name: simdes-hub
+    build:
+      context: ./backend
+      target: ${DOCKER_TARGET:-dev}
+    restart: unless-stopped
+    command: python -u hub/servidor.py
+    env_file:
+      - .env
+    environment:
+      # Sin DATABASE_URL a propósito: el hub no habla con Postgres y no
+      # debe poder hacerlo. Lo único que necesita es el secreto para
+      # verificar sesiones y Redis para recibir los avisos.
+      CELERY_BROKER_URL: redis://simdes-redis:6379/0
+      TZ: America/Merida
+    expose:
+      - "8765"
+    networks:
+      - internal
+    depends_on:
       simdes-redis:
         condition: service_healthy
 
@@ -350,6 +397,10 @@ networks:
 # ── Volúmenes ─────────────────────────────────────────────────────────────────
 volumes:
   pgdata:
+  # PDF de propuesta. Los escribe el worker y los sirve el API; sobrevive a
+  # las reconstrucciones de imagen porque un documento ya entregado a un
+  # agricultor no puede desaparecer en el siguiente despliegue.
+  reportes_data:
   pgadmin_data:
   nginx_logs:
   prometheus_data:

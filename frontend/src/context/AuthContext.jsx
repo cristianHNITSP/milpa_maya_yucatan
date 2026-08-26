@@ -1,5 +1,7 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import { detenerHub } from '../utils/hubSocket';
 import { apiFetch } from '../utils/apiCliente';
+import { avisoOk, avisoError } from '../utils/avisos';
 import { cargarCatalogos } from '../utils/catalogos';
 import { cargarPrimerosPasos } from '../utils/primerosPasos';
 import { ROLES_ADMIN } from '../pages/data/perfil.data';
@@ -113,8 +115,17 @@ export const AuthProvider = ({ children }) => {
                 body: JSON.stringify({ identificador: String(identificador || '').trim(), password, recordar }),
             });
             setSesion({ tipo: 'usuario', perfil: user });
+            // El saludo por nombre no es adorno: confirma CON QUÉ CUENTA
+            // entraste, que es justo lo que uno duda cuando comparte el
+            // aparato o tiene una cuenta de prueba y otra real.
+            avisoOk(`Hola, ${user?.nombre || 'de nuevo'}`);
             return { ok: true };
         } catch (err) {
+            // El error de acceso NO va en toast: se devuelve para que la
+            // pantalla lo pinte junto al formulario. Un aviso que se va solo a
+            // los dos segundos es el sitio equivocado para algo que hay que
+            // leer antes de volver a escribir la contraseña.
+            //
             // 423 = cuenta bloqueada temporalmente por intentos fallidos
             // (ver app/auth/routes.py, MAX_INTENTOS_FALLIDOS) — sí conviene
             // decir POR QUÉ, a diferencia de credenciales simplemente malas.
@@ -147,8 +158,11 @@ export const AuthProvider = ({ children }) => {
                 }),
             });
             setSesion({ tipo: 'usuario', perfil: user });
+            avisoOk('Cuenta creada. Ya estás dentro.');
             return { ok: true };
         } catch (err) {
+            // Igual que al entrar: el fallo se pinta en el formulario, no en un
+            // aviso pasajero.
             if (err.status === 409) {
                 return { ok: false, error: 'Ese correo ya tiene una cuenta.' };
             }
@@ -185,11 +199,25 @@ export const AuthProvider = ({ children }) => {
         } catch {
             // idem arriba
         }
+        // El socket de avisos se cierra ANTES de revocar el token: se
+        // autenticó con la cookie que está a punto de dejar de valer, y si
+        // se dejara abierto seguiría recibiendo eventos de una sesión ya
+        // cerrada hasta que el hub notara el vencimiento. Además evita el
+        // bucle de reconexión contra un 401.
+        detenerHub();
         // Best-effort: revoca el token en el servidor (lo mete a la
         // blocklist) y limpia las cookies. Si la red falla a mitad de
         // cierre de sesión, el usuario igual sale de la app — no tiene
         // sentido bloquear la salida por eso.
-        apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+        // El aviso se da SEGÚN LO QUE RESPONDA el servidor, no antes de
+        // preguntar. Salir de la app es local y pasa igual, pero revocar el
+        // token es lo que de verdad cierra la sesión: si eso falla, el token
+        // sigue siendo válido en el servidor hasta que caduque, y quien lo
+        // tenga puede seguir usándolo. Decir "sesión cerrada" ahí sería
+        // mentir sobre lo único que importa de cerrar sesión.
+        apiFetch('/api/auth/logout', { method: 'POST' })
+            .then(() => avisoOk('Sesión cerrada.'))
+            .catch((err) => avisoError(err, 'Saliste de la app, pero no se pudo cerrar la sesión en el servidor.'));
 
         // Se rebobina la URL a la raíz ANTES de tirar la sesión.
         //

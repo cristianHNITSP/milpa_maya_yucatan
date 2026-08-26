@@ -48,6 +48,15 @@ export default defineConfig({
         target: process.env.VITE_API_TARGET || 'http://localhost:5000',
         changeOrigin: true,
       },
+      // El socket de avisos en vivo, por el MISMO origen que el resto. Así la
+      // cookie de sesión viaja sola en el handshake (el hub la exige) y el
+      // `Origin` que llega es el de Vite, que es el que CORS_ORIGINS permite.
+      // Apuntar el navegador directo al hub rompería las dos cosas a la vez.
+      '/ws': {
+        target: process.env.VITE_HUB_TARGET || 'ws://localhost:8765',
+        ws: true,          // sin esto Vite reenvía el GET sin hacer el upgrade
+        changeOrigin: false, // conservar Origin: es la defensa anti-CSWSH del hub
+      },
     },
     // SIN `strictPort` a propósito: si algo ocupa el 5173, es preferible que
     // Vite arranque en el siguiente libre a que `npm run dev` falle en seco.

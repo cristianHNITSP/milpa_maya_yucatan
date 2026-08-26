@@ -190,6 +190,42 @@ http {
             proxy_buffers      8 4k;
         }
 
+        # ── Hub de WebSockets ──────────────────────────────────────────────────
+        # El socket de avisos en vivo (backend/hub/servidor.py). Va al hub, no
+        # al API: son procesos distintos a propósito.
+        location /ws {
+            proxy_pass         http://simdes-hub:8765;
+
+            # Las tres líneas que convierten la petición en un WebSocket. Sin
+            # `Upgrade`/`Connection` el servidor recibe un GET normal y el
+            # handshake falla con un 400 desconcertante; y sin HTTP/1.1 no hay
+            # upgrade posible en absoluto (HTTP/1.0 no lo contempla).
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade    $http_upgrade;
+            proxy_set_header   Connection "upgrade";
+
+            proxy_set_header   Host            $host;
+            proxy_set_header   X-Real-IP       $remote_addr;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            # Origin se reenvía TAL CUAL: el hub lo usa como defensa anti-CSWSH
+            # (el handshake de un WebSocket no respeta el mismo origen, así que
+            # esa comprobación es la única barrera). Reescribirlo aquí la
+            # anularía sin dejar rastro.
+            proxy_set_header   Origin          $http_origin;
+
+            # Un socket está callado la mayor parte del tiempo. Con el timeout
+            # normal (60s) Nginx cortaría conexiones perfectamente sanas cada
+            # minuto. El hub manda ping cada 30s, así que una hora de margen
+            # sobra y deja detectar de verdad las conexiones muertas.
+            proxy_read_timeout  3600s;
+            proxy_send_timeout  3600s;
+
+            # Sin buffering: guardar en búfer un flujo que no termina retrasa
+            # cada aviso hasta llenar el búfer, que es lo contrario de para lo
+            # que existe este canal.
+            proxy_buffering     off;
+        }
+
         # ── Relieve (DEM) — PMTiles estático, servido directo por Nginx ───────
         # FCAPS-P Desempeño: el cliente (MapLibre, vía pmtiles-js) hace HTTP
         # Range requests para pedir solo los bytes del tile que necesita —
