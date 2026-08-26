@@ -134,11 +134,21 @@ const ResumenPrecios = ({ item }) => {
 // Fecha corta + hora, en horario local. `toLocaleString` y no un formateo a
 // mano porque el backend manda ISO en UTC y el usuario está en Mérida: cortar
 // la cadena mostraría la hora equivocada por seis.
+// Monto con la unidad que le corresponde. Fijar "M" siempre daba "$0.02M"
+// para veinticuatro mil pesos: exacto y a la vez ilegible, que en un KPI es
+// lo mismo que no ponerlo.
+const montoCorto = (mxn) => {
+    const n = Number(mxn) || 0;
+    if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+    if (n >= 1e3) return `$${Math.round(n / 1e3)}k`;
+    return `$${n.toFixed(0)}`;
+};
+
 const formatoFechaHora = (iso) => {
-    if (!iso) return '—';
+    if (!iso) return 'Sin fecha';
     const d = new Date(iso);
     return Number.isNaN(d.getTime())
-        ? '—'
+        ? 'Sin fecha'
         : d.toLocaleString('es-MX', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 };
 
@@ -668,16 +678,16 @@ const AdminResumenPage = () => {
                             <KpiCard icon={flashOutline} color="warning" value={kpis.potencia_fv_kwp?.toFixed(1)} unit="kWp" label="Potencia prop." />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
-                            <KpiCard icon={cashOutline} color="success" value={`$${(kpis.inversion_mxn / 1e6).toFixed(2)}M`} label="Inversión" />
+                            <KpiCard icon={cashOutline} color="success" value={montoCorto(kpis.inversion_mxn)} label="Inversión" />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
                             <KpiCard icon={documentTextOutline} color="medium" value={kpis.reportes} label="Reportes" />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
-                            <KpiCard icon={sunnyOutline} color="warning" value={kpis.hsp_promedio ?? "—"} unit="HSP" label="Media región" />
+                            <KpiCard icon={sunnyOutline} color="warning" value={kpis.hsp_promedio ?? "Sin dato"} unit="HSP" label="Media región" />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
-                            <KpiCard icon={waterOutline} color="primary" value={kpis.et0_region ?? "—"} unit="mm/año" label="ET0 región" />
+                            <KpiCard icon={waterOutline} color="primary" value={kpis.et0_region ?? "Sin dato"} unit="mm/año" label="ET0 región" />
                         </IonCol>
                         {puedeAdministrar && (
                             <>
