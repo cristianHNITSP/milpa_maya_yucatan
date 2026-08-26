@@ -6,7 +6,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './MapView.css';
 import { BASE_LAYERS } from './mapBaseLayers';
 import { fuentePmtilesLocal, fuentePmtilesCombo, fuentePmtilesRemota, registrarProtocoloCombo } from '../utils/relieveProtocol';
-import { edificiosUrl, callesUrl, aguaUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
+import { edificiosUrl, callesUrl, aguaUrl, humedalUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
 import { registrarProtocoloHibrido, HYBRID_DEM_TILES } from '../utils/relieveHybrid';
 import { registrarProtocoloDoselColor, doselColorTiles } from '../utils/dosel';
 import { registrarProtocoloFusion, RELIEVE_VEG_TILES } from '../utils/relieveVegetacion';
@@ -237,7 +237,8 @@ function aplicarPoiOsm(map, visible) {
 // esa línea no hacía nada y los íconos de POI de OSM nunca se apagaban al
 // cambiar de base — se quedaban encima de la vista satélite o del relieve.
 const CAPAS_CIUDAD3D = [
-    'ciudad3d-fondo', 'ciudad3d-oceano', 'ciudad3d-humedal', 'ciudad3d-agua',
+    'ciudad3d-fondo', 'ciudad3d-oceano', 'ciudad3d-humedal-wc',
+    'ciudad3d-humedal-osm', 'ciudad3d-agua',
     'ciudad3d-calles', 'ciudad3d-edificios', 'ciudad3d-rotulos',
 ];
 
@@ -415,6 +416,11 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             // etc.); el fondo llano (`ciudad3d-fondo`) se queda como base.
             'ciudad3d-calles': { type: 'vector', url: fuentePmtilesRemota(callesUrl()) },
             'ciudad3d-agua': { type: 'vector', url: fuentePmtilesRemota(aguaUrl()) },
+            // Humedales de ESA WorldCover, fuente APARTE de `agua` porque no
+            // salen de OSM: OSM no tiene mapeada la ciénaga de la costa
+            // norte (comprobado contra los tiles de openstreetmap.org, ahí
+            // también sale vacía). Ver backend/scripts/humedal_worldcover.py.
+            'ciudad3d-humedal': { type: 'vector', url: fuentePmtilesRemota(humedalUrl()) },
             // Mar abierto, fuente aparte del agua interior: llega solo a z10
             // (relleno plano de un área enorme — a z15 serían cientos de
             // miles de teselas idénticas). MapLibre reescala la tesela del
@@ -472,6 +478,26 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
             },
             {
+                // HUMEDAL de WorldCover — el más abajo de los tres, porque es
+                // el de contorno más grueso (raster de 10 m reagrupado a 40).
+                // Donde OSM o el agua tienen el dato, mandan ellos; esta capa
+                // rellena lo que a los dos les falta, que en la costa norte
+                // es casi todo.
+                id: 'ciudad3d-humedal-wc',
+                type: 'fill',
+                source: 'ciudad3d-humedal',
+                'source-layer': 'humedal',
+                paint: {
+                    'fill-color': [
+                        'match', ['get', 'clase'],
+                        'manglar', colors.ciudadManglar,
+                        colors.ciudadCienaga,
+                    ],
+                    'fill-opacity': 0.85,
+                },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
+            },
+            {
                 // HUMEDAL, debajo del agua abierta: donde una laguna se
                 // solapa con el manglar que la rodea, manda el agua.
                 //
@@ -479,7 +505,7 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                 // agua porque necesita orden de dibujo propio y opacidad
                 // propia; meterlo en la misma obligaría a elegir una sola
                 // para las dos cosas.
-                id: 'ciudad3d-humedal',
+                id: 'ciudad3d-humedal-osm',
                 type: 'fill',
                 source: 'ciudad3d-agua',
                 'source-layer': 'agua',

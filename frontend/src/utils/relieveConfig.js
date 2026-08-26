@@ -29,6 +29,10 @@ export const edificiosUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_edificio
 // backend/scripts/osm_calles.py y MapView.jsx.
 export const callesUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_calles.pmtiles`;
 export const aguaUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_agua.pmtiles`;
+// Humedales (manglar/ciénaga) de ESA WorldCover. Fuente aparte de `agua`
+// porque no viene de OSM — ver backend/scripts/humedal_worldcover.py.
+export const humedalUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_humedal.pmtiles`;
+
 // Mar abierto, aparte del agua interior de arriba: cubre MUCHO más terreno
 // (todo el Golfo/Caribe a la vista) pero llega solo a z10 — es un relleno
 // plano y MapLibre lo reescala solo al acercarse. Ver

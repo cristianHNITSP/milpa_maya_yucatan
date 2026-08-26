@@ -76,6 +76,17 @@ def relieve_agua(clave_edo):
     return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_agua.pmtiles")
 
 
+@relieve_bp.route("/<string:clave_edo>_humedal.pmtiles")
+def relieve_humedal(clave_edo):
+    # Humedales (manglar y ciénaga) desde ESA WorldCover — capa APARTE de
+    # `agua` porque no sale de OSM: OSM no los tiene mapeados en la costa
+    # norte, que es justo por lo que existe esta capa. Ver
+    # backend/scripts/humedal_worldcover.py.
+    if not clave_edo.isalnum():
+        raise NotFound()
+    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_humedal.pmtiles")
+
+
 @relieve_bp.route("/<string:clave_edo>_oceano.pmtiles")
 def relieve_oceano(clave_edo):
     # Mar abierto, aparte del agua interior: en OSM el océano no existe como
