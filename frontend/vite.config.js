@@ -54,7 +54,15 @@ export default defineConfig({
       // toda la impresión de funcionar. En producción lo enruta Nginx.
       '/interno': {
         target: process.env.VITE_API_TARGET || 'http://localhost:5000',
-        changeOrigin: true,
+        // `changeOrigin: false` — al revés que /api, y no es un descuido.
+        // Flask-Admin arma sus enlaces con `url_for`, que usa el Host de la
+        // petición. Con `changeOrigin: true` ese Host pasaba a ser el del
+        // contenedor (`simdes-api:5000`), así que el logo del panel llevaba
+        // a http://simdes-api:5000/interno/ — un nombre que solo resuelve
+        // dentro de Docker: el navegador respondía "servidor no
+        // encontrado". A /api no le afecta porque devuelve JSON, sin URLs
+        // absolutas dentro.
+        changeOrigin: false,
       },
       // El socket de avisos en vivo, por el MISMO origen que el resto. Así la
       // cookie de sesión viaja sola en el handshake (el hub la exige) y el

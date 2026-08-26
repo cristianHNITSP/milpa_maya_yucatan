@@ -1,0 +1,23 @@
+{# Piel del panel interno de Flask-Admin.
+
+   Flask-Admin trae Bootstrap y su tema "flatly", que no se parece en nada a
+   la app: azules saturados, sombras duras y un gris de aplicación genérica.
+   Esto NO reimplementa el panel — solo repinta lo que Bootstrap ya generó,
+   con los mismos tokens de frontend/src/theme/variables.css.
+
+   Los valores están copiados, no importados: esta página la sirve Flask, no
+   Vite, así que no puede leer el CSS de la app. Si allí cambia la paleta,
+   aquí hay que copiarla otra vez — es el precio de que el panel de respaldo
+   no arrastre el bundle del frontend.
+
+   Reglas de docs/SISTEMA-DE-DISENO-REFERENCIA.md que sí aplican aquí:
+     §1.1 mate, nada saturado. §1.2 el color vive en el chip, no en franjas
+     ni bordes de acento. §1.4 profundidad solo por sombra, sin `transform`.
+     §3.1 nada de guiones largos ni barras como separador.
+#}
+{% extends 'admin/master.html' %}
+
+{% block head_css %}
+  {{ super() }}
+  {% include 'admin/_piel_simdes.html' %}
+{% endblock %}

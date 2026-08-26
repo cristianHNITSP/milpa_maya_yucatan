@@ -89,6 +89,13 @@ def _claims_desde_cookie(nivel_minimo: int) -> dict | None:
 
 
 class _AccesoMixin:
+    # Todas las vistas del panel heredan la piel de base_simdes.html. Se
+    # pone en el mixin y no vista por vista porque ya son siete y la
+    # siguiente que se añada la hereda sin acordarse de nada.
+    list_template = "admin/lista_simdes.html"
+    edit_template = "admin/editar_simdes.html"
+    create_template = "admin/crear_simdes.html"
+
     # Nivel mínimo para entrar a la vista — todo este panel es exclusivo
     # de admin, ninguna vista lo baja (ver docstring del módulo).
     nivel_minimo = NIVEL_ADMIN
@@ -119,7 +126,57 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
     # las vistas de Catálogo más abajo, que volvieron a admin-only).
     @expose("/")
     def index(self):
-        return super().index()
+        """Portada con conteos reales.
+
+        Estaba vacía —solo el título "Home"— y había que adivinar que todo
+        vivía en los desplegables de arriba. Se reportó así. Cada tarjeta
+        dice cuánto hay y lleva a su tabla.
+        """
+        from sqlalchemy import func
+
+        from app.auth.models import Usuario
+        from app.calculos.models import ProyectoDimensionamiento
+        # Dentro del método, no arriba: los modelos del catálogo se importan
+        # en init_admin_panel() y a nivel de módulo no existen todavía.
+        from app.catalogo.models import (
+            Bomba, Controlador, EnlaceProducto, HistorialPrecio, PanelSolar,
+        )
+        from app.parcelas.models import Parcela
+        from app.reportes.models import Reporte
+
+        def _cuenta(modelo, solo_vivos=True):
+            consulta = db.session.query(func.count(modelo.id))
+            # Sin los eliminados: un panel que cuenta lo dado de baja miente,
+            # y miente hacia arriba (mismo criterio que app/panel/routes.py).
+            if solo_vivos and hasattr(modelo, "deleted_at"):
+                consulta = consulta.filter(modelo.deleted_at.is_(None))
+            return consulta.scalar() or 0
+
+        tarjetas = [
+            {"nombre": "Usuarios", "url": url_for("usuario.index_view"),
+             "total": _cuenta(Usuario), "pie": "cuentas activas en el sistema"},
+            {"nombre": "Bombas", "url": url_for("bomba.index_view"),
+             "total": _cuenta(Bomba), "pie": "catálogo de bombas solares"},
+            {"nombre": "Paneles solares", "url": url_for("panelsolar.index_view"),
+             "total": _cuenta(PanelSolar), "pie": "catálogo fotovoltaico"},
+            {"nombre": "Controladores", "url": url_for("controlador.index_view"),
+             "total": _cuenta(Controlador), "pie": "variadores e inversores"},
+            {"nombre": "Tiendas", "url": url_for("enlaceproducto.index_view"),
+             "total": _cuenta(EnlaceProducto), "pie": "dónde comprar cada producto"},
+            {"nombre": "Historial de precios", "url": url_for("historialprecio.index_view"),
+             "total": _cuenta(HistorialPrecio, solo_vivos=False),
+             "pie": "capturas de la rutina y a mano"},
+            # Sin enlace propio: no tienen vista en este panel. Se listan
+            # igual porque son las cifras que se vienen a consultar.
+            {"nombre": "Parcelas", "url": url_for(".index"),
+             "total": _cuenta(Parcela), "pie": "trazadas por los usuarios"},
+            {"nombre": "Proyectos", "url": url_for(".index"),
+             "total": _cuenta(ProyectoDimensionamiento),
+             "pie": "dimensionamientos guardados"},
+            {"nombre": "Documentos", "url": url_for(".index"),
+             "total": _cuenta(Reporte), "pie": "propuestas en PDF generadas"},
+        ]
+        return self.render("admin/index.html", tarjetas=tarjetas)
 
     @expose("/salir")
     def salir(self):
@@ -163,7 +220,10 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
                        registro_id=usuario_id, usuario_id=usuario_id)
             db.session.commit()
 
-        respuesta = make_response(redirect("/login"))
+        # `?sesion=cerrada`: el aviso lo da la app, que es donde aterriza.
+        # Flask redirige y desaparece, así que no puede enseñar un toast él
+        # mismo — se reportó que al salir no salía ningún mensaje.
+        respuesta = make_response(redirect("/login?sesion=cerrada"))
         unset_jwt_cookies(respuesta)
         return respuesta
 
@@ -416,7 +476,7 @@ def init_admin_panel(app):
     admin.add_view(BombaAdminView(Bomba, db.session, name="Bombas", category="Catálogo"))
     admin.add_view(PanelSolarAdminView(PanelSolar, db.session, name="Paneles solares", category="Catálogo"))
     admin.add_view(ControladorAdminView(Controlador, db.session, name="Controladores", category="Catálogo"))
-    admin.add_view(EnlaceProductoAdminView(EnlaceProducto, db.session, name="Tiendas / enlaces", category="Catálogo"))
+    admin.add_view(EnlaceProductoAdminView(EnlaceProducto, db.session, name="Tiendas", category="Catálogo"))
     admin.add_view(HistorialPrecioAdminView(HistorialPrecio, db.session, name="Historial de precios", category="Catálogo"))
 
     # Salir, a la vista. Un admin ya no entra a la app Ionic (App.jsx lo

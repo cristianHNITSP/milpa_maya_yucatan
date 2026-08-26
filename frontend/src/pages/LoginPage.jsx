@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { avisoOk } from '../utils/avisos';
 import {
     IonPage,
     IonContent,
@@ -34,6 +35,21 @@ import './LoginPage.css';
  * relleno y CTA de píldora) y escritorio (tarjeta centrada de ancho fijo).
  */
 const LoginPage = ({ onRegistro }) => {
+    // Aviso de "sesión cerrada" cuando se sale desde el panel de Flask
+    // (/interno/salir), que redirige aquí con `?sesion=cerrada`. Ese panel
+    // no puede enseñarlo él: hace un redirect y deja de existir.
+    //
+    // La marca se borra de la URL nada más leerla, para que recargar la
+    // página no repita el mensaje.
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('sesion') !== 'cerrada') return;
+        avisoOk('Sesión cerrada.');
+        params.delete('sesion');
+        const resto = params.toString();
+        window.history.replaceState({}, '', window.location.pathname + (resto ? `?${resto}` : ''));
+    }, []);
+
     const { iniciarSesion, entrarComoInvitado } = useAuth();
 
     // Correo O username — el backend acepta cualquiera de los dos

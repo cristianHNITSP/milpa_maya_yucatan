@@ -1,0 +1,212 @@
+{# Piel visual del panel interno, en un solo sitio.
+   La incluyen la portada y las vistas de tabla y formulario: si viviera
+   dentro de la plantilla de la portada, el resto del panel seguiría con el
+   tema por defecto de Flask-Admin y solo la Home se vería distinta.
+   Los tokens están copiados de frontend/src/theme/variables.css — ver la
+   nota de por qué no se importan en admin/base_simdes.html. #}
+  <style>
+    :root {
+      --surface-solid: #fdfef9;
+      --surface-raised: #fafbf6;
+      --surface-sunken: #eeefe9;
+      --text-strong: #121a1c;
+      --text-primary: #2d3536;
+      --text-secondary: #646a69;
+      --text-muted: #6e7372;
+      --border-light: #e0e2dd;
+      --border: #d2d4d0;
+      --tint-primary: #d9e2e0;
+      --tint-primary-fg: #1f4d61;
+      --marca: #235C74;
+      --radius-md: 12px;
+      --radius-pill: 999px;
+      --shadow-xs: 0 1px 2px rgba(18, 26, 28, 0.06);
+      --shadow-sm: 0 2px 6px rgba(18, 26, 28, 0.10);
+    }
+
+    body {
+      background: var(--surface-sunken);
+      color: var(--text-primary);
+      /* Misma familia que la app; si no está instalada, la del sistema. */
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    /* ── Barra superior ─────────────────────────────────────────────────
+       Sólida y del azul de marca, no el azul de Bootstrap. Sin degradado:
+       §1.1, mate. */
+    .navbar {
+      background: var(--marca) !important;
+      border: none;
+      box-shadow: var(--shadow-sm);
+      padding: 0.55rem 1rem;
+    }
+    .navbar .navbar-brand {
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: #fff !important;
+    }
+    .navbar .nav-link {
+      color: rgba(255, 255, 255, 0.86) !important;
+      border-radius: var(--radius-pill);
+      padding: 0.3rem 0.75rem !important;
+    }
+    .navbar .nav-link:hover,
+    .navbar .nav-item.active > .nav-link {
+      /* Relleno tintado para el estado activo, NO un borde inferior de
+         acento (§1.2). */
+      background: rgba(255, 255, 255, 0.16);
+      color: #fff !important;
+    }
+    .dropdown-menu {
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-sm);
+      padding: 0.35rem;
+    }
+    .dropdown-item { border-radius: 8px; }
+    .dropdown-item:hover { background: var(--tint-primary); color: var(--tint-primary-fg); }
+
+    /* ── Contenido ──────────────────────────────────────────────────────── */
+    .container, .container-fluid { max-width: 1200px; }
+    h1, h2, h3, .content > h1 { color: var(--text-strong); font-weight: 700; }
+
+    /* Las tablas de Flask-Admin, sobre superficie elevada con 1px de borde
+       y sombra mínima. §5: card = borde + sombra, no franjas. */
+    .table-responsive, .admin-form-container {
+      background: var(--surface-solid);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-xs);
+      padding: 0.25rem;
+    }
+    table.table { margin-bottom: 0; color: var(--text-primary); }
+    table.table thead th {
+      border-top: none;
+      border-bottom: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    table.table tbody tr:hover { background: var(--surface-raised); }
+    table.table td { border-top: 1px solid var(--border-light); vertical-align: middle; }
+
+    .btn-primary {
+      background: var(--marca);
+      border-color: var(--marca);
+      border-radius: var(--radius-pill);
+    }
+    .btn-default, .btn-secondary {
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      color: var(--text-primary);
+      border-radius: var(--radius-pill);
+    }
+    .form-control, .form-select {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-solid);
+      color: var(--text-primary);
+    }
+    .form-control:focus, .form-select:focus {
+      border-color: var(--marca);
+      box-shadow: 0 0 0 3px rgba(35, 92, 116, 0.14);
+    }
+    .pagination .page-link { color: var(--marca); border-color: var(--border-light); }
+    .pagination .active .page-link { background: var(--marca); border-color: var(--marca); }
+
+    /* El tema "flatly" pinta TODO enlace de turquesa, incluidos los
+       encabezados de columna y las acciones de la tabla. Queda fuera de la
+       paleta (§1.1: nada saturado) y además compite con los datos, que es
+       lo que hay que leer. */
+    a, .nav-tabs .nav-link { color: var(--marca); }
+    a:hover { color: var(--tint-primary-fg); }
+    table.table thead th a { color: var(--text-muted); }
+    table.table thead th a:hover { color: var(--text-strong); }
+
+    /* Filas alternas en la MISMA familia verde-gris que el resto. El zebra
+       por defecto tira a azul y hace que la tabla parezca de otra app. */
+    table.table-striped tbody tr:nth-of-type(odd),
+    table.table tbody tr:nth-of-type(odd) { background: var(--surface-raised); }
+    table.table tbody tr:nth-of-type(even) { background: var(--surface-solid); }
+    table.table tbody tr:hover { background: var(--tint-primary); }
+
+    /* Pestañas de la vista de tabla (List / Create / Add Filter): estado
+       activo por relleno tintado, no por borde inferior de acento (§1.2). */
+    .nav-tabs { border-bottom: 1px solid var(--border-light); }
+    .nav-tabs .nav-link {
+      border: none;
+      border-radius: var(--radius-pill);
+      padding: 0.35rem 0.9rem;
+    }
+    .nav-tabs .nav-link.active {
+      background: var(--tint-primary);
+      color: var(--tint-primary-fg);
+      border: none;
+    }
+
+    /* ── Portada ───────────────────────────────────────────────────────── */
+    .simdes-intro { margin: 1.5rem 0 1.25rem; }
+    .simdes-intro h1 { font-size: 1.5rem; margin: 0 0 0.35rem; }
+    .simdes-intro p { color: var(--text-secondary); margin: 0; max-width: 62ch; }
+
+    .simdes-rejilla {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 1.75rem;
+    }
+    .simdes-tarjeta {
+      display: block;
+      background: var(--surface-solid);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-xs);
+      padding: 0.9rem 1rem;
+      color: inherit;
+      text-decoration: none;
+      /* La elevación sube SOLO por sombra: nada de `transform` (§1.4). */
+      transition: box-shadow 160ms ease, border-color 160ms ease;
+    }
+    .simdes-tarjeta:hover {
+      box-shadow: var(--shadow-sm);
+      border-color: var(--border);
+      text-decoration: none;
+      color: inherit;
+    }
+    .simdes-tarjeta__cifra {
+      font-size: 1.7rem;
+      font-weight: 700;
+      color: var(--text-strong);
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+    .simdes-tarjeta__nombre { font-weight: 600; margin-top: 0.15rem; }
+    .simdes-tarjeta__pie { color: var(--text-muted); font-size: 0.8rem; margin-top: 0.2rem; }
+
+    .simdes-etiqueta {
+      display: inline-block;
+      background: var(--tint-primary);
+      color: var(--tint-primary-fg);
+      border-radius: var(--radius-pill);
+      padding: 0.12rem 0.6rem;
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+
+    .simdes-aviso {
+      background: var(--surface-raised);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      padding: 0.85rem 1rem;
+      color: var(--text-secondary);
+      font-size: 0.875rem;
+      max-width: 70ch;
+    }
+    .simdes-aviso b { color: var(--text-primary); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .simdes-tarjeta { transition: none; }
+    }
+  </style>
