@@ -92,6 +92,13 @@ OCEANO_BBOX = (OCEANO_LON_MIN, OCEANO_LON_MAX, OCEANO_LAT_MIN, OCEANO_LAT_MAX)
 # Tope de zoom para la capa de océano — ver el comentario en main().
 ZOOM_MAX_OCEANO = 10
 
+# Superficie mínima de una isla para recortarla del mar, en km². El océano
+# se tesela hasta z10 (ZOOM_MAX_OCEANO) y ahí un píxel son ~150 m: por
+# debajo de esto el hueco no llega a un par de píxeles, y hay MILES de
+# islotes en la costa de Yucatán. Las que importan —las barras costeras
+# donde están los pueblos— miden entre 10 y 60 km².
+AREA_MINIMA_ISLA_KM2 = 0.05
+
 # Zoom MÍNIMO por capa, cuando no es el de la línea de comandos. El default
 # general es 10 porque calles/POI/rótulos a menos zoom no se leen y solo
 # engordan el archivo. Pero agua y océano son masas grandes que TIENEN que
@@ -436,11 +443,111 @@ def _construir_oceano(elementos_costa: list[dict], bbox: tuple = OCEANO_BBOX) ->
 
     tierras, mares = _puntos(PUNTOS_TIERRA), _puntos(PUNTOS_MAR)
 
+    # ── Las islas son HUECOS del mar, no basura ────────────────────────
+    #
+    # Un anillo de costa que cierra sobre sí mismo es tierra rodeada de
+    # agua. Antes se DESCARTABA, y esa línea inundó cuatro pueblos: como
+    # nada recortaba esa tierra, el polígono del mar —construido con la
+    # cadena abierta del litoral— se los tragaba enteros.
+    #
+    # Medido sobre los datos reales: 4,550 anillos cerrados se estaban
+    # tirando. Chelem y Chuburná Puerto caen dentro del mismo anillo de
+    # 11.3 km² (comparten barra costera), Sisal dentro de uno de 10.8 y
+    # Celestún dentro de uno de 61.2. Progreso se salvaba de casualidad:
+    # su costa es parte de la cadena abierta del continente, no un anillo.
+    grados2_a_km2 = (111.32) ** 2
+    islas = []
+    cadenas = _mezclar_cadenas(ways)
+    for cadena in cadenas:
+        if cadena[0] != cadena[-1]:
+            continue
+        isla = _anillo_valido(cadena)
+        if isla is None or isla.Area() * grados2_a_km2 < AREA_MINIMA_ISLA_KM2:
+            continue
+        # Se simplifican con la misma tolerancia que el mar: el recorte por
+        # tesela de ogr2ogr ya falló una vez con un polígono demasiado
+        # detallado, y ahora el mar va a llevar además todos estos huecos.
+        simple = isla.Simplify(0.0003)
+        if simple is None or simple.IsEmpty():
+            simple = isla
+        elif simple.GetGeometryName() == "MULTIPOLYGON":
+            # Simplify puede partir el anillo en la pieza real más astillas
+            # de área casi nula — se queda la mayor. Mismo caso que en
+            # _simplificar_oceano, incluido el .Clone() obligatorio: sin él
+            # la vista apunta a memoria liberada en cuanto `simple` se
+            # reasigna (allí costó un segfault).
+            simple = max(
+                (simple.GetGeometryRef(i) for i in range(simple.GetGeometryCount())),
+                key=lambda g: g.Area(),
+            ).Clone()
+        if simple.GetGeometryName() != "POLYGON":
+            # Un anillo tan fino que al simplificar deja de ser un área.
+            # No es una isla que se pueda recortar.
+            continue
+        islas.append(simple)
+    print(f"  {len(islas)} islas se recortarán del mar "
+          f"(de {sum(1 for c in cadenas if c[0] == c[-1])} anillos cerrados)")
+
+    def _valida(g: "ogr.Geometry") -> "ogr.Geometry":
+        """Geometría apta para operar. Los anillos de OSM se auto-intersecan
+        a menudo (un tramo digitalizado dos veces, un nodo repetido), y GEOS
+        aborta con `TopologyException` en cuanto uno entra en un Difference.
+        Pasó de verdad al restar las islas."""
+        if g.IsValid():
+            return g
+        arreglada = g.MakeValid()
+        if arreglada is not None and not arreglada.IsEmpty():
+            return arreglada
+        # MakeValid no siempre puede: `Buffer(0)` es el recurso clásico
+        # para cerrar auto-intersecciones a costa de mover el contorno
+        # micras.
+        soplada = g.Buffer(0)
+        return soplada if soplada is not None and not soplada.IsEmpty() else g
+
+    def _sin_islas(mar: "ogr.Geometry") -> "ogr.Geometry":
+        """Recorta del mar las islas que caen dentro.
+
+        Se intenta de una sola vez, agrupadas en un multipolígono: hacerlo
+        isla por isla sería una operación geométrica por cada una sobre un
+        polígono de miles de vértices. Si esa resta en bloque falla por una
+        sola isla mal formada, se cae a restarlas de una en una y se saltan
+        las que dan problema — perder un hueco de una isla es mucho menos
+        grave que quedarse sin recortar ninguna.
+        """
+        candidatas = [i for i in islas if mar.Intersects(i)]
+        if not candidatas:
+            return mar
+        mar = _valida(mar)
+
+        dentro = ogr.Geometry(ogr.wkbMultiPolygon)
+        for isla in candidatas:
+            dentro.AddGeometry(_valida(isla))
+        try:
+            recortado = mar.Difference(dentro)
+            if recortado is not None and not recortado.IsEmpty():
+                return recortado
+        except RuntimeError as exc:
+            print(f"    resta en bloque falló ({str(exc)[:60]}…), se va una por una",
+                  file=sys.stderr)
+
+        recortado = mar
+        saltadas = 0
+        for isla in candidatas:
+            try:
+                paso = recortado.Difference(_valida(isla))
+                if paso is not None and not paso.IsEmpty():
+                    recortado = paso
+            except RuntimeError:
+                saltadas += 1
+        if saltadas:
+            print(f"    {saltadas} isla(s) sin recortar por geometría inválida",
+                  file=sys.stderr)
+        return recortado
+
     features = []
-    for cadena in _mezclar_cadenas(ways):
+    for cadena in cadenas:
         if cadena[0] == cadena[-1]:
-            # Anillo cerrado por sí solo = una isla (tierra), no mar — se
-            # descarta, no se cierra contra el recuadro.
+            # Ya se procesó arriba como isla.
             continue
         # Las dos formas de cerrar la cadena contra el recuadro son las dos
         # mitades COMPLEMENTARIAS de su borde: la que pasa por las esquinas
@@ -475,6 +582,9 @@ def _construir_oceano(elementos_costa: list[dict], bbox: tuple = OCEANO_BBOX) ->
             continue
         elegido = mejor[1]
         elegido = _simplificar_oceano(elegido)
+        # Los huecos SE RESTAN DESPUÉS de simplificar: al revés, la
+        # simplificación podría volver a cerrarlos.
+        elegido = _sin_islas(elegido)
         features.append({
             "type": "Feature",
             "properties": {"natural": "water", "water": "sea"},
