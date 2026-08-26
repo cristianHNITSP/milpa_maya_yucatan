@@ -14,9 +14,10 @@ existe para cubrir: trabajo largo que termina cuando ya nadie está mirando.
 from __future__ import annotations
 
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, current_app, jsonify, request, send_file
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
 
 from app import db
@@ -90,7 +91,14 @@ def listar():
     El agricultor ve los suyos; investigador o superior ve todos —es quien
     da soporte, y no podría ayudar con un documento que no puede abrir.
     """
-    consulta = Reporte.query
+    # `?eliminados=1` invierte el filtro: es la vista de "Eliminados", la
+    # misma consulta al revés, no una tabla aparte. Mismo patrón que el
+    # resto de recursos.
+    ver_eliminados = request.args.get("eliminados") == "1"
+    consulta = Reporte.query.filter(
+        Reporte.deleted_at.isnot(None) if ver_eliminados
+        else Reporte.deleted_at.is_(None)
+    )
     if not _es_investigador():
         consulta = consulta.filter(Reporte.usuario_id == get_jwt_identity())
     proyecto_id = request.args.get("proyecto_id", type=int)
@@ -116,7 +124,9 @@ def listar():
 @jwt_required()
 def descargar(reporte_id: int):
     reporte = Reporte.query.get(reporte_id)
-    if reporte is None:
+    # Un documento dado de baja no se descarga: si se pudiera, "eliminado"
+    # no significaría nada para quien tenga el enlace guardado.
+    if reporte is None or reporte.deleted_at is not None:
         return jsonify({"error": "Reporte no encontrado"}), 404
     if not _es_investigador() and str(reporte.usuario_id) != str(get_jwt_identity()):
         return jsonify({"error": "Reporte no encontrado"}), 404
@@ -138,3 +148,96 @@ def descargar(reporte_id: int):
         as_attachment=True,
         download_name=os.path.basename(ruta),
     )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Ciclo de baja — igual que el resto del sistema
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _reporte_propio(reporte_id: int):
+    """El reporte, si esta sesión puede tocarlo. 404 y no 403 cuando no:
+    distinguirlos le diría a un desconocido qué ids existen."""
+    reporte = Reporte.query.get(reporte_id)
+    if reporte is None:
+        return None
+    if _es_investigador() or str(reporte.usuario_id) == str(get_jwt_identity()):
+        return reporte
+    return None
+
+
+@reportes_bp.delete("/<int:reporte_id>")
+@jwt_required()
+def eliminar(reporte_id: int):
+    """Baja reversible. El ARCHIVO no se toca: si se restaura, tiene que
+    seguir descargándose."""
+    reporte = _reporte_propio(reporte_id)
+    if reporte is None:
+        return jsonify({"error": "Reporte no encontrado"}), 404
+    if reporte.deleted_at is not None:
+        return jsonify({"error": "El reporte ya estaba eliminado"}), 400
+
+    reporte.deleted_at = datetime.now(timezone.utc)
+    log_accion("REPORTE_BAJA", "reportes.reporte", str(reporte_id),
+               datos_antes=reporte.to_dict())
+    db.session.commit()
+    return jsonify({"message": "Reporte eliminado. Se puede restaurar."}), 200
+
+
+@reportes_bp.post("/<int:reporte_id>/restaurar")
+@jwt_required()
+def restaurar(reporte_id: int):
+    reporte = _reporte_propio(reporte_id)
+    if reporte is None:
+        return jsonify({"error": "Reporte no encontrado"}), 404
+    if reporte.deleted_at is None:
+        return jsonify({"error": "El reporte no estaba eliminado"}), 400
+
+    if not Path(reporte.archivo_url).is_file():
+        # Se restaura igual —la fila es historial de que ese documento
+        # existió— pero se avisa, porque descargarlo va a dar 410 y sin
+        # este mensaje parecería que la restauración no funcionó.
+        reporte.deleted_at = None
+        db.session.commit()
+        return jsonify({
+            "reporte": reporte.to_dict(),
+            "aviso": "El registro se restauró, pero el archivo ya no está en el servidor. Vuelva a generarlo.",
+        }), 200
+
+    reporte.deleted_at = None
+    log_accion("REPORTE_RESTAURAR", "reportes.reporte", str(reporte_id),
+               datos_despues=reporte.to_dict())
+    db.session.commit()
+    return jsonify({"reporte": reporte.to_dict()}), 200
+
+
+@reportes_bp.delete("/<int:reporte_id>/permanente")
+@jwt_required()
+def eliminar_permanente(reporte_id: int):
+    """Borra la fila Y el archivo. Exige baja previa.
+
+    Aquí sí se borra del disco: dejar el PDF huérfano en el volumen sería
+    guardar para siempre un documento que alguien pidió eliminar, ocupando
+    espacio que nada referencia.
+    """
+    reporte = _reporte_propio(reporte_id)
+    if reporte is None:
+        return jsonify({"error": "Reporte no encontrado"}), 404
+    if reporte.deleted_at is None:
+        return jsonify({
+            "error": "Primero hay que eliminar el reporte; después se puede borrar para siempre.",
+        }), 400
+
+    log_accion("REPORTE_BAJA_PERMANENTE", "reportes.reporte", str(reporte_id),
+               datos_antes=reporte.to_dict())
+    ruta = Path(reporte.archivo_url)
+    db.session.delete(reporte)
+    db.session.commit()
+    # El archivo se borra DESPUÉS del commit: si se borrara antes y la
+    # transacción fallara, quedaría una fila apuntando a un archivo que ya
+    # no existe. Al revés, lo peor que pasa es un archivo huérfano, que no
+    # rompe nada.
+    try:
+        ruta.unlink(missing_ok=True)
+    except OSError as exc:
+        current_app.logger.warning("No se pudo borrar %s: %s", ruta, exc)
+    return jsonify({"message": "Reporte borrado para siempre"}), 200

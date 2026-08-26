@@ -59,7 +59,10 @@ import {
 import {
     eliminarProyecto, obtenerProyectosEliminados, restaurarProyecto, eliminarProyectoPermanente,
 } from '../utils/dimensionamiento';
-import { solicitarReporte, listarReportes, descargarReporte } from '../utils/reportes';
+import {
+    solicitarReporte, listarReportes, descargarReporte,
+    eliminarReporte, restaurarReporte, eliminarReportePermanente,
+} from '../utils/reportes';
 import { iniciarHub, suscribir } from '../utils/hubSocket';
 import { ROLES } from './data/perfil.data';
 import { estadoProyectoColor } from './data/mecates.data';
@@ -169,6 +172,9 @@ const MiResumenPage = () => {
     // regenera cuando cambian los precios del catálogo).
     const [documentos, setDocumentos] = useState([]);
     const [generando, setGenerando] = useState(null);
+    // Documentos dados de baja. `null` = el panel está cerrado y no se ha
+    // pedido nada; se carga solo al abrirlo.
+    const [documentosElim, setDocumentosElim] = useState(null);
 
     const [verEliminadosProyectos, setVerEliminadosProyectos] = useState(false);
     const [proyectosElim, setProyectosElim] = useState([]);
@@ -345,6 +351,74 @@ const MiResumenPage = () => {
         }
     }, []);
 
+    const cargarDocumentosElim = useCallback(async () => {
+        try {
+            const r = await listarReportes(null, { eliminados: true });
+            setDocumentosElim(r.reportes || []);
+        } catch (err) {
+            avisoError(err, 'No se pudieron cargar los documentos eliminados.');
+        }
+    }, []);
+
+    const eliminarDocumento = useCallback((doc) => presentAlert({
+        header: 'Eliminar documento',
+        message: `"${doc.proyecto || doc.titulo}" pasará a "Eliminados". El archivo no se borra: se puede restaurar y seguir descargando.`,
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            {
+                text: 'Eliminar',
+                role: 'destructive',
+                handler: async () => {
+                    try {
+                        await eliminarReporte(doc.id);
+                        cargarDocumentos();
+                        if (documentosElim) await cargarDocumentosElim();
+                        avisoOk('Documento eliminado. Se puede restaurar.');
+                    } catch (err) {
+                        avisoError(err, 'No se pudo eliminar el documento.');
+                    }
+                },
+            },
+        ],
+    }), [presentAlert, cargarDocumentos, cargarDocumentosElim, documentosElim]);
+
+    const restaurarDocumento = useCallback(async (doc) => {
+        try {
+            const r = await restaurarReporte(doc.id);
+            cargarDocumentos();
+            await cargarDocumentosElim();
+            // El backend avisa cuando la fila se restauró pero el PDF ya no
+            // está en el servidor (volumen recreado, por ejemplo). Decirlo
+            // aquí evita que el usuario lo dé por bueno y luego se encuentre
+            // un error al descargar.
+            if (r?.aviso) avisoError(new Error(r.aviso), r.aviso);
+            else avisoOk('Documento restaurado.');
+        } catch (err) {
+            avisoError(err, 'No se pudo restaurar el documento.');
+        }
+    }, [cargarDocumentos, cargarDocumentosElim]);
+
+    const borrarDocumentoParaSiempre = useCallback((doc) => presentAlert({
+        header: 'Borrar para siempre',
+        message: `Se borrará el registro Y el archivo PDF del servidor. No se puede deshacer; habría que volver a generarlo.`,
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            {
+                text: 'Borrar para siempre',
+                role: 'destructive',
+                handler: async () => {
+                    try {
+                        await eliminarReportePermanente(doc.id);
+                        await cargarDocumentosElim();
+                        avisoOk('Documento borrado definitivamente.');
+                    } catch (err) {
+                        avisoError(err, 'No se pudo borrar el documento.');
+                    }
+                },
+            },
+        ],
+    }), [presentAlert, cargarDocumentosElim]);
+
     const cargando = cargandoParcelas || cargandoProyectos || cargandoClima;
 
     const handleRefresh = async (event) => {
@@ -412,7 +486,14 @@ const MiResumenPage = () => {
             {/* Saludo con rol y municipio. Igual que el resto de la página, se
                 gatea con `cargando`: sin esto el avatar/nombre aparecían de
                 golpe mientras las secciones de abajo seguían en skeleton. */}
-            <IonList inset className="lq-enter">
+            {/* `col-completa` — en pantalla ancha CRUZA las dos columnas (ver
+                theme/desktop-nav.css). El saludo no es uno de los grupos de
+                datos que se reparten: es la cabecera de quién eres, igual que
+                la barra de segmentos que va justo debajo y que ya cruza entera.
+                Metido en una columna quedaba a media anchura con un hueco
+                muerto a la derecha, y encima desalineado con la barra de
+                debajo, que sí llegaba al borde. */}
+            <IonList inset className="lq-enter col-completa">
                 <IonItem lines="none">
                     <IonAvatar slot="start">
                         <AvatarImg alt="Avatar" src={perfil?.avatar_url ?? 'https://ionicframework.com/docs/img/demos/avatar.svg'} cargando={cargando} />
@@ -785,6 +866,14 @@ const MiResumenPage = () => {
                 <IonList inset>
                     <IonListHeader>
                         <IonLabel>Documentos generados</IonLabel>
+                        <IonButtons slot="end">
+                            <IonButton onClick={() => (documentosElim
+                                ? setDocumentosElim(null)
+                                : cargarDocumentosElim())}>
+                                <IonIcon slot="start" icon={documentosElim ? eyeOutline : eyeOffOutline} />
+                                {documentosElim ? 'Ocultar' : 'Eliminados'}
+                            </IonButton>
+                        </IonButtons>
                     </IonListHeader>
                     {documentos.length === 0 ? (
                         <IonItem lines="none">
@@ -813,8 +902,53 @@ const MiResumenPage = () => {
                                 </IonNote>
                             </IonLabel>
                             <IonIcon slot="end" icon={downloadOutline} color="medium" />
+                            {/* stopPropagation: la fila entera descarga al
+                                pulsarla, así que sin esto eliminar dispararía
+                                también la descarga del documento. */}
+                            <IonButton
+                                slot="end"
+                                fill="clear"
+                                color="danger"
+                                onClick={(ev) => { ev.stopPropagation(); eliminarDocumento(d); }}
+                                aria-label={`Eliminar documento de ${d.proyecto || d.titulo}`}
+                            >
+                                <IonIcon slot="icon-only" icon={trashOutline} />
+                            </IonButton>
                         </IonItem>
                     ))}
+
+                    {documentosElim && (
+                        <>
+                            <IonItem lines="full">
+                                <IonNote>Eliminados ({documentosElim.length})</IonNote>
+                            </IonItem>
+                            {documentosElim.length === 0 && (
+                                <IonItem lines="none">
+                                    <IonLabel color="medium">Ninguno. Nada que recuperar.</IonLabel>
+                                </IonItem>
+                            )}
+                            {documentosElim.map((d, i) => (
+                                <IonItem key={`elim-${d.id}`}
+                                         lines={i === documentosElim.length - 1 ? 'none' : 'full'}>
+                                    <IonIcon slot="start" icon={documentTextOutline} color="medium" />
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>{d.proyecto || d.titulo}</h3>
+                                        <IonNote>{relativo(d.created_at)}</IonNote>
+                                    </IonLabel>
+                                    <IonButtons slot="end">
+                                        <IonButton onClick={() => restaurarDocumento(d)}>
+                                            <IonIcon slot="start" icon={refreshOutline} />
+                                            Restaurar
+                                        </IonButton>
+                                        <IonButton color="danger"
+                                                   onClick={() => borrarDocumentoParaSiempre(d)}>
+                                            <IonIcon slot="icon-only" icon={trashOutline} />
+                                        </IonButton>
+                                    </IonButtons>
+                                </IonItem>
+                            ))}
+                        </>
+                    )}
                 </IonList>
             )}
 

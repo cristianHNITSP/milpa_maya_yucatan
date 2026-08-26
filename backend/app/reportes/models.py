@@ -35,6 +35,10 @@ class Reporte(db.Model):
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
+    # Baja reversible, como el resto del sistema. El archivo en disco NO se
+    # borra al dar de baja: si se restaura, el documento tiene que seguir
+    # descargándose. Solo el borrado definitivo toca el disco.
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     proyecto = db.relationship("ProyectoDimensionamiento")
     usuario = db.relationship("Usuario")
@@ -49,6 +53,7 @@ class Reporte(db.Model):
             "archivo_url": self.archivo_url,
             "tamano_bytes": self.tamano_bytes,
             "created_at": self.created_at.isoformat(),
+            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
         }
 
     def __repr__(self):

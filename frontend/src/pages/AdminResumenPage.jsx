@@ -1144,8 +1144,10 @@ const AdminResumenPage = () => {
                                     titulo={RECURSOS_CATALOGO[catalogoRecurso].titulo}
                                     campos={RECURSOS_CATALOGO[catalogoRecurso].campos}
                                     item={item}
+                                    recurso={catalogoRecurso}
                                     onGuardar={(datos) => guardarItemCatalogo(datos, item)}
                                     onCerrar={() => cerrarItemCatalogo(item.id)}
+                                    onRestaurado={cargarCatalogo}
                                 />
                             </Fragment>
                             ))}
