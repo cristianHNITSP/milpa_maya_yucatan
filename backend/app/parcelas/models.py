@@ -47,6 +47,9 @@ class Cultivo(db.Model):
             "nombre_cientifico": self.nombre_cientifico,
             "kc_inicial": float(self.kc_inicial) if self.kc_inicial else None,
             "kc_medio": float(self.kc_medio) if self.kc_medio else None,
+            # `activo` faltaba, y la UI lo lee para pintar el estado: sin él
+            # todos los cultivos salían marcados como inactivos.
+            "activo": self.activo,
             "kc_final": float(self.kc_final) if self.kc_final else None,
             "ciclo_dias": self.ciclo_dias,
             "color": self.color,
@@ -98,6 +101,7 @@ class MetodoRiego(db.Model):
             "nombre": self.nombre,
             "aprovechamiento": float(self.aprovechamiento) if self.aprovechamiento is not None else None,
             "presion_m": float(self.presion_m) if self.presion_m is not None else None,
+            "activo": self.activo,
         }
 
     def __repr__(self):

@@ -191,6 +191,24 @@ const MainTabs = () => {
                             "pegada" (reportado con captura). Aquí adentro
                             usa la misma transición de página que ya
                             funciona entre /map y /perfil. */}
+
+                        {/* Cajón de sastre: cualquier URL que no case con
+                            nada de arriba va al aterrizaje del rol.
+                            SIN ESTO, con sesión iniciada y la URL en una
+                            ruta que este router no conoce, no se montaba
+                            NINGUNA página y quedaba el contenedor vacío —
+                            una pantalla en blanco, sin error en consola,
+                            imposible de diagnosticar mirando.
+                            
+                            Y no era hipotético: `/login` es exactamente ese
+                            caso. Se llega ahí desde el "Cerrar sesión" del
+                            panel de Flask y desde su redirección cuando la
+                            sesión no alcanza; al entrar de nuevo como
+                            técnico, la URL seguía en /login y la app se
+                            quedaba en blanco (reportado). Va AL FINAL: el
+                            outlet toma la primera ruta que case, así que
+                            aquí no le quita el sitio a ninguna. */}
+                        <Route render={() => <Redirect to={rutaInicio} />} />
                     </IonRouterOutlet>
 
                     {/* Tab bar inferior (móvil). Se oculta en escritorio vía CSS. */}

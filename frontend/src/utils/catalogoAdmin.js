@@ -6,45 +6,61 @@
 // parametrizado en vez de 18 funciones sueltas.
 import { apiFetch } from './apiCliente';
 
-// clave interna (usada en la URL /api/catalogo/<recurso>) -> nombre del
-// campo que trae la respuesta del backend ({bombas:[...]}, {paneles:[...]},
-// {controladores:[...]}).
-const CAMPO_LISTA = {
-    bombas: 'bombas',
-    paneles: 'paneles',
-    controladores: 'controladores',
+// clave interna -> cómo hablar con el backend de ese recurso.
+//
+//   base   ruta del blueprint. Los EQUIPOS viven en /api/catalogo; los
+//          catálogos agronómicos (cultivo y método de riego) en
+//          /api/parcelas, porque son de ese dominio y ya se servían de
+//          ahí para el trazado de la parcela.
+//   campo  nombre del arreglo dentro de la respuesta.
+//   ciclo  si tiene el ciclo de baja completo (soft delete, restaurar,
+//          permanente). Cultivo y método de riego NO: se desactivan con
+//          `activo`. Borrar un cultivo dejaría parcelas de gente real
+//          apuntando a un id que ya no existe.
+const RECURSOS = {
+    bombas: { base: '/api/catalogo', campo: 'bombas', ciclo: true },
+    paneles: { base: '/api/catalogo', campo: 'paneles', ciclo: true },
+    controladores: { base: '/api/catalogo', campo: 'controladores', ciclo: true },
+    cultivos: { base: '/api/parcelas', campo: 'cultivos', ciclo: false },
+    'metodos-riego': { base: '/api/parcelas', campo: 'metodos_riego', ciclo: false },
 };
+
+/** ¿Este recurso tiene vista de eliminados? Lo consulta la UI para no
+ *  ofrecer un botón que el backend va a rechazar. */
+export const tieneCicloDeBaja = (recurso) => Boolean(RECURSOS[recurso]?.ciclo);
+
+const rutaDe = (recurso) => RECURSOS[recurso]?.base ?? '/api/catalogo';
 
 export async function listarCatalogo(recurso, { eliminados = false } = {}) {
     const query = eliminados ? '?eliminados=1' : '';
-    const data = await apiFetch(`/api/catalogo/${recurso}${query}`);
-    return data[CAMPO_LISTA[recurso]];
+    const data = await apiFetch(`${rutaDe(recurso)}/${recurso}${query}`);
+    return data[RECURSOS[recurso]?.campo];
 }
 
 export async function crearItemCatalogo(recurso, datos) {
-    return apiFetch(`/api/catalogo/${recurso}`, {
+    return apiFetch(`${rutaDe(recurso)}/${recurso}`, {
         method: 'POST',
         body: JSON.stringify(datos),
     });
 }
 
 export async function actualizarItemCatalogo(recurso, id, datos) {
-    return apiFetch(`/api/catalogo/${recurso}/${id}`, {
+    return apiFetch(`${rutaDe(recurso)}/${recurso}/${id}`, {
         method: 'PATCH',
         body: JSON.stringify(datos),
     });
 }
 
 export async function eliminarItemCatalogo(recurso, id) {
-    return apiFetch(`/api/catalogo/${recurso}/${id}`, { method: 'DELETE' });
+    return apiFetch(`${rutaDe(recurso)}/${recurso}/${id}`, { method: 'DELETE' });
 }
 
 export async function restaurarItemCatalogo(recurso, id) {
-    return apiFetch(`/api/catalogo/${recurso}/${id}/restaurar`, { method: 'POST' });
+    return apiFetch(`${rutaDe(recurso)}/${recurso}/${id}/restaurar`, { method: 'POST' });
 }
 
 export async function eliminarItemCatalogoPermanente(recurso, id) {
-    return apiFetch(`/api/catalogo/${recurso}/${id}/permanente`, { method: 'DELETE' });
+    return apiFetch(`${rutaDe(recurso)}/${recurso}/${id}/permanente`, { method: 'DELETE' });
 }
 
 // ── Enlaces de compra (varios por producto) ────────────────────────────────

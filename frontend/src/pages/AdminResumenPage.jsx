@@ -69,11 +69,46 @@ import {
     eliminarItemCatalogo,
     restaurarItemCatalogo,
     eliminarItemCatalogoPermanente,
+    tieneCicloDeBaja,
 } from '../utils/catalogoAdmin';
 
-const ICONO_RECURSO_CATALOGO = { bombas: hardwareChipOutline, paneles: gridOutline, controladores: buildOutline };
+const ICONO_RECURSO_CATALOGO = {
+    bombas: hardwareChipOutline,
+    paneles: gridOutline,
+    controladores: buildOutline,
+    // Los dos catálogos AGRONÓMICOS: no son equipo, son los parámetros del
+    // cálculo (Kc, aprovechamiento, presión). De ahí la hoja y la gota.
+    cultivos: leafOutline,
+    'metodos-riego': waterOutline,
+};
 
 const pesosMxn = (n) => `$${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 0 })}`;
+
+// Los catálogos AGRONÓMICOS no tienen precio ni tiendas: lo que hay que ver
+// de un cultivo es su Kc, y de un método de riego su aprovechamiento y su
+// presión. Enseñarles "Sin precio ni tiendas registradas" era ruido, y
+// además falso: no es que les falte el dato, es que no aplica.
+const ResumenAgronomico = ({ recurso, item }) => {
+    const partes = recurso === 'cultivos'
+        ? [
+            item.kc_medio != null ? `Kc ${item.kc_medio}` : 'sin Kc registrado',
+            item.ciclo_dias ? `ciclo ${item.ciclo_dias} días` : null,
+            item.profundidad_raiz_m ? `raíz ${item.profundidad_raiz_m} m` : null,
+        ]
+        : [
+            item.aprovechamiento != null
+                ? `aprovecha ${Math.round(item.aprovechamiento * 100)}%`
+                : 'sin aprovechamiento',
+            item.presion_m != null ? `presión ${item.presion_m} m` : 'sin presión',
+        ];
+    return (
+        <div className="chain" style={{ marginTop: 2 }}>
+            {partes.filter(Boolean).map((t) => (
+                <span key={t} className="chain__seg">{t}</span>
+            ))}
+        </div>
+    );
+};
 
 // Precio de un producto del catálogo, pero COMPARADO: de cuántas tiendas
 // sale, cuánto se ahorra con la más barata y si alguna trae descuento
@@ -305,6 +340,10 @@ const AdminResumenPage = () => {
     // admin_panel.py). Un solo bloque de estado parametrizado por
     // `catalogoRecurso`, igual que utils/catalogoAdmin.js.
     const [catalogoRecurso, setCatalogoRecurso] = useState('bombas');
+    // Cultivo y método de riego son PARÁMETROS del cálculo, no equipo: no
+    // tienen precio, ni tiendas, ni ciclo de baja. Se distingue por el mismo
+    // criterio que usa utils/catalogoAdmin.js, para no mantener dos listas.
+    const esAgronomico = !tieneCicloDeBaja(catalogoRecurso);
     const [catalogoItems, setCatalogoItems] = useState([]);
     const [cargandoCatalogo, setCargandoCatalogo] = useState(true);
     const [verEliminadosCatalogo, setVerEliminadosCatalogo] = useState(false);
@@ -1092,7 +1131,10 @@ const AdminResumenPage = () => {
                                 role="tab"
                                 aria-selected={catalogoRecurso === clave}
                                 className={`pildora${catalogoRecurso === clave ? ' pildora--activa' : ''}`}
-                                onClick={() => setCatalogoRecurso(clave)}
+                                onClick={() => {
+                                    setCatalogoRecurso(clave);
+                                    if (!tieneCicloDeBaja(clave)) setVerEliminadosCatalogo(false);
+                                }}
                             >
                                 <IonIcon icon={ICONO_RECURSO_CATALOGO[clave]} aria-hidden="true" />
                                 {titulo}
@@ -1110,10 +1152,17 @@ const AdminResumenPage = () => {
                             <IonListHeader>
                                 <IonLabel>{RECURSOS_CATALOGO[catalogoRecurso].titulo}</IonLabel>
                                 <IonButtons slot="end">
-                                    <IonButton onClick={() => setVerEliminadosCatalogo((v) => !v)}>
-                                        <IonIcon slot="start" icon={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} />
-                                        {verEliminadosCatalogo ? 'Ver activos' : 'Eliminados'}
-                                    </IonButton>
+                                    {/* Solo donde EXISTE el ciclo de baja. Cultivo y
+                                        método de riego no se borran: se desactivan con
+                                        `activo`, porque hay parcelas de gente real
+                                        apuntando a ellos. Ofrecer el botón aquí sería
+                                        ofrecer algo que el backend rechaza. */}
+                                    {tieneCicloDeBaja(catalogoRecurso) && (
+                                        <IonButton onClick={() => setVerEliminadosCatalogo((v) => !v)}>
+                                            <IonIcon slot="start" icon={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} />
+                                            {verEliminadosCatalogo ? 'Ver activos' : 'Eliminados'}
+                                        </IonButton>
+                                    )}
                                     {!verEliminadosCatalogo && (
                                         <IonButton onClick={() => setAltaCatalogoAbierta(true)}>
                                             <IonIcon slot="start" icon={addOutline} />
@@ -1149,7 +1198,11 @@ const AdminResumenPage = () => {
                                             eligiendo la más barata y si alguna trae
                                             descuento. Sin esto la tabla enseñaba un
                                             precio sin decir de dónde salía. */}
-                                        <ResumenPrecios item={item} />
+                                        {esAgronomico ? (
+                                            <ResumenAgronomico recurso={catalogoRecurso} item={item} />
+                                        ) : (
+                                            <ResumenPrecios item={item} />
+                                        )}
                                         {!item.activo && !verEliminadosCatalogo && (
                                             <div style={{ marginTop: 4 }}>
                                                 <IonBadge color="medium">inactivo</IonBadge>
@@ -1167,6 +1220,13 @@ const AdminResumenPage = () => {
                                                 Eliminar
                                             </IonButton>
                                         </IonButtons>
+                                    ) : esAgronomico ? (
+                                        // Sin "Tiendas" ni papelera: no tienen
+                                        // enlaces de compra, y para retirarlos se
+                                        // usa el interruptor `activo` del propio
+                                        // formulario — borrar dejaría parcelas de
+                                        // gente real apuntando a un id inexistente.
+                                        null
                                     ) : (
                                         <>
                                             <IonButton
