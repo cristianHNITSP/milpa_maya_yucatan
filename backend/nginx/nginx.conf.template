@@ -190,6 +190,34 @@ http {
             proxy_buffers      8 4k;
         }
 
+        # ── Panel interno de Flask (Flask-Admin) ───────────────────────────────
+        # Vive en /interno y NO en /admin: esa la reclama la app Ionic (su
+        # panel, el del técnico). Mientras compartieron URL este panel era
+        # INALCANZABLE en producción — `location /` se lo llevaba al
+        # frontend y nadie se enteraba, porque en desarrollo Flask y Vite
+        # escuchan en puertos distintos y ahí sí funcionaba.
+        #
+        # Solo lo sirve si ENABLE_ADMIN_PANEL está encendido; si no, Flask
+        # devuelve 404 y aquí no hay nada que restringir. Cuando se
+        # encienda, este es el bloque donde poner el filtro por IP
+        # (`allow`/`deny`) que recomienda docs/deploy-config-REFERENCIA.
+        location /interno {
+            proxy_pass         http://simdes-api:5000;
+            proxy_http_version 1.1;
+            proxy_set_header   Host              $host;
+            proxy_set_header   X-Real-IP         $remote_addr;
+            proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+
+            proxy_hide_header  Server;
+            proxy_hide_header  X-Powered-By;
+            add_header         Server "SIMDES-Gate" always;
+
+            proxy_connect_timeout 10s;
+            proxy_read_timeout    60s;
+            proxy_send_timeout    30s;
+        }
+
         # ── Hub de WebSockets ──────────────────────────────────────────────────
         # El socket de avisos en vivo (backend/hub/servidor.py). Va al hub, no
         # al API: son procesos distintos a propósito.

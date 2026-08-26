@@ -84,7 +84,7 @@ sustituido, las 12 variables de Nginx sobreviven intactas y `nginx -t` pasa.
 | `FLASK_ENV` | lo fija `docker-compose.prod.yml` | Si lo pones a mano en `.env`, **gana el `.env`**. `deploy.sh` aborta si no es `production`: con `development` la app queda con DEBUG activo, cookies sin `Secure` y CORS abierto |
 | `CODE_VOLUME` | `./backend` | **Solo desarrollo.** Qué se monta sobre `/app` para recargar en caliente. En producción no se monta nada: corre la imagen |
 | `ENABLE_SWAGGER` | `false` | Documentación de la API. En producción, apagada |
-| `ENABLE_ADMIN_PANEL` | `false` | Panel Flask-Admin. Si se enciende, **restringir `/admin` por IP en Nginx** |
+| `ENABLE_ADMIN_PANEL` | `false` | Panel Flask-Admin, en **`/interno`** (no `/admin`: esa es la del panel de la app Ionic). Si se enciende, **restringir `/interno` por IP** en su bloque de `nginx.conf.template` |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | vacías | Correo saliente |
 | `DENUE_TOKEN` | `PRUEBA` | **Ya no lo usa el mapa**: los negocios salen de nuestra base (§4). Queda para la función antigua de la API de INEGI |
 | `REPORTES_DIR` | `/var/lib/simdes/reportes` | Dónde se guardan los PDF. Es un volumen con nombre, no un directorio del host: los contenedores corren como `appuser` (uid 1001) y no pueden escribir en rutas del host. El punto de montaje se crea en el Dockerfile **con su dueño**, que es lo que el volumen hereda al estrenarse |
@@ -142,6 +142,7 @@ como `build.args`, no como variables del contenedor.
 ```
 Internet ──► 443 ──► simdes-nginx ──┬── /            ──► simdes-frontend (Nginx + estáticos)
                                     ├── /api/        ──► simdes-api (Gunicorn 4×2)
+                                    ├── /interno     ──► simdes-api (Flask-Admin, solo admin)
                                     ├── /ws          ──► simdes-hub (WebSocket)
                                     ├── /api/relieve ──► archivos PMTiles (Range requests)
                                     └── /metrics     ──► simdes-api
@@ -262,6 +263,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml \
 | Síntoma | Dónde mirar |
 |---|---|
 | El dominio da 404 | ¿Existe `location /` en `backend/nginx/nginx.conf.template`? ¿`simdes-frontend` levantó? |
+| `/interno` muestra la app en vez del panel de Flask | Falta su `location` en Nginx, o `ENABLE_ADMIN_PANEL` está apagado. Los dos paneles NO comparten URL: `/admin` es el de la app Ionic (técnico), `/interno` el de Flask (admin) |
 | El dominio da 404 en el dominio real pero funciona en `localhost` | `DOMINIO` del `.env` ≠ `server_name`. `docker compose exec simdes-nginx grep server_name /etc/nginx/nginx.conf` |
 | Nginx no arranca / el proxy pierde el `Host` | Falta `NGINX_ENVSUBST_FILTER=^SIMDES_`: envsubst vació las variables propias de Nginx (§1.1) |
 | El dominio da 502 | El frontend no arrancó. `docker compose ... logs simdes-frontend` |

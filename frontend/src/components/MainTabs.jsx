@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IonTabs, IonTabBar, IonTabButton, IonIcon, IonBadge, IonLabel, IonRouterOutlet, IonButton } from '@ionic/react';
 import { Route, Redirect, useLocation } from 'react-router';
 import { menuController } from '@ionic/core/components';
@@ -8,7 +8,7 @@ import TabPill from './TabPill';
 import NotificacionesModal from './NotificacionesModal';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
 import { esModoIOS } from '../utils/platform';
-import { rutaInicioPorRol } from '../pages/data/perfil.data';
+import { rutaInicioPorRol, inicioEsExterno } from '../pages/data/perfil.data';
 
 import {
     map, mapOutline,
@@ -128,11 +128,30 @@ const MainTabs = () => {
     // rutaInicioPorRol (pages/data/perfil.data.js) es el único lugar que
     // decide esto; agregar/cambiar un rol no toca este archivo.
     const rutaInicio = rutaInicioPorRol(rol);
+    // ¿El panel de este rol vive FUERA de la app React? (admin → Flask, en
+    // /interno). Es la misma sesión: Flask-Admin lee la misma cookie JWT,
+    // así que no hay que volver a entrar.
+    const salirAlPanelDeFlask = inicioEsExterno(rol);
 
     // Las pestañas visibles dependen del permiso. Todo lo de abajo (índice
     // activo, pastilla, navegación al soltar) trabaja sobre ESTA lista, no
     // sobre TABS, o los índices se descuadrarían al ocultar una.
     const tabsVisibles = TABS.filter((t) => !t.soloAdmin || puedeAdministrar);
+
+    // Un rol cuyo panel está fuera del SPA se saca de aquí en cuanto pisa
+    // una ruta de administración. Cubre los tres caminos por los que se
+    // llega: recién iniciada la sesión (la app aterriza en '/'), escribir
+    // '/admin' en la barra de direcciones, y tocar la pestaña Dashboard.
+    //
+    // `window.location.assign` y no el router: '/interno/' no es una ruta
+    // de esta app, así que el router de Ionic no la encontraría y dejaría
+    // la pantalla en blanco. Hay que salir del SPA de verdad.
+    useEffect(() => {
+        if (!salirAlPanelDeFlask) return;
+        if (pathname === '/' || pathname === '/admin') {
+            window.location.assign(rutaInicio);
+        }
+    }, [salirAlPanelDeFlask, pathname, rutaInicio]);
 
     // Los avisos se abren desde el raíl de escritorio. El estado vive aquí, en
     // el armazón, y no dentro de `DesktopRail`: el modal tiene que quedar fuera
@@ -164,7 +183,11 @@ const MainTabs = () => {
             <div className="tabs-shell__main">
                 <IonTabs>
                     <IonRouterOutlet animated={!reducirMovimiento}>
-                        <Redirect exact path="/" to={rutaInicio} />
+                        {/* Solo para los roles que se quedan DENTRO de la
+                            app; los de panel externo los saca el efecto de
+                            arriba, porque un <Redirect> a '/interno/' se
+                            quedaría buscándolo entre estas rutas. */}
+                        {!salirAlPanelDeFlask && <Redirect exact path="/" to={rutaInicio} />}
                         <Route path="/map"       render={() => <MapPage />}          exact />
                         <Route path="/miresumen" render={() => <MiResumenPage />}    exact />
                         <Route path="/Parcelas"  render={() => <PacelasPage />}      exact />
