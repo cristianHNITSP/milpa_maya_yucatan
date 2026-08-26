@@ -6,7 +6,7 @@ import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
 import { BASE_LAYERS } from '../components/mapBaseLayers';
 import {
-    obtenerEstiloDosel, establecerEstiloDosel, esModoArboles3D,
+    obtenerEstiloDosel, establecerEstiloDosel, esModoArboles3D, ESTILO_SIN_ARBOLES,
 } from '../utils/doselEstilo';
 import CreditosMapaModal from '../components/CreditosMapaModal';
 import MapaBuscadorModal from '../components/MapaBuscadorModal';
@@ -126,7 +126,7 @@ const MapPage = () => {
                 setMostrarDosel(false);
                 // Las copas 3D viven en el estilo del dosel, no en un
                 // booleano aparte: salir de 'arboles3d' es lo que las apaga.
-                if (esModoArboles3D(obtenerEstiloDosel())) establecerEstiloDosel('natural');
+                if (esModoArboles3D(obtenerEstiloDosel())) establecerEstiloDosel(ESTILO_SIN_ARBOLES);
             });
             return;
         }
