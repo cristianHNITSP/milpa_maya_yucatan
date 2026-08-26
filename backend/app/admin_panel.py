@@ -138,8 +138,10 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
         from app.calculos.models import ProyectoDimensionamiento
         # Dentro del método, no arriba: los modelos del catálogo se importan
         # en init_admin_panel() y a nivel de módulo no existen todavía.
+        from app.audit.models import Auditoria
         from app.catalogo.models import (
             Bomba, Controlador, EnlaceProducto, HistorialPrecio, PanelSolar,
+            VersionProducto,
         )
         from app.parcelas.models import Parcela
         from app.reportes.models import Reporte
@@ -166,15 +168,18 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
             {"nombre": "Historial de precios", "url": url_for("historialprecio.index_view"),
              "total": _cuenta(HistorialPrecio, solo_vivos=False),
              "pie": "capturas de la rutina y a mano"},
-            # Sin enlace propio: no tienen vista en este panel. Se listan
-            # igual porque son las cifras que se vienen a consultar.
-            {"nombre": "Parcelas", "url": url_for(".index"),
+            {"nombre": "Parcelas", "url": url_for("parcela.index_view"),
              "total": _cuenta(Parcela), "pie": "trazadas por los usuarios"},
-            {"nombre": "Proyectos", "url": url_for(".index"),
+            {"nombre": "Proyectos", "url": url_for("proyectodimensionamiento.index_view"),
              "total": _cuenta(ProyectoDimensionamiento),
              "pie": "dimensionamientos guardados"},
-            {"nombre": "Documentos", "url": url_for(".index"),
+            {"nombre": "Documentos", "url": url_for("reporte.index_view"),
              "total": _cuenta(Reporte), "pie": "propuestas en PDF generadas"},
+            {"nombre": "Versiones", "url": url_for("versionproducto.index_view"),
+             "total": _cuenta(VersionProducto, solo_vivos=False),
+             "pie": "estados archivados del catálogo"},
+            {"nombre": "Auditoría", "url": url_for("auditoria.index_view"),
+             "total": _cuenta(Auditoria, solo_vivos=False), "pie": "acciones registradas"},
         ]
         return self.render("admin/index.html", tarjetas=tarjetas)
 
@@ -427,6 +432,82 @@ class HistorialPrecioAdminView(_AccesoMixin, ModelView):
     column_default_sort = ("capturado_en", True)
 
 
+class _SoloLectura(_AccesoMixin, ModelView):
+    """Tabla que solo se consulta. Ni crear, ni editar, ni borrar.
+
+    Son registros que NACEN de un hecho —una acción auditada, una captura
+    de precio, una versión archivada— y editarlos a mano es falsificar el
+    historial, no corregirlo. Se pueden mirar y filtrar, que es para lo que
+    se viene aquí.
+    """
+    can_create = False
+    can_edit = False
+    can_delete = False
+    can_view_details = True
+
+
+class ParcelaAdminView(_AccesoMixin, ModelView):
+    """Parcelas trazadas por los usuarios.
+
+    `geom`/`centroide` EXCLUIDOS del formulario: son geometrías PostGIS y
+    Flask-Admin las renderizaría como una caja de texto con el WKB crudo —
+    un guardado accidental dejaría la parcela sin forma. Se dibujan en el
+    mapa de la app, que es donde se editan.
+    """
+    form_excluded_columns = ["geom", "centroide", "celdas", "rejilla_meta"]
+    column_exclude_list = ["geom", "centroide", "rejilla_meta", "uuid"]
+    column_searchable_list = ["nombre"]
+    column_filters = ["estado_parcela", "ciclo_riego"]
+    column_default_sort = ("created_at", True)
+    can_delete = False
+    can_create = False
+
+
+class ProyectoAdminView(_AccesoMixin, ModelView):
+    """Dimensionamientos guardados.
+
+    Sin crear ni borrar: un proyecto nace del cálculo (calculos/brain.py) y
+    escribirlo a mano aquí produciría números que ninguna fórmula respalda.
+    Se deja editar por si hay que corregir el nombre o el estado.
+    """
+    column_exclude_list = ["uuid"]
+    column_searchable_list = ["nombre_proyecto"]
+    column_filters = ["estado_proyecto", "metodo_demanda"]
+    column_default_sort = ("created_at", True)
+    form_excluded_columns = ["resultados", "uuid"]
+    can_create = False
+    can_delete = False
+
+
+class ReporteAdminView(_SoloLectura):
+    """Documentos PDF generados. `archivo_url` es la ruta en el volumen del
+    servidor: se enseña para poder localizar el archivo, pero no se toca."""
+    column_searchable_list = ["titulo"]
+    column_filters = ["tipo"]
+    column_default_sort = ("created_at", True)
+
+
+class AuditoriaAdminView(_SoloLectura):
+    """Quién hizo qué. La tabla que más se consulta cuando algo salió mal.
+
+    `datos_antes`/`datos_despues` son JSON y ya han servido para recuperar
+    un registro borrado por accidente (ver la migración
+    d8e3f5a91c60_enlace_soft_delete_historial), así que se dejan visibles
+    en el detalle.
+    """
+    column_searchable_list = ["accion", "tabla_afectada"]
+    column_filters = ["accion", "tabla_afectada"]
+    column_default_sort = ("created_at", True)
+    column_exclude_list = ["datos_antes", "datos_despues"]
+
+
+class VersionProductoAdminView(_SoloLectura):
+    """Versiones archivadas del catálogo. Restaurar una se hace desde la
+    app, que archiva antes el estado actual; desde aquí solo se consultan."""
+    column_filters = ["tipo_producto", "motivo"]
+    column_default_sort = ("creado_en", True)
+
+
 def init_admin_panel(app):
     """Registra el panel en /interno. Llamar desde create_app() DESPUÉS de
     registrar los blueprints de /api/... (necesita eximirlos, ver abajo)."""
@@ -456,13 +537,18 @@ def init_admin_panel(app):
             csrf.exempt(_bp)
 
     from app.auth.models import Usuario, Rol
+    from app.audit.models import Auditoria
+    from app.calculos.models import ProyectoDimensionamiento
     from app.catalogo.models import (
         Bomba, PanelSolar, Controlador, HistorialPrecio, EnlaceProducto,
+        VersionProducto,
     )
+    from app.parcelas.models import Parcela
+    from app.reportes.models import Reporte
 
     admin = Admin(
         app,
-        name="SIMDES · Panel interno",
+        name="Panel interno",
         theme=Bootstrap4Theme(swatch="flatly"),
         # `url` y `static_url_path` juntos: sin el segundo, Flask-Admin
         # sigue sirviendo su CSS/JS bajo /admin/static y en producción eso
@@ -482,5 +568,11 @@ def init_admin_panel(app):
     # Salir, a la vista. Un admin ya no entra a la app Ionic (App.jsx lo
     # trae aquí antes de montar nada), así que sin este enlace el único
     # botón de cerrar sesión quedaba en una app a la que no puede llegar.
+    admin.add_view(ParcelaAdminView(Parcela, db.session, name="Parcelas", category="Operación"))
+    admin.add_view(ProyectoAdminView(ProyectoDimensionamiento, db.session, name="Proyectos", category="Operación"))
+    admin.add_view(ReporteAdminView(Reporte, db.session, name="Documentos", category="Operación"))
+    admin.add_view(VersionProductoAdminView(VersionProducto, db.session, name="Versiones", category="Catálogo"))
+    admin.add_view(AuditoriaAdminView(Auditoria, db.session, name="Auditoría", category="Cuentas"))
+
     admin.add_link(MenuLink(name="Cerrar sesión", url="/interno/salir"))
     return admin
