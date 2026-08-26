@@ -18,11 +18,54 @@ from app.calculos.engine import (
 from app.calculos.selector import seleccionar_componentes
 from app.catalogo.models import Bomba, PanelSolar, Controlador
 
-# Estándares de eficiencia según tipo de riego (FAO/CICY)
-MAPEO_EFICIENCIA = {
-    "goteo": 0.85,
-    "aspersion": 0.70
+# Cómo se comporta cada método de riego. Antes esto era un diccionario
+# escrito aquí —{"goteo": 0.85, "aspersion": 0.70}— y era un problema doble:
+#
+#   · Contradecía a la base. `parcelas.metodo_riego.aprovechamiento` dice
+#     goteo 0.90 y aspersión 0.75. Como el cálculo usaba estos números, la
+#     tabla estaba de adorno: alguien podía corregirla desde el panel y el
+#     dimensionamiento seguiría con el valor viejo, sin avisar.
+#   · Solo conocía dos métodos. La app ofrece cuatro, así que dimensionar
+#     con microaspersión o manual reventaba con "Tipo de riego no
+#     soportado" — dos de las cuatro opciones que el usuario puede elegir.
+#
+# Ahora se lee de la tabla. Estos valores quedan SOLO como red para el caso
+# en que el método no esté dado de alta (base recién creada, clave nueva
+# que todavía nadie sembró): son los de la propia tabla, no los viejos.
+_RESPALDO_METODO = {
+    "goteo":          {"aprovechamiento": 0.90, "presion_m": 10.0},
+    "aspersion":      {"aprovechamiento": 0.75, "presion_m": 25.0},
+    "microaspersion": {"aprovechamiento": 0.85, "presion_m": 15.0},
+    "manual":         {"aprovechamiento": 0.60, "presion_m": 2.0},
 }
+
+
+def caracteristicas_riego(clave: str) -> dict:
+    """Aprovechamiento y presión del método, LEÍDOS DE LA BASE.
+
+    Devuelve además `origen` ('bd' o 'respaldo') para que el resultado del
+    dimensionamiento pueda decir de dónde salieron los números: si un día
+    vuelven a divergir, se ve en la respuesta y no hay que deducirlo.
+    """
+    from app.parcelas.models import MetodoRiego
+
+    fila = MetodoRiego.query.filter_by(clave=clave, activo=True).first()
+    if fila is not None and fila.aprovechamiento is not None:
+        return {
+            "aprovechamiento": float(fila.aprovechamiento),
+            # La presión puede faltar en una fila antigua; ahí sí se cae al
+            # respaldo, que es mejor que sumarle cero metros al pozo y
+            # proponer una bomba que no levanta la presión del emisor.
+            "presion_m": (
+                float(fila.presion_m) if fila.presion_m is not None
+                else _RESPALDO_METODO.get(clave, {}).get("presion_m", 10.0)
+            ),
+            "nombre": fila.nombre,
+            "origen": "bd",
+        }
+    if clave in _RESPALDO_METODO:
+        return {**_RESPALDO_METODO[clave], "nombre": clave, "origen": "respaldo"}
+    return {}
 
 
 def dimensionar_proyecto(
@@ -54,16 +97,24 @@ def dimensionar_proyecto(
     if not datos_clima:
         raise ValueError("No se pudieron obtener datos climáticos para la ubicación")
 
-    if tipo_riego not in MAPEO_EFICIENCIA:
-        raise ValueError(f"Tipo de riego '{tipo_riego}' no soportado. Use 'goteo' o 'aspersion'.")
-    
-    eficiencia_riego = MAPEO_EFICIENCIA[tipo_riego]
+    metodo = caracteristicas_riego(tipo_riego)
+    if not metodo:
+        from app.parcelas.models import MetodoRiego
+        disponibles = [m.clave for m in MetodoRiego.query.filter_by(activo=True).all()]
+        raise ValueError(
+            f"Tipo de riego '{tipo_riego}' no está dado de alta. "
+            f"Disponibles: {', '.join(disponibles) or 'ninguno'}."
+        )
+    eficiencia_riego = metodo["aprovechamiento"]
 
     if profundidad_pozo_m is None:
         profundidad_pozo_m = 18.0  # Fallback final
 
     # 2. Análisis Agronómico Mensual (Paradigma Funcional)
-    cdt = calcular_cdt(profundidad_pozo_m, tipo_riego)
+    # La presión va como NÚMERO, no como clave: así `calcular_cdt` sigue
+    # siendo una función pura de ingeniería y deja de tener su propia tabla
+    # de métodos, que era la tercera copia del mismo dato.
+    cdt = calcular_cdt(profundidad_pozo_m, presion_riego_m=metodo["presion_m"])
     temp_resultados: list[dict] = []
     for d in datos_clima:
         etc, deficit, demanda = calcular_deficit_hidrico(
