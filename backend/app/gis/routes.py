@@ -35,6 +35,7 @@ from app.gis.analisis import (
     score_parcelas_en_raster,
     correlacion_clima,
 )
+from app.common.paginacion import paginar
 from app.common.decorators import admin_required, NIVEL_ADMIN
 from app.common.maintenance import check_maintenance
 from app.common.error_handlers import safe_500
@@ -122,7 +123,7 @@ def listar_parcelas():
         query = query.filter(Parcela.deleted_at.isnot(None))
     else:
         query = query.filter(Parcela.deleted_at.is_(None))
-    parcelas = query.all()
+    parcelas, meta = paginar(query.order_by(Parcela.created_at.desc()))
 
     incluir_esquinas = request.args.get("esquinas") == "1"
     return jsonify({
@@ -130,6 +131,7 @@ def listar_parcelas():
             p.to_dict(incluir_celdas=True, incluir_esquinas=incluir_esquinas)
             for p in parcelas
         ],
+        "meta": meta,
     }), 200
 
 

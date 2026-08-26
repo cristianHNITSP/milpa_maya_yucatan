@@ -9,6 +9,7 @@ from app.parcelas.schemas import (
     MetodoRiegoCreateSchema, MetodoRiegoUpdateSchema,
 )
 from app.common.audit import log_accion
+from app.common.paginacion import paginar
 from app.common.decorators import investigador_required
 from app.common.error_handlers import safe_500
 
@@ -39,8 +40,14 @@ def listar_cultivos():
           description: OK
     """
     try:
-        cultivos = Cultivo.query.filter_by(activo=True).order_by(Cultivo.nombre).all()
-        return jsonify({"cultivos": [c.to_dict() for c in cultivos]}), 200
+        # Sin `activo=True` fijo: la pantalla de administración necesita ver
+        # también los retirados para poder reactivarlos. El pintor de mecates
+        # no manda el parámetro y sigue recibiendo solo los activos.
+        consulta = Cultivo.query
+        if request.args.get("todos") != "1":
+            consulta = consulta.filter_by(activo=True)
+        cultivos, meta = paginar(consulta.order_by(Cultivo.nombre))
+        return jsonify({"cultivos": [c.to_dict() for c in cultivos], "meta": meta}), 200
     except Exception:
         return safe_500("listar_cultivos")
 
@@ -58,8 +65,11 @@ def listar_metodos_riego():
           description: OK
     """
     try:
-        metodos = MetodoRiego.query.filter_by(activo=True).order_by(MetodoRiego.nombre).all()
-        return jsonify({"metodos_riego": [m.to_dict() for m in metodos]}), 200
+        consulta = MetodoRiego.query
+        if request.args.get("todos") != "1":
+            consulta = consulta.filter_by(activo=True)
+        metodos, meta = paginar(consulta.order_by(MetodoRiego.nombre))
+        return jsonify({"metodos_riego": [m.to_dict() for m in metodos], "meta": meta}), 200
     except Exception:
         return safe_500("listar_metodos_riego")
 

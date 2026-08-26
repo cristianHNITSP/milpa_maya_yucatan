@@ -61,6 +61,8 @@ import { ROLES, ROLES_ASIGNABLES } from './data/perfil.data';
 import EditarUsuarioPanel from '../components/EditarUsuarioPanel';
 import { RECURSOS_CATALOGO } from './data/catalogoCampos.data';
 import CatalogoItemPanel from '../components/CatalogoItemPanel';
+import Paginador from '../components/Paginador';
+import { usePaginaLocal } from '../utils/paginarLocal';
 import EnlacesProducto from '../components/EnlacesProducto';
 import {
     listarCatalogo,
@@ -334,12 +336,23 @@ const AdminResumenPage = () => {
     const [verEliminadosUsuarios, setVerEliminadosUsuarios] = useState(false);
     const [usuariosElim, setUsuariosElim] = useState([]);
     const [cargandoUsuariosElim, setCargandoUsuariosElim] = useState(false);
+    // "Eliminados" pasa de diez en diez igual que la lista normal: es la
+    // misma consulta con el filtro invertido. Aquí en el cliente y no con
+    // ?pagina= porque esta lista se recorta en memoria al restaurar o purgar
+    // (setUsuariosElim(prev => prev.filter(...))), sin volver a pedirla.
+    const paginaUsuariosElim = usePaginaLocal(usuariosElim);
 
     // Catálogo (bombas/paneles/controladores) — CRUD completo desde la app
     // Ionic (ni admin ni técnico tocan esto en Flask-Admin, ver
     // admin_panel.py). Un solo bloque de estado parametrizado por
     // `catalogoRecurso`, igual que utils/catalogoAdmin.js.
     const [catalogoRecurso, setCatalogoRecurso] = useState('bombas');
+    // Página de cada lista. Toda la app pagina de diez en diez
+    // (backend/app/common/paginacion.py::POR_PAGINA).
+    const [paginaCatalogo, setPaginaCatalogo] = useState(1);
+    const [metaCatalogo, setMetaCatalogo] = useState(null);
+    const [paginaUsuarios, setPaginaUsuarios] = useState(1);
+    const [metaUsuarios, setMetaUsuarios] = useState(null);
     // Cultivo y método de riego son PARÁMETROS del cálculo, no equipo: no
     // tienen precio, ni tiendas, ni ciclo de baja. Se distingue por el mismo
     // criterio que usa utils/catalogoAdmin.js, para no mantener dos listas.
@@ -432,16 +445,17 @@ const AdminResumenPage = () => {
     // posteriores (tras dar de alta) simplemente reemplazan la lista sin
     // volver a mostrar el esqueleto — evita el setState síncrono dentro del
     // efecto de montaje (react-hooks/set-state-in-effect).
-    const cargarUsuarios = () => {
-        apiFetch('/api/auth/admin/usuarios')
-            .then(({ usuarios: lista }) => setUsuarios(lista))
-            .catch(() => setUsuarios([]))
+    const cargarUsuarios = (pagina = paginaUsuarios) => {
+        apiFetch(`/api/auth/admin/usuarios?pagina=${pagina}`)
+            .then(({ usuarios: lista, meta }) => { setUsuarios(lista); setMetaUsuarios(meta ?? null); })
+            .catch(() => { setUsuarios([]); setMetaUsuarios(null); })
             .finally(() => setCargandoUsuarios(false));
     };
 
     useEffect(() => {
-        if (puedeAdministrar) cargarUsuarios();
-    }, [puedeAdministrar]);
+        if (puedeAdministrar) cargarUsuarios(paginaUsuarios);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [puedeAdministrar, paginaUsuarios]);
 
     // Sin `setCargandoUsuariosElim(true)` en línea a propósito (mismo patrón
     // que MiResumenPage.jsx::cargarClima): un setState síncrono alcanzable
@@ -522,17 +536,23 @@ const AdminResumenPage = () => {
     // — ver utils/catalogoAdmin.js.
     // Mismo motivo que cargarUsuariosElim arriba: setState diferido para no
     // dispararse síncrono desde el cuerpo del efecto.
-    const cargarCatalogo = () =>
+    const cargarCatalogo = (pagina = paginaCatalogo) =>
         Promise.resolve().then(() => setCargandoCatalogo(true))
-            .then(() => listarCatalogo(catalogoRecurso, { eliminados: verEliminadosCatalogo }))
-            .then((lista) => setCatalogoItems(lista ?? []))
-            .catch(() => setCatalogoItems([]))
+            .then(() => listarCatalogo(catalogoRecurso, {
+                eliminados: verEliminadosCatalogo,
+                pagina,
+                // En administración se ven también los retirados: es desde
+                // donde se vuelven a activar.
+                todos: !tieneCicloDeBaja(catalogoRecurso),
+            }))
+            .then(({ items, meta }) => { setCatalogoItems(items); setMetaCatalogo(meta); })
+            .catch(() => { setCatalogoItems([]); setMetaCatalogo(null); })
             .finally(() => setCargandoCatalogo(false));
 
     useEffect(() => {
-        if (segmento === 'catalogo') cargarCatalogo();
+        if (segmento === 'catalogo') cargarCatalogo(paginaCatalogo);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [segmento, catalogoRecurso, verEliminadosCatalogo]);
+    }, [segmento, catalogoRecurso, verEliminadosCatalogo, paginaCatalogo]);
 
     // `item` llega desde el panel que guarda, no de un estado "cuál se edita":
     // con varios abiertos a la vez ese estado ya no puede decir cuál es.
@@ -898,21 +918,33 @@ const AdminResumenPage = () => {
                             <IonListHeader>
                                 <IonLabel>Catálogo de componentes</IonLabel>
                             </IonListHeader>
-                            <IonItem>
-                                <IonIcon slot="start" icon={hardwareChipOutline} color="medium" />
-                                <IonLabel>Bombas</IonLabel>
-                                <IonNote slot="end">{catalogo.bombas}</IonNote>
-                            </IonItem>
-                            <IonItem>
-                                <IonIcon slot="start" icon={gridOutline} color="primary" />
-                                <IonLabel>Paneles solares</IonLabel>
-                                <IonNote slot="end">{catalogo.paneles}</IonNote>
-                            </IonItem>
-                            <IonItem lines="none">
-                                <IonIcon slot="start" icon={buildOutline} color="medium" />
-                                <IonLabel>Controladores</IonLabel>
-                                <IonNote slot="end">{catalogo.controladores}</IonNote>
-                            </IonItem>
+                            {/* Cada renglón LLEVA a su parte del catálogo.
+                                Antes eran items muertos: un recuento con
+                                aspecto de fila pulsable —icono, etiqueta,
+                                cifra a la derecha— que al tocarlo no hacía
+                                nada, y desde el que había que ir a mano a la
+                                pestaña Catálogo y elegir el recurso otra vez.
+
+                                Lleva `button` y `detail` para que se VEA que
+                                lleva a algún sitio: una fila que navega sin
+                                chevrón se descubre por accidente. */}
+                            {[
+                                { clave: 'bombas', label: 'Bombas', icono: hardwareChipOutline, color: 'medium', cuenta: catalogo.bombas },
+                                { clave: 'paneles', label: 'Paneles solares', icono: gridOutline, color: 'primary', cuenta: catalogo.paneles },
+                                { clave: 'controladores', label: 'Controladores', icono: buildOutline, color: 'medium', cuenta: catalogo.controladores },
+                            ].map((r, i, todos) => (
+                                <IonItem
+                                    key={r.clave}
+                                    button
+                                    detail
+                                    lines={i === todos.length - 1 ? 'none' : 'full'}
+                                    onClick={() => { setCatalogoRecurso(r.clave); setSegmento('catalogo'); }}
+                                >
+                                    <IonIcon slot="start" icon={r.icono} color={r.color} />
+                                    <IonLabel>{r.label}</IonLabel>
+                                    <IonNote slot="end">{r.cuenta}</IonNote>
+                                </IonItem>
+                            ))}
                         </IonList>
                     </>
                 )
@@ -937,8 +969,8 @@ const AdminResumenPage = () => {
                                 <IonNote>No hay usuarios eliminados.</IonNote>
                             </IonItem>
                         )}
-                        {usuariosElim.map((u, i) => (
-                            <IonItem key={u.id} lines={i === usuariosElim.length - 1 ? 'none' : 'full'}>
+                        {paginaUsuariosElim.items.map((u, i) => (
+                            <IonItem key={u.id} lines={i === paginaUsuariosElim.items.length - 1 ? 'none' : 'full'}>
                                 <IonLabel>
                                     <h3 style={{ fontWeight: 600 }}>{u.nombre}</h3>
                                     <IonNote>{u.email}</IonNote>
@@ -955,6 +987,11 @@ const AdminResumenPage = () => {
                                 </IonButtons>
                             </IonItem>
                         ))}
+                        <Paginador
+                            meta={paginaUsuariosElim.meta}
+                            onPagina={paginaUsuariosElim.irAPagina}
+                            etiqueta="usuarios eliminados"
+                        />
                     </IonList>
                 )
             )}
@@ -1098,6 +1135,11 @@ const AdminResumenPage = () => {
                             </Fragment>
                             );
                         })}
+                        <Paginador
+                            meta={metaUsuarios}
+                            onPagina={setPaginaUsuarios}
+                            etiqueta="usuarios"
+                        />
                     </IonList>
                 )
             )}
@@ -1133,6 +1175,7 @@ const AdminResumenPage = () => {
                                 className={`pildora${catalogoRecurso === clave ? ' pildora--activa' : ''}`}
                                 onClick={() => {
                                     setCatalogoRecurso(clave);
+                                    setPaginaCatalogo(1);
                                     if (!tieneCicloDeBaja(clave)) setVerEliminadosCatalogo(false);
                                 }}
                             >
@@ -1158,7 +1201,7 @@ const AdminResumenPage = () => {
                                         apuntando a ellos. Ofrecer el botón aquí sería
                                         ofrecer algo que el backend rechaza. */}
                                     {tieneCicloDeBaja(catalogoRecurso) && (
-                                        <IonButton onClick={() => setVerEliminadosCatalogo((v) => !v)}>
+                                        <IonButton onClick={() => { setVerEliminadosCatalogo((v) => !v); setPaginaCatalogo(1); }}>
                                             <IonIcon slot="start" icon={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} />
                                             {verEliminadosCatalogo ? 'Ver activos' : 'Eliminados'}
                                         </IonButton>
@@ -1295,6 +1338,11 @@ const AdminResumenPage = () => {
                                 />
                             </Fragment>
                             ))}
+                            <Paginador
+                                meta={metaCatalogo}
+                                onPagina={setPaginaCatalogo}
+                                etiqueta={RECURSOS_CATALOGO[catalogoRecurso].titulo.toLowerCase()}
+                            />
                         </IonList>
                     )}
 

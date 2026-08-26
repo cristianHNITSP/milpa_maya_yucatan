@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
+import Paginador from '../components/Paginador';
+import { usePaginaLocal } from '../utils/paginarLocal';
 import {
     IonAvatar,
     IonCard,
@@ -176,7 +178,6 @@ const MiResumenPage = () => {
     // Documentos dados de baja. `null` = el panel está cerrado y no se ha
     // pedido nada; se carga solo al abrirlo.
     const [documentosElim, setDocumentosElim] = useState(null);
-
     const [verEliminadosProyectos, setVerEliminadosProyectos] = useState(false);
     const [proyectosElim, setProyectosElim] = useState([]);
     const [cargandoProyectosElim, setCargandoProyectosElim] = useState(false);
@@ -193,6 +194,16 @@ const MiResumenPage = () => {
     // aquí salen potencia/inversión totales y el "Último proyecto calculado".
     const [proyectos, setProyectos] = useState([]);
     const [cargandoProyectos, setCargandoProyectos] = useState(true);
+
+    // De diez en diez, igual que el resto. La descarga sigue completa: los
+    // indicadores de arriba se calculan sobre TODOS los proyectos, no sobre
+    // los que caben en una página.
+    const paginaProyectos = usePaginaLocal(proyectos);
+    const paginaDocumentos = usePaginaLocal(documentos);
+    // "Eliminados" y "Alertas" también: son listas de lo mismo con otro
+    // filtro, no merecen otra regla.
+    const paginaProyectosElim = usePaginaLocal(proyectosElim);
+    const paginaDocumentosElim = usePaginaLocal(documentosElim);
     const cargarProyectos = useCallback(() => apiFetch('/api/calculos/proyectos')
         .then(({ proyectos: p }) => setProyectos(p))
         .catch(() => setProyectos([]))
@@ -455,6 +466,7 @@ const MiResumenPage = () => {
         () => parcelas.filter((p) => p.estadoProyecto === 'Borrador'),
         [parcelas],
     );
+    const paginaSinDimensionar = usePaginaLocal(parcelasSinDimensionar);
 
     const SEGMENTOS = [
         { value: 'resumen', label: 'Resumen', icon: leafOutline },
@@ -768,8 +780,8 @@ const MiResumenPage = () => {
                                 <IonNote>No hay proyectos eliminados.</IonNote>
                             </IonItem>
                         )}
-                        {proyectosElim.map((p, i) => (
-                            <IonItem key={p.id} lines={i === proyectosElim.length - 1 ? 'none' : 'full'}>
+                        {paginaProyectosElim.items.map((p, i) => (
+                            <IonItem key={p.id} lines={i === paginaProyectosElim.items.length - 1 ? 'none' : 'full'}>
                                 <IonLabel>
                                     <h3 style={{ fontWeight: 600 }}>{p.nombre_proyecto}</h3>
                                     <IonNote>{relativo(p.created_at)}</IonNote>
@@ -786,6 +798,11 @@ const MiResumenPage = () => {
                                 </IonButtons>
                             </IonItem>
                         ))}
+                        <Paginador
+                            meta={paginaProyectosElim.meta}
+                            onPagina={paginaProyectosElim.irAPagina}
+                            etiqueta="proyectos eliminados"
+                        />
                     </IonList>
                 )
             )}
@@ -820,7 +837,7 @@ const MiResumenPage = () => {
                                 </IonButton>
                             </IonButtons>
                         </IonListHeader>
-                        {proyectos.map((p, i) => (
+                        {paginaProyectos.items.map((p, i) => (
                             <IonItem key={p.id} lines={i === proyectos.length - 1 ? 'none' : 'full'}>
                                 <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
                                 <IonLabel>
@@ -854,6 +871,11 @@ const MiResumenPage = () => {
                                 </IonButton>
                             </IonItem>
                         ))}
+                        <Paginador
+                            meta={paginaProyectos.meta}
+                            onPagina={paginaProyectos.irAPagina}
+                            etiqueta="proyectos"
+                        />
                     </IonList>
                 )
             )}
@@ -887,7 +909,7 @@ const MiResumenPage = () => {
                                 </IonNote>
                             </IonLabel>
                         </IonItem>
-                    ) : documentos.map((d, i) => (
+                    ) : paginaDocumentos.items.map((d, i) => (
                         <IonItem
                             key={d.id}
                             button
@@ -899,7 +921,7 @@ const MiResumenPage = () => {
                             <IonLabel className="ion-text-wrap">
                                 <h3>{d.proyecto || d.titulo}</h3>
                                 <IonNote>
-                                    {relativo(d.created_at)} · {Math.round((d.tamano_bytes || 0) / 1024)} KB
+                                    {relativo(d.created_at)}, {Math.round((d.tamano_bytes || 0) / 1024)} KB
                                 </IonNote>
                             </IonLabel>
                             <IonIcon slot="end" icon={downloadOutline} color="medium" />
@@ -917,6 +939,11 @@ const MiResumenPage = () => {
                             </IonButton>
                         </IonItem>
                     ))}
+                    <Paginador
+                        meta={paginaDocumentos.meta}
+                        onPagina={paginaDocumentos.irAPagina}
+                        etiqueta="documentos"
+                    />
 
                     {documentosElim && (
                         <>
@@ -933,9 +960,9 @@ const MiResumenPage = () => {
                                     <IonLabel color="medium">Ninguno. Nada que recuperar.</IonLabel>
                                 </IonItem>
                             )}
-                            {documentosElim.map((d, i) => (
+                            {paginaDocumentosElim.items.map((d, i) => (
                                 <IonItem key={`elim-${d.id}`}
-                                         lines={i === documentosElim.length - 1 ? 'none' : 'full'}>
+                                         lines={i === paginaDocumentosElim.items.length - 1 ? 'none' : 'full'}>
                                     <IonIcon slot="start" icon={documentTextOutline} color="medium" />
                                     <IonLabel className="ion-text-wrap">
                                         <h3>{d.proyecto || d.titulo}</h3>
@@ -953,6 +980,11 @@ const MiResumenPage = () => {
                                     </IonButtons>
                                 </IonItem>
                             ))}
+                            <Paginador
+                                meta={paginaDocumentosElim.meta}
+                                onPagina={paginaDocumentosElim.irAPagina}
+                                etiqueta="documentos eliminados"
+                            />
                         </>
                     )}
                 </IonList>
@@ -977,8 +1009,8 @@ const MiResumenPage = () => {
                                 </IonLabel>
                             </IonItem>
                         ) : (
-                            parcelasSinDimensionar.map((p, i) => (
-                                <IonItem key={p.id} lines={i === parcelasSinDimensionar.length - 1 ? 'none' : 'full'}>
+                            paginaSinDimensionar.items.map((p, i) => (
+                                <IonItem key={p.id} lines={i === paginaSinDimensionar.items.length - 1 ? 'none' : 'full'}>
                                     <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
                                     <IonLabel>
                                         <h3>{p.nombre}</h3>
@@ -987,6 +1019,11 @@ const MiResumenPage = () => {
                                 </IonItem>
                             ))
                         )}
+                        <Paginador
+                            meta={paginaSinDimensionar.meta}
+                            onPagina={paginaSinDimensionar.irAPagina}
+                            etiqueta="parcelas sin dimensionar"
+                        />
                     </IonList>
                 )
             )}

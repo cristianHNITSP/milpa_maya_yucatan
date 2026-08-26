@@ -31,6 +31,7 @@ from app.auth.schemas import AdminAltaUsuarioSchema, AdminEditarUsuarioSchema, C
 from app.auth.utils import generate_tokens, hash_password, verify_password
 from app.common.audit import log_accion
 from app.auth.geoip import ubicacion_de_ip
+from app.common.paginacion import paginar
 from app.common.decorators import admin_required, investigador_required, NIVEL_ADMIN
 
 auth_bp = Blueprint("auth", __name__)
@@ -820,22 +821,19 @@ def listar_sesiones():
     identity = int(get_jwt_identity())
     sid_actual = get_jwt().get("sid")
 
-    sesiones = Sesion.query.filter_by(usuario_id=identity, revocada=False).filter(
+    consulta = Sesion.query.filter_by(usuario_id=identity, revocada=False).filter(
         Sesion.expira_en > datetime.now(timezone.utc),
-    ).order_by(Sesion.created_at.desc()).all()
+    ).order_by(Sesion.created_at.desc())
 
-    return jsonify({
-        "sesiones": [
-            {
-                "id": s.id,
-                "dispositivo": _dispositivo_de(s.user_agent),
-                "ubicacion": ubicacion_de_ip(s.ip_origen),
-                "ultimo_acceso": s.created_at.isoformat(),
-                "actual": s.id == sid_actual,
-            }
-            for s in sesiones
-        ],
-    }), 200
+    sesiones, meta = paginar(consulta, lambda s: {
+        "id": s.id,
+        "dispositivo": _dispositivo_de(s.user_agent),
+        "ubicacion": ubicacion_de_ip(s.ip_origen),
+        "ultimo_acceso": s.created_at.isoformat(),
+        "actual": s.id == sid_actual,
+    })
+
+    return jsonify({"sesiones": sesiones, "meta": meta}), 200
 
 
 @auth_bp.delete("/sessions/<int:sesion_id>")
@@ -962,8 +960,12 @@ def listar_usuarios_admin():
         query = Usuario.query.filter(Usuario.deleted_at.is_(None))
     rol_filtro = request.args.get("rol", "").strip().lower()
 
-    usuarios = [u.to_dict() for u in query.order_by(Usuario.created_at.desc()).all()]
-
+    # Los dos filtros de abajo entran en la CONSULTA, no en la lista ya
+    # traída. Filtrar después de paginar daría páginas cortas —se quitan
+    # filas de las diez que llegaron— y un total que cuenta lo que el
+    # usuario no puede ver. Es la misma trampa de contar la ventana en vez
+    # de la tabla.
+    #
     # Un técnico NO ve las cuentas de administrador.
     #
     # El permiso para tocarlas ya estaba bien puesto —togglear_activo_admin()
@@ -977,12 +979,14 @@ def listar_usuarios_admin():
     # información de más: quién administra el sistema no le hace falta a un
     # técnico para su trabajo.
     if get_jwt().get("nivel", 0) < NIVEL_ADMIN:
-        usuarios = [u for u in usuarios if u.get("rol") != "admin"]
+        query = query.filter(~Usuario.roles.any(UsuarioRol.rol.has(Rol.clave == "admin")))
 
     if rol_filtro:
-        usuarios = [u for u in usuarios if u.get("rol") == rol_filtro]
+        query = query.filter(Usuario.roles.any(UsuarioRol.rol.has(Rol.clave == rol_filtro)))
 
-    return jsonify({"usuarios": usuarios}), 200
+    usuarios, meta = paginar(query.order_by(Usuario.created_at.desc()),
+                             serializar=lambda u: u.to_dict())
+    return jsonify({"usuarios": usuarios, "meta": meta}), 200
 
 
 @auth_bp.post("/admin/usuarios")

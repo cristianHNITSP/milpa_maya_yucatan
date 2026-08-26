@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react';
+import { avisoOk, avisoError } from '../utils/avisos';
 import {
     IonGrid, IonRow, IonCol, IonFab, IonFabButton, IonIcon,
     IonList, IonListHeader, IonLabel, IonItem, IonNote, IonButton, IonButtons,
-    useIonAlert, useIonToast,
-} from '@ionic/react';
+    useIonAlert,} from '@ionic/react';
 import { addOutline, eyeOffOutline, eyeOutline, refreshOutline, trashOutline } from 'ionicons/icons';
 import { useIonRouter } from '@ionic/react';
 import AppLayout from '../components/AppLayout';
 import Mecates from '../components/Mecates';
+import Paginador from '../components/Paginador';
+import { usePaginaLocal } from '../utils/paginarLocal';
 import '../components/Mecates.css';
 import { SkeletonCard, SkeletonList } from '../components/LoadingSkeletons';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
@@ -22,7 +24,6 @@ const MiParcelaPage = () => {
     const { esInvitado } = useAuth();
     const router = useIonRouter();
     const [presentAlert] = useIonAlert();
-    const [presentToast] = useIonToast();
 
     // Vista "Parcelas eliminadas" — aparte de la lista principal (nunca
     // mezclada con nada de Auditoría, que ni existe para un usuario final).
@@ -45,9 +46,9 @@ const MiParcelaPage = () => {
         try {
             await restaurarParcelaTrazada(p.id.split('-')[1]);
             setEliminadas((prev) => prev.filter((x) => x.id !== p.id));
-            presentToast({ message: 'Parcela restaurada.', duration: 2000, color: 'success' });
+            avisoOk('Parcela restaurada.');
         } catch (err) {
-            presentToast({ message: err.data?.error || 'No se pudo restaurar.', duration: 2600, color: 'danger' });
+            avisoError(err, 'No se pudo restaurar.');
         }
     };
 
@@ -64,9 +65,9 @@ const MiParcelaPage = () => {
                         try {
                             await eliminarParcelaTrazadaPermanente(p.id.split('-')[1]);
                             setEliminadas((prev) => prev.filter((x) => x.id !== p.id));
-                            presentToast({ message: 'Eliminada permanentemente.', duration: 2000, color: 'success' });
+                            avisoOk('Eliminada permanentemente.');
                         } catch (err) {
-                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                            avisoError(err, 'No se pudo eliminar.');
                         }
                     },
                 },
@@ -77,6 +78,10 @@ const MiParcelaPage = () => {
     // la que mezclarlas (pages/data/mecates.data.js quedó solo para los
     // colores de estadoProyecto que sigue leyendo MecateCard.jsx).
     const [todas, setTodas] = useState(obtenerParcelasTrazadas);
+    const paginaParcelas = usePaginaLocal(todas);
+    // La lista de "Eliminadas" pasa de diez en diez igual que la normal:
+    // es la misma lista con el filtro invertido.
+    const paginaEliminadas = usePaginaLocal(eliminadas);
     const [cargando, setCargando] = useState(parcelasTrazadasCargando);
     useEffect(() => onCambioParcelasTrazadas((lista, cargandoLista) => {
         setTodas(lista);
@@ -140,8 +145,8 @@ const MiParcelaPage = () => {
                                 <IonNote>No hay parcelas eliminadas.</IonNote>
                             </IonItem>
                         )}
-                        {eliminadas.map((p, i) => (
-                            <IonItem key={p.id} lines={i === eliminadas.length - 1 ? 'none' : 'full'}>
+                        {paginaEliminadas.items.map((p, i) => (
+                            <IonItem key={p.id} lines={i === paginaEliminadas.items.length - 1 ? 'none' : 'full'}>
                                 <IonLabel>
                                     <h3 style={{ fontWeight: 600 }}>{p.nombre}</h3>
                                     <IonNote>{p.cultivo}</IonNote>
@@ -158,6 +163,11 @@ const MiParcelaPage = () => {
                                 </IonButtons>
                             </IonItem>
                         ))}
+                        <Paginador
+                            meta={paginaEliminadas.meta}
+                            onPagina={paginaEliminadas.irAPagina}
+                            etiqueta="parcelas eliminadas"
+                        />
                     </IonList>
                 )
             ) : (
@@ -182,7 +192,19 @@ const MiParcelaPage = () => {
                             </IonRow>
                         </IonGrid>
                     ) : (
-                        <Mecates parcelas={todas} />
+                        <>
+                            {/* De diez en diez, como el resto de la app. La
+                                DESCARGA sigue trayendo todas: el mapa las
+                                necesita enteras para dibujarlas y los
+                                indicadores se calculan sobre el total. Lo que
+                                se trocea es la vista. */}
+                            <Mecates parcelas={paginaParcelas.items} />
+                            <Paginador
+                                meta={paginaParcelas.meta}
+                                onPagina={paginaParcelas.irAPagina}
+                                etiqueta="parcelas"
+                            />
+                        </>
                     )}
 
                     {/* Trazar una parcela nueva. Lleva al Mapa, que es donde ocurre;
