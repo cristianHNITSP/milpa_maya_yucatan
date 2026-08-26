@@ -24,6 +24,7 @@ from app import db
 from app.calculos.models import ProyectoDimensionamiento
 from app.common.audit import log_accion
 from app.common.decorators import NIVEL_INVESTIGADOR
+from app.common.paginacion import paginar
 from app.reportes.models import Reporte
 
 reportes_bp = Blueprint("reportes", __name__)
@@ -105,7 +106,10 @@ def listar():
     if proyecto_id:
         consulta = consulta.filter(Reporte.proyecto_id == proyecto_id)
 
-    filas = consulta.order_by(Reporte.created_at.desc()).limit(200).all()
+    # El `.limit(200)` de antes era un tope arbitrario, no una página: a
+    # partir del documento 201 dejaban de existir para la interfaz, sin que
+    # nada lo dijera. Ahora se pagina como el resto.
+    filas, meta = paginar(consulta.order_by(Reporte.created_at.desc()))
     salida = []
     for r in filas:
         d = r.to_dict()
@@ -117,7 +121,7 @@ def listar():
         d["descarga"] = f"/api/reportes/{r.id}/archivo"
         d["proyecto"] = r.proyecto.nombre_proyecto if r.proyecto else None
         salida.append(d)
-    return jsonify({"reportes": salida, "total": len(salida)}), 200
+    return jsonify({"reportes": salida, "meta": meta}), 200
 
 
 @reportes_bp.get("/<int:reporte_id>/archivo")

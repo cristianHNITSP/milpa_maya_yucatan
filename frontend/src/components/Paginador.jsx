@@ -1,0 +1,68 @@
+import { IonButton, IonIcon, IonNote } from '@ionic/react';
+import { chevronBackOutline, chevronForwardOutline } from 'ionicons/icons';
+import './Paginador.css';
+
+/**
+ * Paginador de listas, uno solo para toda la app.
+ *
+ * Todas las listas —usuarios, catálogo, parcelas, proyectos, documentos—
+ * pasan de diez en diez. El mismo número en todas para que moverse entre
+ * pantallas no obligue a reaprender cuánto cabe en una.
+ *
+ * `meta` es lo que devuelve el backend (backend/app/common/paginacion.py):
+ * `{ total, pagina, paginas, por_pagina, paginado }`. Se le pasa tal cual
+ * en vez de desarmarlo en cinco props, porque llega así de la respuesta y
+ * partirlo solo daría más sitios donde equivocarse.
+ *
+ * No se dibuja con una sola página: un paginador con un único botón
+ * desactivado es ruido. Pero el CONTEO sí se enseña siempre que haya algo,
+ * porque "26 bombas" es información aunque quepan en una pantalla.
+ */
+const Paginador = ({ meta, onPagina, etiqueta = 'elementos' }) => {
+    if (!meta || !meta.total) return null;
+
+    const { total, pagina = 1, paginas = 1 } = meta;
+    const unaSola = paginas <= 1;
+
+    return (
+        <div className={`paginador${unaSola ? ' paginador--solo-conteo' : ''}`}>
+            <IonNote className="paginador__conteo">
+                {unaSola
+                    ? `${total} ${etiqueta}`
+                    /* Qué se está viendo del total, no solo el número de
+                       página: "11 a 20 de 26" dice cuánto falta; "página 2
+                       de 3" obliga a multiplicar. */
+                    : `${(pagina - 1) * meta.por_pagina + 1} a ` +
+                      `${Math.min(pagina * meta.por_pagina, total)} de ${total} ${etiqueta}`}
+            </IonNote>
+
+            {!unaSola && (
+                <div className="paginador__botones">
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        disabled={pagina <= 1}
+                        onClick={() => onPagina(pagina - 1)}
+                        aria-label="Página anterior"
+                    >
+                        <IonIcon slot="icon-only" icon={chevronBackOutline} />
+                    </IonButton>
+                    <span className="paginador__pagina" aria-live="polite">
+                        {pagina} / {paginas}
+                    </span>
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        disabled={pagina >= paginas}
+                        onClick={() => onPagina(pagina + 1)}
+                        aria-label="Página siguiente"
+                    >
+                        <IonIcon slot="icon-only" icon={chevronForwardOutline} />
+                    </IonButton>
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default Paginador;

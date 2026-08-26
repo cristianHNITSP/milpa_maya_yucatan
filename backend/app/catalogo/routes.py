@@ -36,6 +36,7 @@ from app.catalogo.schemas import (
 )
 from app.common.audit import log_accion
 from app.common.decorators import investigador_required
+from app.common.paginacion import paginar
 
 catalogo_bp = Blueprint("catalogo", __name__)
 
@@ -142,8 +143,8 @@ def _sincronizar_precio(tipo_producto: str, producto):
 @jwt_required()
 @investigador_required
 def listar_bombas():
-    bombas = _query_lista(Bomba).order_by(Bomba.marca, Bomba.modelo).all()
-    return jsonify({"bombas": _serializar("bomba", bombas)}), 200
+    bombas, meta = paginar(_query_lista(Bomba).order_by(Bomba.marca, Bomba.modelo))
+    return jsonify({"bombas": _serializar("bomba", bombas), "meta": meta}), 200
 
 
 @catalogo_bp.post("/bombas")
@@ -271,8 +272,8 @@ def eliminar_bomba_permanente(bomba_id: int):
 @jwt_required()
 @investigador_required
 def listar_paneles_admin():
-    paneles = _query_lista(PanelSolar).order_by(PanelSolar.marca, PanelSolar.modelo).all()
-    return jsonify({"paneles": _serializar("panel_solar", paneles)}), 200
+    paneles, meta = paginar(_query_lista(PanelSolar).order_by(PanelSolar.marca, PanelSolar.modelo))
+    return jsonify({"paneles": _serializar("panel_solar", paneles), "meta": meta}), 200
 
 
 @catalogo_bp.post("/paneles")
@@ -400,8 +401,8 @@ def eliminar_panel_permanente(panel_id: int):
 @jwt_required()
 @investigador_required
 def listar_controladores_admin():
-    ctrl = _query_lista(Controlador).order_by(Controlador.marca, Controlador.modelo).all()
-    return jsonify({"controladores": _serializar("controlador", ctrl)}), 200
+    ctrl, meta = paginar(_query_lista(Controlador).order_by(Controlador.marca, Controlador.modelo))
+    return jsonify({"controladores": _serializar("controlador", ctrl), "meta": meta}), 200
 
 
 @catalogo_bp.post("/controladores")
@@ -570,8 +571,8 @@ def listar_versiones(recurso: str, producto_id: int):
 
     filas = (VersionProducto.query
              .filter_by(tipo_producto=tipo, producto_id=producto_id)
-             .order_by(VersionProducto.version.desc())
-             .limit(50).all())
+             .order_by(VersionProducto.version.desc()))
+    filas, meta = paginar(filas)
     return jsonify({"versiones": [{
         "version": v.version,
         "motivo": v.motivo,
@@ -582,7 +583,7 @@ def listar_versiones(recurso: str, producto_id: int):
         # versión, y mandar el objeto entero de cada una convertiría una
         # lista de 50 en varios cientos de KB.
         "datos": v.datos,
-    } for v in filas]}), 200
+    } for v in filas], "meta": meta}), 200
 
 
 @catalogo_bp.post("/<recurso>/<int:producto_id>/versiones/<int:version>/restaurar")
@@ -633,8 +634,9 @@ def listar_enlaces(recurso: str, producto_id: int):
         filas = (EnlaceProducto.query
                  .filter_by(tipo_producto=tipo, producto_id=producto_id)
                  .filter(EnlaceProducto.deleted_at.isnot(None))
-                 .order_by(EnlaceProducto.deleted_at.desc()).all())
-        return jsonify({"enlaces": [e.to_dict() for e in filas]}), 200
+                 .order_by(EnlaceProducto.deleted_at.desc()))
+        filas, meta = paginar(filas)
+        return jsonify({"enlaces": [e.to_dict() for e in filas], "meta": meta}), 200
     return jsonify({"enlaces": [e.to_dict() for e in enlaces_de(tipo, producto_id)]}), 200
 
 
@@ -847,8 +849,8 @@ def historial_enlaces(recurso: str, producto_id: int):
 
     filas = (HistorialPrecio.query
              .filter_by(tipo_producto=tipo, producto_id=producto_id)
-             .order_by(HistorialPrecio.capturado_en.desc())
-             .limit(100).all())
+             .order_by(HistorialPrecio.capturado_en.desc()))
+    filas, meta = paginar(filas)
     return jsonify({"historial": [{
         "id": h.id,
         "enlace_id": h.enlace_id,
@@ -861,4 +863,4 @@ def historial_enlaces(recurso: str, producto_id: int):
         "origen": h.origen,
         "exito": h.exito,
         "capturado_en": h.capturado_en.isoformat(),
-    } for h in filas]}), 200
+    } for h in filas], "meta": meta}), 200

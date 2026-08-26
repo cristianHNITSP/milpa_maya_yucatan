@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { avisoOk } from '../utils/avisos';
+import Paginador from '../components/Paginador';
+import { usePaginaLocal } from '../utils/paginarLocal';
 import {
     IonAvatar,
     IonInput,
@@ -338,6 +341,10 @@ const ProfilePage = () => {
     const [resumen, setResumen] = useState(RESUMEN_INICIAL);
     const [cargandoResumen, setCargandoResumen] = useState(true);
     const [sesiones, setSesiones] = useState([]);
+    // De diez en diez como el resto de la app. Se pagina aquí y no en el
+    // servidor porque la insignia del encabezado cuenta TODAS las sesiones
+    // abiertas, no las de la página.
+    const paginaSesiones = usePaginaLocal(sesiones);
     const [cargandoSesiones, setCargandoSesiones] = useState(true);
 
     // Sin `setCargando...(true)` al principio a propósito: ya arrancan en
@@ -537,7 +544,7 @@ const ProfilePage = () => {
                         try {
                             await apiFetch(`/api/auth/sessions/${ses.id}`, { method: 'DELETE' });
                             setSesiones((s) => s.filter((x) => x.id !== ses.id));
-                            presentToast({ message: 'Sesión cerrada.', duration: 2000, color: 'success' });
+                            avisoOk('Sesión cerrada.');
                         } catch {
                             presentToast({ message: 'No se pudo cerrar la sesión.', duration: 2400, color: 'danger' });
                         }
@@ -564,7 +571,7 @@ const ProfilePage = () => {
                         try {
                             await apiFetch('/api/auth/sessions', { method: 'DELETE' });
                             setSesiones((s) => s.filter((x) => x.actual));
-                            presentToast({ message: 'Se cerraron las demás sesiones.', duration: 2000, color: 'success' });
+                            avisoOk('Se cerraron las demás sesiones.');
                         } catch {
                             presentToast({ message: 'No se pudieron cerrar las demás sesiones.', duration: 2400, color: 'danger' });
                         }
@@ -845,8 +852,8 @@ const ProfilePage = () => {
                         </IonItem>
                     )}
 
-                    {sesiones.map((ses, i) => (
-                        <IonItem key={ses.id} lines={i === sesiones.length - 1 ? 'none' : 'full'}>
+                    {paginaSesiones.items.map((ses, i) => (
+                        <IonItem key={ses.id} lines={i === paginaSesiones.items.length - 1 ? 'none' : 'full'}>
                             <IonIcon slot="start" icon={phonePortraitOutline} color="medium" aria-hidden="true" />
                             <IonLabel>
                                 <h3>{ses.dispositivo}</h3>
@@ -872,6 +879,11 @@ const ProfilePage = () => {
                             )}
                         </IonItem>
                     ))}
+                    <Paginador
+                        meta={paginaSesiones.meta}
+                        onPagina={paginaSesiones.irAPagina}
+                        etiqueta="sesiones"
+                    />
                 </IonList>
             )}
 

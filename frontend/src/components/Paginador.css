@@ -1,0 +1,45 @@
+/* Paginador de listas. Ver components/Paginador.jsx.
+ *
+ * Vive DENTRO de la tarjeta de la lista, como su último renglón: sacarlo
+ * fuera lo dejaría flotando sin decir de qué lista habla cuando hay dos en
+ * la misma pantalla.
+ */
+
+.paginador {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 16px 10px;
+    border-top: 1px solid var(--ion-color-step-100, rgba(128, 128, 128, 0.12));
+}
+
+/* Con una sola página no hay botones, así que el conteo se queda solo: sin
+   `space-between` quedaría empujado a un lado de la caja. */
+.paginador--solo-conteo {
+    justify-content: flex-start;
+}
+
+.paginador__conteo {
+    font-size: 0.75rem;
+    /* Los dígitos ocupan lo mismo: sin esto el conteo baila al cambiar de
+       página y parece que la lista entera se mueve. */
+    font-variant-numeric: tabular-nums;
+}
+
+.paginador__botones {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.paginador__pagina {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--ion-text-color);
+    font-variant-numeric: tabular-nums;
+    /* Ancho mínimo para que pasar de "9 / 12" a "10 / 12" no desplace los
+       botones bajo el dedo justo cuando se está tocando uno. */
+    min-width: 3.5rem;
+    text-align: center;
+}

@@ -22,6 +22,7 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
 
 from app.common.audit import log_accion
+from app.common.paginacion import paginar
 from app.common.error_handlers import safe_500
 
 from app import db
@@ -414,8 +415,9 @@ def listar_bombas():
                   items:
                     type: object
     """
-    bombas = Bomba.query.filter_by(activo=True).filter(Bomba.deleted_at.is_(None), Bomba.descontinuado.is_(False)).order_by(Bomba.precio_mxn).all()
-    return jsonify({"bombas": [b.to_dict() for b in bombas]}), 200
+    bombas = Bomba.query.filter_by(activo=True).filter(Bomba.deleted_at.is_(None), Bomba.descontinuado.is_(False)).order_by(Bomba.precio_mxn)
+    bombas, meta = paginar(bombas, lambda x: x.to_dict())
+    return jsonify({"bombas": bombas, "meta": meta}), 200
 
 
 @calculos_bp.get("/catalogo/paneles")
@@ -441,8 +443,9 @@ def listar_paneles():
                   items:
                     type: object
     """
-    paneles = PanelSolar.query.filter_by(activo=True).filter(PanelSolar.deleted_at.is_(None), PanelSolar.descontinuado.is_(False)).order_by(PanelSolar.potencia_w).all()
-    return jsonify({"paneles": [p.to_dict() for p in paneles]}), 200
+    paneles = PanelSolar.query.filter_by(activo=True).filter(PanelSolar.deleted_at.is_(None), PanelSolar.descontinuado.is_(False)).order_by(PanelSolar.potencia_w)
+    paneles, meta = paginar(paneles, lambda x: x.to_dict())
+    return jsonify({"paneles": paneles, "meta": meta}), 200
 
 
 @calculos_bp.get("/catalogo/controladores")
@@ -468,8 +471,9 @@ def listar_controladores():
                   items:
                     type: object
     """
-    ctrl = Controlador.query.filter_by(activo=True).filter(Controlador.deleted_at.is_(None), Controlador.descontinuado.is_(False)).order_by(Controlador.precio_mxn).all()
-    return jsonify({"controladores": [c.to_dict() for c in ctrl]}), 200
+    ctrl = Controlador.query.filter_by(activo=True).filter(Controlador.deleted_at.is_(None), Controlador.descontinuado.is_(False)).order_by(Controlador.precio_mxn)
+    controladores, meta = paginar(ctrl, lambda x: x.to_dict())
+    return jsonify({"controladores": controladores, "meta": meta}), 200
 
 
 
@@ -512,18 +516,15 @@ def listar_proyectos():
         if request.args.get("eliminados") == "1" \
         else ProyectoDimensionamiento.deleted_at.is_(None)
 
-    if claims.get("nivel", 0) >= NIVEL_ADMIN:
-        proyectos = ProyectoDimensionamiento.query.filter(
-            filtro_deleted
-        ).order_by(ProyectoDimensionamiento.created_at.desc()).all()
-    else:
-        proyectos = ProyectoDimensionamiento.query.filter_by(
-            usuario_id=identity
-        ).filter(
-            filtro_deleted
-        ).order_by(ProyectoDimensionamiento.created_at.desc()).all()
+    consulta = ProyectoDimensionamiento.query.filter(filtro_deleted)
+    if claims.get("nivel", 0) < NIVEL_ADMIN:
+        consulta = consulta.filter_by(usuario_id=identity)
 
-    return jsonify({"proyectos": [p.to_dict() for p in proyectos]}), 200
+    proyectos, meta = paginar(
+        consulta.order_by(ProyectoDimensionamiento.created_at.desc()),
+        serializar=lambda p: p.to_dict(),
+    )
+    return jsonify({"proyectos": proyectos, "meta": meta}), 200
 
 
 @calculos_bp.delete("/proyectos/<int:proyecto_id>")
