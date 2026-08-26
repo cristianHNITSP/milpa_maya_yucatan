@@ -24,7 +24,7 @@ const ORIGEN_DESCUENTO = {
 };
 
 const VACIO = {
-    tienda: '', url: '', telefono: '', precio_mxn: '', principal: false,
+    tienda: '', url: '', telefono: '', precio_mxn: '', principal: false, nota: '',
     descuento_pct: '', descuento_precio_antes_mxn: '', descuento_vigente_hasta: '',
 };
 
@@ -81,6 +81,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
             url: e.url ?? '',
             telefono: e.telefono ?? '',
             precio_mxn: e.precio_mxn ?? '',
+            nota: e.nota ?? '',
             principal: Boolean(e.principal),
             descuento_pct: e.descuento_pct ?? '',
             descuento_precio_antes_mxn: e.descuento_precio_antes_mxn ?? '',
@@ -97,6 +98,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
             url: form.url.trim() || null,
             telefono: form.telefono.trim() || null,
             precio_mxn: form.precio_mxn === '' ? null : Number(form.precio_mxn),
+            nota: form.nota.trim() || null,
             principal: form.principal,
             // El descuento se puede capturar a mano: casi ninguna tienda lo
             // publica en el marcado, lo anuncia en el texto de la promoción.
@@ -218,6 +220,38 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
         ],
     });
 
+    // Los dos campos del descuento se completan MUTUAMENTE: con el precio
+    // vigente y uno de los dos, el otro sale por despeje. Antes había que
+    // escribir los dos a mano y nada comprobaba que cuadraran, así que se
+    // podía guardar "−31.51 %" con un precio de lista que no daba ese
+    // porcentaje — y así estaba el dato que se reportó.
+    const vistaPrevia = (() => {
+        const final = Number(form.precio_mxn);
+        if (!final || final <= 0) return null;
+        const pct = form.descuento_pct === '' ? null : Number(form.descuento_pct);
+        const antes = form.descuento_precio_antes_mxn === '' ? null : Number(form.descuento_precio_antes_mxn);
+        if (pct == null && antes == null) return null;
+
+        let lista;
+        if (antes != null && antes > 0) {
+            if (antes <= final) {
+                return { error: 'El precio de lista tiene que ser MAYOR que el precio con oferta.' };
+            }
+            lista = antes;
+        } else {
+            if (!(pct > 0 && pct < 100)) {
+                return { error: 'El descuento tiene que estar entre 0 y 100 %.' };
+            }
+            lista = final / (1 - pct / 100);
+        }
+        return {
+            final,
+            lista: Math.round(lista * 100) / 100,
+            ahorro: Math.round((lista - final) * 100) / 100,
+            pct: Math.round((1 - final / lista) * 1000) / 10,
+        };
+    })();
+
     // El más barato se marca aparte: es la razón de tener varias tiendas.
     const precios = enlaces.filter((e) => e.precio_mxn != null).map((e) => e.precio_mxn);
     const barato = precios.length ? Math.min(...precios) : null;
@@ -305,7 +339,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                             </span>
                             <span className="enlaces__hist-tienda" title={h.tienda}>{h.tienda}</span>
                             <span className="enlaces__hist-precio">
-                                {h.precio_mxn != null ? pesos(h.precio_mxn) : '—'}
+                                {h.precio_mxn != null ? pesos(h.precio_mxn) : 'Sin precio'}
                             </span>
                             {/* El descuento se marca aparte porque es el dato que
                                 se viene a buscar aquí: qué ofertas hubo y hasta
@@ -353,7 +387,23 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                                     </span>
                                 )}
                             </span>
+                            {e.nota && (
+                                /* Contexto que antes se metía dentro del nombre
+                                   de la tienda y lo volvía ilegible ("Aquatienda.mx
+                                   / Deriego.com (distribuidores...)"). Aquí no
+                                   estorba y no hace creer que el enlace lleva a
+                                   varias tiendas. */
+                                <span className="enlace__nota">{e.nota}</span>
+                            )}
                             <span className="enlace__meta">
+                                {/* El precio TACHADO va antes del vigente,
+                                    que es como se lee una oferta. Antes solo
+                                    salía "$6,026 −31.51%" y no había forma de
+                                    saber desde qué precio: el número de la
+                                    izquierda ya era el REBAJADO. */}
+                                {e.descuento_vigente && e.precio_lista_mxn != null && (
+                                    <span className="enlace__precio-lista">{pesos(e.precio_lista_mxn)}</span>
+                                )}
                                 {e.precio_mxn != null ? (
                                     <span
                                         className={`enlace__precio${e.precio_mxn === barato ? ' enlace__precio--barato' : ''}`}
@@ -367,8 +417,21 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                                 {e.descuento_pct != null && (
                                     <span className={`enlace__descuento${e.descuento_vigente ? '' : ' enlace__descuento--vencido'}`}>
                                         <IonIcon icon={pricetagOutline} aria-hidden="true" />
-                                        −{e.descuento_pct}%
-                                        {!e.descuento_vigente && ' (vencido)'}
+                                        −{Number(e.descuento_pct).toFixed(0)}%
+                                        {/* Un descuento terminado NO se borra: se
+                                            dice cuándo terminó. Así queda el
+                                            registro de que ese producto estuvo
+                                            en oferta, sin anunciarla como viva. */}
+                                        {!e.descuento_vigente && (
+                                            e.descuento_termino_en
+                                                ? ` · terminó el ${e.descuento_termino_en}`
+                                                : ' (vencido)'
+                                        )}
+                                    </span>
+                                )}
+                                {e.descuento_vigente && e.precio_lista_mxn != null && e.precio_mxn != null && (
+                                    <span className="enlace__ahorro">
+                                        ahorras {pesos(e.precio_lista_mxn - e.precio_mxn)}
                                     </span>
                                 )}
                                 {e.precio_verificado_en && (
@@ -473,9 +536,31 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                     <p className="enlaces__subtitulo">Descuento en esta tienda (opcional)</p>
                     <div className="enlaces__form-campos">
                         {campoTexto('descuento_pct', 'Descuento (%)', 'number', '')}
-                        {campoTexto('descuento_precio_antes_mxn', 'Precio antes de la oferta', 'number', '')}
+                        {campoTexto('descuento_precio_antes_mxn', 'Precio de lista (antes de la oferta)', 'number', 'se calcula solo')}
                         {campoTexto('descuento_vigente_hasta', 'La oferta vence el', 'date', '')}
                     </div>
+                    <div className="enlaces__form-campos">
+                        {/* UNA tienda por enlace: el registro tiene un solo
+                            `url`, y poner varias hacía que el nombre no
+                            correspondiera con a dónde lleva. El backend lo
+                            rechaza; lo demás va aquí. */}
+                        {campoTexto('nota', 'Nota (otras tiendas, contexto, cómo se confirmó)', 'text', '')}
+                    </div>
+                    {/* Lo que se está capturando, en pesos y ya calculado.
+                        Antes había dos casillas sueltas —"%" y "precio antes"—
+                        y ninguna decía en cuánto queda: se reportó como
+                        "poniendo 30 debería salir de 6000 a 5700 y no está". */}
+                    {vistaPrevia && (
+                        <p className="enlaces__previo" aria-live="polite">
+                            {vistaPrevia.error ?? (
+                                <>
+                                    Queda en <b>{pesos(vistaPrevia.final)}</b>, desde{' '}
+                                    <s>{pesos(vistaPrevia.lista)}</s> ·{' '}
+                                    ahorro de {pesos(vistaPrevia.ahorro)} ({vistaPrevia.pct}%)
+                                </>
+                            )}
+                        </p>
+                    )}
                     <label className="enlace-campo enlace-campo--check">
                         <input
                             type="checkbox"

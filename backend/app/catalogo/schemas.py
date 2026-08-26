@@ -5,7 +5,9 @@ Un Create y un Update (parcial) por modelo — mismo patrón que
 `PerfilUpdateSchema`/`AdminEditarUsuarioSchema` en auth/schemas.py: Update
 no exige ningún campo, se actualiza solo lo que llega.
 """
-from marshmallow import Schema, fields, validate
+import re
+
+from marshmallow import Schema, ValidationError, fields, validate
 
 
 class BombaCreateSchema(Schema):
@@ -177,8 +179,24 @@ class ControladorUpdateSchema(Schema):
     proteccion_ip = fields.Str(validate=validate.Length(max=10), allow_none=True)
     fases = fields.Str(validate=validate.Length(max=20), allow_none=True)
 
+
+# Un registro = una tienda = un enlace. Se rechazan los nombres que
+# enumeran varias, porque el registro tiene UN solo `url` y entonces el
+# nombre miente sobre a dónde lleva. Lo que sobre va en `nota`.
+_SEPARADORES_TIENDA = re.compile(r"\s/\s|\s+y\s+|,\s")
+
+
+def _una_sola_tienda(valor: str) -> None:
+    if valor and _SEPARADORES_TIENDA.search(valor):
+        raise ValidationError(
+            "Escribe UNA sola tienda: este enlace lleva a una, y poner varias "
+            "hace que el nombre no corresponda con el enlace. Lo demás va en «nota»."
+        )
+
+
 class EnlaceCreateSchema(Schema):
-    tienda = fields.Str(required=True, validate=validate.Length(min=1, max=200))
+    tienda = fields.Str(required=True,
+                        validate=[validate.Length(min=1, max=200), _una_sola_tienda])
     # La URL no es obligatoria a propósito: un distribuidor local de un
     # pueblo puede no tener sitio web y aun así ser dónde comprarlo — para
     # ese caso está `telefono`.
@@ -196,10 +214,12 @@ class EnlaceCreateSchema(Schema):
     descuento_precio_antes_mxn = fields.Float(allow_none=True)
     descuento_vigente_hasta = fields.Date(allow_none=True)
     moneda = fields.Str(validate=validate.Length(equal=3), allow_none=True)
+    nota = fields.Str(validate=validate.Length(max=300), allow_none=True)
+
 
 
 class EnlaceUpdateSchema(Schema):
-    tienda = fields.Str(validate=validate.Length(min=1, max=200))
+    tienda = fields.Str(validate=[validate.Length(min=1, max=200), _una_sola_tienda])
     url = fields.Url(validate=validate.Length(max=500), allow_none=True)
     telefono = fields.Str(validate=validate.Length(max=50), allow_none=True)
     precio_mxn = fields.Float(allow_none=True)
@@ -215,3 +235,4 @@ class EnlaceUpdateSchema(Schema):
     descuento_precio_antes_mxn = fields.Float(allow_none=True)
     descuento_vigente_hasta = fields.Date(allow_none=True)
     moneda = fields.Str(validate=validate.Length(equal=3), allow_none=True)
+    nota = fields.Str(validate=validate.Length(max=300), allow_none=True)

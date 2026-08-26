@@ -528,6 +528,18 @@ class EnlaceProducto(db.Model):
     # desde el formulario); `deleted_at` es "se dio de baja", sale de todas
     # las listas y solo aparece en la vista de Eliminados.
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    # Fecha en que la rutina COMPROBÓ que la tienda ya no publica precio de
+    # lista. Distinto de `descuento_vigente_hasta`, que es la fecha que la
+    # tienda anuncia por adelantado: una es una promesa, esta es un hecho
+    # observado. Se conserva con el porcentaje que tuvo, para que el técnico
+    # vea "tuvo 21 % hasta el 3 de septiembre" en vez de un campo vacío.
+    descuento_termino_en = db.Column(db.Date(), nullable=True)
+    # Contexto libre del enlace. `tienda` nombra UNA tienda —la del `url`—
+    # y aquí va lo demás: qué es ese comercio, qué otras tiendas venden lo
+    # mismo, cómo se confirmó el precio. Existe porque `tienda` se estaba
+    # usando de cajón de sastre y acababa diciendo "Aquatienda.mx /
+    # Deriego.com (distribuidores Aqua Pak)" para un solo enlace.
+    nota = db.Column(db.String(300), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -544,9 +556,32 @@ class EnlaceProducto(db.Model):
         """
         if self.descuento_pct is None:
             return False
+        # Si la rutina ya comprobó que la tienda dejó de publicarlo, se acabó,
+        # diga lo que diga la fecha anunciada. Un hecho observado pesa más
+        # que una promesa.
+        if self.descuento_termino_en is not None:
+            return False
         if self.descuento_vigente_hasta is None:
             return True
         return self.descuento_vigente_hasta >= date.today()
+
+    def precio_lista(self) -> float | None:
+        """Lo que costaría sin la oferta.
+
+        Se prefiere el precio tachado que publica la tienda; si solo hay
+        porcentaje (capturado a mano), se despeja: lista = vigente / (1-pct).
+        Devuelve None cuando no hay oferta — un producto sin descuento no
+        tiene "precio antes", y rellenarlo con el precio normal haría que la
+        UI enseñara "de $6,026 a $6,026".
+        """
+        if self.descuento_precio_antes_mxn is not None:
+            return float(self.descuento_precio_antes_mxn)
+        if self.descuento_pct is None or self.precio_mxn is None:
+            return None
+        pct = float(self.descuento_pct)
+        if not 0 < pct < 100:
+            return None
+        return round(float(self.precio_mxn) / (1 - pct / 100.0), 2)
 
     def to_dict(self) -> dict:
         vigente = self.descuento_vigente()
@@ -567,6 +602,13 @@ class EnlaceProducto(db.Model):
             "descuento_precio_antes_mxn": float(self.descuento_precio_antes_mxn) if self.descuento_precio_antes_mxn is not None else None,
             "descuento_metodo": self.descuento_metodo,
             "descuento_vigente_hasta": self.descuento_vigente_hasta.isoformat() if self.descuento_vigente_hasta else None,
+            "descuento_termino_en": self.descuento_termino_en.isoformat() if self.descuento_termino_en else None,
+            # Precio que se pagaría SIN la oferta. Se deriva cuando la tienda
+            # publica el porcentaje pero no el precio tachado, para que la UI
+            # siempre pueda enseñar "de X a Y" — que es la forma en que un
+            # descuento se lee de un vistazo.
+            "precio_lista_mxn": self.precio_lista(),
+            "nota": self.nota,
             # Calculado, no guardado: depende de la fecha de HOY, así que
             # guardarlo quedaría obsoleto solo.
             "descuento_vigente": vigente,
@@ -656,6 +698,21 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
     # rebajado — y una oferta siempre es de UNA tienda concreta.
     mejor = max(con_descuento, key=lambda e: e.descuento_pct, default=None)
     barato = min(precios) if precios else None
+    # Lo que costaría el más barato SIN su oferta. Sin esto, el catálogo
+    # enseñaba $6,026 a secas cuando ese número era el precio REBAJADO de
+    # una promoción — se leía como el precio normal del producto, y al
+    # terminar la oferta el catálogo quedaba anunciando un precio que ya
+    # nadie cobra. Con los dos números la lista puede decir "oferta: de
+    # $7,653 a $6,026", que es la verdad completa.
+    enlace_barato = min(
+        (e for e in enlaces if e.precio_mxn is not None),
+        key=lambda e: e.precio_mxn, default=None,
+    )
+    lista_del_barato = (
+        enlace_barato.precio_lista()
+        if enlace_barato is not None and enlace_barato.descuento_vigente()
+        else None
+    )
     caro = max(precios) if precios else None
     return {
         "enlaces": [e.to_dict() for e in enlaces],
@@ -676,6 +733,10 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
             mejor.descuento_vigente_hasta.isoformat()
             if mejor is not None and mejor.descuento_vigente_hasta else None
         ),
+        # Lo que costaría el más barato sin su oferta. None cuando ese
+        # enlace no está de oferta, que es como la UI sabe si debe enseñar
+        # "de X a Y" o un precio a secas.
+        "precio_lista_mxn": lista_del_barato,
     }
 
 
@@ -750,9 +811,13 @@ class VersionProducto(db.Model):
 # Campos que NUNCA se restauran: identidad y rastro de la propia fila.
 # Sobrescribir `id` rompería la PK; `created_at` es cuándo nació el
 # producto, no cuándo se guardó la foto.
+# Se listan TODOS los derivados de `resumen_enlaces`, no solo algunos: lo
+# que falte aquí se intentaría escribir como si fuera una columna del
+# producto al restaurar una versión. Faltaban tres.
 _NO_RESTAURABLES = {
     "id", "created_at", "enlaces", "precio_referencia_mxn", "precio_max_mxn",
     "ahorro_mxn", "tiendas_con_precio", "mejor_descuento_pct",
+    "mejor_descuento_tienda", "mejor_descuento_vence", "precio_lista_mxn",
 }
 
 
