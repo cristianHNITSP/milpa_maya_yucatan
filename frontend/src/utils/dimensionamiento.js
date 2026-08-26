@@ -19,17 +19,6 @@ import { obtenerCatalogos } from './catalogos';
 // habría ningún Kc con el que correr el cálculo.
 const KC_RESPALDO = 0.85;
 
-// El motor de cálculo (backend/app/calculos/brain.py::MAPEO_EFICIENCIA)
-// solo tiene eficiencia para 'goteo'/'aspersion'. Microaspersión y riego
-// manual (los otros dos métodos del catálogo, ver seed.py) se aproximan al
-// más parecido en vez de bloquear el dimensionamiento por completo.
-const TIPO_RIEGO_SOPORTADO = {
-    goteo: 'goteo',
-    aspersion: 'aspersion',
-    microaspersion: 'aspersion',
-    manual: 'goteo',
-};
-
 /** Kc ponderado por área entre los mecates con cultivo asignado. */
 function kcPonderado(celdas) {
     const { cultivos } = obtenerCatalogos();
@@ -46,9 +35,20 @@ function kcPonderado(celdas) {
 }
 
 function tipoRiegoDe(parcela) {
+    // Se manda la CLAVE REAL del método, tal cual está en la base.
+    //
+    // Aquí había una tabla de equivalencias que convertía microaspersión en
+    // aspersión y manual en goteo, porque el motor solo tenía eficiencia
+    // para esos dos. Era una mentira silenciosa: se elegía microaspersión y
+    // se dimensionaba como aspersión, con otro aprovechamiento y otra
+    // presión, sin que nada lo dijera.
+    //
+    // Ya no hace falta: el motor lee `parcelas.metodo_riego` (aprovechamiento
+    // y presion_m), así que soporta los cuatro y cualquiera que se dé de
+    // alta después funciona sin tocar este archivo.
     const { metodosRiego } = obtenerCatalogos();
     const metodo = metodosRiego.find((m) => m.id === parcela.metodo_riego_id);
-    return TIPO_RIEGO_SOPORTADO[metodo?.clave] ?? 'goteo';
+    return metodo?.clave ?? 'goteo';
 }
 
 /** Si la parcela tiene lo mínimo para poder dimensionarse (superficie y

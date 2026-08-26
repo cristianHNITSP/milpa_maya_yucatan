@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import {
     IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonContent,
     IonFooter, IonProgressBar,
-    IonList, IonLabel, IonItem, IonInput, IonSelect, IonSelectOption,
+    IonList, IonLabel, IonItem, IonInput, IonSelect, IonSelectOption, IonSkeletonText,
     IonNote, IonIcon, IonSpinner, useIonAlert,
 } from '@ionic/react';
 import { resizeOutline, locationOutline, leafOutline } from 'ionicons/icons';
@@ -108,6 +108,7 @@ const NuevaParcelaModal = ({
     // las que sí es más chico y más simple de leer.
     const [expandidas, setExpandidas] = useState(new Set());
     const [metodosRiego, setMetodosRiego] = useState(() => obtenerCatalogos().metodosRiego);
+    const [cargandoCatalogos, setCargandoCatalogos] = useState(() => obtenerCatalogos().cargando);
     const [metodoRiegoId, setMetodoRiegoId] = useState(null);
     // Preselecciona "Goteo" apenas el catálogo llega (mismo default de
     // siempre) — dentro del propio callback de suscripción, no en un efecto
@@ -116,8 +117,9 @@ const NuevaParcelaModal = ({
     // efecto; llamarlo desde el callback de `onCambioCatalogos` es el mismo
     // patrón "suscribirse a algo externo" que ya usa el resto del código,
     // p. ej. MapView.jsx con onCambioEstiloDosel).
-    useEffect(() => onCambioCatalogos(({ metodosRiego: lista }) => {
+    useEffect(() => onCambioCatalogos(({ metodosRiego: lista, cargando }) => {
         setMetodosRiego(lista);
+        setCargandoCatalogos(cargando);
         setMetodoRiegoId((actual) => {
             if (actual != null || lista.length === 0) return actual;
             const goteo = lista.find((m) => m.clave === 'goteo');
@@ -540,18 +542,34 @@ const NuevaParcelaModal = ({
                                 />
                             </IonItem>
                             <IonItem>
-                                <IonSelect
-                                    label="Riego"
-                                    labelPlacement="stacked"
-                                    disabled={metodosRiego.length === 0}
-                                    placeholder={metodosRiego.length === 0 ? 'Cargando…' : undefined}
-                                    value={metodoRiegoId}
-                                    onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
-                                >
-                                    {metodosRiego.map((m) => (
-                                        <IonSelectOption key={m.id} value={m.id}>{m.nombre}</IonSelectOption>
-                                    ))}
-                                </IonSelect>
+                                {/* Mientras el catálogo viaja, un SKELETON con la
+                                    forma del campo, no un "Cargando…" dentro de un
+                                    select apagado (§9). Es el mismo tratamiento que
+                                    ya tenían los chips de cultivo en PintorMecates,
+                                    y aquí faltaba: los dos catálogos llegan de la
+                                    misma petición, así que se veía media pantalla
+                                    con esqueleto y la otra media con un campo
+                                    muerto. */}
+                                {cargandoCatalogos ? (
+                                    <IonLabel>
+                                        <IonSkeletonText animated style={{ width: '18%', height: 11, marginBottom: 8 }} />
+                                        <IonSkeletonText animated style={{ width: '55%', height: 17 }} />
+                                    </IonLabel>
+                                ) : (
+                                    <IonSelect
+                                        label="Riego"
+                                        labelPlacement="stacked"
+                                        value={metodoRiegoId}
+                                        onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
+                                    >
+                                        {/* La lista sale ENTERA de la base: si mañana
+                                            se da de alta un método nuevo desde el
+                                            panel, aparece aquí sin tocar código. */}
+                                        {metodosRiego.map((m) => (
+                                            <IonSelectOption key={m.id} value={m.id}>{m.nombre}</IonSelectOption>
+                                        ))}
+                                    </IonSelect>
+                                )}
                             </IonItem>
                             <IonItem lines="none">
                                 {/* Se rellena solo con el poblado más cercano, pero
