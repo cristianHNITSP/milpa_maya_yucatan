@@ -1,11 +1,14 @@
 import { useState } from 'react';
-import { IonButton, IonIcon, IonNote, IonSpinner } from '@ionic/react';
+import { avisoOk, avisoError } from '../utils/avisos';
+import { IonButton, IonIcon, IonNote, IonSpinner, useIonAlert } from '@ionic/react';
 import {
     addOutline, closeOutline, openOutline, callOutline,
     pricetagOutline, checkmarkCircle, trashOutline, createOutline,
+    eyeOffOutline, eyeOutline, refreshOutline, timeOutline,
 } from 'ionicons/icons';
 import {
     listarEnlaces, crearEnlace, actualizarEnlace, eliminarEnlace,
+    restaurarEnlace, eliminarEnlacePermanente, historialEnlaces,
 } from '../utils/catalogoAdmin';
 import './EnlacesProducto.css';
 
@@ -52,6 +55,11 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
     const [form, setForm] = useState(VACIO);
     const [guardando, setGuardando] = useState(false);
     const [error, setError] = useState(null);
+    const [presentAlert] = useIonAlert();
+    // Vista de eliminados e historial: ninguna de las dos se pide hasta que
+    // alguien la abre — son datos que la mayoría de las veces nadie mira.
+    const [eliminados, setEliminados] = useState(null);
+    const [historial, setHistorial] = useState(null);
 
     const recargar = async () => {
         setCargando(true);
@@ -100,14 +108,26 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
         if (!datos.tienda) { setError('Falta el nombre de la tienda.'); return; }
         setGuardando(true);
         try {
-            if (editando === 'nuevo') await crearEnlace(recurso, producto.id, datos);
+            const esNuevo = editando === 'nuevo';
+            if (esNuevo) await crearEnlace(recurso, producto.id, datos);
             else await actualizarEnlace(recurso, producto.id, editando, datos);
             setEditando(null);
             await recargar();
+            // Se avisa DESPUÉS del await: si la petición hubiera fallado,
+            // `apiCliente` habría lanzado y esta línea no se alcanza. O sea que
+            // llegar aquí ya es la confirmación de un 200/201 real.
+            avisoOk(esNuevo ? `${datos.tienda} agregada.` : 'Tienda actualizada.');
         } catch (err) {
-            setError(err.data?.detalle
-                ? Object.values(err.data.detalle).flat().join(' · ')
-                : err.data?.error || 'No se pudo guardar.');
+            // El error de VALIDACIÓN se queda en el formulario, junto al campo
+            // que hay que corregir. Lo demás (permiso, red, servidor) va en
+            // aviso: no es algo que se arregle editando el formulario.
+            if (err.status === 400 || err.status === 422) {
+                setError(err.data?.detalle
+                    ? Object.values(err.data.detalle).flat().join(' · ')
+                    : err.data?.error || 'No se pudo guardar.');
+            } else {
+                avisoError(err, 'No se pudo guardar la tienda.');
+            }
         } finally {
             setGuardando(false);
         }
@@ -119,19 +139,84 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
         try {
             await actualizarEnlace(recurso, producto.id, e.id, { precio_mxn: e.precio_observado_mxn });
             await recargar();
+            avisoOk('Precio aplicado.');
         } catch (err) {
-            setError(err.data?.error || 'No se pudo aplicar el precio.');
+            avisoError(err, 'No se pudo aplicar el precio.');
         }
     };
 
-    const borrar = async (e) => {
+    const cargarEliminados = async () => {
         try {
-            await eliminarEnlace(recurso, producto.id, e.id);
-            await recargar();
+            setEliminados(await listarEnlaces(recurso, producto.id, { eliminados: true }));
         } catch (err) {
-            setError(err.data?.error || 'No se pudo eliminar.');
+            avisoError(err, 'No se pudieron cargar las tiendas eliminadas.');
         }
     };
+
+    const cargarHistorial = async () => {
+        try {
+            setHistorial(await historialEnlaces(recurso, producto.id));
+        } catch (err) {
+            avisoError(err, 'No se pudo cargar el historial.');
+        }
+    };
+
+    // ANTES esto borraba sin preguntar y sin vuelta atrás. Así se perdió un
+    // enlace real con su descuento: un toque de más y no había dónde ir a
+    // buscarlo. Ahora confirma y la baja es reversible.
+    const borrar = (e) => presentAlert({
+        header: 'Eliminar tienda',
+        message: `"${e.tienda}" pasará a "Eliminadas", junto con su precio y su descuento. Se puede restaurar después.`,
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            {
+                text: 'Eliminar',
+                role: 'destructive',
+                handler: async () => {
+                    try {
+                        await eliminarEnlace(recurso, producto.id, e.id);
+                        await recargar();
+                        if (eliminados) await cargarEliminados();
+                        avisoOk(`${e.tienda} eliminada. Se puede restaurar.`);
+                    } catch (err) {
+                        avisoError(err, 'No se pudo eliminar la tienda.');
+                    }
+                },
+            },
+        ],
+    });
+
+    const restaurar = async (e) => {
+        try {
+            await restaurarEnlace(recurso, producto.id, e.id);
+            await recargar();
+            await cargarEliminados();
+            avisoOk(`${e.tienda} restaurada.`);
+        } catch (err) {
+            avisoError(err, 'No se pudo restaurar la tienda.');
+        }
+    };
+
+    const borrarParaSiempre = (e) => presentAlert({
+        header: 'Borrar para siempre',
+        message: `"${e.tienda}" se borrará de la base de datos y no se podrá recuperar. Su historial de precios y descuentos SÍ se conserva.`,
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            {
+                text: 'Borrar para siempre',
+                role: 'destructive',
+                handler: async () => {
+                    try {
+                        await eliminarEnlacePermanente(recurso, producto.id, e.id);
+                        await cargarEliminados();
+                        avisoOk(`${e.tienda} borrada definitivamente.`);
+                    } catch (err) {
+                        avisoError(err, 'No se pudo borrar la tienda.');
+                    }
+                },
+            },
+        ],
+    });
 
     // El más barato se marca aparte: es la razón de tener varias tiendas.
     const precios = enlaces.filter((e) => e.precio_mxn != null).map((e) => e.precio_mxn);
@@ -159,7 +244,89 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                     <IonIcon slot="start" icon={addOutline} />
                     Agregar tienda
                 </IonButton>
+                {/* Las dos vistas se piden solo al abrirlas: la mayoría de
+                    las veces nadie las mira, y cargarlas siempre serían dos
+                    peticiones de más por producto abierto. */}
+                <IonButton
+                    fill="clear"
+                    size="small"
+                    onClick={() => (eliminados ? setEliminados(null) : cargarEliminados())}
+                >
+                    <IonIcon slot="start" icon={eliminados ? eyeOutline : eyeOffOutline} />
+                    {eliminados ? 'Ocultar eliminadas' : 'Eliminadas'}
+                </IonButton>
+                <IonButton
+                    fill="clear"
+                    size="small"
+                    onClick={() => (historial ? setHistorial(null) : cargarHistorial())}
+                >
+                    <IonIcon slot="start" icon={timeOutline} />
+                    {historial ? 'Ocultar historial' : 'Historial'}
+                </IonButton>
             </div>
+
+            {eliminados && (
+                <div className="enlaces__panel">
+                    <span className="enlaces__panel-titulo">Tiendas eliminadas</span>
+                    {eliminados.length === 0 ? (
+                        <IonNote className="enlaces__vacio">Ninguna. Nada que recuperar.</IonNote>
+                    ) : eliminados.map((e) => (
+                        <div key={e.id} className="enlaces__fila-baja">
+                            <div className="enlaces__fila-baja-datos">
+                                <span className="enlaces__fila-baja-tienda">{e.tienda}</span>
+                                <IonNote>
+                                    {e.precio_mxn != null ? pesos(e.precio_mxn) : 'sin precio'}
+                                    {e.descuento_pct != null && ` · −${e.descuento_pct}%`}
+                                </IonNote>
+                            </div>
+                            <IonButton fill="clear" size="small" onClick={() => restaurar(e)}>
+                                <IonIcon slot="start" icon={refreshOutline} />
+                                Restaurar
+                            </IonButton>
+                            <IonButton fill="clear" size="small" color="danger"
+                                       onClick={() => borrarParaSiempre(e)}>
+                                <IonIcon slot="icon-only" icon={trashOutline} />
+                            </IonButton>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {historial && (
+                <div className="enlaces__panel">
+                    <span className="enlaces__panel-titulo">Precios y descuentos anteriores</span>
+                    {historial.length === 0 ? (
+                        <IonNote className="enlaces__vacio">Todavía no hay capturas.</IonNote>
+                    ) : historial.map((h) => (
+                        <div key={h.id} className="enlaces__fila-historial">
+                            <span className="enlaces__hist-fecha">
+                                {new Date(h.capturado_en).toLocaleDateString('es-MX',
+                                    { day: '2-digit', month: 'short', year: '2-digit' })}
+                            </span>
+                            <span className="enlaces__hist-tienda" title={h.tienda}>{h.tienda}</span>
+                            <span className="enlaces__hist-precio">
+                                {h.precio_mxn != null ? pesos(h.precio_mxn) : '—'}
+                            </span>
+                            {/* El descuento se marca aparte porque es el dato que
+                                se viene a buscar aquí: qué ofertas hubo y hasta
+                                cuándo valían. */}
+                            {h.descuento_pct != null ? (
+                                <span className="enlaces__hist-descuento">
+                                    −{h.descuento_pct}%
+                                    {h.descuento_vigente_hasta && ` hasta ${h.descuento_vigente_hasta}`}
+                                </span>
+                            ) : <span className="enlaces__hist-descuento enlaces__hist-vacio">sin descuento</span>}
+                            {/* Quién escribió la fila: una persona o el bot. Un
+                                precio confirmado por teléfono y uno raspado de
+                                una página no valen lo mismo. */}
+                            <IonNote className="enlaces__hist-origen">
+                                {h.origen === 'manual' ? 'a mano'
+                                    : h.origen === 'baja' ? 'al eliminar' : 'rutina'}
+                            </IonNote>
+                        </div>
+                    ))}
+                </div>
+            )}
 
             {enlaces.length === 0 && editando === null && (
                 <IonNote className="enlaces__vacio">

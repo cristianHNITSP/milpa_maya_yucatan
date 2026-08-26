@@ -345,6 +345,15 @@ class HistorialPrecio(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     tipo_producto = db.Column(db.String(20), nullable=False)
     producto_id = db.Column(db.Integer, nullable=False)
+    # De QUÉ enlace es esta captura. Nullable y ON DELETE SET NULL: si el
+    # enlace acaba borrándose de verdad, su historial NO se va con él —
+    # `tienda` y `url` se guardan aquí mismo, así que la fila sigue
+    # diciendo de dónde salió el precio.
+    enlace_id = db.Column(
+        db.Integer,
+        db.ForeignKey("catalogo.enlace_producto.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     tienda = db.Column(db.String(200), nullable=True)
     url = db.Column(db.String(500), nullable=True)
     precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
@@ -358,6 +367,17 @@ class HistorialPrecio(db.Model):
     metodo_extraccion = db.Column(db.String(20), nullable=True)
     descuento_detectado = db.Column(db.Boolean, nullable=False, default=False)
     descuento_pct = db.Column(db.Numeric(5, 2), nullable=True)
+    # Hasta cuándo valía ESE descuento. Sin esta columna el historial decía
+    # "hubo un 31%" sin decir si duró un día o un trimestre, que es la
+    # mitad de la información cuando alguien mira ofertas pasadas.
+    descuento_vigente_hasta = db.Column(db.Date(), nullable=True)
+    # Quién escribió la fila: 'rutina' (verificar_precios_catalogo),
+    # 'manual' (una persona, desde la app o Flask-Admin) o 'baja'
+    # (instantánea tomada al dar de baja el enlace). Es lo que permite
+    # distinguir un precio confirmado por teléfono de uno raspado de una
+    # página.
+    origen = db.Column(db.String(20), nullable=False, default="rutina",
+                       server_default="rutina")
     exito = db.Column(db.Boolean, nullable=False, default=True)
     error = db.Column(db.Text, nullable=True)
     duracion_ms = db.Column(db.Integer, nullable=True)
@@ -502,6 +522,12 @@ class EnlaceProducto(db.Model):
     # barato.
     principal = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
     activo = db.Column(db.Boolean, nullable=False, default=True, server_default="true")
+    # `activo` y `deleted_at` NO son lo mismo, y confundirlos costaría un
+    # dato: `activo=False` es "esta tienda existe pero ahora no la
+    # ofrecemos" (sigue contando para el historial y se puede reactivar
+    # desde el formulario); `deleted_at` es "se dio de baja", sale de todas
+    # las listas y solo aparece en la vista de Eliminados.
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -549,6 +575,7 @@ class EnlaceProducto(db.Model):
             "precio_observado_en": self.precio_observado_en.isoformat() if self.precio_observado_en else None,
             "principal": self.principal,
             "activo": self.activo,
+            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
         }
 
     def __repr__(self):
@@ -579,7 +606,11 @@ def enlaces_de(tipo_producto: str, producto_id: int) -> list["EnlaceProducto"]:
     return _ordenar_enlaces(
         EnlaceProducto.query.filter_by(
             tipo_producto=tipo_producto, producto_id=producto_id, activo=True
-        ).all()
+        # Un enlace dado de baja no vuelve a aparecer en el catálogo ni en
+        # el resumen de precios del producto. Está en la base para poder
+        # restaurarlo y para no perder su historial, no para seguir
+        # mandando a nadie a esa tienda.
+        ).filter(EnlaceProducto.deleted_at.is_(None)).all()
     )
 
 
@@ -592,6 +623,7 @@ def enlaces_por_producto(tipo_producto: str, producto_ids: list[int]) -> dict[in
         EnlaceProducto.tipo_producto == tipo_producto,
         EnlaceProducto.producto_id.in_(producto_ids),
         EnlaceProducto.activo.is_(True),
+        EnlaceProducto.deleted_at.is_(None),
     ).all()
     agrupado: dict[int, list[EnlaceProducto]] = {}
     for enlace in filas:

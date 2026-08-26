@@ -498,6 +498,12 @@ def verificar_precios_catalogo():
             registro = HistorialPrecio(
                 tipo_producto=tipo_producto,
                 producto_id=producto.id,
+                # De qué enlace concreto es la captura. Sin esto, un
+                # producto con cinco tiendas dejaba un historial en el que
+                # no se sabía cuál de ellas había bajado de precio.
+                enlace_id=enlace.id,
+                origen="rutina",
+                descuento_vigente_hasta=enlace.descuento_vigente_hasta,
                 tienda=enlace.tienda,
                 url=url,
                 precio_mxn=precio_nuevo,

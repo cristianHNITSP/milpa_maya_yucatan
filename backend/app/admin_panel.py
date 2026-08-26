@@ -184,18 +184,42 @@ class RolAdminView(_AccesoMixin, ModelView):
 #     para admin, no territorio de técnico en absoluto. ──────────────
 
 class BombaAdminView(_AccesoMixin, ModelView):
+    # can_delete=False: el borrado del catálogo tiene DOS pasos (baja
+    # reversible y, aparte, borrado definitivo) y vive en la API, que además
+    # deja instantánea en el historial y registro en auditoría. El botón de
+    # Flask-Admin hace un DELETE directo sobre la fila y se los salta todos
+    # — así se perdió un enlace de producto con su descuento. Para dar de
+    # baja algo, la app Ionic; esta vista es de consulta y edición.
+    can_delete = False
+
     column_searchable_list = ["clave", "marca", "modelo"]
     column_filters = ["tipo_bomba", "activo", "riesgo_stock"]
     column_default_sort = "marca"
 
 
 class PanelSolarAdminView(_AccesoMixin, ModelView):
+    # can_delete=False: el borrado del catálogo tiene DOS pasos (baja
+    # reversible y, aparte, borrado definitivo) y vive en la API, que además
+    # deja instantánea en el historial y registro en auditoría. El botón de
+    # Flask-Admin hace un DELETE directo sobre la fila y se los salta todos
+    # — así se perdió un enlace de producto con su descuento. Para dar de
+    # baja algo, la app Ionic; esta vista es de consulta y edición.
+    can_delete = False
+
     column_searchable_list = ["marca", "modelo"]
     column_filters = ["activo", "riesgo_stock"]
     column_default_sort = "marca"
 
 
 class ControladorAdminView(_AccesoMixin, ModelView):
+    # can_delete=False: el borrado del catálogo tiene DOS pasos (baja
+    # reversible y, aparte, borrado definitivo) y vive en la API, que además
+    # deja instantánea en el historial y registro en auditoría. El botón de
+    # Flask-Admin hace un DELETE directo sobre la fila y se los salta todos
+    # — así se perdió un enlace de producto con su descuento. Para dar de
+    # baja algo, la app Ionic; esta vista es de consulta y edición.
+    can_delete = False
+
     # 'bombas' EXCLUIDO — mismo patrón de bug que UsuarioAdminView/
     # RolAdminView (ver el comentario grande en UsuarioAdminView): es la
     # relación uno-a-muchos hacia Bomba.controlador_id: sin excluirla,
@@ -224,6 +248,14 @@ class EnlaceProductoAdminView(_AccesoMixin, ModelView):
     `precio_observado_mxn` es de solo referencia: es lo que la rutina vio
     en un enlace manual pero NO aplicó, para que una persona decida.
     """
+    # can_delete=False: el borrado del catálogo tiene DOS pasos (baja
+    # reversible y, aparte, borrado definitivo) y vive en la API, que además
+    # deja instantánea en el historial y registro en auditoría. El botón de
+    # Flask-Admin hace un DELETE directo sobre la fila y se los salta todos
+    # — así se perdió un enlace de producto con su descuento. Para dar de
+    # baja algo, la app Ionic; esta vista es de consulta y edición.
+    can_delete = False
+
     column_list = [
         "tipo_producto", "producto_id", "tienda", "precio_mxn", "moneda",
         "descuento_pct", "descuento_vigente_hasta", "origen", "activo",

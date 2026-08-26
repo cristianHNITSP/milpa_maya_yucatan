@@ -18,10 +18,12 @@ calculos/routes.py):
 from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request
+from marshmallow import ValidationError
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from app import db
 from app.catalogo.models import (
+    HistorialPrecio,
     Bomba, PanelSolar, Controlador, EnlaceProducto,
     enlaces_de, enlaces_por_producto,
 )
@@ -65,6 +67,40 @@ def _serializar(tipo_producto: str, filas: list) -> list[dict]:
     enlace_producto (N+1) solo para pintar la comparación de precios."""
     porproducto = enlaces_por_producto(tipo_producto, [f.id for f in filas])
     return [f.to_dict(enlaces=porproducto.get(f.id, [])) for f in filas]
+
+
+def _snapshot_historial(enlace, origen: str) -> None:
+    """Guarda en `historial_precio` cómo estaba el enlace en este momento.
+
+    Existe por una pérdida real: se borró un enlace y no quedó forma de
+    consultar qué descuento tenía. La auditoría lo salvó esa vez porque la
+    ruta guardaba `datos_antes`, pero la auditoría es el registro de quién
+    hizo qué, no un mecanismo de recuperación — depender de ella para
+    recobrar datos es depender de la suerte.
+
+    Se llama al CREAR, al EDITAR y al dar de BAJA. Se llama siempre y no
+    solo cuando cambia el precio: "el descuento se quitó" es exactamente el
+    dato que hacía falta y no se estaba guardando, y un cambio a NULL no se
+    distingue de "no cambió nada" si solo se mira el precio.
+    """
+    db.session.add(HistorialPrecio(
+        tipo_producto=enlace.tipo_producto,
+        producto_id=enlace.producto_id,
+        enlace_id=enlace.id,
+        tienda=enlace.tienda,
+        url=enlace.url,
+        precio_mxn=enlace.precio_mxn,
+        precio_anterior_mxn=enlace.descuento_precio_antes_mxn,
+        descuento_detectado=enlace.descuento_pct is not None,
+        descuento_pct=enlace.descuento_pct,
+        descuento_vigente_hasta=enlace.descuento_vigente_hasta,
+        # `metodo_extraccion` describe CÓMO se obtuvo el precio; en una
+        # captura de una persona no hay extracción, y por eso queda en None
+        # en vez de inventar un método.
+        metodo_extraccion=None,
+        origen=origen,
+        exito=True,
+    ))
 
 
 def _dejar_un_solo_principal(tipo_producto: str, producto_id: int, enlace_id: int):
@@ -493,6 +529,14 @@ def listar_enlaces(recurso: str, producto_id: int):
         return jsonify({"error": "Recurso desconocido"}), 404
     if producto is None:
         return jsonify({"error": "Producto no encontrado"}), 404
+    # ?eliminados=1 invierte el filtro: es la vista de "Eliminados", la
+    # misma consulta al revés, no una tabla aparte.
+    if request.args.get("eliminados") == "1":
+        filas = (EnlaceProducto.query
+                 .filter_by(tipo_producto=tipo, producto_id=producto_id)
+                 .filter(EnlaceProducto.deleted_at.isnot(None))
+                 .order_by(EnlaceProducto.deleted_at.desc()).all())
+        return jsonify({"enlaces": [e.to_dict() for e in filas]}), 200
     return jsonify({"enlaces": [e.to_dict() for e in enlaces_de(tipo, producto_id)]}), 200
 
 
@@ -506,10 +550,20 @@ def crear_enlace(recurso: str, producto_id: int):
     if producto is None:
         return jsonify({"error": "Producto no encontrado"}), 404
 
+    # `.load()` y NO `.validate()`. La diferencia parecía cosmética y no lo
+    # era: `.validate()` solo revisa la forma y devuelve el dict TAL CUAL
+    # llegó, así que `descuento_vigente_hasta` entraba como la cadena
+    # "2026-12-31" y se asignaba así al modelo. Al construir la respuesta,
+    # `descuento_vigente()` comparaba esa cadena con `date.today()` y
+    # reventaba con TypeError — o sea que registrar un descuento con fecha
+    # de vencimiento devolvía un 500 y nunca llegaba a guardarse. Eso
+    # explica que ningún enlace de la base tuviera vigencia.
+    # `.load()` valida Y convierte.
     data = request.get_json(silent=True) or {}
-    errors = _enlace_create.validate(data)
-    if errors:
-        return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
+    try:
+        data = _enlace_create.load(data)
+    except ValidationError as err:
+        return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
 
     enlace = EnlaceProducto(tipo_producto=tipo, producto_id=producto_id, **data)
     db.session.add(enlace)
@@ -517,6 +571,7 @@ def crear_enlace(recurso: str, producto_id: int):
     if enlace.principal:
         _dejar_un_solo_principal(tipo, producto_id, enlace.id)
     _sincronizar_precio(tipo, producto)
+    _snapshot_historial(enlace, "manual")
     log_accion(
         accion="CATALOGO_ENLACE_CREAR", tabla_afectada="catalogo.enlace_producto",
         registro_id=enlace.id, usuario_id=int(get_jwt_identity()),
@@ -542,10 +597,15 @@ def editar_enlace(recurso: str, producto_id: int, enlace_id: int):
     if not enlace or enlace.tipo_producto != tipo or enlace.producto_id != producto_id:
         return jsonify({"error": "Enlace no encontrado"}), 404
 
+    # `.load()` por lo mismo que en crear_enlace (ver allí). Ninguno de los
+    # dos esquemas declara `load_default`, así que un campo que no venga en
+    # el cuerpo sigue sin aparecer en el resultado: la edición parcial no
+    # pisa lo que no se mandó.
     data = request.get_json(silent=True) or {}
-    errors = _enlace_update.validate(data)
-    if errors:
-        return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
+    try:
+        data = _enlace_update.load(data)
+    except ValidationError as err:
+        return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
 
     antes = enlace.to_dict()
     for campo, valor in data.items():
@@ -553,6 +613,7 @@ def editar_enlace(recurso: str, producto_id: int, enlace_id: int):
     if enlace.principal:
         _dejar_un_solo_principal(tipo, producto_id, enlace.id)
     _sincronizar_precio(tipo, producto)
+    _snapshot_historial(enlace, "manual")
     log_accion(
         accion="CATALOGO_ENLACE_EDITAR", tabla_afectada="catalogo.enlace_producto",
         registro_id=enlace.id, usuario_id=int(get_jwt_identity()),
@@ -562,30 +623,144 @@ def editar_enlace(recurso: str, producto_id: int, enlace_id: int):
     return jsonify({"enlace": enlace.to_dict()}), 200
 
 
+def _enlace_del_producto(recurso: str, producto_id: int, enlace_id: int):
+    """(tipo, producto, enlace, error). Comprueba que el enlace sea REALMENTE
+    de este producto: sin eso, un id de otro producto pasaría el
+    `db.session.get` y se actuaría sobre el enlace equivocado desde una URL
+    que parece correcta."""
+    tipo, producto = _resolver_producto(recurso, producto_id)
+    if tipo is None:
+        return None, None, None, (jsonify({"error": "Recurso desconocido"}), 404)
+    if producto is None:
+        return None, None, None, (jsonify({"error": "Producto no encontrado"}), 404)
+    enlace = db.session.get(EnlaceProducto, enlace_id)
+    if not enlace or enlace.tipo_producto != tipo or enlace.producto_id != producto_id:
+        return None, None, None, (jsonify({"error": "Enlace no encontrado"}), 404)
+    return tipo, producto, enlace, None
+
+
 @catalogo_bp.delete("/<recurso>/<int:producto_id>/enlaces/<int:enlace_id>")
 @jwt_required()
 @investigador_required
 def eliminar_enlace(recurso: str, producto_id: int, enlace_id: int):
-    # Aquí SÍ es un borrado real de una vez, sin el paso intermedio de
-    # soft delete que llevan los productos: un enlace es un dato de
-    # contacto, no un registro con historia propia — y su historial de
-    # precios vive en `historial_precio`, que no se toca.
-    tipo, producto = _resolver_producto(recurso, producto_id)
-    if tipo is None:
-        return jsonify({"error": "Recurso desconocido"}), 404
-    if producto is None:
-        return jsonify({"error": "Producto no encontrado"}), 404
-    enlace = db.session.get(EnlaceProducto, enlace_id)
-    if not enlace or enlace.tipo_producto != tipo or enlace.producto_id != producto_id:
-        return jsonify({"error": "Enlace no encontrado"}), 404
+    """Baja REVERSIBLE del enlace.
 
+    Antes esto borraba la fila de la base en el acto. Se perdió un enlace
+    real así: sin confirmación previa, sin paso por "Eliminados" y sin
+    forma de consultar el descuento que tenía. Se pudo reconstruir solo
+    porque quedaba `datos_antes` en la auditoría — por suerte, no por
+    diseño.
+
+    El razonamiento que justificaba el borrado directo ("un enlace es un
+    dato de contacto, no un registro con historia propia") era falso: el
+    enlace es justamente donde viven el precio, el descuento, su vigencia
+    y de dónde salió el dato. Es de lo que MÁS historia tiene del catálogo.
+    """
+    tipo, producto, enlace, error = _enlace_del_producto(recurso, producto_id, enlace_id)
+    if error:
+        return error
+    if enlace.deleted_at is not None:
+        return jsonify({"error": "El enlace ya estaba eliminado"}), 400
+
+    # Instantánea ANTES de marcar la baja: es la última foto del enlace
+    # con su descuento vigente, y es lo que se consulta después para ver
+    # qué ofertas hubo.
+    _snapshot_historial(enlace, "baja")
+    enlace.deleted_at = datetime.now(timezone.utc)
+    db.session.flush()
+    _sincronizar_precio(tipo, producto)
     log_accion(
         accion="CATALOGO_ENLACE_BAJA", tabla_afectada="catalogo.enlace_producto",
         registro_id=enlace.id, usuario_id=int(get_jwt_identity()),
         datos_antes=enlace.to_dict(),
     )
+    db.session.commit()
+    return jsonify({"message": "Enlace eliminado. Se puede restaurar."}), 200
+
+
+@catalogo_bp.post("/<recurso>/<int:producto_id>/enlaces/<int:enlace_id>/restaurar")
+@jwt_required()
+@investigador_required
+def restaurar_enlace(recurso: str, producto_id: int, enlace_id: int):
+    tipo, producto, enlace, error = _enlace_del_producto(recurso, producto_id, enlace_id)
+    if error:
+        return error
+    if enlace.deleted_at is None:
+        return jsonify({"error": "El enlace no estaba eliminado"}), 400
+
+    enlace.deleted_at = None
+    db.session.flush()
+    _sincronizar_precio(tipo, producto)
+    log_accion(
+        accion="CATALOGO_ENLACE_RESTAURAR", tabla_afectada="catalogo.enlace_producto",
+        registro_id=enlace.id, usuario_id=int(get_jwt_identity()),
+        datos_despues=enlace.to_dict(),
+    )
+    db.session.commit()
+    return jsonify({"enlace": enlace.to_dict()}), 200
+
+
+@catalogo_bp.delete("/<recurso>/<int:producto_id>/enlaces/<int:enlace_id>/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_enlace_permanente(recurso: str, producto_id: int, enlace_id: int):
+    """Borrado definitivo. Exige que YA esté dado de baja.
+
+    El 400 cuando no lo está no es burocracia: es lo que impide que un
+    cliente equivocado —o una URL escrita a mano— salte el paso reversible
+    y borre algo de una sola llamada, que es como se perdió el enlace que
+    motivó todo esto.
+    """
+    tipo, producto, enlace, error = _enlace_del_producto(recurso, producto_id, enlace_id)
+    if error:
+        return error
+    if enlace.deleted_at is None:
+        return jsonify({
+            "error": "Primero hay que eliminar el enlace; después se puede borrar para siempre.",
+        }), 400
+
+    log_accion(
+        accion="CATALOGO_ENLACE_BAJA_PERMANENTE", tabla_afectada="catalogo.enlace_producto",
+        registro_id=enlace.id, usuario_id=int(get_jwt_identity()),
+        datos_antes=enlace.to_dict(),
+    )
+    # El historial NO se borra con él: la FK es ON DELETE SET NULL y cada
+    # fila guarda su propia `tienda` y `url`, así que los descuentos que
+    # tuvo este enlace se siguen pudiendo consultar.
     db.session.delete(enlace)
     db.session.flush()
     _sincronizar_precio(tipo, producto)
     db.session.commit()
-    return jsonify({"message": "Enlace eliminado"}), 200
+    return jsonify({"message": "Enlace borrado para siempre"}), 200
+
+
+@catalogo_bp.get("/<recurso>/<int:producto_id>/enlaces/historial")
+@jwt_required()
+@investigador_required
+def historial_enlaces(recurso: str, producto_id: int):
+    """Precios y descuentos que ha tenido este producto, más recientes
+    primero. Incluye los de enlaces ya borrados — que es justo para lo que
+    existe."""
+    tipo, producto = _resolver_producto(recurso, producto_id)
+    if tipo is None:
+        return jsonify({"error": "Recurso desconocido"}), 404
+    if producto is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+
+    filas = (HistorialPrecio.query
+             .filter_by(tipo_producto=tipo, producto_id=producto_id)
+             .order_by(HistorialPrecio.capturado_en.desc())
+             .limit(100).all())
+    return jsonify({"historial": [{
+        "id": h.id,
+        "enlace_id": h.enlace_id,
+        "tienda": h.tienda,
+        "url": h.url,
+        "precio_mxn": float(h.precio_mxn) if h.precio_mxn is not None else None,
+        "precio_anterior_mxn": float(h.precio_anterior_mxn) if h.precio_anterior_mxn is not None else None,
+        "descuento_pct": float(h.descuento_pct) if h.descuento_pct is not None else None,
+        "descuento_vigente_hasta": h.descuento_vigente_hasta.isoformat() if h.descuento_vigente_hasta else None,
+        "origen": h.origen,
+        "exito": h.exito,
+        "capturado_en": h.capturado_en.isoformat(),
+    } for h in filas]}), 200
