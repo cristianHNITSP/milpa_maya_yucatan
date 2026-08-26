@@ -105,10 +105,45 @@ export const CAMPOS_CONTROLADOR = [
     { clave: 'descontinuado', label: 'Descontinuado (el fabricante ya no lo hace, deja de proponerse)', tipo: 'toggle' },
 ];
 
-// recurso ('bombas'/'paneles'/'controladores') -> config completa, para que
-// AdminResumenPage.jsx no tenga que armar este mapeo por su cuenta.
+// ── Catálogos agronómicos ───────────────────────────────────────────────
+//
+// No son equipo: son los PARÁMETROS del cálculo. `kc_medio`,
+// `aprovechamiento` y `presion_m` entran directo al dimensionamiento, así
+// que un valor mal puesto aquí desplaza el déficit, la potencia, los
+// paneles y el costo de la propuesta que se le entrega a alguien. Por eso
+// cada uno lleva escrito qué es y en qué unidad, en vez de solo su nombre
+// de columna.
+const CAMPOS_CULTIVO = [
+    { clave: 'clave', label: 'Clave interna (sin espacios)', tipo: 'texto', requerido: true },
+    { clave: 'nombre', label: 'Nombre', tipo: 'texto', requerido: true },
+    { clave: 'nombre_cientifico', label: 'Nombre científico', tipo: 'texto' },
+    { clave: 'kc_medio', label: 'Kc medio (el que usa el dimensionamiento)', tipo: 'numero' },
+    { clave: 'kc_inicial', label: 'Kc inicial (arranque del ciclo)', tipo: 'numero' },
+    { clave: 'kc_final', label: 'Kc final (maduración)', tipo: 'numero' },
+    { clave: 'profundidad_raiz_m', label: 'Profundidad de raíz (m)', tipo: 'numero' },
+    { clave: 'ciclo_dias', label: 'Ciclo (días)', tipo: 'numero' },
+    { clave: 'descripcion', label: 'Descripción', tipo: 'texto' },
+    { clave: 'activo', label: 'Se ofrece al trazar una parcela', tipo: 'toggle' },
+];
+
+const CAMPOS_METODO_RIEGO = [
+    { clave: 'clave', label: 'Clave interna (sin espacios)', tipo: 'texto', requerido: true },
+    { clave: 'nombre', label: 'Nombre', tipo: 'texto', requerido: true },
+    { clave: 'aprovechamiento', label: 'Aprovechamiento (fracción de 0 a 1, no porcentaje)', tipo: 'numero' },
+    { clave: 'presion_m', label: 'Presión de trabajo (metros de columna de agua)', tipo: 'numero' },
+    { clave: 'activo', label: 'Se ofrece al trazar una parcela', tipo: 'toggle' },
+];
+
+// recurso -> config completa, para que AdminResumenPage.jsx no tenga que
+// armar este mapeo por su cuenta.
 export const RECURSOS_CATALOGO = {
     bombas: { titulo: 'Bombas', campos: CAMPOS_BOMBA, tituloItem: (b) => `${b.marca} ${b.modelo}` },
     paneles: { titulo: 'Paneles solares', campos: CAMPOS_PANEL, tituloItem: (p) => `${p.marca} ${p.modelo}` },
     controladores: { titulo: 'Controladores', campos: CAMPOS_CONTROLADOR, tituloItem: (c) => `${c.marca ?? ''} ${c.modelo}`.trim() },
+    cultivos: { titulo: 'Cultivos y Kc', campos: CAMPOS_CULTIVO, tituloItem: (c) => c.nombre },
+    'metodos-riego': {
+        titulo: 'Métodos de riego',
+        campos: CAMPOS_METODO_RIEGO,
+        tituloItem: (m) => m.nombre,
+    },
 };
