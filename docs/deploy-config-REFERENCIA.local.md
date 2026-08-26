@@ -87,6 +87,7 @@ sustituido, las 12 variables de Nginx sobreviven intactas y `nginx -t` pasa.
 | `ENABLE_ADMIN_PANEL` | `false` | Panel Flask-Admin. Si se enciende, **restringir `/admin` por IP en Nginx** |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | vacías | Correo saliente |
 | `DENUE_TOKEN` | `PRUEBA` | **Ya no lo usa el mapa**: los negocios salen de nuestra base (§4). Queda para la función antigua de la API de INEGI |
+| `REPORTES_DIR` | `/var/lib/simdes/reportes` | Dónde se guardan los PDF. Es un volumen con nombre, no un directorio del host: los contenedores corren como `appuser` (uid 1001) y no pueden escribir en rutas del host. El punto de montaje se crea en el Dockerfile **con su dueño**, que es lo que el volumen hereda al estrenarse |
 | `ML_CLIENT_ID` / `ML_CLIENT_SECRET` | vacías | API de Mercado Libre para verificar precios del catálogo. Sin ellas, esa parte se salta sin romper nada |
 
 ### 1.3 `frontend/.env` — obligatorio que EXISTA
@@ -141,14 +142,31 @@ como `build.args`, no como variables del contenedor.
 ```
 Internet ──► 443 ──► simdes-nginx ──┬── /            ──► simdes-frontend (Nginx + estáticos)
                                     ├── /api/        ──► simdes-api (Gunicorn 4×2)
+                                    ├── /ws          ──► simdes-hub (WebSocket)
                                     ├── /api/relieve ──► archivos PMTiles (Range requests)
                                     └── /metrics     ──► simdes-api
 
                      simdes-worker ──► Celery (tareas)
                      simdes-beat   ──► planificador
+                     simdes-hub    ──► avisos en vivo (sin puerto publicado)
                      simdes-db     ──► PostGIS      (sin puerto publicado)
                      simdes-redis  ──► caché/broker (sin puerto publicado)
 ```
+
+**El hub es un proceso aparte del API a propósito.** Gunicorn corre workers
+síncronos y un WebSocket vive horas: meterlo dentro obligaría a cambiar a
+gevent y parchear psycopg2, tocando el camino de todas las peticiones. Y con
+4 workers (4 procesos) un evento nacido en uno no vería los sockets de los
+otros, así que haría falta un pub/sub igualmente. Usa la misma imagen del
+backend, solo con otro comando, y por el socket viajan avisos —"esto cambió,
+revalida"—, nunca datos: esos siguen yendo por HTTP. Detalle completo en
+`backend/hub/servidor.py`.
+
+`CORS_ORIGINS` es también su lista de orígenes permitidos: el handshake de un
+WebSocket **no** respeta la política del mismo origen, así que comprobar
+`Origin` es la única barrera contra que una página ajena abra un socket con la
+sesión de quien la visite. Si esa variable está mal, el hub rechaza todo con
+403 y la app funciona pero sin avisos en vivo.
 
 Topes de memoria en `docker-compose.prod.yml`: API 1 GB, Postgres 1.5 GB,
 worker 768 MB, beat 256 MB, frontend y Nginx 128 MB cada uno.
@@ -176,6 +194,7 @@ del build (`backend/.dockerignore`) — sin esa exclusión el contexto eran
 | Dato | Cómo se genera | Cada cuánto |
 |---|---|---|
 | Relieve (DEM) | `scripts/inegi_cem.py` | Una vez |
+| **PDF de propuesta** | los genera Celery bajo demanda | volumen `reportes_data` |
 | Calles, agua, océano, rótulos, POI | `scripts/osm_calles.py --clave 31` | Ocasional |
 | Edificios | `scripts/overture_edificios.py` | Ocasional |
 | **Negocios (DENUE)** | `scripts/denue_carga.py` | **Automático, mensual** |
@@ -251,4 +270,6 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml \
 | `invalid spec: :/app: empty section between colons` | Falta `CODE_VOLUME` en el `.env` de desarrollo (en producción no se usa) |
 | Se ven Postgres o Vite desde fuera | El `override.yml` se coló al servidor |
 | El mapa sin relieve | Falta `backend/scripts/data/relieve` |
+| La app va bien pero nada se actualiza solo | El hub. `docker compose ... logs simdes-hub`; si dice "rechazado por origen", falta ese origen en `CORS_ORIGINS` |
+| Generar un PDF falla con `Permission denied` | El volumen `reportes_data` se estrenó antes de que el Dockerfile creara el punto de montaje. `docker volume rm <proyecto>_reportes_data` y volver a levantar |
 | El mapa sin negocios | `SELECT COUNT(*) FROM gis.denue_negocio` — si es 0, corre `denue_carga.py` |
