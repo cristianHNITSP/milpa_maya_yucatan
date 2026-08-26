@@ -53,8 +53,9 @@ export async function eliminarItemCatalogoPermanente(recurso, id) {
 // siempre es "dónde comprar ESTE producto". Ver
 // backend/app/catalogo/routes.py.
 
-export async function listarEnlaces(recurso, productoId) {
-    const { enlaces } = await apiFetch(`/api/catalogo/${recurso}/${productoId}/enlaces`);
+export async function listarEnlaces(recurso, productoId, { eliminados = false } = {}) {
+    const q = eliminados ? '?eliminados=1' : '';
+    const { enlaces } = await apiFetch(`/api/catalogo/${recurso}/${productoId}/enlaces${q}`);
     return enlaces;
 }
 
@@ -72,8 +73,32 @@ export async function actualizarEnlace(recurso, productoId, enlaceId, datos) {
     });
 }
 
+// Baja REVERSIBLE. Antes esto borraba la fila de la base en el acto y así se
+// perdió un enlace real, con su descuento, sin que hubiera dónde ir a
+// buscarlo. Ahora pasa por "Eliminados", como el resto del sistema.
 export async function eliminarEnlace(recurso, productoId, enlaceId) {
     return apiFetch(`/api/catalogo/${recurso}/${productoId}/enlaces/${enlaceId}`, {
         method: 'DELETE',
     });
+}
+
+export async function restaurarEnlace(recurso, productoId, enlaceId) {
+    return apiFetch(`/api/catalogo/${recurso}/${productoId}/enlaces/${enlaceId}/restaurar`, {
+        method: 'POST',
+    });
+}
+
+// Irreversible, y el backend exige que ya esté dado de baja: no se puede
+// llegar aquí sin pasar por el paso de arriba.
+export async function eliminarEnlacePermanente(recurso, productoId, enlaceId) {
+    return apiFetch(`/api/catalogo/${recurso}/${productoId}/enlaces/${enlaceId}/permanente`, {
+        method: 'DELETE',
+    });
+}
+
+/** Precios y descuentos que ha tenido el producto, incluidos los de enlaces
+ *  ya borrados. */
+export async function historialEnlaces(recurso, productoId) {
+    const { historial } = await apiFetch(`/api/catalogo/${recurso}/${productoId}/enlaces/historial`);
+    return historial;
 }

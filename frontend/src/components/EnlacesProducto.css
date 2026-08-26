@@ -303,3 +303,114 @@
     padding: 0 1rem 0.75rem;
     background: var(--ion-item-background, var(--ion-background-color));
 }
+
+/* ── Paneles de "Eliminadas" e "Historial" ──────────────────────────────
+ * Van dentro del mismo bloque, no en un modal: son consultas breves que se
+ * abren para comprobar algo y se cierran. Sacarlas a otra pantalla obligaría
+ * a perder de vista la lista con la que se están comparando.
+ */
+
+.enlaces__panel {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    /* Superficie distinta de la lista viva para que se lea como "esto es
+     * otra cosa", sin necesidad de un borde que compita con las tarjetas. */
+    background: var(--ion-color-step-50, rgba(128, 128, 128, 0.07));
+}
+
+.enlaces__panel-titulo {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ion-color-medium);
+    margin-bottom: 8px;
+}
+
+.enlaces__fila-baja {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0;
+}
+
+.enlaces__fila-baja-datos {
+    flex: 1;
+    min-width: 0;
+}
+
+.enlaces__fila-baja-tienda {
+    display: block;
+    font-size: 0.8125rem;
+    /* Un nombre de tienda largo no debe empujar los botones fuera de la
+     * caja: se recorta él, que es lo que se puede recuperar leyendo el
+     * title, y no la acción, que dejaría de poder pulsarse. */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.enlaces__fila-historial {
+    display: grid;
+    grid-template-columns: 4.5rem minmax(0, 1fr) auto auto auto;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0;
+    font-size: 0.75rem;
+    border-top: 1px solid var(--ion-color-step-100, rgba(128, 128, 128, 0.12));
+}
+
+.enlaces__fila-historial:first-of-type {
+    border-top: none;
+}
+
+.enlaces__hist-fecha {
+    color: var(--ion-color-medium);
+    font-variant-numeric: tabular-nums;
+}
+
+.enlaces__hist-tienda {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ion-text-color);
+}
+
+.enlaces__hist-precio {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.enlaces__hist-descuento {
+    color: var(--ion-color-success);
+    font-weight: 600;
+}
+
+.enlaces__hist-vacio {
+    color: var(--ion-color-medium);
+    font-weight: 400;
+}
+
+.enlaces__hist-origen {
+    font-size: 0.6875rem;
+}
+
+/* En pantalla estrecha la rejilla de 5 columnas no cabe: se apila en dos
+ * filas en vez de comprimir cada columna hasta hacerlas ilegibles. */
+@media (max-width: 480px) {
+    .enlaces__fila-historial {
+        grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+        row-gap: 2px;
+    }
+
+    .enlaces__hist-descuento {
+        grid-column: 2 / 4;
+    }
+
+    .enlaces__hist-origen {
+        grid-column: 1 / 2;
+        grid-row: 2;
+    }
+}
