@@ -4,7 +4,15 @@
 // para un valor que solo leen 2 sitios: PreferenciasMenu y MapView).
 const STORAGE_KEY = 'dosel-estilo';
 
+// El PRIMERO es el que se usa por defecto (ver ESTILO_POR_DEFECTO abajo), y
+// por eso encabeza la lista: en el selector, la opción activa de fábrica se
+// lee primero en vez de al final.
 export const ESTILOS_DOSEL = [
+    {
+        valor: 'arboles3d',
+        label: 'Árboles 3D',
+        detalle: 'Copas en tres dimensiones al acercarte. Se ve mejor, pero pide más del equipo.',
+    },
     {
         valor: 'natural',
         label: 'Natural (foto)',
@@ -15,12 +23,16 @@ export const ESTILOS_DOSEL = [
         label: 'Clásico (color sólido)',
         detalle: 'Colores planos y saturados por altura. Más fáciles de leer de un vistazo.',
     },
-    {
-        valor: 'arboles3d',
-        label: 'Árboles 3D',
-        detalle: 'Copas en tres dimensiones al acercarte. Se ve mejor, pero pide más del equipo.',
-    },
 ];
+
+// Con qué se entra la primera vez, y a qué se vuelve cuando hay que apagar
+// las copas (ver MapPage: sobre la foto satelital estorban).
+export const ESTILO_POR_DEFECTO = 'arboles3d';
+
+// El estilo SIN copas 3D. No es el mismo concepto que el de por defecto
+// —aunque antes coincidían— y tenerlos separados evita que cambiar uno
+// arrastre al otro sin querer.
+export const ESTILO_SIN_ARBOLES = 'natural';
 
 // El modo de árboles 3D cambia cómo se dibuja el terreno (deja de llevar la
 // vegetación fusionada, porque los árboles ya la representan) — por eso se
@@ -34,7 +46,7 @@ export const paletaDeEstilo = (estilo) => (estilo === 'arboles3d' ? 'natural' : 
 
 function leerGuardado() {
     const guardado = localStorage.getItem(STORAGE_KEY);
-    return ESTILOS_DOSEL.some((e) => e.valor === guardado) ? guardado : 'natural';
+    return ESTILOS_DOSEL.some((e) => e.valor === guardado) ? guardado : ESTILO_POR_DEFECTO;
 }
 
 let estiloActual = leerGuardado();
