@@ -323,7 +323,14 @@ def verificar_precios_catalogo():
         )
         from app.scraping.cliente import obtener_html
         from app.scraping.divisas import a_pesos
-        from app.scraping.extractor import extraer_precio_con_moneda, vigencia_de_oferta
+        from app.scraping.extractor import (
+            # `extraer_precio` faltaba y se usa más abajo, en la rama de URL
+            # compartida entre varios productos: ahí reventaba con NameError.
+            # Bug latente — esa rama solo corre cuando dos productos apuntan
+            # a la misma página.
+            extraer_precio, extraer_precio_con_moneda, precio_de_lista,
+            vigencia_de_oferta,
+        )
         from app.scraping.mercadolibre import item_id_de_url, precio_de_item
 
         inicio_total = datetime.now(timezone.utc)
@@ -388,6 +395,10 @@ def verificar_precios_catalogo():
             fecha_cambio = None
             inicio = datetime.now(timezone.utc)
 
+            # `html` se inicializa AQUÍ, antes de las ramas: solo una de
+            # ellas lo asigna, y leerlo más abajo sin esto daría NameError
+            # justo en el camino de Mercado Libre (que no descarga HTML).
+            html = None
             if url_compartida:
                 # No se pide la página por cada producto que la comparte
                 # — se usa/guarda una sola vez y se reutiliza el mismo
@@ -465,31 +476,42 @@ def verificar_precios_catalogo():
             # probable que sea un error de extracción que un descuento
             # real — se guarda el precio para referencia pero no se
             # marca como descuento.
+            # ── Descuento: SOLO lo que la tienda publica como tal ───────
+            #
+            # Antes esto comparaba el precio de hoy contra EL QUE NOSOTROS
+            # teníamos guardado y llamaba "descuento" a la diferencia. No lo
+            # es: eso es que cambió el precio, o que la captura anterior
+            # estaba mal. Dejó un caso real de libro — una AQUA PAK con
+            # "−31.51 %" porque nuestro registro decía $8,799 y la página
+            # cobraba $6,026, cuando la tienda anunciaba 21 % sobre un precio
+            # de lista de $7,653. Ni el porcentaje ni la referencia eran de
+            # la tienda; los habíamos inventado nosotros.
+            #
+            # Ahora un descuento existe si —y solo si— la tienda publica un
+            # precio de lista por encima del vigente. Si no lo publica, no
+            # hay oferta, aunque el precio haya bajado: la bajada se guarda
+            # igual en el historial, que es donde pertenece.
             descuento_detectado = False
             descuento_pct = None
-            # Mercado Libre publica el precio de LISTA junto al vigente, así
-            # que ahí el descuento no se deduce comparando contra la captura
-            # de ayer: lo afirma la propia tienda, hoy, sin depender de que
-            # hubiera una medición anterior. Es el caso más sólido de todos
-            # y por eso va primero.
+            precio_lista_pub = None
+            metodo_lista = None
+
             if precio_nuevo is not None and detalle_ml and detalle_ml.get("precio_lista_mxn"):
-                lista = detalle_ml["precio_lista_mxn"]
-                if lista > precio_nuevo:
-                    descuento_detectado = True
-                    descuento_pct = round((1 - precio_nuevo / lista) * 100, 2)
-                    precio_anterior = lista
-            elif precio_nuevo is not None and precio_anterior and metodo in ("jsonld", "meta"):
-                if precio_nuevo < precio_anterior:
-                    caida_pct = (1 - precio_nuevo / precio_anterior) * 100
-                    if caida_pct <= 50:
-                        descuento_detectado = True
-                        descuento_pct = round(caida_pct, 2)
-                    else:
-                        error = (
-                            f"precio_mxn=${precio_nuevo:.2f} implica una caída de "
-                            f"{caida_pct:.0f}%. Demasiado grande para confiar, "
-                            "no se marca como descuento (revisar manualmente)"
-                        )
+                # Mercado Libre lo entrega por API junto al precio vigente:
+                # el caso más sólido, la tienda afirmándolo hoy.
+                if detalle_ml["precio_lista_mxn"] > precio_nuevo:
+                    precio_lista_pub = float(detalle_ml["precio_lista_mxn"])
+                    metodo_lista = "api_ml"
+            elif precio_nuevo is not None and html is not None:
+                precio_lista_pub, metodo_lista = precio_de_lista(html, precio_nuevo)
+
+            if precio_lista_pub:
+                descuento_detectado = True
+                descuento_pct = round((1 - precio_nuevo / precio_lista_pub) * 100, 2)
+                # El "precio anterior" del historial pasa a ser el de LISTA,
+                # no nuestra captura de ayer: es contra lo que se mide la
+                # oferta y es lo que hay que poder enseñar como tachado.
+                precio_anterior = precio_lista_pub
 
             # `error` dobla como nota general: cuando exito=True normalmente
             # es None, salvo el caso de caída de precio implausible de
@@ -532,7 +554,62 @@ def verificar_precios_catalogo():
             #
             # Antes la corrida machacaba cualquier enlace y un precio
             # confirmado a mano desaparecía sin que nadie se enterara.
+            # ── De quién es el descuento ────────────────────────────────
+            # La regla "lo que escribe una persona manda" protege el PRECIO,
+            # que muchas veces se confirmó por teléfono. Un descuento
+            # PUBLICADO por la tienda es otra cosa: es un hecho de la tienda,
+            # no una captura humana, y dejarlo congelado haría que una oferta
+            # terminada siguiera anunciándose para siempre en un enlace
+            # manual.
+            #
+            # Se distingue por `descuento_metodo`: si lo puso la rutina
+            # (shopify/jsonld_lista/meta_lista/api_ml) puede actualizarlo y
+            # darlo por terminado; si está vacío o lo escribió una persona,
+            # no se toca.
+            _METODOS_RUTINA = {"shopify", "jsonld_lista", "meta_lista", "api_ml"}
+            descuento_es_de_la_rutina = enlace.descuento_metodo in _METODOS_RUTINA
+
+            def _aplicar_descuento():
+                """Escribe (o cierra) el descuento del enlace. Se llama desde
+                las dos ramas — manual y automática — porque la propiedad del
+                descuento no depende del origen del precio."""
+                if descuento_detectado:
+                    enlace.descuento_pct = descuento_pct
+                    enlace.descuento_precio_antes_mxn = precio_lista_pub
+                    enlace.descuento_metodo = metodo_lista
+                    enlace.descuento_termino_en = None
+                    if vigencia:
+                        try:
+                            enlace.descuento_vigente_hasta = date.fromisoformat(vigencia)
+                        except ValueError:
+                            # Fecha en formato que no se entiende: mejor sin
+                            # vigencia que con una inventada.
+                            pass
+                elif enlace.descuento_pct is not None and descuento_es_de_la_rutina:
+                    # SE ACABÓ: la tienda ya no publica precio de lista.
+                    # No se borra el porcentaje —se marca CUÁNDO terminó— así
+                    # el técnico ve "tuvo 21 % hasta el 3 de septiembre" en vez
+                    # de un campo vacío, y `descuento_vigente()` ya devuelve
+                    # False, así que deja de anunciarse como oferta viva.
+                    enlace.descuento_termino_en = date.today()
+                    logger.info(
+                        "Descuento TERMINADO: %s#%s (%s) tenía %s%% y la tienda ya no "
+                        "publica precio de lista",
+                        tipo_producto, producto.id, enlace.tienda, enlace.descuento_pct,
+                    )
+                    db.session.add(HistorialPrecio(
+                        tipo_producto=tipo_producto, producto_id=producto.id,
+                        enlace_id=enlace.id, tienda=enlace.tienda, url=url,
+                        precio_mxn=precio_nuevo,
+                        precio_anterior_mxn=enlace.descuento_precio_antes_mxn,
+                        descuento_detectado=False,
+                        descuento_pct=enlace.descuento_pct,
+                        origen="rutina", exito=True,
+                        error="fin de la promoción: la tienda dejó de publicar precio de lista",
+                    ))
+
             if precio_nuevo is not None and enlace.origen == "manual":
+                _aplicar_descuento()
                 if enlace.precio_mxn is None:
                     # Enlace manual SIN precio: aquí no hay nada que
                     # respetar, así que se rellena. Es ayuda, no pisar.
@@ -562,23 +639,7 @@ def verificar_precios_catalogo():
                 enlace.tipo_cambio = cambio if cambio is not None else 1.0
                 enlace.tipo_cambio_fecha = fecha_cambio
                 enlace.precio_verificado_en = datetime.now(timezone.utc)
-                enlace.descuento_pct = descuento_pct if descuento_detectado else None
-                # El origen junto al porcentaje: sin esto la app solo podía
-                # enseñar "−36%" sin decir desde qué precio ni con qué
-                # respaldo.
-                enlace.descuento_precio_antes_mxn = precio_anterior if descuento_detectado else None
-                enlace.descuento_metodo = metodo if descuento_detectado else None
-                if descuento_detectado and vigencia:
-                    try:
-                        enlace.descuento_vigente_hasta = date.fromisoformat(vigencia)
-                    except ValueError:
-                        # Fecha en un formato que no se entiende: se deja sin
-                        # vigencia en vez de inventar una. Un descuento sin
-                        # fecha se sigue mostrando; uno con fecha inventada
-                        # podría ocultarse o durar de más.
-                        pass
-                elif not descuento_detectado:
-                    enlace.descuento_vigente_hasta = None
+                _aplicar_descuento()
                 tocados[(tipo_producto, producto.id)] = producto
 
             db.session.commit()
@@ -588,9 +649,9 @@ def verificar_precios_catalogo():
                 if descuento_detectado:
                     total_descuentos += 1
                     logger.info(
-                        "Descuento detectado: %s#%s bajó de $%.2f a $%.2f (%s%%, %s, método=%s)",
+                        "Descuento publicado: %s#%s de lista $%.2f a $%.2f (%s%%, %s, método=%s)",
                         tipo_producto, producto.id, precio_anterior, precio_nuevo,
-                        descuento_pct, enlace.tienda, metodo,
+                        descuento_pct, enlace.tienda, metodo_lista,
                     )
             else:
                 total_fallo += 1
@@ -1111,7 +1172,7 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
             proyecto_id=proyecto.id,
             usuario_id=int(usuario_id),
             tipo=tipo,
-            titulo=f"Propuesta — {proyecto.nombre_proyecto or proyecto.id}",
+            titulo=f"Propuesta · {proyecto.nombre_proyecto or proyecto.id}",
             archivo_url=str(ruta),
             tamano_bytes=len(contenido),
             hash_archivo=sha,

@@ -241,6 +241,96 @@ def vigencia_de_oferta(html: str) -> str | None:
     return None
 
 
+def precio_de_lista(html: str, precio_vigente: float | None) -> tuple[float | None, str | None]:
+    """Precio TACHADO que publica la tienda, y de dónde salió.
+
+    Esto es lo que de verdad define un descuento, y no estaba: la tarea
+    marcaba "descuento" comparando el precio de hoy contra EL QUE NOSOTROS
+    teníamos guardado de la vez anterior. Eso no es una promoción, es que
+    cambió el precio — o que la captura anterior estaba mal. Pasó de verdad:
+    una AQUA PAK quedó con "−31.51 %" porque nuestro registro decía $8,799 y
+    la página cobraba $6,026, cuando la tienda anunciaba 21 % sobre un
+    precio de lista de $7,653. Ni el porcentaje ni la referencia eran los de
+    la tienda.
+
+    Solo datos ESTRUCTURADOS, nunca texto visible: un número tachado en el
+    HTML puede ser cualquier cosa. Tres fuentes, en orden de solidez:
+
+      jsonld_lista — schema.org: `highPrice`, o una `priceSpecification`
+                     marcada como precio de lista.
+      shopify      — el bloque `variant-json` que Shopify inyecta en la
+                     página, con `compare_at_price` EN CENTAVOS. Es la
+                     tienda declarando su propio precio anterior.
+      meta_lista   — `product:original_price:amount` de Open Graph.
+
+    Devuelve (None, None) si no hay precio de lista publicado, que es el
+    caso NORMAL: la mayoría de los productos no están en promoción, y eso
+    es exactamente lo que hay que poder distinguir.
+    """
+    if not precio_vigente:
+        return None, None
+    soup = BeautifulSoup(html, "lxml")
+
+    def _valido(candidato) -> float | None:
+        valor = _a_float(candidato)
+        # Un "precio de lista" que no es mayor que el vigente no es una
+        # oferta. Y uno más de 10 veces mayor es casi seguro un error de
+        # unidades (centavos leídos como pesos, u otro producto): antes que
+        # anunciar un 95 % de descuento falso, no se anuncia nada.
+        if valor and precio_vigente < valor <= precio_vigente * 10:
+            return valor
+        return None
+
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.string or "")
+        except (json.JSONDecodeError, TypeError):
+            continue
+        pila = data if isinstance(data, list) else [data]
+        while pila:
+            nodo = pila.pop()
+            if isinstance(nodo, list):
+                pila.extend(nodo)
+                continue
+            if not isinstance(nodo, dict):
+                continue
+            valor = _valido(nodo.get("highPrice"))
+            if valor:
+                return valor, "jsonld_lista"
+            tipo_precio = str(nodo.get("priceType") or "")
+            if "ListPrice" in tipo_precio or "StrikethroughPrice" in tipo_precio:
+                valor = _valido(nodo.get("price"))
+                if valor:
+                    return valor, "jsonld_lista"
+            pila.extend(v for v in nodo.values() if isinstance(v, (dict, list)))
+
+    # Shopify: `compare_at_price` viene en CENTAVOS (765300 = $7,653.00).
+    # Dividir entre 100 no es una suposición, es el formato documentado de
+    # su API de variantes.
+    for script in soup.find_all("script", attrs={"data-name": "variant-json"}):
+        try:
+            variantes = json.loads(script.string or "")
+        except (json.JSONDecodeError, TypeError):
+            continue
+        for v in (variantes if isinstance(variantes, list) else [variantes]):
+            if not isinstance(v, dict):
+                continue
+            comparar = v.get("compare_at_price")
+            if comparar:
+                valor = _valido(float(comparar) / 100.0)
+                if valor:
+                    return valor, "shopify"
+
+    for prop in ("product:original_price:amount", "og:price:standard_amount"):
+        tag = soup.find("meta", attrs={"property": prop})
+        if tag and tag.get("content"):
+            valor = _valido(tag["content"])
+            if valor:
+                return valor, "meta_lista"
+
+    return None, None
+
+
 def moneda_de_url(url: str) -> str | None:
     """Moneda que probablemente usa esta tienda, deducida del dominio, o
     None si no se puede saber. Es el último recurso: primero manda lo que

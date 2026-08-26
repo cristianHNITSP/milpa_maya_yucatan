@@ -1,4 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { AMBITOS, leerAccion, TONO_CHIP } from './data/auditoria.data';
+import { obtenerAuditoria } from '../utils/panelDatos';
 import { avisoOk, avisoError } from '../utils/avisos';
 import {
     IonCard,
@@ -12,6 +14,7 @@ import {
     IonText,
     IonList,
     IonListHeader,
+    IonChip,
     IonItem,
     IonBadge,
     IonButton,
@@ -53,7 +56,7 @@ import { useAuth } from '../context/AuthContext';
 import { SkeletonKpis, SkeletonList } from '../components/LoadingSkeletons';
 import { apiFetch } from '../utils/apiCliente';
 import { useEstadisticasPanel } from '../utils/panelDatos';
-import { BarrasCategoria, Dona, Tendencia, Dispersion } from '../components/graficas/Graficas';
+import { BarrasCategoria, Dona, Tendencia, Dispersion, EsqueletoGrafica } from '../components/graficas/Graficas';
 import { ROLES, ROLES_ASIGNABLES } from './data/perfil.data';
 import EditarUsuarioPanel from '../components/EditarUsuarioPanel';
 import { RECURSOS_CATALOGO } from './data/catalogoCampos.data';
@@ -86,7 +89,24 @@ const ResumenPrecios = ({ item }) => {
         <div className="chain" style={{ marginTop: 2 }}>
             <span className="chain__seg">
                 {tiendas > 1 && 'desde '}
+                {/* Si ese precio es el de una OFERTA, se dice: va el de lista
+                    tachado delante. Antes la lista enseñaba $6,026 a secas
+                    cuando ese número era el rebajado de una promoción — se
+                    leía como el precio normal del producto, y al terminar la
+                    oferta el catálogo quedaba anunciando un precio que ya
+                    nadie cobra. */}
+                {item.precio_lista_mxn != null && (
+                    <>
+                        <s className="mono" style={{ color: 'var(--ion-color-medium)' }}>
+                            {pesosMxn(item.precio_lista_mxn)}
+                        </s>&nbsp;
+                    </>
+                )}
                 <span className="mono" style={{ fontWeight: 700 }}>{pesosMxn(precio)}</span>
+                {/* `&nbsp;` y no un espacio dentro de la cadena: JSX se come
+                    el espacio inicial de un literal y quedaba "$6,026en
+                    oferta". */}
+                {item.precio_lista_mxn != null && <>&nbsp;en oferta</>}
             </span>
             {tiendas > 1 && (
                 <span className="chain__seg">
@@ -104,12 +124,12 @@ const ResumenPrecios = ({ item }) => {
                 estuviera rebajado en todos lados. */}
             {item.mejor_descuento_pct != null && (
                 <span className="chain__seg">
-                    <IonBadge color="danger">−{item.mejor_descuento_pct}%</IonBadge>
+                    <IonBadge color="danger">−{Math.round(item.mejor_descuento_pct)}%</IonBadge>
                     {item.mejor_descuento_tienda && (
                         <>&nbsp;en {item.mejor_descuento_tienda}</>
                     )}
                     {item.mejor_descuento_vence && (
-                        <>&nbsp;· hasta {item.mejor_descuento_vence}</>
+                        <>, hasta el {item.mejor_descuento_vence}</>
                     )}
                 </span>
             )}
@@ -186,7 +206,13 @@ const kpiColStyle = { padding: 6, margin: 0, '--ion-grid-column-padding': '6px' 
 // defecto (--ion-grid-padding-*) y no lo necesitamos aquí.
 const kpiGridStyle = { paddingTop: 0, paddingBottom: 0, paddingLeft: 10, paddingRight: 10 };
 
-const KpiCard = ({ icon, color, value, unit, label }) => (
+// `value` en null/undefined = no hay dato. Se dice con palabras y SIN unidad:
+// "Sin dato mm/año" es medio dato y medio hueco, y se lee como si el valor
+// fuera cero en esas unidades. La unidad solo tiene sentido con una cifra
+// delante.
+const KpiCard = ({ icon, color, value, unit, label }) => {
+    const hayDato = value !== null && value !== undefined && value !== '';
+    return (
     <IonCard className="ion-no-margin" style={{ height: '100%' }}>
         {/* ion-no-padding + padding fijo en px: el --padding-* por defecto de
             IonCardContent usa unidades relativas y escala con el breakpoint/
@@ -194,13 +220,18 @@ const KpiCard = ({ icon, color, value, unit, label }) => (
         <IonCardContent className="ion-no-padding" style={{ padding: 14 }}>
             <IonIcon icon={icon} color={color} style={{ fontSize: '1.25rem' }} aria-hidden="true" />
             <div style={{ marginTop: 6 }}>
-                <IonText><span style={kpiValue}>{value}</span></IonText>{' '}
-                {unit && <IonText color="medium">{unit}</IonText>}
+                <IonText>
+                    <span style={hayDato ? kpiValue : { ...kpiValue, fontSize: '1rem', color: 'var(--text-muted)' }}>
+                        {hayDato ? value : 'Sin dato'}
+                    </span>
+                </IonText>{' '}
+                {hayDato && unit && <IonText color="medium">{unit}</IonText>}
             </div>
             <IonText color="medium"><p className="ion-no-margin" style={kpiLabel}>{label}</p></IonText>
         </IonCardContent>
     </IonCard>
-);
+    );
+};
 
 const AdminResumenPage = () => {
     // La lista de usuarios es el estado autoritativo: los conteos se derivan de aquí.
@@ -246,7 +277,7 @@ const AdminResumenPage = () => {
     const { datos: estadisticas, cargando, recargar } = useEstadisticasPanel();
     const panel = estadisticas || VACIO;
     const { kpis, proyectos_por_estado: proyectosPorEstado, por_cultivo: porCultivo,
-            por_municipio: porMunicipio, tendencias, auditoria } = panel;
+            por_municipio: porMunicipio, tendencias } = panel;
     const catalogo = kpis.catalogo || VACIO.kpis.catalogo;
     const dispersion = panel.dispersion_area_potencia || VACIO.dispersion_area_potencia;
 
@@ -280,6 +311,43 @@ const AdminResumenPage = () => {
     // El alta va aparte de las ediciones: no es una fila del listado, es un
     // panel al final. Mezclarlos en un solo estado ("abierto" + "cuál") era lo
     // que impedía tener varios abiertos.
+    // Ámbito y página que se están mirando. El filtro va EN EL SERVIDOR (ver
+    // backend/app/panel/routes.py): con 329 movimientos de los que 281 son
+    // accesos, repartir en el cliente las últimas diez entradas dejaba fuera
+    // para siempre las bajas de catálogo y de parcela, que sí existen.
+    const [ambitoAuditoria, setAmbitoAuditoria] = useState('todo');
+    const [paginaAuditoria, setPaginaAuditoria] = useState(1);
+    // Página de auditoría pedida aparte. Arranca con la que ya trajo la vista
+    // grande, así que la primera pintada no espera a una segunda petición.
+    const [auditoriaPag, setAuditoriaPag] = useState(/** @type {object|null} */(null));
+
+    // Lo que se pinta en Auditoría: la página pedida aparte si ya llegó, y
+    // mientras tanto la que vino con la vista grande.
+    const audit = auditoriaPag || panel;
+    const filasAuditoria = audit.auditoria || [];
+    const conteosAuditoria = audit.auditoria_conteos || {};
+    const porPaginaAuditoria = audit.auditoria_por_pagina || 10;
+    const totalAmbito = conteosAuditoria[ambitoAuditoria] ?? filasAuditoria.length;
+    const paginasAuditoria = Math.max(1, Math.ceil(totalAmbito / porPaginaAuditoria));
+    // "Está cargando" NO es un estado que haya que guardar: es la comparación
+    // entre lo que se pidió y lo que ha llegado. Guardarlo obligaba a un
+    // setState síncrono dentro del efecto, que es justo lo que dispara renders
+    // en cascada; derivado no hace falta ningún estado más y no puede
+    // desincronizarse de la petición.
+    const cargandoAuditoria = !!auditoriaPag
+        && (audit.auditoria_ambito !== ambitoAuditoria || audit.auditoria_pagina !== paginaAuditoria);
+
+    // Pide la página cuando cambia el ámbito, la página o al entrar a la
+    // pestaña. `vivo` corta la respuesta que llega tarde: cambiar de ámbito dos
+    // veces seguidas dejaría la primera respuesta pisando a la segunda.
+    useEffect(() => {
+        if (segmento !== 'auditoria') return undefined;
+        let vivo = true;
+        obtenerAuditoria(ambitoAuditoria, paginaAuditoria)
+            .then((d) => { if (vivo) setAuditoriaPag(d); })
+            .catch((err) => { if (vivo) avisoError(err, 'No se pudo cargar la auditoría.'); });
+        return () => { vivo = false; };
+    }, [segmento, ambitoAuditoria, paginaAuditoria]);
     const [altaCatalogoAbierta, setAltaCatalogoAbierta] = useState(false);
     const [itemsCatalogoAbiertos, setItemsCatalogoAbiertos] = useState(() => new Set());
     const alternarItemCatalogo = (id) => setItemsCatalogoAbiertos((prev) => {
@@ -684,10 +752,10 @@ const AdminResumenPage = () => {
                             <KpiCard icon={documentTextOutline} color="medium" value={kpis.reportes} label="Reportes" />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
-                            <KpiCard icon={sunnyOutline} color="warning" value={kpis.hsp_promedio ?? "Sin dato"} unit="HSP" label="Media región" />
+                            <KpiCard icon={sunnyOutline} color="warning" value={kpis.hsp_promedio} unit="HSP" label="Media región" />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
-                            <KpiCard icon={waterOutline} color="primary" value={kpis.et0_region ?? "Sin dato"} unit="mm/año" label="ET0 región" />
+                            <KpiCard icon={waterOutline} color="primary" value={kpis.et0_region} unit="mm/año" label="ET0 región" />
                         </IonCol>
                         {puedeAdministrar && (
                             <>
@@ -728,9 +796,15 @@ const AdminResumenPage = () => {
             {segmento === 'operacion' && (
                 cargando ? (
                     <>
-                        <SkeletonList title="Proyectos por estado" rows={4} />
-                        <SkeletonList title="Parcelas por cultivo" rows={4} />
-                        <SkeletonList title="Altas por mes" rows={3} />
+                        {/* Esqueletos CON LA FORMA de cada gráfica, no renglones
+                            de lista: el hueco queda reservado con la silueta
+                            correcta y la página no da un salto al llegar los
+                            datos. El del catálogo sí es una lista, porque lo
+                            que llega ahí es una lista. */}
+                        <EsqueletoGrafica tipo="dona" titulo="Proyectos por estado" />
+                        <EsqueletoGrafica tipo="barras" titulo="Parcelas por cultivo" filas={4} />
+                        <EsqueletoGrafica tipo="barras" titulo="Parcelas por municipio" filas={4} />
+                        <EsqueletoGrafica tipo="dispersion" titulo="Superficie contra potencia propuesta" />
                         <SkeletonList title="Catálogo de componentes" rows={3} />
                     </>
                 ) : (
@@ -1187,29 +1261,142 @@ const AdminResumenPage = () => {
                 cargando ? (
                     <SkeletonList title="Auditoría reciente" rows={6} />
                 ) : (
+                    <>
+                    {/* Píldoras de ÁMBITO. Mismo componente que ya divide los
+                        recursos del catálogo, por el mismo motivo: 44 acciones
+                        distintas en una sola corrida —desde entrar a la app
+                        hasta borrar un usuario para siempre— no se pueden leer.
+                        Cada píldora trae su cuenta, que además responde de un
+                        vistazo "¿ha pasado algo por aquí?". */}
+                    <div className="filtro-pildoras" role="tablist" aria-label="Ámbito de la auditoría">
+                        {AMBITOS.map((am) => {
+                            // La cuenta la da el SERVIDOR sobre la tabla entera,
+                            // no lo que quepa en esta página. Contándola aquí,
+                            // un ámbito con movimientos aparecía vacío solo
+                            // porque los accesos son más recientes y copaban
+                            // la ventana.
+                            const cuenta = conteosAuditoria[am.clave] ?? 0;
+                            // Un ámbito sin nada no se ofrece: una píldora que
+                            // lleva a una lista vacía solo gasta sitio.
+                            if (cuenta === 0 && am.clave !== 'todo') return null;
+                            const activa = ambitoAuditoria === am.clave;
+                            return (
+                                <button
+                                    key={am.clave}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={activa}
+                                    className={`pildora${activa ? ' pildora--activa' : ''}`}
+                                    // Cambiar de ámbito vuelve a la página 1:
+                                    // seguir en la 3 al saltar a un ámbito que
+                                    // tiene una sola página deja la lista vacía
+                                    // sin explicar por qué.
+                                    onClick={() => { setAmbitoAuditoria(am.clave); setPaginaAuditoria(1); }}
+                                >
+                                    <IonIcon aria-hidden="true" icon={am.icono} />
+                                    {am.label}
+                                    <span className="pildora__cuenta mono">{cuenta}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Auditoría reciente</IonLabel>
                         </IonListHeader>
-                        {auditoria.length === 0 && (
-                            <IonItem lines="none">
-                                <IonLabel color="medium">Sin movimientos registrados</IonLabel>
-                            </IonItem>
-                        )}
-                        {auditoria.map((a, i) => (
-                            <IonItem key={`${a.created_at}-${i}`} lines={i === auditoria.length - 1 ? 'none' : 'full'}>
-                                <IonIcon slot="start" icon={timeOutline} color="medium" />
-                                <IonLabel>
-                                    <h3>{a.accion}</h3>
-                                    <IonNote>{a.usuario}{a.tabla_afectada ? ` · ${a.tabla_afectada}` : ''}</IonNote>
-                                </IonLabel>
-                                {/* Fecha Y hora: la auditoría del día tiene varias
-                                    entradas y sin la hora no se puede ordenar lo
-                                    que pasó, que es justo para lo que se mira. */}
-                                <IonNote slot="end">{formatoFechaHora(a.created_at)}</IonNote>
-                            </IonItem>
-                        ))}
+                        {(() => {
+                            const visibles = filasAuditoria;
+                            if (visibles.length === 0) {
+                                return (
+                                    <IonItem lines="none">
+                                        <IonLabel color="medium">
+                                            {(conteosAuditoria.todo ?? 0) === 0
+                                                ? 'Sin movimientos registrados'
+                                                : 'Sin movimientos de este tipo'}
+                                        </IonLabel>
+                                    </IonItem>
+                                );
+                            }
+                            return visibles.map((a, i) => {
+                                const leido = leerAccion(a.accion);
+                                return (
+                                <IonItem key={`${a.created_at}-${i}`} lines={i === visibles.length - 1 ? 'none' : 'full'}>
+                                    {/* El icono dice QUÉ clase de movimiento fue
+                                        (creó, editó, borró) en vez de un reloj
+                                        igual en las 44: el reloj ya lo dice la
+                                        hora de la derecha. */}
+                                    <IonIcon slot="start" icon={leido.icono} color="medium" />
+                                    <IonLabel>
+                                        <h3>{leido.texto}</h3>
+                                        {/* Quien lo hizo, en texto; el objeto
+                                            afectado, en chip. Antes iban los dos
+                                            seguidos separados por un punto medio,
+                                            que es justo lo que §3 manda resolver
+                                            con formato en vez de con un carácter. */}
+                                        <IonNote>{a.usuario}</IonNote>
+                                    </IonLabel>
+                                    {a.tabla_afectada && (
+                                        <IonChip slot="end" className="chip-tint chip-tint--medium auditoria-tabla">
+                                            {a.tabla_afectada}
+                                        </IonChip>
+                                    )}
+                                    {/* Fecha Y hora: la auditoría del día tiene varias
+                                        entradas y sin la hora no se puede ordenar lo
+                                        que pasó, que es justo para lo que se mira. */}
+                                    <IonNote slot="end">{formatoFechaHora(a.created_at)}</IonNote>
+                                    {/* El tono solo se pinta cuando NO es rutina:
+                                        si todo lleva color, el color deja de
+                                        señalar. Un acceso fallido entre
+                                        doscientos correctos es lo único que
+                                        importa de esta pantalla. */}
+                                    {leido.tono !== 'neutro' && (
+                                        <IonChip slot="end" className={`chip-tint ${TONO_CHIP[leido.tono]} auditoria-tono`}>
+                                            {leido.tono === 'grave' ? 'Irreversible'
+                                                : leido.tono === 'baja' ? 'Baja'
+                                                    : leido.tono === 'alta' ? 'Alta' : 'Cambio'}
+                                        </IonChip>
+                                    )}
+                                </IonItem>
+                                );
+                            });
+                        })()}
                     </IonList>
+
+                    {/* Paginador. Solo aparece si de verdad hay más de una
+                        página: unos botones apagados bajo una lista de cuatro
+                        entradas solo dicen "aquí no hay nada más" ocupando sitio.
+
+                        Va DEBAJO de la lista, que es donde se llega leyendo, y
+                        dice de cuántas páginas se trata: sin el total, "siguiente"
+                        es un salto a ciegas y no hay forma de saber si queda
+                        mucho por revisar. */}
+                    {paginasAuditoria > 1 && (
+                        <div className="auditoria-paginador">
+                            <IonButton
+                                fill="clear"
+                                size="small"
+                                disabled={paginaAuditoria <= 1 || cargandoAuditoria}
+                                onClick={() => setPaginaAuditoria((n) => Math.max(1, n - 1))}
+                            >
+                                Anterior
+                            </IonButton>
+                            <span className="auditoria-paginador__cuenta">
+                                Página <span className="mono">{paginaAuditoria}</span> de{' '}
+                                <span className="mono">{paginasAuditoria}</span>
+                                <IonNote> ({totalAmbito} movimientos)</IonNote>
+                            </span>
+                            <IonButton
+                                fill="clear"
+                                size="small"
+                                disabled={paginaAuditoria >= paginasAuditoria || cargandoAuditoria}
+                                onClick={() => setPaginaAuditoria((n) => Math.min(paginasAuditoria, n + 1))}
+                            >
+                                Siguiente
+                            </IonButton>
+                        </div>
+                    )}
+                    </>
                 )
             )}
 
