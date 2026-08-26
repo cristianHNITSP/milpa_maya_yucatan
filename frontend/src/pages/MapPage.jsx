@@ -5,6 +5,9 @@ import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
 import { BASE_LAYERS } from '../components/mapBaseLayers';
+import {
+    obtenerEstiloDosel, establecerEstiloDosel, esModoArboles3D,
+} from '../utils/doselEstilo';
 import CreditosMapaModal from '../components/CreditosMapaModal';
 import MapaBuscadorModal from '../components/MapaBuscadorModal';
 import CoordinateChips from '../components/CoordinateChips';
@@ -93,6 +96,53 @@ const MapPage = () => {
     // defecto (ver components/dosel.js); el usuario la puede apagar con el
     // botón de la hoja si prefiere ver el satélite sin el tinte.
     const [mostrarDosel, setMostrarDosel] = useState(true);
+
+    // ── Foto realista: se apaga lo que la tapa ──────────────────────────
+    //
+    // La vista de satélite es una FOTO del terreno. Encima de ella, el tinte
+    // de vegetación, las copas 3D y los edificios extruidos no aportan nada:
+    // repiten con símbolos lo que la foto ya enseña, y de paso la esconden.
+    // Los edificios ya se apagaban solos (ver CAPAS_CIUDAD3D en MapView);
+    // faltaban los otros dos, así que había que apagarlos a mano cada vez.
+    //
+    // Al volver a otra capa se RESTAURA lo que había, no un valor fijo: si
+    // alguien tenía la vegetación apagada por su cuenta, no se le enciende
+    // sola al salir del satélite.
+    const antesDeLaFoto = useRef(null);
+    useEffect(() => {
+        const esFoto = baseLayer === BASE_LAYERS.SATELITE;
+        if (esFoto) {
+            if (antesDeLaFoto.current === null) {
+                antesDeLaFoto.current = {
+                    dosel: mostrarDosel,
+                    estilo: obtenerEstiloDosel(),
+                };
+            }
+            // Diferido un microtask: encender/apagar estado dentro del
+            // cuerpo del efecto encadena un render extra
+            // (react-hooks/set-state-in-effect). Mismo recurso que ya usan
+            // las demás pantallas.
+            Promise.resolve().then(() => {
+                setMostrarDosel(false);
+                // Las copas 3D viven en el estilo del dosel, no en un
+                // booleano aparte: salir de 'arboles3d' es lo que las apaga.
+                if (esModoArboles3D(obtenerEstiloDosel())) establecerEstiloDosel('natural');
+            });
+            return;
+        }
+        if (antesDeLaFoto.current !== null) {
+            const previo = antesDeLaFoto.current;
+            antesDeLaFoto.current = null;
+            Promise.resolve().then(() => {
+                setMostrarDosel(previo.dosel);
+                establecerEstiloDosel(previo.estilo);
+            });
+        }
+        // `mostrarDosel` NO va en las dependencias a propósito: si estuviera,
+        // apagarlo aquí dispararía el efecto otra vez y el usuario no podría
+        // volver a encenderlo mientras la foto esté puesta.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [baseLayer]);
     // Créditos del mapa: cerrado al montar, y sin persistencia — solo se abre
     // si el usuario toca el botón.
     const [creditos, setCreditos] = useState(false);

@@ -489,11 +489,65 @@ class ProyectoAdminView(_AccesoMixin, ModelView):
 
 
 class ReporteAdminView(_SoloLectura):
-    """Documentos PDF generados. `archivo_url` es la ruta en el volumen del
-    servidor: se enseña para poder localizar el archivo, pero no se toca."""
+    """Documentos PDF generados, con descarga.
+
+    `archivo_url` es una ruta del sistema de archivos del CONTENEDOR
+    (/var/lib/simdes/reportes/...). Enseñarla a secas no sirve de nada
+    —nadie puede abrirla desde su navegador— así que se sustituye por un
+    enlace de descarga, que es lo que se viene a hacer aquí.
+    """
     column_searchable_list = ["titulo"]
     column_filters = ["tipo"]
     column_default_sort = ("created_at", True)
+    # Fuera la ruta interna: en su lugar va la columna `descarga`.
+    column_exclude_list = ["archivo_url", "hash_archivo"]
+    column_list = ["created_at", "tipo", "titulo", "proyecto", "usuario",
+                   "tamano_bytes", "descarga"]
+    column_labels = {"created_at": "Generado", "tamano_bytes": "Tamaño",
+                     "descarga": "Archivo"}
+
+    def _columna_descarga(self, contexto, fila, nombre):
+        from markupsafe import Markup
+        from pathlib import Path
+
+        if not fila.archivo_url or not Path(fila.archivo_url).is_file():
+            # La fila existe y el archivo no: pasa si se restauró la base
+            # sin el volumen. Se dice, en vez de ofrecer un enlace que da 404.
+            return Markup('<span style="color:var(--text-muted,#6e7372)">'
+                          'no está en el servidor</span>')
+        return Markup(
+            '<a href="{}">Descargar</a>'.format(
+                url_for(".descargar", reporte_id=fila.id))
+        )
+
+    column_formatters = {"descarga": _columna_descarga}
+
+    @expose("/descargar/<int:reporte_id>")
+    def descargar(self, reporte_id):
+        """Entrega el PDF.
+
+        No reusa GET /api/reportes/<id>/archivo porque esa ruta exige el
+        CSRF de doble cookie que los enlaces de este panel no llevan (mismo
+        motivo por el que `_claims_desde_cookie` existe). El permiso sí se
+        comprueba igual: `is_accessible` ya corrió, y este panel es solo de
+        admin.
+        """
+        from pathlib import Path
+
+        from flask import send_file
+
+        if not self.is_accessible():
+            return self.inaccessible_callback("descargar")
+
+        from app.reportes.models import Reporte
+        reporte = db.session.get(Reporte, reporte_id)
+        if reporte is None:
+            abort(404)
+        ruta = Path(reporte.archivo_url or "")
+        if not ruta.is_file():
+            abort(410)
+        return send_file(ruta, mimetype="application/pdf",
+                         as_attachment=True, download_name=ruta.name)
 
 
 class AuditoriaAdminView(_SoloLectura):
