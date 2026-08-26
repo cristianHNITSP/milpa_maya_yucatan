@@ -84,3 +84,13 @@ services:
   simdes-beat:
     volumes:
       - ${CODE_VOLUME:-./backend}:/app
+
+  # El hub no publica puerto en el compose base (se llega por Nginx). Aquí sí,
+  # para poder probarlo directo con un cliente de WebSocket y para que un
+  # `npm run dev` lanzado FUERA de Docker encuentre el destino de su proxy en
+  # localhost:8765 (dentro de la red lo encuentra por nombre).
+  simdes-hub:
+    volumes:
+      - ${CODE_VOLUME:-./backend}:/app
+    ports:
+      - "127.0.0.1:8765:8765"

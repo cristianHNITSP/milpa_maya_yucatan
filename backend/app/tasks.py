@@ -1006,3 +1006,124 @@ def actualizar_denue():
         db.session.commit()
     logger.info("DENUE recargado. %s", res.stdout.strip().splitlines()[-1] if res.stdout else "")
     return {"estado": "recargado", "publicado": publicado}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Documento de propuesta (PDF)
+# ═══════════════════════════════════════════════════════════════════════════
+
+@celery_app.task(name="generar_reporte_proyecto", bind=True, max_retries=2)
+def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
+                             tipo: str = "propuesta"):
+    """Construye el PDF de un proyecto y registra la fila en reportes.reporte.
+
+    Corre en el worker y no en la petición: ver la cabecera de
+    app/reportes/routes.py. Al terminar publica REPORTE_LISTO dirigido al
+    usuario que lo pidió — solo a él: un documento de la parcela de alguien
+    no se le anuncia a la plataforma entera.
+
+    El permiso NO se comprueba aquí. Aquí ya no hay JWT ni petición; lo
+    verificó la ruta antes de encolar. Repetirlo con los datos que llegan
+    por el mensaje sería confiar en el propio mensaje, que es justo lo que
+    no se puede hacer.
+    """
+    from app.calculos.models import ProyectoDimensionamiento, ResultadoCalculo
+    from app.calculos.selector import seleccionar_componentes
+    from app.catalogo.models import Bomba, Controlador, PanelSolar
+    from app.common.eventos import publicar
+    from app.reportes import generador
+    from app.reportes.models import Reporte
+
+    app = create_app()
+    with app.app_context():
+        proyecto = ProyectoDimensionamiento.query.filter(
+            ProyectoDimensionamiento.id == proyecto_id,
+            ProyectoDimensionamiento.deleted_at.is_(None),
+        ).first()
+        if proyecto is None:
+            logger.warning("Reporte cancelado: proyecto %s no existe", proyecto_id)
+            return {"estado": "sin_proyecto", "proyecto_id": proyecto_id}
+
+        resultados = (ResultadoCalculo.query
+                      .filter_by(proyecto_id=proyecto_id)
+                      .order_by(ResultadoCalculo.mes).all())
+
+        # Mismos filtros que usa el dimensionador (brain.py): un ítem
+        # descontinuado o soft-eliminado no puede aparecer en una propuesta
+        # de compra aunque el proyecto se calculara cuando aún existía.
+        def _vivos(Modelo):
+            return [x.to_dict() for x in Modelo.query.filter_by(activo=True).filter(
+                Modelo.deleted_at.is_(None), Modelo.descontinuado.is_(False)).all()]
+
+        seleccion = seleccionar_componentes(
+            bombas=_vivos(Bomba),
+            paneles=_vivos(PanelSolar),
+            controladores=_vivos(Controlador),
+            potencia_hidraulica_w=float(proyecto.potencia_hidraulica_w or 0),
+            potencia_fv_kwp=float(proyecto.potencia_fv_kwp or 0),
+            profundidad_pozo_m=float(
+                (proyecto.parcela.altura_bombeo_m if proyecto.parcela else 0) or 0
+            ),
+        )
+        opciones = seleccion.get("opciones", {})
+
+        # Las columnas salen de lo que el modelo REALMENTE guarda (ver
+        # app/catalogo/models.py::to_dict). Poner aquí un campo que no
+        # existe no falla: `.get()` devolvería None y la columna saldría
+        # llena de guiones, con pinta de dato faltante en vez de error.
+        def _fila_bomba(b):
+            return [b.get("marca") or "—", b.get("modelo") or "—",
+                    b.get("tipo_bomba") or "—",
+                    generador._num(b.get("potencia_hp"), 2, " HP"),
+                    generador._num(b.get("carga_max_m"), 1, " m"),
+                    generador._mxn(b.get("precio_mxn"))]
+
+        def _fila_panel(p):
+            return [p.get("marca") or "—", p.get("modelo") or "—",
+                    generador._num(p.get("potencia_w"), 0, " W"),
+                    p.get("tipo_celda") or "—",
+                    generador._num(p.get("eficiencia_pct"), 1, " %"),
+                    generador._mxn(p.get("precio_mxn"))]
+
+        def _fila_ctrl(c):
+            return [c.get("marca") or "—", c.get("modelo") or "—",
+                    c.get("tipo") or "—",
+                    generador._num(c.get("potencia_max_w"), 0, " W"),
+                    generador._num(c.get("corriente_max_a"), 1, " A"),
+                    generador._mxn(c.get("precio_mxn"))]
+
+        candidatos = {
+            "bombas": [_fila_bomba(b) for b in opciones.get("bombas", [])],
+            "paneles": [_fila_panel(p) for p in opciones.get("paneles", [])],
+            "controladores": [_fila_ctrl(c) for c in opciones.get("controladores", [])],
+        }
+
+        contenido = generador.construir_pdf(proyecto, resultados, candidatos)
+        ruta, sha = generador.escribir(proyecto, contenido)
+
+        reporte = Reporte(
+            proyecto_id=proyecto.id,
+            usuario_id=int(usuario_id),
+            tipo=tipo,
+            titulo=f"Propuesta — {proyecto.nombre_proyecto or proyecto.id}",
+            archivo_url=str(ruta),
+            tamano_bytes=len(contenido),
+            hash_archivo=sha,
+        )
+        db.session.add(reporte)
+        db.session.commit()
+
+        logger.info("Reporte %s generado (%s bytes) para proyecto %s",
+                    reporte.id, len(contenido), proyecto_id)
+
+        # Después del commit, nunca antes: si se avisara primero, el cliente
+        # podría pedir el reporte antes de que su fila existiera.
+        publicar("REPORTE_LISTO",
+                 {"reporte_id": reporte.id, "proyecto_id": proyecto.id},
+                 usuario_id=int(usuario_id))
+        # El panel cuenta reportes generados, así que también le toca
+        # revalidar — a los de nivel investigador, no a todo el mundo.
+        publicar("PANEL_CAMBIO", {"motivo": "reporte"})
+
+        return {"estado": "listo", "reporte_id": reporte.id,
+                "bytes": len(contenido)}

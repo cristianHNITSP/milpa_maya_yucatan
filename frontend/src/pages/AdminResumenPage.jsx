@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { avisoOk, avisoError } from '../utils/avisos';
 import {
     IonCard,
     IonCardContent,
@@ -12,7 +13,6 @@ import {
     IonList,
     IonListHeader,
     IonItem,
-    IonProgressBar,
     IonBadge,
     IonButton,
     IonButtons,
@@ -22,7 +22,6 @@ import {
     IonSegment,
     IonSegmentButton,
     useIonAlert,
-    useIonToast,
 } from '@ionic/react';
 import {
     peopleOutline,
@@ -35,7 +34,6 @@ import {
     hardwareChipOutline,
     gridOutline,
     buildOutline,
-    locationOutline,
     timeOutline,
     ellipsisHorizontal,
     ellipsisVertical,
@@ -53,9 +51,9 @@ import AppLayout from '../components/AppLayout';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import { SkeletonKpis, SkeletonList } from '../components/LoadingSkeletons';
-import { useSimulatedLoad } from '../hooks/useSimulatedLoad';
 import { apiFetch } from '../utils/apiCliente';
-import { dashboard } from './data/dashboard.data';
+import { useEstadisticasPanel } from '../utils/panelDatos';
+import { BarrasCategoria, Dona, Tendencia, Dispersion } from '../components/graficas/Graficas';
 import { ROLES, ROLES_ASIGNABLES } from './data/perfil.data';
 import EditarUsuarioPanel from '../components/EditarUsuarioPanel';
 import { RECURSOS_CATALOGO } from './data/catalogoCampos.data';
@@ -125,10 +123,34 @@ const ResumenPrecios = ({ item }) => {
 // y §5.3 del sistema de diseño. La clase `.toolbar-segment` que usan esos
 // selectores la añade Ionic sola a todo IonToolbar que contenga un IonSegment.
 
-const { kpis, proyectosPorEstado, porCultivo, porMunicipio, catalogo, auditoria } = dashboard;
-const totalProyectos = proyectosPorEstado.reduce((s, e) => s + e.cantidad, 0);
-const maxCultivo = Math.max(...porCultivo.map((c) => c.parcelas));
-const maxMunicipio = Math.max(...porMunicipio.map((m) => m.parcelas));
+// Estos valores ANTES vivían aquí, en el módulo, calculados una vez sobre
+// `dashboard.data.js`. Ahora vienen del backend y cambian, así que tienen que
+// vivir dentro del componente: una constante de módulo no se recalcula nunca
+// y habría dejado la pantalla mostrando los primeros datos que llegaron.
+
+// Con qué se pinta mientras la primera petición está en vuelo. Ceros y listas
+// vacías, NO datos de ejemplo: un panel que enseña cifras inventadas mientras
+// carga es indistinguible de uno que enseña cifras equivocadas.
+// Fecha corta + hora, en horario local. `toLocaleString` y no un formateo a
+// mano porque el backend manda ISO en UTC y el usuario está en Mérida: cortar
+// la cadena mostraría la hora equivocada por seis.
+const formatoFechaHora = (iso) => {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime())
+        ? '—'
+        : d.toLocaleString('es-MX', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+};
+
+const VACIO = {
+    kpis: { parcelas: 0, proyectos: 0, reportes: 0, usuarios: 0, usuarios_activos: 0,
+            potencia_fv_kwp: 0, inversion_mxn: 0, superficie_ha: 0,
+            hsp_promedio: null, et0_region: null, catalogo: { bombas: 0, paneles: 0, controladores: 0 } },
+    proyectos_por_estado: [], por_cultivo: [], por_municipio: [], por_rol: [],
+    tendencias: { parcelas: [], proyectos: [] },
+    dispersion_area_potencia: { puntos: [], regresion: null },
+    auditoria: [],
+};
 
 // Mismo tono que ya usa Mi Perfil para cada rol (perfil.data.js::ROLES) — no
 // se inventa una paleta aparte para esta lista.
@@ -178,7 +200,25 @@ const AdminResumenPage = () => {
     // Usuario que se está editando (null = editor cerrado). Se guarda el objeto
     // entero, no solo el id: el formulario nace con sus valores actuales
     // dentro, que es lo que distingue editar de volver a capturar.
-    const [editando, setEditando] = useState(null);
+    // QUÉ filas tienen su panel desplegado. Un Set y no un id suelto, igual
+    // que `enlacesAbiertos` de más abajo, y por el mismo motivo: comparar dos
+    // registros exige verlos a la vez. Con un id, abrir uno cerraba el otro y
+    // había que ir y volver recordando de memoria lo que decía el primero.
+    const [editando, setEditando] = useState(() => new Set());
+    // Alternar, no abrir: volver a tocar la fila cierra su panel. Lo contrario
+    // obligaba a bajar hasta el final del formulario para dar a "Cerrar", que
+    // en una ficha larga son varias pantallas de scroll.
+    const alternarUsuario = (id) => setEditando((prev) => {
+        const siguiente = new Set(prev);
+        if (siguiente.has(id)) siguiente.delete(id);
+        else siguiente.add(id);
+        return siguiente;
+    });
+    const cerrarUsuario = (id) => setEditando((prev) => {
+        const siguiente = new Set(prev);
+        siguiente.delete(id);
+        return siguiente;
+    });
     const [presentAcciones] = useIonActionSheet();
     const { esInvitado, puedeAdministrar, perfil, rol } = useAuth();
     // Un técnico ve esta misma pantalla (puedeAdministrar incluye admin y
@@ -190,9 +230,26 @@ const AdminResumenPage = () => {
     const esAdminReal = rol === 'admin';
     const [mostrarAlta, setMostrarAlta] = useState(false);
     const [segmento, setSegmento] = useState('operacion');
-    const [cargando, handleRefresh] = useSimulatedLoad();
+    // Datos reales del backend (antes: useSimulatedLoad, que solo encendía
+    // una barra durante 700 ms sobre cifras escritas a mano). El hook trae
+    // los agregados, escucha PANEL_CAMBIO por el socket y revalida solo.
+    const { datos: estadisticas, cargando, recargar } = useEstadisticasPanel();
+    const panel = estadisticas || VACIO;
+    const { kpis, proyectos_por_estado: proyectosPorEstado, por_cultivo: porCultivo,
+            por_municipio: porMunicipio, tendencias, auditoria } = panel;
+    const catalogo = kpis.catalogo || VACIO.kpis.catalogo;
+    const dispersion = panel.dispersion_area_potencia || VACIO.dispersion_area_potencia;
+
+    // El tirón de refrescar fuerza la recarga y cierra el refresher cuando la
+    // respuesta llega de verdad, no cuando vence un temporizador.
+    const handleRefresh = useCallback(async (evento) => {
+        try {
+            await recargar();
+        } finally {
+            evento?.detail?.complete?.();
+        }
+    }, [recargar]);
     const [presentAlert] = useIonAlert();
-    const [presentToast] = useIonToast();
 
     // Usuarios eliminados (soft delete): vista propia, aparte de la lista
     // normal — nunca mezclada con Auditoría (eso es el log de acciones,
@@ -210,8 +267,22 @@ const AdminResumenPage = () => {
     const [catalogoItems, setCatalogoItems] = useState([]);
     const [cargandoCatalogo, setCargandoCatalogo] = useState(true);
     const [verEliminadosCatalogo, setVerEliminadosCatalogo] = useState(false);
-    const [modalCatalogoAbierto, setModalCatalogoAbierto] = useState(false);
-    const [itemCatalogoEditando, setItemCatalogoEditando] = useState(null);
+    // El alta va aparte de las ediciones: no es una fila del listado, es un
+    // panel al final. Mezclarlos en un solo estado ("abierto" + "cuál") era lo
+    // que impedía tener varios abiertos.
+    const [altaCatalogoAbierta, setAltaCatalogoAbierta] = useState(false);
+    const [itemsCatalogoAbiertos, setItemsCatalogoAbiertos] = useState(() => new Set());
+    const alternarItemCatalogo = (id) => setItemsCatalogoAbiertos((prev) => {
+        const siguiente = new Set(prev);
+        if (siguiente.has(id)) siguiente.delete(id);
+        else siguiente.add(id);
+        return siguiente;
+    });
+    const cerrarItemCatalogo = (id) => setItemsCatalogoAbiertos((prev) => {
+        const siguiente = new Set(prev);
+        siguiente.delete(id);
+        return siguiente;
+    });
     // Qué productos tienen desplegadas sus tiendas. Un Set y no un id solo:
     // comparar precios entre DOS productos exige poder ver los dos a la vez.
     const [enlacesAbiertos, setEnlacesAbiertos] = useState(() => new Set());
@@ -287,9 +358,9 @@ const AdminResumenPage = () => {
                         try {
                             await apiFetch(`/api/auth/admin/usuarios/${u.id}`, { method: 'DELETE' });
                             setUsuarios((prev) => prev.filter((x) => x.id !== u.id));
-                            presentToast({ message: 'Usuario eliminado.', duration: 2000, color: 'success' });
+                            avisoOk('Usuario eliminado.');
                         } catch (err) {
-                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                            avisoError(err, 'No se pudo eliminar.');
                         }
                     },
                 },
@@ -301,9 +372,9 @@ const AdminResumenPage = () => {
             await apiFetch(`/api/auth/admin/usuarios/${u.id}/restaurar`, { method: 'POST' });
             setUsuariosElim((prev) => prev.filter((x) => x.id !== u.id));
             cargarUsuarios();
-            presentToast({ message: 'Usuario restaurado.', duration: 2000, color: 'success' });
+            avisoOk('Usuario restaurado.');
         } catch (err) {
-            presentToast({ message: err.data?.error || 'No se pudo restaurar.', duration: 2600, color: 'danger' });
+            avisoError(err, 'No se pudo restaurar.');
         }
     };
 
@@ -320,9 +391,9 @@ const AdminResumenPage = () => {
                         try {
                             await apiFetch(`/api/auth/admin/usuarios/${u.id}/permanente`, { method: 'DELETE' });
                             setUsuariosElim((prev) => prev.filter((x) => x.id !== u.id));
-                            presentToast({ message: 'Usuario eliminado permanentemente.', duration: 2000, color: 'success' });
+                            avisoOk('Usuario eliminado permanentemente.');
                         } catch (err) {
-                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                            avisoError(err, 'No se pudo eliminar.');
                         }
                     },
                 },
@@ -346,14 +417,13 @@ const AdminResumenPage = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [segmento, catalogoRecurso, verEliminadosCatalogo]);
 
-    const guardarItemCatalogo = async (datos) => {
-        if (itemCatalogoEditando) {
-            await actualizarItemCatalogo(catalogoRecurso, itemCatalogoEditando.id, datos);
-        } else {
-            await crearItemCatalogo(catalogoRecurso, datos);
-        }
+    // `item` llega desde el panel que guarda, no de un estado "cuál se edita":
+    // con varios abiertos a la vez ese estado ya no puede decir cuál es.
+    const guardarItemCatalogo = async (datos, item) => {
+        if (item) await actualizarItemCatalogo(catalogoRecurso, item.id, datos);
+        else await crearItemCatalogo(catalogoRecurso, datos);
         cargarCatalogo();
-        presentToast({ message: itemCatalogoEditando ? 'Guardado.' : 'Creado.', duration: 2000, color: 'success' });
+        avisoOk(item ? 'Guardado.' : 'Creado.');
     };
 
     const eliminarCatalogoItem = (item) =>
@@ -369,9 +439,9 @@ const AdminResumenPage = () => {
                         try {
                             await eliminarItemCatalogo(catalogoRecurso, item.id);
                             setCatalogoItems((prev) => prev.filter((x) => x.id !== item.id));
-                            presentToast({ message: 'Eliminado.', duration: 2000, color: 'success' });
+                            avisoOk('Eliminado.');
                         } catch (err) {
-                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                            avisoError(err, 'No se pudo eliminar.');
                         }
                     },
                 },
@@ -382,9 +452,9 @@ const AdminResumenPage = () => {
         try {
             await restaurarItemCatalogo(catalogoRecurso, item.id);
             setCatalogoItems((prev) => prev.filter((x) => x.id !== item.id));
-            presentToast({ message: 'Restaurado.', duration: 2000, color: 'success' });
+            avisoOk('Restaurado.');
         } catch (err) {
-            presentToast({ message: err.data?.error || 'No se pudo restaurar.', duration: 2600, color: 'danger' });
+            avisoError(err, 'No se pudo restaurar.');
         }
     };
 
@@ -401,9 +471,9 @@ const AdminResumenPage = () => {
                         try {
                             await eliminarItemCatalogoPermanente(catalogoRecurso, item.id);
                             setCatalogoItems((prev) => prev.filter((x) => x.id !== item.id));
-                            presentToast({ message: 'Eliminado permanentemente.', duration: 2000, color: 'success' });
+                            avisoOk('Eliminado permanentemente.');
                         } catch (err) {
-                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                            avisoError(err, 'No se pudo eliminar.');
                         }
                     },
                 },
@@ -429,7 +499,7 @@ const AdminResumenPage = () => {
             header: u.nombre || u.email,
             subHeader: u.nombre ? u.email : undefined,
             buttons: [
-                { text: 'Editar', handler: () => { setErrorAlta(null); setEditando(u); } },
+                { text: 'Editar', handler: () => { setErrorAlta(null); alternarUsuario(u.id); } },
                 {
                     text: daDeBaja ? 'Dar de baja' : 'Reactivar',
                     role: daDeBaja ? 'destructive' : undefined,
@@ -539,14 +609,14 @@ const AdminResumenPage = () => {
         siCambia('email', (datos.email || '').trim().toLowerCase());
         siCambia('rol', rolLimpio);
 
-        if (Object.keys(cambios).length === 0) { setEditando(null); return; }
+        if (Object.keys(cambios).length === 0) { cerrarUsuario(u.id); return; }
 
         setErrorAlta(null);
         apiFetch(`/api/auth/admin/usuarios/${u.id}`, {
             method: 'PATCH',
             body: JSON.stringify(cambios),
         })
-            .then(() => { setEditando(null); cargarUsuarios(); })
+            .then(() => { cerrarUsuario(u.id); cargarUsuarios(); })
             .catch((err) => {
                 setErrorAlta(
                     err.status === 409 ? 'Ese correo ya tiene una cuenta.'
@@ -595,19 +665,19 @@ const AdminResumenPage = () => {
                             <KpiCard icon={documentTextOutline} color="primary" value={kpis.proyectos} label="Proyectos" />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
-                            <KpiCard icon={flashOutline} color="warning" value={kpis.potenciaFvKwp} unit="kWp" label="Potencia prop." />
+                            <KpiCard icon={flashOutline} color="warning" value={kpis.potencia_fv_kwp?.toFixed(1)} unit="kWp" label="Potencia prop." />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
-                            <KpiCard icon={cashOutline} color="success" value={`$${(kpis.inversionMxn / 1e6).toFixed(1)}M`} label="Inversión" />
+                            <KpiCard icon={cashOutline} color="success" value={`$${(kpis.inversion_mxn / 1e6).toFixed(2)}M`} label="Inversión" />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
                             <KpiCard icon={documentTextOutline} color="medium" value={kpis.reportes} label="Reportes" />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
-                            <KpiCard icon={sunnyOutline} color="warning" value={kpis.hspRegion} unit="HSP" label="Media región" />
+                            <KpiCard icon={sunnyOutline} color="warning" value={kpis.hsp_promedio ?? "—"} unit="HSP" label="Media región" />
                         </IonCol>
                         <IonCol size="4" style={kpiColStyle}>
-                            <KpiCard icon={waterOutline} color="primary" value={kpis.et0Region} unit="mm" label="ET0 región" />
+                            <KpiCard icon={waterOutline} color="primary" value={kpis.et0_region ?? "—"} unit="mm/año" label="ET0 región" />
                         </IonCol>
                         {puedeAdministrar && (
                             <>
@@ -648,60 +718,57 @@ const AdminResumenPage = () => {
             {segmento === 'operacion' && (
                 cargando ? (
                     <>
-                        <SkeletonList title="Proyectos por estado" rows={proyectosPorEstado.length} />
-                        <SkeletonList title="Parcelas por cultivo" rows={porCultivo.length} />
-                        <SkeletonList title="Parcelas por municipio" rows={porMunicipio.length} />
+                        <SkeletonList title="Proyectos por estado" rows={4} />
+                        <SkeletonList title="Parcelas por cultivo" rows={4} />
+                        <SkeletonList title="Altas por mes" rows={3} />
                         <SkeletonList title="Catálogo de componentes" rows={3} />
                     </>
                 ) : (
                     <>
+                        {/* Dona: los estados de un proyecto SÍ son una partición
+                            (un proyecto está en uno y solo uno), que es la única
+                            situación en que un pastel dice algo. */}
                         <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Proyectos por estado</IonLabel>
-                            </IonListHeader>
-                            {proyectosPorEstado.map((e, i) => (
-                                <IonItem key={e.estado} lines={i === proyectosPorEstado.length - 1 ? 'none' : 'full'}>
-                                    <IonLabel>
-                                        <h3>{e.estado}</h3>
-                                        <IonProgressBar value={e.cantidad / totalProyectos} color={e.color} style={{ marginTop: 8 }} />
-                                    </IonLabel>
-                                    <IonNote slot="end" color={e.color} style={{ fontSize: '1.125rem', fontWeight: 700 }}>
-                                        {e.cantidad}
-                                    </IonNote>
-                                </IonItem>
-                            ))}
+                            <Dona datos={proyectosPorEstado} titulo="Proyectos por estado" />
+                        </IonList>
+
+                        {/* Barras y no pastel: un municipio puede tener muchas
+                            parcelas y lo que se compara es entre municipios, no
+                            la parte que cada uno ocupa de un todo. */}
+                        <IonList inset>
+                            <BarrasCategoria
+                                datos={porCultivo}
+                                claveEtiqueta="cultivo"
+                                titulo="Parcelas por cultivo"
+                            />
                         </IonList>
 
                         <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Parcelas por cultivo</IonLabel>
-                            </IonListHeader>
-                            {porCultivo.map((c, i) => (
-                                <IonItem key={c.cultivo} lines={i === porCultivo.length - 1 ? 'none' : 'full'}>
-                                    <IonIcon slot="start" icon={leafOutline} color="success" />
-                                    <IonLabel>
-                                        <h3>{c.cultivo}</h3>
-                                        <IonProgressBar value={c.parcelas / maxCultivo} color="success" style={{ marginTop: 8 }} />
-                                    </IonLabel>
-                                    <IonNote slot="end">{c.parcelas}</IonNote>
-                                </IonItem>
-                            ))}
+                            <BarrasCategoria
+                                datos={porMunicipio}
+                                claveEtiqueta="municipio"
+                                titulo="Parcelas por municipio"
+                            />
                         </IonList>
 
                         <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Parcelas por municipio</IonLabel>
-                            </IonListHeader>
-                            {porMunicipio.map((m, i) => (
-                                <IonItem key={m.municipio} lines={i === porMunicipio.length - 1 ? 'none' : 'full'}>
-                                    <IonIcon slot="start" icon={locationOutline} color="primary" />
-                                    <IonLabel>
-                                        <h3>{m.municipio}</h3>
-                                        <IonProgressBar value={m.parcelas / maxMunicipio} color="primary" style={{ marginTop: 8 }} />
-                                    </IonLabel>
-                                    <IonNote slot="end">{m.parcelas}</IonNote>
-                                </IonItem>
-                            ))}
+                            <Tendencia
+                                titulo="Altas por mes (últimos 12)"
+                                series={[
+                                    { nombre: 'Parcelas', datos: tendencias.parcelas },
+                                    { nombre: 'Proyectos', datos: tendencias.proyectos },
+                                ]}
+                            />
+                        </IonList>
+
+                        <IonList inset>
+                            <Dispersion
+                                titulo="Superficie contra potencia propuesta"
+                                puntos={dispersion.puntos}
+                                regresion={dispersion.regresion}
+                                ejeX="Superficie (ha)"
+                                ejeY="kWp"
+                            />
                         </IonList>
 
                         <IonList inset>
@@ -728,7 +795,6 @@ const AdminResumenPage = () => {
                 )
             )}
 
-            {/* Usuarios: alta / baja (solo admin) */}
             {segmento === 'usuarios' && puedeAdministrar && verEliminadosUsuarios && (
                 cargandoUsuariosElim ? (
                     <SkeletonList title="Usuarios eliminados" rows={2} />
@@ -827,7 +893,7 @@ const AdminResumenPage = () => {
                                     onClick={() => {
                                         if (esUnoMismo || fueraDeAlcance) return;
                                         setErrorAlta(null);
-                                        setEditando(u);
+                                        alternarUsuario(u.id);
                                     }}
                                 >
                                     <IonLabel>
@@ -898,12 +964,12 @@ const AdminResumenPage = () => {
                                     persona a otra, se REHACE y sus campos nacen
                                     con los valores de quien tocaste. */}
                                 <EditarUsuarioPanel
-                                    key={`panel-${u.id}-${editando?.id === u.id ? 'abierto' : 'cerrado'}`}
-                                    usuario={editando?.id === u.id ? u : null}
+                                    key={`panel-${u.id}-${editando.has(u.id) ? 'abierto' : 'cerrado'}`}
+                                    usuario={editando.has(u.id) ? u : null}
                                     rolesAsignables={ROLES_ASIGNABLES}
                                     puedeAsignarAdmin={esAdminReal}
                                     error={errorAlta}
-                                    onCerrar={() => { setEditando(null); setErrorAlta(null); }}
+                                    onCerrar={() => { cerrarUsuario(u.id); setErrorAlta(null); }}
                                     onGuardar={(datos) => guardarUsuario(u, datos)}
                                 />
                             </Fragment>
@@ -965,7 +1031,7 @@ const AdminResumenPage = () => {
                                         {verEliminadosCatalogo ? 'Ver activos' : 'Eliminados'}
                                     </IonButton>
                                     {!verEliminadosCatalogo && (
-                                        <IonButton onClick={() => { setItemCatalogoEditando(null); setModalCatalogoAbierto(true); }}>
+                                        <IonButton onClick={() => setAltaCatalogoAbierta(true)}>
                                             <IonIcon slot="start" icon={addOutline} />
                                             Nuevo
                                         </IonButton>
@@ -987,8 +1053,7 @@ const AdminResumenPage = () => {
                                     detail={false}
                                     onClick={() => {
                                         if (verEliminadosCatalogo) return;
-                                        setItemCatalogoEditando(item);
-                                        setModalCatalogoAbierto(true);
+                                        alternarItemCatalogo(item.id);
                                     }}
                                 >
                                     <IonLabel>
@@ -1074,13 +1139,13 @@ const AdminResumenPage = () => {
                                     modal y tapaba el listado para editar una de
                                     sus filas. */}
                                 <CatalogoItemPanel
-                                    key={`cat-${catalogoRecurso}-${item.id}-${itemCatalogoEditando?.id === item.id ? 'abierto' : 'cerrado'}`}
-                                    abierto={modalCatalogoAbierto && itemCatalogoEditando?.id === item.id}
+                                    key={`cat-${catalogoRecurso}-${item.id}-${itemsCatalogoAbiertos.has(item.id) ? 'abierto' : 'cerrado'}`}
+                                    abierto={itemsCatalogoAbiertos.has(item.id)}
                                     titulo={RECURSOS_CATALOGO[catalogoRecurso].titulo}
                                     campos={RECURSOS_CATALOGO[catalogoRecurso].campos}
                                     item={item}
-                                    onGuardar={guardarItemCatalogo}
-                                    onCerrar={() => { setModalCatalogoAbierto(false); setItemCatalogoEditando(null); }}
+                                    onGuardar={(datos) => guardarItemCatalogo(datos, item)}
+                                    onCerrar={() => cerrarItemCatalogo(item.id)}
                                 />
                             </Fragment>
                             ))}
@@ -1094,13 +1159,13 @@ const AdminResumenPage = () => {
                         propia todavía, así que se despliega al final del
                         listado, que es donde aparecerá el ítem nuevo. */}
                     <CatalogoItemPanel
-                        key={`alta-${catalogoRecurso}-${modalCatalogoAbierto && !itemCatalogoEditando ? 'abierto' : 'cerrado'}`}
-                        abierto={modalCatalogoAbierto && !itemCatalogoEditando}
+                        key={`alta-${catalogoRecurso}-${altaCatalogoAbierta ? 'abierto' : 'cerrado'}`}
+                        abierto={altaCatalogoAbierta}
                         titulo={RECURSOS_CATALOGO[catalogoRecurso].titulo}
                         campos={RECURSOS_CATALOGO[catalogoRecurso].campos}
                         item={null}
-                        onGuardar={guardarItemCatalogo}
-                        onCerrar={() => setModalCatalogoAbierto(false)}
+                        onGuardar={(datos) => guardarItemCatalogo(datos, null)}
+                        onCerrar={() => setAltaCatalogoAbierta(false)}
                     />
                 </>
             )}
@@ -1108,20 +1173,28 @@ const AdminResumenPage = () => {
             {/* Auditoría reciente (solo admin) */}
             {segmento === 'auditoria' && puedeAdministrar && (
                 cargando ? (
-                    <SkeletonList title="Auditoría reciente" rows={auditoria.length} />
+                    <SkeletonList title="Auditoría reciente" rows={6} />
                 ) : (
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Auditoría reciente</IonLabel>
                         </IonListHeader>
+                        {auditoria.length === 0 && (
+                            <IonItem lines="none">
+                                <IonLabel color="medium">Sin movimientos registrados</IonLabel>
+                            </IonItem>
+                        )}
                         {auditoria.map((a, i) => (
-                            <IonItem key={`${a.fecha}-${i}`} lines={i === auditoria.length - 1 ? 'none' : 'full'}>
+                            <IonItem key={`${a.created_at}-${i}`} lines={i === auditoria.length - 1 ? 'none' : 'full'}>
                                 <IonIcon slot="start" icon={timeOutline} color="medium" />
                                 <IonLabel>
                                     <h3>{a.accion}</h3>
-                                    <IonNote>{a.usuario}</IonNote>
+                                    <IonNote>{a.usuario}{a.tabla_afectada ? ` · ${a.tabla_afectada}` : ''}</IonNote>
                                 </IonLabel>
-                                <IonNote slot="end">{a.fecha}</IonNote>
+                                {/* Fecha Y hora: la auditoría del día tiene varias
+                                    entradas y sin la hora no se puede ordenar lo
+                                    que pasó, que es justo para lo que se mira. */}
+                                <IonNote slot="end">{formatoFechaHora(a.created_at)}</IonNote>
                             </IonItem>
                         ))}
                     </IonList>

@@ -27,7 +27,15 @@ RUN pip install --no-cache-dir -r requirements.txt
 # UID/GID 1001 — no-login, sin home directory, sin shell interactivo.
 RUN groupadd --system --gid 1001 appgroup && \
     useradd  --system --uid 1001 --gid appgroup --no-create-home --shell /bin/false appuser && \
-    chown -R appuser:appgroup /app
+    chown -R appuser:appgroup /app && \
+    # Punto de montaje de los PDF generados, creado AQUÍ y con dueño.
+    # Cuando Docker estrena un volumen con nombre, copia el contenido y los
+    # PERMISOS que el directorio tenga en la imagen. Si no existe, lo crea
+    # como root:root y el proceso —que corre como appuser— no puede escribir:
+    # la tarea de Celery reventaba con `Permission denied` justo al guardar,
+    # después de haber construido el PDF entero.
+    mkdir -p /var/lib/simdes/reportes && \
+    chown -R appuser:appgroup /var/lib/simdes
 
 COPY --chown=appuser:appgroup . .
 

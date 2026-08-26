@@ -273,7 +273,16 @@ def init_admin_panel(app):
     # cualquier endpoint que muta estado se rompen con "CSRF token
     # missing" — se detectó justo así en pruebas en vivo. Solo debe
     # proteger las rutas propias que registra Flask-Admin más abajo.
-    for _bp_name in ("auth", "gis", "calculos", "relieve", "parcelas", "catalogo"):
+    # La lista NO se escribe a mano. Estuvo hardcodeada y pasó lo previsible:
+    # al añadir los blueprints `panel` y `reportes` quedaron fuera y sus POST
+    # empezaron a devolver 400 "The CSRF session token is missing" — un error
+    # que además apunta al sitio equivocado (parece del JWT y es de Flask-WTF).
+    # Se deduce del mapa de rutas ya registrado: todo lo que sirve bajo /api/
+    # usa el esquema CSRF del JWT y queda exento; lo que registre Flask-Admin
+    # después, no.
+    _de_api = {r.endpoint.split(".")[0] for r in app.url_map.iter_rules()
+               if r.rule.startswith("/api/") and "." in r.endpoint}
+    for _bp_name in sorted(_de_api):
         _bp = app.blueprints.get(_bp_name)
         if _bp is not None:
             csrf.exempt(_bp)
