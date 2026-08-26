@@ -1,4 +1,15 @@
-"""Panel admin interno de respaldo (`/admin`) — Flask-Admin.
+"""Panel admin interno de respaldo (`/interno`) — Flask-Admin.
+
+── Por qué `/interno` y no `/admin` ────────────────────────────────────────
+Porque `/admin` YA ES una ruta de la app Ionic (su panel de
+administración, el que usa el técnico). Los dos reclamaban la misma URL, y
+en producción eso no es un empate: Nginx manda `/` al frontend, así que
+este panel quedaba INALCANZABLE — se llegaba siempre a la SPA. En
+desarrollo no se notaba porque Flask y Vite escuchan en puertos distintos.
+
+Ahora cada uno tiene la suya, y el reparto queda explícito:
+    /admin    → panel de la app Ionic  (técnico)
+    /interno  → este panel de Flask     (admin)
 
 No sustituye el panel de administración de usuarios de la app (Ionic,
 `AdminResumenPage.jsx` + `/api/auth/admin/usuarios`): ese es lo que ven
@@ -84,7 +95,7 @@ class _AccesoMixin:
 
 class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
     # Exclusivo de admin (nivel_minimo por defecto) — este panel completo
-    # (/admin, Flask) ya NO es territorio de técnico (decisión explícita:
+    # (/interno, Flask) ya NO es territorio de técnico (decisión explícita:
     # el catálogo lo administra desde la app Ionic, no desde aquí — ver
     # las vistas de Catálogo más abajo, que volvieron a admin-only).
     @expose("/")
@@ -292,7 +303,7 @@ class HistorialPrecioAdminView(_AccesoMixin, ModelView):
 
 
 def init_admin_panel(app):
-    """Registra el panel en /admin. Llamar desde create_app() DESPUÉS de
+    """Registra el panel en /interno. Llamar desde create_app() DESPUÉS de
     registrar los blueprints de /api/... (necesita eximirlos, ver abajo)."""
     app.config.setdefault("WTF_CSRF_TIME_LIMIT", None)
     csrf = CSRFProtect(app)
@@ -326,9 +337,14 @@ def init_admin_panel(app):
 
     admin = Admin(
         app,
-        name="SIMDES — Panel interno",
+        name="SIMDES · Panel interno",
         theme=Bootstrap4Theme(swatch="flatly"),
-        index_view=SimdesAdminIndexView(url="/admin"),
+        # `url` y `static_url_path` juntos: sin el segundo, Flask-Admin
+        # sigue sirviendo su CSS/JS bajo /admin/static y en producción eso
+        # se lo lleva el frontend — el panel cargaría sin estilos.
+        url="/interno",
+        static_url_path="/interno/static",
+        index_view=SimdesAdminIndexView(url="/interno"),
     )
     admin.add_view(UsuarioAdminView(Usuario, db.session, name="Usuarios", category="Cuentas"))
     admin.add_view(RolAdminView(Rol, db.session, name="Roles", category="Cuentas"))

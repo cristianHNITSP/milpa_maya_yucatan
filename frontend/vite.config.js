@@ -48,6 +48,14 @@ export default defineConfig({
         target: process.env.VITE_API_TARGET || 'http://localhost:5000',
         changeOrigin: true,
       },
+      // El panel interno de Flask (Flask-Admin). Sin esta entrada, Vite
+      // devolvía su index.html para /interno y el navegador se quedaba en
+      // la app mostrando una pantalla en blanco con la URL cambiada — daba
+      // toda la impresión de funcionar. En producción lo enruta Nginx.
+      '/interno': {
+        target: process.env.VITE_API_TARGET || 'http://localhost:5000',
+        changeOrigin: true,
+      },
       // El socket de avisos en vivo, por el MISMO origen que el resto. Así la
       // cookie de sesión viaja sola en el handshake (el hub la exige) y el
       // `Origin` que llega es el de Vite, que es el que CORS_ORIGINS permite.

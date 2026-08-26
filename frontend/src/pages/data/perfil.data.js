@@ -27,9 +27,20 @@
 //   rutaInicio  — a dónde aterriza este rol al iniciar sesión (antes
 //                 MainTabs.jsx redirigía SIEMPRE a '/map', sin mirar el
 //                 rol — un técnico entraba al mapa en vez de a su panel)
+//   externa     — `rutaInicio` NO es una ruta de esta app: hay que salir
+//                 del SPA con una navegación completa del navegador. Es el
+//                 caso de admin, que aterriza en el panel de Flask
+//                 (/interno). Sin esta marca, el router de Ionic buscaría
+//                 '/interno' entre sus propias rutas, no lo encontraría, y
+//                 dejaría la pantalla en blanco.
 export const ROLES = {
-    superadmin: { label: 'Super administrador', tono: 'primary', administra: true, asignable: false, rutaInicio: '/admin' },
-    admin: { label: 'Administrador', tono: 'primary', administra: true, asignable: true, rutaInicio: '/admin' },
+    // admin y superadmin aterrizan en el panel de FLASK (/interno), no en
+    // el de la app. Es la misma sesión —Flask-Admin lee la misma cookie
+    // JWT que la app—, solo cambia a dónde se entra. La barra final
+    // importa: sin ella Flask responde un 308 y el navegador hace un salto
+    // de más.
+    superadmin: { label: 'Super administrador', tono: 'primary', administra: true, asignable: false, rutaInicio: '/interno/', externa: true },
+    admin: { label: 'Administrador', tono: 'primary', administra: true, asignable: true, rutaInicio: '/interno/', externa: true },
     tecnico: { label: 'Técnico', tono: 'tertiary', administra: true, asignable: true, rutaInicio: '/admin' },
     agricultor: { label: 'Agricultor', tono: 'secondary', administra: false, asignable: true, rutaInicio: '/map' },
     lectura: { label: 'Solo lectura', tono: 'medium', administra: false, asignable: false, rutaInicio: '/map' },
@@ -51,6 +62,10 @@ export const ROLES_ASIGNABLES = Object.keys(ROLES).filter((clave) => ROLES[clave
 // sesión, o un rol que no está en la tabla (no debería pasar, pero un
 // dato inesperado del backend no debe dejar a nadie sin a dónde ir).
 export const rutaInicioPorRol = (rol) => ROLES[rol]?.rutaInicio ?? '/map';
+
+/** ¿Ese aterrizaje está FUERA de la app React? (admin → panel de Flask).
+ *  Quien redirige tiene que salir con `window.location`, no con el router. */
+export const inicioEsExterno = (rol) => Boolean(ROLES[rol]?.externa);
 
 // clave (GET /api/auth/me/resumen) -> tono de la tarjeta.
 export const TONO_RESUMEN = {
