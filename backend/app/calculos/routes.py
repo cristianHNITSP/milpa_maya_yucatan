@@ -120,11 +120,34 @@ def dimensionar():
         lng = request.args.get("lng", type=float)
         area_ha = request.args.get("area_ha", type=float)
         kc = request.args.get("kc", type=float)
+        cultivo_id = request.args.get("cultivo_id", type=int)
         tipo_riego = request.args.get("tipo_riego", default="goteo")
+
+        # El Kc puede venir dado o RESOLVERSE DESDE LA BASE con el cultivo.
+        # Antes solo lo primero: quien llamara a la API tenía que traer el
+        # número ya calculado, y la app lo hace (pondera el kc_medio de cada
+        # cultivo por la superficie de sus celdas), pero cualquier otro
+        # cliente —una prueba, un script, una integración— podía mandar un
+        # Kc inventado y el cálculo lo aceptaba sin más.
+        #
+        # Un `kc` explícito sigue mandando: la app ya trae el ponderado de
+        # una parcela con varios cultivos, que es más fino que el de uno solo.
+        origen_kc = "parametro"
+        if kc is None and cultivo_id is not None:
+            from app.parcelas.models import Cultivo
+            cultivo = db.session.get(Cultivo, cultivo_id)
+            if cultivo is None or cultivo.kc_medio is None:
+                return jsonify({
+                    "error": f"El cultivo {cultivo_id} no existe o no tiene kc_medio registrado",
+                }), 400
+            kc = float(cultivo.kc_medio)
+            origen_kc = f"bd:{cultivo.clave}"
 
         # Validación mínima
         if not area_ha or not kc:
-            return jsonify({"error": "area_ha y kc son requeridos"}), 400
+            return jsonify({
+                "error": "Falta area_ha, y kc o cultivo_id para resolverlo",
+            }), 400
         
         if not municipio_id and (lat is None or lng is None):
             return jsonify({"error": "Se requiere municipio_id o coordenadas (lat, lng)"}), 400
@@ -139,9 +162,28 @@ def dimensionar():
             tipo_riego=tipo_riego
         )
 
+        # De dónde salió cada número que NO es del clima. La eficiencia del
+        # riego y el Kc son los dos parámetros que más mueven el resultado, y
+        # hasta ahora no había forma de saber si venían de la base o de una
+        # constante escrita en el código — que es justo como se coló durante
+        # meses una eficiencia que contradecía a la tabla.
+        from app.calculos.brain import caracteristicas_riego
+        metodo = caracteristicas_riego(tipo_riego)
         return jsonify({
             "status": "success",
-            "simulacion": resultado
+            "simulacion": resultado,
+            "fuentes": {
+                "kc": {"valor": kc, "origen": origen_kc},
+                "riego": {
+                    "clave": tipo_riego,
+                    "nombre": metodo.get("nombre"),
+                    "aprovechamiento": metodo.get("aprovechamiento"),
+                    "presion_m": metodo.get("presion_m"),
+                    # 'bd' o 'respaldo': si algún día sale 'respaldo' es que
+                    # ese método no está dado de alta y conviene sembrarlo.
+                    "origen": metodo.get("origen"),
+                },
+            },
         }), 200
 
     except ValueError as e:

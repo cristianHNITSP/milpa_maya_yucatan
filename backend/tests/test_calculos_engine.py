@@ -31,8 +31,35 @@ def test_calcular_deficit_hidrico_con_lluvia():
 def test_calcular_cdt_goteo():
     # Prof=18m, Goteo (10m), Long=50m, Fric=0.05
     # CDT = 18 + 10 + (50 * 0.05) = 18 + 10 + 2.5 = 30.5
-    cdt = calcular_cdt(profundidad_pozo_m=18.0, tipo_riego="goteo", longitud_tuberia_m=50.0, factor_friccion=0.05)
+    #
+    # La presión entra como NÚMERO, no como la clave del método: la tabla
+    # que traducía "goteo" -> 10.0 vivía dentro de engine.py y era una
+    # tercera copia del catálogo de riego (la buena está en
+    # parcelas.metodo_riego). El cálculo que se comprueba es el mismo y el
+    # resultado esperado no cambia.
+    cdt = calcular_cdt(profundidad_pozo_m=18.0, presion_riego_m=10.0, longitud_tuberia_m=50.0, factor_friccion=0.05)
     assert cdt == 30.5
+
+
+def test_calcular_cdt_sin_presion_usa_el_defecto():
+    """Sin presión no se suma cero: se usa el valor de respaldo.
+
+    Sumar cero propondría una bomba que sube el agua del pozo pero no
+    alcanza la presión que el emisor necesita para funcionar.
+    """
+    assert calcular_cdt(profundidad_pozo_m=18.0, longitud_tuberia_m=50.0,
+                        factor_friccion=0.05) == 30.5
+
+
+def test_calcular_cdt_aspersion_pide_mas_carga():
+    """Misma parcela, mismo pozo: la aspersión necesita más bomba.
+
+    Es la razón de que la presión sea un dato por método y no una
+    constante. 25 m contra 10 m son 15 metros más de carga.
+    """
+    goteo = calcular_cdt(profundidad_pozo_m=18.0, presion_riego_m=10.0)
+    aspersion = calcular_cdt(profundidad_pozo_m=18.0, presion_riego_m=25.0)
+    assert aspersion - goteo == 15.0
 
 def test_calcular_potencia_bombeo_valores_reales():
     # Demanda_mes=900m3 (30m3/dia), CDT=30.5m, HSP=5.0

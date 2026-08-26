@@ -76,6 +76,12 @@ class MetodoRiego(db.Model):
     # Fracción del agua aplicada que de verdad aprovecha el cultivo (0-1) —
     # "cuánto se aprovecha", el dato que hoy no existe en ningún lado.
     aprovechamiento = db.Column(db.Numeric(3, 2), nullable=True)
+    # Presión de trabajo del emisor, en metros de columna de agua: lo que
+    # hay que sumarle a la profundidad del pozo para que gotero o aspersor
+    # funcionen. Vivía en calculos/engine.py::_PRESION_RIEGO, o sea que la
+    # mitad de la caracterización del método estaba en la base y la otra
+    # mitad en el código — y no coincidían.
+    presion_m = db.Column(db.Numeric(5, 2), nullable=True)
     activo = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -91,6 +97,7 @@ class MetodoRiego(db.Model):
             "clave": self.clave,
             "nombre": self.nombre,
             "aprovechamiento": float(self.aprovechamiento) if self.aprovechamiento is not None else None,
+            "presion_m": float(self.presion_m) if self.presion_m is not None else None,
         }
 
     def __repr__(self):

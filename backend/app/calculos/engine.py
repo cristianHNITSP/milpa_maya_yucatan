@@ -13,10 +13,13 @@ _ETA_TRANSPORTE: float = 0.80       # Eficiencia de conducción
 _ETA_PANEL: float = 0.805           # Factor de pérdidas (Temperatura + Suciedad)
 _FACTOR_CONVERSION_KWH: float = 367.0  # Factor volumétrico (m4/kWh)
 
-_PRESION_RIEGO: dict[str, float] = {
-    "goteo": 10.0,
-    "aspersion": 25.0,
-}
+# `_PRESION_RIEGO` vivía aquí como {"goteo": 10.0, "aspersion": 25.0}. Era
+# la TERCERA copia de la caracterización del método de riego —la base, el
+# diccionario de brain.py y esta— y la única que no se podía corregir sin
+# tocar código. Ahora la presión llega como parámetro y su origen es
+# `parcelas.metodo_riego.presion_m`; este módulo vuelve a ser lo que dice
+# ser: funciones puras de ingeniería, sin catálogos dentro.
+_PRESION_RIEGO_DEFECTO: float = 10.0
 
 class ResultadoAgronomico(NamedTuple):
     """Contenedor para balance hídrico mensual."""
@@ -57,12 +60,20 @@ def calcular_deficit_hidrico(
 
 def calcular_cdt(
     profundidad_pozo_m: float,
-    tipo_riego: str = "goteo",
+    presion_riego_m: float | None = None,
     longitud_tuberia_m: float = 50.0,
     factor_friccion: float = 0.05,
 ) -> float:
-    """Carga Dinámica Total (m.c.a)."""
-    presion_riego = _PRESION_RIEGO.get(tipo_riego, 10.0)
+    """Carga Dinámica Total (m.c.a).
+
+    `presion_riego_m` es la presión de trabajo del emisor, en metros de
+    columna de agua. Antes esta función recibía la CLAVE del método de
+    riego y la traducía con una tabla propia; recibir el número la deja
+    como función pura y quita una copia del catálogo (ver arriba).
+    """
+    presion_riego = (
+        presion_riego_m if presion_riego_m is not None else _PRESION_RIEGO_DEFECTO
+    )
     perdidas_friccion = longitud_tuberia_m * factor_friccion
     return round(profundidad_pozo_m + presion_riego + perdidas_friccion, 2)
 

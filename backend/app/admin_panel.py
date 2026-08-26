@@ -143,7 +143,7 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
             Bomba, Controlador, EnlaceProducto, HistorialPrecio, PanelSolar,
             VersionProducto,
         )
-        from app.parcelas.models import Parcela
+        from app.parcelas.models import Cultivo, MetodoRiego, Parcela
         from app.reportes.models import Reporte
 
         def _cuenta(modelo, solo_vivos=True):
@@ -155,6 +155,15 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
             return consulta.scalar() or 0
 
         tarjetas = [
+            # Agronomía primero: son los dos catálogos que MUEVEN el
+            # resultado del dimensionamiento, y hasta ahora no se podían
+            # tocar sin entrar por SQL.
+            {"nombre": "Cultivos y Kc", "url": url_for("cultivo.index_view"),
+             "total": _cuenta(Cultivo, solo_vivos=False),
+             "pie": "coeficiente que usa el cálculo"},
+            {"nombre": "Métodos de riego", "url": url_for("metodoriego.index_view"),
+             "total": _cuenta(MetodoRiego, solo_vivos=False),
+             "pie": "aprovechamiento y presión"},
             {"nombre": "Usuarios", "url": url_for("usuario.index_view"),
              "total": _cuenta(Usuario), "pie": "cuentas activas en el sistema"},
             {"nombre": "Bombas", "url": url_for("bomba.index_view"),
@@ -508,6 +517,48 @@ class VersionProductoAdminView(_SoloLectura):
     column_default_sort = ("creado_en", True)
 
 
+class CultivoAdminView(_AccesoMixin, ModelView):
+    """Cultivos y su coeficiente Kc.
+
+    `kc_medio` es el que consume el dimensionamiento: la app lo pondera por
+    la superficie de cada celda de la parcela y lo manda al cálculo. Un Kc
+    mal puesto aquí desplaza TODO el resultado —déficit, potencia, número
+    de paneles y costo—, así que es de las pocas tablas donde una edición a
+    mano tiene consecuencias inmediatas en lo que se le propone a alguien.
+
+    `parcelas` excluido del formulario: es la relación uno-a-muchos hacia
+    Parcela y Flask-Admin la expondría como un widget editable de todas las
+    parcelas que usan este cultivo, con el mismo riesgo de reasignarlas por
+    accidente que ya se documentó en UsuarioAdminView.
+    """
+    form_excluded_columns = ["parcelas", "created_at"]
+    column_list = ["clave", "nombre", "nombre_cientifico", "kc_inicial",
+                   "kc_medio", "kc_final", "profundidad_raiz_m", "ciclo_dias", "activo"]
+    column_searchable_list = ["clave", "nombre", "nombre_cientifico"]
+    column_filters = ["activo"]
+    column_default_sort = "nombre"
+    can_delete = False
+
+
+class MetodoRiegoAdminView(_AccesoMixin, ModelView):
+    """Métodos de riego, con lo que el cálculo necesita de cada uno.
+
+    `aprovechamiento` (0 a 1) es cuánta del agua aplicada llega a la
+    planta, y `presion_m` la carga que hay que darle al emisor para que
+    funcione. Los dos entran directo al dimensionamiento.
+
+    Estos números vivían ADEMÁS escritos en el código, y no coincidían con
+    los de aquí: el cálculo usaba los del código, así que esta tabla estaba
+    de adorno. Ya no. Editar una fila cambia el resultado del siguiente
+    dimensionamiento, comprobado.
+    """
+    form_excluded_columns = ["parcelas", "created_at"]
+    column_list = ["clave", "nombre", "aprovechamiento", "presion_m", "activo"]
+    column_searchable_list = ["clave", "nombre"]
+    column_default_sort = "clave"
+    can_delete = False
+
+
 def init_admin_panel(app):
     """Registra el panel en /interno. Llamar desde create_app() DESPUÉS de
     registrar los blueprints de /api/... (necesita eximirlos, ver abajo)."""
@@ -543,7 +594,7 @@ def init_admin_panel(app):
         Bomba, PanelSolar, Controlador, HistorialPrecio, EnlaceProducto,
         VersionProducto,
     )
-    from app.parcelas.models import Parcela
+    from app.parcelas.models import Cultivo, MetodoRiego, Parcela
     from app.reportes.models import Reporte
 
     admin = Admin(
@@ -568,6 +619,8 @@ def init_admin_panel(app):
     # Salir, a la vista. Un admin ya no entra a la app Ionic (App.jsx lo
     # trae aquí antes de montar nada), así que sin este enlace el único
     # botón de cerrar sesión quedaba en una app a la que no puede llegar.
+    admin.add_view(CultivoAdminView(Cultivo, db.session, name="Cultivos y Kc", category="Agronomía"))
+    admin.add_view(MetodoRiegoAdminView(MetodoRiego, db.session, name="Métodos de riego", category="Agronomía"))
     admin.add_view(ParcelaAdminView(Parcela, db.session, name="Parcelas", category="Operación"))
     admin.add_view(ProyectoAdminView(ProyectoDimensionamiento, db.session, name="Proyectos", category="Operación"))
     admin.add_view(ReporteAdminView(Reporte, db.session, name="Documentos", category="Operación"))
