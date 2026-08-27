@@ -123,6 +123,18 @@ def dimensionar():
         kc = request.args.get("kc", type=float)
         cultivo_id = request.args.get("cultivo_id", type=int)
         tipo_riego = request.args.get("tipo_riego", default="goteo")
+        # Escenario de supuestos: 'neutro' (prudente, el de omisión) o
+        # 'estudio' (los del informe de Valladolid). Ver calculos/parametros.py.
+        from app.calculos.parametros import escenario_valido
+        escenario = request.args.get("escenario")
+        # Criterio de riego: 1.0 repone todo el déficit del cultivo; menos
+        # es riego de auxilio. Se acota para que un valor raro de la query
+        # no produzca una propuesta absurda.
+        try:
+            fraccion_riego = float(request.args.get("fraccion_riego", 1.0))
+        except (TypeError, ValueError):
+            fraccion_riego = 1.0
+        fraccion_riego = max(0.05, min(1.0, fraccion_riego))
 
         # El Kc puede venir dado o RESOLVERSE DESDE LA BASE con el cultivo.
         # Antes solo lo primero: quien llamara a la API tenía que traer el
@@ -160,8 +172,32 @@ def dimensionar():
             lng=lng,
             kc=kc,
             area_ha=area_ha,
-            tipo_riego=tipo_riego
+            tipo_riego=tipo_riego,
+            escenario=escenario,
+            fraccion_riego=fraccion_riego,
         )
+
+        # El OTRO escenario, para poder enseñar el rango. La diferencia
+        # entre supuestos vale un panel de cinco en el caso de Valladolid, y
+        # esconderla detrás de un número solo es esconder la incertidumbre
+        # en vez de nombrarla.
+        contrario = "estudio" if escenario_valido(escenario) == "neutro" else "neutro"
+        try:
+            alterno = dimensionar_proyecto(
+                municipio_id=municipio_id, lat=lat, lng=lng, kc=kc,
+                area_ha=area_ha, tipo_riego=tipo_riego,
+                escenario=contrario, fraccion_riego=fraccion_riego,
+            )
+            comparacion = {
+                "escenario": contrario,
+                "potencia_fv_kwp": alterno["ingenieria"]["potencia_fv_kwp"],
+                "demanda_max_m3_dia": alterno["ingenieria"]["demanda_max_m3_dia"],
+                "cdt_calculada_m": alterno["hidraulica"]["cdt_calculada_m"],
+            }
+        except Exception:
+            # El contraste es un añadido: si falla, la propuesta principal
+            # sigue sirviendo y no se cae la pantalla por una comparación.
+            comparacion = None
 
         # De dónde salió cada número que NO es del clima. La eficiencia del
         # riego y el Kc son los dos parámetros que más mueven el resultado, y
@@ -173,6 +209,7 @@ def dimensionar():
         return jsonify({
             "status": "success",
             "simulacion": resultado,
+            "comparacion": comparacion,
             "fuentes": {
                 "kc": {"valor": kc, "origen": origen_kc},
                 "riego": {

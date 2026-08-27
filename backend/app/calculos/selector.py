@@ -114,8 +114,15 @@ REGLAS_BOMBA: list[Clausula] = [
             <= float(b.get("fv_max_kwp") or 9_999)
         ),
     ),
-    # Regla 3 — alcance hidráulico real: profundidad_alcanza(B, Ppozo) :-
-    #   profundidad_max_m(B) ≥ Ppozo.
+    # Regla 3 — alcance hidráulico real: carga_alcanza(B, CDT) :-
+    #   profundidad_max_m(B) ≥ CDT.
+    #
+    # Contra la CARGA DINÁMICA TOTAL, no contra la profundidad del pozo.
+    # Comparaba los 45 m de una bomba contra los 18 m del pozo cuando lo
+    # que tiene que vencer son los 45.98 m de carga completa: pozo,
+    # abatimiento, presión del emisor y pérdidas. Aprobaba bombas que no
+    # llegan. Con el criterio correcto siguen quedando 13 candidatas de 26
+    # para el caso de Valladolid, así que el catálogo lo aguanta.
     #
     # ANTES no existía esta regla — `seleccionar_bomba` nunca miraba la
     # profundidad del pozo (ni siquiera llegaba en el contexto), así que una
@@ -127,10 +134,27 @@ REGLAS_BOMBA: list[Clausula] = [
     # profundidad que nunca se confirmó que alcance es exactamente el error
     # que esta regla existe para cerrar.
     Clausula(
-        "profundidad_alcanza",
+        "carga_alcanza",
         lambda b, ctx: (
             b.get("profundidad_max_m") is not None
-            and float(b["profundidad_max_m"]) >= ctx["profundidad_pozo_m"]
+            and float(b["profundidad_max_m"]) >= ctx["carga_requerida_m"]
+        ),
+    ),
+    # Regla 4 — caudal: la bomba tiene que poder ENTREGAR el volumen del
+    # día dentro de las horas de sol, que es la premisa de todo el sistema.
+    #
+    # Es la regla del informe de Valladolid: cruzar el caudal de diseño
+    # contra la carga en la curva del fabricante. Aquí solo se puede
+    # comprobar cuando el catálogo trae `caudal_max_m3h`; hoy ninguna de las
+    # 26 bombas lo tiene, así que la regla deja pasar a las que no lo
+    # declaran en vez de vaciar la lista. En cuanto se llene el dato empieza
+    # a filtrar sola, sin tocar nada más.
+    Clausula(
+        "caudal_alcanza",
+        lambda b, ctx: (
+            b.get("caudal_max_m3h") is None
+            or not ctx.get("caudal_requerido_m3h")
+            or float(b["caudal_max_m3h"]) >= ctx["caudal_requerido_m3h"]
         ),
     ),
 ]
@@ -275,7 +299,8 @@ def seleccionar_componentes(
     controladores: list[dict],
     potencia_hidraulica_w: float,
     potencia_fv_kwp: float,
-    profundidad_pozo_m: float,
+    carga_requerida_m: float,
+    caudal_requerido_m3h: float = 0.0,
 ) -> dict:
     """
     Motor de selección lógica y comercial completo.
@@ -283,10 +308,8 @@ def seleccionar_componentes(
     contexto: dict = {
         "pfv_kwp": potencia_fv_kwp,
         "potencia_hidraulica_w": potencia_hidraulica_w,
-        # Antes NUNCA llegaba al contexto — REGLAS_BOMBA no podía filtrar
-        # por profundidad aunque el parámetro ya se recibiera aquí (ver el
-        # comentario grande junto a "profundidad_alcanza" arriba).
-        "profundidad_pozo_m": profundidad_pozo_m,
+        "carga_requerida_m": carga_requerida_m,
+        "caudal_requerido_m3h": caudal_requerido_m3h,
     }
 
     bomba = seleccionar_bomba(bombas, contexto)

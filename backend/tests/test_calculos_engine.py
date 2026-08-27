@@ -1,76 +1,172 @@
+"""Pruebas del núcleo de ingeniería — funciones puras de `calculos/engine.py`.
+
+Ninguna toca la base: las eficiencias y las pérdidas ya no viven dentro del
+motor, entran como argumento, y eso es justo lo que hace que se puedan
+probar sin levantar nada.
+"""
+import math
+
 import pytest
+
 from app.calculos.engine import (
-    calcular_deficit_hidrico,
     calcular_cdt,
-    calcular_potencia_bombeo
+    calcular_deficit_hidrico,
+    calcular_potencia_bombeo,
+    perdidas_por_friccion,
 )
+from app.calculos.parametros import eficiencia_panel
 
-def test_calcular_deficit_hidrico_basico():
-    # ET0=5mm/dia, Kc=1.0, Prec=0, Area=0.5ha, Ef=0.85
-    # ETc = 5 * 1.0 = 5.0
-    # Pe = 0 * 0.5 = 0
-    # Deficit = 5.0
-    # Demanda = (5.0 / 1000) * 5000 / 0.85 = 29.4117...
-    etc, deficit, demanda = calcular_deficit_hidrico(et0_mm=5.0, kc=1.0, precipitacion_mm=0.0, area_ha=0.5)
-    
-    assert etc == 5.0
-    assert deficit == 5.0
-    assert 29.41 <= demanda <= 29.42
-
-def test_calcular_deficit_hidrico_con_lluvia():
-    # ET0=100mm, Kc=1.0, Prec=100mm, Area=1ha, Ef=1.0
-    # ETc = 100
-    # Pe = 100 * 0.5 = 50
-    # Deficit = 100 - 50 = 50
-    # Demanda = (50 / 1000) * 10000 / 1.0 = 500
-    etc, deficit, demanda = calcular_deficit_hidrico(100.0, 1.0, 100.0, 1.0, eficiencia_riego=1.0)
-    assert etc == 100.0
-    assert deficit == 50.0
-    assert demanda == 500.0
-
-def test_calcular_cdt_goteo():
-    # Prof=18m, Goteo (10m), Long=50m, Fric=0.05
-    # CDT = 18 + 10 + (50 * 0.05) = 18 + 10 + 2.5 = 30.5
-    #
-    # La presión entra como NÚMERO, no como la clave del método: la tabla
-    # que traducía "goteo" -> 10.0 vivía dentro de engine.py y era una
-    # tercera copia del catálogo de riego (la buena está en
-    # parcelas.metodo_riego). El cálculo que se comprueba es el mismo y el
-    # resultado esperado no cambia.
-    cdt = calcular_cdt(profundidad_pozo_m=18.0, presion_riego_m=10.0, longitud_tuberia_m=50.0, factor_friccion=0.05)
-    assert cdt == 30.5
+# Los del escenario neutro (calculos.parametro), para no repetirlos.
+NEUTRO = {
+    "perdida_temperatura": 0.10, "perdida_espectral": 0.03,
+    "perdida_suciedad": 0.10, "perdida_ohmica": 0.01,
+    "perdida_controlador": 0.03,
+}
+ESTUDIO = {**NEUTRO, "perdida_suciedad": 0.04}
 
 
-def test_calcular_cdt_sin_presion_usa_el_defecto():
-    """Sin presión no se suma cero: se usa el valor de respaldo.
+# ── Balance hídrico ────────────────────────────────────────────────────
 
-    Sumar cero propondría una bomba que sube el agua del pozo pero no
-    alcanza la presión que el emisor necesita para funcionar.
+def test_deficit_sin_lluvia_es_la_etc_entera():
+    etc, deficit, demanda = calcular_deficit_hidrico(
+        et0_mm=100.0, kc=1.2, precipitacion_mm=0.0, area_ha=1.0,
+        eficiencia_riego=0.9, lluvia_efectiva=0.5,
+    )
+    assert etc == 120.0
+    assert deficit == 120.0
+    # 120 mm sobre una hectárea son 1200 m³ netos; con 90 % de eficiencia,
+    # hay que bombear 1333.33.
+    assert demanda == pytest.approx(1333.33, abs=0.01)
+
+
+def test_la_lluvia_efectiva_cambia_el_deficit():
+    """El parámetro que separa nuestro criterio del informe de Valladolid."""
+    _, prudente, _ = calcular_deficit_hidrico(
+        100.0, 1.2, 40.0, 1.0, eficiencia_riego=0.9, lluvia_efectiva=0.50)
+    _, optimista, _ = calcular_deficit_hidrico(
+        100.0, 1.2, 40.0, 1.0, eficiencia_riego=0.9, lluvia_efectiva=0.90)
+    assert prudente == 100.0    # 120 − 20
+    assert optimista == 84.0    # 120 − 36
+    assert prudente > optimista
+
+
+def test_riego_de_auxilio_pide_menos_agua():
+    _, total, _ = calcular_deficit_hidrico(
+        100.0, 1.2, 0.0, 1.0, eficiencia_riego=0.9, lluvia_efectiva=0.5)
+    _, auxilio, _ = calcular_deficit_hidrico(
+        100.0, 1.2, 0.0, 1.0, eficiencia_riego=0.9, lluvia_efectiva=0.5,
+        fraccion_riego=0.55)
+    assert auxilio == pytest.approx(total * 0.55, abs=0.01)
+
+
+def test_lluvia_mayor_que_la_demanda_no_da_deficit_negativo():
+    _, deficit, demanda = calcular_deficit_hidrico(
+        50.0, 0.8, 300.0, 1.0, eficiencia_riego=0.9, lluvia_efectiva=0.5)
+    assert deficit == 0.0
+    assert demanda == 0.0
+
+
+# ── Pérdidas de carga: Darcy-Weisbach con Churchill ───────────────────
+
+def test_darcy_reproduce_el_calculo_del_informe():
+    """La instalación real de Valladolid: 24 m de 2" a 43.86 L/min.
+
+    El informe calcula 0.483 m de fricción por Darcy-Weisbach con el factor
+    de Churchill. Antes de esto el sistema decía 1.20 m para esa misma
+    tubería —una regla plana del 5 % por metro— y 2.50 m con su longitud
+    por omisión de 50 m.
     """
-    assert calcular_cdt(profundidad_pozo_m=18.0, longitud_tuberia_m=50.0,
-                        factor_friccion=0.05) == 30.5
+    caudal_m3_h = 43.86 * 60 / 1000        # L/min -> m³/h
+    r = perdidas_por_friccion(caudal_m3_h, longitud_m=24.0, diametro_pulg=2.0,
+                              accesorios={})
+    assert r["friccion_m"] == pytest.approx(0.483, abs=0.01)
+    assert r["velocidad_ms"] == pytest.approx(0.361, abs=0.005)
+    assert r["reynolds"] == pytest.approx(18322, rel=0.01)
 
 
-def test_calcular_cdt_aspersion_pide_mas_carga():
-    """Misma parcela, mismo pozo: la aspersión necesita más bomba.
+def test_los_accesorios_suman_su_carga_de_velocidad():
+    """K·v²/2g — la Te del informe vale 1.7."""
+    caudal_m3_h = 43.86 * 60 / 1000
+    sin_te = perdidas_por_friccion(caudal_m3_h, 24.0, 2.0, accesorios={})
+    con_te = perdidas_por_friccion(caudal_m3_h, 24.0, 2.0, accesorios={"te": 1})
+    v = sin_te["velocidad_ms"]
+    assert con_te["accesorios_m"] == pytest.approx(1.7 * v * v / (2 * 9.8), abs=0.001)
+    assert con_te["total_m"] > sin_te["total_m"]
 
-    Es la razón de que la presión sea un dato por método y no una
-    constante. 25 m contra 10 m son 15 metros más de carga.
+
+def test_regimen_laminar_usa_la_solucion_exacta():
+    """Por debajo de Re 2300, Churchill no aplica: f = 64/Re."""
+    r = perdidas_por_friccion(0.05, longitud_m=24.0, diametro_pulg=2.0, accesorios={})
+    assert r["reynolds"] < 2300
+    assert r["factor_friccion"] == pytest.approx(64.0 / r["reynolds"], rel=0.01)
+
+
+def test_sin_caudal_no_hay_perdidas():
+    r = perdidas_por_friccion(0.0)
+    assert r["total_m"] == 0.0
+    assert r["velocidad_ms"] == 0.0
+
+
+def test_una_tuberia_mas_delgada_pierde_mucha_mas_carga():
+    """La pérdida va con v², y v con 1/D²: el diámetro manda."""
+    caudal = 2.6
+    dos_pulgadas = perdidas_por_friccion(caudal, 24.0, 2.0, accesorios={})
+    una_pulgada = perdidas_por_friccion(caudal, 24.0, 1.0, accesorios={})
+    assert una_pulgada["friccion_m"] > dos_pulgadas["friccion_m"] * 10
+
+
+# ── Carga dinámica total ──────────────────────────────────────────────
+
+def test_cdt_suma_sus_cuatro_terminos():
+    cdt = calcular_cdt(profundidad_pozo_m=20.43, presion_riego_m=21.12,
+                       abatimiento_m=1.0, perdidas_m=0.88)
+    assert cdt == pytest.approx(43.43, abs=0.01)
+
+
+def test_el_abatimiento_entra_en_la_carga():
+    """Faltaba por completo: el espejo de agua baja con la bomba trabajando."""
+    sin_abatimiento = calcular_cdt(20.0, 21.0, abatimiento_m=0.0, perdidas_m=0.5)
+    con_abatimiento = calcular_cdt(20.0, 21.0, abatimiento_m=3.0, perdidas_m=0.5)
+    assert con_abatimiento - sin_abatimiento == pytest.approx(3.0, abs=0.01)
+
+
+# ── Eficiencia del panel ──────────────────────────────────────────────
+
+def test_eficiencia_panel_reproduce_el_0805_del_informe():
+    assert eficiencia_panel(ESTUDIO) == pytest.approx(0.805, abs=0.001)
+
+
+def test_mas_suciedad_baja_la_eficiencia():
+    assert eficiencia_panel(NEUTRO) == pytest.approx(0.7545, abs=0.001)
+    assert eficiencia_panel(NEUTRO) < eficiencia_panel(ESTUDIO)
+
+
+# ── Potencia ──────────────────────────────────────────────────────────
+
+def test_potencia_con_los_valores_del_informe():
+    """Las entradas del informe de Valladolid tienen que dar sus 3.21 paneles.
+
+    V = 14 m³/día, CDT = 45.98 m, HSP = 5.32 h, η del estudio.
     """
-    goteo = calcular_cdt(profundidad_pozo_m=18.0, presion_riego_m=10.0)
-    aspersion = calcular_cdt(profundidad_pozo_m=18.0, presion_riego_m=25.0)
-    assert aspersion - goteo == 15.0
+    _, pfv_kwp = calcular_potencia_bombeo(
+        demanda_m3_mes=14.0 * 30, cdt_m=45.98, hsp=5.32,
+        eta_bomba=0.30, eta_transporte=0.80,
+        eta_panel=eficiencia_panel(ESTUDIO),
+    )
+    paneles = pfv_kwp * 1000 / 530
+    assert paneles == pytest.approx(3.21, abs=0.05)
 
-def test_calcular_potencia_bombeo_valores_reales():
-    # Demanda_mes=900m3 (30m3/dia), CDT=30.5m, HSP=5.0
-    # Eh_kwh = (30 * 30.5) / (367 * 0.30 * 0.80) = 915 / 88.08 = 10.388...
-    # Pfv_kwp = 10.388 / (5.0 * 0.805) = 10.388 / 4.025 = 2.58...
-    ph_w, pfv_kwp = calcular_potencia_bombeo(demanda_m3_mes=900.0, cdt_m=30.5, hsp=5.0, dias_mes=30)
-    
-    assert ph_w > 2000
-    assert 2.5 <= pfv_kwp <= 2.7
 
-def test_calcular_potencia_bombeo_sin_sol():
-    ph_w, pfv_kwp = calcular_potencia_bombeo(900.0, 30.5, hsp=0.0)
+def test_el_escenario_neutro_pide_mas_panel_que_el_del_estudio():
+    comun = dict(demanda_m3_mes=900.0, cdt_m=43.43, hsp=6.24,
+                 eta_bomba=0.30, eta_transporte=0.80)
+    _, prudente = calcular_potencia_bombeo(**comun, eta_panel=eficiencia_panel(NEUTRO))
+    _, optimista = calcular_potencia_bombeo(**comun, eta_panel=eficiencia_panel(ESTUDIO))
+    assert prudente > optimista
+
+
+def test_sin_sol_no_hay_sistema():
+    ph_w, pfv_kwp = calcular_potencia_bombeo(
+        900.0, 30.5, hsp=0.0, eta_bomba=0.30, eta_transporte=0.80, eta_panel=0.8)
     assert ph_w == 0.0
     assert pfv_kwp == 0.0

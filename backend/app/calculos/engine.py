@@ -3,23 +3,23 @@ Núcleo funcional del módulo de cálculo — SIMDES.
 Refactorizado a "Cerebro Dinámico" bajo paradigma funcional y tipado estricto.
 """
 from __future__ import annotations
+import math
 from typing import NamedTuple
 
 # ─────────────────────────────────────────────────────────────
-# Constantes de Ingeniería (Tercer Informe CICY / Estándares Riego)
+# Constantes de Ingeniería
 # ─────────────────────────────────────────────────────────────
-_ETA_BOMBA: float = 0.30            # Eficiencia conjunto motor-bomba (CICY)
-_ETA_TRANSPORTE: float = 0.80       # Eficiencia de conducción
-_ETA_PANEL: float = 0.805           # Factor de pérdidas (Temperatura + Suciedad)
-_FACTOR_CONVERSION_KWH: float = 367.0  # Factor volumétrico (m4/kWh)
+#
+# Las eficiencias y las pérdidas YA NO VIVEN AQUÍ. Salen de
+# `calculos.parametro` y llegan como argumento (ver calculos/parametros.py):
+# eran los números que más movían el resultado y los únicos que no se
+# podían corregir sin desplegar. Este módulo vuelve a ser lo que dice ser,
+# funciones puras de ingeniería.
+#
+# El 367 sí se queda: no es un supuesto, es la conversión entre metros
+# cúbicos por metro de elevación y kilovatios hora — 3600/9.81, física.
+_FACTOR_CONVERSION_KWH: float = 367.0  # m⁴/kWh
 
-# `_PRESION_RIEGO` vivía aquí como {"goteo": 10.0, "aspersion": 25.0}. Era
-# la TERCERA copia de la caracterización del método de riego —la base, el
-# diccionario de brain.py y esta— y la única que no se podía corregir sin
-# tocar código. Ahora la presión llega como parámetro y su origen es
-# `parcelas.metodo_riego.presion_m`; este módulo vuelve a ser lo que dice
-# ser: funciones puras de ingeniería, sin catálogos dentro.
-_PRESION_RIEGO_DEFECTO: float = 10.0
 
 class ResultadoAgronomico(NamedTuple):
     """Contenedor para balance hídrico mensual."""
@@ -43,64 +43,162 @@ def calcular_deficit_hidrico(
     kc: float,
     precipitacion_mm: float,
     area_ha: float,
-    eficiencia_riego: float = 0.85,
+    eficiencia_riego: float,
+    lluvia_efectiva: float,
+    fraccion_riego: float = 1.0,
 ) -> tuple[float, float, float]:
-    """
-    Balance hídrico con Tropicalización (50% lluvia útil en suelo kárstico).
-    deficit_mm = max(0.0, ETc - Pe).
+    """Balance hídrico del mes. `deficit_mm = max(0, ETc − Pe)`.
+
+    `eficiencia_riego` y `lluvia_efectiva` son OBLIGATORIOS a propósito.
+    Los dos tenían valor por defecto —0.85 y un 0.50 escrito dentro— y ese
+    0.85 era una tercera copia de la eficiencia del método de riego, que
+    ya vive en `parcelas.metodo_riego.aprovechamiento`. Un valor por
+    defecto aquí es una copia esperando a divergir.
+
+    `fraccion_riego` es el criterio: 1.0 repone todo el déficit,
+    valores menores son riego de auxilio (ver Parcela.criterio_riego).
     """
     etc_mm = et0_mm * kc
-    pe_mm = precipitacion_mm * 0.50  # 50% Efectiva (CICY/Yucatán)
-    deficit_mm = max(0.0, etc_mm - pe_mm)
-    
+    pe_mm = precipitacion_mm * lluvia_efectiva
+    deficit_mm = max(0.0, etc_mm - pe_mm) * fraccion_riego
+
     area_m2 = area_ha * 10_000.0
     demanda_m3 = (deficit_mm / 1_000.0) * area_m2 / eficiencia_riego
-    
+
     return round(etc_mm, 2), round(deficit_mm, 2), round(demanda_m3, 2)
+
+# Conducción por omisión, para quien no sepa qué manguera tiene. Son los
+# valores de la instalación de Valladolid, que es la única medida que
+# tenemos: 24 m de manguera de 2" y una unión tipo "Te". Van marcados como
+# supuesto en la propuesta, no como dato.
+LONGITUD_TUBERIA_DEFECTO: float = 24.0
+DIAMETRO_TUBERIA_DEFECTO_PULG: float = 2.0
+ACCESORIOS_DEFECTO: dict[str, int] = {"te": 1}
+
+# Factor K de pérdida local por accesorio. El 1.7 de la "Te" es el del
+# informe; el resto son los valores habituales de manual.
+FACTOR_K: dict[str, float] = {
+    "te": 1.7, "codo_90": 0.9, "codo_45": 0.4,
+    "valvula_compuerta": 0.2, "valvula_globo": 10.0, "check": 2.5,
+}
+
+GRAVEDAD: float = 9.8                    # m/s²
+VISCOSIDAD_CINEMATICA: float = 1e-6      # m²/s, agua a 25 °C
+PULGADA_EN_M: float = 0.0254
+
+
+def perdidas_por_friccion(
+    caudal_m3_h: float,
+    longitud_m: float = LONGITUD_TUBERIA_DEFECTO,
+    diametro_pulg: float = DIAMETRO_TUBERIA_DEFECTO_PULG,
+    accesorios: dict[str, int] | None = None,
+) -> dict:
+    """Pérdida de carga por Darcy-Weisbach, con Churchill y accesorios.
+
+    Antes esto era `longitud × 0.05` — un cinco por ciento por metro, sin
+    diámetro, sin caudal y sin velocidad. No es una pérdida de carga: es un
+    número puesto a mano, y estaba en TODOS los cálculos que ha hecho el
+    sistema, porque nadie sobrescribía nunca esos dos valores por defecto.
+    Para la tubería real de Valladolid daba 1.20 m donde la física da 0.48.
+
+        v  = Q / A                       velocidad media
+        Re = v·D/ν                       Reynolds
+        f  = 1.8·[log₁₀(Re/7)]⁻²         Churchill, pared lisa
+        hf = f·L·v²/(2·D·g)              Darcy-Weisbach
+        hl = Σ K·v²/(2g)                 accesorios
+
+    Churchill en su forma simplificada vale para régimen turbulento en
+    pared lisa, que es el caso de la manguera de polietileno del riego.
+    Por debajo de Re ≈ 2300 el flujo es laminar y la expresión deja de
+    tener sentido; ahí se usa f = 64/Re, que es la solución exacta.
+
+    Devuelve el desglose, no un número: la propuesta tiene que poder decir
+    de dónde salió cada metro.
+    """
+    if caudal_m3_h <= 0 or diametro_pulg <= 0:
+        return {"friccion_m": 0.0, "accesorios_m": 0.0, "total_m": 0.0,
+                "velocidad_ms": 0.0, "reynolds": 0.0, "factor_friccion": 0.0}
+
+    diametro_m = diametro_pulg * PULGADA_EN_M
+    area_m2 = math.pi * (diametro_m / 2.0) ** 2
+    velocidad = (caudal_m3_h / 3600.0) / area_m2
+    reynolds = velocidad * diametro_m / VISCOSIDAD_CINEMATICA
+
+    if reynolds < 2300:
+        factor = 64.0 / reynolds if reynolds > 0 else 0.0
+    else:
+        factor = 1.8 * (math.log10(reynolds / 7.0)) ** -2
+
+    carga_velocidad = velocidad ** 2 / (2 * GRAVEDAD)
+    hf = factor * longitud_m * velocidad ** 2 / (2 * diametro_m * GRAVEDAD)
+    k_total = sum(
+        FACTOR_K.get(tipo, 0.0) * cantidad
+        for tipo, cantidad in (accesorios if accesorios is not None
+                               else ACCESORIOS_DEFECTO).items()
+    )
+    hl = k_total * carga_velocidad
+
+    return {
+        "friccion_m": round(hf, 3),
+        "accesorios_m": round(hl, 3),
+        "total_m": round(hf + hl, 3),
+        "velocidad_ms": round(velocidad, 3),
+        "reynolds": round(reynolds, 0),
+        "factor_friccion": round(factor, 4),
+    }
+
 
 def calcular_cdt(
     profundidad_pozo_m: float,
-    presion_riego_m: float | None = None,
-    longitud_tuberia_m: float = 50.0,
-    factor_friccion: float = 0.05,
+    presion_riego_m: float,
+    abatimiento_m: float = 0.0,
+    perdidas_m: float = 0.0,
 ) -> float:
     """Carga Dinámica Total (m.c.a).
 
-    `presion_riego_m` es la presión de trabajo del emisor, en metros de
-    columna de agua. Antes esta función recibía la CLAVE del método de
-    riego y la traducía con una tabla propia; recibir el número la deja
-    como función pura y quita una copia del catálogo (ver arriba).
+        CDT = nivel estático + abatimiento + presión de riego + pérdidas
+
+    Los cuatro términos entran como número. El abatimiento —cuánto baja el
+    espejo de agua con la bomba trabajando— faltaba por completo; las
+    pérdidas ahora vienen de `perdidas_por_friccion`, no de un porcentaje.
+
+    Medido sobre el caso de Valladolid: el nivel estático y la presión de
+    riego son el 96 % de la CDT. El abatimiento y la fricción, el 4 %
+    restante — que es rigor, no impacto.
     """
-    presion_riego = (
-        presion_riego_m if presion_riego_m is not None else _PRESION_RIEGO_DEFECTO
+    return round(
+        profundidad_pozo_m + abatimiento_m + presion_riego_m + perdidas_m, 2
     )
-    perdidas_friccion = longitud_tuberia_m * factor_friccion
-    return round(profundidad_pozo_m + presion_riego + perdidas_friccion, 2)
+
 
 def calcular_potencia_bombeo(
     demanda_m3_mes: float,
     cdt_m: float,
     hsp: float,
+    eta_bomba: float,
+    eta_transporte: float,
+    eta_panel: float,
     dias_mes: int = 30,
 ) -> tuple[float, float]:
-    """
-    Calcula potencia hidráulica (W) y fotovoltaica (kWp).
-    Basado en el factor 367 y eficiencias CICY.
+    """Potencia hidráulica (W) y fotovoltaica (kWp) del mes.
+
+    Las tres eficiencias entran como argumento; ver la cabecera del módulo.
     """
     if hsp <= 0 or dias_mes <= 0:
         return 0.0, 0.0
 
     vol_diario_m3 = demanda_m3_mes / dias_mes
-    
-    # Eh (kWh) = (V * CDT) / (367 * n_bomba * n_transporte)
+
+    # Eh (kWh) = (V * CDT) / (367 * η_bomba * η_transporte)
     eh_kwh = (vol_diario_m3 * cdt_m) / (
-        _FACTOR_CONVERSION_KWH * _ETA_BOMBA * _ETA_TRANSPORTE
+        _FACTOR_CONVERSION_KWH * eta_bomba * eta_transporte
     )
-    
-    # Pfv (kWp) = Eh / (HSP * n_panel)
-    pfv_kwp = eh_kwh / (hsp * _ETA_PANEL)
-    
-    # Ph (W) = (Pfv * 1000) * n_panel (Potencia hidráulica de diseño)
-    ph_w = (pfv_kwp * 1_000.0) * _ETA_PANEL
-    
+
+    # Pfv (kWp) = Eh / (HSP * η_panel)
+    pfv_kwp = eh_kwh / (hsp * eta_panel)
+
+    # Ph (W) = (Pfv * 1000) * η_panel — potencia de diseño en la entrada
+    # del conjunto, que es la que el selector compara contra el catálogo.
+    ph_w = (pfv_kwp * 1_000.0) * eta_panel
+
     return round(ph_w, 2), round(pfv_kwp, 3)

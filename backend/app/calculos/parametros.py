@@ -1,0 +1,91 @@
+"""
+Lectura de los parámetros de ingeniería — SIMDES.
+
+`engine.py` no consulta la base: sigue siendo funciones puras a las que
+se les pasan los números. Quien los va a buscar es esto, y quien los pasa
+es `brain.py`, igual que ya hace con el método de riego.
+
+El respaldo existe para un solo caso: que la tabla esté vacía porque la
+migración no ha corrido todavía. Fuera de ahí, si un parámetro falta hay
+que verlo, no taparlo — por eso el respaldo lleva los MISMOS valores que
+siembra la migración y no otros: si algún día divergen, la diferencia
+sería invisible, que es exactamente el problema que este módulo existe
+para resolver.
+"""
+from __future__ import annotations
+
+from app import db
+from app.calculos.modelos_parametro import (
+    ESCENARIOS, ESCENARIO_POR_DEFECTO, ParametroIngenieria,
+)
+
+# Espejo de la semilla de la migración d5f1a83c62e7. Ver el docstring.
+_RESPALDO = {
+    "neutro": {
+        "lluvia_efectiva": 0.50, "perdida_temperatura": 0.10,
+        "perdida_espectral": 0.03, "perdida_suciedad": 0.10,
+        "perdida_ohmica": 0.01, "perdida_controlador": 0.03,
+        "eta_bomba": 0.30, "eta_transporte": 0.80,
+        "abatimiento_pozo_m": 1.00, "kp_cubeta": 0.85,
+    },
+    "estudio": {
+        "lluvia_efectiva": 0.90, "perdida_temperatura": 0.10,
+        "perdida_espectral": 0.03, "perdida_suciedad": 0.04,
+        "perdida_ohmica": 0.01, "perdida_controlador": 0.03,
+        "eta_bomba": 0.30, "eta_transporte": 0.80,
+        "abatimiento_pozo_m": 1.00, "kp_cubeta": 0.85,
+    },
+}
+
+
+def escenario_valido(escenario: str | None) -> str:
+    """Un escenario desconocido cae al neutro en vez de reventar: llega de
+    la query string, o sea de fuera."""
+    return escenario if escenario in ESCENARIOS else ESCENARIO_POR_DEFECTO
+
+
+def cargar(escenario: str | None = None) -> dict:
+    """Todos los parámetros de un escenario, más de dónde salieron.
+
+    Devuelve un dict plano de clave -> float, con dos añadidos:
+      `escenario`  cuál se usó de verdad
+      `origen`     'bd' o 'respaldo', para que la respuesta lo pueda decir
+    """
+    esc = escenario_valido(escenario)
+    try:
+        filas = ParametroIngenieria.query.filter_by(escenario=esc).all()
+    except Exception:
+        # Sin base disponible (una prueba unitaria, por ejemplo).
+        filas = []
+
+    if not filas:
+        return {**_RESPALDO[esc], "escenario": esc, "origen": "respaldo"}
+
+    valores = {f.clave: float(f.valor) for f in filas}
+    # Una clave que falte en la tabla se completa del respaldo, sin fallar,
+    # pero el origen deja de ser 'bd' a secas para que se note.
+    faltan = set(_RESPALDO[esc]) - set(valores)
+    for clave in faltan:
+        valores[clave] = _RESPALDO[esc][clave]
+    return {
+        **valores,
+        "escenario": esc,
+        "origen": "bd" if not faltan else f"bd+respaldo ({', '.join(sorted(faltan))})",
+    }
+
+
+def eficiencia_panel(p: dict) -> float:
+    """η_FV a partir de sus cinco pérdidas.
+
+    Antes era el número 0.805 ya multiplicado, escrito en engine.py. Así
+    no se podía mover una sola pérdida sin recalcular a mano el producto —
+    y la que hay que mover es la suciedad, que es la que separa un techo
+    con limpieza de una parcela con deshierbe.
+    """
+    return (
+        (1 - p["perdida_temperatura"])
+        * (1 - p["perdida_espectral"])
+        * (1 - p["perdida_suciedad"])
+        * (1 - p["perdida_ohmica"])
+        * (1 - p["perdida_controlador"])
+    )
