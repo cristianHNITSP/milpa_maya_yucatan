@@ -14,6 +14,8 @@
 // Los suscriptores viven en un Map de tipo → Set de funciones. Set y no array
 // para que desuscribirse sea O(1) y para que el mismo callback registrado dos
 // veces no se llame dos veces.
+import { notificarSesionRevocada } from './apiCliente';
+
 const suscriptores = new Map();
 
 let socket = null;
@@ -82,8 +84,21 @@ function conectar() {
     repartir(mensaje.tipo, mensaje.payload || {});
   };
 
-  socket.onclose = () => {
+  socket.onclose = (evento) => {
     socket = null;
+    // 1008 con este motivo lo manda el HUB cuando cerraron esta sesión desde
+    // otro dispositivo (hub/servidor.py::_cerrar_sesiones). Reintentar sería
+    // aporrear la puerta con una llave que acaban de cambiar: el handshake
+    // rechazaría cada intento. Quien avisa a la app de que se acabó es el
+    // 401 de la primera petición HTTP (utils/apiCliente.js), y ese camino
+    // ya manda al login.
+    if (evento?.code === 1008 && evento?.reason === 'sesion cerrada') {
+      clearTimeout(reintento);
+      // Y se avisa YA, sin esperar a que la persona pulse algo: el socket
+      // se entera antes que nadie de que la sesión se acabó.
+      notificarSesionRevocada();
+      return;
+    }
     programarReintento();
   };
 

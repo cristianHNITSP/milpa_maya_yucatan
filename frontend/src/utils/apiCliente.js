@@ -86,6 +86,50 @@ function refrescarSesion() {
     return refrescoEnCurso;
 }
 
+
+// ── Sesión terminada ───────────────────────────────────────────────────────
+//
+// Un 401 que sobrevive al reintento de refresco no es un tropiezo: es que
+// esta sesión ya no vale. Pasaba —comprobado— que la app se quedaba dentro:
+// cada pantalla enseñaba su propio aviso rojo al fallar su consulta y la
+// persona seguía viendo botones que ya no hacían nada, sin que nadie la
+// mandara al login.
+//
+// Se avisa desde AQUÍ, que es el único sitio por el que pasan todas las
+// peticiones, y una sola vez: si cinco consultas caen a la vez con 401,
+// el usuario merece un aviso, no cinco. La bandera se levanta al volver a
+// entrar (`sesionRecuperada`, lo llama AuthContext tras un login bueno).
+const oyentes = new Set();
+let yaAvisado = false;
+
+/** Se llama cuando la sesión deja de valer. Devuelve cómo darse de baja. */
+export function alTerminarSesion(oyente) {
+    oyentes.add(oyente);
+    return () => oyentes.delete(oyente);
+}
+
+/** Tras un login bueno: vuelve a armar el aviso para la próxima vez. */
+export function sesionRecuperada() {
+    yaAvisado = false;
+}
+
+/** Lo llama también el socket de avisos: el hub cierra con 1008 cuando
+ *  cerraron esta sesión desde otro dispositivo, y así el aviso sale EN EL
+ *  ACTO en vez de esperar a que la persona pulse algo. */
+export function notificarSesionRevocada() {
+    avisarSesionTerminada({ data: { codigo: 'sesion_revocada' } });
+}
+
+function avisarSesionTerminada(error) {
+    if (yaAvisado) return;
+    yaAvisado = true;
+    // `codigo` lo pone el backend (revoked_token_loader en app/__init__.py):
+    // distingue "te cerraron la sesión" de "se te venció", que para quien
+    // está delante no son lo mismo.
+    const revocada = error?.data?.codigo === 'sesion_revocada';
+    for (const oyente of oyentes) oyente({ revocada, error });
+}
+
 /**
  * Envuelve `fetch` con lo que TODA petición a esta API necesita:
  *   · `credentials: 'include'` — manda las cookies de sesión.
@@ -116,8 +160,13 @@ export async function apiFetch(ruta, opciones = {}) {
         if (error.status !== 401 || RUTAS_SIN_REINTENTO.has(ruta)) throw error;
         try {
             await refrescarSesion();
-        } catch {
-            throw error; // el refresh falló (sin red, o sesión de verdad vencida) — se reporta el 401 original
+        } catch (fallo) {
+            // El refresh también falló: esta sesión se acabó de verdad. Se
+            // reporta el 401 original a quien llamó —para que su pantalla
+            // haga lo suyo— pero ADEMÁS se avisa a la app, que es la que
+            // tiene que sacar a la persona de aquí.
+            avisarSesionTerminada(fallo?.status === 401 ? fallo : error);
+            throw error;
         }
         return crudo(ruta, opciones);
     }

@@ -3,7 +3,7 @@ import os
 import re
 import sys
 
-from flask import Flask
+from flask import Flask, jsonify
 from flask_compress import Compress
 from flask_caching import Cache
 from flask_cors import CORS
@@ -205,11 +205,52 @@ def create_app(env: str | None = None) -> Flask:
     # ── JWT Blocklist — OWASP A07 ─────────────────────────────────────────────
     # Permite revocar access tokens al instante (logout, cambio de password).
     # El callback se consulta en cada request protegido por @jwt_required.
+    #
+    # DOS motivos para rechazar un token, no uno:
+    #
+    #   1. su `jti` está en la blocklist — es el logout de ESTE dispositivo;
+    #   2. su sesión (`sid`) está revocada — la cerraron desde OTRO.
+    #
+    # El segundo faltaba, y sin él "cerrar sesión" en un dispositivo no
+    # cerraba nada en el otro: `DELETE /api/auth/sessions/<id>` marcaba
+    # `Sesion.revocada = True` y ahí se quedaba la marca, sin que ningún
+    # sitio la leyera. Comprobado antes de arreglarlo: tras cerrarla desde
+    # otro dispositivo, el cerrado seguía leyendo (200), CREANDO parcelas
+    # (201) y —lo peor— renovando sus tokens (200), o sea que tampoco se
+    # caía solo al expirar el access token. La sesión no se cerraba nunca.
+    #
+    # Va aquí y no en cada ruta porque este callback lo consulta
+    # flask-jwt-extended en TODO token verificado, el de acceso y el de
+    # refresco: un solo sitio que no se puede olvidar de cubrir uno.
     @jwt.token_in_blocklist_loader
     def _check_blocklist(jwt_header, jwt_payload):
-        from app.auth.models import TokenBlocklist
+        from app.auth.models import Sesion, TokenBlocklist
         jti = jwt_payload["jti"]
-        return db.session.query(TokenBlocklist.id).filter_by(jti=jti).first() is not None
+        if db.session.query(TokenBlocklist.id).filter_by(jti=jti).first() is not None:
+            return True
+
+        # Búsqueda por clave primaria: es un índice, no un recorrido. Los
+        # tokens viejos sin `sid` (emitidos antes de que existiera la tabla
+        # de sesiones) siguen valiendo hasta que expiren — no hay sesión que
+        # consultar, y tumbarlos aquí sería echar a todo el mundo en el
+        # despliegue.
+        sid = jwt_payload.get("sid")
+        if sid is None:
+            return False
+        return db.session.query(Sesion.id).filter(
+            Sesion.id == sid, Sesion.revocada.is_(True),
+        ).first() is not None
+
+    # Un 401 no dice lo mismo que otro. "No has entrado" y "te sacaron de
+    # aquí" son dos cosas distintas para quien está delante, y la app las
+    # trata distinto: la segunda cierra la sesión y avisa en vez de dejar a
+    # la persona pulsando botones que ya no funcionan.
+    @jwt.revoked_token_loader
+    def _token_revocado(jwt_header, jwt_payload):
+        return jsonify({
+            "error": "Tu sesión se cerró. Vuelve a entrar para continuar.",
+            "codigo": "sesion_revocada",
+        }), 401
     # Swagger (OpenAPI 3.0) — sólo si está habilitado (Dev=True, Prod=opt-in)
     if app.config.get("ENABLE_SWAGGER", app.config.get("DEBUG", False)):
         from .swagger_spec import swagger_template, swagger_config
@@ -277,6 +318,17 @@ def create_app(env: str | None = None) -> Flask:
             "app.audit.models",
         ]:
             importlib.import_module(_mod)
+
+        # El guion largo NO llega a la base, venga de donde venga (§3.1 del
+        # sistema de diseño). Va aquí, sobre el ORM, y no en los esquemas de
+        # marshmallow: así cubre también el panel interno, los scripts, el seed
+        # y las tareas de Celery, que escriben por el ORM sin pasar por una
+        # ruta validada. Se registró una migración para limpiar el histórico y
+        # aun así volvieron a entrar seis filas nuevas — una migración arregla
+        # el pasado, no el próximo INSERT. Ver app/common/texto.py.
+        from app.common.texto import registrar_normalizacion_texto
+
+        registrar_normalizacion_texto()
 
     # Blueprints
     from app.auth.routes import auth_bp
