@@ -1,9 +1,11 @@
+from datetime import datetime, timezone
+
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from marshmallow import ValidationError
 
 from app import db
-from app.parcelas.models import Cultivo, MetodoRiego
+from app.parcelas.models import Cultivo, MetodoRiego, Parcela, ParcelaCelda
 from app.parcelas.schemas import (
     CultivoCreateSchema, CultivoUpdateSchema,
     MetodoRiegoCreateSchema, MetodoRiegoUpdateSchema,
@@ -19,6 +21,109 @@ _metodo_create = MetodoRiegoCreateSchema()
 _metodo_update = MetodoRiegoUpdateSchema()
 
 parcelas_bp = Blueprint("parcelas", __name__)
+
+
+# ---------------------------------------------------------------------------
+# Papelera de los catálogos agronómicos
+# ---------------------------------------------------------------------------
+#
+# Tres estados, no dos, porque son tres cosas distintas:
+#
+#   activo=False   se retira del selector — nadie más lo elige al trazar una
+#                  parcela — pero sigue a la vista de quien administra y las
+#                  parcelas que ya lo usan lo siguen teniendo.
+#   deleted_at     papelera: desaparece también de la administración. Se
+#                  recupera entero, con su Kc o su aprovechamiento intactos.
+#   /permanente    ya no existe. Solo desde la papelera, y solo si nada lo
+#                  referencia.
+#
+# El orden importa: un método que todavía usan parcelas ajenas no se puede
+# borrar de verdad, y decirlo con un número ("3 parcelas lo usan") es más
+# útil que un 500 con violación de llave foránea.
+
+
+def _sin_papelera(consulta, modelo):
+    """Aplica el filtro de papelera según `?eliminados=1`."""
+    if request.args.get("eliminados") == "1":
+        return consulta.filter(modelo.deleted_at.isnot(None))
+    return consulta.filter(modelo.deleted_at.is_(None))
+
+
+def _referencias_de(modelo, registro_id: int) -> int:
+    """Cuántas filas apuntan a este registro.
+
+    Las FK son NO ACTION (ver migración a4d9f1c37b52): borrar una fila
+    referenciada revienta en la base. Se cuenta antes para responder 409 con
+    la razón en vez de un 500 sin explicación.
+    """
+    if modelo is Cultivo:
+        return (Parcela.query.filter_by(cultivo_id=registro_id).count()
+                + ParcelaCelda.query.filter_by(cultivo_id=registro_id).count())
+    return Parcela.query.filter_by(metodo_riego_id=registro_id).count()
+
+
+def _a_papelera(modelo, registro_id, clave_json, accion, tabla):
+    registro = db.session.get(modelo, registro_id)
+    if registro is None or registro.deleted_at is not None:
+        return jsonify({"error": "No encontrado"}), 404
+
+    antes = registro.to_dict()
+    registro.deleted_at = datetime.now(timezone.utc)
+    # Se desactiva junto con el borrado: mientras está en la papelera no
+    # tiene por qué seguir siendo elegible si alguien la restaura sin
+    # mirar. Restaurar lo devuelve a la lista, desactivado, y reactivarlo
+    # es un paso aparte y consciente.
+    registro.activo = False
+    log_accion(accion=accion, tabla_afectada=tabla, registro_id=registro.id,
+               usuario_id=int(get_jwt_identity()),
+               datos_antes=antes, datos_despues=registro.to_dict())
+    db.session.commit()
+    return jsonify({clave_json: registro.to_dict()}), 200
+
+
+def _restaurar(modelo, registro_id, clave_json, accion, tabla):
+    registro = db.session.get(modelo, registro_id)
+    if registro is None:
+        return jsonify({"error": "No encontrado"}), 404
+    if registro.deleted_at is None:
+        return jsonify({"error": "No está en la papelera"}), 400
+
+    antes = registro.to_dict()
+    registro.deleted_at = None
+    log_accion(accion=accion, tabla_afectada=tabla, registro_id=registro.id,
+               usuario_id=int(get_jwt_identity()),
+               datos_antes=antes, datos_despues=registro.to_dict())
+    db.session.commit()
+    return jsonify({clave_json: registro.to_dict()}), 200
+
+
+def _permanente(modelo, registro_id, accion, tabla, sustantivo):
+    registro = db.session.get(modelo, registro_id)
+    if registro is None:
+        return jsonify({"error": "No encontrado"}), 404
+    if registro.deleted_at is None:
+        # Nadie salta el paso intermedio por accidente: primero papelera.
+        return jsonify({
+            "error": f"Primero manda el {sustantivo} a la papelera.",
+        }), 400
+
+    usos = _referencias_de(modelo, registro_id)
+    if usos:
+        return jsonify({
+            "error": (
+                f"No se puede borrar: {usos} "
+                f"{'parcela lo usa' if usos == 1 else 'parcelas lo usan'}. "
+                f"Déjalo en la papelera o desactívalo."
+            ),
+            "referencias": usos,
+        }), 409
+
+    antes = registro.to_dict()
+    log_accion(accion=accion, tabla_afectada=tabla, registro_id=registro.id,
+               usuario_id=int(get_jwt_identity()), datos_antes=antes)
+    db.session.delete(registro)
+    db.session.commit()
+    return jsonify({"eliminado": True, "id": registro_id}), 200
 
 
 # ---------------------------------------------------------------------------
@@ -43,7 +148,7 @@ def listar_cultivos():
         # Sin `activo=True` fijo: la pantalla de administración necesita ver
         # también los retirados para poder reactivarlos. El pintor de mecates
         # no manda el parámetro y sigue recibiendo solo los activos.
-        consulta = Cultivo.query
+        consulta = _sin_papelera(Cultivo.query, Cultivo)
         if request.args.get("todos") != "1":
             consulta = consulta.filter_by(activo=True)
         cultivos, meta = paginar(consulta.order_by(Cultivo.nombre))
@@ -65,7 +170,7 @@ def listar_metodos_riego():
           description: OK
     """
     try:
-        consulta = MetodoRiego.query
+        consulta = _sin_papelera(MetodoRiego.query, MetodoRiego)
         if request.args.get("todos") != "1":
             consulta = consulta.filter_by(activo=True)
         metodos, meta = paginar(consulta.order_by(MetodoRiego.nombre))
@@ -95,6 +200,10 @@ def editar_cultivo(cultivo_id: int):
     cultivo = db.session.get(Cultivo, cultivo_id)
     if cultivo is None:
         return jsonify({"error": "Cultivo no encontrado"}), 404
+    if cultivo.deleted_at is not None:
+        # Editar algo que está en la papelera es editar algo que ya no
+        # existe para nadie más. Primero se restaura.
+        return jsonify({"error": "Está en la papelera. Restáuralo primero."}), 409
 
     data = request.get_json(silent=True) or {}
     try:
@@ -123,8 +232,13 @@ def crear_cultivo():
         data = _cultivo_create.load(data)
     except ValidationError as err:
         return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
-    if Cultivo.query.filter_by(clave=data["clave"]).first():
-        return jsonify({"error": "Ya existe un cultivo con esa clave"}), 409
+    existente = Cultivo.query.filter_by(clave=data["clave"]).first()
+    if existente is not None:
+        return jsonify({"error": (
+            "Ya existe un cultivo con esa clave, en la papelera. Restáuralo."
+            if existente.deleted_at is not None
+            else "Ya existe un cultivo con esa clave"
+        )}), 409
 
     cultivo = Cultivo(**data)
     db.session.add(cultivo)
@@ -143,6 +257,10 @@ def editar_metodo_riego(metodo_id: int):
     metodo = db.session.get(MetodoRiego, metodo_id)
     if metodo is None:
         return jsonify({"error": "Método de riego no encontrado"}), 404
+    if metodo.deleted_at is not None:
+        # Editar algo que está en la papelera es editar algo que ya no
+        # existe para nadie más. Primero se restaura.
+        return jsonify({"error": "Está en la papelera. Restáuralo primero."}), 409
 
     data = request.get_json(silent=True) or {}
     try:
@@ -171,8 +289,13 @@ def crear_metodo_riego():
         data = _metodo_create.load(data)
     except ValidationError as err:
         return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
-    if MetodoRiego.query.filter_by(clave=data["clave"]).first():
-        return jsonify({"error": "Ya existe un método con esa clave"}), 409
+    existente = MetodoRiego.query.filter_by(clave=data["clave"]).first()
+    if existente is not None:
+        return jsonify({"error": (
+            "Ya existe un método con esa clave, en la papelera. Restáuralo."
+            if existente.deleted_at is not None
+            else "Ya existe un método con esa clave"
+        )}), 409
 
     metodo = MetodoRiego(**data)
     db.session.add(metodo)
@@ -182,3 +305,61 @@ def crear_metodo_riego():
                datos_despues=metodo.to_dict())
     db.session.commit()
     return jsonify({"metodo_riego": metodo.to_dict()}), 201
+
+
+# ── Cultivos ───────────────────────────────────────────────────────────────
+
+@parcelas_bp.delete("/cultivos/<int:cultivo_id>")
+@jwt_required()
+@investigador_required
+def eliminar_cultivo(cultivo_id: int):
+    """Manda el cultivo a la papelera (recuperable)."""
+    return _a_papelera(Cultivo, cultivo_id, "cultivo",
+                       "CULTIVO_ELIMINAR", "parcelas.cultivo")
+
+
+@parcelas_bp.post("/cultivos/<int:cultivo_id>/restaurar")
+@jwt_required()
+@investigador_required
+def restaurar_cultivo(cultivo_id: int):
+    """Lo saca de la papelera, desactivado."""
+    return _restaurar(Cultivo, cultivo_id, "cultivo",
+                      "CULTIVO_RESTAURAR", "parcelas.cultivo")
+
+
+@parcelas_bp.delete("/cultivos/<int:cultivo_id>/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_cultivo_permanente(cultivo_id: int):
+    """Borrado definitivo. Solo desde la papelera y si nada lo usa."""
+    return _permanente(Cultivo, cultivo_id,
+                       "CULTIVO_ELIMINAR_PERMANENTE", "parcelas.cultivo", "cultivo")
+
+
+# ── Métodos de riego ───────────────────────────────────────────────────────
+
+@parcelas_bp.delete("/metodos-riego/<int:metodo_id>")
+@jwt_required()
+@investigador_required
+def eliminar_metodo_riego(metodo_id: int):
+    """Manda el método a la papelera (recuperable)."""
+    return _a_papelera(MetodoRiego, metodo_id, "metodo_riego",
+                       "METODO_RIEGO_ELIMINAR", "parcelas.metodo_riego")
+
+
+@parcelas_bp.post("/metodos-riego/<int:metodo_id>/restaurar")
+@jwt_required()
+@investigador_required
+def restaurar_metodo_riego(metodo_id: int):
+    """Lo saca de la papelera, desactivado."""
+    return _restaurar(MetodoRiego, metodo_id, "metodo_riego",
+                      "METODO_RIEGO_RESTAURAR", "parcelas.metodo_riego")
+
+
+@parcelas_bp.delete("/metodos-riego/<int:metodo_id>/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_metodo_riego_permanente(metodo_id: int):
+    """Borrado definitivo. Solo desde la papelera y si nada lo usa."""
+    return _permanente(MetodoRiego, metodo_id, "METODO_RIEGO_ELIMINAR_PERMANENTE",
+                       "parcelas.metodo_riego", "método")

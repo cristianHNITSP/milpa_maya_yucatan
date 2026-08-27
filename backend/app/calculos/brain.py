@@ -49,7 +49,14 @@ def caracteristicas_riego(clave: str) -> dict:
     """
     from app.parcelas.models import MetodoRiego
 
-    fila = MetodoRiego.query.filter_by(clave=clave, activo=True).first()
+    # Sin filtrar por `activo` en la consulta A PROPÓSITO: hay que distinguir
+    # "no está dado de alta" de "existe pero lo retiraron". Filtrando aquí,
+    # un método desactivado caía al respaldo hardcodeado de abajo y el
+    # cálculo seguía funcionando con él — o sea, desactivarlo no servía de
+    # nada. Ahora retirado es retirado.
+    fila = MetodoRiego.query.filter_by(clave=clave).first()
+    if fila is not None and (not fila.activo or fila.deleted_at is not None):
+        return {}
     if fila is not None and fila.aprovechamiento is not None:
         return {
             "aprovechamiento": float(fila.aprovechamiento),
@@ -100,7 +107,11 @@ def dimensionar_proyecto(
     metodo = caracteristicas_riego(tipo_riego)
     if not metodo:
         from app.parcelas.models import MetodoRiego
-        disponibles = [m.clave for m in MetodoRiego.query.filter_by(activo=True).all()]
+        disponibles = [
+            m.clave for m in MetodoRiego.query.filter_by(activo=True).filter(
+                MetodoRiego.deleted_at.is_(None),
+            ).all()
+        ]
         raise ValueError(
             f"Tipo de riego '{tipo_riego}' no está dado de alta. "
             f"Disponibles: {', '.join(disponibles) or 'ninguno'}."
