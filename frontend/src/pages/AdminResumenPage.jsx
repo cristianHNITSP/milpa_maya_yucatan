@@ -72,6 +72,7 @@ import {
     restaurarItemCatalogo,
     eliminarItemCatalogoPermanente,
     tieneCicloDeBaja,
+    sePuedeDesactivar,
 } from '../utils/catalogoAdmin';
 
 const ICONO_RECURSO_CATALOGO = {
@@ -354,9 +355,11 @@ const AdminResumenPage = () => {
     const [paginaUsuarios, setPaginaUsuarios] = useState(1);
     const [metaUsuarios, setMetaUsuarios] = useState(null);
     // Cultivo y método de riego son PARÁMETROS del cálculo, no equipo: no
-    // tienen precio, ni tiendas, ni ciclo de baja. Se distingue por el mismo
-    // criterio que usa utils/catalogoAdmin.js, para no mantener dos listas.
-    const esAgronomico = !tieneCicloDeBaja(catalogoRecurso);
+    // tienen precio ni tiendas, y sí tienen un interruptor de "activo" que el
+    // equipo no tiene. El ciclo de baja ahora lo tienen los cinco. Se
+    // distingue por el mismo criterio que usa utils/catalogoAdmin.js, para no
+    // mantener dos listas.
+    const esAgronomico = sePuedeDesactivar(catalogoRecurso);
     const [catalogoItems, setCatalogoItems] = useState([]);
     const [cargandoCatalogo, setCargandoCatalogo] = useState(true);
     const [verEliminadosCatalogo, setVerEliminadosCatalogo] = useState(false);
@@ -542,8 +545,10 @@ const AdminResumenPage = () => {
                 eliminados: verEliminadosCatalogo,
                 pagina,
                 // En administración se ven también los retirados: es desde
-                // donde se vuelven a activar.
-                todos: !tieneCicloDeBaja(catalogoRecurso),
+                // donde se vuelven a activar. Y en la papelera hace falta
+                // igual, porque lo eliminado queda desactivado — sin
+                // `todos=1` la papelera saldría siempre vacía.
+                todos: sePuedeDesactivar(catalogoRecurso),
             }))
             .then(({ items, meta }) => { setCatalogoItems(items); setMetaCatalogo(meta); })
             .catch(() => { setCatalogoItems([]); setMetaCatalogo(null); })
@@ -566,7 +571,12 @@ const AdminResumenPage = () => {
     const eliminarCatalogoItem = (item) =>
         presentAlert({
             header: 'Eliminar del catálogo',
-            message: `${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)} pasará a "Eliminados" y dejará de sugerirse en el dimensionador.`,
+            message: esAgronomico
+                ? `${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)} pasará a "Eliminados": `
+                  + 'deja de ofrecerse al trazar una parcela y de valer para el '
+                  + 'cálculo. Las parcelas que ya lo usan lo conservan. Se puede '
+                  + 'restaurar.'
+                : `${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)} pasará a "Eliminados" y dejará de sugerirse en el dimensionador.`,
             buttons: [
                 { text: 'Cancelar', role: 'cancel' },
                 {
@@ -589,7 +599,10 @@ const AdminResumenPage = () => {
         try {
             await restaurarItemCatalogo(catalogoRecurso, item.id);
             setCatalogoItems((prev) => prev.filter((x) => x.id !== item.id));
-            avisoOk('Restaurado.');
+            // Vuelve DESACTIVADO a propósito (parcelas/routes.py::_restaurar):
+            // sacarlo de la papelera y volver a ofrecerlo son dos decisiones,
+            // y decirlo aquí evita que alguien crea que ya está en el selector.
+            avisoOk(esAgronomico ? 'Restaurado, desactivado.' : 'Restaurado.');
         } catch (err) {
             avisoError(err, 'No se pudo restaurar.');
         }
@@ -598,7 +611,10 @@ const AdminResumenPage = () => {
     const eliminarCatalogoItemPermanente = (item) =>
         presentAlert({
             header: 'Eliminar permanentemente',
-            message: `Esto borra "${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)}" para siempre. No se puede deshacer.`,
+            message: esAgronomico
+                ? `Esto borra "${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)}" para siempre. `
+                  + 'No se puede deshacer, y solo funciona si ninguna parcela lo usa.'
+                : `Esto borra "${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)}" para siempre. No se puede deshacer.`,
             buttons: [
                 { text: 'Cancelar', role: 'cancel' },
                 {
@@ -957,12 +973,10 @@ const AdminResumenPage = () => {
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Usuarios eliminados</IonLabel>
-                            <IonButtons slot="end">
-                                <IonButton onClick={() => setVerEliminadosUsuarios(false)}>
-                                    <IonIcon slot="start" icon={eyeOutline} />
-                                    Ver activos
-                                </IonButton>
-                            </IonButtons>
+                            <IonButton onClick={() => setVerEliminadosUsuarios(false)}>
+                                <IonIcon slot="start" icon={eyeOutline} />
+                                Ver activos
+                            </IonButton>
                         </IonListHeader>
                         {usuariosElim.length === 0 && (
                             <IonItem lines="none">
@@ -1003,16 +1017,14 @@ const AdminResumenPage = () => {
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Usuarios</IonLabel>
-                            <IonButtons slot="end">
-                                <IonButton onClick={() => setVerEliminadosUsuarios(true)}>
-                                    <IonIcon slot="start" icon={eyeOffOutline} />
-                                    Eliminados
-                                </IonButton>
-                                <IonButton onClick={() => setMostrarAlta(true)}>
-                                    <IonIcon slot="start" icon={personAddOutline} />
-                                    Dar de alta
-                                </IonButton>
-                            </IonButtons>
+                            <IonButton onClick={() => setVerEliminadosUsuarios(true)}>
+                                <IonIcon slot="start" icon={eyeOffOutline} />
+                                Eliminados
+                            </IonButton>
+                            <IonButton onClick={() => setMostrarAlta(true)}>
+                                <IonIcon slot="start" icon={personAddOutline} />
+                                Dar de alta
+                            </IonButton>
                         </IonListHeader>
                         {errorAlta && (
                             <IonItem lines="full">
@@ -1194,25 +1206,23 @@ const AdminResumenPage = () => {
                         <IonList inset>
                             <IonListHeader>
                                 <IonLabel>{RECURSOS_CATALOGO[catalogoRecurso].titulo}</IonLabel>
-                                <IonButtons slot="end">
-                                    {/* Solo donde EXISTE el ciclo de baja. Cultivo y
-                                        método de riego no se borran: se desactivan con
-                                        `activo`, porque hay parcelas de gente real
-                                        apuntando a ellos. Ofrecer el botón aquí sería
-                                        ofrecer algo que el backend rechaza. */}
-                                    {tieneCicloDeBaja(catalogoRecurso) && (
-                                        <IonButton onClick={() => { setVerEliminadosCatalogo((v) => !v); setPaginaCatalogo(1); }}>
-                                            <IonIcon slot="start" icon={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} />
-                                            {verEliminadosCatalogo ? 'Ver activos' : 'Eliminados'}
-                                        </IonButton>
-                                    )}
-                                    {!verEliminadosCatalogo && (
-                                        <IonButton onClick={() => setAltaCatalogoAbierta(true)}>
-                                            <IonIcon slot="start" icon={addOutline} />
-                                            Nuevo
-                                        </IonButton>
-                                    )}
-                                </IonButtons>
+                                {/* Los cinco recursos tienen papelera. En los
+                                    agronómicos hay además un paso previo:
+                                    desactivarlos los saca del selector sin
+                                    moverlos de sitio, y eso vive en el panel de
+                                    cada uno. */}
+                                {tieneCicloDeBaja(catalogoRecurso) && (
+                                    <IonButton onClick={() => { setVerEliminadosCatalogo((v) => !v); setPaginaCatalogo(1); }}>
+                                        <IonIcon slot="start" icon={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} />
+                                        {verEliminadosCatalogo ? 'Ver activos' : 'Eliminados'}
+                                    </IonButton>
+                                )}
+                                {!verEliminadosCatalogo && (
+                                    <IonButton onClick={() => setAltaCatalogoAbierta(true)}>
+                                        <IonIcon slot="start" icon={addOutline} />
+                                        Nuevo
+                                    </IonButton>
+                                )}
                             </IonListHeader>
                             {catalogoItems.length === 0 && (
                                 <IonItem lines="none">
@@ -1264,12 +1274,20 @@ const AdminResumenPage = () => {
                                             </IonButton>
                                         </IonButtons>
                                     ) : esAgronomico ? (
-                                        // Sin "Tiendas" ni papelera: no tienen
-                                        // enlaces de compra, y para retirarlos se
-                                        // usa el interruptor `activo` del propio
-                                        // formulario — borrar dejaría parcelas de
-                                        // gente real apuntando a un id inexistente.
-                                        null
+                                        // Sin "Tiendas" — no tienen enlaces de
+                                        // compra — pero sí papelera. El paso previo,
+                                        // desactivarlo para que nadie más lo elija,
+                                        // es el interruptor `activo` del formulario:
+                                        // se toca abriendo el renglón.
+                                        <IonButton
+                                            slot="end"
+                                            fill="clear"
+                                            color="danger"
+                                            onClick={(e) => { e.stopPropagation(); eliminarCatalogoItem(item); }}
+                                            aria-label={`Eliminar ${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)}`}
+                                        >
+                                            <IonIcon slot="icon-only" icon={trashOutline} />
+                                        </IonButton>
                                     ) : (
                                         <>
                                             <IonButton

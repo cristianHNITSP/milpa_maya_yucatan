@@ -768,12 +768,10 @@ const MiResumenPage = () => {
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Proyectos eliminados</IonLabel>
-                            <IonButtons slot="end">
-                                <IonButton onClick={() => setVerEliminadosProyectos(false)}>
-                                    <IonIcon slot="start" icon={eyeOutline} />
-                                    Ver proyectos
-                                </IonButton>
-                            </IonButtons>
+                            <IonButton onClick={() => setVerEliminadosProyectos(false)}>
+                                <IonIcon slot="start" icon={eyeOutline} />
+                                Ver proyectos
+                            </IonButton>
                         </IonListHeader>
                         {proyectosElim.length === 0 && (
                             <IonItem lines="none">
@@ -814,12 +812,10 @@ const MiResumenPage = () => {
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Proyectos calculados</IonLabel>
-                            <IonButtons slot="end">
-                                <IonButton onClick={() => setVerEliminadosProyectos(true)}>
-                                    <IonIcon slot="start" icon={eyeOffOutline} />
-                                    Eliminados
-                                </IonButton>
-                            </IonButtons>
+                            <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                <IonIcon slot="start" icon={eyeOffOutline} />
+                                Eliminados
+                            </IonButton>
                         </IonListHeader>
                         <IonItem lines="none">
                             <IonIcon slot="start" icon={documentTextOutline} color="medium" />
@@ -830,12 +826,10 @@ const MiResumenPage = () => {
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Proyectos calculados</IonLabel>
-                            <IonButtons slot="end">
-                                <IonButton onClick={() => setVerEliminadosProyectos(true)}>
-                                    <IonIcon slot="start" icon={eyeOffOutline} />
-                                    Eliminados
-                                </IonButton>
-                            </IonButtons>
+                            <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                <IonIcon slot="start" icon={eyeOffOutline} />
+                                Eliminados
+                            </IonButton>
                         </IonListHeader>
                         {paginaProyectos.items.map((p, i) => (
                             <IonItem key={p.id} lines={i === proyectos.length - 1 ? 'none' : 'full'}>
@@ -889,14 +883,12 @@ const MiResumenPage = () => {
                 <IonList inset>
                     <IonListHeader>
                         <IonLabel>Documentos generados</IonLabel>
-                        <IonButtons slot="end">
-                            <IonButton onClick={() => (documentosElim
-                                ? setDocumentosElim(null)
-                                : cargarDocumentosElim())}>
-                                <IonIcon slot="start" icon={documentosElim ? eyeOutline : eyeOffOutline} />
-                                {documentosElim ? 'Ocultar' : 'Eliminados'}
-                            </IonButton>
-                        </IonButtons>
+                        <IonButton onClick={() => (documentosElim
+                            ? setDocumentosElim(null)
+                            : cargarDocumentosElim())}>
+                            <IonIcon slot="start" icon={documentosElim ? eyeOutline : eyeOffOutline} />
+                            {documentosElim ? 'Ocultar' : 'Eliminados'}
+                        </IonButton>
                     </IonListHeader>
                     {documentos.length === 0 ? (
                         <IonItem lines="none">

@@ -13,28 +13,50 @@ import { apiFetch } from './apiCliente';
 //          /api/parcelas, porque son de ese dominio y ya se servían de
 //          ahí para el trazado de la parcela.
 //   campo  nombre del arreglo dentro de la respuesta.
-//   ciclo  si tiene el ciclo de baja completo (soft delete, restaurar,
-//          permanente). Cultivo y método de riego NO: se desactivan con
-//          `activo`. Borrar un cultivo dejaría parcelas de gente real
-//          apuntando a un id que ya no existe.
+//   ciclo  si tiene el ciclo de baja completo (papelera, restaurar,
+//          permanente). Ahora lo tienen los cinco.
+//   activo si además se puede DESACTIVAR sin eliminar. Solo los
+//          agronómicos: un cultivo retirado sigue a la vista de quien
+//          administra, y las parcelas que ya lo usan lo conservan.
+//          Implica pedir `?todos=1` en administración, porque sin ese
+//          parámetro el backend devuelve solo los activos (lo mismo que
+//          consume el pintor de mecates).
+//
+// El borrado definitivo de un cultivo o un método NO es libre: las llaves
+// foráneas de parcelas.parcela son NO ACTION, así que el backend cuenta las
+// referencias y responde 409 si algo lo usa (parcelas/routes.py::_permanente).
+// La UI enseña ese mensaje tal cual — "3 parcelas lo usan" dice qué hacer;
+// "no se pudo eliminar" no.
 const RECURSOS = {
-    bombas: { base: '/api/catalogo', campo: 'bombas', ciclo: true },
-    paneles: { base: '/api/catalogo', campo: 'paneles', ciclo: true },
-    controladores: { base: '/api/catalogo', campo: 'controladores', ciclo: true },
-    cultivos: { base: '/api/parcelas', campo: 'cultivos', ciclo: false },
-    'metodos-riego': { base: '/api/parcelas', campo: 'metodos_riego', ciclo: false },
+    bombas: { base: '/api/catalogo', campo: 'bombas', ciclo: true, activo: false },
+    paneles: { base: '/api/catalogo', campo: 'paneles', ciclo: true, activo: false },
+    controladores: { base: '/api/catalogo', campo: 'controladores', ciclo: true, activo: false },
+    cultivos: { base: '/api/parcelas', campo: 'cultivos', ciclo: true, activo: true },
+    'metodos-riego': { base: '/api/parcelas', campo: 'metodos_riego', ciclo: true, activo: true },
 };
 
 /** ¿Este recurso tiene vista de eliminados? Lo consulta la UI para no
  *  ofrecer un botón que el backend va a rechazar. */
 export const tieneCicloDeBaja = (recurso) => Boolean(RECURSOS[recurso]?.ciclo);
 
+/** ¿Se puede retirar sin eliminar? Solo los catálogos agronómicos. */
+export const sePuedeDesactivar = (recurso) => Boolean(RECURSOS[recurso]?.activo);
+
 const rutaDe = (recurso) => RECURSOS[recurso]?.base ?? '/api/catalogo';
 
-export async function listarCatalogo(recurso, { eliminados = false } = {}) {
-    const query = eliminados ? '?eliminados=1' : '';
-    const data = await apiFetch(`${rutaDe(recurso)}/${recurso}${query}`);
-    return data[RECURSOS[recurso]?.campo];
+export async function listarCatalogo(recurso, { eliminados = false, pagina = null, todos = false } = {}) {
+    const params = new URLSearchParams();
+    if (eliminados) params.set('eliminados', '1');
+    // `pagina` se manda SOLO si se pide: sin él el backend devuelve la lista
+    // entera, que es lo que necesitan el pintor de mecates (todos los
+    // cultivos) y el motor de selección (todo el catálogo de equipos).
+    if (pagina != null) params.set('pagina', String(pagina));
+    // Los catálogos agronómicos esconden los retirados por defecto; la
+    // pantalla de administración los pide para poder reactivarlos.
+    if (todos) params.set('todos', '1');
+    const q = params.toString();
+    const data = await apiFetch(`${rutaDe(recurso)}/${recurso}${q ? `?${q}` : ''}`);
+    return { items: data[RECURSOS[recurso]?.campo] ?? [], meta: data.meta ?? null };
 }
 
 export async function crearItemCatalogo(recurso, datos) {

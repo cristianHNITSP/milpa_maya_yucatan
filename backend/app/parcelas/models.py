@@ -31,6 +31,11 @@ class Cultivo(db.Model):
     # el catálogo completo (Kc + color) salga de un único sitio.
     color = db.Column(db.String(7), nullable=True)
     activo = db.Column(db.Boolean, nullable=False, default=True)
+    # Papelera. `activo` y `deleted_at` NO son lo mismo y por eso son dos
+    # columnas: desactivar lo saca del selector pero lo deja a la vista de
+    # quien administra; eliminar lo manda a la papelera, de donde solo se
+    # sale restaurando o para siempre.
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True, index=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -53,6 +58,7 @@ class Cultivo(db.Model):
             "kc_final": float(self.kc_final) if self.kc_final else None,
             "ciclo_dias": self.ciclo_dias,
             "color": self.color,
+            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
         }
 
     def __repr__(self):
@@ -86,6 +92,11 @@ class MetodoRiego(db.Model):
     # mitad en el código — y no coincidían.
     presion_m = db.Column(db.Numeric(5, 2), nullable=True)
     activo = db.Column(db.Boolean, nullable=False, default=True)
+    # Papelera. `activo` y `deleted_at` NO son lo mismo y por eso son dos
+    # columnas: desactivar lo saca del selector pero lo deja a la vista de
+    # quien administra; eliminar lo manda a la papelera, de donde solo se
+    # sale restaurando o para siempre.
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True, index=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -102,6 +113,7 @@ class MetodoRiego(db.Model):
             "aprovechamiento": float(self.aprovechamiento) if self.aprovechamiento is not None else None,
             "presion_m": float(self.presion_m) if self.presion_m is not None else None,
             "activo": self.activo,
+            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
         }
 
     def __repr__(self):

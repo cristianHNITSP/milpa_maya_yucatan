@@ -159,10 +159,10 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
             # resultado del dimensionamiento, y hasta ahora no se podían
             # tocar sin entrar por SQL.
             {"nombre": "Cultivos y Kc", "url": url_for("cultivo.index_view"),
-             "total": _cuenta(Cultivo, solo_vivos=False),
+             "total": _cuenta(Cultivo),
              "pie": "coeficiente que usa el cálculo"},
             {"nombre": "Métodos de riego", "url": url_for("metodoriego.index_view"),
-             "total": _cuenta(MetodoRiego, solo_vivos=False),
+             "total": _cuenta(MetodoRiego),
              "pie": "aprovechamiento y presión"},
             {"nombre": "Usuarios", "url": url_for("usuario.index_view"),
              "total": _cuenta(Usuario), "pie": "cuentas activas en el sistema"},
@@ -587,9 +587,12 @@ class CultivoAdminView(_AccesoMixin, ModelView):
     """
     form_excluded_columns = ["parcelas", "created_at"]
     column_list = ["clave", "nombre", "nombre_cientifico", "kc_inicial",
-                   "kc_medio", "kc_final", "profundidad_raiz_m", "ciclo_dias", "activo"]
+                   "kc_medio", "kc_final", "profundidad_raiz_m", "ciclo_dias",
+                   "activo", "deleted_at"]
     column_searchable_list = ["clave", "nombre", "nombre_cientifico"]
-    column_filters = ["activo"]
+    # `deleted_at` a la vista y filtrable: si no, una fila en la papelera se
+    # ve aquí igual que una viva y se edita creyendo que sigue en uso.
+    column_filters = ["activo", "deleted_at"]
     column_default_sort = "nombre"
     can_delete = False
 
@@ -607,8 +610,10 @@ class MetodoRiegoAdminView(_AccesoMixin, ModelView):
     dimensionamiento, comprobado.
     """
     form_excluded_columns = ["parcelas", "created_at"]
-    column_list = ["clave", "nombre", "aprovechamiento", "presion_m", "activo"]
+    column_list = ["clave", "nombre", "aprovechamiento", "presion_m",
+                   "activo", "deleted_at"]
     column_searchable_list = ["clave", "nombre"]
+    column_filters = ["activo", "deleted_at"]
     column_default_sort = "clave"
     can_delete = False
 
