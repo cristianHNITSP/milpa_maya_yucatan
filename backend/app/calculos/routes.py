@@ -29,9 +29,11 @@ from app import db
 from app.auth.models import Usuario
 from app.calculos.brain import dimensionar_proyecto
 from app.calculos.models import ProyectoDimensionamiento, ResultadoCalculo
+from app.calculos.contraste import contrastar
+from app.calculos.modelos_parametro import ParametroIngenieria
 from app.calculos.queries import obtener_clima_municipio, obtener_profundidad_pozo
 from app.catalogo.models import Bomba, Controlador, PanelSolar
-from app.common.decorators import NIVEL_ADMIN
+from app.common.decorators import NIVEL_ADMIN, investigador_required
 from app.common.maintenance import check_maintenance
 from app.gis.models import Municipio
 from app.parcelas.models import Parcela
@@ -456,6 +458,117 @@ def guardar_proyecto():
 # ─────────────────────────────────────────────────────────────
 # GET /api/calculos/catalogo/*  — consulta del catálogo
 # ─────────────────────────────────────────────────────────────
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Parámetros de ingeniería
+# ═══════════════════════════════════════════════════════════════════════════
+# Los números que más mueven el resultado. Vivían escritos en engine.py y
+# ahora se pueden leer, auditar y corregir sin desplegar (ver
+# calculos/parametros.py y la migración d5f1a83c62e7).
+#
+# Lectura abierta a investigador (admin y técnico): saber con qué supuestos
+# calcula el sistema no es información sensible, es lo contrario — es lo que
+# permite discutir el resultado. La escritura, también investigador: es
+# quien mantiene el catálogo agronómico.
+
+
+@calculos_bp.get("/parametros")
+@jwt_required()
+@investigador_required
+def listar_parametros():
+    """Los parámetros de ingeniería, agrupados por clave.
+
+    Se devuelven los dos escenarios juntos y no una lista plana: lo que se
+    quiere ver de un parámetro es en qué se diferencian, no dos filas que
+    hay que emparejar a ojo.
+    """
+    try:
+        filas = ParametroIngenieria.query.order_by(
+            ParametroIngenieria.clave, ParametroIngenieria.escenario,
+        ).all()
+        agrupados: dict[str, dict] = {}
+        for f in filas:
+            entrada = agrupados.setdefault(f.clave, {
+                "clave": f.clave, "unidad": f.unidad,
+                "descripcion": f.descripcion, "fuente": f.fuente,
+                "escenarios": {},
+            })
+            entrada["escenarios"][f.escenario] = {
+                "id": f.id,
+                "valor": float(f.valor),
+                "actualizado_en": (f.actualizado_en.isoformat()
+                                   if f.actualizado_en else None),
+            }
+        return jsonify({"parametros": list(agrupados.values())}), 200
+    except Exception:
+        return safe_500("listar_parametros")
+
+
+@calculos_bp.patch("/parametros/<int:parametro_id>")
+@jwt_required()
+@investigador_required
+def editar_parametro(parametro_id: int):
+    """Cambia un parámetro. Solo el valor y su fuente.
+
+    La clave y el escenario NO se editan: son la identidad de la fila, y
+    renombrar una clave desde aquí dejaría al motor buscando algo que ya no
+    existe y cayendo al respaldo en silencio.
+    """
+    parametro = db.session.get(ParametroIngenieria, parametro_id)
+    if parametro is None:
+        return jsonify({"error": "Parámetro no encontrado"}), 404
+
+    datos = request.get_json(silent=True) or {}
+    if "valor" in datos:
+        try:
+            valor = float(datos["valor"])
+        except (TypeError, ValueError):
+            return jsonify({"error": "El valor tiene que ser un número"}), 400
+        # Las fracciones son fracciones: una eficiencia de 1.5 o una pérdida
+        # negativa producen una propuesta sin sentido, y en silencio.
+        if parametro.unidad == "fracción" and not (0.0 <= valor <= 1.0):
+            return jsonify({
+                "error": f"'{parametro.clave}' es una fracción: tiene que ir entre 0 y 1",
+            }), 400
+        if parametro.unidad == "m" and not (0.0 <= valor <= 500.0):
+            return jsonify({"error": "Una carga en metros va entre 0 y 500"}), 400
+        antes = parametro.to_dict()
+        parametro.valor = valor
+    else:
+        antes = parametro.to_dict()
+
+    if "fuente" in datos:
+        parametro.fuente = (datos["fuente"] or "").strip()[:200] or None
+
+    log_accion(
+        accion="PARAMETRO_EDITAR", tabla_afectada="calculos.parametro",
+        registro_id=parametro.id, usuario_id=int(get_jwt_identity()),
+        datos_antes=antes, datos_despues=parametro.to_dict(),
+    )
+    db.session.commit()
+    return jsonify({"parametro": parametro.to_dict()}), 200
+
+
+@calculos_bp.get("/contraste-et0")
+@jwt_required()
+@investigador_required
+def contraste_et0():
+    """Contrasta la ET0 de Penman-Monteith con la cubeta clase A.
+
+    `?municipio_id=` para uno solo, con el desglose mes a mes; sin él, el
+    resumen de los 46 municipios que tienen las dos series.
+
+    No cambia ningún cálculo: es la segunda opinión sobre la climatología,
+    que hasta ahora no tenía ninguna. Ver calculos/contraste.py.
+    """
+    try:
+        return jsonify(contrastar(
+            municipio_id=request.args.get("municipio_id", type=int),
+            escenario=request.args.get("escenario"),
+        )), 200
+    except Exception:
+        return safe_500("contraste_et0")
+
 
 @calculos_bp.get("/catalogo/bombas")
 @jwt_required()

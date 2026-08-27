@@ -156,6 +156,7 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
             Bomba, Controlador, EnlaceProducto, HistorialPrecio, PanelSolar,
             VersionProducto,
         )
+        from app.calculos.modelos_parametro import ParametroIngenieria
         from app.parcelas.models import Cultivo, MetodoRiego, Parcela
         from app.reportes.models import Reporte
 
@@ -631,6 +632,35 @@ class MetodoRiegoAdminView(_AccesoMixin, ModelView):
     can_delete = False
 
 
+class ParametroAdminView(_AccesoMixin, ModelView):
+    """Los números con los que calcula el motor.
+
+    Aquí se toca el resultado del dimensionamiento de todo el sistema, así
+    que la pantalla enseña de dónde salió cada valor y a qué escenario
+    pertenece. `clave` y `escenario` NO se editan: son la identidad de la
+    fila, y renombrar una clave dejaría al motor buscando algo que ya no
+    existe y cayendo al respaldo sin avisar. Por eso tampoco se crean ni se
+    borran filas desde aquí — un parámetro nuevo lo estrena una migración,
+    junto al código que lo lee.
+
+    La API equivalente es GET/PATCH /api/calculos/parametros, que además
+    valida los rangos; esta vista es el respaldo de siempre.
+    """
+    can_create = False
+    can_delete = False
+    column_list = ["clave", "escenario", "valor", "unidad", "fuente", "actualizado_en"]
+    column_searchable_list = ["clave", "fuente"]
+    column_filters = ["escenario", "clave"]
+    column_default_sort = [("clave", False), ("escenario", False)]
+    form_columns = ["valor", "fuente", "descripcion"]
+    column_descriptions = {
+        "escenario": "neutro = el prudente, el que usa la app. "
+                     "estudio = los supuestos del informe de Valladolid.",
+        "fuente": "De dónde sale el número. No es adorno: es lo que permite "
+                  "discutirlo.",
+    }
+
+
 def init_admin_panel(app):
     """Registra el panel en /interno. Llamar desde create_app() DESPUÉS de
     registrar los blueprints de /api/... (necesita eximirlos, ver abajo)."""
@@ -662,6 +692,7 @@ def init_admin_panel(app):
     from app.auth.models import Usuario, Rol
     from app.audit.models import Auditoria
     from app.calculos.models import ProyectoDimensionamiento
+    from app.calculos.modelos_parametro import ParametroIngenieria
     from app.catalogo.models import (
         Bomba, PanelSolar, Controlador, HistorialPrecio, EnlaceProducto,
         VersionProducto,
@@ -693,6 +724,7 @@ def init_admin_panel(app):
     # botón de cerrar sesión quedaba en una app a la que no puede llegar.
     admin.add_view(CultivoAdminView(Cultivo, db.session, name="Cultivos y Kc", category="Agronomía"))
     admin.add_view(MetodoRiegoAdminView(MetodoRiego, db.session, name="Métodos de riego", category="Agronomía"))
+    admin.add_view(ParametroAdminView(ParametroIngenieria, db.session, name="Parámetros del cálculo", category="Agronomía"))
     admin.add_view(ParcelaAdminView(Parcela, db.session, name="Parcelas", category="Operación"))
     admin.add_view(ProyectoAdminView(ProyectoDimensionamiento, db.session, name="Proyectos", category="Operación"))
     admin.add_view(ReporteAdminView(Reporte, db.session, name="Documentos", category="Operación"))
