@@ -449,7 +449,11 @@ const MiResumenPage = () => {
         ],
     }), [presentAlert, cargarDocumentosElim]);
 
-    const cargando = cargandoParcelas || cargandoProyectos || cargandoClima;
+    // SIN `cargandoClima`. El clima se pide solo al abrir su segmento, así
+    // que su bandera se queda en `true` mientras nadie lo abre — y metida
+    // aquí dejaba TODA la pantalla en esqueletos para siempre. Cada segmento
+    // espera lo suyo: el clima tiene su propia bandera, más abajo.
+    const cargando = cargandoParcelas || cargandoProyectos;
 
     const handleRefresh = async (event) => {
         await Promise.all([recargarParcelasTrazadas(), cargarProyectos(), cargarClima(municipioIdClima)]);
@@ -720,7 +724,7 @@ const MiResumenPage = () => {
 
             {/* Clima: resumen climático del municipio (promedios históricos) */}
             {segmento === 'clima' && (
-                cargando ? (
+                cargandoClima ? (
                     <SkeletonList title="Clima de tu municipio" rows={4} />
                 ) : clima ? (
                     <IonList inset>

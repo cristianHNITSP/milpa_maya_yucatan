@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
 
 /**
@@ -44,34 +44,4 @@ export function usePantallaVisible() {
     useIonViewWillEnter(() => setVisible(true));
     useIonViewWillLeave(() => setVisible(false));
     return visible;
-}
-
-/**
- * Ejecuta `cargar` la PRIMERA vez que `activo` se pone en true, y no más.
- *
- * Para listas que se piden enteras una vez y luego se refrescan a mano
- * (tirar hacia abajo) o por el hub. Volver a la pestaña no vuelve a
- * pedirlas: ya están.
- *
- * Los efectos que dependen de un parámetro —la página, el ámbito, el
- * recurso— NO usan esto: siguen siendo un `useEffect` normal con sus
- * dependencias, más la condición de visible. Ahí volver a entrar sí pide
- * de nuevo, que es lo que se quiere en un panel de administración.
- */
-export function useCargaPerezosa(activo, cargar) {
-    const hecho = useRef(false);
-    useEffect(() => {
-        if (!activo || hecho.current) return;
-        hecho.current = true;
-        // Diferida un microtask: llamar a la carga en el cuerpo del efecto
-        // encadena un render extra (react-hooks/set-state-in-effect), que es
-        // el mismo motivo por el que ya se difería en MiResumenPage.
-        Promise.resolve().then(cargar);
-    }, [activo, cargar]);
-
-    // Para volver a pedir a mano (tirar hacia abajo, o tras crear algo).
-    return useCallback(() => {
-        hecho.current = true;
-        return cargar();
-    }, [cargar]);
 }
