@@ -27,6 +27,8 @@ _RESPALDO = {
         "perdida_ohmica": 0.01, "perdida_controlador": 0.03,
         "eta_bomba": 0.30, "eta_transporte": 0.80,
         "abatimiento_pozo_m": 1.00, "kp_cubeta": 0.85,
+        # 0 = no impone ninguna; se usa la del método de riego.
+        "eficiencia_riego": 0.00,
     },
     "estudio": {
         "lluvia_efectiva": 0.90, "perdida_temperatura": 0.10,
@@ -34,6 +36,9 @@ _RESPALDO = {
         "perdida_ohmica": 0.01, "perdida_controlador": 0.03,
         "eta_bomba": 0.30, "eta_transporte": 0.80,
         "abatimiento_pozo_m": 1.00, "kp_cubeta": 0.85,
+        # El informe no divide entre la eficiencia del riego: asume que el
+        # 100 % del agua bombeada llega a la planta.
+        "eficiencia_riego": 1.00,
     },
 }
 

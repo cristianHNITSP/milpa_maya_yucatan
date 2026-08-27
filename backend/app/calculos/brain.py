@@ -136,7 +136,13 @@ def dimensionar_proyecto(
             f"Tipo de riego '{tipo_riego}' no está dado de alta. "
             f"Disponibles: {', '.join(disponibles) or 'ninguno'}."
         )
-    eficiencia_riego = metodo["aprovechamiento"]
+    # La del método (parcelas.metodo_riego.aprovechamiento) salvo que el
+    # escenario imponga otra. El del estudio impone 1.00 porque el informe
+    # de Valladolid no divide entre la eficiencia del riego: mete el volumen
+    # neto del cultivo directo en la energía hidráulica. Es un error suyo,
+    # pero el escenario existe para reproducir SU modelo — con la corrección
+    # puesta no estaríamos contrastando lo que calcularon.
+    eficiencia_riego = parametros.get("eficiencia_riego") or metodo["aprovechamiento"]
 
     if profundidad_pozo_m is None:
         # Último recurso: ni pozos en el municipio ni vecinos que interpolar.
@@ -293,6 +299,9 @@ def dimensionar_proyecto(
             "eta_transporte": parametros["eta_transporte"],
             "fraccion_riego": fraccion_riego,
             "eficiencia_riego": eficiencia_riego,
+            "origen_eficiencia_riego": (
+                "escenario" if parametros.get("eficiencia_riego") else "metodo_riego"
+            ),
         },
         "seleccion": seleccion,
     }
