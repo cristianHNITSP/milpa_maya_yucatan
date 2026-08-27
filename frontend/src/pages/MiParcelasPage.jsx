@@ -10,6 +10,7 @@ import AppLayout from '../components/AppLayout';
 import Mecates from '../components/Mecates';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
+import { usePantallaVisible } from '../utils/cargaPerezosa';
 import '../components/Mecates.css';
 import { SkeletonCard, SkeletonList } from '../components/LoadingSkeletons';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
@@ -24,6 +25,7 @@ const MiParcelaPage = () => {
     const { esInvitado } = useAuth();
     const router = useIonRouter();
     const [presentAlert] = useIonAlert();
+    const visible = usePantallaVisible();
 
     // Vista "Parcelas eliminadas" — aparte de la lista principal (nunca
     // mezclada con nada de Auditoría, que ni existe para un usuario final).
@@ -39,8 +41,8 @@ const MiParcelaPage = () => {
             .finally(() => setCargandoEliminadas(false));
 
     useEffect(() => {
-        if (verEliminadas) cargarEliminadas();
-    }, [verEliminadas]);
+        if (verEliminadas && visible) cargarEliminadas();
+    }, [verEliminadas, visible]);
 
     const restaurar = async (p) => {
         try {
@@ -87,9 +89,12 @@ const MiParcelaPage = () => {
         setTodas(lista);
         setCargando(cargandoLista);
     }), []);
+    // Solo cuando esta pestaña está a la vista. Ionic mantiene montadas las
+    // páginas de las otras pestañas, así que sin esto la lista se pedía
+    // estando en el mapa (ver utils/cargaPerezosa.js).
     useEffect(() => {
-        if (!esInvitado) recargarParcelasTrazadas();
-    }, [esInvitado]);
+        if (!esInvitado && visible) recargarParcelasTrazadas();
+    }, [esInvitado, visible]);
 
     // Lleva al mapa YA en modo trazado. La bandera se deja antes de navegar
     // porque MapPage la consume en su estado inicial (ver MapPage.jsx).

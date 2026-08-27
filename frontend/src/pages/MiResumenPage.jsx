@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
+import { usePantallaVisible } from '../utils/cargaPerezosa';
 import {
     IonAvatar,
     IonCard,
@@ -164,6 +165,9 @@ const DatoProyecto = ({ icon, color, label, value, unit, sinDato = 'Sin dato dis
 const MiResumenPage = () => {
     const { esInvitado, perfil, puedeAdministrar } = useAuth();
     const [segmento, setSegmento] = useState('resumen');
+    // ¿Se está VIENDO esta pantalla? No es lo mismo que estar montada: Ionic
+    // mantiene vivas las páginas de las otras pestañas (utils/cargaPerezosa.js).
+    const visible = usePantallaVisible();
     const [presentAlert] = useIonAlert();
 
     // Proyectos eliminados (soft delete) — vista propia dentro de
@@ -303,21 +307,31 @@ const MiResumenPage = () => {
             .finally(() => setCargandoClima(false));
     }, []);
 
+    // Nada se pide hasta que la pestaña está a la vista: Ionic mantiene
+    // montadas las páginas de las otras y sin esto estas dos consultas
+    // salían estando en el mapa (ver utils/cargaPerezosa.js).
+    //
+    // Parcelas y proyectos los usan CUATRO de los cinco segmentos —los KPI
+    // de Resumen, la ficha de Proyecto, la lista de Reportes y las Alertas—,
+    // así que se piden al entrar y no por segmento: trocearlo más sería
+    // pedir lo mismo cuatro veces.
     useEffect(() => {
-        if (esInvitado) return;
+        if (esInvitado || !visible) return;
         recargarParcelasTrazadas();
         cargarProyectos();
-    }, [esInvitado, cargarProyectos]);
+    }, [esInvitado, visible, cargarProyectos]);
     // Aparte: depende de `municipioIdClima`, que solo se conoce una vez que
     // `perfil` o `parcelas` ya llegaron — un efecto propio evita pedirlo de
     // más (cargarClima no cambia de identidad, pero municipioIdClima sí).
+    // El clima SÍ es de un solo segmento, y es la consulta más lenta de la
+    // pantalla (sale a un servicio de fuera): se pide al abrir "Clima".
     useEffect(() => {
-        if (esInvitado) return;
+        if (esInvitado || !visible || segmento !== 'clima') return;
         cargarClima(municipioIdClima);
-    }, [esInvitado, municipioIdClima, cargarClima]);
+    }, [esInvitado, visible, segmento, municipioIdClima, cargarClima]);
     useEffect(() => {
-        if (segmento === 'reportes' && verEliminadosProyectos) cargarProyectosElim();
-    }, [segmento, verEliminadosProyectos]);
+        if (visible && segmento === 'reportes' && verEliminadosProyectos) cargarProyectosElim();
+    }, [visible, segmento, verEliminadosProyectos]);
 
     const cargarDocumentos = useCallback(() => {
         listarReportes()
@@ -329,10 +343,14 @@ const MiResumenPage = () => {
     }, []);
 
     useEffect(() => {
-        if (esInvitado) return undefined;
+        if (esInvitado || !visible) return undefined;
+        // La LISTA de documentos solo se pide en su segmento. La suscripción
+        // al hub no: un PDF tarda unos segundos en generarse y suele terminar
+        // con el usuario mirando otra cosa — el aviso tiene que llegar igual.
+        //
         // Diferida un microtask: llamar a la carga en el cuerpo del efecto
         // encadena un render extra (react-hooks/set-state-in-effect).
-        Promise.resolve().then(cargarDocumentos);
+        if (segmento === 'reportes') Promise.resolve().then(cargarDocumentos);
         iniciarHub();
         // El PDF se genera en Celery y tarda unos segundos: cuando termina,
         // el hub avisa SOLO a quien lo pidió. Sin esto habría que refrescar
@@ -342,7 +360,7 @@ const MiResumenPage = () => {
             cargarDocumentos();
             avisoOk('Tu documento está listo.');
         });
-    }, [esInvitado, cargarDocumentos]);
+    }, [esInvitado, visible, segmento, cargarDocumentos]);
 
     const generarDocumento = useCallback(async (proyecto) => {
         setGenerando(proyecto.id);
