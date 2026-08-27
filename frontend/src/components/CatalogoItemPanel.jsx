@@ -12,7 +12,7 @@ import {
 import { alertCircle, closeOutline, createOutline, timeOutline, refreshOutline } from 'ionicons/icons';
 import { useIonAlert } from '@ionic/react';
 import { avisoOk, avisoError } from '../utils/avisos';
-import { listarVersiones, restaurarVersion } from '../utils/catalogoAdmin';
+import { listarVersiones, restaurarVersion, tieneHistorialDeVersiones } from '../utils/catalogoAdmin';
 import './CatalogoItemPanel.css';
 
 // Cómo se llegó a archivar cada versión, en palabras. 'restauracion' es el
@@ -139,7 +139,7 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
             onCerrar();
         } catch (err) {
             setError(err.data?.detalle
-                ? Object.values(err.data.detalle).flat().join(' · ')
+                ? Object.values(err.data.detalle).flat().map((t) => String(t).replace(/\.$/, '')).join('. ')
                 : err.data?.error || err.message || 'No se pudo guardar.');
         } finally {
             setGuardando(false);
@@ -175,9 +175,16 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
                         ))}
                     </IonSelect>
                 ) : tipo === 'textarea' ? (
-                    <IonTextarea autoGrow readonly={soloLectura} value={form[clave] ?? ''} onIonInput={set(clave)} />
+                    <IonTextarea
+                        autoGrow
+                        readonly={soloLectura}
+                        tabIndex={soloLectura ? -1 : undefined}
+                        value={form[clave] ?? ''}
+                        onIonInput={set(clave)}
+                    />
                 ) : (
                     <IonInput
+                        tabIndex={soloLectura ? -1 : undefined}
                         type={tipo === 'numero' ? 'number' : 'text'}
                         inputmode={tipo === 'numero' ? 'decimal' : undefined}
                         readonly={soloLectura}
@@ -233,7 +240,15 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
                                         {/* Solo con ítem existente: uno que
                                             todavía no se ha guardado no tiene
                                             historial que enseñar. */}
-                                        {item && (
+                                        {/* Y solo donde ese historial EXISTE.
+                                            Cultivo y método de riego no
+                                            archivan versiones —la tabla solo
+                                            admite equipo, ver
+                                            utils/catalogoAdmin.js—, así que el
+                                            botón respondía 404 y salía "Eso ya
+                                            no existe". Sus cambios quedan en
+                                            Auditoría. */}
+                                        {item && tieneHistorialDeVersiones(recurso) && (
                                             <IonButton fill="clear" size="small" onClick={abrirHistorial}>
                                                 <IonIcon slot="start" icon={timeOutline} />
                                                 {versiones ? 'Ocultar historial' : 'Historial'}

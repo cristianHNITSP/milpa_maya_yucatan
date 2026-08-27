@@ -15,6 +15,12 @@ import { apiFetch } from './apiCliente';
 //   campo  nombre del arreglo dentro de la respuesta.
 //   ciclo  si tiene el ciclo de baja completo (papelera, restaurar,
 //          permanente). Ahora lo tienen los cinco.
+//   versiones si el recurso archiva cada edición en catalogo.version_producto
+//          y se puede volver a una anterior. Solo el EQUIPO: la tabla tiene un
+//          CheckConstraint que solo admite bomba/panel_solar/controlador
+//          (catalogo/models.py::VersionProducto). Los agronómicos dejan rastro
+//          en Auditoría, que es otra cosa: un registro de quién cambió qué, no
+//          un estado al que se pueda volver.
 //   activo si además se puede DESACTIVAR sin eliminar. Solo los
 //          agronómicos: un cultivo retirado sigue a la vista de quien
 //          administra, y las parcelas que ya lo usan lo conservan.
@@ -28,11 +34,11 @@ import { apiFetch } from './apiCliente';
 // La UI enseña ese mensaje tal cual — "3 parcelas lo usan" dice qué hacer;
 // "no se pudo eliminar" no.
 const RECURSOS = {
-    bombas: { base: '/api/catalogo', campo: 'bombas', ciclo: true, activo: false },
-    paneles: { base: '/api/catalogo', campo: 'paneles', ciclo: true, activo: false },
-    controladores: { base: '/api/catalogo', campo: 'controladores', ciclo: true, activo: false },
-    cultivos: { base: '/api/parcelas', campo: 'cultivos', ciclo: true, activo: true },
-    'metodos-riego': { base: '/api/parcelas', campo: 'metodos_riego', ciclo: true, activo: true },
+    bombas: { base: '/api/catalogo', campo: 'bombas', ciclo: true, activo: false, versiones: true },
+    paneles: { base: '/api/catalogo', campo: 'paneles', ciclo: true, activo: false, versiones: true },
+    controladores: { base: '/api/catalogo', campo: 'controladores', ciclo: true, activo: false, versiones: true },
+    cultivos: { base: '/api/parcelas', campo: 'cultivos', ciclo: true, activo: true, versiones: false },
+    'metodos-riego': { base: '/api/parcelas', campo: 'metodos_riego', ciclo: true, activo: true, versiones: false },
 };
 
 /** ¿Este recurso tiene vista de eliminados? Lo consulta la UI para no
@@ -41,6 +47,10 @@ export const tieneCicloDeBaja = (recurso) => Boolean(RECURSOS[recurso]?.ciclo);
 
 /** ¿Se puede retirar sin eliminar? Solo los catálogos agronómicos. */
 export const sePuedeDesactivar = (recurso) => Boolean(RECURSOS[recurso]?.activo);
+
+/** ¿Guarda versiones a las que se pueda volver? Solo el equipo. Se consulta
+ *  para no enseñar un botón "Historial" que responde 404. */
+export const tieneHistorialDeVersiones = (recurso) => Boolean(RECURSOS[recurso]?.versiones);
 
 const rutaDe = (recurso) => RECURSOS[recurso]?.base ?? '/api/catalogo';
 
