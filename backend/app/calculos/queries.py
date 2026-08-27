@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 from app import db
 from app.gis.models import (
     Municipio, ClimatologiaET0, IrradiacionMunicipio, FuenteDatoClimatico,
@@ -126,6 +126,45 @@ def obtener_profundidad_pozo(municipio_id: int) -> Optional[float]:
     )
 
     return float(resultado) if resultado else None
+
+
+def profundidad_de_municipio(municipio_id: int) -> tuple[Optional[float], Optional[str]]:
+    """(profundidad, origen) para un municipio, sin rendirse a la primera.
+
+    `obtener_profundidad_pozo` solo acierta cuando el municipio tiene pozos
+    DENTRO de sus límites: 57 de los 106 de Yucatán. Los otros 49 caían a un
+    18.0 fijo escrito en brain.py — teniendo los mismos pozos de CONAGUA a
+    doce o veinte kilómetros y una interpolación ya escrita que los usa.
+
+    Para Valladolid, que no tiene ninguno, esto devuelve 20.43 m apoyándose
+    en Temozón (19.95 m a 12 km) y Tixcacalcupul (21.44 m a 18 km). El pozo
+    real de la parcela demostrativa está a 22 m: 7 % de error, contra el
+    21 % del respaldo fijo.
+
+    El `origen` viaja hasta la respuesta de la API. Una profundidad medida y
+    una interpolada valen distinto, y la propuesta tiene que poder decirlo.
+    """
+    medida = obtener_profundidad_pozo(municipio_id)
+    if medida is not None:
+        return medida, "medido"
+
+    # El centroide se pide en SQL y no por el ORM: `:g::geometry` choca con
+    # el prefijo `:` de los parámetros de SQLAlchemy y el CAST se lee como
+    # dos puntos sueltos. Aquí no hace falta ningún parámetro geométrico.
+    punto = db.session.execute(
+        text("""
+            SELECT ST_Y(centroide::geometry) AS lat,
+                   ST_X(centroide::geometry) AS lon
+              FROM gis.municipio
+             WHERE id = :id AND centroide IS NOT NULL
+        """),
+        {"id": municipio_id},
+    ).first()
+    if punto is None or punto.lat is None:
+        return None, None
+
+    interpolada = obtener_profundidad_coordenadas(float(punto.lat), float(punto.lon))
+    return (interpolada, "interpolado") if interpolada is not None else (None, None)
 
 
 def obtener_profundidad_coordenadas(lat: float, lon: float) -> Optional[float]:

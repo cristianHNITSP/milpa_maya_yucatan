@@ -10,11 +10,17 @@ from app.calculos.queries import (
     obtener_profundidad_pozo, obtener_profundidad_coordenadas
 )
 from app.calculos.engine import (
-    calcular_deficit_hidrico, 
-    calcular_cdt, 
+    ACCESORIOS_DEFECTO,
+    DIAMETRO_TUBERIA_DEFECTO_PULG,
+    LONGITUD_TUBERIA_DEFECTO,
+    ResultadoAgronomico,
+    calcular_cdt,
+    calcular_deficit_hidrico,
     calcular_potencia_bombeo,
-    ResultadoAgronomico
+    perdidas_por_friccion,
 )
+from app.calculos.parametros import cargar as cargar_parametros, eficiencia_panel
+from app.calculos.queries import profundidad_de_municipio
 from app.calculos.selector import seleccionar_componentes
 from app.catalogo.models import Bomba, PanelSolar, Controlador
 
@@ -83,21 +89,35 @@ def dimensionar_proyecto(
     lat: Optional[float] = None,
     lng: Optional[float] = None,
     profundidad_pozo_m: Optional[float] = None,
+    escenario: Optional[str] = None,
+    fraccion_riego: float = 1.0,
+    longitud_tuberia_m: Optional[float] = None,
+    diametro_tuberia_pulg: Optional[float] = None,
+    accesorios: Optional[dict] = None,
 ) -> dict:
+    """Dimensionamiento completo: agronomía → mes crítico → ingeniería → equipo.
+
+    `escenario` elige el juego de parámetros ('neutro' o 'estudio', ver
+    calculos/parametros.py). `fraccion_riego` es el criterio de riego: 1.0
+    repone todo el déficit, menos es riego de auxilio.
+
+    Los tres últimos describen la conducción de la parcela. Sin ellos se
+    usan los valores por omisión de `engine.py`, marcados como supuesto.
     """
-    Orquestación de dimensionamiento:
-    1. Agronomía Mensual -> 2. Búsqueda Mes Crítico -> 3. Ingeniería de Diseño -> 4. Selección Hardware.
-    """
-    
+    parametros = cargar_parametros(escenario)
+    eta_panel = eficiencia_panel(parametros)
+
     # 1. Datos Ambientales (Municipio o Coordenadas)
+    origen_profundidad = "parametro" if profundidad_pozo_m is not None else None
     if lat is not None and lng is not None:
         datos_clima = obtener_clima_coordenadas(lat, lng)
         if profundidad_pozo_m is None:
             profundidad_pozo_m = obtener_profundidad_coordenadas(lat, lng)
+            origen_profundidad = "interpolado" if profundidad_pozo_m else None
     elif municipio_id is not None:
         datos_clima = obtener_clima_municipio(municipio_id)
         if profundidad_pozo_m is None:
-            profundidad_pozo_m = obtener_profundidad_pozo(municipio_id)
+            profundidad_pozo_m, origen_profundidad = profundidad_de_municipio(municipio_id)
     else:
         raise ValueError("Se requiere municipio_id o coordenadas (lat, lng)")
 
@@ -119,19 +139,48 @@ def dimensionar_proyecto(
     eficiencia_riego = metodo["aprovechamiento"]
 
     if profundidad_pozo_m is None:
-        profundidad_pozo_m = 18.0  # Fallback final
+        # Último recurso: ni pozos en el municipio ni vecinos que interpolar.
+        # Es un número inventado y la respuesta lo dice.
+        profundidad_pozo_m = 18.0
+        origen_profundidad = "respaldo"
 
-    # 2. Análisis Agronómico Mensual (Paradigma Funcional)
-    # La presión va como NÚMERO, no como clave: así `calcular_cdt` sigue
-    # siendo una función pura de ingeniería y deja de tener su propia tabla
-    # de métodos, que era la tercera copia del mismo dato.
-    cdt = calcular_cdt(profundidad_pozo_m, presion_riego_m=metodo["presion_m"])
+    # 2. Análisis agronómico mensual
+    #
+    # La CDT se calcula DENTRO del bucle porque la fricción depende del
+    # caudal, y el caudal del volumen del mes: en el mes de más demanda el
+    # agua va más rápido por la misma manguera y pierde más carga. Antes la
+    # CDT era un solo número para los doce meses porque la fricción era un
+    # porcentaje fijo que no dependía de nada.
     temp_resultados: list[dict] = []
     for d in datos_clima:
         etc, deficit, demanda = calcular_deficit_hidrico(
-            d.et0_mm_mes, kc, d.precipitacion_mm_mes, area_ha, eficiencia_riego
+            d.et0_mm_mes, kc, d.precipitacion_mm_mes, area_ha,
+            eficiencia_riego=eficiencia_riego,
+            lluvia_efectiva=parametros["lluvia_efectiva"],
+            fraccion_riego=fraccion_riego,
         )
-        ph_mes, pfv_mes = calcular_potencia_bombeo(demanda, cdt, d.hsp)
+        # Caudal de diseño: el volumen del día repartido en las horas de sol.
+        caudal_m3_h = (demanda / 30.0) / d.hsp if d.hsp else 0.0
+        perdidas = perdidas_por_friccion(
+            caudal_m3_h,
+            longitud_m=(longitud_tuberia_m if longitud_tuberia_m is not None
+                        else LONGITUD_TUBERIA_DEFECTO),
+            diametro_pulg=(diametro_tuberia_pulg if diametro_tuberia_pulg is not None
+                           else DIAMETRO_TUBERIA_DEFECTO_PULG),
+            accesorios=accesorios,
+        )
+        cdt_mes = calcular_cdt(
+            profundidad_pozo_m,
+            presion_riego_m=metodo["presion_m"],
+            abatimiento_m=parametros["abatimiento_pozo_m"],
+            perdidas_m=perdidas["total_m"],
+        )
+        ph_mes, pfv_mes = calcular_potencia_bombeo(
+            demanda, cdt_mes, d.hsp,
+            eta_bomba=parametros["eta_bomba"],
+            eta_transporte=parametros["eta_transporte"],
+            eta_panel=eta_panel,
+        )
         temp_resultados.append({
             "mes": d.mes,
             "et0_mm": d.et0_mm_mes,
@@ -141,23 +190,29 @@ def dimensionar_proyecto(
             "demanda_m3": demanda,
             "hsp": d.hsp,
             "ph_w": ph_mes,
-            "pfv_kwp": pfv_mes
+            "pfv_kwp": pfv_mes,
+            "cdt_m": cdt_mes,
+            "caudal_m3_h": round(caudal_m3_h, 3),
+            "perdidas": perdidas,
         })
 
-    # 3. Identificación del Mes Crítico (Punto de Diseño)
+    # 3. Mes crítico: el que más le exige al arreglo, no el de más déficit.
+    # Comprobado en los 106 municipios que hoy coinciden; se elige por
+    # potencia igual, que es la condición que de verdad hay que cubrir.
     res_critico = max(temp_resultados, key=lambda r: r["pfv_kwp"])
     ph_w = res_critico["ph_w"]
     pfv_kwp = res_critico["pfv_kwp"]
+    cdt = res_critico["cdt_m"]
 
-    # 4. Cálculo final de balance mensual con el sistema dimensionado
-    from app.calculos.engine import _ETA_PANEL
+    # 4. Balance mensual con el sistema ya dimensionado
     resultados_mensuales = []
     for r in temp_resultados:
-        e_disp = pfv_kwp * r["hsp"] * _ETA_PANEL
-        # Eh_req = (demanda * CDT) / (367 * n_b * n_t)
-        eh_req = (r["demanda_m3"] / 30 * cdt) / (367.0 * 0.30 * 0.80)
+        e_disp = pfv_kwp * r["hsp"] * eta_panel
+        eh_req = (r["demanda_m3"] / 30 * r["cdt_m"]) / (
+            367.0 * parametros["eta_bomba"] * parametros["eta_transporte"]
+        )
         balance = e_disp - eh_req
-        
+
         resultados_mensuales.append(ResultadoAgronomico(
             mes=r["mes"],
             et0_mm=r["et0_mm"],
@@ -168,7 +223,7 @@ def dimensionar_proyecto(
             hsp=r["hsp"],
             potencia_hidraulica_w=r["ph_w"],
             potencia_fv_kwp=r["pfv_kwp"],
-            balance_kwh=round(balance, 3)
+            balance_kwh=round(balance, 3),
         ))
 
     # 5. Selección de Hardware (Motor Lógico)
@@ -194,7 +249,12 @@ def dimensionar_proyecto(
         controladores=controladores,
         potencia_hidraulica_w=ph_w,
         potencia_fv_kwp=pfv_kwp,
-        profundidad_pozo_m=profundidad_pozo_m
+        # La CDT, no la profundidad del pozo: lo que la bomba tiene que
+        # vencer es la carga completa —pozo, abatimiento, presión del riego
+        # y pérdidas—, no solo lo que hay que subir el agua. Con la
+        # profundidad se aprobaban bombas que no llegan.
+        carga_requerida_m=cdt,
+        caudal_requerido_m3h=res_critico["caudal_m3_h"],
     )
 
     # 6. Estructura de Respuesta Unificada
@@ -204,7 +264,13 @@ def dimensionar_proyecto(
         "hidraulica": {
             "cdt_calculada_m": cdt,
             "profundidad_estimada_m": profundidad_pozo_m,
-            "tipo_riego": tipo_riego
+            "origen_profundidad": origen_profundidad,
+            "abatimiento_m": parametros["abatimiento_pozo_m"],
+            "presion_riego_m": metodo["presion_m"],
+            "perdidas": res_critico["perdidas"],
+            "caudal_diseno_m3h": res_critico["caudal_m3_h"],
+            "caudal_diseno_lpm": round(res_critico["caudal_m3_h"] * 1000 / 60, 2),
+            "tipo_riego": tipo_riego,
         },
         "agronomia": {
             "mes_critico": mes_critico._asdict(),
@@ -213,7 +279,20 @@ def dimensionar_proyecto(
         "ingenieria": {
             "potencia_hidraulica_w": round(ph_w, 2),
             "potencia_fv_kwp": round(pfv_kwp, 3),
-            "demanda_max_m3_dia": round(mes_critico.demanda_m3 / 30, 2)
+            "demanda_max_m3_dia": round(mes_critico.demanda_m3 / 30, 2),
+            "eficiencia_panel": round(eta_panel, 4),
         },
-        "seleccion": seleccion
+        # Con qué supuestos se calculó todo esto. Sin este bloque, dos
+        # resultados distintos del mismo caso no se pueden explicar.
+        "supuestos": {
+            "escenario": parametros["escenario"],
+            "origen_parametros": parametros["origen"],
+            "lluvia_efectiva": parametros["lluvia_efectiva"],
+            "perdida_suciedad": parametros["perdida_suciedad"],
+            "eta_bomba": parametros["eta_bomba"],
+            "eta_transporte": parametros["eta_transporte"],
+            "fraccion_riego": fraccion_riego,
+            "eficiencia_riego": eficiencia_riego,
+        },
+        "seleccion": seleccion,
     }

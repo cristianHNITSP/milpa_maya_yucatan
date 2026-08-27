@@ -7,6 +7,11 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from app import db
 
 
+def _num(valor):
+    """Numeric de Postgres -> float, dejando pasar el nulo."""
+    return float(valor) if valor is not None else None
+
+
 # ─────────────────────────────────────────────────────────────
 # parcelas.cultivo
 # ─────────────────────────────────────────────────────────────
@@ -91,6 +96,14 @@ class MetodoRiego(db.Model):
     # mitad de la caracterización del método estaba en la base y la otra
     # mitad en el código — y no coincidían.
     presion_m = db.Column(db.Numeric(5, 2), nullable=True)
+    # ── El desglose de esa presión ───────────────────────────────────────
+    # `presion_m` era un solo número y para goteo decía 10.00 m. Medido en
+    # el caso de Valladolid, la presión del riego es el 50 % de la carga
+    # dinámica total: pesa más que el pozo. Y un número solo no dejaba
+    # discutirlo — no se sabía si eran el gotero, el filtro o el conjunto.
+    presion_emisor_m = db.Column(db.Numeric(5, 2), nullable=True)
+    perdida_filtrado_m = db.Column(db.Numeric(5, 2), nullable=True)
+    perdida_distribucion_m = db.Column(db.Numeric(5, 2), nullable=True)
     activo = db.Column(db.Boolean, nullable=False, default=True)
     # Papelera. `activo` y `deleted_at` NO son lo mismo y por eso son dos
     # columnas: desactivar lo saca del selector pero lo deja a la vista de
@@ -112,6 +125,9 @@ class MetodoRiego(db.Model):
             "nombre": self.nombre,
             "aprovechamiento": float(self.aprovechamiento) if self.aprovechamiento is not None else None,
             "presion_m": float(self.presion_m) if self.presion_m is not None else None,
+            "presion_emisor_m": _num(self.presion_emisor_m),
+            "perdida_filtrado_m": _num(self.perdida_filtrado_m),
+            "perdida_distribucion_m": _num(self.perdida_distribucion_m),
             "activo": self.activo,
             "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
         }
