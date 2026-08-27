@@ -127,6 +127,19 @@ def dimensionar():
         # 'estudio' (los del informe de Valladolid). Ver calculos/parametros.py.
         from app.calculos.parametros import escenario_valido
         escenario = request.args.get("escenario")
+        etapas_cultivo = None
+        # Desde cuándo contar el ciclo del cultivo. Sin fecha, Kc fijo:
+        # es el comportamiento de siempre y no cambia solo.
+        fecha_siembra = None
+        crudo_siembra = request.args.get("fecha_siembra")
+        if crudo_siembra:
+            from datetime import date as _date
+            try:
+                fecha_siembra = _date.fromisoformat(crudo_siembra)
+            except ValueError:
+                return jsonify({
+                    "error": "fecha_siembra debe ser una fecha ISO (AAAA-MM-DD)",
+                }), 400
         # Criterio de riego: 1.0 repone todo el déficit del cultivo; menos
         # es riego de auxilio. Se acota para que un valor raro de la query
         # no produzca una propuesta absurda.
@@ -155,6 +168,18 @@ def dimensionar():
                 }), 400
             kc = float(cultivo.kc_medio)
             origen_kc = f"bd:{cultivo.clave}"
+            # Con las cuatro duraciones cargadas, el cultivo puede aportar
+            # su curva de Kc. Solo se usa si además llega `fecha_siembra`:
+            # sin saber desde cuándo contar, las etapas no dicen nada.
+            etapas_cultivo = {
+                "kc_inicial": float(cultivo.kc_inicial or cultivo.kc_medio),
+                "kc_medio": float(cultivo.kc_medio),
+                "kc_final": float(cultivo.kc_final or cultivo.kc_medio),
+                "dias_inicial": cultivo.dias_inicial,
+                "dias_desarrollo": cultivo.dias_desarrollo,
+                "dias_media": cultivo.dias_media,
+                "dias_final": cultivo.dias_final,
+            }
 
         # Validación mínima
         if not area_ha or not kc:
@@ -175,6 +200,8 @@ def dimensionar():
             tipo_riego=tipo_riego,
             escenario=escenario,
             fraccion_riego=fraccion_riego,
+            fecha_siembra=fecha_siembra,
+            etapas_cultivo=etapas_cultivo,
         )
 
         # El OTRO escenario, para poder enseñar el rango. La diferencia
@@ -187,6 +214,7 @@ def dimensionar():
                 municipio_id=municipio_id, lat=lat, lng=lng, kc=kc,
                 area_ha=area_ha, tipo_riego=tipo_riego,
                 escenario=contrario, fraccion_riego=fraccion_riego,
+                fecha_siembra=fecha_siembra, etapas_cultivo=etapas_cultivo,
             )
             comparacion = {
                 "escenario": contrario,

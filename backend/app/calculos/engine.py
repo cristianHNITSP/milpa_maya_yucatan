@@ -25,6 +25,7 @@ class ResultadoAgronomico(NamedTuple):
     """Contenedor para balance hídrico mensual."""
     mes: int
     et0_mm: float
+    kc_mes: float
     etc_mm: float
     precipitacion_mm: float
     deficit_mm: float
@@ -37,6 +38,80 @@ class ResultadoAgronomico(NamedTuple):
 # ─────────────────────────────────────────────────────────────
 # Funciones Puras
 # ─────────────────────────────────────────────────────────────
+
+def kc_del_dia(
+    dias_desde_siembra: int,
+    kc_inicial: float,
+    kc_medio: float,
+    kc_final: float,
+    dias_inicial: int,
+    dias_desarrollo: int,
+    dias_media: int,
+    dias_final: int,
+) -> float:
+    """Coeficiente de cultivo en un día del ciclo — curva de FAO-56.
+
+        etapa inicial     Kc = kc_inicial
+        desarrollo        interpolado kc_inicial -> kc_medio
+        media             Kc = kc_medio
+        final             interpolado kc_medio -> kc_final
+        fuera del ciclo   0.0 — no hay planta que transpire
+
+    Devolver 0 fuera del ciclo NO es un detalle: aplicar kc_medio los doce
+    meses, que es lo que se hacía, pone al maíz transpirando a pleno
+    desarrollo en enero, cuando la milpa se siembra con las lluvias.
+    """
+    if dias_desde_siembra < 0:
+        return 0.0
+
+    fin_inicial = dias_inicial
+    fin_desarrollo = fin_inicial + dias_desarrollo
+    fin_media = fin_desarrollo + dias_media
+    fin_ciclo = fin_media + dias_final
+
+    if dias_desde_siembra < fin_inicial:
+        return kc_inicial
+    if dias_desde_siembra < fin_desarrollo:
+        avance = (dias_desde_siembra - fin_inicial) / dias_desarrollo
+        return kc_inicial + (kc_medio - kc_inicial) * avance
+    if dias_desde_siembra < fin_media:
+        return kc_medio
+    if dias_desde_siembra < fin_ciclo:
+        avance = (dias_desde_siembra - fin_media) / dias_final
+        return kc_medio + (kc_final - kc_medio) * avance
+    return 0.0
+
+
+def kc_del_mes(
+    mes: int,
+    fecha_siembra,
+    etapas: dict,
+    anio: int | None = None,
+) -> float:
+    """Kc medio del mes: el promedio de los Kc diarios.
+
+    El motor razona por meses y la curva de FAO-56 es diaria, así que hay
+    que promediarla. No se toma el Kc del día 15 como atajo: en el mes en
+    que la planta pasa de desarrollo a etapa media, el día 15 puede estar a
+    un lado o al otro y el mes entero se iría con él.
+    """
+    import calendar
+    from datetime import date
+
+    anio = anio or fecha_siembra.year
+    dias_del_mes = calendar.monthrange(anio, mes)[1]
+
+    suma = 0.0
+    for dia in range(1, dias_del_mes + 1):
+        transcurridos = (date(anio, mes, dia) - fecha_siembra).days
+        suma += kc_del_dia(
+            transcurridos,
+            etapas["kc_inicial"], etapas["kc_medio"], etapas["kc_final"],
+            etapas["dias_inicial"], etapas["dias_desarrollo"],
+            etapas["dias_media"], etapas["dias_final"],
+        )
+    return round(suma / dias_del_mes, 4)
+
 
 def calcular_deficit_hidrico(
     et0_mm: float,

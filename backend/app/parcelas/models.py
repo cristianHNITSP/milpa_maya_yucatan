@@ -35,6 +35,15 @@ class Cultivo(db.Model):
     # (utils/cultivos.js), hardcodeado junto al Kc. Se guarda aquí para que
     # el catálogo completo (Kc + color) salga de un único sitio.
     color = db.Column(db.String(7), nullable=True)
+    # ── Duración de las etapas del ciclo (FAO-56, tabla 11) ─────────────
+    # Sin ellas los tres Kc no sirven de nada: el cálculo usaba kc_medio
+    # los doce meses, o sea maíz a pleno desarrollo en enero. Con las
+    # cuatro duraciones y la fecha de siembra de la parcela se arma la
+    # curva de Kc (engine.py::kc_del_mes).
+    dias_inicial = db.Column(db.SmallInteger, nullable=True)
+    dias_desarrollo = db.Column(db.SmallInteger, nullable=True)
+    dias_media = db.Column(db.SmallInteger, nullable=True)
+    dias_final = db.Column(db.SmallInteger, nullable=True)
     activo = db.Column(db.Boolean, nullable=False, default=True)
     # Papelera. `activo` y `deleted_at` NO son lo mismo y por eso son dos
     # columnas: desactivar lo saca del selector pero lo deja a la vista de
@@ -62,6 +71,10 @@ class Cultivo(db.Model):
             "activo": self.activo,
             "kc_final": float(self.kc_final) if self.kc_final else None,
             "ciclo_dias": self.ciclo_dias,
+            "dias_inicial": self.dias_inicial,
+            "dias_desarrollo": self.dias_desarrollo,
+            "dias_media": self.dias_media,
+            "dias_final": self.dias_final,
             "color": self.color,
             "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
         }
@@ -178,6 +191,11 @@ class Parcela(db.Model):
         db.Integer, db.ForeignKey("parcelas.metodo_riego.id"), nullable=True
     )
     ciclo_riego = db.Column(db.String(20), nullable=True)
+    # Desde cuándo contar el ciclo del cultivo. Con ella y las duraciones
+    # de `Cultivo`, el Kc deja de ser el medio los doce meses y sigue la
+    # curva de FAO-56. Nula a propósito en lo ya trazado: sin fecha, el
+    # cálculo se comporta como siempre y nada cambia por un despliegue.
+    fecha_siembra = db.Column(db.Date, nullable=True)
     estado_id = db.Column(
         db.Integer, db.ForeignKey("gis.estado.id"), nullable=True
     )
