@@ -984,9 +984,28 @@ def listar_usuarios_admin():
     if rol_filtro:
         query = query.filter(Usuario.roles.any(UsuarioRol.rol.has(Rol.clave == rol_filtro)))
 
+    # Activos e inactivos de TODA la consulta, no de la página. Las píldoras
+    # de la pantalla decían "6 activos" contando el arreglo que acababa de
+    # llegar; con la lista paginada de diez en diez eso pasa a ser "cuántos
+    # activos hay en esta página", que no es lo que la píldora promete.
+    #
+    # Van aquí y no del endpoint de estadísticas porque este SÍ tiene los
+    # mismos filtros que la lista (un técnico no ve cuentas de admin), y una
+    # cifra que no cuadra con la lista que hay debajo es peor que no ponerla.
+    conteo_total = query.order_by(None).count()
+    conteo_activos = query.order_by(None).filter(Usuario.activo.is_(True)).count()
+
     usuarios, meta = paginar(query.order_by(Usuario.created_at.desc()),
                              serializar=lambda u: u.to_dict())
-    return jsonify({"usuarios": usuarios, "meta": meta}), 200
+    return jsonify({
+        "usuarios": usuarios,
+        "meta": meta,
+        "conteos": {
+            "total": conteo_total,
+            "activos": conteo_activos,
+            "inactivos": conteo_total - conteo_activos,
+        },
+    }), 200
 
 
 @auth_bp.post("/admin/usuarios")
