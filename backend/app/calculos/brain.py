@@ -17,6 +17,7 @@ from app.calculos.engine import (
     calcular_cdt,
     calcular_deficit_hidrico,
     calcular_potencia_bombeo,
+    kc_del_mes,
     perdidas_por_friccion,
 )
 from app.calculos.parametros import cargar as cargar_parametros, eficiencia_panel
@@ -94,6 +95,8 @@ def dimensionar_proyecto(
     longitud_tuberia_m: Optional[float] = None,
     diametro_tuberia_pulg: Optional[float] = None,
     accesorios: Optional[dict] = None,
+    fecha_siembra=None,
+    etapas_cultivo: Optional[dict] = None,
 ) -> dict:
     """Dimensionamiento completo: agronomía → mes crítico → ingeniería → equipo.
 
@@ -157,10 +160,23 @@ def dimensionar_proyecto(
     # agua va más rápido por la misma manguera y pierde más carga. Antes la
     # CDT era un solo número para los doce meses porque la fricción era un
     # porcentaje fijo que no dependía de nada.
+    # ¿Kc fijo o curva fenológica? Con fecha de siembra y las duraciones de
+    # las etapas se usa la curva de FAO-56; sin ellas, el kc_medio los doce
+    # meses, que es lo que hacía el sistema. Sin este respaldo, una parcela
+    # ya trazada cambiaría de resultado sin que nadie tocara nada.
+    usa_curva = bool(fecha_siembra) and bool(etapas_cultivo) and all(
+        etapas_cultivo.get(c) for c in
+        ("dias_inicial", "dias_desarrollo", "dias_media", "dias_final")
+    )
+
     temp_resultados: list[dict] = []
     for d in datos_clima:
+        kc_mes = (
+            kc_del_mes(d.mes, fecha_siembra, etapas_cultivo)
+            if usa_curva else kc
+        )
         etc, deficit, demanda = calcular_deficit_hidrico(
-            d.et0_mm_mes, kc, d.precipitacion_mm_mes, area_ha,
+            d.et0_mm_mes, kc_mes, d.precipitacion_mm_mes, area_ha,
             eficiencia_riego=eficiencia_riego,
             lluvia_efectiva=parametros["lluvia_efectiva"],
             fraccion_riego=fraccion_riego,
@@ -190,6 +206,7 @@ def dimensionar_proyecto(
         temp_resultados.append({
             "mes": d.mes,
             "et0_mm": d.et0_mm_mes,
+            "kc_mes": kc_mes,
             "etc_mm": etc,
             "precipitacion_mm": d.precipitacion_mm_mes,
             "deficit_mm": deficit,
@@ -222,6 +239,7 @@ def dimensionar_proyecto(
         resultados_mensuales.append(ResultadoAgronomico(
             mes=r["mes"],
             et0_mm=r["et0_mm"],
+            kc_mes=r["kc_mes"],
             etc_mm=r["etc_mm"],
             precipitacion_mm=r["precipitacion_mm"],
             deficit_mm=r["deficit_mm"],
@@ -298,6 +316,7 @@ def dimensionar_proyecto(
             "eta_bomba": parametros["eta_bomba"],
             "eta_transporte": parametros["eta_transporte"],
             "fraccion_riego": fraccion_riego,
+            "kc": "curva fenológica" if usa_curva else f"fijo {kc}",
             "eficiencia_riego": eficiencia_riego,
             "origen_eficiencia_riego": (
                 "escenario" if parametros.get("eficiencia_riego") else "metodo_riego"

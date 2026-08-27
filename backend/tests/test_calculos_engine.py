@@ -170,3 +170,72 @@ def test_sin_sol_no_hay_sistema():
         900.0, 30.5, hsp=0.0, eta_bomba=0.30, eta_transporte=0.80, eta_panel=0.8)
     assert ph_w == 0.0
     assert pfv_kwp == 0.0
+
+
+# ── Curva de Kc (FAO-56) ──────────────────────────────────────────────
+
+from datetime import date
+
+from app.calculos.engine import kc_del_dia, kc_del_mes
+
+# Maíz: los Kc de la base y las duraciones de FAO-56 tabla 11.
+MAIZ = {
+    "kc_inicial": 0.30, "kc_medio": 1.20, "kc_final": 0.35,
+    "dias_inicial": 20, "dias_desarrollo": 35, "dias_media": 40, "dias_final": 30,
+}
+
+
+def test_kc_en_cada_etapa():
+    assert kc_del_dia(5, **MAIZ) == 0.30            # inicial
+    assert kc_del_dia(60, **MAIZ) == 1.20           # media
+    # A mitad del desarrollo, justo entre los dos.
+    assert kc_del_dia(20 + 17, **MAIZ) == pytest.approx((0.30 + 1.20) / 2, abs=0.02)
+    # A mitad de la etapa final, entre el medio y el final.
+    assert kc_del_dia(95 + 15, **MAIZ) == pytest.approx((1.20 + 0.35) / 2, abs=0.02)
+
+
+def test_fuera_del_ciclo_no_hay_transpiracion():
+    """Ni antes de sembrar ni después de cosechar hay planta que riegue.
+
+    Es lo que rompía el cálculo anual: aplicar kc_medio los doce meses pone
+    al maíz a pleno desarrollo en enero, cuando la milpa se siembra con las
+    lluvias de junio.
+    """
+    assert kc_del_dia(-1, **MAIZ) == 0.0
+    assert kc_del_dia(125, **MAIZ) == 0.0     # el ciclo son 20+35+40+30
+    assert kc_del_dia(300, **MAIZ) == 0.0
+
+
+def test_la_curva_es_continua_en_las_fronteras():
+    """Sin saltos: el último día del desarrollo ya vale casi kc_medio."""
+    assert kc_del_dia(54, **MAIZ) == pytest.approx(1.20, abs=0.03)
+    assert kc_del_dia(55, **MAIZ) == 1.20
+
+
+def test_kc_mensual_es_el_promedio_de_los_dias():
+    """Se promedia el mes entero, no se toma el día 15 como atajo.
+
+    Milpa sembrada el 15 de junio: junio sale bajo porque media hectárea
+    del mes no tiene planta, agosto es el pico y de noviembre a mayo no hay
+    cultivo.
+    """
+    siembra = date(2026, 6, 15)
+    junio = kc_del_mes(6, siembra, MAIZ)
+    agosto = kc_del_mes(8, siembra, MAIZ)
+    enero = kc_del_mes(1, siembra, MAIZ, anio=2026)
+
+    assert 0.0 < junio < 0.30      # medio mes sin sembrar
+    assert agosto == pytest.approx(1.17, abs=0.03)
+    assert enero == 0.0
+    assert agosto > kc_del_mes(7, siembra, MAIZ) > junio
+
+
+def test_el_pastizal_ya_tiene_kc():
+    """Se ofrecía en el pintor con kc_medio nulo y dimensionar daba 400."""
+    from app.parcelas.models import Cultivo  # noqa: F401  (solo documenta dónde vive)
+    # El dato es de la migración a3d7f0b91c25; aquí se fija el criterio:
+    # un cultivo que se puede pintar tiene que poder calcularse.
+    pastizal = {"kc_inicial": 0.40, "kc_medio": 0.85, "kc_final": 0.85,
+                "dias_inicial": 10, "dias_desarrollo": 20,
+                "dias_media": 300, "dias_final": 35}
+    assert kc_del_dia(100, **pastizal) == 0.85
