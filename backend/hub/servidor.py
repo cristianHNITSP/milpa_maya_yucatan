@@ -94,13 +94,19 @@ PING_ESPERA = 10
 
 
 class Cliente:
-    __slots__ = ("ws", "usuario_id", "nivel", "exp")
+    __slots__ = ("ws", "usuario_id", "nivel", "exp", "sid")
 
-    def __init__(self, ws: WebSocketServerProtocol, usuario_id: str, nivel: int, exp: int):
+    def __init__(self, ws: WebSocketServerProtocol, usuario_id: str, nivel: int,
+                 exp: int, sid: int | None = None):
         self.ws = ws
         self.usuario_id = usuario_id
         self.nivel = nivel
         self.exp = exp
+        # La sesión a la que pertenece este socket. Cerrarla desde otro
+        # dispositivo tiene que cerrar TAMBIÉN esto: si no, el aparato del
+        # que te acaban de echar sigue recibiendo avisos en vivo hasta que
+        # su token venza, que puede ser una hora.
+        self.sid = sid
 
     def recibe(self, mensaje: dict) -> bool:
         """¿Este cliente debe recibir este evento?
@@ -142,8 +148,8 @@ def _origen_permitido(origen: str | None) -> bool:
     return any(urlparse(o).netloc == host for o in ORIGENES)
 
 
-def _identidad(cabeceras) -> tuple[str, int, int] | None:
-    """(usuario_id, nivel, exp) leídos de la cookie, o None."""
+def _identidad(cabeceras) -> tuple[str, int, int, int | None] | None:
+    """(usuario_id, nivel, exp, sid) leídos de la cookie, o None."""
     crudo = cabeceras.get("Cookie", "")
     if not crudo:
         return None
@@ -163,7 +169,9 @@ def _identidad(cabeceras) -> tuple[str, int, int] | None:
     sujeto = datos.get("sub")
     if sujeto is None:
         return None
-    return str(sujeto), int(datos.get("nivel", 0)), int(datos.get("exp", 0))
+    sid = datos.get("sid")
+    return (str(sujeto), int(datos.get("nivel", 0)), int(datos.get("exp", 0)),
+            int(sid) if sid is not None else None)
 
 
 async def _validar(ruta: str, cabeceras):
@@ -190,8 +198,8 @@ async def manejar(ws: WebSocketServerProtocol):
     if identidad is None:  # pragma: no cover - _validar ya lo filtró
         await ws.close(1008, "sesion requerida")
         return
-    usuario_id, nivel, exp = identidad
-    cliente = Cliente(ws, usuario_id, nivel, exp)
+    usuario_id, nivel, exp, sid = identidad
+    cliente = Cliente(ws, usuario_id, nivel, exp, sid)
     clientes.add(cliente)
     log.info("Conectado usuario=%s nivel=%s (total=%d)", usuario_id, nivel, len(clientes))
     try:
@@ -209,7 +217,35 @@ async def manejar(ws: WebSocketServerProtocol):
         log.info("Desconectado usuario=%s (total=%d)", usuario_id, len(clientes))
 
 
+# Aviso interno: no es un evento para el navegador, es una orden para el
+# hub. Lo publica la API al revocar una sesión (app/auth/routes.py).
+TIPO_SESION_REVOCADA = "SESION_REVOCADA"
+
+
+async def _cerrar_sesiones(sids: list[int]) -> int:
+    """Echa los sockets de esas sesiones. Devuelve cuántos cerró."""
+    objetivo = {int(s) for s in sids if s is not None}
+    if not objetivo:
+        return 0
+    afectados = [c for c in clientes if c.sid in objetivo]
+    for c in afectados:
+        clientes.discard(c)
+        try:
+            # 1008 = violación de política, el mismo código que usa el
+            # barrido de vencidos. El cliente no reintenta con estos.
+            await c.ws.close(1008, "sesion cerrada")
+        except Exception:
+            pass
+    if afectados:
+        log.info("Sesiones cerradas desde otro dispositivo: %d socket(s)", len(afectados))
+    return len(afectados)
+
+
 async def _repartir(mensaje: dict) -> None:
+    if mensaje.get("tipo") == TIPO_SESION_REVOCADA:
+        await _cerrar_sesiones(mensaje.get("payload", {}).get("sesiones") or [])
+        return
+
     destinatarios = [c for c in clientes if c.recibe(mensaje)]
     if not destinatarios:
         return

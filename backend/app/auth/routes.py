@@ -30,6 +30,7 @@ from app.auth.models import Rol, Sesion, TokenBlocklist, Usuario, UsuarioRol
 from app.auth.schemas import AdminAltaUsuarioSchema, AdminEditarUsuarioSchema, CambiarPasswordSchema, LoginSchema, PerfilUpdateSchema, RegisterSchema
 from app.auth.utils import generate_tokens, hash_password, verify_password
 from app.common.audit import log_accion
+from app.common.eventos import DESTINO_TODOS, publicar
 from app.auth.geoip import ubicacion_de_ip
 from app.common.paginacion import paginar
 from app.common.decorators import admin_required, investigador_required, NIVEL_ADMIN
@@ -836,6 +837,25 @@ def listar_sesiones():
     return jsonify({"sesiones": sesiones, "meta": meta}), 200
 
 
+def _echar_del_hub(sesiones: list[int]) -> None:
+    """Cierra los sockets de avisos de esas sesiones.
+
+    Revocar la sesión ya impide cualquier petición HTTP (el
+    `token_in_blocklist_loader` de app/__init__.py la rechaza), pero el
+    socket del hub se autenticó UNA vez, en el handshake, y se quedaría
+    abierto recibiendo avisos en vivo hasta que su token venciera —hasta
+    una hora en el aparato del que acaban de echar a alguien.
+
+    Se manda por el mismo bus de Redis que el resto de eventos, pero el hub
+    no lo reparte: lo trata como una orden y cierra esos sockets (ver
+    hub/servidor.py::_cerrar_sesiones).
+    """
+    if not sesiones:
+        return
+    publicar("SESION_REVOCADA", {"sesiones": [int(s) for s in sesiones]},
+             destino=DESTINO_TODOS)
+
+
 @auth_bp.delete("/sessions/<int:sesion_id>")
 @jwt_required()
 def cerrar_sesion(sesion_id: int):
@@ -870,6 +890,7 @@ def cerrar_sesion(sesion_id: int):
 
     sesion.revocada = True
     db.session.commit()
+    _echar_del_hub([sesion.id])
     return jsonify({"message": "Sesión cerrada"}), 200
 
 
@@ -897,6 +918,16 @@ def cerrar_otras_sesiones():
     identity = int(get_jwt_identity())
     sid_actual = get_jwt().get("sid")
 
+    # Los ids se leen ANTES del UPDATE: después ya no hay forma de saber
+    # cuáles se acaban de cerrar, y el hub necesita saberlo para echar sus
+    # sockets.
+    ids_cerradas = [
+        f.id for f in Sesion.query.with_entities(Sesion.id).filter(
+            Sesion.usuario_id == identity,
+            Sesion.revocada.is_(False),
+            Sesion.id != sid_actual,
+        ).all()
+    ]
     cerradas = Sesion.query.filter(
         Sesion.usuario_id == identity,
         Sesion.revocada.is_(False),
@@ -911,6 +942,7 @@ def cerrar_otras_sesiones():
         datos_despues={"cerradas": cerradas},
     )
     db.session.commit()
+    _echar_del_hub(ids_cerradas)
     return jsonify({"message": "Sesiones cerradas", "cerradas": cerradas}), 200
 
 

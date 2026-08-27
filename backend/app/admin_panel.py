@@ -81,9 +81,22 @@ def _claims_desde_cookie(nivel_minimo: int) -> dict | None:
     if claims.get("nivel", 0) < nivel_minimo:
         return None
     # ¿Se cerró esta sesión? Misma comprobación que hace el API.
-    from app.auth.models import TokenBlocklist
+    from app.auth.models import Sesion, TokenBlocklist
     jti = claims.get("jti")
     if jti and db.session.query(TokenBlocklist.id).filter_by(jti=jti).first():
+        return None
+
+    # Y la sesión, no solo el token: cerrarla desde otro dispositivo revoca
+    # la SESIÓN (`Sesion.revocada`), no el jti de esta cookie. Sin esta
+    # comprobación el panel de /interno seguía abriéndose con una cookie de
+    # una sesión ya cerrada — mismo agujero que había en la API, que se
+    # cierra en el `token_in_blocklist_loader` de app/__init__.py. Aquí hace
+    # falta aparte porque esta ruta NO pasa por @jwt_required: decodifica la
+    # cookie a mano.
+    sid = claims.get("sid")
+    if sid and db.session.query(Sesion.id).filter(
+        Sesion.id == sid, Sesion.revocada.is_(True),
+    ).first():
         return None
     return claims
 
