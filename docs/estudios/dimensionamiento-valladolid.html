@@ -113,8 +113,8 @@ footer{margin-top:56px;padding-top:24px;border-top:1px solid var(--linea);
       <p class="n">contra los 3.21 paneles que calculó el informe</p></div>
     <div><p class="k">Parcela real</p><p class="v bien">$15,188</p>
       <p class="n">1600 m², escenario optimista, equipo completo</p></div>
-    <div><p class="k">Defectos corregidos</p><p class="v ojo num">7</p>
-      <p class="n">tres de datos, cuatro del motor de selección</p></div>
+    <div><p class="k">Fracción mojada</p><p class="v bien">medida</p>
+      <p class="n">sale de la geometría del riego, ya no se elige</p></div>
   </div>
 </header>
 
@@ -309,20 +309,102 @@ footer{margin-top:56px;padding-top:24px;border-top:1px solid var(--linea);
   </div>
 </section>
 
+<section>
+  <p class="rotulo">07</p>
+  <h2>La fracción mojada ya no se elige: se mide</h2>
+  <p>Era el punto más delicado del informe anterior —con 0.616 el neutro daría exactamente
+  los 14 m³/día del estudio— y estaba como un número suelto. Un valor elegido para que
+  cuadre un resultado es un ajuste, no un supuesto.</p>
+  <p>Ahora sale de la geometría del riego, que se mide con cinta métrica:</p>
+  <p style="font-family:'IBM Plex Mono',monospace;font-size:1.05rem;text-align:center;
+     background:var(--agua-suave);padding:16px;border-radius:8px;max-width:none">
+    fw = ancho de la banda húmeda ÷ separación entre cintas
+  </p>
+  <p>Lo que esto permite ir a verificar al campo: el informe implica una fracción de
+  <strong>0.532</strong>. Con una banda húmeda de 0.40 m —lo típico de una cinta de bajo
+  caudal en suelo kárstico, que drena rápido y ensancha poco— eso significa
+  <strong>cintas cada 0.75 m</strong>.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Separación entre cintas</th><th>Banda húmeda</th><th>fw</th><th>Lectura</th></tr></thead>
+    <tbody>
+      <tr><td>0.60 m</td><td class="d">0.40 m</td><td class="d">0.667</td><td>el informe subestimaría</td></tr>
+      <tr class="resalta"><td>0.75 m</td><td class="d">0.40 m</td><td class="d">0.533</td><td>coincide con lo que implica el informe</td></tr>
+      <tr><td>1.20 m</td><td class="d">0.40 m</td><td class="d">0.333</td><td>el informe sobrestimaría</td></tr>
+    </tbody>
+    <caption>Ningún valor se fijó: las columnas entran vacías y el sistema sigue en
+    reposición total (1.0) hasta que alguien mida la parcela. El origen del número viaja
+    en la respuesta — <code>geometria</code>, <code>capturada</code> o
+    <code>reposicion_total</code>.</caption>
+  </table>
+  </div>
+</section>
+
+<section>
+  <p class="rotulo">08</p>
+  <h2>Se ofrecen los dos escenarios, completos</h2>
+  <p>La respuesta traía cuatro cifras del escenario contrario: servía para decir «entre 4
+  y 5 paneles», no para cotizar el otro. Ahora vienen los dos enteros, cada uno con su
+  equipo y su costo desglosado.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>0.5 ha</th><th>Neutro (prudente)</th><th>Optimista (del estudio)</th></tr></thead>
+    <tbody>
+      <tr><td>Agua</td><td class="d">22.74 m³/d</td><td class="d">17.67 m³/d</td></tr>
+      <tr><td>Potencia</td><td class="d">2.381 kWp</td><td class="d">1.722 kWp</td></tr>
+      <tr><td>Paneles</td><td class="d">5 × TRINA 505 W</td><td class="d">4 × TRINA 505 W</td></tr>
+      <tr class="total"><td>Total</td><td class="d">$35,344.44</td><td class="d">$28,841.45</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="aviso">
+    <span class="t">Recomendación</span>
+    <p>Presentar los dos y recomendar el <strong>neutro</strong>: pide un panel más y sobra
+    un 24 % las horas observadas en campo, que es lo que se le pide a un modelo prudente
+    cuando quien paga no puede permitirse quedarse corto. Pero la decisión es del
+    agricultor, y ahora tiene los dos presupuestos y no un número con un rango encima.</p>
+  </div>
+</section>
+
+<section>
+  <p class="rotulo">09</p>
+  <h2>Tres datos confirmados, dos que siguen abiertos</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Qué</th><th>Resultado</th></tr></thead>
+    <tbody>
+      <tr class="resalta"><td>VEIKONG VFD500-20T00150-PV — el inversor monofásico 220 V que faltaba</td><td class="d bien">2 HP / 1.5 kW, 4 A, $7,177.81, 7 en existencia</td></tr>
+      <tr class="resalta"><td>KOLOS4-60-150-11 — la bomba que Valladolid instaló</td><td class="d bien">$11,882.13 en Tienda Solar</td></tr>
+      <tr><td>KOLOS3-47-40-4 — mismo modelo, otra tienda</td><td class="d bien">$8,248.75 (21 % menos)</td></tr>
+      <tr><td>Tubo PVC 1½″</td><td class="d mal">sin precio verificable</td></tr>
+      <tr><td>Bomba para 0.6–0.8 kWp</td><td class="d mal">sin candidata confirmada</td></tr>
+    </tbody>
+    <caption>El tubo de 1½″: Plomerama agotado, Termoplus sin lista, y los precios de
+    DepotMX no son monótonos con el diámetro ($2,957 el de 1½″ contra $1,411 el de 2″), así
+    que son de bulto o mal leídos y no se cargaron. La bomba chica: el candidato más
+    cercano es la Enertik Q4 50M de 400 W, pero su sitio bloquea la lectura y no tengo su
+    caudal ni su rango FV — y una bomba sin rango FV pasaría todos los filtros por
+    omisión, que es peor que no tenerla.</caption>
+  </table>
+  </div>
+</section>
+
+
 <section class="cierre">
   <h2>Decisiones que quedan abiertas</h2>
   <ul>
-    <li><strong>La fracción mojada de la milpa.</strong> Es el parámetro que reconcilia
-    nuestro modelo con el informe y hoy está en 1.0. Debería salir del marco de plantación
-    y la separación de cintas, no de un ajuste. FAO-56 admite 0.3–0.7 para goteo.</li>
-    <li><strong>Qué escenario proponerle a un agricultor.</strong> Recomiendo el neutro:
-    pide un panel más y sobra un 24 % las horas observadas en campo, que es lo que se le
-    pide a un modelo prudente cuando quien paga no puede permitirse quedarse corto.</li>
-    <li><strong>Hueco de catálogo entre 0.6 y 0.8 kWp.</strong> Para esa banda no hay bomba
-    asequible; hoy el motor lo esquiva subiendo el arreglo, que es correcto, pero conviene
-    dar de alta una sumergible chica.</li>
-    <li><strong>Dos precios por confirmar:</strong> el tubo de 1½″ y el SKU del inversor
-    monofásico de 220 V con VEIKONG (Mérida, 999 913 5844).</li>
+    <li><strong>Medir la parcela.</strong> La fracción mojada ya es calculable, pero
+    nadie ha medido todavía la separación entre cintas ni el ancho de la banda húmeda en
+    Valladolid. Son dos números y una cinta métrica, y cierran la última discrepancia
+    grande con el informe.</li>
+    <li><strong>El precio del tubo de 1½″</strong>, que hoy se estima por escala física y
+    deja los presupuestos de 1600 m² cortos en unos $620.</li>
+    <li><strong>Una bomba para 0.6–0.8 kWp.</strong> El motor esquiva el hueco subiendo el
+    arreglo, que es correcto, pero con una sumergible chica confirmada las parcelas de
+    menos de 2000 m² saldrían más baratas todavía.</li>
+    <li><strong>El caudal de la KOLOS4-60-150-11.</strong> Ya está en el catálogo con
+    precio, pero el fabricante no publica su curva y sin caudal no se puede afirmar que el
+    volumen del día cabe en las horas de sol.</li>
   </ul>
 </section>
 
