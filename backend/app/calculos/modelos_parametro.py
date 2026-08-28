@@ -74,3 +74,32 @@ class ParametroIngenieria(db.Model):
 
     def __repr__(self):
         return f"<ParametroIngenieria {self.clave}/{self.escenario}={self.valor}>"
+
+
+class AccesorioK(db.Model):
+    """Factor de pérdida local por accesorio: hl = K·v²/(2g).
+
+    Vivía como un diccionario en `engine.py`. Mismo caso que las
+    eficiencias: un número que mueve el resultado y que solo se podía
+    corregir desplegando.
+    """
+
+    __tablename__ = "accesorio_k"
+    __table_args__ = ({"schema": "calculos"},)
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(30), unique=True, nullable=False)
+    nombre = db.Column(db.String(80), nullable=False)
+    factor_k = db.Column(db.Numeric(5, 2), nullable=False)
+    fuente = db.Column(db.String(200), nullable=True)
+    activo = db.Column(db.Boolean, nullable=False, default=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id, "clave": self.clave, "nombre": self.nombre,
+            "factor_k": float(self.factor_k), "fuente": self.fuente,
+            "activo": self.activo,
+        }
+
+    def __repr__(self):
+        return f"<AccesorioK {self.clave}={self.factor_k}>"

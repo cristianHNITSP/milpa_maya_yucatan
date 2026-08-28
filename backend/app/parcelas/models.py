@@ -207,6 +207,18 @@ class Parcela(db.Model):
                                server_default="reposicion_total")
     # Solo aplica con criterio 'auxilio'.
     fraccion_riego = db.Column(db.Numeric(3, 2), nullable=True)
+    # ── La conducción de ESTA parcela ───────────────────────────────────
+    # Darcy-Weisbach calculaba todas con los mismos 24 m de 2" y una "Te",
+    # que son los de la instalación de Valladolid porque es la única
+    # medida. Una parcela con 300 m de manguera salía con la pérdida de
+    # una de 24. Sin llenar, se siguen usando esos valores por omisión y
+    # la propuesta lo dice.
+    longitud_tuberia_m = db.Column(db.Numeric(7, 2), nullable=True)
+    diametro_tuberia_pulg = db.Column(db.Numeric(4, 2), nullable=True)
+    # {"te": 1, "codo_90": 2} — JSONB y no columnas de conteo: cada
+    # instalación tiene los suyos y añadir un tipo no debe costar una
+    # migración. Los factores K viven en calculos.accesorio_k.
+    accesorios = db.Column(JSONB, nullable=True)
     estado_id = db.Column(
         db.Integer, db.ForeignKey("gis.estado.id"), nullable=True
     )
@@ -295,6 +307,9 @@ class Parcela(db.Model):
             "fecha_siembra": self.fecha_siembra.isoformat() if self.fecha_siembra else None,
             "criterio_riego": self.criterio_riego,
             "fraccion_riego": _num(self.fraccion_riego),
+            "longitud_tuberia_m": _num(self.longitud_tuberia_m),
+            "diametro_tuberia_pulg": _num(self.diametro_tuberia_pulg),
+            "accesorios": self.accesorios,
             "estado_id": self.estado_id,
             "municipio_id": self.municipio_id,
             "municipio": self.municipio.nomgeo if self.municipio else None,

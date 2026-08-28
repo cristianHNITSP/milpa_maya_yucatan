@@ -167,6 +167,7 @@ def perdidas_por_friccion(
     longitud_m: float = LONGITUD_TUBERIA_DEFECTO,
     diametro_pulg: float = DIAMETRO_TUBERIA_DEFECTO_PULG,
     accesorios: dict[str, int] | None = None,
+    factores_k: dict[str, float] | None = None,
 ) -> dict:
     """Pérdida de carga por Darcy-Weisbach, con Churchill y accesorios.
 
@@ -206,8 +207,9 @@ def perdidas_por_friccion(
 
     carga_velocidad = velocidad ** 2 / (2 * GRAVEDAD)
     hf = factor * longitud_m * velocidad ** 2 / (2 * diametro_m * GRAVEDAD)
+    tabla_k = factores_k if factores_k is not None else FACTOR_K
     k_total = sum(
-        FACTOR_K.get(tipo, 0.0) * cantidad
+        tabla_k.get(tipo, 0.0) * cantidad
         for tipo, cantidad in (accesorios if accesorios is not None
                                else ACCESORIOS_DEFECTO).items()
     )

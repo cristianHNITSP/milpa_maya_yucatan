@@ -118,21 +118,50 @@ def dimensionar():
         description: Error de servidor
     """
     try:
+        # ── Todo puede salir de la parcela ──────────────────────────
+        # Sin esto, `criterio_riego`, `fecha_siembra` y la conducción eran
+        # tres columnas guardadas que nadie leía: parecía que el cálculo
+        # las respetaba y no. Lo que llegue explícito en la query string
+        # sigue mandando, para que ningún llamador existente cambie de
+        # comportamiento.
+        de_parcela: dict = {}
+        parcela_id = request.args.get("parcela_id", type=int)
+        if parcela_id is not None:
+            from app.parcelas.models import Parcela
+            from app.calculos.desde_parcela import contexto as contexto_parcela
+            parcela = db.session.get(Parcela, parcela_id)
+            if parcela is None or parcela.deleted_at is not None:
+                return jsonify({"error": "Parcela no encontrada"}), 404
+            claims = get_jwt()
+            if (parcela.usuario_id != int(get_jwt_identity())
+                    and claims.get("nivel", 0) < NIVEL_ADMIN):
+                return jsonify({"error": "Sin permisos sobre esta parcela"}), 403
+            de_parcela = contexto_parcela(parcela)
+
         municipio_id = request.args.get("municipio_id", type=int)
         lat = request.args.get("lat", type=float)
         lng = request.args.get("lng", type=float)
         area_ha = request.args.get("area_ha", type=float)
         kc = request.args.get("kc", type=float)
         cultivo_id = request.args.get("cultivo_id", type=int)
-        tipo_riego = request.args.get("tipo_riego", default="goteo")
+        tipo_riego = request.args.get("tipo_riego")
+
+        if de_parcela:
+            municipio_id = municipio_id or de_parcela["municipio_id"]
+            if lat is None and lng is None:
+                lat, lng = de_parcela["lat"], de_parcela["lng"]
+            area_ha = area_ha or de_parcela["area_ha"]
+            kc = kc or de_parcela["kc"]
+            tipo_riego = tipo_riego or de_parcela["tipo_riego"]
+        tipo_riego = tipo_riego or "goteo"
         # Escenario de supuestos: 'neutro' (prudente, el de omisión) o
         # 'estudio' (los del informe de Valladolid). Ver calculos/parametros.py.
         from app.calculos.parametros import escenario_valido
         escenario = request.args.get("escenario")
-        etapas_cultivo = None
+        etapas_cultivo = de_parcela.get("etapas_cultivo")
         # Desde cuándo contar el ciclo del cultivo. Sin fecha, Kc fijo:
         # es el comportamiento de siempre y no cambia solo.
-        fecha_siembra = None
+        fecha_siembra = de_parcela.get("fecha_siembra")
         crudo_siembra = request.args.get("fecha_siembra")
         if crudo_siembra:
             from datetime import date as _date
@@ -146,7 +175,10 @@ def dimensionar():
         # es riego de auxilio. Se acota para que un valor raro de la query
         # no produzca una propuesta absurda.
         try:
-            fraccion_riego = float(request.args.get("fraccion_riego", 1.0))
+            fraccion_riego = float(
+                request.args.get("fraccion_riego",
+                                 de_parcela.get("fraccion_riego", 1.0))
+            )
         except (TypeError, ValueError):
             fraccion_riego = 1.0
         fraccion_riego = max(0.05, min(1.0, fraccion_riego))
@@ -204,6 +236,9 @@ def dimensionar():
             fraccion_riego=fraccion_riego,
             fecha_siembra=fecha_siembra,
             etapas_cultivo=etapas_cultivo,
+            longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
+            diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
+            accesorios=de_parcela.get("accesorios"),
         )
 
         # El OTRO escenario, para poder enseñar el rango. La diferencia
@@ -217,6 +252,9 @@ def dimensionar():
                 area_ha=area_ha, tipo_riego=tipo_riego,
                 escenario=contrario, fraccion_riego=fraccion_riego,
                 fecha_siembra=fecha_siembra, etapas_cultivo=etapas_cultivo,
+                longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
+                diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
+                accesorios=de_parcela.get("accesorios"),
             )
             comparacion = {
                 "escenario": contrario,
@@ -240,6 +278,7 @@ def dimensionar():
             "status": "success",
             "simulacion": resultado,
             "comparacion": comparacion,
+            "parcela": de_parcela.get("_origen"),
             "fuentes": {
                 "kc": {"valor": kc, "origen": origen_kc},
                 "riego": {

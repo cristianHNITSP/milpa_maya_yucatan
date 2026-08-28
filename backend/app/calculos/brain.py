@@ -20,7 +20,9 @@ from app.calculos.engine import (
     kc_del_mes,
     perdidas_por_friccion,
 )
-from app.calculos.parametros import cargar as cargar_parametros, eficiencia_panel
+from app.calculos.parametros import (
+    cargar as cargar_parametros, eficiencia_panel, factores_k,
+)
 from app.calculos.queries import profundidad_de_municipio
 from app.calculos.selector import seleccionar_componentes
 from app.catalogo.models import Bomba, PanelSolar, Controlador
@@ -109,6 +111,7 @@ def dimensionar_proyecto(
     """
     parametros = cargar_parametros(escenario)
     eta_panel = eficiencia_panel(parametros)
+    tabla_k = factores_k()
 
     # 1. Datos Ambientales (Municipio o Coordenadas)
     origen_profundidad = "parametro" if profundidad_pozo_m is not None else None
@@ -190,6 +193,7 @@ def dimensionar_proyecto(
             diametro_pulg=(diametro_tuberia_pulg if diametro_tuberia_pulg is not None
                            else DIAMETRO_TUBERIA_DEFECTO_PULG),
             accesorios=accesorios,
+            factores_k=tabla_k,
         )
         cdt_mes = calcular_cdt(
             profundidad_pozo_m,
