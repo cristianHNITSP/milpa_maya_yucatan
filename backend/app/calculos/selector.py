@@ -467,8 +467,46 @@ def seleccionar_componentes(
         "costo_montaje_por_panel_mxn": costo_montaje_por_panel_mxn,
     }
 
-    bomba = seleccionar_bomba(bombas, contexto)
+    # ── El orden importa ──────────────────────────────────────────
+    #
+    # Primero el panel, luego cuántos, y HASTA ENTONCES la bomba.
+    #
+    # La bomba se elegía primero, contra la potencia REQUERIDA. Pero una
+    # bomba no se conecta a un requerimiento: se conecta al arreglo que
+    # de verdad se monta, y ese arreglo siempre es mayor, porque los
+    # paneles vienen en piezas enteras.
+    #
+    # Medido en la parcela de 1600 m² de Valladolid:
+    #
+    #   potencia requerida    0.749 kWp
+    #   arreglo instalado     2 x 400 W = 0.800 kWp
+    #
+    #   con 0.749 la KOLOS3-47-40-4 queda fuera por 51 W (su rango
+    #   empieza en 0.80) y la bomba más barata que pasa es una GRUNDFOS
+    #   40 SQF 5 de $45,630 — nueve veces el caudal que hace falta.
+    #   con 0.800 entra la KOLOSAL: $10,437 y 2.76 m³/h.
+    #
+    # $35,193 de diferencia por comparar contra el número equivocado. Y
+    # el síntoma era visible sin mirar el código: el sistema de 1600 m²
+    # costaba casi el doble que el de media hectárea.
+    # ──────────────────────────────────────────────────────────────
     panel = seleccionar_panel(paneles, contexto)
+
+    num_paneles: int | None = None
+    if panel and panel.get("potencia_w"):
+        num_paneles = math.ceil(
+            (potencia_fv_kwp * 1_000.0) / float(panel["potencia_w"])
+        )
+
+    # Lo que se le va a conectar a la bomba. Sin panel elegido no hay
+    # arreglo que calcular y se usa el requerimiento, como antes.
+    pfv_instalada_kwp = potencia_fv_kwp
+    if panel and num_paneles:
+        pfv_instalada_kwp = num_paneles * float(panel["potencia_w"]) / 1_000.0
+
+    ctx_bomba = {**contexto, "pfv_kwp": pfv_instalada_kwp,
+                 "pfv_requerida_kwp": potencia_fv_kwp}
+    bomba = seleccionar_bomba(bombas, ctx_bomba)
 
     # 1. Selección Relacional del Controlador
     controlador = None
@@ -478,13 +516,6 @@ def seleccionar_componentes(
             if str(c.get("id")) == str(ref) or c.get("modelo") == ref:
                 controlador = c
                 break
-
-    # 2. Número de paneles
-    num_paneles: int | None = None
-    if panel and panel.get("potencia_w"):
-        num_paneles = math.ceil(
-            (potencia_fv_kwp * 1_000.0) / float(panel["potencia_w"])
-        )
 
     # 3. Cálculo de Costos
     costo_bomba = float(bomba.get("precio_mxn") or 0) if bomba else 0.0
@@ -497,7 +528,7 @@ def seleccionar_componentes(
     # siendo la más barata de cada lista y sirven para poner un número en
     # el presupuesto; lo que se le enseña al agricultor es la lista
     # completa (ver el docstring de `bombas_compatibles`).
-    opciones_bomba = bombas_compatibles(bombas, contexto)
+    opciones_bomba = bombas_compatibles(bombas, ctx_bomba)
     opciones_panel = paneles_compatibles(paneles, contexto)
     # Los controladores compatibles son los que alguna de las bombas
     # candidatas referencia — no todo el catálogo: un controlador que
