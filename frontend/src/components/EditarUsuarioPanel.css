@@ -211,14 +211,62 @@
    pone los controles deshabilitados translúcidos (opacity .3), que aquí sería
    justo lo contrario de lo que se quiere — el dato tiene que LEERSE bien. Lo
    que no debe invitar a escribir es la línea del campo, y esa sí se quita. */
-.panel-edicion__campos--lectura ion-input,
-.panel-edicion__campos--lectura ion-textarea,
-.panel-edicion__campos--lectura ion-select,
-.panel-edicion__campos--lectura ion-toggle {
+/* La clase `.input-disabled` (y sus hermanas) va en el selector A PROPÓSITO,
+   no por costumbre: Ionic apaga el control con `:host(.input-disabled)`, que
+   en encapsulado scoped compila a dos clases — la misma especificidad que
+   `.panel-edicion__campos--lectura ion-input`. En un empate manda el orden de
+   carga, y ganaba Ionic: medido, el campo quedaba en opacity 0.38 y el dato se
+   leía apagado. Con la clase del estado, la cuenta sube y ya no depende de
+   quién cargue antes. */
+.panel-edicion__campos--lectura ion-input.input-disabled,
+.panel-edicion__campos--lectura ion-textarea.textarea-disabled,
+.panel-edicion__campos--lectura ion-select.select-disabled,
+.panel-edicion__campos--lectura ion-toggle.toggle-disabled {
     opacity: 1;
     --opacity: 1;
 }
 
+/* El texto de dentro también: en Material el input deshabilitado hereda un
+   color apagado propio, aparte de la opacidad del host. */
+.panel-edicion__campos--lectura .native-input:disabled,
+.panel-edicion__campos--lectura .native-textarea:disabled {
+    opacity: 1;
+    color: var(--text-strong);
+    -webkit-text-fill-color: var(--text-strong);
+}
+
 .panel-edicion__campos--lectura .campo {
     border-bottom-color: transparent;
+}
+
+/* ── En lectura NO se puede enfocar ──────────────────────────────────────────
+   `readonly` deja el campo enfocable a propósito (así se puede seleccionar y
+   copiar), y aquí eso se veía como un fallo: al tocar un campo salía el
+   subrayado de marca y el cursor parpadeando —la señal de "escribe aquí"— en un
+   panel que dice justo debajo "Solo lectura". Reportado: "a pesar de no estar
+   disponible para editar aún se le puede poner foco al elemento".
+
+   Lo resuelve `disabled` desde el JSX, que es lo NATIVO: quita el campo del
+   orden de tabulación y del alcance del ratón de una vez, sin inventar nada.
+   Se intentó antes con `pointer-events: none` sobre `::part(native)` y no
+   funcionaba por un motivo que conviene dejar escrito: `ion-input` aquí NO usa
+   shadow DOM sino encapsulado SCOPED, así que no expone partes y el input
+   interno es `.native-input` en el DOM normal. `::part()` no matcheaba nada.
+
+   Lo único que hay que corregir de `disabled` es el aspecto: Ionic baja los
+   controles deshabilitados a opacity .3, que es correcto para un botón inactivo
+   y justo lo contrario de lo que se quiere aquí — esto es un DATO que hay que
+   poder leer. Esa corrección está en la regla de arriba. */
+.panel-edicion__campos--lectura .native-input,
+.panel-edicion__campos--lectura .native-textarea {
+    /* El cursor de flecha y no el de escritura: la otra señal que decía
+       "aquí se teclea". */
+    cursor: default;
+}
+
+.panel-edicion__campos--lectura ion-input.has-focus,
+.panel-edicion__campos--lectura ion-textarea.has-focus,
+.panel-edicion__campos--lectura ion-select.select-expanded {
+    border-bottom: 1px solid transparent;
+    padding-bottom: 0.3rem;
 }

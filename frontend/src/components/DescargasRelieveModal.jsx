@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { avisoOk } from '../utils/avisos';
 import {
     IonModal,
     IonHeader,
@@ -107,7 +108,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
             if (activos.length === 0 && alternarMunicipioActivo(m.clave)) {
                 setActivos(obtenerMunicipiosActivos());
             }
-            presentToast({ message: `${m.nombre} disponible sin conexión.`, duration: 2000, color: 'success' });
+            avisoOk(`${m.nombre} disponible sin conexión.`);
         } catch {
             presentToast({ message: `No se pudo descargar ${m.nombre}. Revisa tu conexión.`, duration: 2500, color: 'danger' });
         } finally {
@@ -144,7 +145,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
         try {
             await descargarCapasOffline(setCapasProgreso);
             await refrescarCapas();
-            presentToast({ message: 'Capas de datos disponibles sin conexión.', duration: 2000, color: 'success' });
+            avisoOk('Capas de datos disponibles sin conexión.');
         } catch {
             presentToast({ message: 'No se pudieron descargar las capas de datos. Revisa tu conexión.', duration: 2500, color: 'danger' });
         } finally {

@@ -357,7 +357,7 @@ def verificar_precios_catalogo():
     app = create_app()
     with app.app_context():
         from app.catalogo.models import (
-            Bomba, PanelSolar, Controlador, HistorialPrecio, EnlaceProducto, enlaces_de,
+            Bomba, PanelSolar, Controlador, Tuberia, HistorialPrecio, EnlaceProducto, enlaces_de,
         )
         from app.scraping.cliente import obtener_html
         from app.scraping.divisas import a_pesos
@@ -376,6 +376,10 @@ def verificar_precios_catalogo():
             ("bomba", Bomba),
             ("panel_solar", PanelSolar),
             ("controlador", Controlador),
+            # La tubería entró al catálogo después que las demás y con
+            # varios diámetros sin precio a propósito (ver la migración
+            # e92c5a71f80d): es justo el hueco que esta tarea llena.
+            ("tuberia", Tuberia),
         ]
 
         # Se recorren los ENLACES, no los productos: cada producto puede
@@ -899,7 +903,7 @@ def validar_fichas_catalogo():
     """
     app = create_app()
     with app.app_context():
-        from app.catalogo.models import Bomba, PanelSolar, Controlador
+        from app.catalogo.models import Bomba, PanelSolar, Controlador, Tuberia
         from app.scraping.cliente import obtener_bytes, obtener_html
 
         SEÑALES_FIN = (
@@ -913,7 +917,8 @@ def validar_fichas_catalogo():
         sospechosos = 0
         sin_ficha = 0
 
-        for tipo_producto, Modelo in (("bomba", Bomba), ("panel_solar", PanelSolar), ("controlador", Controlador)):
+        for tipo_producto, Modelo in (("bomba", Bomba), ("panel_solar", PanelSolar),
+                                      ("controlador", Controlador), ("tuberia", Tuberia)):
             productos = Modelo.query.filter(
                 Modelo.deleted_at.is_(None),
                 Modelo.descontinuado.is_(False),
@@ -995,6 +1000,30 @@ def validar_fichas_catalogo():
         }
 
 
+
+def _señas_de_tuberia(t) -> list[str]:
+    """Lo que identifica un tubo en una página de tienda.
+
+    Ver `scraping/tiendas.py::confirma_tuberia` para por qué no sirve el
+    modelo. El diámetro se busca en pulgadas porque así se anuncia en
+    México, aunque en la base mande el interior en milímetros.
+    """
+    señas = []
+    material = {"pvc": "pvc", "pead": "polietileno", "poliducto": "poliducto",
+                "manguera": "manguera", "cinta_goteo": "cinta de goteo"}
+    if t.material:
+        señas.append(material.get(t.material, t.material))
+    if t.diametro_nominal_pulg is not None:
+        pulg = float(t.diametro_nominal_pulg)
+        # 1.25 se anuncia como "1 1/4", no como "1.25".
+        entero, resto = int(pulg), pulg - int(pulg)
+        fraccion = {0.25: " 1/4", 0.5: " 1/2", 0.75: " 3/4"}.get(round(resto, 2), "")
+        señas.append(f"{entero}{fraccion}")
+    if t.clase_presion:
+        señas.append(t.clase_presion)
+    return señas
+
+
 @celery_app.task(name="buscar_tiendas_catalogo")
 def buscar_tiendas_catalogo(limite_productos: int = 0, solo_sin_enlaces: bool = True):
     """Busca cada producto del catálogo en TODAS las tiendas conocidas y
@@ -1028,12 +1057,12 @@ def buscar_tiendas_catalogo(limite_productos: int = 0, solo_sin_enlaces: bool = 
     app = create_app()
     with app.app_context():
         from app.catalogo.models import (
-            Bomba, PanelSolar, Controlador, EnlaceProducto, enlaces_de,
+            Bomba, PanelSolar, Controlador, Tuberia, EnlaceProducto, enlaces_de,
         )
         from app.scraping.cliente import obtener_html
         from app.scraping.extractor import extraer_precio
         from app.scraping.tiendas import (
-            TIENDAS, candidatos, confirma_modelo, indice_de_productos,
+            TIENDAS, candidatos, confirma_modelo, confirma_tuberia, indice_de_productos,
         )
 
         inicio = datetime.now(timezone.utc)
@@ -1054,7 +1083,8 @@ def buscar_tiendas_catalogo(limite_productos: int = 0, solo_sin_enlaces: bool = 
         revisados = 0
         sin_hallazgo = 0
 
-        for tipo_producto, Modelo in (("bomba", Bomba), ("panel_solar", PanelSolar), ("controlador", Controlador)):
+        for tipo_producto, Modelo in (("bomba", Bomba), ("panel_solar", PanelSolar),
+                                      ("controlador", Controlador), ("tuberia", Tuberia)):
             productos = Modelo.query.filter(
                 Modelo.deleted_at.is_(None),
                 Modelo.descontinuado.is_(False),
@@ -1069,12 +1099,20 @@ def buscar_tiendas_catalogo(limite_productos: int = 0, solo_sin_enlaces: bool = 
                 ya_registradas = {e.url for e in existentes if e.url}
                 hallazgos = 0
 
+                # Una tubería no se confirma por modelo: ver
+                # `_señas_de_tuberia`.
+                señas = (_señas_de_tuberia(producto)
+                         if tipo_producto == "tuberia" else None)
+                busqueda = (" ".join(señas) if señas else (producto.modelo or ""))
+
                 for clave, tienda in TIENDAS.items():
-                    for url in candidatos(indices.get(clave, []), producto.marca or "", producto.modelo or ""):
+                    for url in candidatos(indices.get(clave, []), producto.marca or "", busqueda):
                         if url in ya_registradas:
                             continue
                         html, error = obtener_html(url)
-                        if not html or not confirma_modelo(html, producto.modelo or ""):
+                        confirmado = (confirma_tuberia(html, señas) if señas
+                                      else confirma_modelo(html, producto.modelo or ""))
+                        if not html or not confirmado:
                             continue
                         precio, metodo = extraer_precio(html)
                         db.session.add(EnlaceProducto(

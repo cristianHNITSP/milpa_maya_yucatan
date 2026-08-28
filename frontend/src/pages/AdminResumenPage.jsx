@@ -56,10 +56,11 @@ import { useAuth } from '../context/AuthContext';
 import { SkeletonKpis, SkeletonList } from '../components/LoadingSkeletons';
 import { apiFetch } from '../utils/apiCliente';
 import { useEstadisticasPanel } from '../utils/panelDatos';
+import { usePantallaVisible } from '../utils/cargaPerezosa';
 import { BarrasCategoria, Dona, Tendencia, Dispersion, EsqueletoGrafica } from '../components/graficas/Graficas';
 import { ROLES, ROLES_ASIGNABLES } from './data/perfil.data';
 import EditarUsuarioPanel from '../components/EditarUsuarioPanel';
-import { RECURSOS_CATALOGO } from './data/catalogoCampos.data';
+import { RECURSOS_CATALOGO, recursosDe, primerRecursoDe } from './data/catalogoCampos.data';
 import CatalogoItemPanel from '../components/CatalogoItemPanel';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
@@ -73,6 +74,7 @@ import {
     eliminarItemCatalogoPermanente,
     tieneCicloDeBaja,
     sePuedeDesactivar,
+    sePuedeCrear,
 } from '../utils/catalogoAdmin';
 
 const ICONO_RECURSO_CATALOGO = {
@@ -210,6 +212,10 @@ const formatoFechaHora = (iso) => {
         : d.toLocaleString('es-MX', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 };
 
+// Mientras la lista de usuarios no se ha pedido —ahora es perezosa, ver
+// utils/cargaPerezosa.js— las píldoras no tienen nada que contar.
+const CONTEOS_VACIOS = { total: 0, activos: 0, inactivos: 0 };
+
 const VACIO = {
     kpis: { parcelas: 0, proyectos: 0, reportes: 0, usuarios: 0, usuarios_activos: 0,
             potencia_fv_kwp: 0, inversion_mxn: 0, superficie_ha: 0,
@@ -309,10 +315,16 @@ const AdminResumenPage = () => {
     const esAdminReal = rol === 'admin';
     const [mostrarAlta, setMostrarAlta] = useState(false);
     const [segmento, setSegmento] = useState('operacion');
+    // ¿Se está VIENDO esta pantalla? Ionic mantiene montadas las páginas de
+    // las otras pestañas, así que sin esto el panel pedía sus estadísticas y
+    // la lista de usuarios estando en el mapa (ver utils/cargaPerezosa.js).
+    const visible = usePantallaVisible();
     // Datos reales del backend (antes: useSimulatedLoad, que solo encendía
     // una barra durante 700 ms sobre cifras escritas a mano). El hook trae
     // los agregados, escucha PANEL_CAMBIO por el socket y revalida solo.
-    const { datos: estadisticas, cargando, recargar } = useEstadisticasPanel();
+    // Las estadísticas van con la PANTALLA y no con un segmento: las
+    // tarjetas de arriba se ven desde todos.
+    const { datos: estadisticas, cargando, recargar } = useEstadisticasPanel(12, visible);
     const panel = estadisticas || VACIO;
     const { kpis, proyectos_por_estado: proyectosPorEstado, por_cultivo: porCultivo,
             por_municipio: porMunicipio, tendencias } = panel;
@@ -348,18 +360,35 @@ const AdminResumenPage = () => {
     // admin_panel.py). Un solo bloque de estado parametrizado por
     // `catalogoRecurso`, igual que utils/catalogoAdmin.js.
     const [catalogoRecurso, setCatalogoRecurso] = useState('bombas');
+    // Catálogo y Agronomía comparten TODA la maquinaria —listado, panel de
+    // edición, papelera, restaurar, historial—: lo único que cambia es qué
+    // recursos se ofrecen. Por eso son dos secciones y no dos componentes.
+    const ambitoRecursos = segmento === 'agronomia' ? 'agronomia' : 'catalogo';
+    // El recurso que se está viendo, DERIVADO y no guardado aparte: si el
+    // elegido no pertenece a la sección activa, manda el primero de esa
+    // sección. Entrar en Agronomía con "Bombas" seleccionado listaba bombas
+    // bajo un título de agronomía, sin ninguna píldora activa.
+    //
+    // Derivado y no un efecto que corrija el estado: aquel dispara un render en
+    // cascada —pinta una vez con el recurso equivocado y otra con el bueno— y
+    // en el primero se alcanza a ver el listado que no toca.
+    const recursoActivo = RECURSOS_CATALOGO[catalogoRecurso]?.ambito === ambitoRecursos
+        ? catalogoRecurso
+        : primerRecursoDe(ambitoRecursos);
+
     // Página de cada lista. Toda la app pagina de diez en diez
     // (backend/app/common/paginacion.py::POR_PAGINA).
     const [paginaCatalogo, setPaginaCatalogo] = useState(1);
     const [metaCatalogo, setMetaCatalogo] = useState(null);
     const [paginaUsuarios, setPaginaUsuarios] = useState(1);
     const [metaUsuarios, setMetaUsuarios] = useState(null);
+    const [conteosUsuarios, setConteosUsuarios] = useState(CONTEOS_VACIOS);
     // Cultivo y método de riego son PARÁMETROS del cálculo, no equipo: no
     // tienen precio ni tiendas, y sí tienen un interruptor de "activo" que el
     // equipo no tiene. El ciclo de baja ahora lo tienen los cinco. Se
     // distingue por el mismo criterio que usa utils/catalogoAdmin.js, para no
     // mantener dos listas.
-    const esAgronomico = sePuedeDesactivar(catalogoRecurso);
+    const esAgronomico = sePuedeDesactivar(recursoActivo);
     const [catalogoItems, setCatalogoItems] = useState([]);
     const [cargandoCatalogo, setCargandoCatalogo] = useState(true);
     const [verEliminadosCatalogo, setVerEliminadosCatalogo] = useState(false);
@@ -396,13 +425,13 @@ const AdminResumenPage = () => {
     // pestaña. `vivo` corta la respuesta que llega tarde: cambiar de ámbito dos
     // veces seguidas dejaría la primera respuesta pisando a la segunda.
     useEffect(() => {
-        if (segmento !== 'auditoria') return undefined;
+        if (!visible || segmento !== 'auditoria') return undefined;
         let vivo = true;
         obtenerAuditoria(ambitoAuditoria, paginaAuditoria)
             .then((d) => { if (vivo) setAuditoriaPag(d); })
             .catch((err) => { if (vivo) avisoError(err, 'No se pudo cargar la auditoría.'); });
         return () => { vivo = false; };
-    }, [segmento, ambitoAuditoria, paginaAuditoria]);
+    }, [visible, segmento, ambitoAuditoria, paginaAuditoria]);
     const [altaCatalogoAbierta, setAltaCatalogoAbierta] = useState(false);
     const [itemsCatalogoAbiertos, setItemsCatalogoAbiertos] = useState(() => new Set());
     const alternarItemCatalogo = (id) => setItemsCatalogoAbiertos((prev) => {
@@ -438,6 +467,12 @@ const AdminResumenPage = () => {
             ? [
                 { value: 'usuarios', label: 'Usuarios', icon: peopleOutline },
                 { value: 'catalogo', label: 'Catálogo', icon: cubeOutline },
+                // Agronomía SEPARADA del catálogo. Vivía dentro como dos
+                // píldoras más, y no es lo mismo: el catálogo son productos que
+                // se compran y esto son los parámetros del cálculo (Kc de cada
+                // cultivo, aprovechamiento y presión de cada método de riego).
+                // Mezclados, el Kc parecía un artículo al que le faltaba precio.
+                { value: 'agronomia', label: 'Agronomía', icon: leafOutline },
                 { value: 'auditoria', label: 'Auditoría', icon: timeOutline },
             ]
             : []),
@@ -450,15 +485,19 @@ const AdminResumenPage = () => {
     // efecto de montaje (react-hooks/set-state-in-effect).
     const cargarUsuarios = (pagina = paginaUsuarios) => {
         apiFetch(`/api/auth/admin/usuarios?pagina=${pagina}`)
-            .then(({ usuarios: lista, meta }) => { setUsuarios(lista); setMetaUsuarios(meta ?? null); })
-            .catch(() => { setUsuarios([]); setMetaUsuarios(null); })
+            .then(({ usuarios: lista, meta, conteos }) => {
+                setUsuarios(lista);
+                setMetaUsuarios(meta ?? null);
+                setConteosUsuarios(conteos ?? CONTEOS_VACIOS);
+            })
+            .catch(() => { setUsuarios([]); setMetaUsuarios(null); setConteosUsuarios(CONTEOS_VACIOS); })
             .finally(() => setCargandoUsuarios(false));
     };
 
     useEffect(() => {
-        if (puedeAdministrar) cargarUsuarios(paginaUsuarios);
+        if (puedeAdministrar && visible && segmento === 'usuarios') cargarUsuarios(paginaUsuarios);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [puedeAdministrar, paginaUsuarios]);
+    }, [puedeAdministrar, visible, segmento, paginaUsuarios]);
 
     // Sin `setCargandoUsuariosElim(true)` en línea a propósito (mismo patrón
     // que MiResumenPage.jsx::cargarClima): un setState síncrono alcanzable
@@ -473,8 +512,8 @@ const AdminResumenPage = () => {
             .finally(() => setCargandoUsuariosElim(false));
 
     useEffect(() => {
-        if (segmento === 'usuarios' && verEliminadosUsuarios) cargarUsuariosElim();
-    }, [segmento, verEliminadosUsuarios]);
+        if (visible && segmento === 'usuarios' && verEliminadosUsuarios) cargarUsuariosElim();
+    }, [visible, segmento, verEliminadosUsuarios]);
 
     // Baja (soft delete) de un usuario — distinto de `toggleActivo`: una
     // cuenta inactiva sigue en la lista normal (solo no puede iniciar
@@ -535,35 +574,35 @@ const AdminResumenPage = () => {
         });
 
     // Catálogo: mismo ciclo (listar/crear/editar/eliminar/restaurar/
-    // permanente) para los 3 recursos, parametrizado por `catalogoRecurso`
+    // permanente) para los 3 recursos, parametrizado por `recursoActivo`
     // — ver utils/catalogoAdmin.js.
     // Mismo motivo que cargarUsuariosElim arriba: setState diferido para no
     // dispararse síncrono desde el cuerpo del efecto.
     const cargarCatalogo = (pagina = paginaCatalogo) =>
         Promise.resolve().then(() => setCargandoCatalogo(true))
-            .then(() => listarCatalogo(catalogoRecurso, {
+            .then(() => listarCatalogo(recursoActivo, {
                 eliminados: verEliminadosCatalogo,
                 pagina,
                 // En administración se ven también los retirados: es desde
                 // donde se vuelven a activar. Y en la papelera hace falta
                 // igual, porque lo eliminado queda desactivado — sin
                 // `todos=1` la papelera saldría siempre vacía.
-                todos: sePuedeDesactivar(catalogoRecurso),
+                todos: sePuedeDesactivar(recursoActivo),
             }))
             .then(({ items, meta }) => { setCatalogoItems(items); setMetaCatalogo(meta); })
             .catch(() => { setCatalogoItems([]); setMetaCatalogo(null); })
             .finally(() => setCargandoCatalogo(false));
 
     useEffect(() => {
-        if (segmento === 'catalogo') cargarCatalogo(paginaCatalogo);
+        if (visible && (segmento === 'catalogo' || segmento === 'agronomia')) cargarCatalogo(paginaCatalogo);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [segmento, catalogoRecurso, verEliminadosCatalogo, paginaCatalogo]);
+    }, [visible, segmento, recursoActivo, verEliminadosCatalogo, paginaCatalogo]);
 
     // `item` llega desde el panel que guarda, no de un estado "cuál se edita":
     // con varios abiertos a la vez ese estado ya no puede decir cuál es.
     const guardarItemCatalogo = async (datos, item) => {
-        if (item) await actualizarItemCatalogo(catalogoRecurso, item.id, datos);
-        else await crearItemCatalogo(catalogoRecurso, datos);
+        if (item) await actualizarItemCatalogo(recursoActivo, item.id, datos);
+        else await crearItemCatalogo(recursoActivo, datos);
         cargarCatalogo();
         avisoOk(item ? 'Guardado.' : 'Creado.');
     };
@@ -572,11 +611,11 @@ const AdminResumenPage = () => {
         presentAlert({
             header: 'Eliminar del catálogo',
             message: esAgronomico
-                ? `${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)} pasará a "Eliminados": `
+                ? `${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)} pasará a "Eliminados": `
                   + 'deja de ofrecerse al trazar una parcela y de valer para el '
                   + 'cálculo. Las parcelas que ya lo usan lo conservan. Se puede '
                   + 'restaurar.'
-                : `${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)} pasará a "Eliminados" y dejará de sugerirse en el dimensionador.`,
+                : `${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)} pasará a "Eliminados" y dejará de sugerirse en el dimensionador.`,
             buttons: [
                 { text: 'Cancelar', role: 'cancel' },
                 {
@@ -584,7 +623,7 @@ const AdminResumenPage = () => {
                     role: 'destructive',
                     handler: async () => {
                         try {
-                            await eliminarItemCatalogo(catalogoRecurso, item.id);
+                            await eliminarItemCatalogo(recursoActivo, item.id);
                             setCatalogoItems((prev) => prev.filter((x) => x.id !== item.id));
                             avisoOk('Eliminado.');
                         } catch (err) {
@@ -597,7 +636,7 @@ const AdminResumenPage = () => {
 
     const restaurarCatalogoItem = async (item) => {
         try {
-            await restaurarItemCatalogo(catalogoRecurso, item.id);
+            await restaurarItemCatalogo(recursoActivo, item.id);
             setCatalogoItems((prev) => prev.filter((x) => x.id !== item.id));
             // Vuelve DESACTIVADO a propósito (parcelas/routes.py::_restaurar):
             // sacarlo de la papelera y volver a ofrecerlo son dos decisiones,
@@ -612,9 +651,9 @@ const AdminResumenPage = () => {
         presentAlert({
             header: 'Eliminar permanentemente',
             message: esAgronomico
-                ? `Esto borra "${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)}" para siempre. `
+                ? `Esto borra "${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}" para siempre. `
                   + 'No se puede deshacer, y solo funciona si ninguna parcela lo usa.'
-                : `Esto borra "${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)}" para siempre. No se puede deshacer.`,
+                : `Esto borra "${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}" para siempre. No se puede deshacer.`,
             buttons: [
                 { text: 'Cancelar', role: 'cancel' },
                 {
@@ -622,7 +661,7 @@ const AdminResumenPage = () => {
                     role: 'destructive',
                     handler: async () => {
                         try {
-                            await eliminarItemCatalogoPermanente(catalogoRecurso, item.id);
+                            await eliminarItemCatalogoPermanente(recursoActivo, item.id);
                             setCatalogoItems((prev) => prev.filter((x) => x.id !== item.id));
                             avisoOk('Eliminado permanentemente.');
                         } catch (err) {
@@ -633,9 +672,11 @@ const AdminResumenPage = () => {
             ],
         });
 
-    const activos = useMemo(() => usuarios.filter((u) => u.activo).length, [usuarios]);
-    const inactivos = usuarios.length - activos;
-    const totalUsuarios = usuarios.length;
+    // Del servidor, contados sobre TODA la consulta —con los mismos filtros
+    // que la lista— y no sobre el arreglo que acaba de llegar: con la lista
+    // paginada de diez en diez, `usuarios.filter(...).length` contestaba
+    // "cuántos activos hay en esta página", que no es lo que dice la píldora.
+    const { total: totalUsuarios, activos, inactivos } = conteosUsuarios;
 
     /**
      * Menú de acciones de una fila. Es el único punto de entrada de la fila:
@@ -835,10 +876,16 @@ const AdminResumenPage = () => {
                         {puedeAdministrar && (
                             <>
                                 <IonCol size="4" style={kpiColStyle}>
-                                    <KpiCard icon={peopleOutline} color="primary" value={totalUsuarios} label="Usuarios" />
+                                    {/* De las estadísticas y NO de la lista:
+                                        estas tarjetas se ven desde todos los
+                                        segmentos y la lista solo se pide al
+                                        abrir "Usuarios" — se quedaban en 0
+                                        hasta que alguien entraba a esa
+                                        pestaña. */}
+                                    <KpiCard icon={peopleOutline} color="primary" value={kpis.usuarios} label="Usuarios" />
                                 </IonCol>
                                 <IonCol size="4" style={kpiColStyle}>
-                                    <KpiCard icon={peopleOutline} color="success" value={activos} label="Activos" />
+                                    <KpiCard icon={peopleOutline} color="success" value={kpis.usuarios_activos} label="Activos" />
                                 </IonCol>
                             </>
                         )}
@@ -925,6 +972,12 @@ const AdminResumenPage = () => {
                                 titulo="Superficie contra potencia propuesta"
                                 puntos={dispersion.puntos}
                                 regresion={dispersion.regresion}
+                                // Cuántos proyectos hay DETRÁS: por encima de unos
+                                // miles el servidor manda la nube agregada en celdas,
+                                // y contar los puntos recibidos diría "2 333
+                                // proyectos" habiendo medio millón.
+                                total={dispersion.total}
+                                agregado={dispersion.agregado}
                                 ejeX="Superficie (ha)"
                                 ejeY="kWp"
                             />
@@ -1158,7 +1211,7 @@ const AdminResumenPage = () => {
 
             {/* Catálogo: bombas / paneles / controladores, con su propia
                 vista de "Eliminados" (soft delete) — admin y técnico. */}
-            {segmento === 'catalogo' && puedeAdministrar && (
+            {(segmento === 'catalogo' || segmento === 'agronomia') && puedeAdministrar && (
                 <>
                     {/* ── Elegir recurso: píldoras, no un segundo segmento ────
                         Había un `IonSegment` DENTRO del segmento principal. Dos
@@ -1177,14 +1230,15 @@ const AdminResumenPage = () => {
                         Y llevan el CONTEO: el número es la mitad de la
                         información cuando administras un catálogo, y antes
                         había que entrar en cada pestaña para saberlo. */}
-                    <div className="filtro-pildoras" role="tablist" aria-label="Recurso del catálogo">
-                        {Object.entries(RECURSOS_CATALOGO).map(([clave, { titulo }]) => (
+                    <div className="filtro-pildoras" role="tablist"
+                         aria-label={segmento === 'agronomia' ? 'Parámetro agronómico' : 'Recurso del catálogo'}>
+                        {recursosDe(ambitoRecursos).map(([clave, { titulo }]) => (
                             <button
                                 key={clave}
                                 type="button"
                                 role="tab"
-                                aria-selected={catalogoRecurso === clave}
-                                className={`pildora${catalogoRecurso === clave ? ' pildora--activa' : ''}`}
+                                aria-selected={recursoActivo === clave}
+                                className={`pildora${recursoActivo === clave ? ' pildora--activa' : ''}`}
                                 onClick={() => {
                                     setCatalogoRecurso(clave);
                                     setPaginaCatalogo(1);
@@ -1201,23 +1255,23 @@ const AdminResumenPage = () => {
                     </div>
 
                     {cargandoCatalogo ? (
-                        <SkeletonList title={RECURSOS_CATALOGO[catalogoRecurso].titulo} rows={4} />
+                        <SkeletonList title={RECURSOS_CATALOGO[recursoActivo].titulo} rows={4} />
                     ) : (
                         <IonList inset>
                             <IonListHeader>
-                                <IonLabel>{RECURSOS_CATALOGO[catalogoRecurso].titulo}</IonLabel>
+                                <IonLabel>{RECURSOS_CATALOGO[recursoActivo].titulo}</IonLabel>
                                 {/* Los cinco recursos tienen papelera. En los
                                     agronómicos hay además un paso previo:
                                     desactivarlos los saca del selector sin
                                     moverlos de sitio, y eso vive en el panel de
                                     cada uno. */}
-                                {tieneCicloDeBaja(catalogoRecurso) && (
+                                {tieneCicloDeBaja(recursoActivo) && (
                                     <IonButton onClick={() => { setVerEliminadosCatalogo((v) => !v); setPaginaCatalogo(1); }}>
                                         <IonIcon slot="start" icon={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} />
                                         {verEliminadosCatalogo ? 'Ver activos' : 'Eliminados'}
                                     </IonButton>
                                 )}
-                                {!verEliminadosCatalogo && (
+                                {!verEliminadosCatalogo && sePuedeCrear(catalogoRecurso) && (
                                     <IonButton onClick={() => setAltaCatalogoAbierta(true)}>
                                         <IonIcon slot="start" icon={addOutline} />
                                         Nuevo
@@ -1244,7 +1298,7 @@ const AdminResumenPage = () => {
                                 >
                                     <IonLabel>
                                         <h3 style={{ fontWeight: 600 }}>
-                                            {RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)}
+                                            {RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}
                                         </h3>
                                         {/* Precio COMPARADO, no un número suelto: de
                                             cuántas tiendas sale, cuánto se ahorra
@@ -1252,7 +1306,7 @@ const AdminResumenPage = () => {
                                             descuento. Sin esto la tabla enseñaba un
                                             precio sin decir de dónde salía. */}
                                         {esAgronomico ? (
-                                            <ResumenAgronomico recurso={catalogoRecurso} item={item} />
+                                            <ResumenAgronomico recurso={recursoActivo} item={item} />
                                         ) : (
                                             <ResumenPrecios item={item} />
                                         )}
@@ -1284,7 +1338,7 @@ const AdminResumenPage = () => {
                                             fill="clear"
                                             color="danger"
                                             onClick={(e) => { e.stopPropagation(); eliminarCatalogoItem(item); }}
-                                            aria-label={`Eliminar ${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)}`}
+                                            aria-label={`Eliminar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
                                         >
                                             <IonIcon slot="icon-only" icon={trashOutline} />
                                         </IonButton>
@@ -1294,7 +1348,7 @@ const AdminResumenPage = () => {
                                                 slot="end"
                                                 fill="clear"
                                                 onClick={(e) => { e.stopPropagation(); alternarEnlaces(item.id); }}
-                                                aria-label={`Tiendas de ${RECURSOS_CATALOGO[catalogoRecurso].tituloItem(item)}`}
+                                                aria-label={`Tiendas de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
                                             >
                                                 <IonIcon slot="start" icon={storefrontOutline} />
                                                 {/* Con palabra y no solo el número:
@@ -1332,7 +1386,7 @@ const AdminResumenPage = () => {
                                 {!verEliminadosCatalogo && enlacesAbiertos.has(item.id) && (
                                     <div className="catalogo-enlaces-fila">
                                         <EnlacesProducto
-                                            recurso={catalogoRecurso}
+                                            recurso={recursoActivo}
                                             producto={item}
                                             onCambio={cargarCatalogo}
                                         />
@@ -1344,12 +1398,12 @@ const AdminResumenPage = () => {
                                     modal y tapaba el listado para editar una de
                                     sus filas. */}
                                 <CatalogoItemPanel
-                                    key={`cat-${catalogoRecurso}-${item.id}-${itemsCatalogoAbiertos.has(item.id) ? 'abierto' : 'cerrado'}`}
+                                    key={`cat-${recursoActivo}-${item.id}-${itemsCatalogoAbiertos.has(item.id) ? 'abierto' : 'cerrado'}`}
                                     abierto={itemsCatalogoAbiertos.has(item.id)}
-                                    titulo={RECURSOS_CATALOGO[catalogoRecurso].titulo}
-                                    campos={RECURSOS_CATALOGO[catalogoRecurso].campos}
+                                    titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
+                                    campos={RECURSOS_CATALOGO[recursoActivo].campos}
                                     item={item}
-                                    recurso={catalogoRecurso}
+                                    recurso={recursoActivo}
                                     onGuardar={(datos) => guardarItemCatalogo(datos, item)}
                                     onCerrar={() => cerrarItemCatalogo(item.id)}
                                     onRestaurado={cargarCatalogo}
@@ -1359,7 +1413,7 @@ const AdminResumenPage = () => {
                             <Paginador
                                 meta={metaCatalogo}
                                 onPagina={setPaginaCatalogo}
-                                etiqueta={RECURSOS_CATALOGO[catalogoRecurso].titulo.toLowerCase()}
+                                etiqueta={RECURSOS_CATALOGO[recursoActivo].titulo.toLowerCase()}
                             />
                         </IonList>
                     )}
@@ -1371,10 +1425,10 @@ const AdminResumenPage = () => {
                         propia todavía, así que se despliega al final del
                         listado, que es donde aparecerá el ítem nuevo. */}
                     <CatalogoItemPanel
-                        key={`alta-${catalogoRecurso}-${altaCatalogoAbierta ? 'abierto' : 'cerrado'}`}
+                        key={`alta-${recursoActivo}-${altaCatalogoAbierta ? 'abierto' : 'cerrado'}`}
                         abierto={altaCatalogoAbierta}
-                        titulo={RECURSOS_CATALOGO[catalogoRecurso].titulo}
-                        campos={RECURSOS_CATALOGO[catalogoRecurso].campos}
+                        titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
+                        campos={RECURSOS_CATALOGO[recursoActivo].campos}
                         item={null}
                         onGuardar={(datos) => guardarItemCatalogo(datos, null)}
                         onCerrar={() => setAltaCatalogoAbierta(false)}

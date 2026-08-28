@@ -390,3 +390,42 @@ ion-label h3,
     border-color: var(--ion-text-color);
     color: var(--ion-text-color);
 }
+
+/* ── Paginador de la auditoría ───────────────────────────────────────────────
+   Debajo de la lista, que es donde se llega leyendo. Dice de cuántas páginas se
+   trata: sin el total, "Siguiente" es un salto a ciegas y no hay forma de saber
+   si queda mucho por revisar. */
+.auditoria-paginador {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin: -0.25rem 16px 1.25rem;
+    padding: 0.15rem 0.25rem;
+}
+
+.auditoria-paginador__cuenta {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    text-align: center;
+}
+
+.auditoria-paginador__cuenta ion-note {
+    font-size: 0.72rem;
+    white-space: nowrap;
+}
+
+/* El chip de la tabla afectada no compite con la acción: es dónde pasó, no qué
+   pasó. Tamaño de nota y tipografía monoespaciada, que es lo que es. */
+.auditoria-tabla {
+    font-size: 0.68rem;
+    font-family: var(--mono, ui-monospace, monospace);
+    height: auto;
+    padding: 0.15rem 0.5rem;
+}
+
+.auditoria-tono {
+    font-size: 0.68rem;
+    height: auto;
+    padding: 0.15rem 0.5rem;
+}

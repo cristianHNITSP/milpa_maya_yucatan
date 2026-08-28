@@ -23,6 +23,7 @@ import {
 } from 'ionicons/icons';
 import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
+import { useAvisosReportes } from '../hooks/useAvisosReportes';
 import NotificacionesModal from './NotificacionesModal';
 
 /**
@@ -54,6 +55,12 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
     // pub-sub): si cada uno contara por su cuenta, tarde o temprano la campana
     // diría "2" y el panel enseñaría uno.
     const { pasos: pasosPendientes } = usePrimerosPasos();
+    const { sinLeer: reportesSinLeer } = useAvisosReportes();
+    // La campana cuenta lo que RECLAMA ATENCIÓN: pasos por hacer y reportes
+    // que aún no se han visto. Un reporte ya leído sigue en el panel para poder
+    // volver a descargarlo, pero deja de contar — si no, el número no baja
+    // nunca y la campana pasa a ser decorativa.
+    const pendientes = pasosPendientes.length + reportesSinLeer;
 
     const openOptions = () => present({
         header: 'Opciones',
@@ -106,10 +113,10 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
                     esquina del icono —así es como se marca una campana—, así
                     que salía cortada (reportado con captura). La regla que lo
                     destapa está en index.css. */}
-                <IonButton className="header-avisos" onClick={() => setAvisosAbierto(true)} aria-label={`Avisos${pasosPendientes.length ? `, ${pasosPendientes.length} pendientes` : ''}`}>
+                <IonButton className="header-avisos" onClick={() => setAvisosAbierto(true)} aria-label={`Avisos${pendientes ? `, ${pendientes} sin leer` : ''}`}>
                     <span style={{ position: 'relative', display: 'inline-flex' }}>
                         <IonIcon slot="icon-only" icon={notificationsOutline} />
-                        {pasosPendientes.length > 0 && (
+                        {pendientes > 0 && (
                             <IonBadge
                                 color="danger"
                                 style={{
@@ -119,7 +126,7 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                                 }}
                             >
-                                {pasosPendientes.length}
+                                {pendientes}
                             </IonBadge>
                         )}
                     </span>

@@ -125,7 +125,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
             // aviso: no es algo que se arregle editando el formulario.
             if (err.status === 400 || err.status === 422) {
                 setError(err.data?.detalle
-                    ? Object.values(err.data.detalle).flat().join(' · ')
+                    ? Object.values(err.data.detalle).flat().map((t) => String(t).replace(/\.$/, '')).join('. ')
                     : err.data?.error || 'No se pudo guardar.');
             } else {
                 avisoError(err, 'No se pudo guardar la tienda.');
@@ -310,7 +310,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                                 <span className="enlaces__fila-baja-tienda">{e.tienda}</span>
                                 <IonNote>
                                     {e.precio_mxn != null ? pesos(e.precio_mxn) : 'sin precio'}
-                                    {e.descuento_pct != null && ` · −${e.descuento_pct}%`}
+                                    {e.descuento_pct != null && ` (−${e.descuento_pct}%)`}
                                 </IonNote>
                             </div>
                             <IonButton fill="clear" size="small" onClick={() => restaurar(e)}>
@@ -409,7 +409,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                                         className={`enlace__precio${e.precio_mxn === barato ? ' enlace__precio--barato' : ''}`}
                                     >
                                         {pesos(e.precio_mxn)}
-                                        {e.precio_mxn === barato && precios.length > 1 && ' · el más barato'}
+                                        {e.precio_mxn === barato && precios.length > 1 && ', el más barato'}
                                     </span>
                                 ) : (
                                     <span className="enlace__precio enlace__precio--sin">Sin precio</span>
@@ -424,7 +424,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                                             en oferta, sin anunciarla como viva. */}
                                         {!e.descuento_vigente && (
                                             e.descuento_termino_en
-                                                ? ` · terminó el ${e.descuento_termino_en}`
+                                                ? `, terminó el ${e.descuento_termino_en}`
                                                 : ' (vencido)'
                                         )}
                                     </span>
@@ -448,7 +448,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                                 {e.moneda && e.moneda !== 'MXN' && e.precio_original != null && (
                                     <span className="enlace__moneda">
                                         publicado en {e.precio_original.toLocaleString('es-MX')} {e.moneda}
-                                        {e.tipo_cambio ? ` · TC ${Number(e.tipo_cambio).toFixed(2)}` : ''}
+                                        {e.tipo_cambio ? `, TC ${Number(e.tipo_cambio).toFixed(2)}` : ''}
                                         {e.tipo_cambio_fecha ? ` (${e.tipo_cambio_fecha})` : ''}
                                     </span>
                                 )}
@@ -487,9 +487,9 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                                     )}
                                     en {e.tienda}
                                     {e.descuento_vigente_hasta
-                                        ? ` · ${e.descuento_vigente ? 'vence' : 'venció'} el ${e.descuento_vigente_hasta}`
-                                        : ' · sin fecha de vencimiento publicada'}
-                                    {ORIGEN_DESCUENTO[e.descuento_metodo] && ` · ${ORIGEN_DESCUENTO[e.descuento_metodo]}`}
+                                        ? `, ${e.descuento_vigente ? 'vence' : 'venció'} el ${e.descuento_vigente_hasta}`
+                                        : ', sin fecha de vencimiento publicada'}
+                                    {ORIGEN_DESCUENTO[e.descuento_metodo] && `, ${ORIGEN_DESCUENTO[e.descuento_metodo]}`}
                                 </span>
                             )}
                         </div>
@@ -555,7 +555,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                             {vistaPrevia.error ?? (
                                 <>
                                     Queda en <b>{pesos(vistaPrevia.final)}</b>, desde{' '}
-                                    <s>{pesos(vistaPrevia.lista)}</s> ·{' '}
+                                    <s>{pesos(vistaPrevia.lista)}</s> →{' '}
                                     ahorro de {pesos(vistaPrevia.ahorro)} ({vistaPrevia.pct}%)
                                 </>
                             )}

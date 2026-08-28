@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
     IonModal,
     IonHeader,
@@ -11,9 +12,12 @@ import {
     IonSpinner,
     useIonRouter,
 } from '@ionic/react';
-import { notificationsOffOutline, chevronForwardOutline } from 'ionicons/icons';
+import { notificationsOffOutline, chevronForwardOutline, documentTextOutline, downloadOutline } from 'ionicons/icons';
 import { esModoIOS } from '../utils/platform';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
+import { useAvisosReportes } from '../hooks/useAvisosReportes';
+import { pedirRegistro } from '../utils/accesoInicial';
+import { descargarReporte } from '../utils/reportes';
 import { useAuth } from '../context/AuthContext';
 import { saludoPorHora } from '../utils/saludo';
 import './NotificacionesModal.css';
@@ -44,7 +48,13 @@ const PasoOnboarding = ({ icono, titulo, cuerpo, onClick }) => (
             <span className="aviso__ic">
                 <IonIcon icon={icono} aria-hidden="true" />
             </span>
-            <span className="aviso__app">SIMDES · Primeros pasos</span>
+            {/* Quién avisa y de qué, separados por TIPOGRAFÍA y no por un
+                carácter: el nombre de la app en versalitas con más peso, la
+                categoría detrás en redonda y más clara. Es como lo hace el
+                sistema, y es lo que el punto medio estaba imitando mal. */}
+            <span className="aviso__app">
+                SIMDES<span className="aviso__categoria">Primeros pasos</span>
+            </span>
         </div>
         <p className="aviso__titulo">{titulo}</p>
         <p className="aviso__cuerpo">{cuerpo}</p>
@@ -55,12 +65,40 @@ const PasoOnboarding = ({ icono, titulo, cuerpo, onClick }) => (
 const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
     const router = useIonRouter();
     const { pasos, cargando } = usePrimerosPasos();
-    const { perfil } = useAuth();
+    const { reportes, cargarLista, marcarLeidos } = useAvisosReportes();
+
+    // Abrir el panel es haberlos visto. Se marca al ABRIR y no al tocar cada
+    // uno porque el aviso ya se leyó entero aquí: obligar a tocarlo para
+    // apagarlo convertiría "ya lo vi" en una tarea. Los leídos siguen en la
+    // lista, apagados, para poder volver a descargar; lo que dejan de hacer es
+    // contar en la campana.
+    //
+    // En un tiempo muerto: marcarlos en el mismo cuadro en que se abre haría
+    // que la señal de "nuevo" desapareciera antes de que la vista llegue.
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        cargarLista();
+        const t = setTimeout(marcarLeidos, 1200);
+        return () => clearTimeout(t);
+    }, [isOpen, cargarLista, marcarLeidos]);
+    const { perfil, cerrarSesion } = useAuth();
     const primerNombre = perfil?.nombre?.split(' ')[0];
 
-    const ir = (ruta) => {
+    // Un paso puede llevar a una PANTALLA o disparar una ACCIÓN. El de "crea
+    // una cuenta" es lo segundo: no hay ruta de login a la que ir, salir del
+    // modo invitado es lo que devuelve a la pantalla de acceso (ver App.jsx).
+    const abrirPaso = (paso) => {
         onDidDismiss();
-        router.push(ruta, 'forward');
+        if (paso.accion === 'registro') {
+            // El orden importa: primero se deja pedida la intención y luego se
+            // sale del modo invitado, porque salir es lo que monta la pantalla
+            // de acceso y esa lee la bandera al montarse. Al revés llegaría
+            // tarde y aterrizaría en el login.
+            pedirRegistro();
+            cerrarSesion();
+            return;
+        }
+        router.push(paso.ruta, 'forward');
     };
 
     return (
@@ -91,6 +129,44 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                     <p className="avisos__saludo">{saludoPorHora()}, {primerNombre}</p>
                 )}
 
+                {reportes.length > 0 && (
+                    <>
+                        <p className="avisos__etiqueta">Reportes</p>
+                        <div className="avisos__lista lq-stagger">
+                            {reportes.map((a) => (
+                                <article
+                                    key={a.id}
+                                    className={`aviso${a.leido ? ' aviso--leido' : ''}`}
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={() => descargarReporte(a.id, a.titulo)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            descargarReporte(a.id, a.titulo);
+                                        }
+                                    }}
+                                >
+                                    <div className="aviso__cab">
+                                        <span className="aviso__ic">
+                                            <IonIcon icon={documentTextOutline} aria-hidden="true" />
+                                        </span>
+                                        <span className="aviso__app">
+                                            SIMDES<span className="aviso__categoria">Reportes</span>
+                                        </span>
+                                        {!a.leido && <span className="aviso__nuevo">Nuevo</span>}
+                                    </div>
+                                    <p className="aviso__titulo">Tu propuesta está lista</p>
+                                    <p className="aviso__cuerpo">
+                                        {a.titulo || `Reporte ${a.id}`}. Toca para descargarla.
+                                    </p>
+                                    <IonIcon className="aviso__flecha" icon={downloadOutline} aria-hidden="true" />
+                                </article>
+                            ))}
+                        </div>
+                    </>
+                )}
+
                 {cargando ? (
                     <div className="avisos__vacio">
                         <IonSpinner name="dots" />
@@ -100,11 +176,11 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                         <p className="avisos__etiqueta">Primeros pasos</p>
                         <div className="avisos__lista lq-stagger">
                             {pasos.map((p) => (
-                                <PasoOnboarding key={p.id} {...p} onClick={() => ir(p.ruta)} />
+                                <PasoOnboarding key={p.id} {...p} onClick={() => abrirPaso(p)} />
                             ))}
                         </div>
                     </>
-                ) : (
+                ) : reportes.length > 0 ? null : (
                     // Estado real: no hay avisos pendientes. Se dice con todas las
                     // letras — inventar avisos aquí se leería como recibidos.
                     <div className="avisos__vacio">

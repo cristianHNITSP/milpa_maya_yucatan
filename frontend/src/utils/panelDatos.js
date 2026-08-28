@@ -12,6 +12,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from './apiCliente';
 import { iniciarHub, suscribir, RECONECTADO } from './hubSocket';
 
+/**
+ * Una página del registro de auditoría, acotada por ámbito.
+ *
+ * Endpoint propio y no un parámetro más de `obtenerEstadisticas`: pasar de
+ * página o cambiar de ámbito solo necesita esta consulta, y colgarlo de la
+ * vista grande obligaría al servidor a recalcular los diez agregados del panel
+ * en cada clic, y al navegador a repintar todas las gráficas con datos que no
+ * cambiaron.
+ */
+export async function obtenerAuditoria(ambito = 'todo', pagina = 1) {
+  const q = new URLSearchParams({ ambito, pagina: String(pagina) });
+  return apiFetch(`/api/panel/auditoria?${q}`);
+}
+
 /** Trae los agregados. `meses` ajusta la ventana de las tendencias. */
 export async function obtenerEstadisticas(meses = 12) {
   return apiFetch(`/api/panel/estadisticas?meses=${meses}`);

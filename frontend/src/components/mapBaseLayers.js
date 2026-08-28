@@ -21,19 +21,19 @@ export const CREDITOS = [
         grupo: 'Imágenes y mapa base',
         items: [
             {
-                nombre: 'Esri · Maxar · Earthstar Geographics',
+                nombre: 'Esri, Maxar, Earthstar Geographics',
                 detalle: 'Imágenes satelitales (fuente sin llave) y etiquetas',
                 url: 'https://www.esri.com/en-us/legal/terms/data-attributions',
                 capa: BASE_LAYERS.SATELITE,
             },
             {
                 nombre: 'OpenStreetMap',
-                detalle: 'Datos cartográficos · licencia ODbL',
+                detalle: 'Datos cartográficos, licencia ODbL',
                 url: 'https://www.openstreetmap.org/copyright',
             },
             {
                 nombre: 'OpenTopoMap',
-                detalle: 'Mapa topográfico · licencia CC-BY-SA',
+                detalle: 'Mapa topográfico, licencia CC-BY-SA',
                 url: 'https://opentopomap.org/about',
                 capa: BASE_LAYERS.TOPO,
             },
@@ -48,7 +48,7 @@ export const CREDITOS = [
                 // (`glyphs` en MapView.jsx), de ahí que el crédito se quede,
                 // con el detalle actualizado.
                 nombre: 'OpenFreeMap',
-                detalle: 'Tipografía de los rótulos del mapa · sin llave',
+                detalle: 'Tipografía de los rótulos del mapa, sin llave',
                 url: 'https://openfreemap.org/',
                 capa: BASE_LAYERS.CIUDAD3D,
             },
@@ -57,7 +57,7 @@ export const CREDITOS = [
                 // fusiona OSM + Microsoft ML Buildings + Google Open
                 // Buildings — mejor cobertura rural que OSM solo.
                 nombre: 'Overture Maps Foundation',
-                detalle: 'Huellas de edificio con altura real · CDLA-Permissive / ODbL',
+                detalle: 'Huellas de edificio con altura real, CDLA-Permissive / ODbL',
                 url: 'https://overturemaps.org/',
                 capa: BASE_LAYERS.CIUDAD3D,
             },
@@ -67,7 +67,7 @@ export const CREDITOS = [
         grupo: 'Relieve y vegetación',
         items: [
             {
-                nombre: 'INEGI · Continuo de Elevaciones Mexicano 4.0',
+                nombre: 'INEGI, Continuo de Elevaciones Mexicano 4.0',
                 detalle: 'Modelo de elevación a 15 m dentro de Yucatán',
                 url: 'https://www.inegi.org.mx/app/geo2/elevacionesmex/',
             },
@@ -82,7 +82,7 @@ export const CREDITOS = [
                 url: 'https://www.earthdata.nasa.gov/sensors/srtm',
             },
             {
-                nombre: 'ETH Zürich · Global Canopy Height',
+                nombre: 'ETH Zürich, Global Canopy Height',
                 detalle: 'Altura de dosel de vegetación, 2020',
                 url: 'https://langnico.github.io/globalcanopyheight/',
             },
@@ -93,7 +93,7 @@ export const CREDITOS = [
         items: [
             {
                 nombre: 'MapLibre GL JS',
-                detalle: 'Motor de mapas · licencia BSD-3',
+                detalle: 'Motor de mapas, licencia BSD-3',
                 url: 'https://maplibre.org/',
             },
             {
@@ -103,7 +103,7 @@ export const CREDITOS = [
             },
             {
                 nombre: 'Ionic Framework',
-                detalle: 'Componentes de interfaz · licencia MIT',
+                detalle: 'Componentes de interfaz, licencia MIT',
                 url: 'https://ionicframework.com/',
             },
         ],

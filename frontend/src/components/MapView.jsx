@@ -375,7 +375,7 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                 ],
                 tileSize: 256,
                 maxzoom: 17,
-                attribution: 'Topografía &copy; OpenTopoMap (CC-BY-SA) · OSM, SRTM',
+                attribution: 'Topografía &copy; OpenTopoMap (CC-BY-SA), OSM, SRTM',
             },
             ...(withTerrain && { terrain: fuenteTerrenoActiva(offlineClaves, mostrarDosel, estiloDosel) }),
             // Fuente GEMELA, mismos tiles, para la capa 'hillshade' de más

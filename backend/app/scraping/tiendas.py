@@ -132,3 +132,24 @@ def confirma_modelo(html: str, modelo: str) -> bool:
     """¿La página habla de ESTE modelo? Se compara normalizado porque las
     tiendas escriben el mismo modelo de mil formas ('11 SQF-2', '11SQF2')."""
     return bool(modelo) and _normalizar(modelo) in _normalizar(html)
+
+
+def confirma_tuberia(html: str, señas: list[str]) -> bool:
+    """Una tubería no se identifica por SKU, sino por sus señas.
+
+    Bombas, paneles y controladores tienen modelo de fábrica —'11 SQF-2',
+    'JKM465M-7RL3'— y basta buscarlo en la página. Un tubo no: se vende
+    como "tubo PVC hidráulico RD-26 de 2 pulgadas" y cada tienda lo
+    escribe distinto. Buscar el `modelo` de nuestro catálogo tal cual no
+    encontraría nada.
+
+    Así que se confirma por coincidencia de TODAS las señas —material,
+    diámetro nominal y clase de presión—. Las tres juntas identifican el
+    producto sin ambigüedad: un RD-26 de 2" es el mismo tubo lo fabrique
+    Amanco o Durman. Con dos no basta: hay RD-26 y RD-32.5 del mismo
+    diámetro, y confundirlos cambia la presión de trabajo.
+    """
+    if not señas:
+        return False
+    texto = _normalizar(html)
+    return all(_normalizar(s) in texto for s in señas if s)

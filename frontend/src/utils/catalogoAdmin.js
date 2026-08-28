@@ -1,4 +1,4 @@
-// CRUD del catálogo (bombas/paneles/controladores) — panel de administración
+// CRUD del catálogo (bombas/paneles/controladores/tuberías) — panel de administración
 // (AdminResumenPage.jsx). Ciclo de vida idéntico al de Usuario/Parcela/
 // Proyecto en el backend (soft delete + restaurar + eliminado permanente,
 // ver backend/app/catalogo/routes.py): mismo fetch con la URL cambiada por
@@ -17,7 +17,7 @@ import { apiFetch } from './apiCliente';
 //          permanente). Ahora lo tienen los cinco.
 //   versiones si el recurso archiva cada edición en catalogo.version_producto
 //          y se puede volver a una anterior. Solo el EQUIPO: la tabla tiene un
-//          CheckConstraint que solo admite bomba/panel_solar/controlador
+//          CheckConstraint que solo admite bomba/panel_solar/controlador/tuberia
 //          (catalogo/models.py::VersionProducto). Los agronómicos dejan rastro
 //          en Auditoría, que es otra cosa: un registro de quién cambió qué, no
 //          un estado al que se pueda volver.
@@ -37,6 +37,10 @@ const RECURSOS = {
     bombas: { base: '/api/catalogo', campo: 'bombas', ciclo: true, activo: false, versiones: true },
     paneles: { base: '/api/catalogo', campo: 'paneles', ciclo: true, activo: false, versiones: true },
     controladores: { base: '/api/catalogo', campo: 'controladores', ciclo: true, activo: false, versiones: true },
+    // La tubería entró al catálogo después que las demás, cuando se vio que
+    // el motor calculaba fricción sobre una conducción que no se podía
+    // comprar: sin marca, sin precio y sin proveedor. Mismo ciclo completo.
+    tuberias: { base: '/api/catalogo', campo: 'tuberias', ciclo: true, activo: false, versiones: true },
     cultivos: { base: '/api/parcelas', campo: 'cultivos', ciclo: true, activo: true, versiones: false },
     'metodos-riego': { base: '/api/parcelas', campo: 'metodos_riego', ciclo: true, activo: true, versiones: false },
     // Los parámetros de ingeniería no se crean, no se borran y no se

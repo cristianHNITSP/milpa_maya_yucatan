@@ -96,7 +96,7 @@ const EditarUsuarioPanel = ({
                             <label className="campo">
                                 <span className="campo__etiqueta">Nombre</span>
                                 <IonInput
-                                    readonly={soloLectura}
+                                    disabled={soloLectura}
                                     value={form.nombre}
                                     maxlength={150}
                                     onIonInput={set('nombre')}
@@ -106,12 +106,12 @@ const EditarUsuarioPanel = ({
 
                             <label className="campo">
                                 <span className="campo__etiqueta">Apellido paterno</span>
-                                <IonInput readonly={soloLectura} value={form.apellidoPaterno} maxlength={100} onIonInput={set('apellidoPaterno')} />
+                                <IonInput disabled={soloLectura} value={form.apellidoPaterno} maxlength={100} onIonInput={set('apellidoPaterno')} />
                             </label>
 
                             <label className="campo">
                                 <span className="campo__etiqueta">Apellido materno</span>
-                                <IonInput readonly={soloLectura} value={form.apellidoMaterno} maxlength={100} onIonInput={set('apellidoMaterno')} />
+                                <IonInput disabled={soloLectura} value={form.apellidoMaterno} maxlength={100} onIonInput={set('apellidoMaterno')} />
                             </label>
 
                             <label className="campo">
@@ -120,7 +120,7 @@ const EditarUsuarioPanel = ({
                                     type="email"
                                     inputmode="email"
                                     autocapitalize="off"
-                                    readonly={soloLectura}
+                                    disabled={soloLectura}
                                     value={form.email}
                                     maxlength={254}
                                     onIonInput={set('email')}
