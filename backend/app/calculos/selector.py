@@ -117,6 +117,40 @@ def _carga_de(bomba: dict) -> float | None:
     return None
 
 
+# ─────────────────────────────────────────────────────────────
+# HECHO COMERCIAL: se_consigue(P)
+#
+# Un producto del catálogo puede cumplir todas las reglas de ingeniería
+# y aun así no servir, por una razón que no es de ingeniería: que nadie
+# lo venda. Pasó de verdad — el catálogo proponía un panel Inessa de
+# 380 W cuya marca no tiene fabricante, distribuidor ni ficha localizable
+# en el país.
+#
+# Recomendarle a un agricultor de Yucatán un equipo que no puede comprar
+# —ni reemplazar cuando falle, ni conseguir refacción— es peor que no
+# recomendarle nada: le hace perder el viaje y la confianza.
+#
+# El hecho es "tiene al menos un enlace de compra vivo". No se exige que
+# el enlace tenga precio ni que sea ficha: un catálogo de distribuidor
+# con teléfono ya prueba que alguien lo surte, y hay proveedores serios
+# —Comegasa con los SQFlex, Bombas Rivas en Mérida— que no publican
+# página por modelo y nunca la van a publicar.
+#
+# Un producto sin `enlaces` en el diccionario (porque quien llamó no los
+# cargó) pasa: la regla filtra ausencia PROBADA de proveedor, no ausencia
+# de información.
+# ─────────────────────────────────────────────────────────────
+
+def _se_consigue(producto: dict) -> bool:
+    enlaces = producto.get("enlaces")
+    if enlaces is None:
+        return True
+    return any(e.get("activo", True) for e in enlaces)
+
+
+CLAUSULA_SE_CONSIGUE = Clausula("se_consigue", lambda p, _: _se_consigue(p))
+
+
 REGLAS_BOMBA: list[Clausula] = [
     # Regla 1 — hecho de activación: bomba_activa(B) :- activo(B).
     Clausula(
@@ -205,9 +239,13 @@ REGLAS_BOMBA: list[Clausula] = [
             or float(b["caudal_max_m3h"]) >= ctx["caudal_requerido_m3h"]
         ),
     ),
+    CLAUSULA_SE_CONSIGUE,
 ]
 
+
+
 REGLAS_PANEL: list[Clausula] = [
+    CLAUSULA_SE_CONSIGUE,
     # Regla 1 — panel_activo(P) :- activo(P).
     Clausula(
         "panel_activo",
@@ -311,6 +349,66 @@ def seleccionar_bomba(bombas: list[dict], contexto: dict) -> dict | None:
     return _minimo_costo(compatibles)
 
 
+# ─────────────────────────────────────────────────────────────
+# COSTO DEL ARREGLO, NO DEL MÓDULO
+#
+# Durante mucho tiempo el panel propuesto fue "el de precio_mxn más
+# bajo". Mientras los precios del catálogo venían de listados viejos e
+# inflados el orden nunca cambiaba, así que el defecto no se veía. Al
+# corregir los precios contra ficha salió a la luz:
+#
+#   para 2.382 kWp        módulos      con montaje
+#     8 x ERDM   310 W    $14,701.60   $25,901.60
+#     5 x TRINA  505 W    $15,514.95   $22,514.95   <- más barato de verdad
+#     5 x JASolar 540 W   $16,455.00   $23,455.00
+#
+# El módulo más barato por watt daba el arreglo MÁS CARO. Ocho paneles
+# chicos ahorran $813 en módulos y cuestan tres estructuras, tres juegos
+# de herrajes y tres instalaciones más que cinco grandes.
+#
+# Así que se compara lo que el agricultor paga:
+#
+#     n     = ceil(Pfv / potencia_del_panel)
+#     costo = n · (precio_del_panel + montaje_por_panel)
+#
+# `costo_montaje_por_panel_mxn` es un parámetro de `calculos.parametro`,
+# editable como el resto y declarado en los supuestos. No cubre el
+# sistema entero —falta inversor, cableado de corriente continua, obra
+# civil— porque aquí no hace falta: lo que se compara son alternativas
+# que solo se diferencian en CUÁNTOS módulos llevan, y esos otros rubros
+# son casi iguales entre ellas. Es un costo marginal por módulo, no un
+# presupuesto.
+#
+# Sin el parámetro en el contexto (llamadas viejas) vale 0 y el criterio
+# vuelve a ser el de antes, para que nada existente cambie en silencio.
+# ─────────────────────────────────────────────────────────────
+
+def _paneles_necesarios(panel: dict, ctx: dict) -> int | None:
+    potencia_w = float(panel.get("potencia_w") or 0)
+    pfv_kwp = float(ctx.get("pfv_kwp") or 0)
+    if potencia_w <= 0 or pfv_kwp <= 0:
+        return None
+    return math.ceil(pfv_kwp * 1_000.0 / potencia_w)
+
+
+def _costo_arreglo(panel: dict, ctx: dict) -> float:
+    """Lo que cuesta cubrir la potencia con ESTE panel: módulos y montaje."""
+    if panel.get("precio_mxn") is None:
+        return float("inf")
+    n = _paneles_necesarios(panel, ctx)
+    if n is None:
+        return float(panel["precio_mxn"])
+    montaje = float(ctx.get("costo_montaje_por_panel_mxn") or 0.0)
+    return n * (float(panel["precio_mxn"]) + montaje)
+
+
+def _minimo_costo_arreglo(candidatos: list[dict], ctx: dict) -> dict | None:
+    con_precio = [c for c in candidatos if c.get("precio_mxn") is not None]
+    if not con_precio:
+        return candidatos[0] if candidatos else None
+    return min(con_precio, key=lambda c: _costo_arreglo(c, ctx))
+
+
 def seleccionar_panel(
     paneles: list[dict],
     contexto: dict,
@@ -319,7 +417,7 @@ def seleccionar_panel(
     """Resuelve las cláusulas de panel fotovoltaico."""
     ctx = {**contexto, "num_paneles_max": num_paneles_max}
     compatibles = _resolver(paneles, REGLAS_PANEL, ctx)
-    return _minimo_costo(compatibles)
+    return _minimo_costo_arreglo(compatibles, ctx)
 
 
 def paneles_compatibles(
@@ -331,7 +429,9 @@ def paneles_compatibles(
     porqué de listar en vez de recomendar."""
     ctx = {**contexto, "num_paneles_max": num_paneles_max}
     compatibles = _resolver(paneles, REGLAS_PANEL, ctx)
-    return sorted(compatibles, key=lambda p: float(p.get("precio_mxn") or float("inf")))
+    # Ordenados por lo que cuesta el ARREGLO, que es como se comparan de
+    # verdad — ver `_costo_arreglo`.
+    return sorted(compatibles, key=lambda p: _costo_arreglo(p, ctx))
 
 
 
@@ -350,6 +450,7 @@ def seleccionar_componentes(
     carga_requerida_m: float,
     caudal_requerido_m3h: float = 0.0,
     profundidad_pozo_m: float = 0.0,
+    costo_montaje_por_panel_mxn: float = 0.0,
 ) -> dict:
     """
     Motor de selección lógica y comercial completo.
@@ -361,6 +462,9 @@ def seleccionar_componentes(
         "caudal_requerido_m3h": caudal_requerido_m3h,
         # El nivel del agua, para la regla de succión de las de superficie.
         "profundidad_pozo_m": profundidad_pozo_m,
+        # Lo que cuesta montar UN módulo más: hace que se compare el
+        # arreglo completo y no el precio del módulo suelto.
+        "costo_montaje_por_panel_mxn": costo_montaje_por_panel_mxn,
     }
 
     bomba = seleccionar_bomba(bombas, contexto)

@@ -15,6 +15,7 @@ from app.calculos.engine import (
     perdidas_por_friccion,
 )
 from app.calculos.parametros import eficiencia_panel
+from app.calculos.selector import paneles_compatibles, seleccionar_panel
 
 # Los del escenario neutro (calculos.parametro), para no repetirlos.
 NEUTRO = {
@@ -239,3 +240,73 @@ def test_el_pastizal_ya_tiene_kc():
                 "dias_inicial": 10, "dias_desarrollo": 20,
                 "dias_media": 300, "dias_final": 35}
     assert kc_del_dia(100, **pastizal) == 0.85
+
+
+# ─────────────────────────────────────────────────────────────
+# Selección: lo que se puede comprar, y lo que sale barato de verdad
+# ─────────────────────────────────────────────────────────────
+
+def _panel(marca, potencia_w, precio, enlaces=None):
+    p = {"marca": marca, "potencia_w": potencia_w, "precio_mxn": precio,
+         "activo": True}
+    if enlaces is not None:
+        p["enlaces"] = enlaces
+    return p
+
+
+VENDIDO = [{"activo": True, "tienda": "una tienda"}]
+
+
+def test_no_se_propone_lo_que_nadie_vende():
+    """Un panel sin un solo enlace vivo no es una opción, por barato que sea.
+
+    Pasó de verdad: el catálogo proponía un Inessa de 380 W cuya marca no
+    tiene fabricante, distribuidor ni ficha localizable en el país.
+    """
+    paneles = [
+        _panel("Fantasma", 400, 1.0, enlaces=[]),
+        _panel("Real", 400, 5000.0, enlaces=VENDIDO),
+    ]
+    ctx = {"pfv_kwp": 1.0}
+    elegido = seleccionar_panel(paneles, ctx)
+    assert elegido["marca"] == "Real"
+    assert [p["marca"] for p in paneles_compatibles(paneles, ctx)] == ["Real"]
+
+
+def test_un_enlace_dado_de_baja_no_cuenta_como_proveedor():
+    paneles = [_panel("Retirado", 400, 1.0,
+                      enlaces=[{"activo": False, "tienda": "cerró"}]),
+               _panel("Real", 400, 5000.0, enlaces=VENDIDO)]
+    assert seleccionar_panel(paneles, {"pfv_kwp": 1.0})["marca"] == "Real"
+
+
+def test_sin_la_clave_enlaces_el_panel_pasa():
+    """La regla filtra ausencia PROBADA de proveedor, no falta de datos.
+
+    Quien llame sin cargar los enlaces no debe quedarse sin candidatos.
+    """
+    paneles = [_panel("SinDatos", 400, 100.0)]
+    assert seleccionar_panel(paneles, {"pfv_kwp": 1.0})["marca"] == "SinDatos"
+
+
+def test_gana_el_arreglo_barato_no_el_modulo_barato():
+    """El caso medido que destapó el defecto, con las cifras reales.
+
+    Para 2.382 kWp el ERDM de 310 W es el más barato por watt ($5.93) y
+    en módulos ($14,701 contra $15,514), pero pide ocho estructuras en
+    vez de cinco y el arreglo termina $3,387 más caro.
+    """
+    paneles = [_panel("ERDM", 310, 1837.70, enlaces=VENDIDO),
+               _panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
+    ctx = {"pfv_kwp": 2.382, "costo_montaje_por_panel_mxn": 1400.0}
+
+    assert seleccionar_panel(paneles, ctx)["marca"] == "TRINA"
+    # 8 x (1837.70 + 1400) = 25,901.60  contra  5 x (3102.99 + 1400) = 22,514.95
+    assert [p["marca"] for p in paneles_compatibles(paneles, ctx)] == ["TRINA", "ERDM"]
+
+
+def test_sin_costo_de_montaje_vuelve_el_criterio_de_antes():
+    """Las llamadas que no pasan el parámetro no deben cambiar de respuesta."""
+    paneles = [_panel("ERDM", 310, 1837.70, enlaces=VENDIDO),
+               _panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
+    assert seleccionar_panel(paneles, {"pfv_kwp": 2.382})["marca"] == "ERDM"
