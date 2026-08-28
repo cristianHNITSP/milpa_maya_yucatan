@@ -336,3 +336,33 @@ def test_la_bomba_se_elige_contra_el_arreglo_QUE_SE_MONTA():
     )
     assert r["num_paneles"] == 2                    # 2 x 400 W = 0.800 kWp
     assert r["bomba"]["marca"] == "KOLOSAL"         # entra por los 800 W reales
+
+
+def test_el_panel_y_la_bomba_se_eligen_juntos():
+    """El módulo más barato puede dar el sistema cinco veces más caro.
+
+    Caso medido, 1600 m² de Valladolid, escenario del estudio: un arreglo
+    de 0.620 kWp solo cabe en una GRUNDFOS SQF de $45,630; uno de 1.010
+    cabe en una HYUNDAI de $2,682.
+    """
+    from app.calculos.selector import seleccionar_componentes
+    paneles = [_panel("ERDM", 310, 1837.70, enlaces=VENDIDO),
+               _panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
+    bombas = [
+        {"marca": "GRUNDFOS", "modelo": "40 SQF 5", "activo": True,
+         "fv_min_kwp": 0.50, "fv_max_kwp": 2.50, "carga_max_m": 100.0,
+         "caudal_max_m3h": 9.09, "precio_mxn": 45630.00, "enlaces": VENDIDO},
+        {"marca": "HYUNDAI", "modelo": "HYWP500G", "activo": True,
+         "fv_min_kwp": 1.00, "fv_max_kwp": 1.50, "carga_max_m": 56.0,
+         "caudal_max_m3h": 4.20, "precio_mxn": 2682.00, "enlaces": VENDIDO},
+    ]
+    r = seleccionar_componentes(
+        bombas=bombas, paneles=paneles, controladores=[],
+        potencia_hidraulica_w=400.0, potencia_fv_kwp=0.545,
+        carga_requerida_m=42.63, caudal_requerido_m3h=1.06,
+        costo_montaje_por_panel_mxn=900.0,
+    )
+    # El TRINA cuesta más por módulo y aun así da el sistema barato.
+    assert r["panel"]["marca"] == "TRINA"
+    assert r["bomba"]["marca"] == "HYUNDAI"
+    assert r["costo_total_mxn"] < 20_000
