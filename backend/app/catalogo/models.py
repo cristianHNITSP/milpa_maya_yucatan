@@ -42,6 +42,10 @@ class Controlador(db.Model):
     proveedor_telefono = db.Column(db.String(50), nullable=True)
     proveedor_url = db.Column(db.String(500), nullable=True)
     riesgo_stock = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+    # Revisiones seguidas encontrándolo agotado. Ver
+    # tasks.py::VISITAS_PARA_MARCAR_AGOTADO.
+    visitas_agotado = db.Column(db.SmallInteger, nullable=False, default=0,
+                                server_default="0")
     activo = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -155,6 +159,14 @@ class Bomba(db.Model):
     proveedor_telefono = db.Column(db.String(50), nullable=True)
     proveedor_url = db.Column(db.String(500), nullable=True)
     riesgo_stock = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+    # Revisiones seguidas encontrándolo agotado. Ver
+    # tasks.py::VISITAS_PARA_MARCAR_AGOTADO.
+    visitas_agotado = db.Column(db.SmallInteger, nullable=False, default=0,
+                                server_default="0")
+    # Por qué se marcó. "Agotado tres visitas seguidas" y "el fabricante lo
+    # descontinuó" son cosas distintas y piden acciones distintas; un
+    # booleano solo no las distingue.
+    nota_stock = db.Column(db.String(300), nullable=True)
     activo = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -209,6 +221,7 @@ class Bomba(db.Model):
             "proveedor_telefono": self.proveedor_telefono,
             "proveedor_url": self.proveedor_url,
             "riesgo_stock": self.riesgo_stock,
+            "nota_stock": self.nota_stock,
             "controlador_id": self.controlador_id,
             "activo": self.activo,
             "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
@@ -260,6 +273,10 @@ class PanelSolar(db.Model):
     proveedor_telefono = db.Column(db.String(50), nullable=True)
     proveedor_url = db.Column(db.String(500), nullable=True)
     riesgo_stock = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+    # Revisiones seguidas encontrándolo agotado. Ver
+    # tasks.py::VISITAS_PARA_MARCAR_AGOTADO.
+    visitas_agotado = db.Column(db.SmallInteger, nullable=False, default=0,
+                                server_default="0")
     activo = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -469,6 +486,22 @@ class EnlaceProducto(db.Model):
     tienda = db.Column(db.String(200), nullable=False)
     url = db.Column(db.String(500), nullable=True)
     telefono = db.Column(db.String(50), nullable=True)
+    # ── Cómo se compra, no solo dónde ───────────────────────────────────
+    # Para un agricultor de Yucatán no es lo mismo una ferretería en
+    # Mérida donde entra y se la lleva hoy, que un envío de tres días, que
+    # un distribuidor en Guadalajara que tarda dos semanas. El criterio 1
+    # de catalogo/criterios.py ya lo decía; faltaba dónde guardarlo.
+    # ¿Este enlace lleva a la ficha del producto? Lo pone quien crea el
+    # enlace, que es quien abrió la página. La heurística de abajo solo
+    # rellena los viejos que nadie ha revisado — adivinar por la URL falló
+    # en las dos direcciones: dio por listado las fichas de tmsmx.com y por
+    # ficha la categoría de pgienergy.mx, y esa segunda equivocación pisó
+    # un precio verificado con uno leído de una lista.
+    es_ficha = db.Column(db.Boolean, nullable=True)
+    tipo_tienda = db.Column(db.String(12), nullable=True)      # presencial|en_linea|ambas
+    plaza = db.Column(db.String(60), nullable=True)            # ciudad del mostrador
+    envia_peninsula = db.Column(db.Boolean, nullable=True)
+    dias_entrega = db.Column(db.SmallInteger, nullable=True)
     # Precio EN ESTA TIENDA. Es lo que permite comparar — el `precio_mxn`
     # del producto pasa a ser un derivado (el más barato de sus enlaces
     # activos, ver `precio_referencia` más abajo).
@@ -576,7 +609,14 @@ class EnlaceProducto(db.Model):
                        "/category/", "/marcas", "/c/", "/tienda/categoria")
 
     def enlace_es_ficha(self) -> bool:
-        """¿La URL lleva al producto, o a una lista donde hay que buscarlo?"""
+        """¿La URL lleva al producto, o a una lista donde hay que buscarlo?
+
+        Manda lo DECLARADO. La deducción por URL es el respaldo para los
+        enlaces que nadie ha revisado todavía, y sirve para hacer
+        inventario — no para decidir si se escribe un precio.
+        """
+        if self.es_ficha is not None:
+            return self.es_ficha
         url = (self.url or "").lower().rstrip("/")
         if not url:
             return False
@@ -654,7 +694,12 @@ class EnlaceProducto(db.Model):
             # Derivados, no guardados: dependen de la URL y de la fecha de
             # hoy, así que guardarlos quedaría obsoleto solo.
             "enlace_es_ficha": self.enlace_es_ficha(),
+            "es_ficha_declarado": self.es_ficha,
             "calidad_precio": self.calidad_precio(),
+            "tipo_tienda": self.tipo_tienda,
+            "plaza": self.plaza,
+            "envia_peninsula": self.envia_peninsula,
+            "dias_entrega": self.dias_entrega,
             # Calculado, no guardado: depende de la fecha de HOY, así que
             # guardarlo quedaría obsoleto solo.
             "descuento_vigente": vigente,
