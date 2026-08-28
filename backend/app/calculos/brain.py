@@ -283,6 +283,7 @@ def dimensionar_proyecto(
         # profundidad se aprobaban bombas que no llegan.
         carga_requerida_m=cdt,
         caudal_requerido_m3h=res_critico["caudal_m3_h"],
+        profundidad_pozo_m=profundidad_pozo_m,
     )
 
     # 6. Estructura de Respuesta Unificada

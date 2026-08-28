@@ -157,6 +157,29 @@ REGLAS_BOMBA: list[Clausula] = [
             and _carga_de(b) >= ctx["carga_requerida_m"]
         ),
     ),
+    # Regla 4 bis — SUCCIÓN, y solo para las de superficie.
+    #
+    # Una bomba de superficie no puede chupar el agua desde más abajo de
+    # unos 8-9 m: se lo impide la presión atmosférica, no la marca. Es un
+    # límite DISTINTO de la carga —cuánto empuja después— y confundirlos
+    # lleva a los dos errores contrarios: proponer una de superficie para
+    # un pozo de 40 m, o excluirlas de todo por creer que sus 7 m de
+    # succión son su carga.
+    #
+    # Para las sumergibles no aplica: van dentro del agua, no succionan.
+    #
+    # Hace falta porque el catálogo SÍ tiene que traer de superficie: 158
+    # de las 369 mediciones de CONAGUA están por debajo de 10 m, y para
+    # esos pozos una sumergible de 100 m es sobredimensionamiento.
+    Clausula(
+        "succion_alcanza",
+        lambda b, ctx: (
+            b.get("tipo_bomba") != "superficie"
+            or not ctx.get("profundidad_pozo_m")
+            or (b.get("profundidad_max_m") is not None
+                and float(b["profundidad_max_m"]) >= ctx["profundidad_pozo_m"])
+        ),
+    ),
     # Regla 4 — caudal: la bomba tiene que poder ENTREGAR el volumen del
     # día dentro de las horas de sol, que es la premisa de todo el sistema.
     #
@@ -326,6 +349,7 @@ def seleccionar_componentes(
     potencia_fv_kwp: float,
     carga_requerida_m: float,
     caudal_requerido_m3h: float = 0.0,
+    profundidad_pozo_m: float = 0.0,
 ) -> dict:
     """
     Motor de selección lógica y comercial completo.
@@ -335,6 +359,8 @@ def seleccionar_componentes(
         "potencia_hidraulica_w": potencia_hidraulica_w,
         "carga_requerida_m": carga_requerida_m,
         "caudal_requerido_m3h": caudal_requerido_m3h,
+        # El nivel del agua, para la regla de succión de las de superficie.
+        "profundidad_pozo_m": profundidad_pozo_m,
     }
 
     bomba = seleccionar_bomba(bombas, contexto)
