@@ -256,16 +256,25 @@ def dimensionar():
                 diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
                 accesorios=de_parcela.get("accesorios"),
             )
+            # El resumen de siempre, y además el escenario alterno
+            # ENTERO. La comparación con cuatro cifras servía para decir
+            # "entre 4 y 5 paneles", pero no para cotizar el otro: al
+            # agricultor hay que poder enseñarle los dos presupuestos
+            # completos y que elija, no un número y un rango.
             comparacion = {
                 "escenario": contrario,
                 "potencia_fv_kwp": alterno["ingenieria"]["potencia_fv_kwp"],
                 "demanda_max_m3_dia": alterno["ingenieria"]["demanda_max_m3_dia"],
                 "cdt_calculada_m": alterno["hidraulica"]["cdt_calculada_m"],
+                "num_paneles": alterno["seleccion"].get("num_paneles"),
+                "costos": alterno["seleccion"].get("costos"),
             }
+            escenario_alterno = alterno
         except Exception:
             # El contraste es un añadido: si falla, la propuesta principal
             # sigue sirviendo y no se cae la pantalla por una comparación.
             comparacion = None
+            escenario_alterno = None
 
         # De dónde salió cada número que NO es del clima. La eficiencia del
         # riego y el Kc son los dos parámetros que más mueven el resultado, y
@@ -278,6 +287,14 @@ def dimensionar():
             "status": "success",
             "simulacion": resultado,
             "comparacion": comparacion,
+            # Los DOS escenarios, cada uno completo, para poder poner los
+            # dos presupuestos lado a lado. `simulacion` sigue siendo el
+            # que se pidió: nada de lo que ya consume esto se rompe.
+            "escenarios": {
+                resultado["supuestos"]["escenario"]: resultado,
+                **({escenario_alterno["supuestos"]["escenario"]: escenario_alterno}
+                   if escenario_alterno else {}),
+            },
             "parcela": de_parcela.get("_origen"),
             "fuentes": {
                 "kc": {"valor": kc, "origen": origen_kc},

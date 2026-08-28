@@ -207,6 +207,10 @@ class Parcela(db.Model):
                                server_default="reposicion_total")
     # Solo aplica con criterio 'auxilio'.
     fraccion_riego = db.Column(db.Numeric(3, 2), nullable=True)
+    # Geometría del goteo. Con las dos, `fraccion_riego` se calcula en vez
+    # de teclearse — ver calculos/desde_parcela.py::fraccion_mojada.
+    separacion_cintas_m = db.Column(db.Numeric(5, 3), nullable=True)
+    ancho_mojado_m = db.Column(db.Numeric(5, 3), nullable=True)
     # ── La conducción de ESTA parcela ───────────────────────────────────
     # Darcy-Weisbach calculaba todas con los mismos 24 m de 2" y una "Te",
     # que son los de la instalación de Valladolid porque es la única
@@ -307,6 +311,8 @@ class Parcela(db.Model):
             "fecha_siembra": self.fecha_siembra.isoformat() if self.fecha_siembra else None,
             "criterio_riego": self.criterio_riego,
             "fraccion_riego": _num(self.fraccion_riego),
+            "separacion_cintas_m": _num(self.separacion_cintas_m),
+            "ancho_mojado_m": _num(self.ancho_mojado_m),
             "longitud_tuberia_m": _num(self.longitud_tuberia_m),
             "diametro_tuberia_pulg": _num(self.diametro_tuberia_pulg),
             "accesorios": self.accesorios,
