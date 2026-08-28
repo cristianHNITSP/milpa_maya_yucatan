@@ -36,6 +36,13 @@ class CultivoCreateSchema(Schema):
     kc_final = fields.Float(validate=_RANGO_KC, allow_none=True)
     profundidad_raiz_m = fields.Float(validate=validate.Range(min=0, max=10), allow_none=True)
     ciclo_dias = fields.Int(validate=validate.Range(min=1, max=730), allow_none=True)
+    # Las cuatro etapas de FAO-56. El tope de 400 días por etapa deja pasar
+    # a un pastizal, que vive en etapa media casi todo el año, sin dejar
+    # pasar un valor absurdo de captura.
+    dias_inicial = fields.Int(validate=validate.Range(min=0, max=400), allow_none=True)
+    dias_desarrollo = fields.Int(validate=validate.Range(min=0, max=400), allow_none=True)
+    dias_media = fields.Int(validate=validate.Range(min=0, max=400), allow_none=True)
+    dias_final = fields.Int(validate=validate.Range(min=0, max=400), allow_none=True)
     descripcion = fields.Str(validate=validate.Length(max=500), allow_none=True)
     color = fields.Str(validate=validate.Length(max=20), allow_none=True)
     activo = fields.Bool()
@@ -53,6 +60,11 @@ class MetodoRiegoCreateSchema(Schema):
     nombre = fields.Str(required=True, validate=_LARGO_NOMBRE)
     aprovechamiento = fields.Float(validate=validate.Range(min=0, max=1), allow_none=True)
     presion_m = fields.Float(validate=validate.Range(min=0, max=200), allow_none=True)
+    # El desglose de esa presión. Mismo tope: los tres son cargas en metros
+    # de columna de agua, y por encima de 200 m no es riego parcelario.
+    presion_emisor_m = fields.Float(validate=validate.Range(min=0, max=200), allow_none=True)
+    perdida_filtrado_m = fields.Float(validate=validate.Range(min=0, max=200), allow_none=True)
+    perdida_distribucion_m = fields.Float(validate=validate.Range(min=0, max=200), allow_none=True)
     activo = fields.Bool()
 
 

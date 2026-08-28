@@ -39,11 +39,19 @@ const RECURSOS = {
     controladores: { base: '/api/catalogo', campo: 'controladores', ciclo: true, activo: false, versiones: true },
     cultivos: { base: '/api/parcelas', campo: 'cultivos', ciclo: true, activo: true, versiones: false },
     'metodos-riego': { base: '/api/parcelas', campo: 'metodos_riego', ciclo: true, activo: true, versiones: false },
+    // Los parámetros de ingeniería no se crean, no se borran y no se
+    // desactivan: la clave es la que busca el motor y las filas las estrena
+    // una migración junto al código que las lee. Solo se edita el valor.
+    parametros: { base: '/api/calculos', campo: 'parametros', ciclo: false, activo: false, versiones: false },
 };
 
 /** ¿Este recurso tiene vista de eliminados? Lo consulta la UI para no
  *  ofrecer un botón que el backend va a rechazar. */
 export const tieneCicloDeBaja = (recurso) => Boolean(RECURSOS[recurso]?.ciclo);
+
+/** ¿Se pueden crear filas nuevas desde la pantalla? Los parámetros no:
+ *  cada uno lo estrena una migración con el código que lo consume. */
+export const sePuedeCrear = (recurso) => recurso !== 'parametros';
 
 /** ¿Se puede retirar sin eliminar? Solo los catálogos agronómicos. */
 export const sePuedeDesactivar = (recurso) => Boolean(RECURSOS[recurso]?.activo);
@@ -64,6 +72,10 @@ export async function listarCatalogo(recurso, { eliminados = false, pagina = nul
     // Los catálogos agronómicos esconden los retirados por defecto; la
     // pantalla de administración los pide para poder reactivarlos.
     if (todos) params.set('todos', '1');
+    // Los parámetros se listan PLANOS para editarlos: una fila por
+    // parámetro y escenario, cada una con su id. El agrupado que devuelve
+    // por omisión ese endpoint es para leer, y no tiene id por fila.
+    if (recurso === 'parametros') params.set('plano', '1');
     const q = params.toString();
     const data = await apiFetch(`${rutaDe(recurso)}/${recurso}${q ? `?${q}` : ''}`);
     return { items: data[RECURSOS[recurso]?.campo] ?? [], meta: data.meta ?? null };
