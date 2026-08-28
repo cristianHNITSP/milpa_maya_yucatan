@@ -70,7 +70,10 @@ function mensajeDeError(err, respaldo) {
         case 403:
             return 'No tienes permiso para hacer esto.';
         case 404:
-            return 'Eso ya no existe. Puede que alguien lo haya borrado.';
+            // Sin inventar el porqué: "puede que alguien lo haya borrado" es
+            // una suposición contada como si se supiera. Lo que consta es que
+            // ya no está.
+            return 'Eso ya no existe.';
         case 409:
             return delServidor || respaldo;
         case 413:
@@ -81,7 +84,10 @@ function mensajeDeError(err, respaldo) {
             return 'Demasiados intentos seguidos. Espera un momento.';
         default:
             if (err?.status >= 500) {
-                return 'El servidor tuvo un problema. No es cosa tuya; intenta en un momento.';
+                // Genérico y sin consolar. "No es cosa tuya" sugiere que
+                // alguien pensó que podía serlo, y con eso planta una duda que
+                // no estaba. Lo único accionable es que se reintente luego.
+                return 'El servidor ha fallado. Intenta de nuevo más tarde.';
             }
             return delServidor || respaldo;
     }

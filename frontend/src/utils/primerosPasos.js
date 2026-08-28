@@ -61,7 +61,17 @@ export const PASOS_INVITADO = [
         icono: personAddOutline,
         titulo: 'Crea una cuenta para guardar tus parcelas',
         cuerpo: 'Sin cuenta puedes ver el mapa y medir, pero lo que marques no se guarda.',
-        ruta: '/perfil',
+        // `accion` en vez de `ruta`: este aviso lleva DIRECTO al formulario de
+        // REGISTRO, que es lo que propone. Antes apuntaba a /perfil, y ahí un
+        // invitado solo encuentra otro cartel con un botón "Entrar con mi
+        // cuenta" — dos pasos de más, y el segundo además para iniciar sesión
+        // con una cuenta que por definición todavía no tiene.
+        //
+        // Es una acción y no un destino porque no hay ruta a la que apuntar:
+        // acceso y registro se alternan con estado dentro de App.jsx, no con
+        // rutas, ya que sin sesión no hay router montado. Ver
+        // utils/accesoInicial.js.
+        accion: 'registro',
     },
 ];
 

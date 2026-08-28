@@ -177,17 +177,15 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
                 ) : tipo === 'textarea' ? (
                     <IonTextarea
                         autoGrow
-                        readonly={soloLectura}
-                        tabIndex={soloLectura ? -1 : undefined}
+                        disabled={soloLectura}
                         value={form[clave] ?? ''}
                         onIonInput={set(clave)}
                     />
                 ) : (
                     <IonInput
-                        tabIndex={soloLectura ? -1 : undefined}
                         type={tipo === 'numero' ? 'number' : 'text'}
                         inputmode={tipo === 'numero' ? 'decimal' : undefined}
-                        readonly={soloLectura}
+                        disabled={soloLectura}
                         value={form[clave] ?? ''}
                         onIonInput={set(clave)}
                     />

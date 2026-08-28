@@ -1,42 +1,57 @@
 // Paleta de las gráficas — SIMDES.
 //
-// NO se eligió a ojo. Cada par de colores se comprobó simulando protanopía y
-// deuteranopía (transformación LMS de Viénot-Brettel-Mollon) y midiendo la
-// distancia en OKLab. Resultado de los 15 pares de cada tema:
+// NO se eligió a ojo: se generó y se comprobó con el validador de paletas
+// (seis comprobaciones — banda de luminosidad, suelo de croma, separación bajo
+// daltonismo, suelo de visión normal, contraste contra la superficie). Las dos
+// pasan las seis SIN advertencias:
 //
-//   claro   → peor separación 10.6   (umbral usado: 8)
-//   oscuro  → peor separación 10.7
+//   clara   → peor par adyacente ΔE 9.3 (deuteranopía) · contraste ≥3:1
+//   oscura  → peor par adyacente ΔE 10.0 (deuteranopía) · contraste ≥3:1
 //
-// El umbral importa porque debajo de ~8 dos series se vuelven el mismo color
-// para cerca del 8% de los hombres, y una gráfica de "parcelas por municipio"
-// deja de decir nada sin que el que la mira sepa por qué.
+// ── Por qué cambió respecto de la primera versión ───────────────────────────
+// La anterior era CORRECTA para daltonismo pero FALLABA dos comprobaciones y,
+// sobre todo, contradecía el principio 1 del sistema de diseño ("mate, no
+// brillante… nunca colores saturados directos"). Sus tonos —cian #0891B2,
+// ámbar #D97706— eran de golpe sobre una interfaz de verdes grises apagados, y
+// se reportó tal cual: "las gráficas contrastan demasiado".
 //
+// Medido, además de la impresión: el azul #1E3A8A se salía de la banda de
+// luminosidad por abajo y el ámbar #D97706 se quedaba en 2.98:1 de contraste.
+// En la paleta oscura fallaban tres tonos de banda y dos de contraste.
+//
+// Estas bajan el croma y suben el cuerpo: siguen siendo colores, no grises
+// —el suelo de croma existe justo para eso— pero se apoyan en la luminosidad
+// para separarse en vez de en la saturación. Que es lo que pide una interfaz
+// mate: el dato puede ser lo más fuerte de la pantalla sin ser lo más chillón.
+//
+// ── Lo que NO cambió ────────────────────────────────────────────────────────
 // Los dos temas son paletas DISTINTAS, no una invertida: el tema claro usa
-// pasos oscuros (contraste ≥3:1 sobre blanco) y el oscuro usa pasos claros
-// (≥3.5:1 sobre el fondo oscuro de Ionic). Voltear la paleta clara daría
-// colores que se pierden contra el fondo.
+// pasos oscuros y el oscuro usa pasos claros, cada uno validado contra SU
+// superficie. Voltear la clara daría colores que se pierden contra el fondo.
 //
-// El ORDEN es fijo. Una serie recibe su color por su posición en la lista y
-// lo conserva; si un filtro reduce la lista, los que quedan NO se repintan.
-// Un color que cambia de significado entre dos vistas de la misma pantalla
-// es peor que no tener color.
+// El ORDEN es fijo. Una serie recibe su color por su posición y lo conserva; si
+// un filtro reduce la lista, los que quedan NO se repintan. Un color que cambia
+// de significado entre dos vistas de la misma pantalla es peor que no tener
+// color. El orden además está elegido: las comprobaciones de daltonismo miran
+// PARES ADYACENTES, así que separar los tonos que se confunden vale tanto como
+// elegirlos bien.
 
 export const PALETA_CLARA = [
-  '#166534', // verde
-  '#D97706', // ámbar
-  '#1E3A8A', // azul
-  '#DB2777', // rosa
-  '#0891B2', // cian
-  '#7C3AED', // violeta
+  '#2F7D4F', // verde
+  '#4272C0', // azul
+  '#B0761A', // ocre
+  '#0094A4', // turquesa
+  '#9155C6', // violeta
+  '#C4526B', // granate
 ];
 
 export const PALETA_OSCURA = [
-  '#15803D',
-  '#F59E0B',
-  '#2563EB',
-  '#EC4899',
-  '#22D3EE',
-  '#A78BFA',
+  '#448C56',
+  '#6295D4',
+  '#B9883C',
+  '#13A5B2',
+  '#955DBC',
+  '#DD667D',
 ];
 
 // Más categorías que colores: el séptimo NO genera un tono nuevo. El endpoint
@@ -45,7 +60,6 @@ export const PALETA_OSCURA = [
 export const COLOR_RESTO_CLARO = '#78716C';
 export const COLOR_RESTO_OSCURO = '#A8A29E';
 
-/** Color de la serie i. `oscuro` decide la paleta, no un filtro CSS. */
 export function colorSerie(i, oscuro = false) {
   const paleta = oscuro ? PALETA_OSCURA : PALETA_CLARA;
   if (i < paleta.length) return paleta[i];
@@ -56,9 +70,9 @@ export function colorSerie(i, oscuro = false) {
 // no una identidad), así que no sale de la paleta categórica.
 export const COLOR_ESTADO = {
   borrador: { claro: '#78716C', oscuro: '#A8A29E' },
-  calculado: { claro: '#0891B2', oscuro: '#22D3EE' },
-  aprobado: { claro: '#166534', oscuro: '#15803D' },
-  instalado: { claro: '#7C3AED', oscuro: '#A78BFA' },
+  calculado: { claro: '#0094A4', oscuro: '#13A5B2' },
+  aprobado: { claro: '#2F7D4F', oscuro: '#448C56' },
+  instalado: { claro: '#9155C6', oscuro: '#955DBC' },
 };
 
 export function colorEstado(estado, oscuro = false) {

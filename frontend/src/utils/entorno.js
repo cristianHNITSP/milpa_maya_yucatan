@@ -95,7 +95,7 @@ const REQUERIDAS = [];
 
 const faltantes = REQUERIDAS.filter((clave) => !leer(clave));
 if (faltantes.length > 0) {
-    const detalle = faltantes.map((c) => `  · ${DEFINICION[c].env}`).join('\n');
+    const detalle = faltantes.map((c) => `  - ${DEFINICION[c].env}`).join('\n');
     throw new Error(
         `[ENTORNO] Faltan variables obligatorias:\n${detalle}\n\n`
         + 'Ponlas en frontend/.env (hay una plantilla en frontend/.env.example) '

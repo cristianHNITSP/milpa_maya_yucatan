@@ -105,6 +105,65 @@ export const CAMPOS_CONTROLADOR = [
     { clave: 'descontinuado', label: 'Descontinuado (el fabricante ya no lo hace, deja de proponerse)', tipo: 'toggle' },
 ];
 
+// ── Tubería ─────────────────────────────────────────────────────────────
+//
+// El campo que NO está aquí es el importante: no hay "caudal". Una
+// tubería no tiene caudal máximo, tiene un diámetro; el caudal sale de
+// ese diámetro y de la velocidad que se acepte dentro, que la decide el
+// escenario del cálculo. Ponerlo como campo lo haría parecer un dato del
+// producto y congelaría una decisión donde nadie la vería.
+//
+// Lo que sí es obligatorio es el DIÁMETRO INTERIOR en milímetros, y no
+// el nominal: un tubo "de 2 pulgadas" mide 51 mm por dentro, no 50.8, y
+// la fricción va con la quinta potencia inversa de ese número. El nominal
+// queda como el nombre con el que se pide en la ferretería.
+export const CAMPOS_TUBERIA = [
+    { clave: 'marca', label: 'Marca', tipo: 'texto' },
+    { clave: 'modelo', label: 'Modelo o descripción', tipo: 'texto', requerido: true },
+    {
+        clave: 'material', label: 'Material', tipo: 'select', requerido: true,
+        opciones: [
+            { valor: 'pvc', label: 'PVC hidráulico' },
+            { valor: 'pead', label: 'Polietileno de alta densidad' },
+            { valor: 'poliducto', label: 'Poliducto' },
+            { valor: 'manguera', label: 'Manguera' },
+            { valor: 'cinta_goteo', label: 'Cinta de goteo' },
+        ],
+    },
+    {
+        clave: 'diametro_interior_mm', label: 'Diámetro INTERIOR (mm)',
+        tipo: 'numero', requerido: true,
+        ayuda: 'El de adentro, no el del nombre. Es el que entra en el cálculo de fricción.',
+    },
+    {
+        clave: 'diametro_nominal_pulg', label: 'Diámetro nominal (pulgadas)',
+        tipo: 'numero',
+        ayuda: 'Con el que se pide en la ferretería.',
+    },
+    { clave: 'clase_presion', label: 'Clase de presión (RD-26, cédula 40, PN-10…)', tipo: 'texto' },
+    { clave: 'presion_max_kg_cm2', label: 'Presión máxima (kg/cm²)', tipo: 'numero' },
+    {
+        clave: 'longitud_tramo_m', label: 'Longitud del tramo o rollo (m)',
+        tipo: 'numero', requerido: true,
+        ayuda: 'Como se vende: 6 m el tubo de PVC, 50 o 100 el rollo.',
+    },
+    {
+        clave: 'precio_mxn', label: 'Precio del tramo (MXN)', tipo: 'numero',
+        ayuda: 'Del tramo completo, no del metro. El precio por metro se calcula.',
+    },
+    {
+        clave: 'rugosidad_mm', label: 'Rugosidad absoluta (mm)', tipo: 'numero',
+        ayuda: 'PVC y polietileno ≈ 0.0015. Solo cambia si la pared no es lisa.',
+    },
+    { clave: 'riesgo_stock', label: 'Riesgo de acabarse', tipo: 'toggle' },
+    { clave: 'activo', label: 'Activo (disponible para el dimensionador)', tipo: 'toggle' },
+    { clave: 'ficha_tecnica_url', label: 'Ficha técnica (PDF del fabricante)', tipo: 'texto' },
+    { clave: 'specs_fuente', label: 'Fuente de las especificaciones', tipo: 'texto' },
+    { clave: 'garantia_anios', label: 'Garantía (años)', tipo: 'numero' },
+    { clave: 'descontinuado', label: 'Descontinuado (el fabricante ya no lo hace, deja de proponerse)', tipo: 'toggle' },
+];
+
+
 // ── Catálogos agronómicos ───────────────────────────────────────────────
 //
 // No son equipo: son los PARÁMETROS del cálculo. `kc_medio`,
@@ -170,6 +229,15 @@ export const RECURSOS_CATALOGO = {
     bombas: { ambito: 'catalogo', titulo: 'Bombas', campos: CAMPOS_BOMBA, tituloItem: (b) => `${b.marca} ${b.modelo}` },
     paneles: { ambito: 'catalogo', titulo: 'Paneles solares', campos: CAMPOS_PANEL, tituloItem: (p) => `${p.marca} ${p.modelo}` },
     controladores: { ambito: 'catalogo', titulo: 'Controladores', campos: CAMPOS_CONTROLADOR, tituloItem: (c) => `${c.marca ?? ''} ${c.modelo}`.trim() },
+    tuberias: {
+        ambito: 'catalogo',
+        titulo: 'Tuberías',
+        campos: CAMPOS_TUBERIA,
+        // El diámetro va en el título porque es como se distinguen entre
+        // sí: dos tubos de la misma marca y clase solo se diferencian en
+        // eso, y el modelo por sí solo no lo dice.
+        tituloItem: (t) => `${t.marca ?? ''} ${t.modelo}`.trim(),
+    },
     cultivos: { ambito: 'agronomia', titulo: 'Cultivos y Kc', campos: CAMPOS_CULTIVO, tituloItem: (c) => c.nombre },
     'metodos-riego': {
         ambito: 'agronomia',

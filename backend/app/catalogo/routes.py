@@ -24,7 +24,7 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from app import db
 from app.catalogo.models import (
     HistorialPrecio,
-    Bomba, PanelSolar, Controlador, EnlaceProducto,
+    Bomba, PanelSolar, Controlador, Tuberia, EnlaceProducto,
     enlaces_de, enlaces_por_producto, guardar_version, restaurar_version,
     VersionProducto,
 )
@@ -32,6 +32,7 @@ from app.catalogo.schemas import (
     BombaCreateSchema, BombaUpdateSchema,
     PanelSolarCreateSchema, PanelSolarUpdateSchema,
     ControladorCreateSchema, ControladorUpdateSchema,
+    TuberiaCreateSchema, TuberiaUpdateSchema,
     EnlaceCreateSchema, EnlaceUpdateSchema,
 )
 from app.common.audit import log_accion
@@ -46,6 +47,8 @@ _panel_create = PanelSolarCreateSchema()
 _panel_update = PanelSolarUpdateSchema()
 _ctrl_create = ControladorCreateSchema()
 _ctrl_update = ControladorUpdateSchema()
+_tub_create = TuberiaCreateSchema()
+_tub_update = TuberiaUpdateSchema()
 _enlace_create = EnlaceCreateSchema()
 _enlace_update = EnlaceUpdateSchema()
 
@@ -523,6 +526,135 @@ def eliminar_controlador_permanente(controlador_id: int):
 
 
 # ─────────────────────────────────────────────────────────────
+# Tuberías
+#
+# Mismo juego que los demás productos. La diferencia está en lo que NO
+# tiene: no hay campo de caudal. El caudal de una tubería no es un dato
+# suyo — sale del diámetro interior y de la velocidad que se acepte, y
+# eso lo decide el escenario del cálculo, no el catálogo. Guardarlo aquí
+# sería congelar una decisión en un lugar donde parece un hecho.
+# ─────────────────────────────────────────────────────────────
+
+@catalogo_bp.get("/tuberias")
+@jwt_required()
+@investigador_required
+def listar_tuberias_admin():
+    filas, meta = paginar(
+        _query_lista(Tuberia).order_by(Tuberia.material, Tuberia.diametro_interior_mm))
+    return jsonify({"tuberias": _serializar("tuberia", filas), "meta": meta}), 200
+
+
+@catalogo_bp.post("/tuberias")
+@jwt_required()
+@investigador_required
+def crear_tuberia():
+    data = request.get_json(silent=True) or {}
+    errors = _tub_create.validate(data)
+    if errors:
+        return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
+    if Tuberia.query.filter_by(modelo=data["modelo"]).first():
+        return jsonify({"error": "Ya existe una tubería con ese modelo"}), 409
+
+    tub = Tuberia(**data)
+    db.session.add(tub)
+    db.session.flush()
+    log_accion(
+        accion="CATALOGO_TUBERIA_CREAR", tabla_afectada="catalogo.tuberia",
+        registro_id=tub.id, usuario_id=int(get_jwt_identity()),
+        datos_despues=tub.to_dict(),
+    )
+    db.session.commit()
+    return jsonify({"tuberia": tub.to_dict()}), 201
+
+
+@catalogo_bp.patch("/tuberias/<int:tuberia_id>")
+@jwt_required()
+@investigador_required
+def editar_tuberia(tuberia_id: int):
+    tub = db.session.get(Tuberia, tuberia_id)
+    if not tub:
+        return jsonify({"error": "Tubería no encontrada"}), 404
+    data = request.get_json(silent=True) or {}
+    errors = _tub_update.validate(data)
+    if errors:
+        return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
+    if "modelo" in data and data["modelo"] != tub.modelo:
+        if Tuberia.query.filter_by(modelo=data["modelo"]).first():
+            return jsonify({"error": "Ya existe una tubería con ese modelo"}), 409
+
+    guardar_version("tuberia", tub, motivo="edicion",
+                    usuario_id=int(get_jwt_identity()))
+    antes = tub.to_dict()
+    for campo, valor in data.items():
+        setattr(tub, campo, valor)
+    log_accion(
+        accion="CATALOGO_TUBERIA_EDITAR", tabla_afectada="catalogo.tuberia",
+        registro_id=tub.id, usuario_id=int(get_jwt_identity()),
+        datos_antes=antes, datos_despues=tub.to_dict(),
+    )
+    db.session.commit()
+    return jsonify({"tuberia": tub.to_dict()}), 200
+
+
+@catalogo_bp.delete("/tuberias/<int:tuberia_id>")
+@jwt_required()
+@investigador_required
+def eliminar_tuberia(tuberia_id: int):
+    tub = db.session.get(Tuberia, tuberia_id)
+    if not tub or tub.deleted_at is not None:
+        return jsonify({"error": "Tubería no encontrada"}), 404
+    guardar_version("tuberia", tub, motivo="baja",
+                    usuario_id=int(get_jwt_identity()))
+    tub.deleted_at = datetime.now(timezone.utc)
+    log_accion(
+        accion="CATALOGO_TUBERIA_BAJA", tabla_afectada="catalogo.tuberia",
+        registro_id=tub.id, usuario_id=int(get_jwt_identity()),
+    )
+    db.session.commit()
+    return jsonify({"message": "Tubería eliminada"}), 200
+
+
+@catalogo_bp.post("/tuberias/<int:tuberia_id>/restaurar")
+@jwt_required()
+@investigador_required
+def restaurar_tuberia(tuberia_id: int):
+    tub = db.session.get(Tuberia, tuberia_id)
+    if not tub:
+        return jsonify({"error": "Tubería no encontrada"}), 404
+    if tub.deleted_at is None:
+        return jsonify({"error": "Esta tubería no está eliminada"}), 400
+    tub.deleted_at = None
+    log_accion(
+        accion="CATALOGO_TUBERIA_RESTAURAR", tabla_afectada="catalogo.tuberia",
+        registro_id=tub.id, usuario_id=int(get_jwt_identity()),
+    )
+    db.session.commit()
+    return jsonify({"tuberia": tub.to_dict()}), 200
+
+
+@catalogo_bp.delete("/tuberias/<int:tuberia_id>/permanente")
+@jwt_required()
+@investigador_required
+def purgar_tuberia(tuberia_id: int):
+    tub = db.session.get(Tuberia, tuberia_id)
+    if not tub:
+        return jsonify({"error": "Tubería no encontrada"}), 404
+    if tub.deleted_at is None:
+        return jsonify({"error": "Primero hay que eliminarla (soft delete) antes de purgarla"}), 400
+    log_accion(
+        accion="CATALOGO_TUBERIA_BAJA_PERMANENTE", tabla_afectada="catalogo.tuberia",
+        registro_id=tub.id, usuario_id=int(get_jwt_identity()),
+        datos_antes=tub.to_dict(),
+    )
+    # Igual que en los otros productos: la llave de los enlaces es
+    # polimórfica y Postgres no los borra en cascada.
+    EnlaceProducto.query.filter_by(tipo_producto="tuberia", producto_id=tub.id).delete()
+    db.session.delete(tub)
+    db.session.commit()
+    return jsonify({"message": "Tubería eliminada permanentemente"}), 200
+
+
+# ─────────────────────────────────────────────────────────────
 # Enlaces de compra — varios por producto
 # ─────────────────────────────────────────────────────────────
 #
@@ -535,6 +667,7 @@ _RECURSOS = {
     "bombas": ("bomba", Bomba),
     "paneles": ("panel_solar", PanelSolar),
     "controladores": ("controlador", Controlador),
+    "tuberias": ("tuberia", Tuberia),
 }
 
 

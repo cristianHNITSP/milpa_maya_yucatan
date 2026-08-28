@@ -236,3 +236,61 @@ class EnlaceUpdateSchema(Schema):
     descuento_vigente_hasta = fields.Date(allow_none=True)
     moneda = fields.Str(validate=validate.Length(equal=3), allow_none=True)
     nota = fields.Str(validate=validate.Length(max=300), allow_none=True)
+
+
+# ─────────────────────────────────────────────────────────────
+# Tubería
+#
+# `diametro_interior_mm` es obligatorio y `caudal` no existe a propósito:
+# el caudal de una tubería no es un dato suyo, sale del diámetro y de la
+# velocidad que se acepte. Ver catalogo/models.py::Tuberia.
+# ─────────────────────────────────────────────────────────────
+
+class TuberiaCreateSchema(Schema):
+    modelo = fields.Str(required=True, validate=validate.Length(min=1, max=200))
+    material = fields.Str(required=True, validate=validate.OneOf(["pvc", "pead", "poliducto", "manguera", "cinta_goteo"]))
+    diametro_interior_mm = fields.Float(
+        required=True, validate=validate.Range(min=0, min_inclusive=False))
+    longitud_tramo_m = fields.Float(
+        load_default=6.0, validate=validate.Range(min=0, min_inclusive=False))
+    activo = fields.Bool(load_default=True)
+    marca = fields.Str(validate=validate.Length(max=100), allow_none=True)
+    material = fields.Str(validate=validate.OneOf(["pvc", "pead", "poliducto", "manguera", "cinta_goteo"]))
+    diametro_nominal_pulg = fields.Float(allow_none=True)
+    clase_presion = fields.Str(validate=validate.Length(max=30), allow_none=True)
+    presion_max_kg_cm2 = fields.Float(allow_none=True)
+    rugosidad_mm = fields.Float(allow_none=True)
+    precio_mxn = fields.Float(allow_none=True)
+    proveedor = fields.Str(validate=validate.Length(max=200), allow_none=True)
+    proveedor_telefono = fields.Str(validate=validate.Length(max=50), allow_none=True)
+    proveedor_url = fields.Str(validate=validate.Length(max=500), allow_none=True)
+    riesgo_stock = fields.Bool()
+    ficha_tecnica_url = fields.Url(validate=validate.Length(max=500), allow_none=True)
+    garantia_anios = fields.Int(allow_none=True)
+    specs_fuente = fields.Str(validate=validate.Length(max=500), allow_none=True)
+    descontinuado = fields.Bool()
+
+
+class TuberiaUpdateSchema(Schema):
+    modelo = fields.Str(validate=validate.Length(min=1, max=200))
+    diametro_interior_mm = fields.Float(
+        validate=validate.Range(min=0, min_inclusive=False))
+    longitud_tramo_m = fields.Float(
+        validate=validate.Range(min=0, min_inclusive=False))
+    activo = fields.Bool()
+    marca = fields.Str(validate=validate.Length(max=100), allow_none=True)
+    material = fields.Str(validate=validate.OneOf(["pvc", "pead", "poliducto", "manguera", "cinta_goteo"]))
+    diametro_nominal_pulg = fields.Float(allow_none=True)
+    clase_presion = fields.Str(validate=validate.Length(max=30), allow_none=True)
+    presion_max_kg_cm2 = fields.Float(allow_none=True)
+    rugosidad_mm = fields.Float(allow_none=True)
+    precio_mxn = fields.Float(allow_none=True)
+    proveedor = fields.Str(validate=validate.Length(max=200), allow_none=True)
+    proveedor_telefono = fields.Str(validate=validate.Length(max=50), allow_none=True)
+    proveedor_url = fields.Str(validate=validate.Length(max=500), allow_none=True)
+    riesgo_stock = fields.Bool()
+    ficha_tecnica_url = fields.Url(validate=validate.Length(max=500), allow_none=True)
+    garantia_anios = fields.Int(allow_none=True)
+    specs_fuente = fields.Str(validate=validate.Length(max=500), allow_none=True)
+    descontinuado = fields.Bool()
+

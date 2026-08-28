@@ -65,7 +65,10 @@
 .barra-relleno {
     display: block;
     height: 100%;
-    border-radius: 5px;
+    /* Extremo del DATO redondeado, arranque recto contra la línea base. Es la
+       forma que dice "esto crece desde aquí"; redondeada por los dos lados, la
+       barra flota y su origen deja de leerse. */
+    border-radius: 0 5px 5px 0;
     min-width: 3px; /* una categoría con 1 de 900 debe seguir viéndose */
     transition: width 240ms ease;
 }
@@ -168,8 +171,35 @@
 }
 
 .eje {
-    stroke: var(--ion-color-step-250, rgba(128, 128, 128, 0.32));
+    /* Un solo paso respecto de la superficie: el eje orienta, no compite.
+       Estaba dos pasos más marcado y en una gráfica de dos puntos era lo más
+       oscuro de la caja. */
+    stroke: var(--ion-color-step-200, rgba(128, 128, 128, 0.22));
     stroke-width: 1;
+}
+
+/* Rejilla horizontal: más tenue todavía que el eje, y CONTINUA. Punteada
+   parpadea al lado de los datos y llama la atención justo lo que no debe. */
+.rejilla {
+    stroke: var(--ion-color-step-100, rgba(128, 128, 128, 0.12));
+    stroke-width: 1;
+}
+
+/* Los números del eje. Van en tinta de TEXTO, nunca del color de la serie: un
+   tono claro como texto sobre la superficie no se lee (§1.2 y la regla de que
+   el color vive en la marca, no en la tipografía). */
+.eje-marca {
+    font-size: 8.5px;
+    fill: var(--text-muted, var(--ion-color-medium));
+    font-variant-numeric: tabular-nums;
+}
+
+/* Anillo del color de la SUPERFICIE alrededor de cada punto: es lo que lo
+   mantiene legible donde cruza la recta o se solapa con otro, sin dibujarle un
+   borde de tinta que no representa ningún dato. */
+.punto-dato {
+    stroke: var(--surface-solid, #fff);
+    stroke-width: 2;
 }
 
 .eje-texto {
@@ -186,7 +216,9 @@
 
 .recta {
     stroke-width: 1.6;
-    opacity: 0.85;
+    /* Más tenue que los puntos a propósito: los puntos son proyectos que
+       existen, la recta es una interpretación de ellos. */
+    opacity: 0.6;
 }
 
 /* Una recta con r² bajo se dibuja PUNTEADA: es la misma información que da
@@ -212,4 +244,183 @@
     .barra-relleno {
         transition: none;
     }
+}
+
+
+/* ── La burbuja de lectura ───────────────────────────────────────────────────
+   Ver components/graficas/Tooltip.jsx. Se posiciona respecto de la caja de su
+   gráfica, no de la página.
+
+   Sin `transform` (§1.4): la burbuja se despega del punto con márgenes
+   negativos, que hacen el mismo trabajo de centrar y elevar sin desplazar
+   nada. */
+/* El ancho vive aquí y lo lee el hook (useTooltip.js) para no salirse de la
+   caja: un solo número, en el sitio donde se decide el aspecto. */
+.grafica,
+.dona-fila,
+.dispersion-caja {
+    --tooltip-ancho: 112px;
+}
+
+.grafica-tooltip {
+    position: absolute;
+    z-index: 5;
+    margin-left: calc(var(--tooltip-ancho) / -2);
+    margin-top: -3.9rem;
+    width: var(--tooltip-ancho);
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding: 0.4rem 0.55rem;
+    border-radius: var(--radius-md, 10px);
+    /* Translucidez por ALFA, sin `backdrop-filter` (§1.8). */
+    background: var(--surface-overlay, rgba(255, 255, 255, 0.94));
+    border: 1px solid var(--border, rgba(128, 128, 128, 0.2));
+    box-shadow: var(--shadow-md);
+    /* No intercepta el puntero: si lo hiciera, aparecer bajo el dedo cortaría
+       el propio gesto que la abrió y parpadearía. */
+    pointer-events: none;
+}
+
+/* El VALOR manda; en la leyenda es al revés. Aquí quien mira ya sabe qué
+   señaló y lo que busca es el número. */
+.grafica-tooltip__valor {
+    font-size: 0.9rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--text-strong, var(--ion-text-color));
+    font-variant-numeric: tabular-nums;
+}
+
+.grafica-tooltip__serie {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.7rem;
+    line-height: 1.25;
+    color: var(--text-secondary, var(--ion-color-medium));
+}
+
+/* Un TRAZO, no un cuadro relleno: a este tamaño un bloque de color es tinta de
+   peso de dato haciendo el trabajo de una etiqueta. */
+.grafica-tooltip__clave {
+    flex: 0 0 auto;
+    width: 10px;
+    height: 3px;
+    border-radius: 2px;
+}
+
+.grafica-tooltip__detalle {
+    font-size: 0.66rem;
+    color: var(--text-muted, var(--ion-color-medium));
+}
+
+/* La caja de cada gráfica es el marco de referencia de la burbuja. */
+.grafica,
+.dona-fila,
+.dispersion-caja {
+    position: relative;
+}
+
+/* Las filas de barras y de leyenda son BLANCOS de lectura: se les da la señal
+   de que responden al apuntar, y foco visible para quien va con teclado. */
+.barras-lista li,
+.leyenda li {
+    border-radius: var(--radius-sm, 8px);
+    transition: background-color 160ms ease;
+}
+
+.barras-lista li:hover,
+.leyenda li:hover,
+.barras-lista li:focus-visible,
+.leyenda li:focus-visible {
+    background: var(--tint-primary, rgba(128, 128, 128, 0.08));
+    outline: none;
+}
+
+.barras-lista li:focus-visible,
+.leyenda li:focus-visible {
+    box-shadow: 0 0 0 2px var(--ion-color-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .barras-lista li,
+    .leyenda li {
+        transition: none;
+    }
+}
+
+
+/* La porción de la dona se dibuja como un TRAZO sobre un círculo sin relleno,
+   así que por defecto el puntero solo la detecta donde hay pintura visible y el
+   centro hueco no cuenta. `stroke` lo dice explícito: cuenta el grosor del
+   anillo completo, que es lo que la persona apunta. */
+.dona circle {
+    pointer-events: stroke;
+    cursor: default;
+}
+
+
+/* ── Esqueleto con forma de gráfica ─────────────────────────────────────────
+   Solo la armazón, nunca datos falsos: durante el segundo que dura, un
+   porcentaje inventado se lee como real. */
+.esq-anillo {
+    fill: none;
+    stroke: var(--ion-color-step-100, rgba(128, 128, 128, 0.12));
+    stroke-width: 12;
+}
+
+.grafica--esqueleto .barra-pista ion-skeleton-text {
+    --border-radius: 0;
+}
+
+/* El esqueleto no responde al puntero: no hay nada que leer todavía. */
+.grafica--esqueleto .barras-lista li:hover,
+.grafica--esqueleto .leyenda li:hover {
+    background: none;
+}
+
+/* ── Línea guía de la gráfica de tendencia ───────────────────────────────────
+   Marca el mes que se está leyendo. Un paso por encima de la rejilla y por
+   debajo de los datos: tiene que verse dónde estás sin taparte lo que miras. */
+.guia {
+    stroke: var(--ion-color-step-250, rgba(128, 128, 128, 0.3));
+    stroke-width: 1;
+}
+
+/* ── Lectura de varias series a la vez ───────────────────────────────────────
+   Manda el ENCABEZADO (el mes) y debajo va una fila por serie. Es al revés que
+   la lectura de una sola marca, donde manda el valor: aquí quien mira ya sabe
+   qué mes señaló y lo que compara son las series entre sí. */
+.grafica-tooltip--multi {
+    gap: 0.15rem;
+}
+
+.grafica-tooltip__eje {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text-strong, var(--ion-text-color));
+    font-variant-numeric: tabular-nums;
+}
+
+.grafica-tooltip__fila {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.72rem;
+    color: var(--text-secondary, var(--ion-color-medium));
+}
+
+/* El nombre empuja la cifra al extremo: así las cifras quedan alineadas entre
+   sí y se comparan de un vistazo, que es para lo que se abre esta lectura. */
+.grafica-tooltip__nombre {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.grafica-tooltip__cifra {
+    font-weight: 700;
+    color: var(--text-strong, var(--ion-text-color));
+    font-variant-numeric: tabular-nums;
 }

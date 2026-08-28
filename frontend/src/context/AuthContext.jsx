@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { detenerHub } from '../utils/hubSocket';
-import { apiFetch } from '../utils/apiCliente';
-import { avisoOk, avisoError } from '../utils/avisos';
+import { apiFetch, alTerminarSesion, sesionRecuperada } from '../utils/apiCliente';
+import { avisoOk, avisoError, avisoInfo } from '../utils/avisos';
 import { cargarCatalogos } from '../utils/catalogos';
 import { cargarPrimerosPasos } from '../utils/primerosPasos';
 import { ROLES_ADMIN } from '../pages/data/perfil.data';
@@ -115,6 +115,10 @@ export const AuthProvider = ({ children }) => {
                 body: JSON.stringify({ identificador: String(identificador || '').trim(), password, recordar }),
             });
             setSesion({ tipo: 'usuario', perfil: user });
+            // Vuelve a armar el aviso de "sesión terminada": se dispara una
+            // sola vez por sesión para no soltar cinco toasts cuando caen
+            // cinco consultas a la vez (ver utils/apiCliente.js).
+            sesionRecuperada();
             // El saludo por nombre no es adorno: confirma CON QUÉ CUENTA
             // entraste, que es justo lo que uno duda cuando comparte el
             // aparato o tiene una cuenta de prueba y otra real.
@@ -194,6 +198,9 @@ export const AuthProvider = ({ children }) => {
     }, []);
 
     const cerrarSesion = useCallback(() => {
+        // Se mira ANTES de borrar la marca: después ya no habría forma de
+        // saber si esto era una sesión o un invitado.
+        const esInvitado = sesion?.tipo === 'invitado';
         try {
             localStorage.removeItem(CLAVE_INVITADO);
         } catch {
@@ -209,15 +216,31 @@ export const AuthProvider = ({ children }) => {
         // blocklist) y limpia las cookies. Si la red falla a mitad de
         // cierre de sesión, el usuario igual sale de la app — no tiene
         // sentido bloquear la salida por eso.
-        // El aviso se da SEGÚN LO QUE RESPONDA el servidor, no antes de
-        // preguntar. Salir de la app es local y pasa igual, pero revocar el
-        // token es lo que de verdad cierra la sesión: si eso falla, el token
-        // sigue siendo válido en el servidor hasta que caduque, y quien lo
-        // tenga puede seguir usándolo. Decir "sesión cerrada" ahí sería
-        // mentir sobre lo único que importa de cerrar sesión.
-        apiFetch('/api/auth/logout', { method: 'POST' })
-            .then(() => avisoOk('Sesión cerrada.'))
-            .catch((err) => avisoError(err, 'Saliste de la app, pero no se pudo cerrar la sesión en el servidor.'));
+        // ── El invitado NO cierra sesión, porque no tiene ────────────────
+        //
+        // Entrar sin cuenta es puramente local: no hay cookie, no hay token y
+        // el servidor no sabe que ese navegador existe. Aun así se le pedía la
+        // revocación igual, que respondía 401 —lógico, no hay nada que
+        // revocar— y el aviso lo contaba como una sesión cerrada con problemas.
+        // Reportado: "no tengo perfil, le doy a salir y lo cuenta como si
+        // hubiera cerrado sesión".
+        //
+        // Para el invitado, salir es exactamente lo que dice: dejar el modo
+        // invitado. Ni petición ni aviso de sesión.
+        if (esInvitado) {
+            avisoOk('Saliste del modo invitado.');
+        } else {
+            // Con sesión de verdad, el aviso se da SEGÚN LO QUE RESPONDA el
+            // servidor, no antes de preguntar. Salir de la app es local y pasa
+            // igual, pero revocar el token es lo que de verdad cierra la
+            // sesión: si eso falla, el token sigue siendo válido en el
+            // servidor hasta que caduque, y quien lo tenga puede seguir
+            // usándolo. Decir "sesión cerrada" ahí sería mentir sobre lo único
+            // que importa de cerrar sesión.
+            apiFetch('/api/auth/logout', { method: 'POST' })
+                .then(() => avisoOk('Sesión cerrada.'))
+                .catch((err) => avisoError(err, 'Saliste de la app, pero no se pudo cerrar la sesión en el servidor.'));
+        }
 
         // Se rebobina la URL a la raíz ANTES de tirar la sesión.
         //
@@ -239,7 +262,37 @@ export const AuthProvider = ({ children }) => {
             // vuelve a entrar en la ruta anterior. No es motivo para no salir.
         }
         setSesion(null);
-    }, []);
+        // Depende de `sesion` porque ahora la lee para saber si esto es un
+        // invitado. Con la lista vacía se quedaría con la sesión del primer
+        // render —null— y todo el mundo saldría como invitado.
+    }, [sesion?.tipo]);
+
+    // ── Te sacaron de aquí ──────────────────────────────────────────────
+    //
+    // Cerrar la sesión desde otro dispositivo dejaba a este DENTRO: cada
+    // pantalla enseñaba su propio aviso rojo al fallar su consulta y la
+    // persona seguía viendo botones que ya no hacían nada. `/api/auth/me`
+    // solo se consulta al montar, así que nadie se enteraba de que la
+    // sesión había dejado de valer a mitad de uso.
+    //
+    // El cliente HTTP avisa cuando un 401 sobrevive al reintento de
+    // refresco (utils/apiCliente.js) y aquí se hace lo único razonable:
+    // decirlo y mandar al login. Sin `cerrarSesion()`, que llamaría a
+    // /logout con una cookie que ya no vale para revocar un token que ya
+    // está revocado.
+    useEffect(() => alTerminarSesion(({ revocada }) => {
+        detenerHub();
+        avisoInfo(revocada
+            ? 'Tu sesión se cerró desde otro dispositivo. Vuelve a entrar.'
+            : 'Tu sesión terminó. Vuelve a entrar para continuar.');
+        try {
+            window.history.replaceState(null, '', '/');
+        } catch {
+            // Mismo caso que en cerrarSesion(): como mucho se vuelve a
+            // entrar en la ruta anterior.
+        }
+        setSesion(null);
+    }), []);
 
     const value = useMemo(() => ({
         sesion,

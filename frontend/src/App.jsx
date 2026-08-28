@@ -10,6 +10,7 @@ import AccesoShell from './components/AccesoShell';
 import { useAuth } from './context/AuthContext';
 import { rutaInicioPorRol, inicioEsExterno } from './pages/data/perfil.data';
 import { useEffect, useState } from 'react';
+import { onPedidoRegistro } from './utils/accesoInicial';
 
 function App() {
   const { haySesion, cargandoSesion, rol } = useAuth();
@@ -30,6 +31,12 @@ function App() {
   // turnan sería más maquinaria que problema. Además evita que /registro quede
   // alcanzable por URL cuando ya hay sesión.
   const [enRegistro, setEnRegistro] = useState(false);
+  // Alguien puede pedir desde DENTRO de la app que la pantalla de acceso se
+  // abra en el registro — hoy, el aviso de "crea una cuenta" que ve un
+  // invitado. Se escucha en vez de leerlo al montar porque este componente no
+  // se vuelve a montar al cerrar sesión: sigue vivo y solo cambia lo que pinta.
+  // Ver utils/accesoInicial.js.
+  useEffect(() => onPedidoRegistro(() => setEnRegistro(true)), []);
 
   // Mientras se resuelve /api/auth/me (¿la cookie de sesión sigue siendo
   // válida?) no se sabe todavía si hay sesión — mostrar el login de una vez

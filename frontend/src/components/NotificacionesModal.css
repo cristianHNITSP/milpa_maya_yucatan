@@ -134,6 +134,18 @@
     color: var(--text-muted);
 }
 
+/* La categoría, detrás del nombre de la app. El contraste lo hacen el peso, la
+   caja y el color: sin versalitas, más clara y sin negrita, se lee como lo que
+   es —de qué va el aviso— sin necesitar un separador que interpretar. El aire
+   de la izquierda es el que hace de separación. */
+.aviso__categoria {
+    margin-inline-start: 0.5rem;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text-subtle, var(--text-muted));
+}
+
 .aviso__hora {
     flex: 0 0 auto;
     font-size: 0.68rem;
@@ -189,4 +201,45 @@ html.md .aviso__ic {
         max-width: 34rem;
         margin-inline: auto;
     }
+}
+
+/* ── Aviso YA LEÍDO ──────────────────────────────────────────────────────────
+   No desaparece: un reporte leído se sigue pudiendo descargar, y borrarlo del
+   panel obligaría a ir a buscarlo a otra pantalla. Lo que pierde es la
+   insistencia — deja de contar en la campana y baja de tono, para que lo nuevo
+   se distinga de lo ya visto sin leer una palabra.
+
+   Se apaga la SUPERFICIE, no el texto: bajar el contraste del contenido lo
+   volvería difícil de leer justo cuando alguien vuelve a buscarlo. */
+.aviso--leido {
+    background: var(--surface-sunken, var(--surface-raised));
+    box-shadow: none;
+}
+
+.aviso--leido .aviso__ic {
+    opacity: 0.55;
+}
+
+/* ── Distintivo de "nuevo" ───────────────────────────────────────────────────
+   Va con PALABRA, no solo con un punto de color: un punto hay que saber qué
+   significa, y quien no lo sabe no tiene cómo averiguarlo (§1.2 y la regla de
+   que el color nunca informa solo). */
+.aviso__nuevo {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+    padding: 0.05rem 0.4rem;
+    border-radius: var(--radius-pill, 999px);
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg, var(--ion-color-primary));
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+
+/* El aviso de reporte es accionable con teclado, así que necesita foco
+   visible: es un `role="button"`, no una fila decorativa. */
+.aviso[role="button"]:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ion-color-primary);
 }

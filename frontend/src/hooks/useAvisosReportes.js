@@ -1,0 +1,98 @@
+import { useCallback, useEffect, useState } from 'react';
+import { apiFetch } from '../utils/apiCliente';
+import { suscribir, iniciarHub, RECONECTADO } from '../utils/hubSocket';
+import { useAuth } from '../context/AuthContext';
+
+/**
+ * Documentos listos que su dueño todavía no ha visto.
+ *
+ * ── Dónde vive la marca de leído ────────────────────────────────────────────
+ * En la BASE (`reportes.reporte.leido_en`), no en el navegador. La primera
+ * versión de esto guardaba los avisos en `localStorage` y estaba mal en tres
+ * cosas que se notan en cuanto se usa:
+ *
+ *   · Crecía sin control y había que ponerle un tope inventado.
+ *   · Un reporte terminado con la app CERRADA no dejaba aviso: el evento del
+ *     socket es efímero y no había quien lo recogiera. Al volver a entrar, la
+ *     propuesta estaba lista y nadie te lo decía. Y eso es justo lo contrario
+ *     de lo que se pedía.
+ *   · La marca no viajaba: leído en el teléfono seguía sin leer en el
+ *     ordenador, y limpiar los datos del navegador lo resucitaba todo.
+ *
+ * Con la columna, "sin leer" es una consulta. Al abrir la app se pregunta y ya
+ * está: no hay nada que sincronizar ni que recordar de una sesión a otra.
+ *
+ * ── El socket es una COMODIDAD, no un requisito ─────────────────────────────
+ * Sin él, el aviso aparece igual: al entrar y cada vez que se abre el panel.
+ * Con él, aparece en el momento en que el documento termina, sin refrescar.
+ * Si el socket no está o se cae, no se pierde nada — que es la diferencia
+ * entre usarlo como aviso y usarlo como fuente del dato.
+ */
+// Quiénes están pintando este dato ahora mismo. La cabecera y el panel de
+// avisos llaman al hook por separado, así que son DOS instancias con su propio
+// estado: sin esto, marcar como leídos desde el panel dejaba la campana en 2
+// hasta la siguiente recarga (medido). No es un estado global, es un aviso de
+// "vuelve a preguntar" — mismo patrón pub-sub que el resto de la app.
+const suscritos = new Set();
+const avisarATodos = () => suscritos.forEach((cb) => cb());
+
+export function useAvisosReportes() {
+    const { sesion } = useAuth();
+    // Un INVITADO no tiene reportes: no tiene cuenta a la que pertenezcan.
+    // Sin esta comprobación se le pedía el conteo y se le abría el socket en
+    // cada pantalla, y como no hay sesión respondía 401, se intentaba renovar
+    // —otro 401— y el socket entraba en bucle de reconexión. Medido en la
+    // consola del navegador: veinte 401 y cuatro intentos de socket solo por
+    // entrar sin cuenta y abrir el panel una vez.
+    const hayCuenta = sesion?.tipo === 'usuario';
+    const [datos, setDatos] = useState({ sinLeer: 0, reportes: [] });
+
+    const refrescar = useCallback(() => {
+        if (!hayCuenta) return;
+        // Solo el CONTEO en la carga normal: la campana está en todas las
+        // pantallas y el listado en una. Pedir reportes paginados para pintar
+        // un número sería traer de más en cada pantalla de la app.
+        apiFetch('/api/reportes/sin-leer')
+            .then(({ sin_leer: n }) => setDatos((p) => ({ ...p, sinLeer: n ?? 0 })))
+            .catch(() => { /* sin conteo, la campana simplemente no marca */ });
+    }, [hayCuenta]);
+
+    /** La lista completa. Se pide al abrir el panel, no antes. */
+    const cargarLista = useCallback(async () => {
+        if (!hayCuenta) return;
+        try {
+            const { reportes } = await apiFetch('/api/reportes');
+            setDatos((p) => ({ ...p, reportes: reportes || [] }));
+        } catch {
+            setDatos((p) => ({ ...p, reportes: [] }));
+        }
+    }, [hayCuenta]);
+
+    const marcarLeidos = useCallback(async () => {
+        if (!hayCuenta) return;
+        try {
+            await apiFetch('/api/reportes/leidos', { method: 'POST' });
+            setDatos((p) => ({
+                sinLeer: 0,
+                reportes: p.reportes.map((r) => (r.leido ? r : { ...r, leido: true })),
+            }));
+            // Que la campana se entere, que es otra instancia del hook.
+            avisarATodos();
+        } catch { /* si falla, seguirá marcando: es recuperable solo */ }
+    }, [hayCuenta]);
+
+    useEffect(() => {
+        if (!hayCuenta) return undefined;
+        refrescar();
+        iniciarHub();
+        // Tres momentos, y cada uno tapa el hueco del anterior: al montar (lo
+        // que pasó mientras no estabas), con el aviso en vivo (lo que pasa
+        // ahora) y al reconectar el socket (lo que pasó durante el corte).
+        const soltarAviso = suscribir('REPORTE_LISTO', refrescar);
+        const soltarRe = suscribir(RECONECTADO, refrescar);
+        suscritos.add(refrescar);
+        return () => { soltarAviso?.(); soltarRe?.(); suscritos.delete(refrescar); };
+    }, [hayCuenta, refrescar]);
+
+    return { sinLeer: datos.sinLeer, reportes: datos.reportes, cargarLista, marcarLeidos };
+}
