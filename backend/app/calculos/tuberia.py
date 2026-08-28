@@ -251,10 +251,18 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
         marco = alcance x 2 x traslape
         aspersores = superficie / marco²
 
-    Se elige el de MAYOR alcance de los disponibles, no el más barato:
-    cada metro de alcance de más ahorra aspersores al cuadrado, y a
-    igualdad de presión de trabajo eso no tiene contrapartida. Con 8 m
-    de radio hacen falta cuatro veces más emisores que con 13.
+    La primera versión elegía el de MAYOR alcance, razonando que cada
+    metro de más ahorra aspersores al cuadrado. Medido, es falso — y del
+    mismo modo en que ya falló dos veces antes en este motor: optimizar
+    una pieza sin mirar lo que le hace al resto.
+
+        Truper ASP-1BR    12.2 m  ->  24 piezas  $12,300  15 sectores
+        Truper ASP-3/4BR  10.8 m  ->  30 piezas  $ 9,150  11 sectores
+
+    El de más alcance salió más caro Y con más sectores, porque un
+    aspersor que llega más lejos también traga más agua, y lo que limita
+    aquí no es la superficie sino el caudal de la bomba. Así que se elige
+    por costo, y los sectores se reportan como consecuencia.
     """
     aspersores = [c for c in componentes
                   if c.get("material") == "aspersor"
@@ -263,17 +271,28 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
     if not aspersores:
         return None
 
-    elegido = max(aspersores, key=lambda a: float(a["alcance_m"]))
-    alcance = float(elegido["alcance_m"])
-    # El traslape del EMISOR si lo declara; si no, el del escenario.
-    # Precedencia igual que en todo lo demás: producto > parámetro.
-    traslape_real = float(elegido.get("traslape") or traslape)
-    marco_m = alcance * 2.0 * traslape_real
     area_m2 = float(area_ha) * 10_000.0
-    piezas = math.ceil(area_m2 / (marco_m ** 2))
 
-    precio = elegido.get("precio_mxn")
-    costo = round(float(precio) * piezas, 2) if precio is not None else None
+    def _evaluar(a: dict) -> tuple:
+        alcance = float(a["alcance_m"])
+        tr = float(a.get("traslape") or traslape)
+        marco = alcance * 2.0 * tr
+        piezas = math.ceil(area_m2 / (marco ** 2))
+        precio = a.get("precio_mxn") or a.get("precio_referencia_mxn")
+        costo = round(float(precio) * piezas, 2) if precio else None
+        return piezas, costo, marco, tr, alcance
+
+    # Los que no tienen precio no compiten: no se puede comparar contra
+    # un hueco. Si NINGUNO lo tiene, gana el de más alcance, que es lo
+    # único que se puede decidir sin dinero.
+    con_precio = [a for a in aspersores if _evaluar(a)[1] is not None]
+    if con_precio:
+        elegido = min(con_precio, key=lambda a: _evaluar(a)[1])
+    else:
+        elegido = max(aspersores, key=lambda a: float(a["alcance_m"]))
+
+    piezas, costo, marco_m, traslape_real, alcance = _evaluar(elegido)
+    precio = elegido.get("precio_mxn") or elegido.get("precio_referencia_mxn")
 
     caudal_total_m3h = piezas * float(elegido.get("caudal_lph") or 0) / 1000.0
     sectores = None
