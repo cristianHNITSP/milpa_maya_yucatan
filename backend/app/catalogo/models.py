@@ -89,6 +89,11 @@ class Tuberia(db.Model):
     # un aspersor moja un círculo.
     caudal_lph = db.Column(db.Numeric(8, 2), nullable=True)
     alcance_m = db.Column(db.Numeric(5, 2), nullable=True)
+    # Qué fracción del diámetro mojado se usa como separación. Depende
+    # del PATRÓN de reparto del emisor —uno de baja presión tira poco al
+    # borde y necesita más encimado— así que es del producto, no del
+    # sistema. Sin valor, manda el parámetro del escenario.
+    traslape = db.Column(db.Numeric(4, 3), nullable=True)
     precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
 
     proveedor = db.Column(db.String(200), nullable=True)
@@ -143,6 +148,8 @@ class Tuberia(db.Model):
                            if self.caudal_lph is not None else None),
             "alcance_m": (float(self.alcance_m)
                           if self.alcance_m is not None else None),
+            "traslape": (float(self.traslape)
+                         if self.traslape is not None else None),
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
             "precio_por_metro_mxn": self.precio_por_metro(),
             # Derivado, no guardado. Viaja con la velocidad que lo produjo

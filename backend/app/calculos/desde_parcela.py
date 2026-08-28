@@ -14,6 +14,8 @@ llamador existente cambie de comportamiento.
 """
 from __future__ import annotations
 
+from app import data as _d
+
 from app import db
 from app.parcelas.models import Cultivo, Parcela, ParcelaCelda
 
@@ -88,7 +90,7 @@ def etapas_de(cultivo: Cultivo | None) -> dict | None:
 # Rango que FAO-56 documenta para la fracción de superficie mojada en
 # riego localizado. Fuera de él, o el dato está mal medido o el sistema
 # no es goteo — en los dos casos conviene que salte, no que se use.
-FW_MIN, FW_MAX = 0.20, 1.00
+FW_MIN, FW_MAX = _d.FW_MIN, _d.FW_MAX
 
 
 def fraccion_mojada(parcela) -> float | None:
