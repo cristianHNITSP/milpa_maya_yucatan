@@ -118,37 +118,62 @@ def _carga_de(bomba: dict) -> float | None:
 
 
 # ─────────────────────────────────────────────────────────────
-# HECHO COMERCIAL: se_consigue(P)
+# SE_CONSIGUE: una ADVERTENCIA, no una exclusión
 #
-# Un producto del catálogo puede cumplir todas las reglas de ingeniería
-# y aun así no servir, por una razón que no es de ingeniería: que nadie
-# lo venda. Pasó de verdad — el catálogo proponía un panel Inessa de
-# 380 W cuya marca no tiene fabricante, distribuidor ni ficha localizable
-# en el país.
+# Esto empezó como cláusula de Horn: un producto sin enlace de compra no
+# entraba en la lista de compatibles. La razón era buena —el catálogo
+# proponía un panel Inessa que nadie vende— pero la regla era demasiado
+# gruesa, y hubo que corregirla:
 #
-# Recomendarle a un agricultor de Yucatán un equipo que no puede comprar
-# —ni reemplazar cuando falle, ni conseguir refacción— es peor que no
-# recomendarle nada: le hace perder el viaje y la confianza.
+#   «si solo no tiene proveedor realmente no importa; basta con tener las
+#    especificaciones técnicas para calcular. Si no hay esa información
+#    pero sí la demás, que no es esencial, no deberíamos quitarla.»
 #
-# El hecho es "tiene al menos un enlace de compra vivo". No se exige que
-# el enlace tenga precio ni que sea ficha: un catálogo de distribuidor
-# con teléfono ya prueba que alguien lo surte, y hay proveedores serios
-# —Comegasa con los SQFlex, Bombas Rivas en Mérida— que no publican
-# página por modelo y nunca la van a publicar.
+# Es correcto, y separa dos usos que la cláusula confundía:
 #
-# Un producto sin `enlaces` en el diccionario (porque quien llamó no los
-# cargó) pasa: la regla filtra ausencia PROBADA de proveedor, no ausencia
-# de información.
+#   CALCULAR   necesita specs. Un producto con carga, caudal y rango FV
+#              es una opción técnicamente válida aunque hoy nadie lo
+#              surta: mañana puede aparecer un distribuidor, y mientras
+#              tanto sirve para saber QUÉ clase de equipo hace falta.
+#
+#   COTIZAR    necesita proveedor. Poner en el presupuesto el precio de
+#              algo que nadie vende es inventar un número, y mandar al
+#              agricultor a buscarlo es hacerle perder el viaje.
+#
+# Así que el producto SÍ aparece entre las opciones que cumplen, marcado
+# con `sin_proveedor`, pero no puede ser el que el sistema elige solo
+# para poner una cifra en el presupuesto. La lista informa; la elección
+# automática compromete dinero.
 # ─────────────────────────────────────────────────────────────
 
 def _se_consigue(producto: dict) -> bool:
+    """¿Hay al menos una tienda viva para este producto?
+
+    Sin la clave `enlaces` devuelve True: quien llamó no los cargó, y eso
+    es falta de información, no ausencia probada de proveedor.
+    """
     enlaces = producto.get("enlaces")
     if enlaces is None:
         return True
     return any(e.get("activo", True) for e in enlaces)
 
 
-CLAUSULA_SE_CONSIGUE = Clausula("se_consigue", lambda p, _: _se_consigue(p))
+def _marcar_proveedor(candidatos: list[dict]) -> list[dict]:
+    """Añade `sin_proveedor` a cada opción, para que la lista lo diga."""
+    for c in candidatos:
+        c["sin_proveedor"] = not _se_consigue(c)
+    return candidatos
+
+
+def _elegibles(candidatos: list[dict]) -> list[dict]:
+    """Los que pueden ser LA elección automática: los que se consiguen.
+
+    Si ninguno se consigue no se devuelve una lista vacía —eso dejaría al
+    agricultor sin propuesta— sino todos, y la marca `sin_proveedor` de
+    cada uno queda para que la pantalla lo advierta.
+    """
+    con_tienda = [c for c in candidatos if _se_consigue(c)]
+    return con_tienda or candidatos
 
 
 REGLAS_BOMBA: list[Clausula] = [
@@ -239,13 +264,11 @@ REGLAS_BOMBA: list[Clausula] = [
             or float(b["caudal_max_m3h"]) >= ctx["caudal_requerido_m3h"]
         ),
     ),
-    CLAUSULA_SE_CONSIGUE,
 ]
 
 
 
 REGLAS_PANEL: list[Clausula] = [
-    CLAUSULA_SE_CONSIGUE,
     # Regla 1 — panel_activo(P) :- activo(P).
     Clausula(
         "panel_activo",
@@ -334,7 +357,7 @@ def bombas_compatibles(bombas: list[dict], contexto: dict) -> list[dict]:
     cálculo respalda— es "estas bombas cumplen con lo que necesita tu
     parcela"; elegir entre ellas es del agricultor y su técnico.
     """
-    compatibles = _resolver(bombas, REGLAS_BOMBA, contexto)
+    compatibles = _marcar_proveedor(_resolver(bombas, REGLAS_BOMBA, contexto))
     return sorted(compatibles, key=lambda b: float(b.get("precio_mxn") or float("inf")))
 
 
@@ -345,7 +368,7 @@ def seleccionar_bomba(bombas: list[dict], contexto: dict) -> dict | None:
     poner UN número en el presupuesto), no como recomendación: la lista
     completa va en `bombas_compatibles`.
     """
-    compatibles = _resolver(bombas, REGLAS_BOMBA, contexto)
+    compatibles = _elegibles(_resolver(bombas, REGLAS_BOMBA, contexto))
     return _minimo_costo(compatibles)
 
 
@@ -416,7 +439,7 @@ def seleccionar_panel(
 ) -> dict | None:
     """Resuelve las cláusulas de panel fotovoltaico."""
     ctx = {**contexto, "num_paneles_max": num_paneles_max}
-    compatibles = _resolver(paneles, REGLAS_PANEL, ctx)
+    compatibles = _elegibles(_resolver(paneles, REGLAS_PANEL, ctx))
     return _minimo_costo_arreglo(compatibles, ctx)
 
 
@@ -428,7 +451,7 @@ def paneles_compatibles(
     """TODOS los paneles que cumplen — ver `bombas_compatibles` para el
     porqué de listar en vez de recomendar."""
     ctx = {**contexto, "num_paneles_max": num_paneles_max}
-    compatibles = _resolver(paneles, REGLAS_PANEL, ctx)
+    compatibles = _marcar_proveedor(_resolver(paneles, REGLAS_PANEL, ctx))
     # Ordenados por lo que cuesta el ARREGLO, que es como se comparan de
     # verdad — ver `_costo_arreglo`.
     return sorted(compatibles, key=lambda p: _costo_arreglo(p, ctx))
@@ -472,8 +495,8 @@ def _mejor_pareja(
     potencia_fv_kwp: float,
 ) -> tuple[dict | None, int | None, dict | None]:
     """(panel, num_paneles, bomba) de menor costo total del conjunto."""
-    candidatos = _resolver(paneles, REGLAS_PANEL,
-                           {**contexto, "num_paneles_max": 16})
+    candidatos = _elegibles(_resolver(paneles, REGLAS_PANEL,
+                                      {**contexto, "num_paneles_max": 16}))
     montaje = float(contexto.get("costo_montaje_por_panel_mxn") or 0.0)
 
     mejor = None

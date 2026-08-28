@@ -257,20 +257,34 @@ def _panel(marca, potencia_w, precio, enlaces=None):
 VENDIDO = [{"activo": True, "tienda": "una tienda"}]
 
 
-def test_no_se_propone_lo_que_nadie_vende():
-    """Un panel sin un solo enlace vivo no es una opción, por barato que sea.
+def test_lo_que_nadie_vende_se_lista_pero_no_se_elige():
+    """Sin proveedor sigue siendo una opción técnica; no un presupuesto.
 
-    Pasó de verdad: el catálogo proponía un Inessa de 380 W cuya marca no
-    tiene fabricante, distribuidor ni ficha localizable en el país.
+    Primero se excluía de la lista, y era demasiado grueso: las specs
+    bastan para CALCULAR. Lo que no se puede es COTIZAR algo que nadie
+    vende, así que aparece marcado pero no lo elige el sistema solo.
     """
     paneles = [
         _panel("Fantasma", 400, 1.0, enlaces=[]),
         _panel("Real", 400, 5000.0, enlaces=VENDIDO),
     ]
     ctx = {"pfv_kwp": 1.0}
-    elegido = seleccionar_panel(paneles, ctx)
-    assert elegido["marca"] == "Real"
-    assert [p["marca"] for p in paneles_compatibles(paneles, ctx)] == ["Real"]
+    assert seleccionar_panel(paneles, ctx)["marca"] == "Real"
+
+    listados = paneles_compatibles(paneles, ctx)
+    assert {p["marca"] for p in listados} == {"Fantasma", "Real"}
+    marcas = {p["marca"]: p["sin_proveedor"] for p in listados}
+    assert marcas == {"Fantasma": True, "Real": False}
+
+
+def test_sin_ninguna_tienda_el_sistema_no_se_queda_mudo():
+    """Si NADA se consigue, se propone igual y se advierte.
+
+    Devolver nada dejaría al agricultor sin propuesta, que es peor que
+    una propuesta con una advertencia encima.
+    """
+    paneles = [_panel("Fantasma", 400, 1000.0, enlaces=[])]
+    assert seleccionar_panel(paneles, {"pfv_kwp": 1.0})["marca"] == "Fantasma"
 
 
 def test_un_enlace_dado_de_baja_no_cuenta_como_proveedor():
