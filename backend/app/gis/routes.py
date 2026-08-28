@@ -224,6 +224,23 @@ def crear_parcela():
     return jsonify({"parcela": parcela.to_dict(incluir_celdas=True)}), 201
 
 
+def _numero_o_none(crudo, minimo, maximo):
+    """Número dentro de rango, None si viene vacío, False si no vale.
+
+    False como "inválido" y no una excepción porque quien llama tiene que
+    responder un 400 con el motivo, y `None` ya significa otra cosa: que se
+    está borrando el dato a propósito.
+    """
+    if crudo is None or crudo == "":
+        return None
+    try:
+        valor = float(crudo)
+    except (TypeError, ValueError):
+        return False
+    return valor if minimo < valor <= maximo else False
+
+
+
 @gis_bp.patch("/parcelas/<int:parcela_id>")
 @jwt_required()
 def actualizar_parcela(parcela_id: int):
@@ -312,6 +329,50 @@ def actualizar_parcela(parcela_id: int):
                              "déficit se repone",
                 }), 400
             parcela.fraccion_riego = fraccion
+
+    # ── La conducción: lo que Darcy-Weisbach necesita de esta parcela ───
+    if "longitud_tuberia_m" in data:
+        parcela.longitud_tuberia_m = _numero_o_none(
+            data.get("longitud_tuberia_m"), 0, 2000)
+        if parcela.longitud_tuberia_m is False:
+            return jsonify({
+                "error": "longitud_tuberia_m va entre 0 y 2000 metros",
+            }), 400
+    if "diametro_tuberia_pulg" in data:
+        parcela.diametro_tuberia_pulg = _numero_o_none(
+            data.get("diametro_tuberia_pulg"), 0, 12)
+        if parcela.diametro_tuberia_pulg is False:
+            return jsonify({
+                "error": "diametro_tuberia_pulg va entre 0 y 12 pulgadas",
+            }), 400
+    if "accesorios" in data:
+        accesorios = data.get("accesorios")
+        if accesorios in (None, {}):
+            parcela.accesorios = None
+        elif not isinstance(accesorios, dict):
+            return jsonify({
+                "error": 'accesorios es un objeto: {"te": 1, "codo_90": 2}',
+            }), 400
+        else:
+            # Se validan contra el catálogo real: un accesorio que no está
+            # en calculos.accesorio_k tiene factor K desconocido, y sumaría
+            # cero sin que nadie lo note.
+            from app.calculos.modelos_parametro import AccesorioK
+            conocidos = {a.clave for a in AccesorioK.query.filter_by(activo=True).all()}
+            desconocidos = sorted(set(accesorios) - conocidos)
+            if desconocidos:
+                return jsonify({
+                    "error": f"Accesorios que no existen: {', '.join(desconocidos)}. "
+                             f"Los válidos son: {', '.join(sorted(conocidos))}.",
+                }), 400
+            try:
+                parcela.accesorios = {
+                    k: int(v) for k, v in accesorios.items() if int(v) > 0
+                } or None
+            except (TypeError, ValueError):
+                return jsonify({
+                    "error": "La cantidad de cada accesorio es un número entero",
+                }), 400
     if "expandidas" in data:
         parcela.rejilla_meta = {"expandidas": data.get("expandidas", [])}
 

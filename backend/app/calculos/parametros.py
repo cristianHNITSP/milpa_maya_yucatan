@@ -94,3 +94,21 @@ def eficiencia_panel(p: dict) -> float:
         * (1 - p["perdida_ohmica"])
         * (1 - p["perdida_controlador"])
     )
+
+
+def factores_k() -> dict[str, float]:
+    """clave -> K, de `calculos.accesorio_k`.
+
+    Con el diccionario de `engine.py` como respaldo si la tabla no existe
+    todavía. Mismos valores en los dos sitios, a propósito: si divergieran,
+    la diferencia sería invisible.
+    """
+    from app.calculos.modelos_parametro import AccesorioK
+    try:
+        filas = AccesorioK.query.filter_by(activo=True).all()
+    except Exception:
+        filas = []
+    if not filas:
+        from app.calculos.engine import FACTOR_K
+        return dict(FACTOR_K)
+    return {f.clave: float(f.factor_k) for f in filas}

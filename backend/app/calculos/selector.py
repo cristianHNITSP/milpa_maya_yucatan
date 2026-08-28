@@ -100,6 +100,23 @@ class Clausula:
 # Las REGLAS son estas listas de Clausula — declarativas, sin procedimiento.
 # ─────────────────────────────────────────────────────────────
 
+def _carga_de(bomba: dict) -> float | None:
+    """La carga máxima de la bomba, o None si no se sabe.
+
+    `carga_max_m` es la columna buena y la que hay que llenar. Mientras
+    tanto, para una SUMERGIBLE la profundidad máxima investigada es su
+    carga, así que sirve. Para una de SUPERFICIE no: ahí los 7 m son el
+    límite de SUCCIÓN (presión atmosférica, no depende de la marca), y una
+    de superficie puede tener 30 m de carga con 7 de succión. Confundirlos
+    las excluiría de todo proyecto por encima de 7 m, que son todos.
+    """
+    if bomba.get("carga_max_m") is not None:
+        return float(bomba["carga_max_m"])
+    if bomba.get("tipo_bomba") == "sumergible" and bomba.get("profundidad_max_m"):
+        return float(bomba["profundidad_max_m"])
+    return None
+
+
 REGLAS_BOMBA: list[Clausula] = [
     # Regla 1 — hecho de activación: bomba_activa(B) :- activo(B).
     Clausula(
@@ -136,8 +153,8 @@ REGLAS_BOMBA: list[Clausula] = [
     Clausula(
         "carga_alcanza",
         lambda b, ctx: (
-            b.get("profundidad_max_m") is not None
-            and float(b["profundidad_max_m"]) >= ctx["carga_requerida_m"]
+            _carga_de(b) is not None
+            and _carga_de(b) >= ctx["carga_requerida_m"]
         ),
     ),
     # Regla 4 — caudal: la bomba tiene que poder ENTREGAR el volumen del
