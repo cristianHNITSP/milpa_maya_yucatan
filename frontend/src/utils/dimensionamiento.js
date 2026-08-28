@@ -17,9 +17,14 @@ import { obtenerCatalogos } from './catalogos';
 // Kc de respaldo (FAO-56, fase media típica de hortaliza) para el caso
 // límite de una parcela cuyos mecates están todos "sin usar" — sin esto no
 // habría ningún Kc con el que correr el cálculo.
-const KC_RESPALDO = 0.85;
-
-/** Kc ponderado por área entre los mecates con cultivo asignado. */
+/** Kc ponderado por área entre los mecates con cultivo asignado.
+ *
+ * Devuelve `null` cuando no hay ningún mecate con cultivo: antes devolvía
+ * un KC_RESPALDO de 0.85 escrito aquí, que se mandaba como si fuera el Kc
+ * de la parcela y GANABA sobre el del cultivo que la parcela sí tiene
+ * registrado —el `kc` explícito manda sobre lo que el backend deduce—. O
+ * sea que una parcela de maíz (Kc 1.20) se dimensionaba con 0.85 sin que
+ * nada lo dijera. Sin número, el backend lo resuelve de la base. */
 function kcPonderado(celdas) {
     const { cultivos } = obtenerCatalogos();
     const porId = new Map(cultivos.map((c) => [c.id, c]));
@@ -31,7 +36,7 @@ function kcPonderado(celdas) {
         areaTotal += areaM2;
         acumulado += cultivo.kc * areaM2;
     });
-    return areaTotal > 0 ? acumulado / areaTotal : KC_RESPALDO;
+    return areaTotal > 0 ? acumulado / areaTotal : null;
 }
 
 function tipoRiegoDe(parcela) {
@@ -69,9 +74,12 @@ export async function dimensionarParcela(parcela) {
 
     const params = new URLSearchParams({
         area_ha: areaHa.toFixed(4),
-        kc: kc.toFixed(2),
         tipo_riego: tipoRiego,
     });
+    // El Kc va solo si de verdad se pudo ponderar por mecate. Si no, se
+    // omite y lo resuelve el backend con el cultivo de la parcela, que es
+    // más fiable que cualquier número por omisión de este lado.
+    if (kc != null) params.set('kc', kc.toFixed(2));
     if (parcela.municipio_id != null) {
         params.set('municipio_id', parcela.municipio_id);
     } else {
@@ -80,8 +88,28 @@ export async function dimensionarParcela(parcela) {
         params.set('lat', lat);
     }
 
-    const { simulacion } = await apiFetch(`/api/calculos/dimensionar?${params}`);
-    return simulacion;
+    // El id de la parcela va SIEMPRE que se tenga. Con él, el backend saca
+    // de la parcela lo que solo ella sabe —su criterio de riego, su fecha
+    // de siembra, la manguera que tiene puesta— y que desde aquí no se
+    // puede mandar. Lo que sí calculamos (área, Kc ponderado, método) sigue
+    // yendo explícito y sigue mandando: así el resultado no cambia de golpe
+    // en una parcela que todavía no tiene esos datos capturados.
+    // `parcela.id` viene normalizado como "PRC-<n>" (parcelasGuardadas.js);
+    // el backend espera el numérico, y si le llega el texto lo descarta en
+    // silencio — que es peor que no mandarlo, porque parecería que sí.
+    const idNumerico = Number(String(parcela.id ?? '').split('-').pop());
+    if (Number.isFinite(idNumerico) && idNumerico > 0) {
+        params.set('parcela_id', idNumerico);
+    }
+
+    const { simulacion, comparacion } = await apiFetch(
+        `/api/calculos/dimensionar?${params}`,
+    );
+    // El contraste con el otro juego de supuestos viaja pegado al
+    // resultado: la diferencia entre ser prudente y ser optimista vale un
+    // panel de cinco, y esconderla detrás de un número solo es esconder la
+    // incertidumbre en vez de nombrarla.
+    return comparacion ? { ...simulacion, comparacion } : simulacion;
 }
 
 /** Persiste un resultado ya calculado (el objeto que devuelve
@@ -100,13 +128,28 @@ export function guardarProyecto(parcelaId, resultado, nombreProyecto) {
  * pages/data/mecates.data.js, mismos nombres de campo — se adapta el dato
  * que llega, no esas pantallas). */
 export function resultadoAPropuesta(resultado) {
-    const { ingenieria, seleccion, hidraulica } = resultado;
+    const { ingenieria, seleccion, hidraulica, comparacion, supuestos } = resultado;
     const bomba = seleccion?.bomba;
+    // Cuántos paneles pediría el OTRO juego de supuestos. La diferencia
+    // entre ser prudente y ser optimista con la lluvia útil y la suciedad
+    // vale un panel de cinco en el caso de Valladolid, y un número solo la
+    // esconde. Se calcula con la potencia del mismo panel elegido, para que
+    // los dos números sean comparables.
+    const potenciaPanelKw = (seleccion?.panel?.potencia_w ?? 0) / 1000;
+    const panelesAlternos = (comparacion && potenciaPanelKw > 0)
+        ? Math.ceil(comparacion.potencia_fv_kwp / potenciaPanelKw)
+        : null;
     return {
         deficitM3Dia: ingenieria?.demanda_max_m3_dia ?? 0,
         cdtM: hidraulica?.cdt_calculada_m ?? 0,
         potenciaFvKwp: ingenieria?.potencia_fv_kwp ?? 0,
         numPaneles: seleccion?.num_paneles ?? 0,
+        // Con qué supuestos se calculó, y qué saldría con los otros.
+        escenario: supuestos?.escenario ?? null,
+        escenarioAlterno: comparacion?.escenario ?? null,
+        potenciaAlternaKwp: comparacion?.potencia_fv_kwp ?? null,
+        panelesAlternos,
+        origenProfundidad: hidraulica?.origen_profundidad ?? null,
         bomba: bomba ? `${bomba.marca} ${bomba.modelo}` : 'Sin bomba disponible en catálogo',
         costoMxn: seleccion?.costo_total_mxn ?? 0,
         // Los tres componentes tal como los devuelve el catálogo, con sus

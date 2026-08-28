@@ -525,6 +525,15 @@ def listar_parametros():
         filas = ParametroIngenieria.query.order_by(
             ParametroIngenieria.clave, ParametroIngenieria.escenario,
         ).all()
+
+        # `?plano=1` devuelve una fila por parámetro y escenario, que es lo
+        # que necesita una pantalla de edición: cada fila tiene su id y se
+        # edita sola. El agrupado de abajo es para LEER —de un parámetro lo
+        # que se quiere ver es en qué se diferencian los dos escenarios— y
+        # no sirve para editar porque no tiene un id por fila.
+        if request.args.get("plano") == "1":
+            return jsonify({"parametros": [f.to_dict() for f in filas]}), 200
+
         agrupados: dict[str, dict] = {}
         for f in filas:
             entrada = agrupados.setdefault(f.clave, {

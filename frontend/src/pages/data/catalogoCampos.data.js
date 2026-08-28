@@ -122,6 +122,14 @@ const CAMPOS_CULTIVO = [
     { clave: 'kc_final', label: 'Kc final (maduración)', tipo: 'numero' },
     { clave: 'profundidad_raiz_m', label: 'Profundidad de raíz (m)', tipo: 'numero' },
     { clave: 'ciclo_dias', label: 'Ciclo (días)', tipo: 'numero' },
+    // Las cuatro etapas de FAO-56. Con ellas y la fecha de siembra de la
+    // parcela, el Kc deja de ser el medio los doce meses y sigue la curva
+    // del cultivo — que es la diferencia entre regar de junio a octubre y
+    // regar todo el año un maíz que no está sembrado.
+    { clave: 'dias_inicial', label: 'Etapa inicial (días)', tipo: 'numero' },
+    { clave: 'dias_desarrollo', label: 'Etapa de desarrollo (días)', tipo: 'numero' },
+    { clave: 'dias_media', label: 'Etapa media (días)', tipo: 'numero' },
+    { clave: 'dias_final', label: 'Etapa final (días)', tipo: 'numero' },
     { clave: 'descripcion', label: 'Descripción', tipo: 'texto' },
     { clave: 'activo', label: 'Se ofrece al trazar una parcela', tipo: 'toggle' },
 ];
@@ -130,20 +138,61 @@ const CAMPOS_METODO_RIEGO = [
     { clave: 'clave', label: 'Clave interna (sin espacios)', tipo: 'texto', requerido: true },
     { clave: 'nombre', label: 'Nombre', tipo: 'texto', requerido: true },
     { clave: 'aprovechamiento', label: 'Aprovechamiento (fracción de 0 a 1, no porcentaje)', tipo: 'numero' },
-    { clave: 'presion_m', label: 'Presión de trabajo (metros de columna de agua)', tipo: 'numero' },
+    { clave: 'presion_m', label: 'Presión total (m.c.a., suma de las tres de abajo)', tipo: 'numero' },
+    // El desglose. La presión del riego es la mitad de la carga dinámica
+    // total —pesa más que el pozo— y con un solo número no se podía saber
+    // si sobraba en el gotero, en el filtro o en la red.
+    { clave: 'presion_emisor_m', label: 'Presión del emisor (m.c.a.)', tipo: 'numero' },
+    { clave: 'perdida_filtrado_m', label: 'Pérdida en el filtro (m.c.a.)', tipo: 'numero' },
+    { clave: 'perdida_distribucion_m', label: 'Pérdida en la distribución (m.c.a.)', tipo: 'numero' },
     { clave: 'activo', label: 'Se ofrece al trazar una parcela', tipo: 'toggle' },
+];
+
+// Un parámetro de ingeniería no se crea ni se borra desde la pantalla: su
+// clave es la que busca el motor, y renombrarla lo dejaría cayendo al
+// respaldo en silencio. Se edita el VALOR y de dónde salió, que es lo que
+// hay que poder discutir.
+const CAMPOS_PARAMETRO = [
+    { clave: 'valor', label: 'Valor', tipo: 'numero', requerido: true },
+    { clave: 'fuente', label: 'De dónde sale este número', tipo: 'texto' },
 ];
 
 // recurso -> config completa, para que AdminResumenPage.jsx no tenga que
 // armar este mapeo por su cuenta.
+// `ambito` reparte los recursos en dos SECCIONES distintas del panel, no en
+// dos filtros de la misma. La diferencia es real: el catálogo son PRODUCTOS que
+// se compran —una bomba tiene marca, modelo, precio y una tienda donde
+// conseguirla— y lo agronómico son PARÁMETROS DEL CÁLCULO: el Kc de un cultivo
+// y la eficiencia de un método de riego no se compran en ninguna parte, se
+// consultan en la FAO. Tenerlos bajo "Catálogo" hacía pensar que había que
+// darles precio y proveedor.
 export const RECURSOS_CATALOGO = {
-    bombas: { titulo: 'Bombas', campos: CAMPOS_BOMBA, tituloItem: (b) => `${b.marca} ${b.modelo}` },
-    paneles: { titulo: 'Paneles solares', campos: CAMPOS_PANEL, tituloItem: (p) => `${p.marca} ${p.modelo}` },
-    controladores: { titulo: 'Controladores', campos: CAMPOS_CONTROLADOR, tituloItem: (c) => `${c.marca ?? ''} ${c.modelo}`.trim() },
-    cultivos: { titulo: 'Cultivos y Kc', campos: CAMPOS_CULTIVO, tituloItem: (c) => c.nombre },
+    bombas: { ambito: 'catalogo', titulo: 'Bombas', campos: CAMPOS_BOMBA, tituloItem: (b) => `${b.marca} ${b.modelo}` },
+    paneles: { ambito: 'catalogo', titulo: 'Paneles solares', campos: CAMPOS_PANEL, tituloItem: (p) => `${p.marca} ${p.modelo}` },
+    controladores: { ambito: 'catalogo', titulo: 'Controladores', campos: CAMPOS_CONTROLADOR, tituloItem: (c) => `${c.marca ?? ''} ${c.modelo}`.trim() },
+    cultivos: { ambito: 'agronomia', titulo: 'Cultivos y Kc', campos: CAMPOS_CULTIVO, tituloItem: (c) => c.nombre },
     'metodos-riego': {
+        ambito: 'agronomia',
         titulo: 'Métodos de riego',
         campos: CAMPOS_METODO_RIEGO,
         tituloItem: (m) => m.nombre,
     },
+    // Los números con los que calcula el motor: lluvia efectiva, pérdidas
+    // del panel, eficiencias de bomba y transporte, abatimiento del pozo.
+    // Vivían escritos en el código y no se podían corregir sin desplegar.
+    // Van aquí y no en "Catálogo" por la misma razón que el Kc: no se
+    // compran en ninguna parte, se consultan y se discuten.
+    parametros: {
+        ambito: 'agronomia',
+        titulo: 'Parámetros del cálculo',
+        campos: CAMPOS_PARAMETRO,
+        tituloItem: (p) => `${p.clave} · ${p.escenario}`,
+    },
 };
+
+/** Los recursos de una sección, en el orden en que se declararon. */
+export const recursosDe = (ambito) =>
+    Object.entries(RECURSOS_CATALOGO).filter(([, r]) => r.ambito === ambito);
+
+/** Primer recurso de una sección: el que se muestra al entrar. */
+export const primerRecursoDe = (ambito) => recursosDe(ambito)[0]?.[0];

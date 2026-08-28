@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { avisoOk, avisoError } from '../utils/avisos';
 import {
     IonModal,
     IonHeader,
@@ -18,7 +19,6 @@ import {
     IonToggle,
     IonSpinner,
     useIonAlert,
-    useIonToast,
 } from '@ionic/react';
 import {
     close,
@@ -57,7 +57,6 @@ import { recargarPrimerosPasos } from '../utils/primerosPasos';
 
 const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
     const [presentAlert] = useIonAlert();
-    const [presentToast] = useIonToast();
     // Preferencia GLOBAL (utils/lluviaEstilo.js) — este interruptor prende o
     // apaga la lluvia en TODOS los mini-mapas 3D de la app a la vez (el de
     // aquí abajo y el de cada tarjeta en Mis Parcelas, MecateCard.jsx), no
@@ -145,10 +144,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                         try {
                             const idNumerico = Number(parcela.id.split('-')[1]);
                             await borrarParcelaTrazada(idNumerico);
-                            presentToast({ message: 'Parcela eliminada.', duration: 2000, color: 'success' });
+                            avisoOk('Parcela eliminada.');
                             onDidDismiss();
                         } catch (err) {
-                            presentToast({ message: err.data?.error || 'No se pudo eliminar.', duration: 2600, color: 'danger' });
+                            avisoError(err, 'No se pudo eliminar.');
                         }
                     },
                 },
@@ -293,7 +292,22 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                         </IonItem>
                         <IonItem>
                             <IonIcon slot="start" icon={gridOutline} color="primary" />
-                            <IonLabel>Paneles</IonLabel>
+                            <IonLabel className="ion-text-wrap">
+                                Paneles
+                                {/* El rango, cuando los dos juegos de supuestos
+                                    no coinciden. No es indecisión: la lluvia
+                                    útil y la suciedad que se asuman valen un
+                                    panel de cinco, y darlo por un número solo
+                                    esconde de cuánto se puede uno fiar. */}
+                                {p.panelesAlternos != null
+                                    && p.panelesAlternos !== p.numPaneles && (
+                                    <IonNote>
+                                        {' '}entre {Math.min(p.numPaneles, p.panelesAlternos)} y{' '}
+                                        {Math.max(p.numPaneles, p.panelesAlternos)} según los
+                                        supuestos de lluvia útil y suciedad
+                                    </IonNote>
+                                )}
+                            </IonLabel>
                             <IonNote slot="end">{p.numPaneles} uds</IonNote>
                         </IonItem>
                         <IonItem lines={resultadoCrudo ? 'full' : 'none'}>
@@ -466,7 +480,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                                                         <IonIcon icon={e.url ? openOutline : callOutline} />
                                                         <IonLabel>
                                                             {e.tienda}
-                                                            {e.precio_mxn != null && ` · $${Number(e.precio_mxn).toLocaleString('es-MX')}`}
+                                                            {e.precio_mxn != null && `, $${Number(e.precio_mxn).toLocaleString('es-MX')}`}
                                                         </IonLabel>
                                                     </IonChip>
                                                 ))}
