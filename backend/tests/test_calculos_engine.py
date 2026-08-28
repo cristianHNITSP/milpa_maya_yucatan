@@ -404,3 +404,27 @@ def test_solo_pasan_las_tuberias_que_mueven_el_caudal():
     # A 1 m³/h caben las dos, y salen ordenadas de menor a mayor diámetro.
     assert [c[2]["modelo"] for c in candidatas(tubos, 1.0, 1.5)] == \
         ["1 pulgada", "2 pulgadas"]
+
+
+def test_la_fraccion_mojada_sale_de_la_geometria():
+    """No es una perilla: es una medida con cinta métrica.
+
+    Es el parámetro más sensible del modelo —el que reconcilia nuestro
+    resultado con el informe de Valladolid— así que tiene que poder
+    decirse de dónde salió.
+    """
+    from app.calculos.desde_parcela import fraccion_mojada
+
+    class P:
+        def __init__(s, sep, ancho):
+            s.separacion_cintas_m, s.ancho_mojado_m = sep, ancho
+
+    # Lo que implicaría el informe: banda de 0.40 m con cintas cada 0.75.
+    assert fraccion_mojada(P(0.75, 0.40)) == pytest.approx(0.533, abs=0.001)
+    # Milpa más abierta: la misma banda, cintas cada 1.20 m.
+    assert fraccion_mojada(P(1.20, 0.40)) == pytest.approx(0.333, abs=0.001)
+    # Bandas que se tocan: se moja todo, y la fracción es 1.0, no más.
+    assert fraccion_mojada(P(0.50, 0.60)) == 1.0
+    # Sin medir no se inventa: manda lo que haya capturado.
+    assert fraccion_mojada(P(None, 0.40)) is None
+    assert fraccion_mojada(P(0.75, None)) is None

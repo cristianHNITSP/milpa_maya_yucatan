@@ -84,6 +84,45 @@ def etapas_de(cultivo: Cultivo | None) -> dict | None:
     }
 
 
+
+# Rango que FAO-56 documenta para la fracción de superficie mojada en
+# riego localizado. Fuera de él, o el dato está mal medido o el sistema
+# no es goteo — en los dos casos conviene que salte, no que se use.
+FW_MIN, FW_MAX = 0.20, 1.00
+
+
+def fraccion_mojada(parcela) -> float | None:
+    """Qué parte de la superficie moja el goteo, medida en la parcela.
+
+    En goteo no se riega toda la superficie: se moja una banda a lo largo
+    de cada cinta y entre banda y banda el suelo queda seco. La planta
+    solo evapotranspira de lo que se mojó, así que la demanda real es una
+    fracción de la que da el balance de superficie completa.
+
+    La fracción tiene una definición física, no una convención:
+
+        fw = ancho de la banda húmeda / separación entre cintas
+
+    Los dos se miden con una cinta métrica. Por eso se guardan esos dos
+    en la parcela y este número se calcula: un valor tecleado a mano en
+    `fraccion_riego` no dice de dónde salió, y este parámetro es
+    demasiado sensible para eso — es el que reconcilia nuestro modelo con
+    el informe de Valladolid, y ajustarlo a ojo sería hacer que el
+    resultado cuadre en vez de calcularlo.
+
+    Devuelve None si la parcela no declara su geometría: entonces manda
+    lo que haya en `fraccion_riego`, y si tampoco hay, reposición total.
+    """
+    sep = parcela.separacion_cintas_m
+    ancho = parcela.ancho_mojado_m
+    if not sep or not ancho or float(sep) <= 0:
+        return None
+    fw = float(ancho) / float(sep)
+    # Más ancho que la separación significa que las bandas se tocan: se
+    # moja todo, y la fracción es 1.0, no más.
+    return round(min(max(fw, FW_MIN), FW_MAX), 4)
+
+
 def contexto(parcela: Parcela) -> dict:
     """Todo lo que el motor puede sacar de la parcela, ya resuelto.
 
@@ -97,8 +136,16 @@ def contexto(parcela: Parcela) -> dict:
     # fracción solo aplica al segundo; con reposición total es 1.0 aunque
     # la columna traiga otra cosa, para que un valor viejo no se cuele.
     fraccion = 1.0
-    if parcela.criterio_riego == "auxilio" and parcela.fraccion_riego:
-        fraccion = float(parcela.fraccion_riego)
+    origen_fraccion = "reposicion_total"
+    if parcela.criterio_riego == "auxilio":
+        # Si la parcela declara su geometría de riego, la fracción se
+        # CALCULA. Ver `fraccion_mojada`: un número medido con cinta
+        # métrica vale más que uno tecleado.
+        medida = fraccion_mojada(parcela)
+        if medida is not None:
+            fraccion, origen_fraccion = medida, "geometria"
+        elif parcela.fraccion_riego:
+            fraccion, origen_fraccion = float(parcela.fraccion_riego), "capturada"
 
     metodo = parcela.metodo_riego.clave if parcela.metodo_riego else None
 
@@ -130,6 +177,11 @@ def contexto(parcela: Parcela) -> dict:
         "fecha_siembra": parcela.fecha_siembra,
         "etapas_cultivo": etapas_de(dominante),
         "fraccion_riego": fraccion,
+        "origen_fraccion_riego": origen_fraccion,
+        "separacion_cintas_m": (float(parcela.separacion_cintas_m)
+                                if parcela.separacion_cintas_m else None),
+        "ancho_mojado_m": (float(parcela.ancho_mojado_m)
+                           if parcela.ancho_mojado_m else None),
         "longitud_tuberia_m": (float(parcela.longitud_tuberia_m)
                                if parcela.longitud_tuberia_m else None),
         "diametro_tuberia_pulg": (float(parcela.diametro_tuberia_pulg)

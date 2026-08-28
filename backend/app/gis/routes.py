@@ -330,6 +330,32 @@ def actualizar_parcela(parcela_id: int):
                 }), 400
             parcela.fraccion_riego = fraccion
 
+    # ── La geometría del goteo, para no teclear la fracción ────────────
+    #
+    # Con estos dos medidos, `fraccion_riego` se CALCULA
+    # (calculos/desde_parcela.py::fraccion_mojada) y lo capturado a mano
+    # deja de usarse. Es el parámetro más sensible del modelo: el que
+    # reconcilia nuestro resultado con el informe de Valladolid. Un número
+    # tecleado ahí no dice de dónde salió; dos medidas con cinta métrica,
+    # sí.
+    for campo, etiqueta in (("separacion_cintas_m", "separación entre cintas"),
+                            ("ancho_mojado_m", "ancho de la banda húmeda")):
+        if campo in data:
+            crudo = data.get(campo)
+            if crudo is None:
+                setattr(parcela, campo, None)
+                continue
+            try:
+                valor = float(crudo)
+            except (TypeError, ValueError):
+                return jsonify({"error": f"{campo} debe ser un número"}), 400
+            if not (0 < valor <= 20):
+                return jsonify({
+                    "error": f"{campo} va en METROS: {etiqueta} de {valor} m "
+                             "no es plausible. ¿Se capturó en centímetros?",
+                }), 400
+            setattr(parcela, campo, valor)
+
     # ── La conducción: lo que Darcy-Weisbach necesita de esta parcela ───
     if "longitud_tuberia_m" in data:
         parcela.longitud_tuberia_m = _numero_o_none(
