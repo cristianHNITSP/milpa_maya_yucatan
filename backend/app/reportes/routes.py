@@ -124,6 +124,46 @@ def listar():
     return jsonify({"reportes": salida, "meta": meta}), 200
 
 
+@reportes_bp.get("/sin-leer")
+@jwt_required()
+def sin_leer():
+    """Cuántos documentos propios están sin ver. Es lo que pinta la campana.
+
+    Endpoint aparte y no un campo del listado porque se pide MUCHO más a
+    menudo: la campana está en todas las pantallas y el listado solo en una.
+    Devolver aquí un conteo de una línea evita traer y paginar reportes enteros
+    para pintar un número.
+    """
+    n = (Reporte.query
+         .filter(Reporte.usuario_id == int(get_jwt_identity()),
+                 Reporte.leido_en.is_(None),
+                 Reporte.deleted_at.is_(None))
+         .count())
+    return jsonify({"sin_leer": n}), 200
+
+
+@reportes_bp.post("/leidos")
+@jwt_required()
+def marcar_leidos():
+    """Marca como vistos los documentos propios que no lo estaban.
+
+    En bloque y no de uno en uno porque el gesto que lo dispara es abrir el
+    panel de avisos: ahí se ven todos a la vez, así que todos quedan vistos.
+    Pedir un toque por aviso para apagarlo convertiría "ya lo vi" en una tarea.
+
+    Solo toca los PROPIOS: `usuario_id` sale del token, nunca del cuerpo de la
+    petición, así que nadie puede marcar los de otra persona.
+    """
+    ahora = datetime.now(timezone.utc)
+    n = (Reporte.query
+         .filter(Reporte.usuario_id == int(get_jwt_identity()),
+                 Reporte.leido_en.is_(None),
+                 Reporte.deleted_at.is_(None))
+         .update({Reporte.leido_en: ahora}, synchronize_session=False))
+    db.session.commit()
+    return jsonify({"marcados": n}), 200
+
+
 @reportes_bp.get("/<int:reporte_id>/archivo")
 @jwt_required()
 def descargar(reporte_id: int):

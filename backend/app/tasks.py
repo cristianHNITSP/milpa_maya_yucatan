@@ -135,7 +135,7 @@ def update_municipio_climatology(self, municipio_id):
             if not fuente_nasa:
                 fuente_nasa = FuenteDatoClimatico(
                     clave=FUENTE_IRRADIACION_PREFERIDA,
-                    nombre="Irradiación Solar · NASA POWER (ALLSKY_SFC_SW_DWN)",
+                    nombre="Irradiación Solar NASA POWER (ALLSKY_SFC_SW_DWN)",
                     url="https://power.larc.nasa.gov",
                     notas="Se actualiza junto con ET0 en la misma rutina anual. Sustituye en uso a INIFAP-IRRAD (seed), que se conserva sin borrar pero deja de consultarse.",
                 )
@@ -250,6 +250,44 @@ def purgar_token_blocklist():
         db.session.commit()
         logger.info("Blocklist purgada: %s tokens expirados eliminados", borrados)
         return borrados
+
+
+# La que abre la pantalla del panel (MESES_TENDENCIA en panel/routes.py).
+VENTANA_POR_DEFECTO_PANEL = 12
+
+# Cuántas revisiones seguidas hay que encontrar un producto agotado antes
+# de marcarlo. Lo dice el criterio 5 de catalogo/criterios.py: "un modelo
+# perfecto que lleva TRES VISITAS agotado no es una opción, es una espera".
+# Con la rutina diaria son tres días seguidos, que ya no es ruido.
+VISITAS_PARA_MARCAR_AGOTADO = 3
+
+
+@celery_app.task(name="refrescar_panel")
+def refrescar_panel():
+    """Rehace el resumen precalculado del panel.
+
+    El panel agregaba las tablas enteras en cada visita — medido con
+    500 000 proyectos, 1,6 s por carga y por persona, subiendo en línea
+    recta con los datos. Ahora se calcula aquí, una vez, y la pantalla lee
+    (ver app/panel/resumen.py).
+
+    Solo se rehacen las ventanas que alguien ha pedido alguna vez, más la
+    de doce meses, que es la que abre la pantalla. Precalcular las treinta
+    y seis posibles sería trabajo para nadie.
+    """
+    from app.panel import resumen as resumen_panel
+
+    app = create_app()
+    with app.app_context():
+        pedidas = [f[0] for f in db.session.execute(
+            text("SELECT meses FROM panel.resumen")).all()]
+        ventanas = sorted({VENTANA_POR_DEFECTO_PANEL, *pedidas})
+        hechas = {}
+        for meses in ventanas:
+            _, calculado_en = resumen_panel.refrescar(meses)
+            hechas[meses] = calculado_en.isoformat()
+        logger.info("Resumen del panel rehecho: %s", hechas)
+        return hechas
 
 
 @celery_app.task(name="enviar_correo_registro")
@@ -375,12 +413,28 @@ def verificar_precios_catalogo():
         total_fallo = 0
         total_descuentos = 0
         total_ambiguos = 0
+        # Enlaces que no llevan al producto —búsquedas, portadas de tienda,
+        # páginas de categoría— y productos que se encontraron agotados.
+        # Revisión de 2026-08-27: de 32 enlaces, 15 no eran ficha, y en dos
+        # tiendas comprobadas la página enlazada no publicaba precio alguno.
+        # Pedirlas es gastar una petición contra un tercero para leer un
+        # precio que no está ahí.
+        sin_ficha: list[str] = []
+        agotados: list[str] = []
         # Productos cuyo precio de referencia hay que recalcular al final
         # (el más barato de sus enlaces pudo cambiar) — {(tipo, id): producto}.
         tocados: dict[tuple[str, int], object] = {}
 
         for tipo_producto, producto, enlace in pendientes:
             url = enlace.url
+
+            # Un enlace que no es ficha no se visita: no hay precio que
+            # leer y la petición se gasta igual. Se anota para que alguien
+            # lo corrija, que es lo único que lo arregla.
+            if not enlace.enlace_es_ficha():
+                sin_ficha.append(f"{enlace.tienda}: {url}")
+                continue
+
             # Un enlace de ML apunta a UNA publicación concreta, así que
             # nunca es ambiguo aunque otro producto use la misma URL — se
             # resuelve por id de publicación, no por el contenido de una
@@ -455,6 +509,42 @@ def verificar_precios_catalogo():
                         if precio_nuevo is None:
                             error = (f"precio {bruto} {moneda_pag} sin tipo de cambio disponible; "
                                      "se guarda en su moneda sin equivalente en pesos")
+
+            # ── ¿Está agotado? ──────────────────────────────────────
+            # El criterio 5 de catalogo/criterios.py: un modelo perfecto
+            # que lleva tres visitas agotado no es una opción, es una
+            # espera. Se marca en el producto para que el dictamen lo vea,
+            # y se quita solo en cuanto vuelva a haber existencias.
+            if html:
+                bajo = html.lower()
+                agotado = any(f in bajo for f in (
+                    "agotado", "sin existencias", "no disponible",
+                    "out of stock", "sold out", "temporalmente sin stock",
+                ))
+                # TRES visitas seguidas, no una. En una tienda esas
+                # palabras salen por todos lados —productos relacionados
+                # agotados, un "avísame cuando vuelva", el texto de un
+                # filtro— y encontrarlas no prueba nada sobre ESTE
+                # producto. La primera versión de esto marcó siete bombas
+                # de golpe, incluidas tres que se acababan de confirmar
+                # disponibles. Y marcar mal no es inocuo: el criterio 5
+                # hace FALLAR a un producto sin existencias recurrentes.
+                if agotado:
+                    producto.visitas_agotado = (producto.visitas_agotado or 0) + 1
+                    if producto.visitas_agotado >= VISITAS_PARA_MARCAR_AGOTADO \
+                            and not producto.riesgo_stock:
+                        producto.riesgo_stock = True
+                        agotados.append(
+                            f"{getattr(producto, 'clave', None) or producto.modelo} "
+                            f"({enlace.tienda}, {producto.visitas_agotado} visitas)"
+                        )
+                else:
+                    # Volvió a haber: la cuenta se reinicia y la marca se
+                    # levanta. Dejarla puesta convertiría un aviso en una
+                    # condena.
+                    producto.visitas_agotado = 0
+                    if producto.riesgo_stock and not (getattr(producto, "nota_stock", None)):
+                        producto.riesgo_stock = False
 
             duracion_ms = int((datetime.now(timezone.utc) - inicio).total_seconds() * 1000)
 
@@ -677,17 +767,45 @@ def verificar_precios_catalogo():
                 producto.precio_mxn = min(precios)
         db.session.commit()
 
+        # Productos sin una sola tienda que surta la península. El criterio
+        # 1 dice que el catálogo existe para decirle a alguien DÓNDE
+        # comprar; uno que solo se consigue en Sevilla no cumple eso, por
+        # buenas que sean sus especificaciones.
+        sin_cobertura = [
+            f"{tipo}#{p.id}"
+            for tipo, Modelo in modelos
+            for p in Modelo.query.filter(
+                Modelo.activo.is_(True), Modelo.deleted_at.is_(None)).all()
+            if not any(e.envia_peninsula for e in enlaces_de(tipo, p.id))
+        ]
+
+        db.session.commit()
         duracion_total_s = (datetime.now(timezone.utc) - inicio_total).total_seconds()
         logger.info(
-            "verificar_precios_catalogo terminó en %.1fs — %s ok, %s fallidos (%s por URL ambigua), %s descuentos detectados",
-            duracion_total_s, total_ok, total_fallo, total_ambiguos, total_descuentos,
+            "verificar_precios_catalogo terminó en %.1fs — %s ok, %s fallidos "
+            "(%s por URL ambigua), %s descuentos, %s enlaces que no son ficha, "
+            "%s agotados, %s sin cobertura en la península",
+            duracion_total_s, total_ok, total_fallo, total_ambiguos,
+            total_descuentos, len(sin_ficha), len(agotados), len(sin_cobertura),
         )
+        if sin_ficha:
+            logger.warning(
+                "Enlaces que no llevan al producto (no se pudo verificar su "
+                "precio): %s", "; ".join(sin_ficha[:20]),
+            )
+        if agotados:
+            logger.warning("Marcados sin existencias: %s", "; ".join(agotados[:20]))
         return {
             "duracion_s": duracion_total_s,
             "ok": total_ok,
             "fallidos": total_fallo,
             "ambiguos_url_compartida": total_ambiguos,
             "descuentos": total_descuentos,
+            # Lo que el bot no pudo hacer, y por qué. Un resumen que solo
+            # cuenta los éxitos deja el catálogo pudriéndose en silencio.
+            "enlaces_sin_ficha": sin_ficha,
+            "agotados": agotados,
+            "sin_cobertura_peninsula": sin_cobertura,
         }
 
 
@@ -719,6 +837,13 @@ celery_app.conf.beat_schedule = {
     "actualizacion-denue-mensual": {
         "task": "actualizar_denue",
         "schedule": crontab(minute=0, hour=4, day_of_month="3"),
+    },
+    # Cada diez minutos: es la escala a la que cambia lo que el panel
+    # enseña. Nadie mira un panel esperando ver aparecer una fila, y
+    # recalcular más seguido sería gastar por gusto (ver panel/resumen.py).
+    "refresco-panel": {
+        "task": "refrescar_panel",
+        "schedule": crontab(minute="*/10"),
     },
     "validacion-fichas-catalogo-semanal": {
         "task": "validar_fichas_catalogo",
@@ -1128,8 +1253,15 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
             controladores=_vivos(Controlador),
             potencia_hidraulica_w=float(proyecto.potencia_hidraulica_w or 0),
             potencia_fv_kwp=float(proyecto.potencia_fv_kwp or 0),
-            profundidad_pozo_m=float(
-                (proyecto.parcela.altura_bombeo_m if proyecto.parcela else 0) or 0
+            # La CDT que se guardó al calcular el proyecto, no la
+            # profundidad del pozo: es lo que la bomba tiene que vencer, y
+            # es el criterio con el que se eligió (ver selector.py::
+            # carga_alcanza). Si el proyecto es viejo y no la trae, cae a la
+            # altura de bombeo, que es lo que había entonces.
+            carga_requerida_m=float(
+                proyecto.cdt_m
+                or (proyecto.parcela.altura_bombeo_m if proyecto.parcela else 0)
+                or 0
             ),
         )
         opciones = seleccion.get("opciones", {})
@@ -1172,7 +1304,7 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
             proyecto_id=proyecto.id,
             usuario_id=int(usuario_id),
             tipo=tipo,
-            titulo=f"Propuesta · {proyecto.nombre_proyecto or proyecto.id}",
+            titulo=f"Propuesta: {proyecto.nombre_proyecto or proyecto.id}",
             archivo_url=str(ruta),
             tamano_bytes=len(contenido),
             hash_archivo=sha,

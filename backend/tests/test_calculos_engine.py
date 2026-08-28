@@ -366,3 +366,41 @@ def test_el_panel_y_la_bomba_se_eligen_juntos():
     assert r["panel"]["marca"] == "TRINA"
     assert r["bomba"]["marca"] == "HYUNDAI"
     assert r["costo_total_mxn"] < 20_000
+
+
+# ─────────────────────────────────────────────────────────────
+# Conducción
+# ─────────────────────────────────────────────────────────────
+
+def test_el_caudal_de_una_tuberia_sale_del_diametro():
+    """No se guarda: una tubería no tiene caudal, tiene diámetro."""
+    from app.calculos.tuberia import caudal_admisible_m3h
+    # 2" RD-26 = 51 mm interior. A 1.5 m/s: pi*(0.0255)^2*1.5*3600
+    assert caudal_admisible_m3h(51.0, 1.5) == pytest.approx(11.03, abs=0.02)
+    # El mismo tubo admite un tercio más si se acepta un tercio más de
+    # velocidad: la relación es lineal, no hay tope físico del tubo.
+    assert (caudal_admisible_m3h(51.0, 2.0)
+            == pytest.approx(caudal_admisible_m3h(51.0, 1.5) * 2.0 / 1.5, rel=1e-9))
+
+
+def test_los_tramos_son_enteros():
+    """Nadie vende 24 m de tubo: vende cuatro tramos de seis."""
+    from app.calculos.tuberia import tramos_necesarios
+    assert tramos_necesarios(24.0, 6.0) == 4
+    assert tramos_necesarios(25.0, 6.0) == 5      # sobra tubo, no falta
+    assert tramos_necesarios(24.0, 100.0) == 1
+
+
+def test_solo_pasan_las_tuberias_que_mueven_el_caudal():
+    from app.calculos.tuberia import candidatas
+    tubos = [
+        {"modelo": "1 pulgada", "diametro_interior_mm": 25.0, "activo": True,
+         "precio_mxn": 133.13, "longitud_tramo_m": 6},
+        {"modelo": "2 pulgadas", "diametro_interior_mm": 51.0, "activo": True,
+         "precio_mxn": 277.92, "longitud_tramo_m": 6},
+    ]
+    # 5 m³/h no caben en 1" a 1.5 m/s (admite 2.65) pero sí en 2" (11.03).
+    assert [c[2]["modelo"] for c in candidatas(tubos, 5.0, 1.5)] == ["2 pulgadas"]
+    # A 1 m³/h caben las dos, y salen ordenadas de menor a mayor diámetro.
+    assert [c[2]["modelo"] for c in candidatas(tubos, 1.0, 1.5)] == \
+        ["1 pulgada", "2 pulgadas"]

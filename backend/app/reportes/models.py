@@ -35,6 +35,23 @@ class Reporte(db.Model):
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
+    # ── Cuándo lo vio su dueño ──────────────────────────────────────────────
+    # `NULL` = todavía no lo ha visto. Es lo que cuenta la campana.
+    #
+    # Vive AQUÍ y no en el navegador. La primera versión guardaba los avisos en
+    # `localStorage`, y estaba mal por tres motivos que se ven en cuanto se usa:
+    #   · Crece sin control y hay que inventarle un tope arbitrario.
+    #   · Un reporte terminado con la app cerrada no dejaba aviso: el evento del
+    #     socket es efímero y no había quien lo recogiera. Al volver a entrar, la
+    #     propuesta estaba lista y nadie te lo decía.
+    #   · La marca no viajaba: leído en el teléfono seguía sin leer en el
+    #     ordenador, y borrar los datos del navegador lo resucitaba todo.
+    #
+    # En la base, "sin leer" es una consulta y no un estado que haya que
+    # sincronizar. El socket pasa a ser solo una comodidad —avisa en el momento
+    # en vez de al siguiente refresco— y si no está, no se pierde nada.
+    leido_en = db.Column(db.DateTime(timezone=True), nullable=True)
+
     # Baja reversible, como el resto del sistema. El archivo en disco NO se
     # borra al dar de baja: si se restaura, el documento tiene que seguir
     # descargándose. Solo el borrado definitivo toca el disco.
@@ -48,6 +65,10 @@ class Reporte(db.Model):
             "id": self.id,
             "proyecto_id": self.proyecto_id,
             "usuario_id": self.usuario_id,
+            # Booleano y no la marca de tiempo: al cliente le importa si ya lo
+            # vio, no cuándo. La fecha se queda en la base por si algún día hace
+            # falta para auditoría.
+            "leido": self.leido_en is not None,
             "tipo": self.tipo,
             "titulo": self.titulo,
             "archivo_url": self.archivo_url,

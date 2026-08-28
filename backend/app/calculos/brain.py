@@ -25,7 +25,11 @@ from app.calculos.parametros import (
 )
 from app.calculos.queries import profundidad_de_municipio
 from app.calculos.selector import seleccionar_componentes
-from app.catalogo.models import Bomba, PanelSolar, Controlador
+from app.calculos.tuberia import (
+    candidatas as tuberias_candidatas, cotizar as cotizar_tuberia,
+    VELOCIDAD_MAX_DEFECTO,
+)
+from app.catalogo.models import Bomba, PanelSolar, Controlador, Tuberia
 
 # Cómo se comporta cada método de riego. Antes esto era un diccionario
 # escrito aquí —{"goteo": 0.85, "aspersion": 0.70}— y era un problema doble:
@@ -82,6 +86,54 @@ def caracteristicas_riego(clave: str) -> dict:
     if clave in _RESPALDO_METODO:
         return {**_RESPALDO_METODO[clave], "nombre": clave, "origen": "respaldo"}
     return {}
+
+
+
+def _costo_por_kwp(paneles: list[dict], parametros: dict) -> float:
+    """Lo que cuesta instalar un kWp, sacado del catálogo.
+
+    Es el precio que le pone valor a la fricción: cada metro de carga que
+    la tubería añade se paga en paneles, y sin un $/kWp no hay forma de
+    comparar un tubo más grueso contra un arreglo más grande.
+    """
+    montaje = float(parametros.get("costo_montaje_por_panel_mxn") or 0.0)
+    mejor = None
+    for p in paneles:
+        precio, potencia = p.get("precio_mxn"), p.get("potencia_w")
+        if not precio or not potencia:
+            continue
+        por_kwp = (float(precio) + montaje) / (float(potencia) / 1000.0)
+        if mejor is None or por_kwp < mejor:
+            mejor = por_kwp
+    return mejor or 0.0
+
+
+def _precio_por_metro_estimado(tuberias: list[dict], diametro_mm: float) -> float:
+    """Cuánto costaría el metro de un diámetro que no tiene precio.
+
+    Hizo falta porque el criterio de costo tiene un sesgo obvio: una
+    tubería sin precio parece gratis y gana siempre. El primer parche fue
+    imputarle el metro más caro del catálogo, y no alcanzó — con ese
+    número, un tubo de 4" salía a $46/m y ganaba por goleada.
+
+    Se estima por física en vez de por tope: a clase de presión constante
+    (RD-26 fija la razón diámetro/espesor), la pared crece con el
+    diámetro, así que el material por metro va con el CUADRADO del
+    diámetro. Se ancla en el diámetro con precio verificado más cercano:
+
+        precio_m(d) = precio_m(ancla) x (d / d_ancla)^2
+
+    Con el ancla de 2" a $46.32/m eso da unos $184/m para 4", que es el
+    orden correcto en el mercado mexicano. Es una estimación declarada,
+    no un precio: viaja marcada para que la propuesta lo diga.
+    """
+    con_precio = [(float(t["diametro_interior_mm"]), float(t["precio_por_metro_mxn"]))
+                  for t in tuberias
+                  if t.get("precio_por_metro_mxn") and t.get("diametro_interior_mm")]
+    if not con_precio:
+        return 0.0
+    d_ancla, p_ancla = min(con_precio, key=lambda c: abs(c[0] - float(diametro_mm)))
+    return p_ancla * (float(diametro_mm) / d_ancla) ** 2
 
 
 def dimensionar_proyecto(
@@ -172,67 +224,145 @@ def dimensionar_proyecto(
         ("dias_inicial", "dias_desarrollo", "dias_media", "dias_final")
     )
 
-    temp_resultados: list[dict] = []
     # Cuántas Te se asumen si la parcela no lista sus accesorios.
     accesorios_por_defecto = {"te": int(
         parametros.get("accesorios_te") or ACCESORIOS_DEFECTO.get("te", 1))}
 
-    for d in datos_clima:
-        kc_mes = (
-            kc_del_mes(d.mes, fecha_siembra, etapas_cultivo)
-            if usa_curva else kc
-        )
-        etc, deficit, demanda = calcular_deficit_hidrico(
-            d.et0_mm_mes, kc_mes, d.precipitacion_mm_mes, area_ha,
-            eficiencia_riego=eficiencia_riego,
-            lluvia_efectiva=parametros["lluvia_efectiva"],
-            fraccion_riego=fraccion_riego,
-        )
-        # Caudal de diseño: el volumen del día repartido en las horas de sol.
-        caudal_m3_h = (demanda / 30.0) / d.hsp if d.hsp else 0.0
-        # Precedencia: lo que diga la parcela > la tabla de parámetros >
-        # la constante del código. Los tres valores vivían solo en
-        # `engine.py` y ninguna parcela los declaraba, así que TODO el
-        # estado se dimensionaba con la tubería de Valladolid sin que se
-        # pudiera cambiar sin desplegar.
-        perdidas = perdidas_por_friccion(
-            caudal_m3_h,
-            longitud_m=(longitud_tuberia_m if longitud_tuberia_m is not None
-                        else float(parametros.get("longitud_tuberia_m")
-                                   or LONGITUD_TUBERIA_DEFECTO)),
-            diametro_pulg=(diametro_tuberia_pulg if diametro_tuberia_pulg is not None
-                           else float(parametros.get("diametro_tuberia_pulg")
-                                      or DIAMETRO_TUBERIA_DEFECTO_PULG)),
-            accesorios=accesorios if accesorios else accesorios_por_defecto,
-            factores_k=tabla_k,
-        )
-        cdt_mes = calcular_cdt(
-            profundidad_pozo_m,
-            presion_riego_m=metodo["presion_m"],
-            abatimiento_m=parametros["abatimiento_pozo_m"],
-            perdidas_m=perdidas["total_m"],
-        )
-        ph_mes, pfv_mes = calcular_potencia_bombeo(
-            demanda, cdt_mes, d.hsp,
-            eta_bomba=parametros["eta_bomba"],
-            eta_transporte=parametros["eta_transporte"],
-            eta_panel=eta_panel,
-        )
-        temp_resultados.append({
-            "mes": d.mes,
-            "et0_mm": d.et0_mm_mes,
-            "kc_mes": kc_mes,
-            "etc_mm": etc,
-            "precipitacion_mm": d.precipitacion_mm_mes,
-            "deficit_mm": deficit,
-            "demanda_m3": demanda,
-            "hsp": d.hsp,
-            "ph_w": ph_mes,
-            "pfv_kwp": pfv_mes,
-            "cdt_m": cdt_mes,
-            "caudal_m3_h": round(caudal_m3_h, 3),
-            "perdidas": perdidas,
-        })
+    longitud_conduccion_m = (
+        longitud_tuberia_m if longitud_tuberia_m is not None
+        else float(parametros.get("longitud_tuberia_m") or LONGITUD_TUBERIA_DEFECTO))
+    diametro_supuesto_pulg = (
+        diametro_tuberia_pulg if diametro_tuberia_pulg is not None
+        else float(parametros.get("diametro_tuberia_pulg")
+                   or DIAMETRO_TUBERIA_DEFECTO_PULG))
+
+    tuberias = [t.to_dict() for t in Tuberia.query.filter_by(activo=True).filter(
+        Tuberia.deleted_at.is_(None), Tuberia.descontinuado.is_(False)).all()]
+    # Los paneles se cargan aquí y no más abajo porque la elección de
+    # tubería necesita saber cuánto cuesta un kWp.
+    paneles = [p.to_dict() for p in PanelSolar.query.filter_by(activo=True).filter(
+        PanelSolar.deleted_at.is_(None), PanelSolar.descontinuado.is_(False)).all()]
+
+    # ── Dos pasadas, y hacen falta ────────────────────────────────
+    #
+    # La fricción depende del diámetro, y el diámetro que se va a comprar
+    # depende del caudal, que sale del cálculo. Hay un lazo.
+    #
+    # Se resuelve corriendo el mes dos veces: la primera con el diámetro
+    # supuesto, solo para saber cuánto caudal hay que mover y poder elegir
+    # el tubo; la segunda ya con el diámetro del tubo elegido.
+    #
+    # No es un refinamiento cosmético. Sin esto el motor proponía comprar
+    # una tubería de 1" y calculaba la fricción sobre 2" — y la pérdida va
+    # con la quinta potencia inversa del diámetro, así que la subestimaba
+    # groseramente, que es el lado peligroso del error: una bomba que no
+    # llega.
+    #
+    # Doce meses de aritmética corridos dos veces no cuestan nada.
+    def _correr(diametro_pulg: float) -> list[dict]:
+        filas: list[dict] = []
+        for d in datos_clima:
+            kc_mes = (
+                kc_del_mes(d.mes, fecha_siembra, etapas_cultivo)
+                if usa_curva else kc
+            )
+            etc, deficit, demanda = calcular_deficit_hidrico(
+                d.et0_mm_mes, kc_mes, d.precipitacion_mm_mes, area_ha,
+                eficiencia_riego=eficiencia_riego,
+                lluvia_efectiva=parametros["lluvia_efectiva"],
+                fraccion_riego=fraccion_riego,
+            )
+            # Caudal de diseño: el volumen del día repartido en las horas de sol.
+            caudal_m3_h = (demanda / 30.0) / d.hsp if d.hsp else 0.0
+            # Precedencia: lo que diga la parcela > la tabla de parámetros >
+            # la constante del código. Los tres valores vivían solo en
+            # `engine.py` y ninguna parcela los declaraba, así que TODO el
+            # estado se dimensionaba con la tubería de Valladolid sin que se
+            # pudiera cambiar sin desplegar.
+            perdidas = perdidas_por_friccion(
+                caudal_m3_h,
+                longitud_m=longitud_conduccion_m,
+                diametro_pulg=diametro_pulg,
+                accesorios=accesorios if accesorios else accesorios_por_defecto,
+                factores_k=tabla_k,
+            )
+            cdt_mes = calcular_cdt(
+                profundidad_pozo_m,
+                presion_riego_m=metodo["presion_m"],
+                abatimiento_m=parametros["abatimiento_pozo_m"],
+                perdidas_m=perdidas["total_m"],
+            )
+            ph_mes, pfv_mes = calcular_potencia_bombeo(
+                demanda, cdt_mes, d.hsp,
+                eta_bomba=parametros["eta_bomba"],
+                eta_transporte=parametros["eta_transporte"],
+                eta_panel=eta_panel,
+            )
+            filas.append({
+                "mes": d.mes,
+                "et0_mm": d.et0_mm_mes,
+                "kc_mes": kc_mes,
+                "etc_mm": etc,
+                "precipitacion_mm": d.precipitacion_mm_mes,
+                "deficit_mm": deficit,
+                "demanda_m3": demanda,
+                "hsp": d.hsp,
+                "ph_w": ph_mes,
+                "pfv_kwp": pfv_mes,
+                "cdt_m": cdt_mes,
+                "caudal_m3_h": round(caudal_m3_h, 3),
+                "perdidas": perdidas,
+            })
+        return filas
+
+    # Pasada 1: con el diámetro supuesto, solo para conocer el caudal.
+    tanteo = _correr(diametro_supuesto_pulg)
+    caudal_critico = max(tanteo, key=lambda r: r["pfv_kwp"])["caudal_m3_h"]
+
+    velocidad_max = float(parametros.get("velocidad_max_m_s")
+                          or VELOCIDAD_MAX_DEFECTO)
+    posibles = tuberias_candidatas(tuberias, caudal_critico, velocidad_max)
+
+    # Cuánto cuesta cada kWp de más que la fricción obligue a instalar.
+    # Se saca del propio catálogo: el panel más barato por watt, con su
+    # montaje. Si no hay paneles con precio, la energía se valora en 0 y
+    # el criterio degenera al tubo más barato, que es lo que había antes.
+    costo_por_kwp = _costo_por_kwp(paneles, parametros)
+
+    conduccion = None
+    diametro_real_pulg = diametro_supuesto_pulg
+    mejor = None
+    for cand in posibles:
+        d_pulg = cand[0] / 25.4
+        filas = _correr(d_pulg)
+        pfv = max(filas, key=lambda r: r["pfv_kwp"])["pfv_kwp"]
+        cot = cotizar_tuberia(cand, caudal_critico, longitud_conduccion_m,
+                              velocidad_max)
+        # Una tubería sin precio no se puede comparar por costo; se le
+        # imputa el precio por metro del más caro que sí lo tenga, para
+        # que no gane por el solo hecho de no tener número.
+        costo_tubo = cot["costo_mxn"]
+        if costo_tubo is None:
+            costo_tubo = (_precio_por_metro_estimado(tuberias, cand[0])
+                          * cot["metros_comprados"])
+        total = costo_tubo + pfv * costo_por_kwp
+        if mejor is None or total < mejor[0]:
+            mejor = (total, cot, filas, d_pulg, pfv, costo_tubo)
+
+    if mejor is not None:
+        total, conduccion, temp_resultados, diametro_real_pulg, pfv_m, costo_tubo = mejor
+        conduccion["origen_diametro"] = "catalogo"
+        # Por qué ganó: el tubo solo, la energía que su fricción pide, y
+        # la suma. Sin esto la elección es una caja negra.
+        conduccion["costo_evaluado"] = {
+            "tuberia_mxn": round(costo_tubo, 2),
+            "energia_mxn": round(pfv_m * costo_por_kwp, 2),
+            "total_mxn": round(total, 2),
+            "costo_por_kwp_mxn": round(costo_por_kwp, 2),
+            "precio_imputado": conduccion["sin_precio"],
+        }
+    else:
+        temp_resultados = tanteo
 
     # 3. Mes crítico: el que más le exige al arreglo, no el de más déficit.
     # Comprobado en los 106 municipios que hoy coinciden; se elige por
@@ -278,7 +408,6 @@ def dimensionar_proyecto(
     # `activo=True` en la fila (activo es otro campo, "disponible ahora
     # mismo" — deleted_at es "ya no existe en el catálogo").
     bombas = [b.to_dict() for b in Bomba.query.filter_by(activo=True).filter(Bomba.deleted_at.is_(None), Bomba.descontinuado.is_(False)).all()]
-    paneles = [p.to_dict() for p in PanelSolar.query.filter_by(activo=True).filter(PanelSolar.deleted_at.is_(None), PanelSolar.descontinuado.is_(False)).all()]
     controladores = [c.to_dict() for c in Controlador.query.filter_by(activo=True).filter(Controlador.deleted_at.is_(None), Controlador.descontinuado.is_(False)).all()]
 
 
@@ -333,6 +462,9 @@ def dimensionar_proyecto(
                       * float(seleccion["panel"]["potencia_w"]) / 1000.0, 3)
                 if seleccion.get("num_paneles") and seleccion.get("panel") else None),
         },
+        # Qué conducción hace falta y cuánto cuesta. La fricción ya se
+        # calculaba, pero la tubería no era algo que se pudiera comprar.
+        "conduccion": conduccion,
         # Con qué supuestos se calculó todo esto. Sin este bloque, dos
         # resultados distintos del mismo caso no se pueden explicar.
         "supuestos": {
@@ -350,12 +482,12 @@ def dimensionar_proyecto(
             "tuberia": {
                 "longitud_m": (longitud_tuberia_m if longitud_tuberia_m is not None
                                else parametros.get("longitud_tuberia_m")),
-                "diametro_pulg": (diametro_tuberia_pulg
-                                  if diametro_tuberia_pulg is not None
-                                  else parametros.get("diametro_tuberia_pulg")),
+                "diametro_pulg": round(diametro_real_pulg, 3),
+                "diametro_supuesto_pulg": diametro_supuesto_pulg,
                 "accesorios": accesorios if accesorios else accesorios_por_defecto,
                 "origen": ("parcela" if longitud_tuberia_m is not None
                            else "supuesto"),
+                "origen_diametro": ("catalogo" if conduccion else "supuesto"),
             },
             "fraccion_riego": fraccion_riego,
             "kc": "curva fenológica" if usa_curva else f"fijo {kc}",
