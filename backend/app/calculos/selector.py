@@ -438,6 +438,73 @@ def paneles_compatibles(
 
 
 # ─────────────────────────────────────────────────────────────
+# EL PANEL Y LA BOMBA SE ELIGEN JUNTOS
+#
+# El panel se elegía por lo que cuesta el arreglo, y la bomba después,
+# contra el arreglo ya decidido. Parece razonable y está mal: el panel
+# NO es una decisión independiente, porque su potencia decide cuántos
+# módulos se montan, y eso decide qué bombas admite el sistema.
+#
+# El caso medido, parcela de 1600 m² de Valladolid, 0.545 kWp
+# requeridos, escenario del estudio:
+#
+#   2 x ERDM 310 W   0.620 kWp   paneles $ 5,475   bomba $45,630   $51,105
+#   2 x ERDM 400 W   0.800 kWp   paneles $ 7,843   bomba $10,437   $18,280
+#   2 x TRINA 505 W  1.010 kWp   paneles $ 8,006   bomba $ 2,682   $10,688
+#
+# El módulo más barato daba el sistema CINCO VECES más caro. Los 2,530
+# pesos de más en paneles ahorran 42,948 en la bomba, porque un arreglo
+# de 1.010 kWp cabe en bombas normales y uno de 0.620 solo cabe en una
+# GRUNDFOS SQF de nueve veces el caudal necesario.
+#
+# Así que se recorren las parejas y gana la de menor costo total. Son
+# unas decenas de combinaciones: el catálogo tiene 21 paneles y 25
+# bombas, y las reglas de Horn ya podaron casi todo antes de llegar aquí.
+#
+# Si ninguna pareja cierra —porque no hay bomba para ningún arreglo— se
+# vuelve a elegir por separado, para no quedarse sin propuesta.
+# ─────────────────────────────────────────────────────────────
+
+def _mejor_pareja(
+    paneles: list[dict],
+    bombas: list[dict],
+    contexto: dict,
+    potencia_fv_kwp: float,
+) -> tuple[dict | None, int | None, dict | None]:
+    """(panel, num_paneles, bomba) de menor costo total del conjunto."""
+    candidatos = _resolver(paneles, REGLAS_PANEL,
+                           {**contexto, "num_paneles_max": 16})
+    montaje = float(contexto.get("costo_montaje_por_panel_mxn") or 0.0)
+
+    mejor = None
+    for p in candidatos:
+        if p.get("precio_mxn") is None:
+            continue
+        n = _paneles_necesarios(p, contexto)
+        if not n:
+            continue
+        instalada = n * float(p["potencia_w"]) / 1_000.0
+        bomba = seleccionar_bomba(bombas, {**contexto, "pfv_kwp": instalada})
+        if bomba is None or bomba.get("precio_mxn") is None:
+            continue
+        total = n * (float(p["precio_mxn"]) + montaje) + float(bomba["precio_mxn"])
+        if mejor is None or total < mejor[0]:
+            mejor = (total, p, n, bomba)
+
+    if mejor is not None:
+        _, p, n, b = mejor
+        return p, n, b
+
+    # Sin ninguna pareja viable: cada uno por su lado, como antes.
+    panel = seleccionar_panel(paneles, contexto)
+    n = _paneles_necesarios(panel, contexto) if panel else None
+    ctx = dict(contexto)
+    if panel and n:
+        ctx["pfv_kwp"] = n * float(panel["potencia_w"]) / 1_000.0
+    return panel, n, seleccionar_bomba(bombas, ctx)
+
+
+# ─────────────────────────────────────────────────────────────
 # Motor de selección completo (Figura 3 DOC1)
 # ─────────────────────────────────────────────────────────────
 
@@ -490,23 +557,16 @@ def seleccionar_componentes(
     # el síntoma era visible sin mirar el código: el sistema de 1600 m²
     # costaba casi el doble que el de media hectárea.
     # ──────────────────────────────────────────────────────────────
-    panel = seleccionar_panel(paneles, contexto)
+    # El panel y la bomba se eligen JUNTOS, no uno y luego el otro.
+    # Ver `_mejor_pareja`.
+    panel, num_paneles, bomba = _mejor_pareja(
+        paneles, bombas, contexto, potencia_fv_kwp)
 
-    num_paneles: int | None = None
-    if panel and panel.get("potencia_w"):
-        num_paneles = math.ceil(
-            (potencia_fv_kwp * 1_000.0) / float(panel["potencia_w"])
-        )
-
-    # Lo que se le va a conectar a la bomba. Sin panel elegido no hay
-    # arreglo que calcular y se usa el requerimiento, como antes.
     pfv_instalada_kwp = potencia_fv_kwp
     if panel and num_paneles:
         pfv_instalada_kwp = num_paneles * float(panel["potencia_w"]) / 1_000.0
-
     ctx_bomba = {**contexto, "pfv_kwp": pfv_instalada_kwp,
                  "pfv_requerida_kwp": potencia_fv_kwp}
-    bomba = seleccionar_bomba(bombas, ctx_bomba)
 
     # 1. Selección Relacional del Controlador
     controlador = None
