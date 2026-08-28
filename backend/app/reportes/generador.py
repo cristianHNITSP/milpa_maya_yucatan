@@ -27,17 +27,19 @@ elige es el usuario.
 from __future__ import annotations
 
 import hashlib
+from html import escape
 import io
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.platypus import (
+    Image,
     KeepTogether,
     PageBreak,
     Paragraph,
@@ -53,21 +55,49 @@ from reportlab.platypus import (
 # exactamente lo que ya nos pasó con la carga del DENUE.
 DIRECTORIO = Path(os.getenv("REPORTES_DIR", "/var/lib/simdes/reportes"))
 
+# Márgenes del documento, en un solo sitio: los usa `SimpleDocTemplate` y
+# también el reparto de columnas de las tablas. Tenerlos duplicados era lo que
+# permitía que una tabla se pasara del marco sin que nada lo notara.
+# El logo institucional, junto al generador y no leído del frontend: esto corre
+# en el worker de Celery, que no monta ese directorio. Es una copia consciente;
+# si cambia la identidad hay que reemplazar el archivo aquí también.
+LOGO = Path(__file__).resolve().parent / "recursos" / "logo-cicy.png"
+
+MARGEN = 2 * cm
+ANCHO_UTIL = letter[0] - 2 * MARGEN
+
 MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun",
          "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
 
-VERDE = colors.HexColor("#2D6A4F")
-GRIS = colors.HexColor("#6B7280")
-GRIS_SUAVE = colors.HexColor("#F3F4F6")
+# ── Paleta ──────────────────────────────────────────────────────────────────
+# Los mismos tokens que la app (frontend/src/theme/variables.css), no unos
+# inventados para el PDF. Antes el documento iba en un verde #2D6A4F y grises
+# de otra familia: al lado de la pantalla parecían dos productos distintos.
+#
+# Se copian como literales y no se leen del CSS porque este proceso corre en el
+# worker de Celery, sin acceso al frontend. Si cambia la identidad, hay que
+# tocar los dos sitios — por eso van con el nombre del token al lado.
+AZUL = colors.HexColor("#235C74")        # --ion-color-primary
+TINTA = colors.HexColor("#121A1C")       # --text-strong
+GRIS = colors.HexColor("#6E7372")        # --text-muted
+GRIS_SUAVE = colors.HexColor("#FAFBF6")  # --surface-raised
+FILO = colors.HexColor("#D2D4D0")        # --border
+
+# Nombre anterior, conservado para no tocar cada uso: el color es lo que
+# cambió, no el papel que cumple.
+VERDE = AZUL
 
 
 def _estilos():
     hojas = getSampleStyleSheet()
     return {
-        "titulo": ParagraphStyle("t", parent=hojas["Title"], fontSize=20,
-                                 textColor=VERDE, spaceAfter=2),
+        # Alineado a la IZQUIERDA, no centrado: ahora comparte línea con el
+        # logo, y un título centrado junto a una imagen a la izquierda deja el
+        # membrete descuadrado.
+        "titulo": ParagraphStyle("t", parent=hojas["Title"], fontSize=19,
+                                 textColor=AZUL, alignment=TA_LEFT, spaceAfter=2),
         "subtitulo": ParagraphStyle("s", parent=hojas["Normal"], fontSize=10,
-                                    textColor=GRIS, alignment=TA_CENTER,
+                                    textColor=GRIS, alignment=TA_LEFT,
                                     spaceAfter=16),
         "seccion": ParagraphStyle("h", parent=hojas["Heading2"], fontSize=13,
                                   textColor=VERDE, spaceBefore=14, spaceAfter=6),
@@ -79,35 +109,71 @@ def _estilos():
 
 
 def _mxn(valor) -> str:
-    """Formato de moneda. Devuelve '—' en vez de '$0.00' cuando no hay dato:
-    un precio ausente y un precio de cero no son lo mismo, y en una
-    propuesta de compra confundirlos es caro."""
+    """Formato de moneda. Dice "Sin dato" en vez de '$0.00' cuando no lo hay:
+    un precio ausente y un precio de cero no son lo mismo, y en una propuesta
+    de compra confundirlos es caro.
+
+    Con PALABRAS y no con un guion: este documento lo lee alguien que quizá
+    nunca ha visto una tabla donde el guion signifique "vacío", y en una
+    propuesta de compra el hueco es justo lo que hay que entender."""
     if valor is None:
-        return "—"
+        return "Sin dato"
     return f"${float(valor):,.2f}"
 
 
 def _num(valor, decimales=2, sufijo="") -> str:
     if valor is None:
-        return "—"
+        return "Sin dato"
     return f"{float(valor):,.{decimales}f}{sufijo}"
 
 
+# Estilos de celda. Existen porque una celda de tabla en ReportLab NO ajusta
+# el texto si recibe una cadena suelta: la escribe en una línea y la deja salir
+# por el borde. Solo un `Paragraph` sabe partirse. Es la causa de que los textos
+# largos se desbordaran de la tabla.
+_CELDA = ParagraphStyle("celda", fontName="Helvetica", fontSize=8, leading=10,
+                        textColor=TINTA)
+_CELDA_DER = ParagraphStyle("celda-der", parent=_CELDA, alignment=TA_RIGHT)
+_CELDA_CAB = ParagraphStyle("celda-cab", parent=_CELDA, fontName="Helvetica-Bold",
+                            textColor=colors.white)
+
+
+def _celda(valor, estilo):
+    """Envuelve para que el texto salte de línea. Los `Paragraph` que ya
+    vengan armados se dejan pasar tal cual."""
+    if isinstance(valor, Paragraph):
+        return valor
+    # `escape` porque el contenido viene de la base (nombres de producto,
+    # observaciones) y `Paragraph` interpreta marcado: un `&` o un `<` en el
+    # nombre de una bomba reventaría el documento entero.
+    return Paragraph(escape(str(valor if valor is not None else "")), estilo)
+
+
 def _tabla(datos, anchos, alineaciones=None):
-    t = Table(datos, colWidths=anchos, repeatRows=1)
+    # Los anchos llegan en proporciones y se reparten sobre el ancho REAL del
+    # marco. Antes iban en centímetros fijos: una tabla de 16.6 cm cabía por
+    # poco, y en cuanto se tocaba un margen o se añadía una columna se salía de
+    # la página sin que nada avisara.
+    total = sum(anchos)
+    anchos = [ANCHO_UTIL * a / total for a in anchos]
+
+    alineaciones = alineaciones or {}
+    cuerpo = [[_celda(c, _CELDA_CAB) for c in datos[0]]]
+    for fila in datos[1:]:
+        cuerpo.append([
+            _celda(c, _CELDA_DER if alineaciones.get(i) == "RIGHT" else _CELDA)
+            for i, c in enumerate(fila)
+        ])
+    t = Table(cuerpo, colWidths=anchos, repeatRows=1)
     estilo = [
         ("BACKGROUND", (0, 0), (-1, 0), VERDE),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 8),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#D1D5DB")),
+        ("GRID", (0, 0), (-1, -1), 0.4, FILO),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, GRIS_SUAVE]),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]
-    for col, alin in (alineaciones or {}).items():
-        estilo.append(("ALIGN", (col, 1), (col, -1), alin))
     t.setStyle(TableStyle(estilo))
     return t
 
@@ -132,11 +198,17 @@ def _grafica_barras(valores, etiquetas, ancho, alto, titulo, color=VERDE):
 
     maximo = max([v for v in valores if v is not None] or [0])
     if maximo <= 0:
-        # Sin datos no se dibuja un eje vacío que parezca una gráfica rota:
-        # se dice que no hay datos.
-        d.add(String(margen_izq, alto / 2, "Sin datos mensuales registrados",
-                     fontName="Helvetica-Oblique", fontSize=8, fillColor=GRIS))
-        return d
+        # Sin datos no se dibuja un eje vacío que parezca una gráfica rota: se
+        # dice que no hay datos. Y el dibujo se ENCOGE al alto del aviso, en vez
+        # de seguir reservando el de una gráfica completa — eso dejaba un hueco
+        # en blanco de más de media página entre el título y la tabla de abajo,
+        # que se leía como si faltara contenido.
+        vacio = Drawing(ancho, 30)
+        vacio.add(String(0, 20, titulo, fontName="Helvetica-Bold",
+                         fontSize=8.5, fillColor=AZUL))
+        vacio.add(String(0, 6, "Sin datos mensuales registrados",
+                         fontName="Helvetica-Oblique", fontSize=8, fillColor=GRIS))
+        return vacio
 
     # Eje y con tres marcas: suficiente para leer magnitudes sin convertir
     # la gráfica en una tabla.
@@ -173,17 +245,33 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=letter,
-        leftMargin=2 * cm, rightMargin=2 * cm,
+        leftMargin=MARGEN, rightMargin=MARGEN,
         topMargin=1.8 * cm, bottomMargin=1.8 * cm,
-        title=f"Propuesta de dimensionamiento — {proyecto.nombre_proyecto or proyecto.id}",
+        title=f"Propuesta de dimensionamiento: {proyecto.nombre_proyecto or proyecto.id}",
         author="SIMDES",
     )
     hist = []
 
     parcela = proyecto.parcela
-    hist.append(Paragraph("Propuesta de sistema de riego solar", est["titulo"]))
+    # Membrete con el logo. Va en una tabla de una fila y no como imagen suelta
+    # para que el logo y el título compartan línea base y el bloque se mueva
+    # como una pieza si algún día cambia el margen.
+    if LOGO.exists():
+        marca = Image(str(LOGO), width=2.2 * cm, height=2.2 * cm, kind="proportional")
+        hist.append(Table(
+            [[marca, Paragraph("Propuesta de sistema de riego solar", est["titulo"])]],
+            colWidths=[2.6 * cm, ANCHO_UTIL - 2.6 * cm],
+            style=TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (0, 0), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ]),
+        ))
+    else:
+        hist.append(Paragraph("Propuesta de sistema de riego solar", est["titulo"]))
     hist.append(Paragraph(
-        f"{proyecto.nombre_proyecto or 'Proyecto ' + str(proyecto.id)} · "
+        f"{proyecto.nombre_proyecto or 'Proyecto ' + str(proyecto.id)}, "
         f"generada el {datetime.now(timezone.utc).astimezone().strftime('%d/%m/%Y')}",
         est["subtitulo"]))
 
@@ -191,11 +279,11 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
     hist.append(Paragraph("1. Parcela", est["seccion"]))
     hist.append(_tabla([
         ["Concepto", "Valor"],
-        ["Parcela", parcela.nombre if parcela else "—"],
+        ["Parcela", parcela.nombre if parcela else "Sin dato"],
         ["Superficie", _num(proyecto.area_ha, 2, " ha")],
-        ["Método de demanda", proyecto.metodo_demanda or "—"],
+        ["Método de demanda", proyecto.metodo_demanda or "Sin dato"],
         ["Estado del proyecto", (proyecto.estado_proyecto or "").capitalize()],
-    ], [7 * cm, 9.5 * cm]))
+    ], [7, 9.5]))
 
     # ── 2. Lo que se calculó ────────────────────────────────────────────
     hist.append(Paragraph("2. Resultados del dimensionamiento", est["seccion"]))
@@ -209,13 +297,13 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
          "Trabajo útil sobre el agua"],
         ["Potencia fotovoltaica", _num(proyecto.potencia_fv_kwp, 3, " kWp"),
          "Tamaño del arreglo solar"],
-        ["Número de paneles", str(proyecto.num_paneles or "—"),
+        ["Número de paneles", str(proyecto.num_paneles or "Sin dato"),
          "Con el panel de referencia del catálogo"],
         ["HSP promedio", _num(proyecto.hsp_promedio, 2, " h"),
          "Horas de sol pico del municipio"],
         ["Calibre de cable", f"{proyecto.calibre_cable_awg} AWG"
-         if proyecto.calibre_cable_awg else "—", "Para la caída de tensión admisible"],
-    ], [5 * cm, 4 * cm, 7.5 * cm]))
+         if proyecto.calibre_cable_awg else "Sin dato", "Para la caída de tensión admisible"],
+    ], [5, 4, 7.5]))
 
     # ── 3. Comportamiento a lo largo del año ────────────────────────────
     if resultados:
@@ -242,7 +330,7 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
                                     colors.HexColor("#B45309")))
         hist.append(Spacer(1, 10))
 
-        filas = [["Mes", "ET₀ (mm/d)", "Irradiancia", "Déficit (m³)",
+        filas = [["Mes", "ET0 (mm/d)", "Irradiancia", "Déficit (m³)",
                   "E. requerida", "E. disponible", "Balance"]]
         for m in range(1, 13):
             r = por_mes.get(m)
@@ -255,7 +343,7 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
                 _num(r.energia_disponible_kwh if r else None),
                 _num(r.balance_energetico if r else None),
             ])
-        hist.append(_tabla(filas, [1.6 * cm] + [2.5 * cm] * 6,
+        hist.append(_tabla(filas, [1.6] + [2.5] * 6,
                            {c: "RIGHT" for c in range(1, 7)}))
 
     hist.append(PageBreak())
@@ -283,8 +371,7 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
                 "Consulte con el técnico antes de comprar.", est["nota"]))
         else:
             bloque.append(_tabla([cabecera] + filas_datos,
-                                 [2.6 * cm, 4.2 * cm, 2.4 * cm, 2.2 * cm,
-                                  2.2 * cm, 2.9 * cm],
+                                 [2.6, 4.2, 2.4, 2.2, 2.2, 2.9],
                                  {5: "RIGHT"}))
         hist.append(KeepTogether(bloque))
 
@@ -293,7 +380,7 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
     hist.append(_tabla([
         ["Concepto", "Monto"],
         ["Costo total estimado del sistema", _mxn(proyecto.costo_total_mxn)],
-    ], [11 * cm, 5.5 * cm], {1: "RIGHT"}))
+    ], [11, 5.5], {1: "RIGHT"}))
     hist.append(Spacer(1, 6))
     hist.append(Paragraph(
         "El monto sale de los precios registrados en el catálogo el día del "
@@ -315,7 +402,7 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
         canvas.setFont("Helvetica", 7)
         canvas.setFillColor(GRIS)
         canvas.drawString(2 * cm, 1.1 * cm,
-                          f"SIMDES · Proyecto {proyecto.id} · {proyecto.uuid}")
+                          f"SIMDES     Proyecto {proyecto.id}     {proyecto.uuid}")
         canvas.drawRightString(letter[0] - 2 * cm, 1.1 * cm,
                                f"Página {documento.page}")
         canvas.restoreState()

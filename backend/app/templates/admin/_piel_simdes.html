@@ -68,7 +68,24 @@
     .dropdown-item:hover { background: var(--tint-primary); color: var(--tint-primary-fg); }
 
     /* ── Contenido ──────────────────────────────────────────────────────── */
-    .container, .container-fluid { max-width: 1200px; }
+    /* SIN tope de anchura. Lo tuvo (1200px) y era el criterio equivocado para
+       esta pantalla: un tope existe para que una LÍNEA DE TEXTO no se estire
+       hasta ser incómoda de leer, y aquí lo que hay son rejillas de tarjetas y
+       tablas de catálogo con doce columnas. En un monitor ancho, el resultado
+       era una franja muerta a la derecha con la barra de navegación llegando al
+       borde y el contenido parándose antes, que es lo que se ve como márgenes
+       rotos. Y en las tablas, además, obligaba a un scroll horizontal teniendo
+       sitio de sobra al lado.
+
+       Lo que sí se topa es la PROSA, y ya se topa sola donde toca: los párrafos
+       de introducción llevan su propio `max-width` en ch más abajo. El tope va
+       en el texto, no en el contenedor. */
+    .container, .container-fluid {
+      max-width: none;
+      /* Aire lateral que crece con la pantalla en vez de un número fijo: en un
+         portátil son 16px y en un monitor no se pega al filo. */
+      padding-inline: clamp(1rem, 2.5vw, 2.5rem);
+    }
     h1, h2, h3, .content > h1 { color: var(--text-strong); font-weight: 700; }
 
     /* Las tablas de Flask-Admin, sobre superficie elevada con 1px de borde

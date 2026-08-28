@@ -1,8 +1,160 @@
+import math
 from datetime import date, datetime, timezone
 
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app import db
+
+
+# ─────────────────────────────────────────────────────────────
+# catalogo.tuberia
+# ─────────────────────────────────────────────────────────────
+
+class Tuberia(db.Model):
+    """Conducción principal: lo que lleva el agua del pozo a la parcela.
+
+    Faltaba, y se notaba: la longitud, el diámetro y los accesorios eran
+    tres constantes en `engine.py` con los valores de la parcela de
+    Valladolid, iguales para los 106 municipios. El cálculo de fricción
+    existía —Darcy-Weisbach con Churchill— pero corría siempre sobre la
+    misma tubería imaginaria, sin marca, sin precio y sin forma de
+    cotizarla.
+
+    ── El caudal NO se guarda como dato ─────────────────────────────
+
+    Sería tentador poner un `caudal_max_m3h` por tubo, pero una tubería
+    no tiene caudal máximo: tiene un diámetro, y el caudal que admite
+    sale de qué velocidad se acepte dentro. Guardarlo como número suelto
+    sería inventar una constante más, justo lo que se acaba de quitar del
+    motor.
+
+    Así que se guarda el DIÁMETRO INTERIOR en milímetros —que es el dato
+    físico, y el que no aparece en el nombre comercial: un tubo de 2" no
+    mide 50.8 mm por dentro— y el caudal se deriva:
+
+        A = pi * (d_int/2)^2
+        Q = v * A
+
+    con el límite de velocidad como parámetro de escenario, no como
+    constante. La literatura de riego maneja 0.6 a 2.0 m/s en conducción;
+    por encima de 1.5 el golpe de ariete deja de ser despreciable y el
+    desgaste sube. De ahí los dos escenarios:
+
+        neutro    1.5 m/s   prudente, margen contra golpe de ariete
+        estudio   2.0 m/s   el límite alto de la literatura
+
+    `velocidad_max_m_s` en `calculos.parametro`, editable como el resto.
+
+    ── Precio por metro ─────────────────────────────────────────────
+
+    Se guarda el precio del TRAMO y su longitud, porque así es como se
+    vende y así es como se verifica contra la ficha del proveedor. El
+    precio por metro es una propiedad calculada — si se guardaran los dos
+    podrían contradecirse.
+    """
+    __tablename__ = "tuberia"
+    __table_args__ = (
+        db.CheckConstraint(
+            "material IN ('pvc','pead','poliducto','manguera','cinta_goteo')",
+            name="ck_tuberia_material",
+        ),
+        db.CheckConstraint("diametro_interior_mm > 0", name="ck_tuberia_diametro"),
+        db.CheckConstraint("longitud_tramo_m > 0", name="ck_tuberia_tramo"),
+        db.Index("ix_tuberia_marca", "marca"),
+        db.Index("ix_tuberia_material", "material"),
+        db.Index("ix_tuberia_activo", "activo"),
+        db.Index("ix_tuberia_deleted_at", "deleted_at"),
+        {"schema": "catalogo"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    marca = db.Column(db.String(100), nullable=True)
+    modelo = db.Column(db.String(200), unique=True, nullable=False)
+    material = db.Column(db.String(20), nullable=False)
+    # Nominal es el nombre comercial ("2 pulgadas"); interior es el que
+    # entra en Darcy. No coinciden y confundirlos falsea la fricción.
+    diametro_nominal_pulg = db.Column(db.Numeric(5, 2), nullable=True)
+    diametro_interior_mm = db.Column(db.Numeric(6, 2), nullable=False)
+    # Clase de presión tal como la nombra el fabricante (RD-26, RD-32.5,
+    # cédula 40, PN-10) y su equivalente numérico para poder compararlas.
+    clase_presion = db.Column(db.String(30), nullable=True)
+    presion_max_kg_cm2 = db.Column(db.Numeric(5, 2), nullable=True)
+    # Rugosidad absoluta, para cuando se quiera dejar la hipótesis de
+    # pared lisa: PVC y PEAD ~0.0015 mm, acero galvanizado ~0.15 mm.
+    rugosidad_mm = db.Column(db.Numeric(6, 4), nullable=True)
+    longitud_tramo_m = db.Column(db.Numeric(7, 2), nullable=False,
+                                 server_default="6")
+    precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+
+    proveedor = db.Column(db.String(200), nullable=True)
+    proveedor_telefono = db.Column(db.String(50), nullable=True)
+    proveedor_url = db.Column(db.String(500), nullable=True)
+    riesgo_stock = db.Column(db.Boolean, nullable=False, default=False,
+                             server_default="false")
+    visitas_agotado = db.Column(db.SmallInteger, nullable=False, default=0,
+                                server_default="0")
+    activo = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False,
+                           default=lambda: datetime.now(timezone.utc))
+    ficha_tecnica_url = db.Column(db.String(500), nullable=True)
+    garantia_anios = db.Column(db.Integer, nullable=True)
+    specs_fuente = db.Column(db.String(500), nullable=True)
+    specs_verificadas_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    descontinuado = db.Column(db.Boolean, nullable=False, default=False,
+                              server_default="false")
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    # ── Derivados ────────────────────────────────────────────────
+    def precio_por_metro(self) -> float | None:
+        if self.precio_mxn is None or not self.longitud_tramo_m:
+            return None
+        return round(float(self.precio_mxn) / float(self.longitud_tramo_m), 2)
+
+    def area_interior_m2(self) -> float:
+        radio_m = float(self.diametro_interior_mm) / 1000.0 / 2.0
+        return math.pi * radio_m ** 2
+
+    def caudal_max_m3h(self, velocidad_max_m_s: float = 1.5) -> float:
+        """Lo que admite a la velocidad que se le acepte. Ver el docstring
+        de la clase: no es una propiedad del tubo, es una decisión."""
+        return round(self.area_interior_m2() * velocidad_max_m_s * 3600.0, 3)
+
+    def to_dict(self, enlaces=None, velocidad_max_m_s: float = 1.5) -> dict:
+        base = {
+            "id": self.id,
+            "marca": self.marca,
+            "modelo": self.modelo,
+            "material": self.material,
+            "diametro_nominal_pulg": (float(self.diametro_nominal_pulg)
+                                      if self.diametro_nominal_pulg is not None else None),
+            "diametro_interior_mm": float(self.diametro_interior_mm),
+            "clase_presion": self.clase_presion,
+            "presion_max_kg_cm2": (float(self.presion_max_kg_cm2)
+                                   if self.presion_max_kg_cm2 is not None else None),
+            "rugosidad_mm": (float(self.rugosidad_mm)
+                             if self.rugosidad_mm is not None else None),
+            "longitud_tramo_m": float(self.longitud_tramo_m),
+            "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
+            "precio_por_metro_mxn": self.precio_por_metro(),
+            # Derivado, no guardado. Viaja con la velocidad que lo produjo
+            # para que nadie lo lea como una propiedad del tubo.
+            "caudal_max_m3h": self.caudal_max_m3h(velocidad_max_m_s),
+            "velocidad_supuesta_m_s": velocidad_max_m_s,
+            "proveedor": self.proveedor,
+            "proveedor_telefono": self.proveedor_telefono,
+            "proveedor_url": self.proveedor_url,
+            "riesgo_stock": self.riesgo_stock,
+            "activo": self.activo,
+            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
+            "ficha_tecnica_url": self.ficha_tecnica_url,
+            "garantia_anios": self.garantia_anios,
+            "specs_fuente": self.specs_fuente,
+            "specs_verificadas_en": (self.specs_verificadas_en.isoformat()
+                                     if self.specs_verificadas_en else None),
+            "descontinuado": self.descontinuado,
+        }
+        base.update(resumen_enlaces("tuberia", self.id, self.precio_mxn, enlaces))
+        return base
 
 
 # ─────────────────────────────────────────────────────────────

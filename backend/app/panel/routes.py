@@ -24,6 +24,7 @@ from sqlalchemy import text
 
 from app import db
 from app.common.decorators import investigador_required
+from app.panel import resumen as resumen_panel
 
 panel_bp = Blueprint("panel", __name__)
 
@@ -39,9 +40,91 @@ MESES_TENDENCIA = 12
 # siga cuadrando con el KPI.
 TOPE_CATEGORIAS = 8
 
+# Punto por punto hasta aquí; por encima, la nube se agrega en rejilla.
+# El número sale de lo que un ojo distingue: en una caja de 320x200 px, dos
+# mil puntos ya se pisan unos a otros y el mil uno no aporta nada que el mil
+# no dijera. Lo que sí cambia por encima es el precio: la consulta traía
+# TODAS las filas, y medido con 500 000 proyectos eran 1,2 s de base de
+# datos y 37 MB de JSON para dibujar una nube que se ve igual.
+TOPE_PUNTOS_DISPERSION = 2000
+
+# Rejilla de agregación: 60 columnas por 40 filas es más resolución de la
+# que tiene la caja en píxeles, así que la nube conserva su forma.
+REJILLA_X, REJILLA_Y = 60, 40
+
 # Cuántos movimientos de auditoría se listan. Es la vista de "qué pasó
 # hace un momento", no el log completo — ese vive en su propia pantalla.
-TOPE_AUDITORIA = 12
+TOPE_AUDITORIA = 10
+
+
+SQL_AUDITORIA = """
+        SELECT a.accion, a.tabla_afectada, a.created_at,
+               -- NULLIF(...,'') porque el nombre existe pero puede estar
+               -- vacío: COALESCE solo salta NULL y dejaría la fila sin
+               -- autor visible, con el email a un lado sin usarse.
+               COALESCE(
+                   NULLIF(TRIM(CONCAT_WS(' ', u.nombre, u.apellido_paterno)), ''),
+                   u.email, 'sistema'
+               ) AS usuario
+          FROM audit.auditoria a
+          LEFT JOIN usuario u ON u.id = a.usuario_id
+         WHERE TRUE{filtro}
+         ORDER BY a.created_at DESC
+         LIMIT :tope OFFSET :salto
+    """
+
+
+# ── Ámbitos de auditoría ─────────────────────────────────────────────────────
+# Filtrar por ámbito se hace AQUÍ y no en el cliente. Con el filtro en el
+# cliente, el servidor mandaba las últimas entradas y el navegador las repartía
+# en pestañas, y eso deja de funcionar en cuanto los datos son reales: medido
+# sobre la base, 323 movimientos de los que 275 son accesos. Las últimas 10 son
+# 10 accesos, así que las bajas de tienda, de bomba y de parcela que SÍ existen
+# no llegaban nunca a la pantalla. Subir el tope tampoco lo arregla: los accesos
+# copan cualquier ventana.
+#
+# Con el filtro en SQL, pedir "Catálogo" trae los últimos movimientos DE
+# CATÁLOGO, haya habido mil accesos entremedias o ninguno.
+#
+# OJO con el guion bajo: en LIKE es un COMODÍN de un carácter, no un literal.
+# Escaparlo como `[_]` es sintaxis de SQL Server; Postgres lo lee al pie de la
+# letra y buscaría acciones que empiecen por "CATALOGO[_]", que no existen (lo
+# comprobé: tres ámbitos contaban cero teniendo movimientos de sobra). Aquí se
+# escapa con barra invertida, y por eso las cadenas son crudas.
+#
+# Los prefijos son los mismos que traduce el cliente
+# (frontend/src/pages/data/auditoria.data.js). Son dos sitios: aquí hace falta
+# SQL y allí el texto legible. Si añades un ámbito, va en los dos.
+AMBITOS_AUDITORIA = {
+    "sesion": ("LOGIN%", "LOGOUT", "REGISTER", r"CAMBIO\_PASSWORD", r"CERRAR\_OTRAS\_SESIONES"),
+    "usuarios": (r"ADMIN\_%",),
+    "catalogo": (r"CATALOGO\_%",),
+    "parcelas": (r"PARCELA\_%",),
+    "proyectos": (r"PROYECTO\_%",),
+    "reportes": (r"REPORTE\_%",),
+}
+
+
+def _condicion_ambito(ambito):
+    """(SQL, params) para acotar por ámbito. Cadena vacía = sin filtro."""
+    patrones = AMBITOS_AUDITORIA.get(ambito)
+    if not patrones:
+        return "", {}
+    # Parametrizado, nunca interpolado: `ambito` viene de la query string.
+    trozos, params = [], {}
+    for i, patron in enumerate(patrones):
+        clave = "amb%d" % i
+        trozos.append("a.accion LIKE :" + clave)
+        params[clave] = patron
+    return " AND (" + " OR ".join(trozos) + ")", params
+
+
+def _pagina_pedida():
+    """Página 1 en adelante. Ignora lo que no sea número: viene de fuera."""
+    try:
+        return max(1, int(request.args.get("pagina", 1)))
+    except (TypeError, ValueError):
+        return 1
 
 
 def _filas(sql: str, **params) -> list[dict]:
@@ -125,20 +208,162 @@ def _regresion_lineal(puntos: list[tuple[float, float]]) -> dict | None:
     }
 
 
-@panel_bp.get("/estadisticas")
-@investigador_required
-def estadisticas():
-    """Agregados del panel. Admin y técnico (nivel ≥ investigador).
+# ── Filtro común de la nube ────────────────────────────────────────────────
+# Un proyecto sin área o sin potencia no es un punto: sería el origen, y el
+# origen tira de la recta hacia abajo como si alguien hubiera dimensionado
+# cero kWp para cero hectáreas.
+_DONDE_DISPERSION = """
+    FROM calculos.proyecto_dimensionamiento
+   WHERE deleted_at IS NULL
+     AND area_ha IS NOT NULL AND potencia_fv_kwp IS NOT NULL
+     AND area_ha > 0
+"""
 
-    `?meses=` ajusta la ventana de la tendencia (1–36). Fuera de rango se
-    recorta en lugar de fallar: es un parámetro de presentación, y tumbar
-    la pantalla entera por un valor raro en la query sería desproporcionado.
+
+def _dispersion():
+    """Nube de superficie contra potencia: (puntos, regresion, total, agregado).
+
+    ── Por qué no se traen todas las filas ────────────────────────────────
+
+    Antes esta consulta hacía un SELECT sin LIMIT, serializaba cada proyecto
+    a JSON y se los mandaba enteros al navegador para que dibujara un punto
+    por fila. Medido con 500 000 proyectos: 1,2 s solo en la base y 37 MB de
+    JSON. Con cinco millones no es que tarde: no termina.
+
+    Y era trabajo tirado. Un punto por proyecto solo se distingue mientras
+    hay pocos; pasados unos miles, la nube es la misma mancha con más tinta.
+
+    Así que por encima de TOPE_PUNTOS_DISPERSION la nube se agrega en una
+    rejilla —cada celda es un punto con la media de los suyos— y por debajo
+    se siguen mandando los proyectos uno a uno, con su nombre, que es lo que
+    hace útil el tooltip cuando de verdad se puede señalar uno.
+
+    ── Y la recta, en SQL ─────────────────────────────────────────────────
+
+    `regr_slope` / `regr_intercept` / `regr_r2` son de Postgres y salen de la
+    MISMA pasada que el conteo. Calcularlas en Python obligaba a tener todas
+    las filas en memoria justo cuando lo que se quiere es no tenerlas. Sobre
+    los datos REALES, no sobre las celdas: agregada primero, la pendiente
+    sería la de las medias, que no es la misma recta.
     """
-    try:
-        meses = int(request.args.get("meses", MESES_TENDENCIA))
-    except (TypeError, ValueError):
-        meses = MESES_TENDENCIA
-    meses = max(1, min(36, meses))
+    resumen = _filas(f"""
+        SELECT COUNT(*)::bigint                          AS n,
+               MAX(area_ha)::float                       AS max_x,
+               MAX(potencia_fv_kwp)::float               AS max_y,
+               regr_slope(potencia_fv_kwp, area_ha)      AS pendiente,
+               regr_intercept(potencia_fv_kwp, area_ha)  AS interseccion,
+               regr_r2(potencia_fv_kwp, area_ha)         AS r2
+        {_DONDE_DISPERSION}
+    """)[0]
+
+    total = int(resumen["n"] or 0)
+    # Menos de tres puntos no son una recta, son una anécdota. Mismo criterio
+    # que tenía _regresion_lineal, que esto sustituye.
+    regresion = None
+    if total >= 3 and resumen["pendiente"] is not None:
+        regresion = {
+            "pendiente": round(float(resumen["pendiente"]), 6),
+            "interseccion": round(float(resumen["interseccion"]), 6),
+            "r2": round(float(resumen["r2"] or 0.0), 4),
+            "n": total,
+        }
+
+    if total <= TOPE_PUNTOS_DISPERSION:
+        puntos = _filas(f"""
+            SELECT area_ha::float AS x, potencia_fv_kwp::float AS y,
+                   id, nombre_proyecto AS nombre
+            {_DONDE_DISPERSION}
+             ORDER BY area_ha
+        """)
+        return puntos, regresion, total, False
+
+    # `width_bucket` reparte en celdas de igual ancho; el punto que se dibuja
+    # es la MEDIA de la celda y no su centro, para que la nube no se pegue a
+    # una cuadrícula visible. `nombre` dice cuántos hay porque el tooltip lo
+    # enseña tal cual: un nombre de proyecto aquí sería mentira, son varios.
+    puntos = _filas(
+        f"""
+        SELECT AVG(area_ha)::float          AS x,
+               AVG(potencia_fv_kwp)::float  AS y,
+               COUNT(*)::int                AS n,
+               'c' || width_bucket(area_ha::float, 0, :max_x, :rx)
+                   || '-' || width_bucket(potencia_fv_kwp::float, 0, :max_y, :ry) AS id,
+               COUNT(*)::text || (CASE WHEN COUNT(*) = 1
+                                       THEN ' proyecto' ELSE ' proyectos' END) AS nombre
+        {_DONDE_DISPERSION}
+         GROUP BY width_bucket(area_ha::float, 0, :max_x, :rx),
+                  width_bucket(potencia_fv_kwp::float, 0, :max_y, :ry)
+         ORDER BY x
+        """,
+        max_x=(resumen["max_x"] or 1.0), max_y=(resumen["max_y"] or 1.0),
+        rx=REJILLA_X, ry=REJILLA_Y,
+    )
+    return puntos, regresion, total, True
+
+
+def _auditoria(ambito, pagina):
+    """Una página de auditoría, más las cuentas por ámbito.
+
+    Vive aparte de la vista de estadísticas porque se pide por separado: pasar
+    de página no debe recalcular las diez agregaciones del panel (KPIs, cortes,
+    tendencias, regresión), que no han cambiado.
+    """
+    filtro_sql, filtro_params = _condicion_ambito(ambito)
+
+    # Cuentas por ámbito sobre la tabla ENTERA, no sobre lo que se lista. Es lo
+    # que hace que las píldoras digan cuánto hay DE VERDAD en vez de cuánto
+    # cabía en la ventana, y que un ámbito con movimientos deje de estar
+    # escondido solo porque los accesos son más recientes.
+    conteos = {}
+    for clave in AMBITOS_AUDITORIA:
+        cond, params = _condicion_ambito(clave)
+        fila = _filas("SELECT count(*) AS n FROM audit.auditoria a WHERE TRUE" + cond, **params)
+        conteos[clave] = fila[0]["n"] if fila else 0
+    total = _filas("SELECT count(*) AS n FROM audit.auditoria a")
+    conteos["todo"] = total[0]["n"] if total else 0
+
+    filas = _filas(
+        SQL_AUDITORIA.format(filtro=filtro_sql),
+        tope=TOPE_AUDITORIA,
+        salto=(pagina - 1) * TOPE_AUDITORIA,
+        **filtro_params,
+    )
+    for f in filas:
+        f["created_at"] = f["created_at"].isoformat() if f["created_at"] else None
+
+    return {
+        "auditoria": filas,
+        "auditoria_ambito": ambito,
+        "auditoria_conteos": conteos,
+        "auditoria_pagina": pagina,
+        "auditoria_por_pagina": TOPE_AUDITORIA,
+    }
+
+
+@panel_bp.get("/auditoria")
+@investigador_required
+def auditoria():
+    """Una página del registro, filtrada por ámbito.
+
+    Endpoint propio y no un parámetro más de /estadisticas: cambiar de página o
+    de ámbito solo necesita esta consulta, y colgarlo de la vista grande obliga
+    a recalcular todos los agregados del panel en cada clic.
+    """
+    return jsonify(_auditoria(request.args.get("ambito", "todo"), _pagina_pedida()))
+
+
+def calcular_agregados(meses: int = MESES_TENDENCIA) -> dict:
+    """Todos los agregados del panel MENOS la auditoría.
+
+    Está fuera de la ruta porque el worker la llama también: es lo que se
+    precalcula y se guarda en `panel.resumen` (ver panel/resumen.py). Aquí
+    dentro no se toca `request`, justo para que pueda correr sin petición.
+
+    La auditoría se queda fuera a propósito: va paginada y por ámbito, o
+    sea que cambia con cada petición, y guardar una página concreta en la
+    caché sería guardar la de otro.
+    """
+    meses = max(1, min(36, int(meses or MESES_TENDENCIA)))
     desde = datetime.now(timezone.utc) - timedelta(days=31 * meses)
 
     # ── KPIs ────────────────────────────────────────────────────────────
@@ -181,17 +406,6 @@ def estadisticas():
             "FROM calculos.proyecto_dimensionamiento "
             "WHERE deleted_at IS NULL AND hsp_promedio IS NOT NULL"
         ),
-        # ET0 de la región: promedio ponderado por dónde hay parcelas, no
-        # sobre los 106 municipios del estado. Un promedio estatal incluiría
-        # la costa y el oriente, donde no trabaja nadie de esta plataforma, y
-        # daría un número que no describe a ningún usuario.
-        "et0_region": _uno("""
-            SELECT ROUND(AVG(m.et0_anual)::numeric, 2)
-              FROM gis.municipio m
-             WHERE m.et0_anual IS NOT NULL
-               AND EXISTS (SELECT 1 FROM parcelas.parcela p
-                            WHERE p.municipio_id = m.id AND p.deleted_at IS NULL)
-        """),
         "catalogo": {
             "bombas": _uno("SELECT COUNT(*) FROM catalogo.bomba WHERE deleted_at IS NULL"),
             "paneles": _uno(
@@ -202,10 +416,7 @@ def estadisticas():
             ),
         },
     }
-    # Decimal → float: jsonify no serializa Decimal y devolvería un 500 en
-    # cuanto hubiera un solo proyecto con HSP.
-    for clave in ("hsp_promedio", "et0_region"):
-        kpis[clave] = float(kpis[clave]) if kpis[clave] is not None else None
+    kpis["hsp_promedio"] = float(kpis["hsp_promedio"]) if kpis["hsp_promedio"] else None
 
     # ── Cortes por categoría (barras y pastel) ──────────────────────────
     proyectos_por_estado = _filas("""
@@ -270,35 +481,9 @@ def estadisticas():
     # La relación que el técnico quiere ver de un vistazo: cuántos kWp
     # acaba pidiendo cada hectárea. La pendiente es kWp/ha y sirve para
     # detectar un dimensionamiento que se sale de la nube.
-    dispersion = _filas("""
-        SELECT area_ha::float AS x, potencia_fv_kwp::float AS y,
-               id, nombre_proyecto AS nombre
-          FROM calculos.proyecto_dimensionamiento
-         WHERE deleted_at IS NULL
-           AND area_ha IS NOT NULL AND potencia_fv_kwp IS NOT NULL
-           AND area_ha > 0
-         ORDER BY area_ha
-    """)
-    regresion = _regresion_lineal([(f["x"], f["y"]) for f in dispersion])
+    dispersion, regresion, total_dispersion, agregado = _dispersion()
 
-    auditoria = _filas("""
-        SELECT a.accion, a.tabla_afectada, a.created_at,
-               -- NULLIF(...,'') porque el nombre existe pero puede estar
-               -- vacío: COALESCE solo salta NULL y dejaría la fila sin
-               -- autor visible, con el email a un lado sin usarse.
-               COALESCE(
-                   NULLIF(TRIM(CONCAT_WS(' ', u.nombre, u.apellido_paterno)), ''),
-                   u.email, 'sistema'
-               ) AS usuario
-          FROM audit.auditoria a
-          LEFT JOIN usuario u ON u.id = a.usuario_id
-         ORDER BY a.created_at DESC
-         LIMIT :tope
-    """, tope=TOPE_AUDITORIA)
-    for f in auditoria:
-        f["created_at"] = f["created_at"].isoformat() if f["created_at"] else None
-
-    return jsonify({
+    return {
         "kpis": kpis,
         "proyectos_por_estado": proyectos_por_estado,
         "por_cultivo": _con_otros(por_cultivo, "cultivo"),
@@ -312,7 +497,35 @@ def estadisticas():
         "dispersion_area_potencia": {
             "puntos": dispersion,
             "regresion": regresion,
+            # Cuántos proyectos hay DE VERDAD detrás de la nube, y si lo que
+            # se manda son ellos o celdas de una rejilla. Sin esto la
+            # pantalla no puede decir "180 celdas, 500 000 proyectos" y
+            # acabaría contando los puntos que le llegaron.
+            "total": total_dispersion,
+            "agregado": agregado,
         },
-        "auditoria": auditoria,
         "generado_en": datetime.now(timezone.utc).isoformat(),
-    }), 200
+    }
+
+
+@panel_bp.get("/estadisticas")
+@investigador_required
+def estadisticas():
+    """Agregados del panel. Admin y técnico (nivel ≥ investigador).
+
+    `?meses=` ajusta la ventana de la tendencia (1–36). Fuera de rango se
+    recorta en lugar de fallar: es un parámetro de presentación, y tumbar
+    la pantalla entera por un valor raro en la query sería desproporcionado.
+
+    Los agregados salen de `panel.resumen`, que mantiene el worker. La
+    auditoría se calcula aquí, en vivo: va paginada y por ámbito.
+    """
+    try:
+        meses = int(request.args.get("meses", MESES_TENDENCIA))
+    except (TypeError, ValueError):
+        meses = MESES_TENDENCIA
+    meses = max(1, min(36, meses))
+
+    datos = resumen_panel.obtener(meses)
+    datos_auditoria = _auditoria(request.args.get("ambito", "todo"), _pagina_pedida())
+    return jsonify({**datos, **datos_auditoria}), 200
