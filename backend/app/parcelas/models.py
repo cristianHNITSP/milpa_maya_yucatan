@@ -196,6 +196,17 @@ class Parcela(db.Model):
     # curva de FAO-56. Nula a propósito en lo ya trazado: sin fecha, el
     # cálculo se comporta como siempre y nada cambia por un despliegue.
     fecha_siembra = db.Column(db.Date, nullable=True)
+    # ── Qué se persigue al regar ────────────────────────────────────────
+    # Reponer todo el déficit del cultivo y dar un riego de auxilio para
+    # que no se muera en la sequía son dos objetivos distintos, con dos
+    # sistemas distintos detrás. El cálculo hacía siempre el primero sin
+    # decirlo; es la diferencia que quedaba con el informe de Valladolid
+    # después de normalizar todo lo demás.
+    criterio_riego = db.Column(db.String(20), nullable=False,
+                               default="reposicion_total",
+                               server_default="reposicion_total")
+    # Solo aplica con criterio 'auxilio'.
+    fraccion_riego = db.Column(db.Numeric(3, 2), nullable=True)
     estado_id = db.Column(
         db.Integer, db.ForeignKey("gis.estado.id"), nullable=True
     )
@@ -281,6 +292,9 @@ class Parcela(db.Model):
             "metodo_riego_id": self.metodo_riego_id,
             "metodo_riego": self.metodo_riego.nombre if self.metodo_riego else None,
             "ciclo_riego": self.ciclo_riego,
+            "fecha_siembra": self.fecha_siembra.isoformat() if self.fecha_siembra else None,
+            "criterio_riego": self.criterio_riego,
+            "fraccion_riego": _num(self.fraccion_riego),
             "estado_id": self.estado_id,
             "municipio_id": self.municipio_id,
             "municipio": self.municipio.nomgeo if self.municipio else None,
