@@ -150,3 +150,77 @@ velocidad que se acepte, que la decide el escenario.
   conviene dar de alta una sumergible chica.
 - **Dos precios por confirmar:** el tubo de 1½″ y el SKU del inversor
   monofásico de 220 V con VEIKONG (Mérida, 999 913 5844).
+
+## 8. Resuelto después de la primera versión de este informe
+
+### La fracción mojada ya no se elige: se mide
+
+Era el punto más delicado —con 0.616 el escenario neutro daría exactamente
+los 14 m³/día del informe— y estaba como un número suelto. Un valor elegido
+para que cuadre un resultado es un ajuste, no un supuesto.
+
+Ahora sale de la geometría del riego, que se mide con cinta métrica:
+
+    fw = ancho de la banda húmeda / separación entre cintas
+
+`parcela.separacion_cintas_m` y `parcela.ancho_mojado_m` son las dos
+columnas nuevas; `fraccion_riego` pasa a ser su consecuencia. El origen
+viaja en la respuesta: `geometria`, `capturada` o `reposicion_total`.
+
+**Lo que ahora se puede ir a verificar al campo:** el informe implica una
+fracción de 0.532. Con una banda húmeda de 0.40 m —lo típico de una cinta
+de bajo caudal en suelo kárstico— eso significa **cintas cada 0.75 m**.
+
+| Separación | Banda | fw | Lectura |
+|---:|---:|---:|---|
+| 0.60 m | 0.40 m | 0.667 | el informe subestimaría |
+| **0.75 m** | 0.40 m | **0.533** | **coincide con lo que implica el informe** |
+| 1.20 m | 0.40 m | 0.333 | el informe sobrestimaría |
+
+Ningún valor se fijó: las columnas entran vacías y el sistema sigue en
+reposición total (1.0) hasta que alguien mida la parcela.
+
+### Se ofrecen los dos escenarios, completos
+
+La respuesta traía cuatro cifras del escenario contrario — servía para
+decir «entre 4 y 5 paneles», no para cotizar el otro. Ahora `escenarios`
+trae los dos enteros, cada uno con su selección de equipo y su costo
+desglosado, para poner los dos presupuestos lado a lado y que el agricultor
+elija.
+
+| | Neutro | Optimista |
+|---|---:|---:|
+| Agua | 22.74 m³/d | 17.67 m³/d |
+| Potencia | 2.381 kWp | 1.722 kWp |
+| Paneles | 5 × TRINA 505 W | 4 × TRINA 505 W |
+| **Total** | **$35,344.44** | **$28,841.45** |
+
+**Recomendación:** presentar los dos y recomendar el **neutro**. Pide un
+panel más y sobra un 24 % las horas observadas en campo, que es lo que se
+le pide a un modelo prudente cuando quien paga no puede quedarse corto.
+Pero la decisión es del agricultor y ahora tiene los dos números.
+
+### Tres datos de catálogo confirmados
+
+- **VEIKONG VFD500-20T00150-PV** — el inversor monofásico de 220 V que
+  faltaba para las bombas de 1.5 HP: 2 HP / 1.5 kW, 200-400 VDC, 4 A,
+  **$7,177.81**, 7 en existencia. Cierra el controlador que llevaba desde
+  su alta sin modelo. Mostrador en Mérida, 999 913 5844.
+- **KOLOS4-60-150-11** — la bomba que Valladolid instaló de verdad, que el
+  plan pedía dar de alta desde la fase 6: **$11,882.13** en Tienda Solar.
+  Su caudal sigue por confirmar (el fabricante no publica la curva).
+- **KOLOS3-47-40-4** está 21 % más barata en Tienda Solar ($8,248.75 contra
+  los $10,436.98 que traía). Se añadió la tienda sin pisar el precio.
+
+### Lo que sigue pendiente
+
+- **El tubo de PVC de 1½″ sigue sin precio verificado.** Plomerama lo tiene
+  agotado, Termoplus no publica lista y los precios de DepotMX no son
+  monótonos con el diámetro ($2,957 el de 1½″ contra $1,411 el de 2″), así
+  que son de bulto o mal leídos y no se cargaron. El sistema lo estima por
+  escala física y lo marca.
+- **El hueco de catálogo entre 0.6 y 0.8 kWp.** El candidato más cercano es
+  la Enertik Q4 50M de 400 W / 48 V, pero su sitio bloquea la lectura
+  automática y no tengo su caudal ni su rango FV confirmados. No se dio de
+  alta: una bomba sin rango FV pasaría todos los filtros por omisión, que
+  es peor que no tenerla.
