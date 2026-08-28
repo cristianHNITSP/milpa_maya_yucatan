@@ -22,7 +22,8 @@ from app.calculos.modelos_parametro import (
 # Espejo de la semilla de la migración d5f1a83c62e7. Ver el docstring.
 _RESPALDO = {
     "neutro": {
-        "lluvia_efectiva": 0.50, "perdida_temperatura": 0.10,
+        "lluvia_efectiva": 0.50, "longitud_tuberia_m": 24.0,
+        "diametro_tuberia_pulg": 2.0, "accesorios_te": 1.0, "perdida_temperatura": 0.10,
         "perdida_espectral": 0.03, "perdida_suciedad": 0.10,
         "perdida_ohmica": 0.01, "perdida_controlador": 0.03,
         "eta_bomba": 0.30, "eta_transporte": 0.80,
@@ -32,7 +33,8 @@ _RESPALDO = {
         "eficiencia_riego": 0.00,
     },
     "estudio": {
-        "lluvia_efectiva": 0.90, "perdida_temperatura": 0.10,
+        "lluvia_efectiva": 0.90, "longitud_tuberia_m": 24.0,
+        "diametro_tuberia_pulg": 2.0, "accesorios_te": 1.0, "perdida_temperatura": 0.10,
         "perdida_espectral": 0.03, "perdida_suciedad": 0.04,
         "perdida_ohmica": 0.01, "perdida_controlador": 0.03,
         "eta_bomba": 0.30, "eta_transporte": 0.80,
@@ -45,10 +47,31 @@ _RESPALDO = {
 }
 
 
+# El escenario 'estudio' es el de los supuestos OPTIMISTAS del informe de
+# Valladolid, y se le ha llamado de las dos formas en las conversaciones
+# de diseño. Que un nombre u otro cambie el resultado en silencio es una
+# trampa: `escenario_valido` manda lo desconocido al neutro, así que
+# pedir 'optimista' devolvía el prudente sin avisar. Se acepta como
+# sinónimo, y 'pesimista' igual para el neutro por la misma razón.
+ALIAS_ESCENARIO = {
+    "optimista": "estudio",
+    "informe": "estudio",
+    "pesimista": "neutro",
+    "prudente": "neutro",
+}
+
+
 def escenario_valido(escenario: str | None) -> str:
     """Un escenario desconocido cae al neutro en vez de reventar: llega de
-    la query string, o sea de fuera."""
-    return escenario if escenario in ESCENARIOS else ESCENARIO_POR_DEFECTO
+    la query string, o sea de fuera.
+
+    Los sinónimos de `ALIAS_ESCENARIO` sí se respetan: 'optimista' es el
+    del estudio, no el neutro.
+    """
+    if escenario in ESCENARIOS:
+        return escenario
+    clave = (escenario or "").strip().lower()
+    return ALIAS_ESCENARIO.get(clave, ESCENARIO_POR_DEFECTO)
 
 
 def cargar(escenario: str | None = None) -> dict:
