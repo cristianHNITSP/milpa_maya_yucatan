@@ -565,6 +565,48 @@ class EnlaceProducto(db.Model):
             return True
         return self.descuento_vigente_hasta >= date.today()
 
+    # Una URL no sostiene un precio cuando no lleva al producto: ni el
+    # sistema puede verificarlo ahí ni la persona que hace clic puede
+    # comprobarlo. Se descarta por lo que la URL ES, no por lo que le
+    # falta — buscar marcas de "ficha" daba falsos positivos con tiendas
+    # que cuelgan el producto de la raíz, como tmsmx.com, cuya ficha sí
+    # trae precio y especificaciones completas.
+    _MARCAS_BUSQUEDA = ("?s=", "?k=", "?q=", "/s?", "/search", "/buscar")
+    _MARCAS_LISTADO = ("/collections/", "/catalogo/", "/categoria/",
+                       "/category/", "/marcas", "/c/", "/tienda/categoria")
+
+    def enlace_es_ficha(self) -> bool:
+        """¿La URL lleva al producto, o a una lista donde hay que buscarlo?"""
+        url = (self.url or "").lower().rstrip("/")
+        if not url:
+            return False
+        if any(m in url for m in self._MARCAS_BUSQUEDA):
+            return False
+        if any(m in url for m in self._MARCAS_LISTADO):
+            # Salvo que además traiga la ficha colgando del listado.
+            if "/product" not in url and "/producto" not in url:
+                return False
+        # Solo el dominio: la portada de la tienda.
+        camino = url.split("://", 1)[-1].split("/", 1)
+        return len(camino) > 1 and bool(camino[1])
+
+    def calidad_precio(self) -> str:
+        """De cuánto se puede fiar uno de este precio.
+
+        Nace de una revisión con las páginas delante: de 32 enlaces, 19 no
+        eran fichas de producto, y en dos tiendas comprobadas —Comegasa y
+        Novusred— la página enlazada no publica precio ninguno. Aun así el
+        selector elige por MÍNIMO precio, así que un número de relleno no
+        es solo feo en la propuesta: cambia qué equipo se recomienda.
+
+            verificado   se leyó en su ficha, y consta cuándo
+            por_revisar  el enlace es ficha, pero nadie lo ha comprobado
+            sin_respaldo el enlace no lleva al producto: no hay dónde mirar
+        """
+        if self.precio_verificado_en is not None:
+            return "verificado"
+        return "por_revisar" if self.enlace_es_ficha() else "sin_respaldo"
+
     def precio_lista(self) -> float | None:
         """Lo que costaría sin la oferta.
 
@@ -609,6 +651,10 @@ class EnlaceProducto(db.Model):
             # descuento se lee de un vistazo.
             "precio_lista_mxn": self.precio_lista(),
             "nota": self.nota,
+            # Derivados, no guardados: dependen de la URL y de la fecha de
+            # hoy, así que guardarlos quedaría obsoleto solo.
+            "enlace_es_ficha": self.enlace_es_ficha(),
+            "calidad_precio": self.calidad_precio(),
             # Calculado, no guardado: depende de la fecha de HOY, así que
             # guardarlo quedaría obsoleto solo.
             "descuento_vigente": vigente,
