@@ -428,3 +428,36 @@ def test_la_fraccion_mojada_sale_de_la_geometria():
     # Sin medir no se inventa: manda lo que haya capturado.
     assert fraccion_mojada(P(None, 0.40)) is None
     assert fraccion_mojada(P(0.75, None)) is None
+
+
+def test_el_aspersor_de_mas_alcance_puede_ser_el_peor():
+    """Medido: llegar más lejos también es tragar más agua.
+
+    Con la bomba como límite —no la superficie— el emisor grande sale
+    más caro Y con más sectores. Es el tercer caso en este motor del
+    mismo error: optimizar una pieza sin mirar lo que le hace al resto.
+    """
+    from app.calculos.tuberia import distribucion
+
+    grande = {"material": "aspersor", "activo": True, "alcance_m": 12.2,
+              "caudal_lph": 2700.0, "traslape": 0.60, "precio_mxn": 512.50,
+              "modelo": "ASP-1BR"}
+    chico = {"material": "aspersor", "activo": True, "alcance_m": 10.8,
+             "caudal_lph": 1590.0, "traslape": 0.60, "precio_mxn": 305.00,
+             "modelo": "ASP-3/4BR"}
+    r = distribucion([grande, chico], area_ha=0.5, separacion_cintas_m=0.75,
+                     caudal_bomba_m3h=4.374, metodo_riego="aspersion")
+    assert r["emisor"]["modelo"] == "ASP-3/4BR"
+    assert r["costo_mxn"] < 512.50 * 24        # más barato que el grande
+    assert r["sectores"] < 15                  # y con menos sectores
+
+
+def test_la_cinta_no_se_le_cobra_a_la_aspersion():
+    """Una propuesta de aspersión venía con 6 667 m de cinta de goteo."""
+    from app.calculos.tuberia import distribucion
+    cinta = {"material": "cinta_goteo", "activo": True, "precio_mxn": 3195.0,
+             "longitud_tramo_m": 3050, "precio_por_metro_mxn": 1.047}
+    assert distribucion([cinta], area_ha=0.5, separacion_cintas_m=0.75,
+                        metodo_riego="aspersion") is None
+    assert distribucion([cinta], area_ha=0.5, separacion_cintas_m=0.75,
+                        metodo_riego="goteo") is not None
