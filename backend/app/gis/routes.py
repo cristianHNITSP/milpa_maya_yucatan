@@ -274,6 +274,44 @@ def actualizar_parcela(parcela_id: int):
         parcela.ciclo_riego = data.get("ciclo_riego")
     if "estado_parcela" in data:
         parcela.estado_parcela = data.get("estado_parcela")
+
+    # ── Lo que el cálculo necesita saber de la parcela ──────────────────
+    # Validado aquí y no solo por el CHECK de la base: un 400 con el motivo
+    # es más útil que un 500 con una violación de restricción.
+    if "fecha_siembra" in data:
+        crudo = data.get("fecha_siembra")
+        if not crudo:
+            parcela.fecha_siembra = None
+        else:
+            from datetime import date as _date
+            try:
+                parcela.fecha_siembra = _date.fromisoformat(str(crudo))
+            except ValueError:
+                return jsonify({
+                    "error": "fecha_siembra debe ser una fecha ISO (AAAA-MM-DD)",
+                }), 400
+    if "criterio_riego" in data:
+        criterio = (data.get("criterio_riego") or "").strip()
+        if criterio not in ("reposicion_total", "auxilio"):
+            return jsonify({
+                "error": "criterio_riego debe ser 'reposicion_total' o 'auxilio'",
+            }), 400
+        parcela.criterio_riego = criterio
+    if "fraccion_riego" in data:
+        crudo = data.get("fraccion_riego")
+        if crudo is None:
+            parcela.fraccion_riego = None
+        else:
+            try:
+                fraccion = float(crudo)
+            except (TypeError, ValueError):
+                return jsonify({"error": "fraccion_riego debe ser un número"}), 400
+            if not (0 < fraccion <= 1):
+                return jsonify({
+                    "error": "fraccion_riego va entre 0 y 1: es qué parte del "
+                             "déficit se repone",
+                }), 400
+            parcela.fraccion_riego = fraccion
     if "expandidas" in data:
         parcela.rejilla_meta = {"expandidas": data.get("expandidas", [])}
 
