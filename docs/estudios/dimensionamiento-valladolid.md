@@ -224,3 +224,118 @@ Pero la decisión es del agricultor y ahora tiene los dos números.
   automática y no tengo su caudal ni su rango FV confirmados. No se dio de
   alta: una bomba sin rango FV pasaría todos los filtros por omisión, que
   es peor que no tenerla.
+
+---
+
+## 9. El presupuesto completo, ya con lo que faltaba
+
+El informe de arriba cotizaba cinco renglones. Faltaba el riego mismo: la
+`tuberia` que se cotizaba eran los 24 m de **conducción** del pozo a la
+parcela, y dentro de la parcela no había nada.
+
+### Los cuatro sistemas
+
+| | 0.5 ha neutro | 0.5 ha optimista | 1600 m² neutro | 1600 m² optimista |
+|---|---:|---:|---:|---:|
+| Agua m³/día | 22.74 | 17.67 | 7.28 | 5.65 |
+| CDT m | 43.41 | 43.10 | 43.66 | 43.26 |
+| Potencia FV | 2.381 kWp | 1.722 kWp | 0.766 kWp | 0.553 kWp |
+| Área de panel | 11.94 m² | 9.56 m² | 4.78 m² | 4.78 m² |
+| Peso del arreglo | 131.5 kg | 105.2 kg | 52.6 kg | 52.6 kg |
+| Bomba | HYUNDAI HYWP1500 | HYWP1500 | HYWP500G | HYWP500G |
+| Paneles | 5 × TRINA 505 W | 4 × TRINA 505 W | 2 × TRINA 505 W | 2 × TRINA 505 W |
+| Controlador | VEIKONG VFD500-20T00150-PV | ídem | EPEVER IP2000-21PLUS | ídem |
+| Conducción | Amanco 2″ × 4 | 2″ × 4 | Cresco 1¼″ × 4 | 1¼″ × 4 |
+| **Bomba** | $4,540.00 | $4,540.00 | $2,682.00 | $2,682.00 |
+| **Paneles** | $15,514.95 | $12,411.96 | $6,205.98 | $6,205.98 |
+| **Controlador** | $7,177.81 | $7,177.81 | $4,500.00 | $4,500.00 |
+| **Conducción** | $1,111.68 | $1,111.68 | $519.60 | $519.60 |
+| **Cinta de goteo** | $9,585.00 | $9,585.00 | $3,195.00 | $3,195.00 |
+| **Montaje** | $7,000.00 | $3,600.00 | $2,800.00 | $1,800.00 |
+| **TOTAL** | **$44,929.44** | **$35,231.45** | **$19,902.58** | **$18,902.58** |
+
+Inclinación del arreglo: **15°** (neutro) / 20° (optimista). Yucatán está a
+20-21° N y las estructuras comerciales se venden con 15, 20 o 30 grados
+fijos, así que no es un número inventado: es un ángulo que se compra hecho.
+
+### La tubería, que antes no existía como producto
+
+Todo el catálogo de riego, con precio verificado y su tienda:
+
+| Material | Producto | $/m o pieza | Tienda |
+|---|---|---:|---|
+| PVC RD-26 1″ | 25.0 mm | $22.19/m | Bedon |
+| PVC RD-26 1¼″ | 31.75 mm | $21.65/m | Casa Myers |
+| PVC RD-26 1½″ | 38.1 mm | $30.03/m | Casa Myers |
+| PVC RD-26 2″ | 51.0 mm | $46.32/m | Casa Myers |
+| PVC RD-26 3″ | 76.2 mm | $103.94/m | Casa Myers |
+| PVC RD-26 4″ | 101.6 mm | $175.26/m | Casa Myers |
+| Poliducto 1″ | rollo 100 m | $17.84/m | Torke |
+| Cinta de goteo | Bluedrip 3 050 m | $1.05/m | Ferrepat |
+| Aspersor | Truper ASP-3/4BR | $305.00 | El Ferretero, Mundo Tool, Home Depot |
+| Aspersor | Truper ASP-1BR | $512.50 | El Ferretero, Home Depot |
+| Estructura | Riel Aluminex 4.2 m | $36.00 USD | CITSolar |
+
+**11 de 11 productos activos con precio verificado.** El riel se publica en
+dólares y así se guarda, con su moneda en el enlace: no se convierte a un
+tipo de cambio que nadie ha fijado.
+
+Un precio se rechazó **con prueba**: DepotMX lista el PVC de 1½″ a
+$2,957.83 y su propia ficha dice que pesa 4.8 kg — son $616 por kilo de PVC
+cuando el material va a ~$55. No es diferencia de tienda, el número está
+mal. Queda documentado en la migración para que nadie lo cargue mañana
+creyendo que encontró una fuente.
+
+### Aspersión
+
+Le faltaba todo: el reparto elegía cualquier producto de cinta sin mirar el
+método, así que una propuesta de aspersión venía con 6 667 m de cinta de
+goteo. Ahora los emisores se describen por lo que entregan —`caudal_lph` y
+`alcance_m`— y el conteo sale de geometría:
+
+    marco = alcance × 2 × traslape     →   piezas = superficie / marco²
+
+El caudal y el alcance **dependen de la presión**: el ASP-3/4BR va de
+1 300 L/h y 10 m a 30 PSI hasta 2 550 y 14 m a 90. Se guardan los valores a
+**42.6 PSI** —los 30 m de columna que declara `metodo_riego.aspersion`—
+interpolados, y la fuente lo dice.
+
+### Los tres errores de la misma familia
+
+El motor tenía, en tres lugares distintos, el mismo defecto: optimizar una
+pieza sin mirar lo que le hace a la de al lado.
+
+| Dónde | Qué elegía mal | Costo del error |
+|---|---|---:|
+| Bomba contra potencia requerida, no instalada | GRUNDFOS de 9 m³/h para un sistema de 1.4 | $62,973 → $24,780 |
+| Panel sin ver qué bomba deja entrar | el módulo barato forzaba la bomba cara | $59,605 → $15,188 |
+| Aspersor de mayor alcance | llegar más lejos es tragar más agua | $12,300 → $9,150 |
+
+Los tres tienen prueba de regresión.
+
+### Alcance del sistema
+
+Cultivos activos: **maíz, frijol y calabaza**. Métodos: **goteo y
+aspersión**. Los demás desactivados, no borrados. El mecate (20 × 20 m)
+entró como parámetro: media hectárea son 12.5 mecates y la parcela de
+Valladolid, 4.
+
+### Dónde viven los datos
+
+`backend/app/data/` — el gemelo del `pages/data/` del frontend — con la
+regla escrita: **si alguien podría querer cambiarlo sin tocar código, va a
+la base, no ahí**. Solo quedan física (`fisica.py`), respaldos de último
+recurso (`riego.py`) y umbrales de operación del software
+(`operacion.py`). Precedencia siempre: parcela > tabla de parámetros >
+código.
+
+### Lo que sigue abierto
+
+- **Medir la parcela**: separación entre cintas y ancho de banda húmeda.
+  Son dos números y una cinta métrica, y cierran la última discrepancia
+  grande con el informe.
+- **Los cuatro Solarever sin precio**: Solarever no publica lista y PGI ya
+  no lista la marca.
+- **El caudal de la KOLOS4-60-150-11**: Connera no publica la curva.
+- **Estructura solo en línea**: no se halló mostrador en Mérida.
+- **Poliducto de 2″ retirado**: las dos URLs de Torke dan 404.
