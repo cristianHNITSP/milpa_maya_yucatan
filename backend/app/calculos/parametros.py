@@ -27,6 +27,7 @@ _RESPALDO = {
         "perdida_ohmica": 0.01, "perdida_controlador": 0.03,
         "eta_bomba": 0.30, "eta_transporte": 0.80,
         "abatimiento_pozo_m": 1.00, "kp_cubeta": 0.85,
+        "costo_montaje_por_panel_mxn": 1400.0,
         # 0 = no impone ninguna; se usa la del método de riego.
         "eficiencia_riego": 0.00,
     },
@@ -36,6 +37,7 @@ _RESPALDO = {
         "perdida_ohmica": 0.01, "perdida_controlador": 0.03,
         "eta_bomba": 0.30, "eta_transporte": 0.80,
         "abatimiento_pozo_m": 1.00, "kp_cubeta": 0.85,
+        "costo_montaje_por_panel_mxn": 900.0,
         # El informe no divide entre la eficiencia del riego: asume que el
         # 100 % del agua bombeada llega a la planta.
         "eficiencia_riego": 1.00,

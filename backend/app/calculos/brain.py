@@ -284,6 +284,11 @@ def dimensionar_proyecto(
         carga_requerida_m=cdt,
         caudal_requerido_m3h=res_critico["caudal_m3_h"],
         profundidad_pozo_m=profundidad_pozo_m,
+        # Para que el panel elegido sea el que abarata el ARREGLO, no el
+        # módulo suelto: ocho paneles chicos salen más caros que cinco
+        # grandes aunque el chico cueste menos por watt.
+        costo_montaje_por_panel_mxn=float(
+            parametros.get("costo_montaje_por_panel_mxn") or 0.0),
     )
 
     # 6. Estructura de Respuesta Unificada
@@ -320,6 +325,8 @@ def dimensionar_proyecto(
             "perdida_suciedad": parametros["perdida_suciedad"],
             "eta_bomba": parametros["eta_bomba"],
             "eta_transporte": parametros["eta_transporte"],
+            "costo_montaje_por_panel_mxn": parametros.get(
+                "costo_montaje_por_panel_mxn"),
             "fraccion_riego": fraccion_riego,
             "kc": "curva fenológica" if usa_curva else f"fijo {kc}",
             "eficiencia_riego": eficiencia_riego,
