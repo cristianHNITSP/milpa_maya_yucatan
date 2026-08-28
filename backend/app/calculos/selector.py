@@ -160,12 +160,20 @@ REGLAS_BOMBA: list[Clausula] = [
     # Regla 4 — caudal: la bomba tiene que poder ENTREGAR el volumen del
     # día dentro de las horas de sol, que es la premisa de todo el sistema.
     #
-    # Es la regla del informe de Valladolid: cruzar el caudal de diseño
-    # contra la carga en la curva del fabricante. Aquí solo se puede
-    # comprobar cuando el catálogo trae `caudal_max_m3h`; hoy ninguna de las
-    # 26 bombas lo tiene, así que la regla deja pasar a las que no lo
-    # declaran en vez de vaciar la lista. En cuanto se llene el dato empieza
-    # a filtrar sola, sin tocar nada más.
+    # NECESARIA PERO NO SUFICIENTE, y conviene tenerlo claro. El
+    # `caudal_max_m3h` del catálogo es el caudal al MÍNIMO de carga, o sea
+    # el máximo de la curva: la KOLOS3-47-40-4 da 46 L/min a 5 mca y 5 L/min
+    # a 45 mca, nueve veces menos. Así que una bomba cuyo máximo ya está por
+    # debajo de lo que hace falta seguro que no sirve —y esta regla la
+    # descarta—, pero una por encima puede seguir sin servir a la carga del
+    # proyecto.
+    #
+    # Descartar lo imposible sin afirmar que lo demás alcanza es lo honesto
+    # con el dato que hay. Afirmarlo pide la curva completa del fabricante,
+    # dos o tres puntos por modelo, que es el paso siguiente.
+    #
+    # Las que no declaran caudal pasan (hoy 20 de 26): vaciar la lista sería
+    # peor que dejar pasar, y el dato se está llenando modelo por modelo.
     Clausula(
         "caudal_alcanza",
         lambda b, ctx: (
