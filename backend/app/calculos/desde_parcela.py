@@ -141,7 +141,12 @@ def contexto(parcela: Parcela) -> dict:
         # Si la parcela declara su geometría de riego, la fracción se
         # CALCULA. Ver `fraccion_mojada`: un número medido con cinta
         # métrica vale más que uno tecleado.
-        medida = fraccion_mojada(parcela)
+        #
+        # Solo en GOTEO: la geometría de cintas no existe en aspersión,
+        # que moja toda la superficie. Aplicarla ahí daría una fracción
+        # menor que 1 sin que nada la justifique.
+        clave_riego = parcela.metodo_riego.clave if parcela.metodo_riego else None
+        medida = fraccion_mojada(parcela) if clave_riego == "goteo" else None
         if medida is not None:
             fraccion, origen_fraccion = medida, "geometria"
         elif parcela.fraccion_riego:

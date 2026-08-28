@@ -1010,9 +1010,20 @@ def _señas_de_tuberia(t) -> list[str]:
     """
     señas = []
     material = {"pvc": "pvc", "pead": "polietileno", "poliducto": "poliducto",
-                "manguera": "manguera", "cinta_goteo": "cinta de goteo"}
+                "manguera": "manguera", "cinta_goteo": "cinta de goteo",
+                "aspersor": "aspersor"}
     if t.material:
         señas.append(material.get(t.material, t.material))
+    # Los EMISORES no se identifican por diámetro y clase de presión sino
+    # por lo que entregan: una cinta se pide por su separación de goteros
+    # y su rollo, un aspersor por su alcance. Buscar "1/2 pulgadas RD-26"
+    # de un aspersor no encontraría nada.
+    if t.material in ("cinta_goteo", "aspersor"):
+        if t.caudal_lph:
+            señas.append(f"{float(t.caudal_lph):g} l/h")
+        if t.alcance_m and float(t.alcance_m) > 0:
+            señas.append(f"{float(t.alcance_m):g} m")
+        return señas
     if t.diametro_nominal_pulg is not None:
         pulg = float(t.diametro_nominal_pulg)
         # 1.25 se anuncia como "1 1/4", no como "1.25".

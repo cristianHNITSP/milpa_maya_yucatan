@@ -519,6 +519,7 @@ def seleccionar_componentes(
     profundidad_pozo_m: float = 0.0,
     costo_montaje_por_panel_mxn: float = 0.0,
     conduccion: dict | None = None,
+    distribucion: dict | None = None,
 ) -> dict:
     """
     Motor de selección lógica y comercial completo.
@@ -589,12 +590,16 @@ def seleccionar_componentes(
     costo_paneles = float(panel.get("precio_mxn") or 0) * (num_paneles or 1) if panel else 0.0
     costo_controlador = float(controlador.get("precio_mxn") or 0) if controlador else 0.0
     costo_tuberia = float((conduccion or {}).get("costo_mxn") or 0.0)
+    # La cinta dentro de la parcela. Era el renglón más grande de los que
+    # faltaban: el presupuesto cotizaba los 24 m del pozo a la parcela y
+    # nada de lo que va dentro.
+    costo_distribucion = float((distribucion or {}).get("costo_mxn") or 0.0)
     # El montaje de los módulos ya se usaba para ELEGIR el panel pero no
     # se sumaba al presupuesto, así que el total mentía por lo mismo.
     costo_montaje = float(costo_montaje_por_panel_mxn or 0) * (num_paneles or 0)
 
     costo_total_mxn = (costo_bomba + costo_paneles + costo_controlador
-                       + costo_tuberia + costo_montaje)
+                       + costo_tuberia + costo_distribucion + costo_montaje)
 
     # Opciones que CUMPLEN, no una recomendación. `bomba`/`panel` siguen
     # siendo la más barata de cada lista y sirven para poner un número en
@@ -620,6 +625,8 @@ def seleccionar_componentes(
             "paneles_mxn": round(costo_paneles, 2),
             "controlador_mxn": round(costo_controlador, 2),
             "tuberia_mxn": round(costo_tuberia, 2),
+            # Cinta de goteo o aspersores, según el método.
+            "distribucion_mxn": round(costo_distribucion, 2),
             "montaje_mxn": round(costo_montaje, 2),
             "total_mxn": round(costo_total_mxn, 2),
         },
