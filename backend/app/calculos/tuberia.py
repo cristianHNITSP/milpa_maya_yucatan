@@ -75,9 +75,22 @@ def tramos_necesarios(longitud_m: float, longitud_tramo_m: float) -> int:
     return math.ceil(float(longitud_m) / float(longitud_tramo_m))
 
 
+# Lo que sirve para CONDUCIR del pozo a la parcela. Es una lista corta y
+# hace falta: sin ella el selector eligió una manguera plana porque era
+# la más barata por metro ($13.40 contra $46.32 del PVC de 2"), y una
+# manguera plana se aplana cuando se vacía, va tendida en superficie y no
+# se entierra. Cumplía el diámetro y la velocidad —lo único que la regla
+# miraba— y era la respuesta equivocada.
+#
+# La cinta y los aspersores quedan fuera por obvio: reparten, no
+# conducen. La estructura ni siquiera lleva agua.
+MATERIALES_CONDUCCION = ("pvc", "pead", "poliducto")
+
+
 def candidatas(tuberias: list[dict], caudal_m3h: float,
                velocidad_max_m_s: float = VELOCIDAD_MAX_DEFECTO,
-               material: str | None = None) -> list[dict]:
+               material: str | None = None,
+               materiales: tuple[str, ...] = MATERIALES_CONDUCCION) -> list[dict]:
     """Las que mueven ese caudal sin pasarse de velocidad, de menor a
     mayor diámetro. Quien llame decide cuál conviene: para eso hace falta
     saber cuánta energía cuesta la fricción de cada una."""
@@ -88,6 +101,8 @@ def candidatas(tuberias: list[dict], caudal_m3h: float,
         if t.get("descontinuado"):
             continue
         if material and t.get("material") != material:
+            continue
+        if materiales and t.get("material") not in materiales:
             continue
         interior = t.get("diametro_interior_mm")
         if not interior:

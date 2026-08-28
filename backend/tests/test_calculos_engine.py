@@ -408,10 +408,10 @@ def test_los_tramos_son_enteros():
 def test_solo_pasan_las_tuberias_que_mueven_el_caudal():
     from app.calculos.tuberia import candidatas
     tubos = [
-        {"modelo": "1 pulgada", "diametro_interior_mm": 25.0, "activo": True,
-         "precio_mxn": 133.13, "longitud_tramo_m": 6},
-        {"modelo": "2 pulgadas", "diametro_interior_mm": 51.0, "activo": True,
-         "precio_mxn": 277.92, "longitud_tramo_m": 6},
+        {"modelo": "1 pulgada", "material": "pvc", "diametro_interior_mm": 25.0,
+         "activo": True, "precio_mxn": 133.13, "longitud_tramo_m": 6},
+        {"modelo": "2 pulgadas", "material": "pvc", "diametro_interior_mm": 51.0,
+         "activo": True, "precio_mxn": 277.92, "longitud_tramo_m": 6},
     ]
     # 5 m³/h no caben en 1" a 1.5 m/s (admite 2.65) pero sí en 2" (11.03).
     assert [c[2]["modelo"] for c in candidatas(tubos, 5.0, 1.5)] == ["2 pulgadas"]
@@ -475,3 +475,21 @@ def test_la_cinta_no_se_le_cobra_a_la_aspersion():
                         metodo_riego="aspersion") is None
     assert distribucion([cinta], area_ha=0.5, separacion_cintas_m=0.75,
                         metodo_riego="goteo") is not None
+
+
+def test_la_manguera_plana_no_sirve_para_conducir():
+    """Era la más barata por metro y el selector la eligió.
+
+    Cumplía diámetro y velocidad —lo único que la regla miraba— pero una
+    manguera plana se aplana al vaciarse y va tendida en superficie: no
+    es la conducción de un pozo.
+    """
+    from app.calculos.tuberia import candidatas
+    plana = {"modelo": "plana", "material": "manguera", "activo": True,
+             "diametro_interior_mm": 50.8, "precio_mxn": 670.0,
+             "longitud_tramo_m": 50, "precio_por_metro_mxn": 13.40}
+    pvc = {"modelo": "pvc 2", "material": "pvc", "activo": True,
+           "diametro_interior_mm": 51.0, "precio_mxn": 277.92,
+           "longitud_tramo_m": 6, "precio_por_metro_mxn": 46.32}
+    modelos = [c[2]["modelo"] for c in candidatas([plana, pvc], 3.6, 1.5)]
+    assert modelos == ["pvc 2"]
