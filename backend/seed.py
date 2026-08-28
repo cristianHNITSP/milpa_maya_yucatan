@@ -565,10 +565,10 @@ def seed():
     # ── 1. Fuentes climatológicas ────────────────────────────────
     fuentes_data = [
         dict(clave="INIFAP-IRRAD",
-             nombre="Irradiación Solar por Municipio · INIFAP/CNA Yucatán",
+             nombre="Irradiación Solar por Municipio (INIFAP/CNA Yucatán)",
              notas="Promedio histórico HSP (kWh/m²/día) por municipio. SRID 4326."),
         dict(clave="CNA-EVAP",
-             nombre="Evaporación Potencial por Municipio · CNA Yucatán",
+             nombre="Evaporación Potencial por Municipio (CNA Yucatán)",
              notas="Promedio mensual evaporación (mm) por municipio."),
         dict(clave="CNA-POZOS-2004",
              nombre="Monitoreo de Pozos CNA Junio 2004",

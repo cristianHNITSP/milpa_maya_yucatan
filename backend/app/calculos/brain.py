@@ -429,6 +429,7 @@ def dimensionar_proyecto(
         # grandes aunque el chico cueste menos por watt.
         costo_montaje_por_panel_mxn=float(
             parametros.get("costo_montaje_por_panel_mxn") or 0.0),
+        conduccion=conduccion,
     )
 
     # 6. Estructura de Respuesta Unificada

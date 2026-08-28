@@ -518,6 +518,7 @@ def seleccionar_componentes(
     caudal_requerido_m3h: float = 0.0,
     profundidad_pozo_m: float = 0.0,
     costo_montaje_por_panel_mxn: float = 0.0,
+    conduccion: dict | None = None,
 ) -> dict:
     """
     Motor de selección lógica y comercial completo.
@@ -578,11 +579,22 @@ def seleccionar_componentes(
                 break
 
     # 3. Cálculo de Costos
+    #
+    # `conduccion` llega ya cotizada desde brain.py (tramos enteros por el
+    # precio del tramo). Se suma aquí y no allá porque este es el único
+    # lugar donde se arma el total, y dejarla fuera era exactamente el
+    # problema: la propuesta enseñaba un total que no incluía la tubería
+    # que ella misma acababa de elegir.
     costo_bomba = float(bomba.get("precio_mxn") or 0) if bomba else 0.0
     costo_paneles = float(panel.get("precio_mxn") or 0) * (num_paneles or 1) if panel else 0.0
     costo_controlador = float(controlador.get("precio_mxn") or 0) if controlador else 0.0
+    costo_tuberia = float((conduccion or {}).get("costo_mxn") or 0.0)
+    # El montaje de los módulos ya se usaba para ELEGIR el panel pero no
+    # se sumaba al presupuesto, así que el total mentía por lo mismo.
+    costo_montaje = float(costo_montaje_por_panel_mxn or 0) * (num_paneles or 0)
 
-    costo_total_mxn = costo_bomba + costo_paneles + costo_controlador
+    costo_total_mxn = (costo_bomba + costo_paneles + costo_controlador
+                       + costo_tuberia + costo_montaje)
 
     # Opciones que CUMPLEN, no una recomendación. `bomba`/`panel` siguen
     # siendo la más barata de cada lista y sirven para poner un número en
@@ -601,6 +613,16 @@ def seleccionar_componentes(
         "panel": panel,
         "num_paneles": num_paneles,
         "controlador": controlador,
+        # Qué compone el total. Sin el desglose, un presupuesto que no
+        # cuadra no se puede discutir.
+        "costos": {
+            "bomba_mxn": round(costo_bomba, 2),
+            "paneles_mxn": round(costo_paneles, 2),
+            "controlador_mxn": round(costo_controlador, 2),
+            "tuberia_mxn": round(costo_tuberia, 2),
+            "montaje_mxn": round(costo_montaje, 2),
+            "total_mxn": round(costo_total_mxn, 2),
+        },
         "opciones": {
             "bombas": opciones_bomba,
             "paneles": opciones_panel,
