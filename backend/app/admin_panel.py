@@ -22,7 +22,7 @@ Autenticación: reutiliza el mismo JWT en cookies que ya usa el resto de
 la API (login en `/api/auth/login`) — sin sesión ni login propios.
 EXCLUSIVO DE ADMIN, todo el panel (`nivel_minimo` = NIVEL_ADMIN, el
 default de `_AccesoMixin`, sin overrides) — técnico no entra a `/admin`
-en absoluto. El catálogo (Bombas/Paneles/Controladores) sí lo administra
+en absoluto. El catálogo (Bombas/Paneles/Controladores/Tuberías) sí lo administra
 también técnico, pero desde la app Ionic (endpoints REST propios, ver
 `app/catalogo/routes.py` y el frontend), no desde este panel.
 
@@ -154,6 +154,7 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
         from app.audit.models import Auditoria
         from app.catalogo.models import (
             Bomba, Controlador, EnlaceProducto, HistorialPrecio, PanelSolar,
+            Tuberia,
             VersionProducto,
         )
         from app.calculos.modelos_parametro import ParametroIngenieria
@@ -186,6 +187,8 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
              "total": _cuenta(PanelSolar), "pie": "catálogo fotovoltaico"},
             {"nombre": "Controladores", "url": url_for("controlador.index_view"),
              "total": _cuenta(Controlador), "pie": "variadores e inversores"},
+            {"nombre": "Tuberías y cinta", "url": url_for("tuberia.index_view"),
+             "total": _cuenta(Tuberia), "pie": "conducción y riego"},
             {"nombre": "Tiendas", "url": url_for("enlaceproducto.index_view"),
              "total": _cuenta(EnlaceProducto), "pie": "dónde comprar cada producto"},
             {"nombre": "Historial de precios", "url": url_for("historialprecio.index_view"),
@@ -394,6 +397,51 @@ class ControladorAdminView(_AccesoMixin, ModelView):
     column_searchable_list = ["marca", "modelo"]
     column_filters = ["tipo", "activo", "riesgo_stock"]
     column_default_sort = "marca"
+
+
+
+class TuberiaAdminView(_AccesoMixin, ModelView):
+    """Conducción y cinta de goteo.
+
+    Lo que NO tiene esta pantalla, a propósito: un campo de caudal. Una
+    tubería no tiene caudal máximo — tiene un diámetro interior, y el
+    caudal sale de qué velocidad se acepte dentro, que la decide el
+    escenario del cálculo. Ponerlo aquí lo haría parecer una propiedad
+    del producto y congelaría una decisión donde nadie la vería.
+
+    Por lo mismo, el campo obligatorio es `diametro_interior_mm` y no el
+    nominal: un tubo "de 2 pulgadas" mide 51 mm por dentro, y la pérdida
+    por fricción va con la quinta potencia inversa de ESE número.
+    """
+    can_delete = False   # mismo motivo que en las demás del catálogo
+    column_searchable_list = ["marca", "modelo", "clase_presion"]
+    column_filters = ["material", "activo", "riesgo_stock", "descontinuado"]
+    column_default_sort = [("material", False), ("diametro_interior_mm", False)]
+    column_list = [
+        "marca", "modelo", "material", "diametro_nominal_pulg",
+        "diametro_interior_mm", "clase_presion", "longitud_tramo_m",
+        "precio_mxn", "proveedor", "activo", "riesgo_stock", "descontinuado",
+    ]
+    column_labels = {
+        "diametro_nominal_pulg": "Ø nominal (pulg)",
+        "diametro_interior_mm": "Ø INTERIOR (mm)",
+        "longitud_tramo_m": "Tramo / rollo (m)",
+        "precio_mxn": "Precio del tramo",
+        "presion_max_kg_cm2": "Presión máx (kg/cm²)",
+        "rugosidad_mm": "Rugosidad (mm)",
+    }
+    column_descriptions = {
+        "diametro_interior_mm": (
+            "El de adentro, no el del nombre comercial. Es el que entra en "
+            "Darcy-Weisbach."),
+        "longitud_tramo_m": (
+            "Como se vende: 6 m el tubo de PVC, 50 o 100 el rollo de "
+            "poliducto, 3050 el rollo de cinta."),
+        "precio_mxn": (
+            "Del tramo o rollo completo, no del metro. El precio por metro "
+            "se calcula."),
+        "rugosidad_mm": "PVC y polietileno ≈ 0.0015. Solo cambia si la pared no es lisa.",
+    }
 
 
 class EnlaceProductoAdminView(_AccesoMixin, ModelView):
@@ -694,8 +742,8 @@ def init_admin_panel(app):
     from app.calculos.models import ProyectoDimensionamiento
     from app.calculos.modelos_parametro import ParametroIngenieria
     from app.catalogo.models import (
-        Bomba, PanelSolar, Controlador, HistorialPrecio, EnlaceProducto,
-        VersionProducto,
+        Bomba, PanelSolar, Controlador, Tuberia, HistorialPrecio,
+        EnlaceProducto, VersionProducto,
     )
     from app.parcelas.models import Cultivo, MetodoRiego, Parcela
     from app.reportes.models import Reporte
@@ -716,6 +764,7 @@ def init_admin_panel(app):
     admin.add_view(BombaAdminView(Bomba, db.session, name="Bombas", category="Catálogo"))
     admin.add_view(PanelSolarAdminView(PanelSolar, db.session, name="Paneles solares", category="Catálogo"))
     admin.add_view(ControladorAdminView(Controlador, db.session, name="Controladores", category="Catálogo"))
+    admin.add_view(TuberiaAdminView(Tuberia, db.session, name="Tuberías y cinta", category="Catálogo"))
     admin.add_view(EnlaceProductoAdminView(EnlaceProducto, db.session, name="Tiendas", category="Catálogo"))
     admin.add_view(HistorialPrecioAdminView(HistorialPrecio, db.session, name="Historial de precios", category="Catálogo"))
 

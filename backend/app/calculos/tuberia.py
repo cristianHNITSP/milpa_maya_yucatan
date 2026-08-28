@@ -130,3 +130,162 @@ def cotizar(entrada: tuple, caudal_m3h: float, longitud_m: float,
         "velocidad_max_m_s": float(velocidad_max_m_s),
         "sin_precio": precio is None,
     }
+
+
+# ─────────────────────────────────────────────────────────────
+# LA DISTRIBUCIÓN DENTRO DE LA PARCELA
+#
+# Lo de arriba cotiza la CONDUCCIÓN: los metros que van del pozo a la
+# parcela. Dentro de la parcela no había nada, y es el renglón más
+# grande de los que faltaban — para cuatro mecates con cintas cada
+# 0.75 m son 2 133 m de cinta.
+#
+# Los metros se calculan, no se capturan:
+#
+#     metros de cinta = superficie / separación entre cintas
+#
+# Es la MISMA geometría con la que se calcula la fracción mojada. El
+# dato medido en campo sirve para las dos cosas: cuánta agua pide la
+# parcela y cuánta cinta hay que comprar. Capturar los metros aparte
+# sería dejar que los dos números se contradigan.
+#
+# ── La sectorización, que aparece sola ───────────────────────────────
+#
+# Una cinta de 3.33 L/h por metro tendida sobre 2 133 m entrega 7.1 m³/h
+# si se abre entera. La bomba de esa parcela mueve 1.17 m³/h. No caben:
+# hay que regar por sectores.
+#
+# El número de sectores no es un dato que alguien teclee — sale de
+# dividir lo que la cinta pide entre lo que la bomba da. Y es de las
+# cosas que más cambian la operación diaria: no es lo mismo abrir una
+# llave que abrir seis a distintas horas. El informe de Valladolid lo
+# menciona justamente al revés, como un alivio: al reducirse la parcela
+# a 1600 m² con el equipo comprado para media hectárea, pudieron regar
+# todo junto "sin necesidad de dividir el riego por sectores como se
+# había planeado".
+# ─────────────────────────────────────────────────────────────
+
+# Caudal de la cinta cuando su ficha no lo dice. 1 L/h cada 30 cm es el
+# formato más común en México y da 3.33 L/h por metro — el mismo que
+# cita el informe de Valladolid.
+CAUDAL_CINTA_DEFECTO_LPH_M = 3.33
+
+
+def distribucion(componentes: list[dict], area_ha: float,
+                 separacion_cintas_m: float,
+                 caudal_bomba_m3h: float | None = None,
+                 caudal_cinta_lph_m: float = CAUDAL_CINTA_DEFECTO_LPH_M,
+                 metodo_riego: str = "goteo",
+                 traslape: float = 0.60) -> dict | None:
+    """Lo que hay que comprar para repartir el agua DENTRO de la parcela.
+
+    Depende del método, y hay que decirlo porque no decirlo costó caro:
+    la primera versión elegía cualquier producto de material
+    `cinta_goteo` sin mirar con qué se riega, así que una propuesta de
+    ASPERSIÓN venía presupuestada con 6 667 m de cinta de goteo —$9,585
+    de un material que no se iba a usar, y cero de lo que sí hace falta.
+    """
+    if metodo_riego == "aspersion":
+        return _por_aspersion(componentes, area_ha, caudal_bomba_m3h, traslape)
+    if metodo_riego != "goteo":
+        # Manual y microaspersión están desactivados; si vuelven, hay que
+        # decidir qué compran. Devolver la cinta sería repetir el defecto.
+        return None
+    disponibles = [c for c in componentes
+                   if c.get("material") == "cinta_goteo"
+                   and c.get("activo", True) and not c.get("deleted_at")
+                   and not c.get("descontinuado")]
+    if not disponibles or not separacion_cintas_m or float(separacion_cintas_m) <= 0:
+        return None
+
+    area_m2 = float(area_ha) * 10_000.0
+    metros = area_m2 / float(separacion_cintas_m)
+
+    # La más barata por metro de las que hay. A diferencia de la
+    # conducción aquí no hay que comparar contra energía: la cinta no
+    # mete carga al sistema, va casi a presión de emisor.
+    con_precio = [c for c in disponibles if c.get("precio_por_metro_mxn")]
+    elegida = min(con_precio, key=lambda c: c["precio_por_metro_mxn"]) \
+        if con_precio else disponibles[0]
+
+    rollo_m = float(elegida.get("longitud_tramo_m") or 0)
+    rollos = tramos_necesarios(metros, rollo_m) if rollo_m else 0
+    precio = elegida.get("precio_mxn")
+    costo = round(float(precio) * rollos, 2) if precio is not None else None
+
+    # Lo que la cinta entera pediría, contra lo que la bomba da.
+    caudal_cinta_m3h = metros * float(caudal_cinta_lph_m) / 1000.0
+    sectores = None
+    if caudal_bomba_m3h and caudal_bomba_m3h > 0:
+        sectores = max(1, math.ceil(caudal_cinta_m3h / float(caudal_bomba_m3h)))
+
+    return {
+        "metodo": "goteo",
+        "cinta": elegida,
+        "separacion_cintas_m": round(float(separacion_cintas_m), 3),
+        "metros_necesarios": round(metros, 1),
+        "rollos": rollos,
+        "metros_comprados": round(rollos * rollo_m, 1),
+        "costo_mxn": costo,
+        "sin_precio": precio is None,
+        "caudal_cinta_lph_m": float(caudal_cinta_lph_m),
+        # Si se abriera toda la cinta a la vez.
+        "caudal_total_m3h": round(caudal_cinta_m3h, 3),
+        "caudal_bomba_m3h": caudal_bomba_m3h,
+        # Cuántas veces hay que abrir y cerrar para regar la parcela.
+        "sectores": sectores,
+    }
+
+
+def _por_aspersion(componentes: list[dict], area_ha: float,
+                   caudal_bomba_m3h: float | None,
+                   traslape: float) -> dict | None:
+    """Cuántos aspersores y en cuántos sectores.
+
+    El marco sale del alcance del emisor y del traslape: un aspersor no
+    reparte parejo —moja mucho cerca y poco en el borde— así que los
+    círculos tienen que encimarse o quedan zonas secas entre ellos.
+
+        marco = alcance x 2 x traslape
+        aspersores = superficie / marco²
+
+    Se elige el de MAYOR alcance de los disponibles, no el más barato:
+    cada metro de alcance de más ahorra aspersores al cuadrado, y a
+    igualdad de presión de trabajo eso no tiene contrapartida. Con 8 m
+    de radio hacen falta cuatro veces más emisores que con 13.
+    """
+    aspersores = [c for c in componentes
+                  if c.get("material") == "aspersor"
+                  and c.get("activo", True) and not c.get("deleted_at")
+                  and not c.get("descontinuado") and c.get("alcance_m")]
+    if not aspersores:
+        return None
+
+    elegido = max(aspersores, key=lambda a: float(a["alcance_m"]))
+    alcance = float(elegido["alcance_m"])
+    marco_m = alcance * 2.0 * float(traslape)
+    area_m2 = float(area_ha) * 10_000.0
+    piezas = math.ceil(area_m2 / (marco_m ** 2))
+
+    precio = elegido.get("precio_mxn")
+    costo = round(float(precio) * piezas, 2) if precio is not None else None
+
+    caudal_total_m3h = piezas * float(elegido.get("caudal_lph") or 0) / 1000.0
+    sectores = None
+    if caudal_bomba_m3h and caudal_bomba_m3h > 0:
+        sectores = max(1, math.ceil(caudal_total_m3h / float(caudal_bomba_m3h)))
+
+    return {
+        "metodo": "aspersion",
+        "emisor": elegido,
+        "alcance_m": alcance,
+        "traslape": float(traslape),
+        "marco_m": round(marco_m, 2),
+        "piezas": piezas,
+        "costo_mxn": costo,
+        "sin_precio": precio is None,
+        "caudal_emisor_lph": float(elegido.get("caudal_lph") or 0),
+        "caudal_total_m3h": round(caudal_total_m3h, 3),
+        "caudal_bomba_m3h": caudal_bomba_m3h,
+        "sectores": sectores,
+    }

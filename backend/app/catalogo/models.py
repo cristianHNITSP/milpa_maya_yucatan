@@ -84,6 +84,11 @@ class Tuberia(db.Model):
     rugosidad_mm = db.Column(db.Numeric(6, 4), nullable=True)
     longitud_tramo_m = db.Column(db.Numeric(7, 2), nullable=False,
                                  server_default="6")
+    # Un EMISOR no se define por su diámetro sino por lo que entrega y
+    # hasta dónde llega. La cinta de goteo moja donde está (alcance 0);
+    # un aspersor moja un círculo.
+    caudal_lph = db.Column(db.Numeric(8, 2), nullable=True)
+    alcance_m = db.Column(db.Numeric(5, 2), nullable=True)
     precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
 
     proveedor = db.Column(db.String(200), nullable=True)
@@ -134,6 +139,10 @@ class Tuberia(db.Model):
             "rugosidad_mm": (float(self.rugosidad_mm)
                              if self.rugosidad_mm is not None else None),
             "longitud_tramo_m": float(self.longitud_tramo_m),
+            "caudal_lph": (float(self.caudal_lph)
+                           if self.caudal_lph is not None else None),
+            "alcance_m": (float(self.alcance_m)
+                          if self.alcance_m is not None else None),
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
             "precio_por_metro_mxn": self.precio_por_metro(),
             # Derivado, no guardado. Viaja con la velocidad que lo produjo

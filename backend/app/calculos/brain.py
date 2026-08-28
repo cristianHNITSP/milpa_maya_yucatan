@@ -27,7 +27,7 @@ from app.calculos.queries import profundidad_de_municipio
 from app.calculos.selector import seleccionar_componentes
 from app.calculos.tuberia import (
     candidatas as tuberias_candidatas, cotizar as cotizar_tuberia,
-    VELOCIDAD_MAX_DEFECTO,
+    distribucion as calcular_distribucion, VELOCIDAD_MAX_DEFECTO,
 )
 from app.catalogo.models import Bomba, PanelSolar, Controlador, Tuberia
 
@@ -149,6 +149,7 @@ def dimensionar_proyecto(
     longitud_tuberia_m: Optional[float] = None,
     diametro_tuberia_pulg: Optional[float] = None,
     accesorios: Optional[dict] = None,
+    separacion_cintas_m: Optional[float] = None,
     fecha_siembra=None,
     etapas_cultivo: Optional[dict] = None,
 ) -> dict:
@@ -411,6 +412,17 @@ def dimensionar_proyecto(
     controladores = [c.to_dict() for c in Controlador.query.filter_by(activo=True).filter(Controlador.deleted_at.is_(None), Controlador.descontinuado.is_(False)).all()]
 
 
+    # La distribución dentro de la parcela: la cinta. Va después del
+    # mes crítico porque necesita el caudal, y antes de la selección
+    # porque su costo entra al total.
+    separacion = (separacion_cintas_m if separacion_cintas_m is not None
+                  else float(parametros.get("separacion_cintas_defecto_m") or 0.75))
+    reparto = calcular_distribucion(
+        tuberias, area_ha=area_ha, separacion_cintas_m=separacion,
+        caudal_bomba_m3h=res_critico["caudal_m3_h"],
+        metodo_riego=metodo.get("clave") or tipo_riego,
+        traslape=float(parametros.get("traslape_aspersion") or 0.60))
+
     seleccion = seleccionar_componentes(
         bombas=bombas,
         paneles=paneles,
@@ -430,6 +442,7 @@ def dimensionar_proyecto(
         costo_montaje_por_panel_mxn=float(
             parametros.get("costo_montaje_por_panel_mxn") or 0.0),
         conduccion=conduccion,
+        distribucion=reparto,
     )
 
     # 6. Estructura de Respuesta Unificada
@@ -466,6 +479,9 @@ def dimensionar_proyecto(
         # Qué conducción hace falta y cuánto cuesta. La fricción ya se
         # calculaba, pero la tubería no era algo que se pudiera comprar.
         "conduccion": conduccion,
+        # La cinta dentro de la parcela, y en cuántos sectores
+        # hay que regarla para que la bomba alcance.
+        "distribucion": reparto,
         # Con qué supuestos se calculó todo esto. Sin este bloque, dos
         # resultados distintos del mismo caso no se pueden explicar.
         "supuestos": {
