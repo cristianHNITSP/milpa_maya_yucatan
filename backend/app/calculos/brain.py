@@ -315,6 +315,12 @@ def dimensionar_proyecto(
             "potencia_fv_kwp": round(pfv_kwp, 3),
             "demanda_max_m3_dia": round(mes_critico.demanda_m3 / 30, 2),
             "eficiencia_panel": round(eta_panel, 4),
+            # El arreglo que de verdad se monta, que es contra el que se
+            # elige la bomba: los paneles vienen en piezas enteras.
+            "potencia_fv_instalada_kwp": (
+                round(seleccion["num_paneles"]
+                      * float(seleccion["panel"]["potencia_w"]) / 1000.0, 3)
+                if seleccion.get("num_paneles") and seleccion.get("panel") else None),
         },
         # Con qué supuestos se calculó todo esto. Sin este bloque, dos
         # resultados distintos del mismo caso no se pueden explicar.

@@ -310,3 +310,29 @@ def test_sin_costo_de_montaje_vuelve_el_criterio_de_antes():
     paneles = [_panel("ERDM", 310, 1837.70, enlaces=VENDIDO),
                _panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
     assert seleccionar_panel(paneles, {"pfv_kwp": 2.382})["marca"] == "ERDM"
+
+
+def test_la_bomba_se_elige_contra_el_arreglo_QUE_SE_MONTA():
+    """No contra la potencia requerida: los paneles vienen en piezas enteras.
+
+    El caso medido de la parcela de 1600 m² de Valladolid — 0.749 kWp
+    requeridos, 2 x 400 W = 0.800 kWp instalados. Con 0.749 la bomba
+    barata queda fuera por 51 W.
+    """
+    from app.calculos.selector import seleccionar_componentes
+    paneles = [_panel("ERDM", 400, 3021.35, enlaces=VENDIDO)]
+    bombas = [
+        {"marca": "KOLOSAL", "modelo": "KOLOS3-47-40-4", "activo": True,
+         "fv_min_kwp": 0.80, "fv_max_kwp": 2.00, "carga_max_m": 45.0,
+         "caudal_max_m3h": 2.76, "precio_mxn": 10436.98, "enlaces": VENDIDO},
+        {"marca": "GRUNDFOS", "modelo": "40 SQF 5", "activo": True,
+         "fv_min_kwp": 0.50, "fv_max_kwp": 2.50, "carga_max_m": 100.0,
+         "caudal_max_m3h": 9.09, "precio_mxn": 45630.00, "enlaces": VENDIDO},
+    ]
+    r = seleccionar_componentes(
+        bombas=bombas, paneles=paneles, controladores=[],
+        potencia_hidraulica_w=500.0, potencia_fv_kwp=0.749,
+        carga_requerida_m=42.67, caudal_requerido_m3h=1.37,
+    )
+    assert r["num_paneles"] == 2                    # 2 x 400 W = 0.800 kWp
+    assert r["bomba"]["marca"] == "KOLOSAL"         # entra por los 800 W reales
