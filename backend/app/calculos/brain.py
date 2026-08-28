@@ -173,6 +173,10 @@ def dimensionar_proyecto(
     )
 
     temp_resultados: list[dict] = []
+    # Cuántas Te se asumen si la parcela no lista sus accesorios.
+    accesorios_por_defecto = {"te": int(
+        parametros.get("accesorios_te") or ACCESORIOS_DEFECTO.get("te", 1))}
+
     for d in datos_clima:
         kc_mes = (
             kc_del_mes(d.mes, fecha_siembra, etapas_cultivo)
@@ -186,13 +190,20 @@ def dimensionar_proyecto(
         )
         # Caudal de diseño: el volumen del día repartido en las horas de sol.
         caudal_m3_h = (demanda / 30.0) / d.hsp if d.hsp else 0.0
+        # Precedencia: lo que diga la parcela > la tabla de parámetros >
+        # la constante del código. Los tres valores vivían solo en
+        # `engine.py` y ninguna parcela los declaraba, así que TODO el
+        # estado se dimensionaba con la tubería de Valladolid sin que se
+        # pudiera cambiar sin desplegar.
         perdidas = perdidas_por_friccion(
             caudal_m3_h,
             longitud_m=(longitud_tuberia_m if longitud_tuberia_m is not None
-                        else LONGITUD_TUBERIA_DEFECTO),
+                        else float(parametros.get("longitud_tuberia_m")
+                                   or LONGITUD_TUBERIA_DEFECTO)),
             diametro_pulg=(diametro_tuberia_pulg if diametro_tuberia_pulg is not None
-                           else DIAMETRO_TUBERIA_DEFECTO_PULG),
-            accesorios=accesorios,
+                           else float(parametros.get("diametro_tuberia_pulg")
+                                      or DIAMETRO_TUBERIA_DEFECTO_PULG)),
+            accesorios=accesorios if accesorios else accesorios_por_defecto,
             factores_k=tabla_k,
         )
         cdt_mes = calcular_cdt(
@@ -333,6 +344,19 @@ def dimensionar_proyecto(
             "eta_transporte": parametros["eta_transporte"],
             "costo_montaje_por_panel_mxn": parametros.get(
                 "costo_montaje_por_panel_mxn"),
+            # La conducción con la que se calculó la fricción, y de dónde
+            # salió: sin esto no se puede saber si son los metros de la
+            # parcela o el supuesto por omisión.
+            "tuberia": {
+                "longitud_m": (longitud_tuberia_m if longitud_tuberia_m is not None
+                               else parametros.get("longitud_tuberia_m")),
+                "diametro_pulg": (diametro_tuberia_pulg
+                                  if diametro_tuberia_pulg is not None
+                                  else parametros.get("diametro_tuberia_pulg")),
+                "accesorios": accesorios if accesorios else accesorios_por_defecto,
+                "origen": ("parcela" if longitud_tuberia_m is not None
+                           else "supuesto"),
+            },
             "fraccion_riego": fraccion_riego,
             "kc": "curva fenológica" if usa_curva else f"fijo {kc}",
             "eficiencia_riego": eficiencia_riego,
