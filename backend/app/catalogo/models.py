@@ -477,6 +477,11 @@ class PanelSolar(db.Model):
             "specs_verificadas_en": self.specs_verificadas_en.isoformat() if self.specs_verificadas_en else None,
             "descontinuado": self.descontinuado,
             "num_celdas": self.num_celdas,
+            # Derivado, no guardado: con largo y ancho ya está dicho.
+            # Es lo que hace falta para saber cuánta estructura y cuánto
+            # terreno pide el arreglo, que era lo que no se podía decir.
+            "area_m2": (round(self.largo_mm * self.ancho_mm / 1_000_000, 3)
+                        if self.largo_mm and self.ancho_mm else None),
             "largo_mm": self.largo_mm,
             "ancho_mm": self.ancho_mm,
             "espesor_mm": self.espesor_mm,
