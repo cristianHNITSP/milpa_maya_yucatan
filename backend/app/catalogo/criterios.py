@@ -26,6 +26,16 @@ Los criterios son los que se pidieron explícitamente:
      recomendación de usuarios, de instaladores de la zona o del
      programa técnico. No basta con que la ficha se vea bien.
 
+  5. SURTIDO. Que esté en existencia cuando se busque. Un modelo
+     perfecto que lleva tres visitas agotado no es una opción: es una
+     espera. La rutina de precios lo marca sola (`riesgo_stock`) cuando
+     lo encuentra agotado varias corridas seguidas.
+
+  6. DOS CAMINOS PARA COMPRARLO. Que se pueda conseguir presencial Y en
+     línea, o al menos que conste cuál de los dos. Una ferretería en
+     Mérida sirve al que puede ir; el envío sirve al que está en Peto. Un
+     catálogo con un solo camino deja fuera a la mitad.
+
 Cómo se usan: `evaluar()` devuelve un dictamen con los criterios que
 cumple y los que no. NO decide sola — un producto que falla un criterio
 puede entrar igual si alguien lo justifica por escrito (`justificacion`),
@@ -82,6 +92,8 @@ def evaluar(
     descontinuado: bool = False,
     recomendaciones: int | None = None,
     respaldo_tecnico: bool | None = None,
+    riesgo_stock: bool | None = None,
+    tipos_tienda: list[str] | None = None,
 ) -> Dictamen:
     """Evalúa un candidato. Todo argumento en None significa "no se pudo
     averiguar" y cae en `dudoso`, nunca en `cumple`: dar por bueno lo que
@@ -141,5 +153,33 @@ def evaluar(
             "4-valoracion: sin experiencia de uso documentada — "
             "no descalifica, pero conviene no proponerlo como primera opción"
         )
+
+    # ── 5. Surtido ──────────────────────────────────────────────────────
+    if riesgo_stock is True:
+        d.falla.append(
+            "5-surtido: marcado sin existencias de forma recurrente — "
+            "proponerlo es proponer una espera, no un equipo"
+        )
+    elif riesgo_stock is False:
+        d.cumple.append("5-surtido: en existencia en las últimas revisiones")
+    else:
+        d.dudoso.append("5-surtido: no se ha revisado la existencia")
+
+    # ── 6. Dos caminos para comprarlo ───────────────────────────────────
+    caminos = {t for t in (tipos_tienda or []) if t}
+    if {"presencial", "en_linea"} <= caminos or "ambas" in caminos:
+        d.cumple.append("6-caminos: se consigue presencial y en línea")
+    elif caminos == {"presencial"}:
+        d.dudoso.append(
+            "6-caminos: solo en tienda física — sirve a quien puede ir, "
+            "no a quien está lejos de la plaza"
+        )
+    elif caminos == {"en_linea"}:
+        d.dudoso.append(
+            "6-caminos: solo en línea — sin mostrador donde reclamar si "
+            "llega mal o si falla en garantía"
+        )
+    else:
+        d.dudoso.append("6-caminos: no se averiguó cómo se compra")
 
     return d
