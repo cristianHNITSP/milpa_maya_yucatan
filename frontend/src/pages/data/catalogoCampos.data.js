@@ -129,6 +129,7 @@ export const CAMPOS_TUBERIA = [
             { valor: 'manguera', label: 'Manguera' },
             { valor: 'cinta_goteo', label: 'Cinta de goteo' },
             { valor: 'aspersor', label: 'Aspersor' },
+            { valor: 'estructura', label: 'Estructura de montaje' },
         ],
     },
     {

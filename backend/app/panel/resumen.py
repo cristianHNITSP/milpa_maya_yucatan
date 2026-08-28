@@ -43,17 +43,18 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 
 from app import db
+from app import data as _d
 
 # Cada cuánto lo rehace el worker. Diez minutos porque es la escala a la
 # que cambia lo que el panel enseña: cuántas parcelas hay, cuánta potencia
 # se ha propuesto. Nadie mira un panel esperando ver aparecer una fila.
-MINUTOS_REFRESCO = 10
+MINUTOS_REFRESCO = _d.MINUTOS_REFRESCO_PANEL
 
 # Ventana de gracia antes de recalcular en vivo. Es MAYOR que el periodo
 # del worker a propósito: si fuera igual, el resumen se consideraría
 # vencido justo antes de cada pasada y la petición que cayera en ese hueco
 # pagaría el cálculo entero sin necesidad.
-MINUTOS_VENCIDO = MINUTOS_REFRESCO * 3
+MINUTOS_VENCIDO = _d.MINUTOS_PANEL_VENCIDO
 
 
 def _ahora() -> datetime:

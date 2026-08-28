@@ -3,6 +3,8 @@ Núcleo funcional del módulo de cálculo — SIMDES.
 Refactorizado a "Cerebro Dinámico" bajo paradigma funcional y tipado estricto.
 """
 from __future__ import annotations
+
+from app import data as _d
 import math
 from typing import NamedTuple
 
@@ -18,7 +20,10 @@ from typing import NamedTuple
 #
 # El 367 sí se queda: no es un supuesto, es la conversión entre metros
 # cúbicos por metro de elevación y kilovatios hora — 3600/9.81, física.
-_FACTOR_CONVERSION_KWH: float = 367.0  # m⁴/kWh
+# El valor vive en `app/data/fisica.py` — ver el docstring de
+# `app.data` para por qué. Aquí solo se reexporta con el nombre
+# de siempre, para no romper importaciones ni pruebas.
+_FACTOR_CONVERSION_KWH: float = _d.FACTOR_CONVERSION_KWH
 
 
 class ResultadoAgronomico(NamedTuple):
@@ -146,20 +151,17 @@ def calcular_deficit_hidrico(
 # valores de la instalación de Valladolid, que es la única medida que
 # tenemos: 24 m de manguera de 2" y una unión tipo "Te". Van marcados como
 # supuesto en la propuesta, no como dato.
-LONGITUD_TUBERIA_DEFECTO: float = 24.0
-DIAMETRO_TUBERIA_DEFECTO_PULG: float = 2.0
-ACCESORIOS_DEFECTO: dict[str, int] = {"te": 1}
+LONGITUD_TUBERIA_DEFECTO: float = _d.LONGITUD_TUBERIA_DEFECTO
+DIAMETRO_TUBERIA_DEFECTO_PULG: float = _d.DIAMETRO_TUBERIA_DEFECTO_PULG
+ACCESORIOS_DEFECTO: dict[str, int] = dict(_d.ACCESORIOS_DEFECTO)
 
 # Factor K de pérdida local por accesorio. El 1.7 de la "Te" es el del
 # informe; el resto son los valores habituales de manual.
-FACTOR_K: dict[str, float] = {
-    "te": 1.7, "codo_90": 0.9, "codo_45": 0.4,
-    "valvula_compuerta": 0.2, "valvula_globo": 10.0, "check": 2.5,
-}
+FACTOR_K: dict[str, float] = dict(_d.FACTOR_K)
 
-GRAVEDAD: float = 9.8                    # m/s²
-VISCOSIDAD_CINEMATICA: float = 1e-6      # m²/s, agua a 25 °C
-PULGADA_EN_M: float = 0.0254
+GRAVEDAD: float = _d.GRAVEDAD
+VISCOSIDAD_CINEMATICA: float = _d.VISCOSIDAD_CINEMATICA
+PULGADA_EN_M: float = _d.PULGADA_EN_M
 
 
 def perdidas_por_friccion(
@@ -255,7 +257,7 @@ def calcular_potencia_bombeo(
     eta_bomba: float,
     eta_transporte: float,
     eta_panel: float,
-    dias_mes: int = 30,
+    dias_mes: int = _d.DIAS_MES,
 ) -> tuple[float, float]:
     """Potencia hidráulica (W) y fotovoltaica (kWp) del mes.
 

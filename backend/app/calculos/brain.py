@@ -27,7 +27,8 @@ from app.calculos.queries import profundidad_de_municipio
 from app.calculos.selector import seleccionar_componentes
 from app.calculos.tuberia import (
     candidatas as tuberias_candidatas, cotizar as cotizar_tuberia,
-    distribucion as calcular_distribucion, VELOCIDAD_MAX_DEFECTO,
+    distribucion as calcular_distribucion,
+    estructura as calcular_estructura, VELOCIDAD_MAX_DEFECTO,
 )
 from app.catalogo.models import Bomba, PanelSolar, Controlador, Tuberia
 
@@ -445,6 +446,15 @@ def dimensionar_proyecto(
         distribucion=reparto,
     )
 
+    # Sobre qué van montados los paneles. Va después de la selección
+    # porque necesita saber CUÁL panel y CUÁNTOS: los metros de riel
+    # salen del ancho del módulo, no de un número tecleado.
+    soporte = calcular_estructura(
+        tuberias, seleccion.get("panel"), seleccion.get("num_paneles"),
+        rieles_por_fila=float(parametros.get("rieles_por_fila") or 2.0))
+    if soporte:
+        seleccion["estructura"] = soporte
+
     # 6. Estructura de Respuesta Unificada
     mes_critico = max(resultados_mensuales, key=lambda r: r.potencia_fv_kwp)
     
@@ -482,6 +492,8 @@ def dimensionar_proyecto(
         # La cinta dentro de la parcela, y en cuántos sectores
         # hay que regarla para que la bomba alcance.
         "distribucion": reparto,
+        # El soporte del arreglo: metros de riel, superficie y peso.
+        "estructura": soporte,
         # Con qué supuestos se calculó todo esto. Sin este bloque, dos
         # resultados distintos del mismo caso no se pueden explicar.
         "supuestos": {
@@ -493,6 +505,9 @@ def dimensionar_proyecto(
             "eta_transporte": parametros["eta_transporte"],
             "costo_montaje_por_panel_mxn": parametros.get(
                 "costo_montaje_por_panel_mxn"),
+            "inclinacion_arreglo_grados": parametros.get(
+                "inclinacion_arreglo_grados"),
+            "area_mecate_m2": parametros.get("area_mecate_m2"),
             # La conducción con la que se calculó la fricción, y de dónde
             # salió: sin esto no se puede saber si son los metros de la
             # parcela o el supuesto por omisión.

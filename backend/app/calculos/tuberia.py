@@ -55,9 +55,11 @@ from __future__ import annotations
 
 import math
 
+from app import data as _d
+
 # Sin `velocidad_max_m_s` en los parámetros se usa esto. Mismo criterio
 # que el resto: el código es el último respaldo, no la fuente.
-VELOCIDAD_MAX_DEFECTO = 1.5
+VELOCIDAD_MAX_DEFECTO = _d.VELOCIDAD_MAX_DEFECTO
 
 
 def caudal_admisible_m3h(diametro_interior_mm: float,
@@ -168,7 +170,7 @@ def cotizar(entrada: tuple, caudal_m3h: float, longitud_m: float,
 # Caudal de la cinta cuando su ficha no lo dice. 1 L/h cada 30 cm es el
 # formato más común en México y da 3.33 L/h por metro — el mismo que
 # cita el informe de Valladolid.
-CAUDAL_CINTA_DEFECTO_LPH_M = 3.33
+CAUDAL_CINTA_DEFECTO_LPH_M = _d.CAUDAL_CINTA_DEFECTO_LPH_M
 
 
 def distribucion(componentes: list[dict], area_ha: float,
@@ -176,7 +178,7 @@ def distribucion(componentes: list[dict], area_ha: float,
                  caudal_bomba_m3h: float | None = None,
                  caudal_cinta_lph_m: float = CAUDAL_CINTA_DEFECTO_LPH_M,
                  metodo_riego: str = "goteo",
-                 traslape: float = 0.60) -> dict | None:
+                 traslape: float = _d.TRASLAPE_DEFECTO) -> dict | None:
     """Lo que hay que comprar para repartir el agua DENTRO de la parcela.
 
     Depende del método, y hay que decirlo porque no decirlo costó caro:
@@ -263,7 +265,10 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
 
     elegido = max(aspersores, key=lambda a: float(a["alcance_m"]))
     alcance = float(elegido["alcance_m"])
-    marco_m = alcance * 2.0 * float(traslape)
+    # El traslape del EMISOR si lo declara; si no, el del escenario.
+    # Precedencia igual que en todo lo demás: producto > parámetro.
+    traslape_real = float(elegido.get("traslape") or traslape)
+    marco_m = alcance * 2.0 * traslape_real
     area_m2 = float(area_ha) * 10_000.0
     piezas = math.ceil(area_m2 / (marco_m ** 2))
 
@@ -279,7 +284,9 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
         "metodo": "aspersion",
         "emisor": elegido,
         "alcance_m": alcance,
-        "traslape": float(traslape),
+        "traslape": traslape_real,
+        "origen_traslape": ("emisor" if elegido.get("traslape")
+                            else "escenario"),
         "marco_m": round(marco_m, 2),
         "piezas": piezas,
         "costo_mxn": costo,
@@ -288,4 +295,68 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
         "caudal_total_m3h": round(caudal_total_m3h, 3),
         "caudal_bomba_m3h": caudal_bomba_m3h,
         "sectores": sectores,
+    }
+
+
+def estructura(componentes: list[dict], panel: dict | None, num_paneles: int | None,
+               rieles_por_fila: float = 2.0) -> dict | None:
+    """Sobre qué van montados los paneles.
+
+    El costo de montaje por módulo sirve para COMPARAR paneles entre sí,
+    pero no dice dónde va montado nada — un presupuesto con paneles y sin
+    estructura los deja tirados en el suelo.
+
+    Los metros de riel salen de la geometría del módulo, no de un número
+    tecleado: dos rieles horizontales por fila, cada uno tan largo como
+    la fila de módulos puestos uno junto a otro.
+
+        metros = rieles_por_fila x ancho_del_panel x num_paneles
+
+    Se cotiza en tramos enteros, como todo lo que se vende en tramos.
+    """
+    if not panel or not num_paneles or not panel.get("ancho_mm"):
+        return None
+    perfiles = [c for c in componentes
+                if c.get("material") == "estructura"
+                and c.get("activo", True) and not c.get("deleted_at")
+                and not c.get("descontinuado")]
+    if not perfiles:
+        return None
+
+    def _precio(p):
+        # El riel se publica en DÓLARES, así que `precio_mxn` viene vacío
+        # y el número vive en el enlace con su moneda. `precio_referencia`
+        # es el más barato de los enlaces — se usa tal cual, sin convertir
+        # a un tipo de cambio que nadie ha fijado.
+        return p.get("precio_mxn") or p.get("precio_referencia_mxn")
+
+    con_precio = [p for p in perfiles if _precio(p)]
+    elegido = min(con_precio, key=lambda p: float(_precio(p)) / float(
+        p.get("longitud_tramo_m") or 1)) if con_precio else perfiles[0]
+
+    ancho_m = float(panel["ancho_mm"]) / 1000.0
+    metros = float(rieles_por_fila) * ancho_m * int(num_paneles)
+    tramo = float(elegido.get("longitud_tramo_m") or 0)
+    piezas = tramos_necesarios(metros, tramo) if tramo else 0
+    precio = _precio(elegido)
+    costo = round(float(precio) * piezas, 2) if precio is not None else None
+
+    return {
+        "perfil": elegido,
+        "precio_tramo": float(precio) if precio is not None else None,
+        "rieles_por_fila": float(rieles_por_fila),
+        "ancho_panel_m": round(ancho_m, 3),
+        "metros_necesarios": round(metros, 2),
+        "piezas": piezas,
+        "metros_comprados": round(piezas * tramo, 2),
+        "costo": costo,
+        # El riel se publica en dólares. Se dice, no se convierte a un
+        # tipo de cambio inventado: el enlace lleva su moneda.
+        "moneda": next((e.get("moneda") for e in (elegido.get("enlaces") or [])
+                        if e.get("precio_mxn")), "MXN"),
+        "sin_precio": precio is None,
+        "area_total_m2": (round(float(panel.get("area_m2") or 0) * int(num_paneles), 2)
+                          if panel.get("area_m2") else None),
+        "peso_total_kg": (round(float(panel.get("peso_kg") or 0) * int(num_paneles), 1)
+                          if panel.get("peso_kg") else None),
     }
