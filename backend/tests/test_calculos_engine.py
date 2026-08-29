@@ -536,3 +536,102 @@ def test_el_agua_no_se_recalcula_por_cada_diametro(app, monkeypatch):
     # Darcy SÍ se repite por diámetro — es lo único que depende de él.
     assert veces["darcy"] >= 24            # al menos tanteo + una candidata
     assert veces["darcy"] % 12 == 0        # doce meses por pasada
+
+
+# ─────────────────────────────────────────────────────────────
+# Balance con varios cultivos
+# ─────────────────────────────────────────────────────────────
+
+class _Cultivo:
+    """Lo mínimo que `balance_por_cultivo` necesita de un CultivoEnParcela."""
+    def __init__(s, nombre, area_ha, kc_medio, etapas=None, fecha=None):
+        s.cultivo_id = abs(hash(nombre)) % 1000
+        s.nombre, s.area_ha, s.kc_medio = nombre, area_ha, kc_medio
+        s.etapas, s.fecha_siembra = etapas, fecha
+
+
+def test_un_solo_cultivo_da_exactamente_lo_mismo_que_el_camino_escalar():
+    """Blindaje: con N=1 el reparto no puede diferir ni en un decimal."""
+    from app.calculos.engine import balance_por_cultivo
+
+    et0, lluvia, area, kc = 130.74, 42.0, 0.5, 1.1
+    esperado = calcular_deficit_hidrico(
+        et0, kc, lluvia, area, eficiencia_riego=0.9, lluvia_efectiva=0.5)
+    etc, deficit, demanda, _ = balance_por_cultivo(
+        et0, lluvia, 4, [_Cultivo("uno", area, kc)],
+        eficiencia_riego=0.9, lluvia_efectiva=0.5)
+
+    assert (etc, deficit, demanda) == esperado
+
+
+def test_en_el_mes_critico_el_reparto_y_el_promedio_coinciden():
+    """Sin lluvia todos están en déficit y el clamp no muerde.
+
+    Es el resultado que reordena el plan: el mes que dimensiona el
+    equipo —marzo a mayo en Yucatán, con Pe casi cero— es justo donde
+    repartir por cultivo NO cambia nada. El valor del reparto está en el
+    área sembrada y en las fenologías, no en el Kc medio.
+    """
+    from app.calculos.engine import balance_por_cultivo
+
+    maiz = _Cultivo("maíz", 0.4, 1.2)
+    calabaza = _Cultivo("calabaza", 0.2, 1.0)
+    kc_pond = (1.2 * 0.4 + 1.0 * 0.2) / 0.6          # 1.1333
+
+    _, _, con_reparto, _ = balance_por_cultivo(
+        130.74, 0.0, 4, [maiz, calabaza],
+        eficiencia_riego=0.9, lluvia_efectiva=0.5)
+    *_, con_promedio = calcular_deficit_hidrico(
+        130.74, kc_pond, 0.0, 0.6, eficiencia_riego=0.9, lluvia_efectiva=0.5)
+
+    assert con_reparto == pytest.approx(con_promedio, abs=0.02)
+
+
+def test_con_lluvia_intermedia_el_promedio_se_queda_corto():
+    """El clamp no es lineal: promediar deja que un cultivo preste lluvia.
+
+    Con la lluvia entre los dos ETc, el que no necesita riego "subsidia"
+    al que sí en el promedio. Esa agua no se mueve de un mecate a otro.
+    """
+    from app.calculos.engine import balance_por_cultivo
+
+    # ETc: maíz 60 mm, calabaza 25 mm. Pe = 40 mm (lluvia 80 × ke 0.5).
+    seco = _Cultivo("seco", 0.5, 1.2)      # 50 × 1.2 = 60
+    humedo = _Cultivo("húmedo", 0.5, 0.5)  # 50 × 0.5 = 25
+    _, _, con_reparto, _ = balance_por_cultivo(
+        50.0, 80.0, 8, [seco, humedo],
+        eficiencia_riego=1.0, lluvia_efectiva=0.5)
+    *_, con_promedio = calcular_deficit_hidrico(
+        50.0, 0.85, 80.0, 1.0, eficiencia_riego=1.0, lluvia_efectiva=0.5)
+
+    # El promedio da 0.85×50 − 40 = 2.5 mm; el reparto da (60−40)/2 = 10.
+    assert con_promedio < con_reparto
+    assert con_reparto == pytest.approx(100.0, abs=0.5)   # 10 mm sobre 0.5 ha
+    assert con_promedio == pytest.approx(25.0, abs=0.5)
+
+
+def test_cada_cultivo_usa_su_propia_curva():
+    """Maíz con curva y calabaza con Kc fijo, en la misma parcela.
+
+    Hoy `usa_curva` es un booleano de la PARCELA: con fecha de siembra se
+    descarta el Kc ponderado y manda la curva del cultivo dominante.
+    """
+    from datetime import date
+    from app.calculos.engine import balance_por_cultivo
+
+    MAIZ = {"kc_inicial": 0.30, "kc_medio": 1.20, "kc_final": 0.35,
+            "dias_inicial": 20, "dias_desarrollo": 35,
+            "dias_media": 40, "dias_final": 30}
+    con_curva = _Cultivo("maíz", 0.5, 1.2, etapas=MAIZ)
+    sin_curva = _Cultivo("calabaza", 0.5, 1.0)     # sin etapas
+
+    _, _, _, desglose = balance_por_cultivo(
+        130.0, 0.0, 1, [con_curva, sin_curva],       # enero: maíz fuera de ciclo
+        eficiencia_riego=1.0, lluvia_efectiva=0.5,
+        fecha_siembra_defecto=date(2026, 6, 15))
+
+    por_nombre = {d["nombre"]: d for d in desglose}
+    assert por_nombre["maíz"]["origen_kc"] == "curva"
+    assert por_nombre["maíz"]["kc"] == 0.0          # sembrado en junio
+    assert por_nombre["calabaza"]["origen_kc"] == "kc_medio"
+    assert por_nombre["calabaza"]["kc"] == 1.0      # sigue pidiendo agua

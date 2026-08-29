@@ -147,6 +147,94 @@ def calcular_deficit_hidrico(
 
     return round(etc_mm, 2), round(deficit_mm, 2), round(demanda_m3, 2)
 
+
+def balance_por_cultivo(
+    et0_mm: float,
+    precipitacion_mm: float,
+    mes: int,
+    reparto: list,
+    *,
+    eficiencia_riego: float,
+    lluvia_efectiva: float,
+    fraccion_riego: float = 1.0,
+    fecha_siembra_defecto=None,
+) -> tuple[float, float, float, list[dict]]:
+    """Balance del mes con VARIOS cultivos, cada uno con su Kc y su área.
+
+    ── Por qué no basta con promediar el Kc ────────────────────────────
+
+    Es lo que se hacía: un Kc pesado por superficie y una sola llamada a
+    `calcular_deficit_hidrico`. Y da un número distinto, porque el clamp
+    `max(0, ETc − Pe)` NO es lineal:
+
+        Σ wᵢ·max(0, ETc_i − Pe)  ≥  max(0, Σ wᵢ·ETc_i − Pe)
+
+    Promediar primero deja que un cultivo con Kc bajo —que ese mes no
+    necesita riego— "preste" su lluvia sobrante al que sí lo necesita. Y
+    esa agua no se mueve de un mecate a otro: cada uno recibe la lluvia
+    que le cae encima.
+
+    La diferencia se anula cuando TODOS están en déficit, que es lo que
+    pasa en el mes crítico de Yucatán (marzo-mayo, con `Pe ≈ 0`). O sea
+    que esto no cambia el equipo propuesto: cambia el desglose de los
+    meses de lluvia, donde el promedio devolvía cero y aquí no.
+
+    ── Lo que devuelve ─────────────────────────────────────────────────
+
+    `etc_mm` y `deficit_mm` son medias ponderadas por área, para que el
+    desglose mensual siga estando en milímetros interpretables. El que
+    manda es `demanda_m3`, que es una SUMA y no un promedio.
+
+    Se acumula sin redondear y se redondea una sola vez al final: sumar N
+    valores ya redondeados mete una deriva que rompería la paridad exacta
+    con `calcular_deficit_hidrico` cuando el reparto tiene un solo
+    cultivo.
+    """
+    pe_mm = precipitacion_mm * lluvia_efectiva
+    superficie_ha = sum(c.area_ha for c in reparto)
+    if superficie_ha <= 0:
+        return 0.0, 0.0, 0.0, []
+
+    etc_pesado = 0.0
+    deficit_pesado = 0.0
+    demanda_m3 = 0.0
+    desglose: list[dict] = []
+
+    for c in reparto:
+        # La curva de cada cultivo, o su Kc medio si le faltan las
+        # duraciones. Se decide POR CULTIVO: se admite maíz con curva y
+        # calabaza con Kc fijo en la misma parcela.
+        siembra = c.fecha_siembra or fecha_siembra_defecto
+        usa_curva = bool(siembra) and bool(c.etapas) and all(
+            c.etapas.get(k) for k in
+            ("dias_inicial", "dias_desarrollo", "dias_media", "dias_final")
+        )
+        kc_i = kc_del_mes(mes, siembra, c.etapas) if usa_curva else c.kc_medio
+
+        etc_i = et0_mm * kc_i
+        deficit_i = max(0.0, etc_i - pe_mm) * fraccion_riego
+        demanda_i = (deficit_i / 1_000.0) * (c.area_ha * 10_000.0) / eficiencia_riego
+
+        etc_pesado += etc_i * c.area_ha
+        deficit_pesado += deficit_i * c.area_ha
+        demanda_m3 += demanda_i
+
+        desglose.append({
+            "cultivo_id": c.cultivo_id,
+            "nombre": c.nombre,
+            "area_ha": round(c.area_ha, 4),
+            "kc": round(kc_i, 4),
+            "origen_kc": "curva" if usa_curva else "kc_medio",
+            "etc_mm": round(etc_i, 2),
+            "deficit_mm": round(deficit_i, 2),
+            "demanda_m3": round(demanda_i, 2),
+        })
+
+    return (round(etc_pesado / superficie_ha, 2),
+            round(deficit_pesado / superficie_ha, 2),
+            round(demanda_m3, 2),
+            desglose)
+
 # Conducción por omisión, para quien no sepa qué manguera tiene. Son los
 # valores de la instalación de Valladolid, que es la única medida que
 # tenemos: 24 m de manguera de 2" y una unión tipo "Te". Van marcados como
