@@ -158,6 +158,11 @@ def dimensionar():
         # 'estudio' (los del informe de Valladolid). Ver calculos/parametros.py.
         from app.calculos.parametros import escenario_valido
         escenario = request.args.get("escenario")
+        # El reparto de mecates manda sobre el par (kc, area_ha) SALVO que
+        # quien llama pida un kc explícito: ahí está simulando a mano y su
+        # número gana, como en todo lo demás de esta ruta.
+        reparto = (None if request.args.get("kc") is not None
+                   else de_parcela.get("reparto"))
         etapas_cultivo = de_parcela.get("etapas_cultivo")
         # Desde cuándo contar el ciclo del cultivo. Sin fecha, Kc fijo:
         # es el comportamiento de siempre y no cambia solo.
@@ -244,6 +249,7 @@ def dimensionar():
             # cinta corría con los 0.75 m por omisión aunque la parcela
             # tuviera su separación medida.
             separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
+            reparto=reparto,
         )
 
         # El OTRO escenario, para poder enseñar el rango. La diferencia
@@ -263,6 +269,7 @@ def dimensionar():
                 # También aquí: si el alterno corriera con otra geometría
                 # de riego, la comparación dejaría de comparar lo mismo.
                 separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
+                reparto=reparto,
             )
             # El resumen de siempre, y además el escenario alterno
             # ENTERO. La comparación con cuatro cifras servía para decir
