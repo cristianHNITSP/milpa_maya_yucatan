@@ -53,6 +53,8 @@ import { colorDeCultivoId } from '../utils/cultivos';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
 import { etiquetasDeMecates } from '../utils/etiquetasMecates';
 import { pausarFabrica, reanudarFabrica } from '../utils/miniaturasParcela';
+import { preferenciasMapa, onCambioPreferenciasMapa } from '../utils/preferenciasMapa';
+import { leerVista } from '../utils/vistaMapa';
 import MetodoPorCultivoPanel from './MetodoPorCultivoPanel';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva } from '../utils/lluviaEstilo';
@@ -138,6 +140,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
     // se quedaba con uno, así que no había forma de ver el otro sin volver
     // a calcular. Alternar aquí no pide nada al servidor.
     const [escenarioVisto, setEscenarioVisto] = useState(null);
+    // Cómo tiene configurado su mapa: se sigue, no se inventa.
+    const [prefsMapa, setPrefsMapa] = useState(preferenciasMapa);
+    useEffect(() => onCambioPreferenciasMapa(setPrefsMapa), []);
+    const vistaMapa = leerVista();
     const [calculando, setCalculando] = useState(false);
     const [guardando, setGuardando] = useState(false);
     const [guardado, setGuardado] = useState(false);
@@ -314,10 +320,15 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                     <MapView
                         center={parcela.coords}
                         zoom={17}
-                        terrain
-                        mostrarDosel
-                        pitch={50}
-                        bearing={-20}
+                        // La configuración del usuario, no la nuestra: si
+                        // tiene el mapa principal en foto plana sin relieve
+                        // ni árboles, aquí se ve igual. Ver
+                        // utils/preferenciasMapa.js.
+                        terrain={prefsMapa.relieve}
+                        mostrarDosel={prefsMapa.relieve}
+                        baseLayer={prefsMapa.baseLayer}
+                        pitch={vistaMapa?.pitch ?? 50}
+                        bearing={vistaMapa?.bearing ?? -20}
                         interactive
                         encuadrarA={vertices}
                         encuadrePadding={48}

@@ -1,5 +1,6 @@
 import { IonContent, IonPage, IonSearchbar, IonRefresher, IonRefresherContent, IonHeader, IonToolbar, IonTitle } from '@ionic/react';
 import AppHeader from './AppHeader';
+import AvisoUbicacion from './AvisoUbicacion';
 import LimiteDeError from './LimiteDeError';
 import RefreshButton from './ui/RefreshButton';
 
@@ -68,6 +69,18 @@ const AppLayout = ({
                     />
                 </IonRefresher>
             )}
+
+            {/* Aviso de ubicación: DENTRO de IonContent y arriba del todo, no
+                a nivel de app. Antes vivía fuera de cualquier layout (fixed en
+                App.jsx) y el `position: sticky` no tenía de qué colgar — el
+                scroll real ocurre dentro del shadow DOM de `ion-content`, no
+                en el documento, así que la tarjeta se quedaba clavada en el
+                viewport en vez de pegarse al borde superior del contenido al
+                bajar. Aquí sí es parte del flujo de la página: se decide sola
+                en qué rutas aparece (ver su `RUTAS_CON_AVISO`), y al vivir
+                dentro del contenido hereda igual que el resto de la pantalla
+                la escala de texto y el alto contraste de Preferencias. */}
+            <AvisoUbicacion />
 
             {/* Título grande (móvil, oculto en escritorio y en Android — ver
                 arriba). Debe vivir DENTRO de IonContent para que Ionic lo

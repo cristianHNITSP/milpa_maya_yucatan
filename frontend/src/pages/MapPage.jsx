@@ -33,6 +33,7 @@ import { DIMENSIONES_RASTER } from '../utils/gisRasterDatos';
 import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establecerDimension as establecerRasterDimension } from '../utils/rasterCapaEstilo';
 import './MapPage.css';
 import { leerVista, guardarVista } from '../utils/vistaMapa';
+import { preferenciasMapa, guardarPreferenciaMapa } from '../utils/preferenciasMapa';
 import UbicacionInicialModal from '../components/UbicacionInicialModal';
 
 // Avisos de punto inválido: icono grande + texto corto sin jerga técnica
@@ -98,7 +99,16 @@ const MapPage = () => {
     // de "vacíos" a nivel país/estado), no es un bug que se pueda arreglar
     // sin cambiar el zoom inicial de toda la app. Se acomoda solo en cuanto
     // se acerca a cualquier pueblo o ciudad.
-    const [baseLayer, setBaseLayer] = useState(BASE_LAYERS.CIUDAD3D);
+    // Arranca con lo que el usuario dejó la última vez, no con un valor
+    // fijo: la capa base es una preferencia suya y hasta ahora se perdía en
+    // cada recarga — y no salía de esta pantalla, así que la miniatura de
+    // Mis Parcelas no tenía forma de respetarla.
+    const [baseLayer, setBaseLayer] = useState(() => preferenciasMapa().baseLayer);
+
+    // Y se guarda cuando cambia.
+    useEffect(() => {
+        guardarPreferenciaMapa({ baseLayer });
+    }, [baseLayer]);
     // El terreno (DEM) está listo cuando el mapa quedó 'idle' tras cargar los
     // tiles visibles; hasta entonces mostramos un loading y bloqueamos clics.
     const [terrainReady, setTerrainReady] = useState(false);
@@ -492,6 +502,17 @@ const MapPage = () => {
         // arrastre eso serían decenas de escrituras a sessionStorage por
         // segundo, y solo interesa dónde se quedó.
         map.on('moveend', () => guardarVista(map));
+
+        // El relieve se enciende y apaga con el TerrainControl NATIVO de
+        // MapLibre, que llama a `map.setTerrain(...)` por su cuenta sin
+        // pasar por React. Su evento 'terrain' es la única forma de
+        // enterarse — y hace falta enterarse porque es una preferencia del
+        // usuario que otras pantallas tienen que respetar: quien apaga el
+        // relieve porque su aparato va justo no quiere que la miniatura de
+        // Mis Parcelas se lo vuelva a encender.
+        map.on('terrain', () => {
+            guardarPreferenciaMapa({ relieve: Boolean(map.getTerrain()) });
+        });
         // El salto pendiente va DESPUÉS de enganchar 'moveend', no antes: si se
         // concedió la ubicación mientras el mapa se construía, este salto es el
         // único movimiento que va a haber, y con el escucha aún sin poner su

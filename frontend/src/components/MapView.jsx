@@ -3115,10 +3115,28 @@ const MapView = ({
                     // cada tipo y esconderla dejaría el sistema incompleto en
                     // pantalla sin que nada lo dijera.
                     'icon-allow-overlap': true,
-                    'text-field': ['get', 'etiqueta'],
-                    'text-size': 10,
-                    'text-offset': [0, 1.4],
-                    'text-optional': true,
+                    // El nombre de la pieza, SOLO si nadie va a ponerlo por
+                    // encima con un rótulo HTML (`rotularEquipo`). Si no, se
+                    // vería dos veces.
+                    ...(rotularEquipo ? {} : {
+                        'text-field': ['get', 'etiqueta'],
+                        // `text-font` EXPLÍCITO. Sin él MapLibre usa su
+                        // fontstack por omisión —"Open Sans Regular,Arial
+                        // Unicode MS Regular"— que este servidor de glifos
+                        // NO sirve: devolvía 404 y, como los pide rango por
+                        // rango, eran TREINTA peticiones fallidas de ~400 ms
+                        // cada una antes de poder dibujar. Ese era el
+                        // "carga muy lento" del mapa de Mis Parcelas, y por
+                        // eso el mapa principal no lo tenía: esta capa solo
+                        // existe cuando hay trazado de riego.
+                        //
+                        // Las otras cuatro capas de texto del archivo ya lo
+                        // declaran; a esta se le olvidó.
+                        'text-font': ['Noto Sans Regular'],
+                        'text-size': 10,
+                        'text-offset': [0, 1.4],
+                        'text-optional': true,
+                    }),
                 },
                 paint: {
                     'text-color': '#171A19',
@@ -3134,7 +3152,7 @@ const MapView = ({
             if (!mapaVivo(map)) return;
             quitarSpritesRiego(map);
         };
-    }, [trazadoRiego]);
+    }, [trazadoRiego, rotularEquipo]);
 
     // Ver comentario junto a la prop `bloqueado`: apaga los manejadores de
     // interacción (no el mapa completo — sigue pudiendo hacer zoom con los
