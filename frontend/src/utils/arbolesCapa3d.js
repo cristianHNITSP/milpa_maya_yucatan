@@ -187,6 +187,38 @@ const DURACION_MORIR = 450;
  * transición suave, no un salto). */
 const clavePunto = (p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}#${p.lejano ? 'L' : (p.medio ? 'M' : 'C')}`;
 
+// ── Aplastado del área que se está marcando ─────────────────────────────────
+// Cuánto se achata un árbol que cae dentro de la parcela en curso, y cuánto se
+// ensancha al hacerlo. No desaparece: se APLASTA, como el césped de un
+// videojuego cuando algo pasa por encima. Que quede una mancha baja y no un
+// hueco es lo que mantiene la sensación de que el terreno sigue teniendo
+// vegetación, solo que apartada.
+const APLASTADO_ALTO = 0.16;   // 16% de su altura
+const APLASTADO_ANCHO = 1.22;  // se abre un poco al achatarse
+const DURACION_APLASTAR = 340; // ms
+
+/**
+ * ¿Cae el punto dentro del anillo? Lanzamiento de rayo con regla par-impar.
+ *
+ * Escrito aquí y no importado porque `rejillaMecates.js` resuelve lo suyo con
+ * un barrido de líneas y no expone una prueba de punto suelto. Son diez líneas
+ * y evitan que este módulo, que corre dentro del bucle de render, dependa de
+ * otro que carga geometría de mecates que aquí no hace falta.
+ */
+function dentroDelAnillo(lng, lat, anillo) {
+    let dentro = false;
+    for (let i = 0, j = anillo.length - 1; i < anillo.length; j = i++) {
+        const [xi, yi] = anillo[i];
+        const [xj, yj] = anillo[j];
+        // `(yi > lat) !== (yj > lat)`: el lado cruza la horizontal del punto.
+        if ((yi > lat) !== (yj > lat)
+            && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) {
+            dentro = !dentro;
+        }
+    }
+    return dentro;
+}
+
 export class CapaArboles3D {
     constructor() {
         this.id = 'arboles-3d';
@@ -204,6 +236,14 @@ export class CapaArboles3D {
         // nueva mientras se encoge. `_muriendo`: clave → {t0, punto}.
         this._puntosAnteriores = [];
         this._muriendo = new Map();
+        // Aplastado: el anillo activo, cuándo empezó la transición y hacia
+        // dónde va. El caché evita repetir la prueba de punto en polígono en
+        // cada cuadro: los árboles no se mueven, así que su respuesta solo
+        // cambia cuando cambia el anillo.
+        this._anilloAplastar = null;
+        this._tAplastar = 0;
+        this._aplastando = false;
+        this._dentroCache = new Map();
         this._creciendoId = null;
     }
 
@@ -388,6 +428,33 @@ export class CapaArboles3D {
      *           ver utils/arbolesDatos.js).
      *   radio = radio de la copa en metros; alto = altura total del árbol.
      */
+    /**
+     * Aplasta los árboles que caen dentro de `anillo`; con `null`, los levanta.
+     *
+     * Es la respuesta al problema de que la vegetación tapa lo que se está
+     * marcando: los árboles ESTORBAN al dimensionar y el relleno de los
+     * mecates no se ve por debajo. Apagarlos del todo sería lo fácil, pero
+     * deja un agujero pelado justo donde hay que entender el terreno; y bajar
+     * su opacidad no ayuda, porque el problema es que se interponen en el
+     * espacio, no que sean opacos.
+     *
+     * Se APLASTAN, que es lo que pasa de verdad cuando algo se posa sobre
+     * vegetación. Cuesta prácticamente nada: la capa ya anima la escala de
+     * cada instancia (los árboles nacen creciendo y mueren encogiéndose), así
+     * que esto solo añade un factor más a esa misma multiplicación. Sin
+     * shaders y sin una pasada de render extra.
+     */
+    aplastarDentroDe(anillo) {
+        const nuevo = Array.isArray(anillo) && anillo.length >= 3 ? anillo : null;
+        const mismo = nuevo === this._anilloAplastar;
+        if (mismo || (!nuevo && !this._anilloAplastar)) return;
+        if (nuevo) this._anilloAplastar = nuevo;
+        this._aplastando = !!nuevo;
+        this._tAplastar = performance.now();
+        this._dentroCache.clear();
+        this._animarCrecimiento();
+    }
+
     actualizarArboles(puntos) {
         this._ultimosPuntos = puntos;
         if (!this._mallas) return;
@@ -461,16 +528,22 @@ export class CapaArboles3D {
         if (hayNuevos || haySaliendo || this._nacidos.size > 0 || this._muriendo.size > 0) this._animarCrecimiento();
     }
 
-    /** Mientras haya árboles con su reloj de crecimiento O de desaparición
-     * corriendo, reconstruye en cada cuadro (los que ya terminaron uno u
-     * otro se escriben en su estado final siempre, así que no se nota que
-     * se repitan) hasta que `_nacidos` Y `_muriendo` queden vacíos. */
+    /** Mientras haya árboles con su reloj de crecimiento, de desaparición o de
+     * APLASTADO corriendo, reconstruye en cada cuadro (los que ya terminaron
+     * se escriben en su estado final siempre, así que no se nota que se
+     * repitan) hasta que no quede ninguno en transición.
+     *
+     * El aplastado se apunta a este mismo bucle en vez de abrir el suyo: dos
+     * `requestAnimationFrame` reconstruyendo las mismas instancias harían el
+     * doble de trabajo para pintar exactamente lo mismo. */
     _animarCrecimiento() {
         cancelAnimationFrame(this._creciendoId);
         const paso = () => {
             this._reconstruirInstancias(this._ultimosPuntos);
             this.map?.triggerRepaint();
-            if (this._nacidos.size > 0 || this._muriendo.size > 0) {
+            const aplastando = this._anilloAplastar
+                && performance.now() - this._tAplastar < DURACION_APLASTAR;
+            if (this._nacidos.size > 0 || this._muriendo.size > 0 || aplastando) {
                 this._creciendoId = requestAnimationFrame(paso);
             }
         };
@@ -575,6 +648,36 @@ export class CapaArboles3D {
                 crecimientoSuave = 1;
             }
 
+            // ── Aplastado ───────────────────────────────────────────────
+            // Dos factores separados y no uno: achatar es bajar la altura Y
+            // abrirse de ancho. Con un solo factor el árbol se encogería
+            // entero, que se lee como "desaparece", no como "algo se posó
+            // encima".
+            let aplAlto = 1;
+            let aplAncho = 1;
+            if (this._anilloAplastar) {
+                let dentro = this._dentroCache.get(clave);
+                if (dentro === undefined) {
+                    dentro = dentroDelAnillo(lng, lat, this._anilloAplastar);
+                    this._dentroCache.set(clave, dentro);
+                }
+                if (dentro) {
+                    const f = Math.min(1, (ahora - this._tAplastar) / DURACION_APLASTAR);
+                    // Ease-out: cede rápido al principio y se asienta, como
+                    // algo que se dobla bajo un peso.
+                    const s = 1 - (1 - f) ** 3;
+                    const desdeA = this._aplastando ? 1 : APLASTADO_ALTO;
+                    const hastaA = this._aplastando ? APLASTADO_ALTO : 1;
+                    const desdeW = this._aplastando ? 1 : APLASTADO_ANCHO;
+                    const hastaW = this._aplastando ? APLASTADO_ANCHO : 1;
+                    aplAlto = desdeA + (hastaA - desdeA) * s;
+                    aplAncho = desdeW + (hastaW - desdeW) * s;
+                    // Terminada la vuelta a la normalidad, se suelta el anillo
+                    // para dejar de comprobar nada en los cuadros siguientes.
+                    if (f >= 1 && !this._aplastando) this._anilloAplastar = null;
+                }
+            }
+
             const mc = MercatorCoordinate.fromLngLat({ lng, lat }, 0);
             // Metros respecto al origen. La Y de Mercator crece hacia el SUR,
             // y el giro de ejes de render() ya lo tiene en cuenta.
@@ -672,7 +775,7 @@ export class CapaArboles3D {
             // terreno: pegada a 0 el z-fighting con la malla del relieve la
             // hacía parpadear en las pendientes. Crece en sincronía con la
             // copa (mismo factor) para que nunca se vea una sombra sin árbol.
-            const rSombra = radio * anchoDensidadPrevio(densidad) * 0.95 * crecimientoSuave;
+            const rSombra = radio * anchoDensidadPrevio(densidad) * 0.95 * crecimientoSuave * aplAncho;
             m.makeTranslation(ex + rSombra * 0.22, suelo + 0.35, ez + rSombra * 0.22)
                 .multiply(tmp.makeScale(rSombra, 1, rSombra));
             this._sombra.setMatrixAt(nSombra, m);
@@ -682,12 +785,12 @@ export class CapaArboles3D {
             // nuevo brota desde el punto de anclaje (la escala se aplica EN
             // LOCAL, después de la traslación) en vez de aparecer de golpe a
             // tamaño completo.
-            m.makeTranslation(ex, suelo + alturaCopa, ez)
+            m.makeTranslation(ex, suelo + alturaCopa * aplAlto, ez)
                 .multiply(tmp.makeRotationY(giro))
                 .multiply(tmp.makeScale(
-                    radio * anchoDensidad * crecimientoSuave,
-                    radio * 1.05 * altoDensidad * crecimientoSuave,
-                    radio * anchoDensidad * crecimientoSuave,
+                    radio * anchoDensidad * crecimientoSuave * aplAncho,
+                    radio * 1.05 * altoDensidad * crecimientoSuave * aplAlto,
+                    radio * anchoDensidad * crecimientoSuave * aplAncho,
                 ));
             mallasCopa[v].setMatrixAt(cuentaCopa[v], m);
 

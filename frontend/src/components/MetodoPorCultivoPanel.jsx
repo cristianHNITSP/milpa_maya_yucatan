@@ -59,6 +59,10 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado }) => {
 
     // Lo guardado, para poder detectar si hubo cambio.
     const guardadoActual = parcela?.overrides_cultivo ?? {};
+    const metodoParcelaId = parcela?.metodo_riego_id ?? null;
+    const nombreMetodo = (id) =>
+        metodosRiego.find((m) => m.id === id)?.nombre ?? 'el método de la parcela';
+    const nombreMetodoParcela = nombreMetodo(metodoParcelaId).toLowerCase();
 
     useEffect(() => {
         const inicial = {};
@@ -72,12 +76,32 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado }) => {
     // del reparto de mecates, no del catálogo entero: ofrecer métodos para
     // un cultivo que no se sembró aquí no tiene sentido.
     const cultivos = parcela?.reparto ?? [];
-    if (!cultivos.length) return null;
 
-    // El de la parcela, que es lo que hereda quien no tenga override.
-    const metodoParcelaId = parcela?.metodo_riego_id ?? null;
-    const nombreMetodo = (id) =>
-        metodosRiego.find((m) => m.id === id)?.nombre ?? '—';
+    // Sin mecates repartidos no hay cultivos a los que asignarles nada, pero
+    // DESAPARECER es peor que estar vacío: la sección era invisible y no
+    // había forma de enterarse de que el riego mixto existe ni de qué hace
+    // falta para poder usarlo. Se queda, y dice qué falta.
+    if (!cultivos.length) {
+        return (
+            <IonList inset>
+                <IonListHeader>
+                    <IonLabel>Riego por cultivo</IonLabel>
+                </IonListHeader>
+                <IonItem lines="none">
+                    <IonIcon slot="start" icon={waterOutline} color="medium" />
+                    <IonLabel className="ion-text-wrap">
+                        <p>Toda la parcela se riega por {nombreMetodoParcela}.</p>
+                        <IonNote>
+                            Para regar cada cultivo distinto —por ejemplo el maíz
+                            por aspersión y la calabaza por goteo— primero hay
+                            que repartir los mecates: edita la parcela y pinta
+                            qué se siembra en cada uno.
+                        </IonNote>
+                    </IonLabel>
+                </IonItem>
+            </IonList>
+        );
+    }
 
     const hayCambio = cultivos.some((c) => {
         const antes = guardadoActual[String(c.cultivo_id)]?.metodo_riego_id ?? null;

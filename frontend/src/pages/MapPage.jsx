@@ -17,7 +17,7 @@ import TrazadoPanel from '../components/TrazadoPanel';
 import '../components/TrazadoPanel.css';
 import NuevaParcelaModal from '../components/NuevaParcelaModal';
 import { seCruza, areaPoligonoM2, mecatesDe, MAX_MECATES_PARCELA } from '../utils/mecates';
-import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirModoEdicion } from '../utils/parcelasGuardadas';
+import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion } from '../utils/parcelasGuardadas';
 import { pointInFeature } from '../utils/geo';
 import yucatanFrontera from './data/yucatan-frontera.json';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -260,6 +260,15 @@ const MapPage = () => {
         setDibujoCerrado(false);
         setModoDibujo(true);
         setParcelaEnEdicion(null);
+        // Si Mis Parcelas pudo resolver dónde está el usuario, se arranca
+        // ahí en vez de en la vista del estado entero: marcar las esquinas
+        // de una milpa desde el zoom de Yucatán es buscarla primero.
+        // `jumpTo` y no `flyTo`: el usuario acaba de cambiar de pantalla, un
+        // vuelo aquí no informa de nada.
+        const centro = consumirCentroDibujo();
+        if (centro && mapaRef.current) {
+            mapaRef.current.jumpTo({ center: centro, zoom: 17 });
+        }
     });
 
     const salirDeDibujo = () => {

@@ -588,6 +588,24 @@ const NuevaParcelaModal = ({
                                     </IonSelect>
                                 )}
                             </IonItem>
+                            {/* Aquí se elige UNO, y eso confunde: parece que la
+                                parcela entera queda atada a ese método para
+                                siempre. No es así —cada cultivo puede llevar el
+                                suyo— pero eso se decide en el detalle, con los
+                                mecates ya repartidos, que es cuando la pregunta
+                                tiene sentido. Sin esta nota, quien quiera regar
+                                el maíz por aspersión y la calabaza por goteo
+                                busca aquí un selector múltiple que no existe. */}
+                            {metodoRiegoId != null && (
+                                <IonItem lines="none">
+                                    <IonNote className="ion-text-wrap" style={{ fontSize: '0.78rem' }}>
+                                        Es el riego de toda la parcela. Si luego
+                                        quieres regar algún cultivo distinto,
+                                        se cambia en el detalle de la parcela,
+                                        ya con los mecates repartidos.
+                                    </IonNote>
+                                </IonItem>
+                            )}
                             <IonItem lines="none">
                                 {/* Se rellena solo con el poblado más cercano, pero
                                     queda editable: la geocodificación inversa acierta
