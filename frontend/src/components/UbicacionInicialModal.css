@@ -1,0 +1,65 @@
+/* Modal de ubicación al entrar al mapa (UbicacionInicialModal.jsx).
+
+   Alto por CONTENIDO y no una hoja a pantalla completa: es una pregunta de tres
+   líneas y dos botones, y ocupar la pantalla entera para eso la convierte en un
+   trámite. Centrado, porque interrumpe: lo que interrumpe se mira de frente. */
+.ubic-inicial {
+    --width: min(24rem, 92vw);
+    --height: auto;
+    --border-radius: var(--radius-lg);
+    --box-shadow: var(--shadow-md);
+    --background: var(--surface-solid);
+}
+
+.ubic-inicial__cuerpo {
+    padding: 1.5rem 1.35rem 1.15rem;
+    text-align: center;
+}
+
+/* Medallón, el mismo vocabulario que los iconos de lista de la app (§1.2: el
+   color vive en la marca, no en el texto). */
+.ubic-inicial__ic {
+    display: inline-grid;
+    place-items: center;
+    width: 3rem;
+    height: 3rem;
+    margin-bottom: 0.75rem;
+    border-radius: 50%;
+    background: var(--tint-primary);
+}
+
+.ubic-inicial__ic ion-icon {
+    font-size: 1.5rem;
+    color: var(--tint-primary-fg, var(--ion-color-primary));
+}
+
+.ubic-inicial__titulo {
+    margin: 0 0 0.5rem;
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--text-strong);
+}
+
+.ubic-inicial__texto {
+    margin: 0;
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+/* La aclaración de que las propuestas NO usan tu municipio. Va en tono de nota
+   porque es una precisión, no la razón por la que se pide el permiso — pero va,
+   porque prometer que se usa "para tus propuestas" sería falso. */
+.ubic-inicial__nota {
+    margin: 0.6rem 0 0;
+    font-size: 0.76rem;
+    line-height: 1.4;
+    color: var(--text-muted);
+}
+
+.ubic-inicial__acciones {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    margin-top: 1.15rem;
+}
