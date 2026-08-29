@@ -234,6 +234,13 @@ class Parcela(db.Model):
     )
     geom = db.Column(Geometry(geometry_type="POLYGON", srid=4326), nullable=False)
     centroide = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
+    # Dónde está la boca del pozo: el ancla de los sprites del equipo
+    # (bomba, controlador, arreglo, estructura). Va aparte de `pozo_id`
+    # porque el pozo puede no estar en el catálogo y aun así hay que
+    # saber en qué punto del terreno se para el sistema. NULL = no se ha
+    # marcado, y entonces el trazado dibuja los emisores pero no el
+    # equipo, en vez de suponer el centroide y colocarlo donde no está.
+    punto_equipo = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
     area_m2 = db.Column(db.Numeric(12, 2), nullable=True)
     perimetro_m = db.Column(db.Numeric(10, 2), nullable=True)
     # 'borrador': parcela trazada, sin ProyectoDimensionamiento todavía —

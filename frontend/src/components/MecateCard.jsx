@@ -154,8 +154,17 @@ const MecateCard = ({ parcela }) => {
                                 <IonCard className="ion-no-margin metric-card">
                                     <IonCardContent>
                                         <p className="metric-card__label">Paneles</p>
-                                        <span className="metric-card__value">{propuesta.numPaneles}</span>{' '}
-                                        <IonText color="medium">uds</IonText>
+                                        {/* null = el arreglo no cierra. Un 0
+                                            aquí se leería como "no necesita
+                                            paneles", que es lo contrario. */}
+                                        {propuesta.numPaneles != null ? (
+                                            <>
+                                                <span className="metric-card__value">{propuesta.numPaneles}</span>{' '}
+                                                <IonText color="medium">uds</IonText>
+                                            </>
+                                        ) : (
+                                            <IonText color="danger">no sale</IonText>
+                                        )}
                                     </IonCardContent>
                                 </IonCard>
                             </IonCol>

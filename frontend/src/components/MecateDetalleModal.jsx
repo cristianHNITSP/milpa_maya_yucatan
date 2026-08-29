@@ -326,6 +326,19 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                                 />
                             </IonItem>
                         )}
+                        {/* Lo que NO cerró, antes que las cifras. Una parcela
+                            que pide más módulos que el tope devolvía el número
+                            de paneles en blanco, y en blanco se lee como una
+                            falla del programa en vez de como el límite de
+                            diseño que es. */}
+                        {p.avisos?.map((aviso) => (
+                            <IonItem key={aviso.codigo} lines="none">
+                                <IonIcon slot="start" icon={alertCircleOutline} color="danger" />
+                                <IonLabel className="ion-text-wrap">
+                                    <p>{aviso.mensaje}</p>
+                                </IonLabel>
+                            </IonItem>
+                        ))}
                         <IonItem>
                             <IonIcon slot="start" icon={flashOutline} color="warning" />
                             <IonLabel>Potencia fotovoltaica</IonLabel>
@@ -340,7 +353,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                                     útil y la suciedad que se asuman valen un
                                     panel de cinco, y darlo por un número solo
                                     esconde de cuánto se puede uno fiar. */}
-                                {p.panelesAlternos != null
+                                {p.numPaneles != null && p.panelesAlternos != null
                                     && p.panelesAlternos !== p.numPaneles && (
                                     <IonNote>
                                         {' '}entre {Math.min(p.numPaneles, p.panelesAlternos)} y{' '}
@@ -349,7 +362,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                                     </IonNote>
                                 )}
                             </IonLabel>
-                            <IonNote slot="end">{p.numPaneles} uds</IonNote>
+                            <IonNote slot="end" color={p.numPaneles == null ? 'danger' : undefined}>
+                                {p.numPaneles != null ? `${p.numPaneles} uds` : 'no sale'}
+                            </IonNote>
                         </IonItem>
                         <IonItem lines={resultadoCrudo ? 'full' : 'none'}>
                             <IonIcon slot="start" icon={hardwareChipOutline} color="medium" />
