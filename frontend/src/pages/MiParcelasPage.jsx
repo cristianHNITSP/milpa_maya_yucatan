@@ -7,6 +7,7 @@ import {
 import { addOutline, eyeOffOutline, eyeOutline, refreshOutline, trashOutline } from 'ionicons/icons';
 import { useIonRouter } from '@ionic/react';
 import AppLayout from '../components/AppLayout';
+import FabricaMiniaturas from '../components/FabricaMiniaturas';
 import Mecates from '../components/Mecates';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
@@ -124,6 +125,13 @@ const MiParcelaPage = () => {
 
     return (
         <AppLayout title="Mis Parcelas" onRefresh={handleRefresh} loading={cargando}>
+            {/* El ÚNICO mapa de esta pantalla: dibuja las vistas previas de
+                todas las tarjetas, una tras otra, fuera de pantalla. Antes
+                cada tarjeta montaba el suyo — un contexto WebGL por tarjeta,
+                y el navegador solo aguanta unos pocos. Ver la cabecera de
+                utils/miniaturasParcela.js. */}
+            <FabricaMiniaturas />
+
             {/* Botón "Eliminadas": misma idea que AdminResumenPage.jsx — vista
                 propia, aparte de la lista principal. */}
             <IonList inset>
