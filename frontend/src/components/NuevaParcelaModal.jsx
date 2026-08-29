@@ -542,8 +542,17 @@ const NuevaParcelaModal = ({
                     Va antes de los datos porque es la decisión que da sentido
                     al resto: de aquí salen las áreas y los Kc con los que se
                     dimensiona el sistema de riego. */}
-                {paso === 2 && (
-                    <div key="paso2" className={`alta-parcela__paso alta-parcela__paso--${sentido} ion-padding`}>
+                {/* ── 2 y 3: el MISMO contenedor y la MISMA instancia ─────
+                    `key` fija a propósito. Con una key por paso, React
+                    desmontaba PintorMecates al pasar del reparto al riego y
+                    lo volvía a montar al retroceder — y ese componente pide
+                    prestado el lienzo del mapa principal, así que cada ida y
+                    vuelta era un portal que se mueve, una cámara que se
+                    restaura y se vuelve a encuadrar, y un contexto WebGL
+                    zarandeado sin necesidad. Manteniéndolo vivo, el mapa
+                    sigue exactamente donde estaba. */}
+                {(paso === 2 || paso === 3) && (
+                    <div key="mapa" className={`alta-parcela__paso alta-parcela__paso--${sentido} ion-padding`}>
                         {/* Hasta que la transición asienta se enseña un hueco
                             del mismo alto que el mapa: sin él, el contenido
                             aparecería de golpe empujando la paleta hacia abajo
@@ -561,51 +570,58 @@ const NuevaParcelaModal = ({
                             baseLayerActual={baseLayerActual}
                             onCambiarBaseLayer={onCambiarBaseLayer}
                             onCapasCambian={onCapasCambian}
-                        />}
-                    </div>
-                )}
-
-                {/* ── 3. Cómo riegas cada cultivo ────────────────────────── */}
-                {paso === 3 && (
-                    <div key="paso3" className={`alta-parcela__paso alta-parcela__paso--${sentido} lq-stagger`}>
-                        {/* El método de TODA la parcela: el punto de partida
-                            del que hereda cada cultivo. Estaba en el paso de
-                            Datos, que era tarde y fuera de sitio — el riego es
-                            una entrada del cálculo, no un dato administrativo
-                            como el nombre. */}
-                        <IonList inset>
-                            <IonItem lines="none">
-                                {(cargandoCatalogos || metodosRiego.length === 0) ? (
-                                    <IonLabel>
-                                        <IonSkeletonText animated style={{ width: '18%', height: 11, marginBottom: 8 }} />
-                                        <IonSkeletonText animated style={{ width: '55%', height: 17 }} />
-                                    </IonLabel>
-                                ) : (
-                                    <IonSelect
-                                        label="Riego de toda la parcela"
-                                        labelPlacement="stacked"
-                                        placeholder="Elige cómo vas a regar"
-                                        value={metodoRiegoId}
-                                        onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
-                                    >
-                                        {/* La lista sale ENTERA de la base: si
-                                            mañana se da de alta un método nuevo
-                                            desde el panel, aparece sin tocar código. */}
-                                        {metodosRiego.map((m) => (
-                                            <IonSelectOption key={m.id} value={m.id}>{m.nombre}</IonSelectOption>
-                                        ))}
-                                    </IonSelect>
-                                )}
-                            </IonItem>
-                        </IonList>
-
-                        {metodoRiegoId != null && <PasoRiegoCultivos
-                            grupos={grupos}
+                            // En el paso del riego el mapa se queda a la
+                            // vista pero deja de pintar: ahí el reparto ya
+                            // está hecho y el mapa sirve para VER sobre qué
+                            // se está decidiendo, no para cambiarlo.
+                            soloLectura={paso === 3}
+                            riegoPorCultivo={paso === 3 ? riegoPorCultivo : null}
                             metodoParcelaId={metodoRiegoId}
-                            porCultivo={riegoPorCultivo}
-                            onCambio={(cultivoId, metodo) => setRiegoPorCultivo(
-                                (p) => ({ ...p, [cultivoId]: metodo }))}
                         />}
+
+                        {paso === 3 && (
+                            <>
+                                {/* El método de TODA la parcela: el punto de
+                                    partida del que hereda cada cultivo.
+                                    Estaba en el paso de Datos, que era tarde
+                                    y fuera de sitio — el riego es una entrada
+                                    del cálculo, no un dato administrativo
+                                    como el nombre. */}
+                                <IonList inset>
+                                    <IonItem lines="none">
+                                        {(cargandoCatalogos || metodosRiego.length === 0) ? (
+                                            <IonLabel>
+                                                <IonSkeletonText animated style={{ width: '18%', height: 11, marginBottom: 8 }} />
+                                                <IonSkeletonText animated style={{ width: '55%', height: 17 }} />
+                                            </IonLabel>
+                                        ) : (
+                                            <IonSelect
+                                                label="Riego de toda la parcela"
+                                                labelPlacement="stacked"
+                                                placeholder="Elige cómo vas a regar"
+                                                value={metodoRiegoId}
+                                                onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
+                                            >
+                                                {/* La lista sale ENTERA de la base: si
+                                                    mañana se da de alta un método nuevo
+                                                    desde el panel, aparece sin tocar código. */}
+                                                {metodosRiego.map((m) => (
+                                                    <IonSelectOption key={m.id} value={m.id}>{m.nombre}</IonSelectOption>
+                                                ))}
+                                            </IonSelect>
+                                        )}
+                                    </IonItem>
+                                </IonList>
+
+                                {metodoRiegoId != null && <PasoRiegoCultivos
+                                    grupos={grupos}
+                                    metodoParcelaId={metodoRiegoId}
+                                    porCultivo={riegoPorCultivo}
+                                    onCambio={(cultivoId, metodo) => setRiegoPorCultivo(
+                                        (p) => ({ ...p, [cultivoId]: metodo }))}
+                                />}
+                            </>
+                        )}
                     </div>
                 )}
 
