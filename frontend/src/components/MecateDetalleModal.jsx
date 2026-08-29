@@ -43,6 +43,7 @@ import {
     callOutline,
 } from 'ionicons/icons';
 import MapView from './MapView';
+import RiegoMedidoPanel from './RiegoMedidoPanel';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva } from '../utils/lluviaEstilo';
 import {
@@ -226,6 +227,18 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                         </IonChip>
                     </IonItem>
                 </IonList>
+
+                {/* Las dos medidas que más mueven el presupuesto. Va aquí,
+                    ANTES de la propuesta, porque medirlas la cambia — y si
+                    estuviera debajo se leería como un detalle del resultado
+                    en vez de como una entrada suya. */}
+                <RiegoMedidoPanel
+                    parcela={parcela}
+                    // Medir cambia el cálculo, así que la propuesta que
+                    // había en pantalla deja de valer: se descarta en vez
+                    // de dejarla ahí contradiciendo a las medidas nuevas.
+                    onGuardado={() => { setResultadoCrudo(null); setGuardado(false); }}
+                />
 
                 {/* Propuesta de dimensionamiento.
 
