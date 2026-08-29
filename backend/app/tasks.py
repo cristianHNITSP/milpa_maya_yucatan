@@ -1513,6 +1513,37 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             "paneles": [_fila_panel(p) for p in opciones.get("paneles", [])],
             "controladores": [_fila_ctrl(c) for c in opciones.get("controladores", [])],
         }
+        # ── Dónde comprar lo elegido ────────────────────────────────────
+        #
+        # El documento decía QUÉ comprar y CUÁNTO cuesta, y no DÓNDE. Con
+        # eso el agricultor se quedaba con una cifra y ningún siguiente
+        # paso: los enlaces estaban en la base (catalogo.enlace_producto,
+        # con tienda, precio y URL) y nadie los ponía en el PDF.
+        #
+        # Solo de lo ELEGIDO, no de las alternativas: la lista de dónde
+        # comprar tres bombas que no va a comprar es ruido.
+        def _filas_donde(pieza, etiqueta):
+            filas = []
+            for e in (pieza or {}).get("enlaces", []) or []:
+                if not e.get("activo", True):
+                    continue
+                donde = e.get("tienda") or "Sin tienda"
+                if e.get("plaza"):
+                    donde = f"{donde}, {e['plaza']}"
+                filas.append([
+                    etiqueta,
+                    donde,
+                    generador._mxn(e.get("precio_mxn")),
+                    e.get("url") or e.get("telefono") or "Preguntar en tienda",
+                ])
+            return filas
+
+        donde_comprar = (
+            _filas_donde(seleccion.get("bomba"), "Bomba")
+            + _filas_donde(seleccion.get("panel"), "Panel solar")
+            + _filas_donde(seleccion.get("controlador"), "Controlador")
+        )
+
         # Qué fila de cada tabla lleva el equipo que usa la propuesta. La
         # tabla la pone en negrita; ver `_indice_elegido`.
         marcados = {
@@ -1524,7 +1555,8 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
 
         avanzar(70, "Dibujando el documento")
         contenido = generador.construir_pdf(proyecto, resultados, candidatos,
-                                            marcados=marcados)
+                                            marcados=marcados,
+                                            donde_comprar=donde_comprar)
         avanzar(90, "Guardando el archivo")
         ruta, sha = generador.escribir(proyecto, contenido)
 

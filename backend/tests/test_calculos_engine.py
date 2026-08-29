@@ -247,6 +247,18 @@ def test_el_pastizal_ya_tiene_kc():
 # Selección: lo que se puede comprar, y lo que sale barato de verdad
 # ─────────────────────────────────────────────────────────────
 
+def _bomba(marca, carga, caudal, precio, tipo="sumergible"):
+    """Una bomba de catálogo con lo justo para pasar las reglas."""
+    return {
+        "id": abs(hash(marca)) % 10_000, "marca": marca, "modelo": f"M-{marca}",
+        "activo": True, "tipo_bomba": tipo,
+        "carga_max_m": carga, "caudal_max_m3h": caudal,
+        "profundidad_max_m": carga, "precio_mxn": precio,
+        "fv_min_kwp": 0.1, "fv_max_kwp": 50.0,
+        "enlaces": VENDIDO,
+    }
+
+
 def _panel(marca, potencia_w, precio, enlaces=None):
     p = {"marca": marca, "potencia_w": potencia_w, "precio_mxn": precio,
          "activo": True}
@@ -845,3 +857,45 @@ def test_cuando_todo_cierra_no_hay_avisos():
     # Sin bombas en el catálogo sí queda el aviso de bomba, pero no el
     # del arreglo: el arreglo cerró.
     assert {a["codigo"] for a in sel["avisos"]} == {"sin_bomba"}
+
+
+def test_no_se_listan_bombas_groseramente_sobradas():
+    """La lista de alternativas no puede incluir disparates.
+
+    Las reglas de compatibilidad solo miran si el equipo ALCANZA, así que
+    una bomba de 150 m de carga «cumple» para una parcela que pide 36. Y
+    así el documento listaba, junto a una propuesta de $21,033, bombas de
+    $45,630 con cuatro veces la carga necesaria.
+
+    Eso no es una alternativa: es ruido que hace desconfiar del documento
+    entero, y además es mal consejo — una bomba tan sobrada trabaja lejos
+    de su mejor rendimiento y pide más paneles para mover el mismo agua.
+    """
+    from app.calculos.selector import bombas_compatibles
+
+    ctx = {"pfv_kwp": 1.0, "carga_requerida_m": 36.0,
+           "caudal_requerido_m3h": 1.9, "potencia_hidraulica_w": 300.0}
+    justa = _bomba("JUSTA", carga=56, caudal=4.2, precio=2682.0)
+    sobrada = _bomba("SOBRADA", carga=150, caudal=5.7, precio=45630.0)
+
+    listadas = [b["marca"] for b in bombas_compatibles([justa, sobrada], ctx)]
+    assert "JUSTA" in listadas
+    assert "SOBRADA" not in listadas, (
+        "una bomba de 150 m para un pozo que pide 36 no es una alternativa")
+
+
+def test_si_todas_sobran_se_enseñan_igual():
+    """Quedarse sin ninguna opción es peor que enseñar una sobrada.
+
+    Con un catálogo donde lo único disponible está sobredimensionado, la
+    respuesta correcta es enseñarlo —y que el agricultor decida— no
+    devolver una lista vacía que parece que no hay nada que sirva.
+    """
+    from app.calculos.selector import bombas_compatibles
+
+    ctx = {"pfv_kwp": 1.0, "carga_requerida_m": 36.0,
+           "caudal_requerido_m3h": 1.9, "potencia_hidraulica_w": 300.0}
+    solo_sobradas = [_bomba("A", carga=150, caudal=9.0, precio=45630.0),
+                     _bomba("B", carga=200, caudal=8.0, precio=49060.0)]
+
+    assert len(bombas_compatibles(solo_sobradas, ctx)) == 2
