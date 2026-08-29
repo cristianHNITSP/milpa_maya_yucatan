@@ -1,0 +1,195 @@
+// Sprites del sistema de riego para el mapa — SIMDES.
+//
+// El trazado del backend dice DÓNDE va cada cinta, cada aspersor y cada
+// pieza del equipo (backend/app/calculos/trazado.py). Esto los dibuja.
+//
+// ── Por qué imágenes y no capas de círculos ─────────────────────────────────
+// Mismo motivo que en poiIconos.js: los `circle` de MapLibre no participan en
+// el sistema de colisión, así que con decenas de emisores en pantalla se
+// amontonan sin que nada los oculte. Una imagen registrada con `addImage` sí
+// colisiona, y además puede ANIMARSE, que es lo que se pide aquí.
+//
+// ── Billboard sin trabajo extra ─────────────────────────────────────────────
+// Las capas `symbol` se orientan a la PANTALLA por omisión
+// (`icon-rotation-alignment: viewport`), así que un sprite colocado ahí encara
+// la cámara aunque el mapa se incline o gire. No hay que hacer nada especial:
+// lo que habría que hacer es lo contrario, si se quisieran pegados al suelo.
+//
+// ── La animación ────────────────────────────────────────────────────────────
+// MapLibre admite imágenes con `render()` (StyleImageInterface): se llama por
+// cuadro y, devolviendo `true`, el mapa se repinta. Con eso el goteo gotea y
+// el aspersor barre — pero OJO, cada `true` fuerza un repintado del mapa
+// entero, así que:
+//
+//   · la animación se apaga cuando la capa no se ve (`detener`), y
+//   · con `prefers-reduced-motion` el sprite se queda quieto en su primer
+//     fotograma. La sectorización se sigue leyendo por color, que es la
+//     información; el movimiento solo la subraya.
+
+const TAM = 48;                    // px del lienzo de cada sprite
+const CUADROS_POR_SEGUNDO = 12;    // suficiente para leerse, barato de pintar
+
+/** ¿El sistema pidió menos movimiento? Se consulta en cada registro y no una
+ *  sola vez: la preferencia se puede cambiar con la app abierta. */
+const menosMovimiento = () =>
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+function lienzo() {
+    const c = document.createElement('canvas');
+    c.width = c.height = TAM;
+    return [c, c.getContext('2d')];
+}
+
+/** Imagen animada para MapLibre. `pintar(ctx, t)` recibe t en [0,1). */
+function spriteAnimado(mapa, id, pintar, { duracionMs = 1200 } = {}) {
+    const [c, ctx] = lienzo();
+    let inicio = null;
+    return {
+        width: TAM,
+        height: TAM,
+        data: new Uint8Array(TAM * TAM * 4),
+        onAdd() { inicio = performance.now(); },
+        render() {
+            const quieto = menosMovimiento();
+            const t = quieto
+                ? 0
+                : ((performance.now() - (inicio ?? 0)) % duracionMs) / duracionMs;
+            ctx.clearRect(0, 0, TAM, TAM);
+            pintar(ctx, t);
+            this.data = ctx.getImageData(0, 0, TAM, TAM).data;
+            // Devolver `false` cuando no hay movimiento evita que el mapa se
+            // repinte sesenta veces por segundo para dibujar lo mismo.
+            return !quieto;
+        },
+        _canvas: c,
+    };
+}
+
+// ── Los dibujos ─────────────────────────────────────────────────────────────
+// Silueta sólida y no línea de un píxel: al tamaño real de un sprite sobre el
+// mapa un trazo delgado se difumina en un borrón sin forma (la misma lección
+// de poiIconos.js). Se dibujan en gris azulado neutro y el COLOR de sector lo
+// pone la capa con `icon-color`, para no hornear una paleta en el pixel.
+
+const TINTA = '#0E5E63';
+const AGUA = '#4FA8D8';
+
+function gota(ctx, t) {
+    // Cae y se desvanece: el ciclo entero es una gota, no una lluvia.
+    const y = 14 + t * 22;
+    ctx.globalAlpha = 1 - t * 0.85;
+    ctx.fillStyle = AGUA;
+    ctx.beginPath();
+    ctx.ellipse(TAM / 2, y, 4, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    // El emisor, fijo arriba.
+    ctx.fillStyle = TINTA;
+    ctx.fillRect(TAM / 2 - 7, 8, 14, 6);
+}
+
+function abanico(ctx, t) {
+    // Barre de lado a lado, como un aspersor de impacto de verdad.
+    const centro = TAM / 2;
+    const ang = -Math.PI / 2 + Math.sin(t * Math.PI * 2) * 1.1;
+    ctx.strokeStyle = AGUA;
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(centro, centro + 6);
+    ctx.lineTo(centro + Math.cos(ang) * 18, centro + 6 + Math.sin(ang) * 18);
+    ctx.stroke();
+    ctx.fillStyle = TINTA;
+    ctx.beginPath();
+    ctx.arc(centro, centro + 8, 6, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+/** Los del equipo no se mueven: no hay nada que animar en un panel. */
+function estatico(dibujo) {
+    return (ctx) => dibujo(ctx);
+}
+
+const rect = (ctx, x, y, w, h, color) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+};
+
+const DIBUJOS = {
+    'riego-cinta': { pintar: gota, duracionMs: 1400 },
+    'riego-aspersor': { pintar: abanico, duracionMs: 2000 },
+    'riego-bomba': {
+        pintar: estatico((ctx) => {
+            rect(ctx, 18, 10, 12, 28, TINTA);
+            rect(ctx, 14, 34, 20, 6, TINTA);
+            rect(ctx, 21, 4, 6, 6, AGUA);
+        }),
+    },
+    'riego-controlador': {
+        pintar: estatico((ctx) => {
+            rect(ctx, 12, 14, 24, 20, TINTA);
+            rect(ctx, 16, 18, 16, 6, AGUA);
+        }),
+    },
+    'riego-panel': {
+        pintar: estatico((ctx) => {
+            ctx.save();
+            ctx.translate(TAM / 2, TAM / 2);
+            ctx.rotate(-0.26);            // los 15° de inclinación del arreglo
+            rect(ctx, -18, -11, 36, 22, TINTA);
+            ctx.strokeStyle = AGUA;
+            ctx.lineWidth = 1.5;
+            for (let i = -12; i <= 12; i += 12) {
+                ctx.beginPath();
+                ctx.moveTo(i, -11);
+                ctx.lineTo(i, 11);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }),
+    },
+    'riego-estructura': {
+        pintar: estatico((ctx) => {
+            ctx.strokeStyle = TINTA;
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(10, 38); ctx.lineTo(20, 16);
+            ctx.moveTo(38, 38); ctx.lineTo(28, 16);
+            ctx.moveTo(16, 26); ctx.lineTo(32, 26);
+            ctx.stroke();
+        }),
+    },
+};
+
+/** El id de sprite que le toca a cada `properties.tipo` del trazado. */
+export const SPRITE_POR_TIPO = {
+    cinta: 'riego-cinta',
+    aspersor: 'riego-aspersor',
+    bomba: 'riego-bomba',
+    controlador: 'riego-controlador',
+    panel: 'riego-panel',
+    estructura: 'riego-estructura',
+};
+
+/**
+ * Registra los sprites en el mapa. Idempotente: se puede llamar en cada
+ * cambio de estilo sin duplicar nada (`hasImage` lo evita), que es lo que
+ * hace falta porque un cambio de capa base tira todas las imágenes.
+ */
+export function registrarSpritesRiego(mapa) {
+    if (!mapa) return;
+    Object.entries(DIBUJOS).forEach(([id, { pintar, duracionMs }]) => {
+        if (mapa.hasImage?.(id)) return;
+        mapa.addImage(id, spriteAnimado(mapa, id, pintar, { duracionMs }),
+                      { pixelRatio: 2 });
+    });
+}
+
+/** Quita los sprites. Se llama al desmontar para no dejar `render()`
+ *  corriendo contra un mapa que ya no se mira. */
+export function quitarSpritesRiego(mapa) {
+    if (!mapa) return;
+    Object.keys(DIBUJOS).forEach((id) => {
+        if (mapa.hasImage?.(id)) mapa.removeImage(id);
+    });
+}
