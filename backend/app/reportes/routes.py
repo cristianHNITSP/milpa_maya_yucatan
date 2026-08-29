@@ -69,6 +69,37 @@ def solicitar(proyecto_id: int):
     if tipo not in TIPOS:
         return jsonify({"error": f"Tipo inválido. Use uno de: {', '.join(TIPOS)}"}), 400
 
+    # ── Si ya hay uno, no se genera otro ────────────────────────────
+    #
+    # Un documento es el retrato de UN dimensionamiento: mientras el
+    # proyecto no cambie, volver a generarlo produce exactamente el mismo
+    # PDF. Dejar pedirlo otra vez solo servía para llenar el disco de
+    # copias y para que el usuario esperase por algo que ya tenía.
+    #
+    # El que sí lo invalida es RE-DIMENSIONAR, y eso ya se contempla en
+    # `guardar_proyecto`, que borra el anterior al guardar el nuevo.
+    #
+    # `forzar` queda para soporte: si un PDF salió mal por una plantilla
+    # rota, hay que poder rehacerlo sin tocar el proyecto.
+    forzar = bool((request.get_json(silent=True) or {}).get("forzar"))
+    if not forzar:
+        existente = (Reporte.query
+                     .filter_by(proyecto_id=proyecto_id, tipo=tipo)
+                     .filter(Reporte.deleted_at.is_(None),
+                             Reporte.estado.in_(("listo", "generando")))
+                     .order_by(Reporte.created_at.desc())
+                     .first())
+        if existente is not None:
+            return jsonify({
+                "mensaje": ("Ya está" if existente.estado == "listo"
+                            else "Se está generando."),
+                "reporte_id": existente.id,
+                "proyecto_id": proyecto_id,
+                "estado": existente.estado,
+                "progreso": existente.progreso,
+                "reutilizado": True,
+            }), 200
+
     # Import perezoso: app.tasks importa el mundo (Celery, GeoPandas…) y
     # hacerlo al cargar el blueprint alargaría el arranque del API por algo
     # que solo hace falta en esta ruta.

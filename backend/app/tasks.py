@@ -1368,8 +1368,41 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
     from app.reportes import generador
     from app.reportes.models import Reporte
 
+    from app.reportes.models import Reporte as _Reporte
+
     app = create_app()
     with app.app_context():
+        def avanzar(pct: int, paso: str) -> None:
+            """Deja dicho por dónde va, y lo publica.
+
+            Cada paso hace su commit: si la tarea muere a mitad, lo último
+            que se supo queda en la base. Un progreso que solo vive en
+            memoria no sirve para nada cuando el proceso se cae, que es
+            justo cuando hace falta saber dónde se quedó.
+
+            Nunca tumba la generación: el documento importa más que la
+            barra. Si el commit del progreso falla, se sigue.
+            """
+            if not reporte_id:
+                return
+            try:
+                fila = db.session.get(_Reporte, reporte_id)
+                if fila is None:
+                    return
+                fila.progreso = pct
+                fila.paso = paso[:80]
+                db.session.commit()
+                from app.common.eventos import publicar as _pub
+                _pub("REPORTE_PROGRESO",
+                     {"reporte_id": reporte_id, "proyecto_id": proyecto_id,
+                      "progreso": pct, "paso": paso},
+                     usuario_id=int(usuario_id))
+            except Exception:  # noqa: BLE001
+                logger.debug("No se pudo anotar el progreso del reporte %s",
+                             reporte_id, exc_info=True)
+                db.session.rollback()
+
+        avanzar(5, "Buscando el proyecto")
         proyecto = ProyectoDimensionamiento.query.filter(
             ProyectoDimensionamiento.id == proyecto_id,
             ProyectoDimensionamiento.deleted_at.is_(None),
@@ -1378,6 +1411,7 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             logger.warning("Reporte cancelado: proyecto %s no existe", proyecto_id)
             return {"estado": "sin_proyecto", "proyecto_id": proyecto_id}
 
+        avanzar(20, "Leyendo el balance de agua mes a mes")
         resultados = (ResultadoCalculo.query
                       .filter_by(proyecto_id=proyecto_id)
                       .order_by(ResultadoCalculo.mes).all())
@@ -1389,6 +1423,7 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             return [x.to_dict() for x in Modelo.query.filter_by(activo=True).filter(
                 Modelo.deleted_at.is_(None), Modelo.descontinuado.is_(False)).all()]
 
+        avanzar(45, "Eligiendo bomba, paneles y controlador")
         seleccion = seleccionar_componentes(
             bombas=_vivos(Bomba),
             paneles=_vivos(PanelSolar),
@@ -1439,7 +1474,9 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             "controladores": [_fila_ctrl(c) for c in opciones.get("controladores", [])],
         }
 
+        avanzar(70, "Dibujando el documento")
         contenido = generador.construir_pdf(proyecto, resultados, candidatos)
+        avanzar(90, "Guardando el archivo")
         ruta, sha = generador.escribir(proyecto, contenido)
 
         # La fila ya existe desde que se encoló, en estado `generando`:
@@ -1456,6 +1493,10 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
         reporte.tamano_bytes = len(contenido)
         reporte.hash_archivo = sha
         reporte.estado = "listo"
+        # 100 y el paso en blanco: un "generando el documento…" que se queda
+        # colgado al 90 se lee como que algo falló.
+        reporte.progreso = 100
+        reporte.paso = None
         reporte.error_mensaje = None
         db.session.commit()
 

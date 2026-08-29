@@ -39,6 +39,15 @@ class Reporte(db.Model):
     # un traceback— pero sin esto, quien da soporte tiene que ir a los
     # registros del worker.
     error_mensaje = db.Column(db.String(500), nullable=True)
+    # Por dónde va, mientras se genera. 0-100.
+    #
+    # `paso` además del número porque un 40% no dice nada y "calculando la
+    # hidráulica" sí: el porcentaje es para la barra, el paso para la
+    # persona que espera. Una espera que se entiende se siente más corta
+    # que una que solo gira.
+    progreso = db.Column(db.SmallInteger, nullable=False, default=0,
+                         server_default="0")
+    paso = db.Column(db.String(80), nullable=True)
     tamano_bytes = db.Column(db.Integer, nullable=True)
     hash_archivo = db.Column(db.String(64), nullable=True)
     created_at = db.Column(
@@ -84,6 +93,8 @@ class Reporte(db.Model):
             "titulo": self.titulo,
             "archivo_url": self.archivo_url,
             "estado": self.estado,
+            "progreso": self.progreso,
+            "paso": self.paso,
             "error_mensaje": self.error_mensaje,
             "tamano_bytes": self.tamano_bytes,
             "created_at": self.created_at.isoformat(),
