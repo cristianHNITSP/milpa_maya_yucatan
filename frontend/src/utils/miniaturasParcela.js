@@ -72,15 +72,38 @@ export function miniaturaDe(parcela) {
     return promesa;
 }
 
-/** La fábrica se registra al montarse y consume la cola. */
-export function registrarFabrica(fn) {
-    atender = fn;
-    if (cola.length) fn();
-    return () => { if (atender === fn) atender = null; };
+// ── Pausa ───────────────────────────────────────────────────────────────
+// Mientras el detalle de una parcela está abierto, su mapa es EL mapa: la
+// fábrica se detiene para que no haya dos instancias de MapLibre —dos
+// contextos WebGL— compitiendo por la GPU en la misma pantalla. La cola no
+// se pierde: se reanuda al cerrar el detalle y sigue por donde iba.
+let pausada = false;
+const oyentesPausa = new Set();
+
+export function pausarFabrica() { pausada = true; }
+
+export function reanudarFabrica() {
+    pausada = false;
+    // Al reanudar puede haber encargos esperando desde antes de la pausa.
+    for (const fn of oyentesPausa) fn();
 }
 
-/** El siguiente encargo, o `null`. Lo llama la fábrica. */
-export const siguienteEncargo = () => cola.shift() ?? null;
+export const fabricaPausada = () => pausada;
+
+/** La fábrica se registra al montarse y consume la cola. */
+export function registrarFabrica(fn) {
+    oyentesPausa.add(fn);
+    atender = fn;
+    if (cola.length && !pausada) fn();
+    return () => {
+        oyentesPausa.delete(fn);
+        if (atender === fn) atender = null;
+    };
+}
+
+/** El siguiente encargo, o `null`. Lo llama la fábrica.
+ *  Devuelve `null` en pausa SIN vaciar la cola: los encargos siguen ahí. */
+export const siguienteEncargo = () => (pausada ? null : (cola.shift() ?? null));
 
 /** La fábrica entrega una miniatura terminada. */
 export function entregar(firma, dataUrl) {
