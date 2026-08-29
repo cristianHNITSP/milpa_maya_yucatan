@@ -131,13 +131,31 @@ export async function eliminarParcelaTrazadaPermanente(id) {
 // Se consume, no se lee: si se quedara puesta, volver al Mapa por cualquier
 // otro camino arrancaría el modo dibujo sin que nadie lo pidiera.
 let dibujoPedido = false;
+// Dónde arrancar la cámara. `null` = donde estuviera el mapa.
+//
+// Va junto a la bandera y no aparte porque es el MISMO viaje: quien pide
+// dibujar puede saber dónde está el usuario, y esa es justo la información
+// que evita empezar a buscar la parcela desde el estado entero.
+let centroPedido = null;
 
-export const pedirModoDibujo = () => { dibujoPedido = true; };
+export const pedirModoDibujo = (centro = null) => {
+    dibujoPedido = true;
+    centroPedido = centro;
+};
 
 export function consumirModoDibujo() {
     const pedido = dibujoPedido;
     dibujoPedido = false;
     return pedido;
+}
+
+/** El centro que se pidió al entrar en modo dibujo, o `null`. Se consume
+ *  igual que la bandera: si se quedara puesto, el siguiente trazado
+ *  arrancaría donde estaba el usuario la vez anterior. */
+export function consumirCentroDibujo() {
+    const centro = centroPedido;
+    centroPedido = null;
+    return centro;
 }
 
 // ── Edición de una parcela ya trazada ───────────────────────────────────────

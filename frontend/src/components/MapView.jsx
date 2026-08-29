@@ -3193,6 +3193,26 @@ const MapView = ({
         return () => ro?.disconnect();
     }, [encuadrarA]);
 
+    // ── Los árboles se apartan de lo que se está marcando ───────────────────
+    //
+    // Al repartir cultivos, la vegetación se interpone: el relleno de cada
+    // mecate queda por debajo de las copas y no se ve, por muy claro que sea el
+    // color. Reportado: "los árboles entorpecen al momento de dimensionar".
+    //
+    // No se apagan —dejaría un agujero pelado justo donde hay que entender el
+    // terreno— ni se hacen translúcidos, porque el problema es que ESTORBAN en
+    // el espacio, no que sean opacos. Se APLASTAN, como el césped de un
+    // videojuego cuando algo se posa encima: la vegetación sigue ahí, apartada.
+    //
+    // Solo con el trazo CERRADO: mientras se colocan los vértices no hay
+    // parcela todavía, y aplastar por adelantado sería adivinar.
+    useEffect(() => {
+        const capa = capaArbolesRef.current;
+        if (!capa?.aplastarDentroDe) return;
+        const cerrado = dibujoCerrado && Array.isArray(dibujo) && dibujo.length >= 3;
+        capa.aplastarDentroDe(cerrado && enDibujo ? dibujo : null);
+    }, [dibujo, dibujoCerrado, enDibujo]);
+
     // ── Remedir SIEMPRE que el contenedor cambie de tamaño ──────────────────
     //
     // Lo de abajo cubre un caso concreto (volver al mapa desde otra pantalla) a

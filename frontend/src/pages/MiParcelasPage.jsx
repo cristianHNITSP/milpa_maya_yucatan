@@ -8,6 +8,10 @@ import { addOutline, eyeOffOutline, eyeOutline, refreshOutline, trashOutline } f
 import { useIonRouter } from '@ionic/react';
 import AppLayout from '../components/AppLayout';
 import FabricaMiniaturas from '../components/FabricaMiniaturas';
+import AvisoUbicacion from '../components/AvisoUbicacion';
+import {
+    ESTADO, consultarPermiso, ubicacionActual,
+} from '../utils/permisoUbicacion';
 import Mecates from '../components/Mecates';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
@@ -99,8 +103,16 @@ const MiParcelaPage = () => {
 
     // Lleva al mapa YA en modo trazado. La bandera se deja antes de navegar
     // porque MapPage la consume en su estado inicial (ver MapPage.jsx).
-    const nuevaParcela = () => {
-        pedirModoDibujo();
+    const nuevaParcela = async () => {
+        // Si la ubicación está concedida, se arranca ahí. No se PIDE aquí:
+        // el permiso se pide en su tarjeta, con su explicación; robarle el
+        // diálogo a un botón de "Nueva parcela" es justo lo que hace que la
+        // gente diga que no. Sin permiso, se sigue igual que siempre.
+        let centro = null;
+        if (await consultarPermiso() === ESTADO.CONCEDIDO) {
+            centro = await ubicacionActual();
+        }
+        pedirModoDibujo(centro);
         router.push('/map', 'root', 'replace');
     };
 
@@ -131,6 +143,16 @@ const MiParcelaPage = () => {
                 y el navegador solo aguanta unos pocos. Ver la cabecera de
                 utils/miniaturasParcela.js. */}
             <FabricaMiniaturas />
+
+            {/* El permiso de ubicación se pide AQUÍ y no al arrancar la app.
+                Un diálogo del sistema nada más abrir, sin contexto de para
+                qué, es la forma más rápida de que alguien pulse "No
+                permitir" — y ese no es caro: en Android e iOS el segundo
+                rechazo equivale a "no volver a preguntar". Esta es la
+                pantalla desde la que se va a marcar una parcela, así que
+                aquí la pregunta tiene un porqué a la vista. Se calla sola
+                cuando el permiso ya está dado. */}
+            <AvisoUbicacion />
 
             {/* Botón "Eliminadas": misma idea que AdminResumenPage.jsx — vista
                 propia, aparte de la lista principal. */}
