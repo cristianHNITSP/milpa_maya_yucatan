@@ -67,10 +67,22 @@ const DEFINICION = {
     },
 
     // ── Credenciales de terceros ────────────────────────────────────────────
-    // Sin valor por defecto A PROPÓSITO: una clave escrita en el código es una
-    // clave filtrada. Opcionales porque cada una degrada solo su función.
-    CESIUM_ION_TOKEN: { env: 'VITE_CESIUM_ION_TOKEN', defecto: '', degrada: 'el relieve 3D del mapa' },
-    GOOGLE_MAPS_API_KEY: { env: 'VITE_GOOGLE_MAPS_API_KEY', defecto: '', degrada: 'la vista "Foto 3D"' },
+    //
+    // NINGUNA, y conviene dejarlo escrito porque aquí hubo dos que no lo
+    // parecían: `CESIUM_ION_TOKEN` ("el relieve 3D del mapa") y
+    // `GOOGLE_MAPS_API_KEY` ("la vista Foto 3D"). Las dos estaban declaradas
+    // y NINGUNA se leía en ninguna parte del código — restos de una
+    // exploración anterior.
+    //
+    // El daño no era el código muerto sino lo que ANUNCIABAN: al arrancar, la
+    // consola avisaba «Sin VITE_GOOGLE_MAPS_API_KEY: no funcionará la vista
+    // "Foto 3D"», y eso hacía creer que el 3D dependía de Google. No depende
+    // de nadie: el relieve son PMTiles propios servidos por /api/relieve, la
+    // vegetación es Three.js sobre ese mismo terreno y la foto es la capa
+    // raster de la base elegida. Todo local.
+    //
+    // Si algún día entra una credencial de verdad, va aquí y SIN valor por
+    // defecto: una clave escrita en el código es una clave filtrada.
 };
 
 const leer = (clave) => {

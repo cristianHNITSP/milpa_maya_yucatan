@@ -27,3 +27,19 @@ MINUTOS_PANEL_VENCIDO: int = MINUTOS_REFRESCO_PANEL * 3
 # límite físico: es lo que separa una propuesta razonable de uno de esos
 # resultados con 60 paneles que nadie va a montar en una milpa.
 NUM_PANELES_MAX: int = 16
+
+# Cuántas parcelas dimensionadas puede tener un agricultor a la vez.
+#
+# No es una limitación técnica: es el alcance del piloto. Cada
+# dimensionamiento guardado arrastra su documento, su trazado y su
+# histórico mensual, y el piloto se acordó para un puñado de parcelas por
+# usuario, no para un catálogo.
+#
+# Se cuenta sobre PROYECTOS, no sobre parcelas: trazar el terreno es libre
+# —dibujar no cuesta nada y es lo que engancha— y lo que se acota es
+# dimensionar, que es lo que consume cálculo, documento y revisión.
+#
+# Vive aquí y no en el código que lo aplica para que subirlo sea cambiar un
+# número en un sitio; el frontend lee su propio gemelo en
+# `src/data/limites.js`, y los dos apuntan a este comentario.
+MAX_PROYECTOS_POR_USUARIO: int = 5

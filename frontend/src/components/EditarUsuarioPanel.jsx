@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { IonButton, IonInput, IonSelect, IonSelectOption, IonNote, IonIcon } from '@ionic/react';
 import { alertCircle, closeOutline, createOutline } from 'ionicons/icons';
 import './EditarUsuarioPanel.css';
+import { confirmarDescarte } from '../utils/confirmarDescarte';
 
 /**
  * Edición de un usuario, DENTRO de la propia lista.
@@ -45,13 +46,32 @@ const EditarUsuarioPanel = ({
     // componente (ver AdminResumenPage): al cambiar el id, React lo REHACE y el
     // inicializador vuelve a correr. Sin eso quedaría lo escrito de la persona
     // anterior.
-    const [form, setForm] = useState(() => ({
+    const inicial = useMemo(() => ({
         nombre: usuario?.nombre ?? '',
         apellidoPaterno: usuario?.apellido_paterno ?? '',
         apellidoMaterno: usuario?.apellido_materno ?? '',
         email: usuario?.email ?? '',
         rol: usuario?.rol ?? '',
-    }));
+    }), [usuario]);
+    const [form, setForm] = useState(inicial);
+
+    // Si de verdad cambió algo. Contra los valores DE ARRANQUE y no con una
+    // bandera de "tocó una tecla": escribir una letra y borrarla deja el
+    // formulario igual, y preguntar ahí por cambios que no existen enseña a
+    // descartar el aviso sin leerlo — y entonces no sirve el día que sí hay
+    // algo que perder. Aquí importa doble: se está editando la cuenta de otra
+    // persona.
+    const hayCambios = useMemo(
+        () => Object.keys(inicial).some((k) => String(form[k] ?? '') !== String(inicial[k] ?? '')),
+        [form, inicial],
+    );
+
+    // Toda salida pasa por aquí. Sin cambios cierra directo: un diálogo para
+    // confirmar que no se pierde nada es solo un obstáculo.
+    const cerrarConAviso = async () => {
+        if (hayCambios && !(await confirmarDescarte())) return;
+        onCerrar();
+    };
 
     // MODO LECTURA por defecto, igual que en el catálogo
     // (CatalogoItemPanel.jsx): los campos se ven pero no se tocan hasta dar
@@ -86,7 +106,7 @@ const EditarUsuarioPanel = ({
                                 size="small"
                                 className="sin-medallon"
                                 aria-label="Cerrar la edición"
-                                onClick={onCerrar}
+                                onClick={cerrarConAviso}
                             >
                                 <IonIcon slot="icon-only" icon={closeOutline} />
                             </IonButton>
@@ -160,7 +180,7 @@ const EditarUsuarioPanel = ({
                             <div className="panel-edicion__acciones">
                                 {soloLectura ? (
                                     <>
-                                        <IonButton fill="clear" size="small" onClick={onCerrar}>Cerrar</IonButton>
+                                        <IonButton fill="clear" size="small" onClick={cerrarConAviso}>Cerrar</IonButton>
                                         <IonButton size="small" onClick={() => setEditando(true)}>
                                             <IonIcon slot="start" icon={createOutline} />
                                             Editar
@@ -171,7 +191,19 @@ const EditarUsuarioPanel = ({
                                         {/* Cancelar vuelve a LECTURA, no cierra: se
                                             descarta la edición sin perder de vista
                                             a quién se estaba mirando. */}
-                                        <IonButton fill="clear" size="small" onClick={() => setEditando(false)}>
+                                        <IonButton
+                                            fill="clear"
+                                            size="small"
+                                            // Volver a lectura DESCARTA lo escrito, así que pasa
+                                            // por el mismo aviso que cerrar. Y se reponen los
+                                            // valores de arranque: sin eso, al dar "Editar" otra
+                                            // vez reaparecía lo que se acababa de descartar.
+                                            onClick={async () => {
+                                                if (hayCambios && !(await confirmarDescarte())) return;
+                                                setForm(inicial);
+                                                setEditando(false);
+                                            }}
+                                        >
                                             Cancelar
                                         </IonButton>
                                         <IonButton
