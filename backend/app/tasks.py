@@ -1508,10 +1508,20 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
                     c.get("voltaje_salida_v") or "No publicado",
                     generador._mxn(c.get("precio_mxn"))]
 
+        # Las N primeras, no todas. Vienen ordenadas por lo que cuesta el
+        # CONJUNTO, así que las primeras son las que de verdad compiten con
+        # la elegida; una lista de veinte no se compara, se hojea, y
+        # ocupaba una página entera del documento sin ayudar a decidir.
+        # El catálogo completo sigue en la app.
+        from app.data import MAX_ALTERNATIVAS
+        def _recorta(lista):
+            return list(lista or [])[:MAX_ALTERNATIVAS]
+
         candidatos = {
-            "bombas": [_fila_bomba(b) for b in opciones.get("bombas", [])],
-            "paneles": [_fila_panel(p) for p in opciones.get("paneles", [])],
-            "controladores": [_fila_ctrl(c) for c in opciones.get("controladores", [])],
+            "bombas": [_fila_bomba(b) for b in _recorta(opciones.get("bombas"))],
+            "paneles": [_fila_panel(p) for p in _recorta(opciones.get("paneles"))],
+            "controladores": [_fila_ctrl(c)
+                              for c in _recorta(opciones.get("controladores"))],
         }
         # ── Dónde comprar lo elegido ────────────────────────────────────
         #
@@ -1547,10 +1557,10 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
         # Qué fila de cada tabla lleva el equipo que usa la propuesta. La
         # tabla la pone en negrita; ver `_indice_elegido`.
         marcados = {
-            "bombas": _indice_elegido(opciones.get("bombas", []), "bombas"),
-            "paneles": _indice_elegido(opciones.get("paneles", []), "paneles"),
+            "bombas": _indice_elegido(_recorta(opciones.get("bombas")), "bombas"),
+            "paneles": _indice_elegido(_recorta(opciones.get("paneles")), "paneles"),
             "controladores": _indice_elegido(
-                opciones.get("controladores", []), "controladores"),
+                _recorta(opciones.get("controladores")), "controladores"),
         }
 
         avanzar(70, "Dibujando el documento")

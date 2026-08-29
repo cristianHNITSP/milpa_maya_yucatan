@@ -490,7 +490,36 @@ def paneles_compatibles(
     compatibles = _marcar_proveedor(_resolver(paneles, REGLAS_PANEL, ctx))
     # Ordenados por lo que cuesta el ARREGLO, que es como se comparan de
     # verdad — ver `_costo_arreglo`.
-    return sorted(compatibles, key=lambda p: _costo_arreglo(p, ctx))
+    ordenados = sorted(compatibles, key=lambda p: _costo_arreglo(p, ctx))
+    return _sin_desproporcionados(ordenados, lambda p: _costo_arreglo(p, ctx))
+
+
+def _sin_desproporcionados(ordenados: list[dict], costo) -> list[dict]:
+    """Fuera lo que cuesta un disparate comparado con lo más barato.
+
+    Las reglas técnicas dejan pasar un panel de 465 W aunque cueste
+    $45,521: cumple. Pero con él el arreglo pasa de $5,611 a $136,565
+    —veinticuatro veces— y eso no es una alternativa, es una broma. De las
+    que hacen desconfiar del documento entero: quien lo lee no sabe si su
+    sistema cuesta 21 mil o 136 mil.
+
+    Se compara el COSTO DEL CONJUNTO y no el precio unitario porque es lo
+    que de verdad se paga: un panel caro pero muy potente puede salir a
+    cuenta si hacen falta menos.
+
+    La lista llega ya ordenada de más barato a más caro, así que el
+    referente es el primero. Los que no tienen precio se conservan: sin
+    dato no se puede juzgar, y esconderlos sería tratar una falta de
+    información como si fuera un veredicto.
+    """
+    if not ordenados:
+        return ordenados
+    referencia = costo(ordenados[0])
+    if not referencia or referencia == float("inf"):
+        return ordenados
+    tope = referencia * _d.HOLGURA_COSTO
+    return [x for x in ordenados
+            if x.get("precio_mxn") is None or costo(x) <= tope]
 
 
 

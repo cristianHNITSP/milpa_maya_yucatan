@@ -354,6 +354,29 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
         f"generada el {datetime.now(timezone.utc).astimezone().strftime('%d/%m/%Y')}",
         est["subtitulo"]))
 
+    # ── Qué es esto, antes de leerlo ────────────────────────────────────
+    #
+    # Estaba al FINAL, como sección 6. Y ahí llegaba tarde por dos motivos:
+    #
+    #   · Quien lee ya se formó su idea de qué tiene entre manos. Decirle
+    #     entonces que esto no incluye instalación ni seguimiento es
+    #     corregir una expectativa que se pudo evitar.
+    #   · Y ocupaba una página entera para cuatro líneas, porque nunca
+    #     cabía en la anterior.
+    #
+    # Al principio hace de encabezado: qué es, qué no es, y de dónde salen
+    # los números. Eso es lo que hay que saber ANTES.
+    hist.append(Paragraph(
+        "SIMDES dimensiona y propone; no vende, no instala y no da "
+        "seguimiento en operación. Este documento sirve para que usted arme "
+        "su propio sistema o lo lleve a un instalador. <b>No calcula el "
+        "cableado</b> (calibre ni protecciones): eso lo define el instalador "
+        "con la distancia real entre el arreglo y la bomba. Los cálculos usan "
+        "datos climatológicos promedio del municipio (NASA POWER): un año "
+        "seco o uno muy lluvioso se apartarán de estos números.",
+        est["nota"]))
+    hist.append(Spacer(1, 10))
+
     # ── 1. La parcela ───────────────────────────────────────────────────
     hist.append(Paragraph("1. Parcela", est["seccion"]))
     hist.append(_tabla([
@@ -601,6 +624,76 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
             ["Costo total estimado del sistema", _mxn(proyecto.costo_total_mxn)],
         ], [11, 5.5], {1: "RIGHT"}))
 
+    # ── De qué se compone cada partida ──────────────────────────────────
+    #
+    # El desglose decía "Emisores de riego $4,720" sin decir CUÁNTOS
+    # aspersores ni a qué distancia, y "Estructura $2,800" sin decir cuánto
+    # riel. Un monto sin la cantidad que lo produce no se puede comprobar
+    # ni comprar: al llegar a la tienda hace falta saber que son 5
+    # aspersores y 1,067 m de cinta.
+    mat = getattr(proyecto, "materiales", None) or {}
+    if mat:
+        filas_mat = [["Material", "Cuánto", "Cómo se calculó"]]
+
+        if proyecto.num_paneles:
+            filas_mat.append([
+                "Paneles solares",
+                f"{proyecto.num_paneles} piezas",
+                f"Los que hacen falta para juntar "
+                f"{_num(proyecto.potencia_fv_kwp, 3, ' kWp')} con el modelo elegido",
+            ])
+
+        estr = mat.get("estructura") or {}
+        if estr.get("metros"):
+            filas_mat.append([
+                "Riel de montaje",
+                _num(estr["metros"], 1, " m"),
+                f"Dos rieles por fila a lo ancho de cada panel"
+                + (f", {_num(estr.get('area_m2'), 2, ' m²')} de arreglo"
+                   if estr.get("area_m2") else ""),
+            ])
+
+        cond = mat.get("conduccion") or {}
+        if cond.get("metros"):
+            filas_mat.append([
+                "Tubería de conducción",
+                _num(cond["metros"], 1, " m"),
+                f"Del pozo a la parcela, diámetro "
+                f"{_num(cond.get('diametro_mm'), 1, ' mm')} para que el agua "
+                f"no vaya demasiado rápido",
+            ])
+
+        for r_ in mat.get("riego") or []:
+            if r_.get("piezas"):
+                filas_mat.append([
+                    f"Aspersores",
+                    f"{r_['piezas']} piezas",
+                    f"Uno cada {_num(r_.get('marco_m'), 2, ' m')} en cuadro, "
+                    f"para que los círculos se encimen y no queden secos",
+                ])
+            if r_.get("metros"):
+                filas_mat.append([
+                    "Cinta de goteo",
+                    _num(r_["metros"], 0, " m"),
+                    f"Una línea cada {_num(r_.get('separacion_m'), 2, ' m')} "
+                    f"sobre lo sembrado",
+                ])
+
+        if mat.get("sectores"):
+            filas_mat.append([
+                "Sectores de riego",
+                f"{mat['sectores']} turnos",
+                "La bomba no da para abrir todo a la vez, así que se riega "
+                "por partes",
+            ])
+
+        if len(filas_mat) > 1:
+            hist.append(Spacer(1, 10))
+            hist.append(KeepTogether([
+                Paragraph("5.1 De qué se compone", est["seccion"]),
+                _tabla(filas_mat, [3.6, 2.6, 8.9]),
+            ]))
+
     hist.append(Spacer(1, 6))
     hist.append(Paragraph(
         "El monto sale de los precios registrados en el catálogo el día del "
@@ -609,17 +702,6 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
         "paneles. <b>No incluye</b> mano de obra, la perforación o limpieza "
         "del pozo, cableado eléctrico, cercado ni flete. Los precios de "
         "tienda cambian: confírmelos antes de comprar.", est["nota"]))
-
-    # ── 6. Alcance ──────────────────────────────────────────────────────
-    hist.append(Paragraph("6. Alcance de este documento", est["seccion"]))
-    hist.append(Paragraph(
-        "SIMDES dimensiona y propone; no vende, no instala y no da "
-        "seguimiento en operación. <b>No calcula el cableado</b> (calibre ni "
-        "protecciones): eso lo define el instalador con la distancia real "
-        "entre el arreglo y la bomba. Este documento sirve para que usted arme "
-        "su propio sistema o lo lleve a un instalador. Los cálculos usan datos "
-        "climatológicos promedio del municipio (NASA POWER): un año seco o uno "
-        "muy lluvioso se apartarán de estos números.", est["nota"]))
 
     def _pie(canvas, documento):
         canvas.saveState()

@@ -106,6 +106,12 @@ class ProyectoDimensionamiento(db.Model):
     # una cifra sola no se puede juzgar — y porque sin él el documento no
     # podía decir con verdad qué queda fuera del monto.
     costos = db.Column(JSONB, nullable=True)
+    # De qué se compone cada partida: cuántos aspersores y a qué marco,
+    # cuántos metros de cinta, de tubería y de riel. Un monto sin la
+    # cantidad que lo produce no se puede comprobar ni comprar — al llegar
+    # a la tienda hace falta saber que son 5 aspersores y 1,067 m de cinta,
+    # no "$4,720 de emisores".
+    materiales = db.Column(JSONB, nullable=True)
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     parcela = db.relationship("Parcela")
