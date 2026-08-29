@@ -493,3 +493,46 @@ def test_la_manguera_plana_no_sirve_para_conducir():
            "longitud_tramo_m": 6, "precio_por_metro_mxn": 46.32}
     modelos = [c[2]["modelo"] for c in candidatas([plana, pvc], 3.6, 1.5)]
     assert modelos == ["pvc 2"]
+
+
+def test_el_agua_no_se_recalcula_por_cada_diametro(app, monkeypatch):
+    """El balance hídrico no depende del diámetro y se calculaba en cada vuelta.
+
+    La fricción sí depende del diámetro, así que hay que recorrer los
+    candidatos; el agua que pide el cultivo, no. Estaban en el mismo
+    bucle y la curva de Kc se evaluaba una vez por diámetro.
+    """
+    from datetime import date
+    from app.calculos import brain, engine
+
+    veces = {"kc_del_dia": 0, "darcy": 0}
+    kc_original = engine.kc_del_dia
+    darcy_original = brain.perdidas_por_friccion
+
+    def kc_contado(*a, **k):
+        veces["kc_del_dia"] += 1
+        return kc_original(*a, **k)
+
+    def darcy_contado(*a, **k):
+        veces["darcy"] += 1
+        return darcy_original(*a, **k)
+
+    monkeypatch.setattr(engine, "kc_del_dia", kc_contado)
+    monkeypatch.setattr(brain, "perdidas_por_friccion", darcy_contado)
+
+    # Toca la base (clima y catálogo), así que necesita el contexto.
+    with app.app_context():
+        brain.dimensionar_proyecto(
+            municipio_id=102, area_ha=0.5, kc=1.1, tipo_riego="goteo",
+            escenario="neutro", fecha_siembra=date(2026, 6, 15),
+            etapas_cultivo={"kc_inicial": 0.3, "kc_medio": 1.2,
+                            "kc_final": 0.35, "dias_inicial": 20,
+                            "dias_desarrollo": 35, "dias_media": 40,
+                            "dias_final": 30},
+        )
+
+    # Un año de curva, una sola vez: 365 días, no 365 por cada diámetro.
+    assert veces["kc_del_dia"] == 365
+    # Darcy SÍ se repite por diámetro — es lo único que depende de él.
+    assert veces["darcy"] >= 24            # al menos tanteo + una candidata
+    assert veces["darcy"] % 12 == 0        # doce meses por pasada
