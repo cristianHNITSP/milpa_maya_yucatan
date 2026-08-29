@@ -1094,8 +1094,10 @@ const NOMBRE_PIEZA = {
 };
 
 const cuandoEstiloUsable = (map, fn) => {
+    if (!mapaVivo(map)) return;
     if (map.getLayer('satelite')) return fn();
     const reintentar = () => {
+        if (!mapaVivo(map)) return;
         if (!map.getLayer('satelite')) return;
         map.off('styledata', reintentar);
         fn();
@@ -3128,7 +3130,10 @@ const MapView = ({
         };
 
         cuandoEstiloUsable(map, pintar);
-        return () => { quitarSpritesRiego(map); };
+        return () => {
+            if (!mapaVivo(map)) return;
+            quitarSpritesRiego(map);
+        };
     }, [trazadoRiego]);
 
     // Ver comentario junto a la prop `bloqueado`: apaga los manejadores de
@@ -3245,12 +3250,14 @@ const MapView = ({
         const ID_CAPA = 'etiquetas-celdas-icono';
 
         const quitar = () => {
+            if (!mapaVivo(map)) return;
             if (map.getLayer(ID_CAPA)) map.removeLayer(ID_CAPA);
             if (map.getSource(ID_FUENTE)) map.removeSource(ID_FUENTE);
             quitarIconosMecate(map);
         };
 
         const pintar = () => {
+            if (!mapaVivo(map)) return;
             // Misma guarda que el resto de capas: sin estilo montado,
             // `addSource` lanza y el throw sube hasta React.
             if (!map.getLayer('satelite')) return;
@@ -3267,6 +3274,7 @@ const MapView = ({
             // Sin esto, el primer pintado de una parcela salía sin
             // insignias y solo aparecían al mover la cámara.
             const refrescar = () => {
+                if (!mapaVivo(map)) return;
                 const src = map.getSource(ID_FUENTE);
                 if (src) src.setData(map.__datosEtiquetas ?? datos);
             };

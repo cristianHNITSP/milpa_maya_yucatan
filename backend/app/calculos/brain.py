@@ -539,6 +539,8 @@ def dimensionar_proyecto(
             potencia_hidraulica_w=r["ph_w"],
             potencia_fv_kwp=r["pfv_kwp"],
             balance_kwh=round(balance, 3),
+            energia_requerida_kwh=round(eh_req, 3),
+            energia_disponible_kwh=round(e_disp, 3),
         ))
 
     # 5. Selección de Hardware (Motor Lógico)

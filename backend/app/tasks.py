@@ -1447,25 +1447,61 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
         # app/catalogo/models.py::to_dict). Poner aquí un campo que no
         # existe no falla: `.get()` devolvería None y la columna saldría
         # llena de guiones, con pinta de dato faltante en vez de error.
+        #
+        # ── Qué se ELIGIÓ, marcado ──────────────────────────────────────
+        #
+        # La tabla listaba los compatibles con su precio y sin decir cuál
+        # usa la propuesta. Ver una GRUNDFOS de $45,630 en la lista y
+        # «Costo estimado $21,033» dos secciones más abajo no cuadra por
+        # ninguna parte — reportado tal cual, y con razón.
+        elegidos = {
+            "bombas": (seleccion.get("bomba") or {}).get("id"),
+            "paneles": (seleccion.get("panel") or {}).get("id"),
+            "controladores": (seleccion.get("controlador") or {}).get("id"),
+        }
+
+        def _marca(nombre, id_fila, clave):
+            """El nombre con la señal de "este es".
+
+            Un símbolo y no color: el documento se imprime, y muchos se
+            imprimen en blanco y negro.
+
+            Y «»» y no «►»: las fuentes base de ReportLab (Helvetica) son
+            Latin-1 y no tienen el triángulo — salía un cuadrado de
+            reemplazo, que es peor que no marcar nada porque parece un
+            fallo de codificación. «»» sí está en Latin-1.
+            """
+            return (f"» {nombre}" if id_fila is not None
+                    and id_fila == elegidos.get(clave) else nombre)
+
         def _fila_bomba(b):
-            return [b.get("marca") or "—", b.get("modelo") or "—",
+            return [_marca(b.get("marca") or "—", b.get("id"), "bombas"),
+                    b.get("modelo") or "—",
                     b.get("tipo_bomba") or "—",
-                    generador._num(b.get("potencia_hp"), 2, " HP"),
-                    generador._num(b.get("carga_max_m"), 1, " m"),
+                    # CAUDAL y no potencia en HP: la potencia solo la tienen
+                    # 7 de las 26 bombas del catálogo, así que la columna
+                    # salía casi entera en «Sin dato». El caudal lo tienen
+                    # todas y además es el criterio con el que se eligen —
+                    # una bomba se escoge por cuánta agua mueve a qué
+                    # altura, no por sus caballos.
+                    generador._num(b.get("caudal_max_m3h"), 2, " m³/h", vacio="—"),
+                    generador._num(b.get("carga_max_m"), 1, " m", vacio="—"),
                     generador._mxn(b.get("precio_mxn"))]
 
         def _fila_panel(p):
-            return [p.get("marca") or "—", p.get("modelo") or "—",
-                    generador._num(p.get("potencia_w"), 0, " W"),
+            return [_marca(p.get("marca") or "—", p.get("id"), "paneles"),
+                    p.get("modelo") or "—",
+                    generador._num(p.get("potencia_w"), 0, " W", vacio="—"),
                     p.get("tipo_celda") or "—",
-                    generador._num(p.get("eficiencia_pct"), 1, " %"),
+                    generador._num(p.get("eficiencia_pct"), 1, " %", vacio="—"),
                     generador._mxn(p.get("precio_mxn"))]
 
         def _fila_ctrl(c):
-            return [c.get("marca") or "—", c.get("modelo") or "—",
+            return [_marca(c.get("marca") or "—", c.get("id"), "controladores"),
+                    c.get("modelo") or "—",
                     c.get("tipo") or "—",
-                    generador._num(c.get("potencia_max_w"), 0, " W"),
-                    generador._num(c.get("corriente_max_a"), 1, " A"),
+                    generador._num(c.get("potencia_max_w"), 0, " W", vacio="—"),
+                    generador._num(c.get("corriente_max_a"), 1, " A", vacio="—"),
                     generador._mxn(c.get("precio_mxn"))]
 
         candidatos = {
