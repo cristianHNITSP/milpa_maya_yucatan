@@ -142,6 +142,26 @@ export async function consultarPermiso() {
  * llame debe mirar `consultarPermiso()` primero y, si es 'denegado',
  * enseñar `instruccionesParaActivar()` en vez de insistir.
  */
+// ── La posición que ya se obtuvo al pedir permiso ───────────────────────────
+// En el navegador, "pedir permiso" ES pedir una posición: el diálogo lo dispara
+// `getCurrentPosition`. Así que cuando alguien acepta, YA tenemos sus
+// coordenadas — y se estaban tirando. Acto seguido `ubicacionActual()` volvía a
+// pedirlas, esta vez con `enableHighAccuracy: true` y sin `maximumAge`: en un
+// escritorio sin GPS eso se queda esperando un arreglo preciso que la máquina
+// no puede dar, agota los 10 s y devuelve "sin señal".
+//
+// Ese es el fallo reportado: el permiso se concede, y un segundo después sale
+// "no se pudo tomar tu ubicación" — con el permiso dado y la posición ya en la
+// mano. Guardarla evita por completo la segunda petición en el caso normal.
+let ultimaPosicion = null;   // [lng, lat]
+let ultimaPosicionEn = 0;    // performance.now() de cuándo se tomó
+const FRESCURA_MS = 60_000;
+
+const recordarPosicion = (coords) => {
+    ultimaPosicion = [coords.longitude, coords.latitude];
+    ultimaPosicionEn = performance.now();
+};
+
 export async function pedirPermiso() {
     if (esNativo()) {
         try {
@@ -162,7 +182,9 @@ export async function pedirPermiso() {
     // la primera petición de posición. Se pide una y se mira si salió.
     return new Promise((resolve) => {
         navigator.geolocation.getCurrentPosition(
-            () => resolve(ESTADO.CONCEDIDO),
+            // La posición se GUARDA, no se descarta: es la misma que va a
+            // pedir `ubicacionActual` un instante después.
+            (p) => { recordarPosicion(p.coords); resolve(ESTADO.CONCEDIDO); },
             // Los tres fallos de la API son cosas distintas y llevan a
             // salidas distintas: denegar es definitivo hasta que se cambie
             // en el navegador; un timeout o una posición no disponible son
@@ -180,6 +202,11 @@ export async function pedirPermiso() {
 
 /** La posición actual, o `null` si no se pudo. */
 export async function ubicacionActual() {
+    // Si el permiso se acaba de conceder, la posición ya está aquí: pedirla otra
+    // vez es una espera de segundos que puede acabar en fallo sin necesidad.
+    if (ultimaPosicion && performance.now() - ultimaPosicionEn < FRESCURA_MS) {
+        return ultimaPosicion;
+    }
     try {
         if (esNativo()) {
             // `enableHighAccuracy` a false: con permiso solo APROXIMADO,
@@ -190,13 +217,23 @@ export async function ubicacionActual() {
             const p = await Geolocation.getCurrentPosition({
                 enableHighAccuracy: false, timeout: 10_000, maximumAge: 60_000,
             });
-            return [p.coords.longitude, p.coords.latitude];
+            recordarPosicion(p.coords);
+            return ultimaPosicion;
         }
         return await new Promise((resolve) => {
             navigator.geolocation.getCurrentPosition(
-                (p) => resolve([p.coords.longitude, p.coords.latitude]),
+                (p) => { recordarPosicion(p.coords); resolve(ultimaPosicion); },
                 () => resolve(null),
-                { enableHighAccuracy: true, timeout: 10_000 },
+                // `enableHighAccuracy` en FALSE, al contrario que antes. Un
+                // escritorio no tiene GPS: pedirle precisión alta lo deja
+                // esperando un arreglo que nunca llega y acaba en timeout. Para
+                // centrar un mapa en tu municipio, la posición por red basta y
+                // llega en un segundo.
+                //
+                // `maximumAge` acepta una posición reciente en vez de forzar
+                // una medición nueva — otro motivo por el que esto tardaba de
+                // más incluso donde sí había GPS.
+                { enableHighAccuracy: false, timeout: 15_000, maximumAge: FRESCURA_MS },
             );
         });
     } catch {

@@ -8,7 +8,6 @@ import { addOutline, eyeOffOutline, eyeOutline, refreshOutline, trashOutline } f
 import { useIonRouter } from '@ionic/react';
 import AppLayout from '../components/AppLayout';
 import FabricaMiniaturas from '../components/FabricaMiniaturas';
-import AvisoUbicacion from '../components/AvisoUbicacion';
 import {
     ESTADO, consultarPermiso, ubicacionActual,
 } from '../utils/permisoUbicacion';
@@ -176,7 +175,6 @@ const MiParcelaPage = () => {
                 pantalla desde la que se va a marcar una parcela, así que
                 aquí la pregunta tiene un porqué a la vista. Se calla sola
                 cuando el permiso ya está dado. */}
-            <AvisoUbicacion />
 
             {/* Botón "Eliminadas": misma idea que AdminResumenPage.jsx — vista
                 propia, aparte de la lista principal. */}

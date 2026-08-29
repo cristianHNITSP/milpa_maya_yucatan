@@ -12,6 +12,7 @@ import { rutaInicioPorRol, inicioEsExterno } from './pages/data/perfil.data';
 import { useEffect, useState } from 'react';
 import { onPedidoRegistro } from './utils/accesoInicial';
 import { confirmarDescarte } from './utils/confirmarDescarte';
+import AvisoUbicacion from './components/AvisoUbicacion';
 
 function App() {
   const { haySesion, cargandoSesion, rol } = useAuth();
@@ -106,6 +107,15 @@ function App() {
       }}
     >
       <PreferenciasMenu />
+      {/* Fuera del layout de las páginas, como el menú de preferencias o un
+          toast. Antes se montaba DENTRO del contenido de tres pantallas y eso
+          traía dos problemas: empujaba el contenido al aparecer y desaparecer,
+          y cada pantalla llevaba su propia copia con su propio estado.
+
+          Aquí es una sola instancia, anclada bajo la cabecera. El componente
+          decide en qué rutas se muestra —ver su `RUTAS_CON_AVISO`—, porque eso
+          es asunto suyo y no del armazón. */}
+      <AvisoUbicacion />
       <IonRouterOutlet id="main-content">
         <Route render={() => <MainTabs />} />
       </IonRouterOutlet>
