@@ -11,6 +11,7 @@ import DiagramaSistema from './DiagramaSistema';
 import { esModoIOS } from '../utils/platform';
 import './NuevaParcelaModal.css';
 import { gruposDeCultivo, cultivoPorNombre, cultivoPorId, SIN_USAR } from '../utils/cultivos';
+import PasoRiegoCultivos from './PasoRiegoCultivos';
 import { areaPoligonoM2, textoMecates, textoArea, centroDe } from '../utils/mecates';
 import { celdasMecate, microceldasBorde, hojasVisibles } from '../utils/rejillaMecates';
 import { lugarCercano } from '../utils/lugarCercano';
@@ -40,7 +41,13 @@ import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 const PASOS = [
     { n: 1, titulo: 'Lo que marcaste' },
     { n: 2, titulo: 'Qué siembras' },
-    { n: 3, titulo: 'Datos de la parcela' },
+    // El riego va ANTES de los datos y antes de dimensionar: es una
+    // ENTRADA del cálculo —de él salen la presión, los emisores y la mitad
+    // del presupuesto—, así que preguntarlo después obligaría a
+    // dimensionar dos veces. Y aquí ya se sabe qué cultivos hay, que es lo
+    // que hace la pregunta posible.
+    { n: 3, titulo: 'Cómo riegas' },
+    { n: 4, titulo: 'Datos de la parcela' },
 ];
 
 const NuevaParcelaModal = ({
@@ -102,6 +109,9 @@ const NuevaParcelaModal = ({
     // Sustituye al antiguo selector de UN cultivo para toda la parcela, que no
     // se corresponde con cómo se trabaja una milpa.
     const [celdas, setCeldas] = useState({});
+    // {cultivo_id: metodo_riego_id}. Vacío = todos con el de la parcela,
+    // que es el caso normal.
+    const [riegoPorCultivo, setRiegoPorCultivo] = useState({});
     // Qué mecates el usuario partió en micromecates a mano ("Expandir" en
     // PintorMecates.jsx) — un Set de claves, no un booleano por celda: la
     // inmensa mayoría de una parcela nunca se expande, así que guardar solo
@@ -223,6 +233,7 @@ const NuevaParcelaModal = ({
         setPaso(1);
         setNombre('');
         setCeldas({});
+        setRiegoPorCultivo({});
         setExpandidas(new Set());
         setMetodoRiegoId(null); // el efecto de arriba vuelve a preseleccionar "Goteo"
         setMunicipio(null);
@@ -263,6 +274,15 @@ const NuevaParcelaModal = ({
                 ? cultivoPorNombre(grupos.reduce((a, b) => (b.mecates > a.mecates ? b : a)).cultivo)?.id ?? null
                 : null,
             metodo_riego_id: metodoRiegoId,
+            // El riego de los cultivos que NO usan el de la parcela. Se
+            // manda con el alta y no en un PATCH aparte: es una entrada
+            // del cálculo, y una parcela guardada a medias dimensionaría
+            // con supuestos que el agricultor ya había corregido.
+            overrides_cultivo: Object.fromEntries(
+                Object.entries(riegoPorCultivo)
+                    .filter(([, metodo]) => metodo != null && metodo !== metodoRiegoId)
+                    .map(([cultivoId, metodo]) => [cultivoId, { metodo_riego_id: metodo }]),
+            ),
             // Antes iba `municipio || 'Yucatán'`. Yucatán es el ESTADO, no un
             // municipio: nunca casaba contra gis.municipio y la parcela se
             // guardaba sin `municipio_id` sin decir nada — así quedó la #32,
@@ -296,9 +316,16 @@ const NuevaParcelaModal = ({
     // El método de riego es obligatorio: de él dependen la presión, los
     // emisores y la cotización entera. Guardarlo en blanco dejaba que el
     // cálculo cayera al de omisión sin que nadie lo hubiera decidido.
-    const puedeSeguir = paso === 1 || (paso === 2
-        ? hayCultivos
-        : nombre.trim().length > 0 && metodoRiegoId != null);
+    const puedeSeguir = (() => {
+        if (paso === 1) return true;
+        // Sin un mecate sembrado no hay nada que dimensionar.
+        if (paso === 2) return hayCultivos;
+        // El método es obligatorio: de él dependen la presión, los
+        // emisores y la cotización entera. En blanco, el cálculo caía al
+        // de omisión sin que nadie lo hubiera decidido.
+        if (paso === 3) return metodoRiegoId != null;
+        return nombre.trim().length > 0;
+    })();
 
     const cancelar = () => { limpiar(); onCancelar(); };
 
@@ -356,7 +383,9 @@ const NuevaParcelaModal = ({
     const textoAccion = esUltimo ? 'Guardar' : 'Continuar';
     // Por qué está bloqueado. Un botón inerte sin explicación es de los estados
     // más frustrantes que hay, así que el motivo se dice siempre.
-    const motivoBloqueo = paso === 2
+    const motivoBloqueo = paso === 3
+        ? 'Elige cómo vas a regar la parcela'
+        : paso === 2
         ? 'Asigna al menos un cultivo para continuar'
         : 'Ponle un nombre a la parcela';
 
@@ -536,9 +565,53 @@ const NuevaParcelaModal = ({
                     </div>
                 )}
 
-                {/* ── 3. Datos de la parcela ─────────────────────────────── */}
+                {/* ── 3. Cómo riegas cada cultivo ────────────────────────── */}
                 {paso === 3 && (
                     <div key="paso3" className={`alta-parcela__paso alta-parcela__paso--${sentido} lq-stagger`}>
+                        {/* El método de TODA la parcela: el punto de partida
+                            del que hereda cada cultivo. Estaba en el paso de
+                            Datos, que era tarde y fuera de sitio — el riego es
+                            una entrada del cálculo, no un dato administrativo
+                            como el nombre. */}
+                        <IonList inset>
+                            <IonItem lines="none">
+                                {(cargandoCatalogos || metodosRiego.length === 0) ? (
+                                    <IonLabel>
+                                        <IonSkeletonText animated style={{ width: '18%', height: 11, marginBottom: 8 }} />
+                                        <IonSkeletonText animated style={{ width: '55%', height: 17 }} />
+                                    </IonLabel>
+                                ) : (
+                                    <IonSelect
+                                        label="Riego de toda la parcela"
+                                        labelPlacement="stacked"
+                                        placeholder="Elige cómo vas a regar"
+                                        value={metodoRiegoId}
+                                        onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
+                                    >
+                                        {/* La lista sale ENTERA de la base: si
+                                            mañana se da de alta un método nuevo
+                                            desde el panel, aparece sin tocar código. */}
+                                        {metodosRiego.map((m) => (
+                                            <IonSelectOption key={m.id} value={m.id}>{m.nombre}</IonSelectOption>
+                                        ))}
+                                    </IonSelect>
+                                )}
+                            </IonItem>
+                        </IonList>
+
+                        {metodoRiegoId != null && <PasoRiegoCultivos
+                            grupos={grupos}
+                            metodoParcelaId={metodoRiegoId}
+                            porCultivo={riegoPorCultivo}
+                            onCambio={(cultivoId, metodo) => setRiegoPorCultivo(
+                                (p) => ({ ...p, [cultivoId]: metodo }))}
+                        />}
+                    </div>
+                )}
+
+                {/* ── 4. Datos de la parcela ─────────────────────────────── */}
+                {paso === 4 && (
+                    <div key="paso4" className={`alta-parcela__paso alta-parcela__paso--${sentido} lq-stagger`}>
                         <IonList inset>
                             <IonItem>
                                 <IonInput
@@ -551,61 +624,6 @@ const NuevaParcelaModal = ({
                                     autocapitalize="sentences"
                                 />
                             </IonItem>
-                            <IonItem>
-                                {/* Mientras el catálogo viaja, un SKELETON con la
-                                    forma del campo, no un "Cargando…" dentro de un
-                                    select apagado (§9). Es el mismo tratamiento que
-                                    ya tenían los chips de cultivo en PintorMecates,
-                                    y aquí faltaba: los dos catálogos llegan de la
-                                    misma petición, así que se veía media pantalla
-                                    con esqueleto y la otra media con un campo
-                                    muerto. */}
-                                {(cargandoCatalogos || metodosRiego.length === 0) ? (
-                                    <IonLabel>
-                                        <IonSkeletonText animated style={{ width: '18%', height: 11, marginBottom: 8 }} />
-                                        <IonSkeletonText animated style={{ width: '55%', height: 17 }} />
-                                    </IonLabel>
-                                ) : (
-                                    <IonSelect
-                                        label="Riego"
-                                        labelPlacement="stacked"
-                                        /* Sin placeholder el campo se veía vacío y
-                                           no decía que hubiera nada que elegir —
-                                           y como no era obligatorio, se guardaba
-                                           una parcela sin método y el
-                                           dimensionado caía al de omisión sin
-                                           avisar. */
-                                        placeholder="Elige cómo vas a regar"
-                                        value={metodoRiegoId}
-                                        onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
-                                    >
-                                        {/* La lista sale ENTERA de la base: si mañana
-                                            se da de alta un método nuevo desde el
-                                            panel, aparece aquí sin tocar código. */}
-                                        {metodosRiego.map((m) => (
-                                            <IonSelectOption key={m.id} value={m.id}>{m.nombre}</IonSelectOption>
-                                        ))}
-                                    </IonSelect>
-                                )}
-                            </IonItem>
-                            {/* Aquí se elige UNO, y eso confunde: parece que la
-                                parcela entera queda atada a ese método para
-                                siempre. No es así —cada cultivo puede llevar el
-                                suyo— pero eso se decide en el detalle, con los
-                                mecates ya repartidos, que es cuando la pregunta
-                                tiene sentido. Sin esta nota, quien quiera regar
-                                el maíz por aspersión y la calabaza por goteo
-                                busca aquí un selector múltiple que no existe. */}
-                            {metodoRiegoId != null && (
-                                <IonItem lines="none">
-                                    <IonNote className="ion-text-wrap" style={{ fontSize: '0.78rem' }}>
-                                        Es el riego de toda la parcela. Si luego
-                                        quieres regar algún cultivo distinto,
-                                        se cambia en el detalle de la parcela,
-                                        ya con los mecates repartidos.
-                                    </IonNote>
-                                </IonItem>
-                            )}
                             <IonItem lines="none">
                                 {/* Se rellena solo con el poblado más cercano, pero
                                     queda editable: la geocodificación inversa acierta

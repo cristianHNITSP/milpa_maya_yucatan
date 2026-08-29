@@ -193,8 +193,23 @@ const clavePunto = (p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}#${p.lejano ? 
 // videojuego cuando algo pasa por encima. Que quede una mancha baja y no un
 // hueco es lo que mantiene la sensación de que el terreno sigue teniendo
 // vegetación, solo que apartada.
-const APLASTADO_ALTO = 0.16;   // 16% de su altura
-const APLASTADO_ANCHO = 1.22;  // se abre un poco al achatarse
+//
+// Dos correcciones sobre los primeros valores (0.16 de alto, 1.22 de ancho),
+// las dos reportadas mirando el reparto en el mapa:
+//
+//   · 16% de la altura seguía siendo un arbusto, y el relleno de los mecates
+//     va a ras de suelo: la copa aplastada le pasaba por delante y tapaba
+//     justo lo que hay que ver. A 4% queda una mancha de vegetación
+//     reconocible sin estorbar al color del cultivo.
+//
+//   · Ensanchar al aplastarse es lo natural en un césped pisado, pero aquí
+//     el aplastado se decide por el CENTRO del árbol: uno cuyo centro cae
+//     justo dentro del borde se aplasta entero, y con 1.22 su copa se
+//     derramaba varios metros FUERA del perímetro. Se veía como manchas
+//     aplastadas lejos de la parcela, sin ninguna razón visible. Sin
+//     ensanchar, la mancha no ocupa más suelo del que ya ocupaba el árbol.
+const APLASTADO_ALTO = 0.04;   // 4% de su altura: a ras del suelo
+const APLASTADO_ANCHO = 1.0;   // NO se ensancha — ver arriba
 const DURACION_APLASTAR = 340; // ms
 
 /**
