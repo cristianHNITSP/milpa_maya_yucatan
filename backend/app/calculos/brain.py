@@ -3,6 +3,8 @@ Orquestador Brain SIMDES — Inteligencia de Diseño.
 Capa de composición que gestiona el flujo de dimensionamiento y selección de hardware.
 """
 from __future__ import annotations
+
+import logging
 from typing import Optional
 
 from app.calculos.queries import (
@@ -27,6 +29,8 @@ from app.calculos.parametros import (
 from app.calculos.queries import profundidad_de_municipio
 from app.calculos.reparto import area_sembrada_ha
 from app.calculos.selector import seleccionar_componentes
+
+logger = logging.getLogger(__name__)
 from app.calculos.tuberia import (
     candidatas as tuberias_candidatas, cotizar as cotizar_tuberia,
     distribucion as calcular_distribucion,
@@ -160,6 +164,10 @@ def dimensionar_proyecto(
     # de siempre (`kc` y `area_ha`) corre idéntico y ninguna llamada
     # existente cambia. Ver app/calculos/reparto.py.
     reparto: Optional[list] = None,
+    # La parcela misma, solo para el TRAZADO: necesita la geometría de sus
+    # celdas y el punto del equipo, que no caben en escalares. El cálculo
+    # no la toca — si es None todo lo demás funciona igual.
+    parcela_obj=None,
 ) -> dict:
     """Dimensionamiento completo: agronomía → mes crítico → ingeniería → equipo.
 
@@ -523,6 +531,30 @@ def dimensionar_proyecto(
     if soporte:
         seleccion["estructura"] = soporte
 
+    # Dónde va cada cosa sobre el mapa. Va al final porque necesita la
+    # selección hecha: los sprites del equipo se colocan según cuántos
+    # paneles salieron y qué ancho tiene el módulo elegido.
+    trazado = None
+    if parcela_obj is not None:
+        try:
+            from app.calculos.trazado import sprites_equipo, trazado_riego
+            emisores = trazado_riego(
+                parcela_obj, reparto, metodo.get("clave") or tipo_riego,
+                reparto_riego, separacion)
+            equipo = sprites_equipo(parcela_obj, seleccion,
+                                    seleccion.get("num_paneles"),
+                                    seleccion.get("panel"))
+            if emisores or equipo:
+                trazado = {"emisores": emisores, "equipo": equipo}
+        except Exception:
+            # El trazado es para VER lo que ya se calculó. Si falla, la
+            # propuesta sigue sirviendo y no se cae la pantalla por un
+            # dibujo — pero se REGISTRA: un except mudo aquí ya escondió
+            # un fallo durante toda una sesión de depuración.
+            logger.exception("No se pudo armar el trazado de la parcela %s",
+                             getattr(parcela_obj, "id", None))
+            trazado = None
+
     # 6. Estructura de Respuesta Unificada
     mes_critico = max(resultados_mensuales, key=lambda r: r.potencia_fv_kwp)
 
@@ -589,6 +621,9 @@ def dimensionar_proyecto(
         # La cinta dentro de la parcela, y en cuántos sectores
         # hay que regarla para que la bomba alcance.
         "distribucion": reparto_riego,
+        # GeoJSON de dónde va cada emisor y cada pieza del equipo. None si
+        # la parcela no tiene mecates pintados o no ha marcado el pozo.
+        "trazado": trazado,
         # El soporte del arreglo: metros de riel, superficie y peso.
         "estructura": soporte,
         # Con qué supuestos se calculó todo esto. Sin este bloque, dos

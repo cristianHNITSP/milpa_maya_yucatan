@@ -125,6 +125,9 @@ def dimensionar():
         # sigue mandando, para que ningún llamador existente cambie de
         # comportamiento.
         de_parcela: dict = {}
+        # None en una simulación suelta (sin parcela guardada): entonces no
+        # hay celdas que dibujar ni pozo que marcar, y el trazado se omite.
+        parcela = None
         parcela_id = request.args.get("parcela_id", type=int)
         if parcela_id is not None:
             from app.parcelas.models import Parcela
@@ -250,6 +253,9 @@ def dimensionar():
             # tuviera su separación medida.
             separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
             reparto=reparto,
+            # Solo para el trazado del mapa: la geometría de las celdas y
+            # el punto del equipo no caben en escalares.
+            parcela_obj=parcela,
         )
 
         # El OTRO escenario, para poder enseñar el rango. La diferencia

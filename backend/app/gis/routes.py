@@ -360,6 +360,28 @@ def actualizar_parcela(parcela_id: int):
                 }), 400
             setattr(parcela, campo, valor)
 
+    # ── Dónde se planta el equipo ──────────────────────────────────────
+    #
+    # La geometría del TRAZO no se toca aquí (cambiarlo es otra parcela),
+    # pero este punto sí: es un dato de operación, no del dibujo, y se
+    # marca después de haber ido al terreno.
+    if "punto_equipo" in data:
+        crudo = data.get("punto_equipo")
+        if crudo is None:
+            parcela.punto_equipo = None
+        else:
+            try:
+                lng, lat = float(crudo[0]), float(crudo[1])
+            except (TypeError, ValueError, IndexError):
+                return jsonify({
+                    "error": "punto_equipo debe ser [lng, lat]",
+                }), 400
+            if not (-180 <= lng <= 180 and -90 <= lat <= 90):
+                return jsonify({
+                    "error": "punto_equipo fuera de rango: ¿lng y lat al revés?",
+                }), 400
+            parcela.punto_equipo = f"SRID=4326;POINT({lng} {lat})"
+
     # ── El override por cultivo ────────────────────────────────────────
     #
     # Vacío en el caso normal: la milpa lleva un solo sistema de cintas y
