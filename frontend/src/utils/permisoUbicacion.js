@@ -30,24 +30,25 @@ import { Geolocation } from '@capacitor/geolocation';
  *   'denegado'      dijo que no; pedirlo otra vez NO abre ningún diálogo
  *   'no_disponible' el aparato o el navegador no tienen ubicación
  *
- * ── Lo que hay que declarar al crear los proyectos nativos ──────────────
+ * ── Lo declarado en los proyectos nativos ──────────────────────────────
  *
- * Al 2026-08-29 no existen todavía `android/` ni `ios/` (no se ha corrido
- * `npx cap add`), así que esto solo corre en navegador. Cuando se creen, sin
- * estas declaraciones `requestPermissions()` NO abre ningún diálogo y
- * devuelve 'denied' sin decir por qué — es de los fallos que más tiempo
- * cuestan porque el código parece correcto:
+ * Ya existen `android/` e `ios/`, y llevan lo que hace falta. Queda escrito
+ * aquí porque sin estas declaraciones `requestPermissions()` NO abre ningún
+ * diálogo: devuelve 'denied' sin decir por qué, con el código de este
+ * módulo perfectamente correcto. Es de los fallos que más tiempo cuestan.
  *
  *   android/app/src/main/AndroidManifest.xml
- *     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
- *     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+ *     ACCESS_COARSE_LOCATION y ACCESS_FINE_LOCATION — las DOS: pidiendo
+ *     solo la precisa, un usuario que elige "aproximada" en el conmutador
+ *     de Android 12+ deniega la petición entera.
  *
  *   ios/App/App/Info.plist
- *     <key>NSLocationWhenInUseUsageDescription</key>
- *     <string>Para centrar el mapa en tu parcela y ayudarte a marcarla.</string>
+ *     NSLocationWhenInUseUsageDescription — iOS lo ENSEÑA tal cual dentro
+ *     del diálogo, así que dice para qué; y App Review rechaza la app si
+ *     falta.
  *
- * iOS RECHAZA la app en revisión si falta el texto, y lo enseña tal cual en
- * el diálogo: tiene que decir para qué, no "la app necesita tu ubicación".
+ * Ninguna de las dos pide ubicación en segundo plano: la app solo necesita
+ * saber dónde estás mientras la usas.
  */
 
 export const ESTADO = {
@@ -60,6 +61,32 @@ export const ESTADO = {
 
 export const esNativo = () => Capacitor.isNativePlatform();
 export const plataforma = () => Capacitor.getPlatform();
+
+/**
+ * El estado combinado de los DOS permisos que devuelve Android.
+ *
+ * `checkPermissions()` da `{location, coarseLocation}` — precisa y
+ * aproximada— y son independientes. Desde Android 12 el diálogo enseña un
+ * conmutador y el usuario puede conceder SOLO la aproximada: ahí
+ * `location` vuelve 'denied' y `coarseLocation` 'granted'.
+ *
+ * La primera versión hacía `r.location ?? r.coarseLocation`, y `??` solo
+ * cae al segundo si el primero es null o undefined — no si es 'denied'.
+ * O sea que conceder la aproximada se leía como una negativa, y se le
+ * enseñaban al usuario instrucciones para desbloquear un permiso que
+ * acababa de dar.
+ *
+ * Para centrar un mapa la aproximada basta de sobra, así que cualquiera de
+ * las dos concedida es un sí.
+ */
+const combinar = (r) => {
+    const valores = [r?.location, r?.coarseLocation].filter(Boolean);
+    if (valores.includes('granted')) return ESTADO.CONCEDIDO;
+    // 'denegado' solo si TODAS lo están: si alguna todavía puede preguntar,
+    // preguntar es la salida correcta.
+    if (valores.length && valores.every((v) => v === 'denied')) return ESTADO.DENEGADO;
+    return valores.length ? deCapacitor(valores[0]) : ESTADO.PREGUNTAR;
+};
 
 /** Traduce lo que devuelve Capacitor a nuestros cuatro estados. */
 const deCapacitor = (estado) => {
@@ -86,8 +113,7 @@ const deCapacitor = (estado) => {
 export async function consultarPermiso() {
     if (esNativo()) {
         try {
-            const r = await Geolocation.checkPermissions();
-            return deCapacitor(r.location ?? r.coarseLocation);
+            return combinar(await Geolocation.checkPermissions());
         } catch {
             return ESTADO.NO_DISPONIBLE;
         }
@@ -119,8 +145,12 @@ export async function consultarPermiso() {
 export async function pedirPermiso() {
     if (esNativo()) {
         try {
-            const r = await Geolocation.requestPermissions();
-            return deCapacitor(r.location ?? r.coarseLocation);
+            // Las DOS explícitas. Pidiendo solo la precisa, un usuario que
+            // elige "aproximada" en el conmutador de Android 12+ deniega la
+            // petición entera — y para centrar un mapa la aproximada sobra.
+            return combinar(await Geolocation.requestPermissions({
+                permissions: ['location', 'coarseLocation'],
+            }));
         } catch {
             return ESTADO.DENEGADO;
         }
@@ -152,8 +182,13 @@ export async function pedirPermiso() {
 export async function ubicacionActual() {
     try {
         if (esNativo()) {
+            // `enableHighAccuracy` a false: con permiso solo APROXIMADO,
+            // exigir precisión alta hace que la petición falle en vez de
+            // devolver la posición gruesa que sí hay. Y para encuadrar un
+            // mapa en una parcela, unos metros de más no cambian nada — el
+            // agricultor va a ajustar el encuadre igual.
             const p = await Geolocation.getCurrentPosition({
-                enableHighAccuracy: true, timeout: 10_000,
+                enableHighAccuracy: false, timeout: 10_000, maximumAge: 60_000,
             });
             return [p.coords.longitude, p.coords.latitude];
         }

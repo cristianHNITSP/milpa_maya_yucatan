@@ -33,6 +33,7 @@ import { DIMENSIONES_RASTER } from '../utils/gisRasterDatos';
 import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establecerDimension as establecerRasterDimension } from '../utils/rasterCapaEstilo';
 import './MapPage.css';
 import { leerVista, guardarVista } from '../utils/vistaMapa';
+import UbicacionInicialModal from '../components/UbicacionInicialModal';
 
 // Avisos de punto inválido: icono grande + texto corto sin jerga técnica
 // (nada de "elevación ≤ 0 m") — pensado para alfabetización baja, el icono
@@ -60,6 +61,24 @@ export const NOMBRE_PARCELA_POR_DEFECTO = 'Parcela sin nombre';
 // MapLibre usa orden [lng, lat]. Centro y límites del estado de Yucatán.
 const YUCATAN_CENTER = [-89.624, 20.967];
 const YUCATAN_BOUNDS = [[-90.9, 19.2], [-87.0, 22.1]]; // [[W,S],[E,N]] con margen
+
+// ¿Toca preguntar dónde está el usuario? Solo la primera vez y solo si no hay
+// un encuadre guardado: si ya estuviste aquí, el mapa abre donde lo dejaste y
+// la pregunta no aporta nada.
+//
+// A nivel de MÓDULO y no como inicializador perezoso de `useState`: una función
+// pasada a un hook hace que el analizador considere capturado todo lo que
+// alcance ese ámbito, y `mapaRef` acababa marcado como «valor pasado a un hook»
+// que luego no se puede modificar — con lo que `handleReady` dejaba de compilar
+// limpio. Aquí no captura nada.
+function debePreguntarUbicacion(vistaGuardada) {
+    if (vistaGuardada) return false;
+    try {
+        return !localStorage.getItem('simdes:ubicacion-preguntada');
+    } catch {
+        return false;
+    }
+}
 
 const MapPage = () => {
     const [presentToast] = useIonToast();
@@ -370,6 +389,32 @@ const MapPage = () => {
     // durante el render está prohibido (react-hooks/refs), y aquí el valor se
     // usa en el JSX. Nunca se actualiza, así que no hace falta el setter.
     const [vistaGuardada] = useState(leerVista);
+
+    // ── La pregunta de ubicación, una sola vez ──────────────────────────────
+    //
+    // Solo si NO hay encuadre guardado: si ya estuviste aquí, el mapa abre
+    // donde lo dejaste y preguntar dónde estás no aporta nada.
+    //
+    // La respuesta se guarda para no volver a interrumpir. Es lo contrario del
+    // aviso de las otras pantallas, que sí reaparece a la semana: aquel es una
+    // tarjeta que se ignora sin coste, y este tapa la pantalla.
+    const [preguntarUbicacion, setPreguntarUbicacion] = useState(debePreguntarUbicacion(vistaGuardada));
+    // Adónde hay que volar en cuanto el mapa esté listo. Hace falta porque el
+    // modal sale al MONTAR la pantalla, antes de que MapLibre haya terminado de
+    // construirse: si respondes rápido —y se responde rápido, es un botón—
+    // `mapaRef.current` todavía es null y el vuelo se perdía en silencio.
+    // Medido: el municipio se guardaba bien y el mapa se quedaba en Yucatán.
+    const centroPendienteRef = useRef(null);
+    // Función normal y no `useCallback`: no necesita identidad estable —el
+    // modal que la recibe no está memoizado— y envolverla hacía que el
+    // analizador considerara `mapaRef` capturado por un hook, con lo que
+    // `handleReady` pasaba a estar «modificando un valor pasado a un hook».
+    const cerrarPreguntaUbicacion = () => {
+        try {
+            localStorage.setItem('simdes:ubicacion-preguntada', '1');
+        } catch { /* modo privado: al menos no insiste en esta sesión */ }
+        setPreguntarUbicacion(false);
+    };
     // Ídem, pero en ESTADO — hace falta para poder pasarla como prop a
     // NuevaParcelaModal/PintorMecates.jsx: leer `mapaRef.current` dentro del
     // JSX no dispara ningún re-render cuando el mapa queda listo (el mismo
@@ -441,11 +486,24 @@ const MapPage = () => {
     const handleReady = (map) => {
         mapaRef.current = map;
         setMapaListo(map);
+
         // Recordar el encuadre para la próxima vez que se entre al mapa. En
         // 'moveend' —cuando el gesto TERMINÓ— y no en 'move': durante un
         // arrastre eso serían decenas de escrituras a sessionStorage por
         // segundo, y solo interesa dónde se quedó.
         map.on('moveend', () => guardarVista(map));
+        // El salto pendiente va DESPUÉS de enganchar 'moveend', no antes: si se
+        // concedió la ubicación mientras el mapa se construía, este salto es el
+        // único movimiento que va a haber, y con el escucha aún sin poner su
+        // evento se perdía — el mapa quedaba en el sitio correcto pero no lo
+        // recordaba para la próxima visita.
+        //
+        // `jumpTo` y no `flyTo`: el mapa acaba de aparecer, no hay recorrido que
+        // enseñar porque no se venía de ningún sitio.
+        if (centroPendienteRef.current) {
+            map.jumpTo({ center: centroPendienteRef.current, zoom: 14 });
+            centroPendienteRef.current = null;
+        }
         // Se comprueba lo que de verdad importa —que el DEM ya responda— en
         // vez de esperar al evento 'idle'.
         //
@@ -689,6 +747,22 @@ const MapPage = () => {
 
     return (
         <AppLayout title="Mapa" scrollY={false} pageHead={false} onSearch={() => setBuscadorAbierto(true)}>
+            <UbicacionInicialModal
+                abierto={preguntarUbicacion}
+                onCerrar={cerrarPreguntaUbicacion}
+                // `flyTo` y no recargar el mapa con otro centro: el mapa ya está
+                // montado con su terreno cargado, y volar hasta el punto enseña
+                // el recorrido — así se entiende que te llevó a TU ubicación y
+                // no que se abrió otra cosa.
+                onUbicacion={([lng, lat]) => {
+                    if (mapaRef.current) {
+                        mapaRef.current.flyTo({ center: [lng, lat], zoom: 14, essential: true });
+                    } else {
+                        // Todavía no hay mapa: se apunta y lo recoge handleReady.
+                        centroPendienteRef.current = [lng, lat];
+                    }
+                }}
+            />
             <MapView
                 center={vistaGuardada?.center ?? YUCATAN_CENTER}
                 zoom={vistaGuardada?.zoom ?? 8}

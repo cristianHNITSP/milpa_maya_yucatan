@@ -59,6 +59,7 @@ import { municipios as obtenerMunicipios } from '../utils/buscarLugar';
 import { ROLES, TONO_RESUMEN } from './data/perfil.data';
 import './ProfilePage.css';
 import { useHistory } from 'react-router-dom';
+import AvisoUbicacion from '../components/AvisoUbicacion';
 
 // Topes de longitud — mismos que PerfilUpdateSchema (auth/schemas.py),
 // espejo de las columnas reales de `Usuario` (auth/models.py). Sin esto el
@@ -773,6 +774,12 @@ const ProfilePage = () => {
             <div className="perfil-col">
 
             {/* ── Contacto ────────────────────────────────────────────────── */}
+            {/* El aviso de ubicación, ANTES del bloque de contacto: aquí es
+                donde vive el campo de municipio, así que conceder la ubicación
+                tiene un efecto inmediato y visible — se rellena el campo que
+                tienes delante. Es el sitio donde el permiso se entiende sin
+                explicaciones. */}
+            {!cargando && <AvisoUbicacion />}
             {cargando ? (
                 <SkeletonList title="Contacto" rows={4} />
             ) : (

@@ -70,6 +70,7 @@ import {
 import { iniciarHub, suscribir } from '../utils/hubSocket';
 import { ROLES } from './data/perfil.data';
 import { estadoProyectoColor } from './data/mecates.data';
+import AvisoUbicacion from '../components/AvisoUbicacion';
 
 // El estilo del toolbar de segmentos vive en CSS, no aquí: cambia según el modo
 // (iOS = tarjeta flotante con pill; Material = barra a ancho completo con
@@ -724,7 +725,15 @@ const MiResumenPage = () => {
 
             {/* Clima: resumen climático del municipio (promedios históricos) */}
             {segmento === 'clima' && (
-                cargandoClima ? (
+                <>
+                {/* El aviso de ubicación vive AQUÍ además de en Mis Parcelas:
+                    esta pestaña enseña el clima de TU municipio, así que sin
+                    ubicación ni municipio en el perfil no tiene de dónde
+                    sacarlo. Es el sitio donde el permiso tiene un para qué
+                    visible, que es la única forma de que alguien lo conceda a
+                    conciencia. */}
+                <AvisoUbicacion />
+                {cargandoClima ? (
                     <SkeletonList title="Clima de tu municipio" rows={4} />
                 ) : clima ? (
                     <IonList inset>
@@ -778,7 +787,8 @@ const MiResumenPage = () => {
                             </IonButton>
                         </IonItem>
                     </IonList>
-                )
+                )}
+                </>
             )}
 
             {/* Reportes: los proyectos calculados, con trazabilidad de fecha/estado
