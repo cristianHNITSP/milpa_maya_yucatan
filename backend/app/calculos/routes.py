@@ -583,6 +583,9 @@ def guardar_proyecto():
         # podía decir cuál de los dos estaba enseñando ni ofrecer el
         # contraste, que es lo que permite juzgar cuánto margen se compra.
         proyecto.escenario = (resultado.get("supuestos") or {}).get("escenario")
+        hid = resultado.get("hidraulica") or {}
+        proyecto.profundidad_pozo_m = hid.get("profundidad_estimada_m")
+        proyecto.origen_profundidad = hid.get("origen_profundidad")
         comp = resultado.get("comparacion") or {}
         proyecto.comparacion = {
             "escenario": comp.get("escenario"),

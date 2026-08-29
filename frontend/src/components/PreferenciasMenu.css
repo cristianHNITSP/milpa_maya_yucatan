@@ -43,8 +43,61 @@
 /* Preferencias — solo lo que Ionic no cubre: la vista previa del tema y el
    ritmo tipográfico de las notas. Todo con tokens (variables.css). */
 
+ion-menu {
+    --width: min(420px, 88vw);
+}
+
+ion-menu::part(container) {
+    box-shadow: none;
+    border-inline-end: 1px solid var(--border);
+    background: var(--surface-nav, var(--ion-background-color));
+}
+
 .prefs-content {
     --background: var(--ion-background-color);
+}
+
+ion-menu ion-button,
+ion-menu ion-button::part(native),
+ion-menu ion-button:hover,
+ion-menu ion-button:focus-visible,
+ion-menu ion-button:active,
+ion-menu ion-button:hover::part(native),
+ion-menu ion-button:focus-visible::part(native),
+ion-menu ion-button:active::part(native) {
+    --background: transparent;
+    --background-hover: transparent;
+    --background-activated: transparent;
+    --background-focused: transparent;
+    --color: var(--ion-color-primary);
+    --color-hover: var(--ion-color-primary);
+    --color-activated: var(--ion-color-primary);
+    --box-shadow: none;
+    box-shadow: none;
+    transform: none;
+    filter: none;
+    opacity: 1;
+    transition: none;
+}
+
+ion-menu ion-item,
+ion-menu ion-item::part(native),
+ion-menu ion-item:hover,
+ion-menu ion-item:focus-visible,
+ion-menu ion-item:active,
+ion-menu ion-item:hover::part(native),
+ion-menu ion-item:focus-visible::part(native),
+ion-menu ion-item:active::part(native) {
+    --background: transparent;
+    --background-hover: transparent;
+    --background-activated: transparent;
+    --background-focused: transparent;
+    --box-shadow: none;
+    box-shadow: none;
+    transform: none;
+    filter: none;
+    opacity: 1;
+    transition: none;
 }
 
 /* Nota secundaria bajo el título de un ajuste. `white-space: normal` porque
