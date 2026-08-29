@@ -271,6 +271,9 @@ class Parcela(db.Model):
     estado = db.relationship("Estado", foreign_keys=[estado_id])
     municipio = db.relationship("Municipio", foreign_keys=[municipio_id])
     pozo = db.relationship("Pozo", foreign_keys=[pozo_id])
+    # Vacío en el caso normal: la milpa lleva un solo sistema de cintas.
+    overrides_cultivo = db.relationship(
+        "ParcelaCultivo", cascade="all, delete-orphan", lazy="selectin")
     celdas = db.relationship(
         "ParcelaCelda", back_populates="parcela",
         cascade="all, delete-orphan",
@@ -332,6 +335,12 @@ class Parcela(db.Model):
             "rejilla_meta": self.rejilla_meta,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
+        }
+        # Vacío en el caso normal. Se manda siempre porque la pantalla de
+        # riego necesita saber si hay override para pintarlo distinto, y
+        # son a lo sumo tres filas.
+        data["overrides_cultivo"] = {
+            str(o.cultivo_id): o.to_dict() for o in self.overrides_cultivo
         }
         if incluir_celdas:
             data["celdas"] = {
@@ -410,3 +419,60 @@ class ParcelaCelda(db.Model):
 
     def __repr__(self):
         return f"<ParcelaCelda {self.clave_celda} parcela={self.parcela_id}>"
+
+
+# ─────────────────────────────────────────────────────────────
+# parcelas.parcela_cultivo — lo que se sale de la norma
+# ─────────────────────────────────────────────────────────────
+
+class ParcelaCultivo(db.Model):
+    """Override por cultivo de lo que normalmente es de la parcela entera.
+
+    La milpa maya se siembra de una vez y con un solo sistema de cintas,
+    así que lo normal es que esta tabla esté VACÍA y todo se herede de la
+    parcela. Existe para lo que sí pasa a veces: un bloque de maíz con
+    cintas cada 0.75 m y otro de calabaza cada 1.20, o una resiembra
+    escalonada.
+
+    Todo nullable y fila ausente = hereda. Nada aquí puede cambiar el
+    comportamiento de una parcela que no tenga su fila.
+    """
+    __tablename__ = "parcela_cultivo"
+    __table_args__ = (
+        db.CheckConstraint(
+            "separacion_cintas_m IS NULL OR "
+            "(separacion_cintas_m > 0 AND separacion_cintas_m <= 20)",
+            name="ck_parcela_cultivo_separacion"),
+        db.CheckConstraint(
+            "ancho_mojado_m IS NULL OR "
+            "(ancho_mojado_m > 0 AND ancho_mojado_m <= 20)",
+            name="ck_parcela_cultivo_ancho"),
+        db.Index("ix_parcela_cultivo_parcela_id", "parcela_id"),
+        {"schema": "parcelas"},
+    )
+
+    parcela_id = db.Column(
+        db.BigInteger, db.ForeignKey("parcelas.parcela.id", ondelete="CASCADE"),
+        primary_key=True)
+    cultivo_id = db.Column(
+        db.Integer, db.ForeignKey("parcelas.cultivo.id"), primary_key=True)
+    separacion_cintas_m = db.Column(db.Numeric(5, 3), nullable=True)
+    ancho_mojado_m = db.Column(db.Numeric(5, 3), nullable=True)
+    fecha_siembra = db.Column(db.Date, nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False,
+                           default=lambda: datetime.now(timezone.utc))
+    updated_at = db.Column(db.DateTime(timezone=True), nullable=False,
+                           default=lambda: datetime.now(timezone.utc),
+                           onupdate=lambda: datetime.now(timezone.utc))
+
+    cultivo = db.relationship("Cultivo")
+
+    def to_dict(self) -> dict:
+        return {
+            "cultivo_id": self.cultivo_id,
+            "cultivo": self.cultivo.nombre if self.cultivo else None,
+            "separacion_cintas_m": _num(self.separacion_cintas_m),
+            "ancho_mojado_m": _num(self.ancho_mojado_m),
+            "fecha_siembra": (self.fecha_siembra.isoformat()
+                              if self.fecha_siembra else None),
+        }

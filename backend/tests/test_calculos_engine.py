@@ -762,3 +762,26 @@ def test_la_fraccion_mojada_y_la_de_auxilio_se_multiplican(app):
             assert con("auxilio", 0.75, 0.40, 0.6) == (0.32, "geometria-auxilio")
         finally:
             db.session.rollback()
+
+
+def test_el_override_por_cultivo_pondera_la_fraccion_mojada():
+    """Un bloque de maíz cada 0.75 m y otro de calabaza cada 1.20.
+
+    Lo normal es un solo sistema de cintas y que esta tabla esté vacía;
+    con override, la fracción del conjunto es la media pesada por
+    superficie, que es lo que significa: qué parte del total se moja.
+    """
+    from app.calculos.reparto import CultivoEnParcela, fraccion_mojada_ponderada
+
+    maiz = CultivoEnParcela(1, "maiz", "Maíz", 0.4, 1.2)          # hereda
+    cala = CultivoEnParcela(6, "calabaza", "Calabaza", 0.2, 1.0,
+                            separacion_cintas_m=1.20)             # override
+
+    fw = fraccion_mojada_ponderada([maiz, cala], 0.75, 0.40)
+    esperado = (0.40 / 0.75 * 0.4 + 0.40 / 1.20 * 0.2) / 0.6
+    assert fw == pytest.approx(esperado, abs=1e-4)
+
+    # Sin geometría en ningún lado devuelve None, no un 1.0 que parecería
+    # medido: quien llame tiene que poder decir «no se midió».
+    sin_override = CultivoEnParcela(6, "calabaza", "Calabaza", 0.2, 1.0)
+    assert fraccion_mojada_ponderada([maiz, sin_override], None, None) is None

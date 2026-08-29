@@ -127,6 +127,8 @@ def contexto(parcela: Parcela) -> dict:
     kc, dominante = kc_ponderado(parcela)
 
     # El criterio: reponer todo el déficit o dar un riego de auxilio. La
+    reparto = reparto_por_cultivo(parcela)
+
     # ── Dos fracciones que se MULTIPLICAN, no que se sustituyen ────
     #
     # La mojada es física: en goteo se moja una franja por cinta y entre
@@ -141,7 +143,21 @@ def contexto(parcela: Parcela) -> dict:
     clave_riego = parcela.metodo_riego.clave if parcela.metodo_riego else None
 
     # Solo en GOTEO: en aspersión no hay bandas, se moja todo.
-    mojada = fraccion_mojada(parcela) if clave_riego == "goteo" else None
+    #
+    # Con reparto se pondera por superficie, porque cada cultivo puede
+    # tener su propio marco (`parcelas.parcela_cultivo`). Sin reparto, la
+    # geometría de la parcela entera, como siempre.
+    mojada = None
+    if clave_riego == "goteo":
+        if reparto:
+            from app.calculos.reparto import fraccion_mojada_ponderada
+            mojada = fraccion_mojada_ponderada(
+                reparto,
+                float(parcela.separacion_cintas_m) if parcela.separacion_cintas_m else None,
+                float(parcela.ancho_mojado_m) if parcela.ancho_mojado_m else None,
+            )
+        else:
+            mojada = fraccion_mojada(parcela)
 
     auxilio = 1.0
     if parcela.criterio_riego == "auxilio" and parcela.fraccion_auxilio:
@@ -185,7 +201,7 @@ def contexto(parcela: Parcela) -> dict:
         # El reparto real de mecates. Es lo que el motor usa para calcular
         # por cultivo y para saber cuánta superficie se sembró de verdad;
         # `kc` y `area_ha` se quedan como respaldo y para `fuentes`.
-        "reparto": reparto_por_cultivo(parcela),
+        "reparto": reparto,
         "fraccion_riego": fraccion,
         "origen_fraccion_riego": origen_fraccion,
         "fraccion_mojada": mojada,

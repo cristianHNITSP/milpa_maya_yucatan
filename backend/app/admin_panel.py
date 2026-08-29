@@ -158,7 +158,8 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
             VersionProducto,
         )
         from app.calculos.modelos_parametro import ParametroIngenieria
-        from app.parcelas.models import Cultivo, MetodoRiego, Parcela
+        from app.parcelas.models import (
+        Cultivo, MetodoRiego, Parcela, ParcelaCultivo)
         from app.reportes.models import Reporte
 
         def _cuenta(modelo, solo_vivos=True):
@@ -398,6 +399,34 @@ class ControladorAdminView(_AccesoMixin, ModelView):
     column_filters = ["tipo", "activo", "riesgo_stock"]
     column_default_sort = "marca"
 
+
+
+class ParcelaCultivoAdminView(_AccesoMixin, ModelView):
+    """Lo que se sale de la norma en una parcela concreta.
+
+    Normalmente esta tabla está VACÍA: la milpa maya se siembra de una vez
+    y con un solo sistema de cintas, así que todo se hereda de la parcela.
+    Una fila aquí dice «este cultivo va distinto».
+
+    Un campo en blanco NO es cero: es «hereda». Por eso no hay valores por
+    omisión en el formulario — ponerlos convertiría una herencia en un
+    dato escrito, que es justo lo que esta tabla no debe hacer.
+    """
+    can_delete = True   # borrar una fila aquí es volver a heredar, no perder nada
+    column_list = ["parcela_id", "cultivo", "separacion_cintas_m",
+                   "ancho_mojado_m", "fecha_siembra"]
+    column_filters = ["cultivo_id"]
+    column_labels = {
+        "separacion_cintas_m": "Separación entre cintas (m)",
+        "ancho_mojado_m": "Ancho de banda húmeda (m)",
+    }
+    column_descriptions = {
+        "separacion_cintas_m": "En blanco hereda la de la parcela.",
+        "ancho_mojado_m": "En blanco hereda el de la parcela.",
+        "fecha_siembra": (
+            "Solo para resiembra escalonada. En blanco hereda la de la "
+            "parcela, que es lo normal: la milpa se siembra de una vez."),
+    }
 
 
 class TuberiaAdminView(_AccesoMixin, ModelView):
@@ -745,7 +774,8 @@ def init_admin_panel(app):
         Bomba, PanelSolar, Controlador, Tuberia, HistorialPrecio,
         EnlaceProducto, VersionProducto,
     )
-    from app.parcelas.models import Cultivo, MetodoRiego, Parcela
+    from app.parcelas.models import (
+        Cultivo, MetodoRiego, Parcela, ParcelaCultivo)
     from app.reportes.models import Reporte
 
     admin = Admin(
@@ -775,6 +805,9 @@ def init_admin_panel(app):
     admin.add_view(MetodoRiegoAdminView(MetodoRiego, db.session, name="Métodos de riego", category="Agronomía"))
     admin.add_view(ParametroAdminView(ParametroIngenieria, db.session, name="Parámetros del cálculo", category="Agronomía"))
     admin.add_view(ParcelaAdminView(Parcela, db.session, name="Parcelas", category="Operación"))
+    admin.add_view(ParcelaCultivoAdminView(ParcelaCultivo, db.session,
+                                           name="Riego por cultivo",
+                                           category="Operación"))
     admin.add_view(ProyectoAdminView(ProyectoDimensionamiento, db.session, name="Proyectos", category="Operación"))
     admin.add_view(ReporteAdminView(Reporte, db.session, name="Documentos", category="Operación"))
     admin.add_view(VersionProductoAdminView(VersionProducto, db.session, name="Versiones", category="Catálogo"))
