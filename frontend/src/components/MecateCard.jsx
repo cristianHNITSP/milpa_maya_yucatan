@@ -7,6 +7,7 @@ import {
     IonCardContent,
     IonBadge,
     IonSkeletonText,
+    IonNote,
     IonChip,
     IonButton,
     IonIcon,
@@ -26,6 +27,7 @@ import {
     locationOutline,
     ellipsisVertical,
     cashOutline,
+    alertCircleOutline,
     createOutline,
     resizeOutline,
     trashOutline,
@@ -331,6 +333,19 @@ const MecateCard = ({ parcela }) => {
                     dato que esa parcela sí tiene. */}
                 {propuesta ? (
                     <>
+                    {/* El trazo cambió después de calcular: las cifras de
+                        abajo se hicieron sobre otra superficie. Se enseñan
+                        igual —son lo último que hubo— pero diciendo que hay
+                        que rehacerlas. */}
+                    {propuesta.obsoleta && (
+                        <IonItem lines="none" className="ion-no-padding">
+                            <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
+                            <IonLabel className="ion-text-wrap">
+                                <IonText color="warning">Hay que volver a dimensionar</IonText>
+                                <IonNote> El trazo cambió después de este cálculo.</IonNote>
+                            </IonLabel>
+                        </IonItem>
+                    )}
                     <IonGrid className="ion-no-padding">
                         <IonRow>
                             <IonCol size="6">
@@ -367,7 +382,16 @@ const MecateCard = ({ parcela }) => {
                     <IonItem lines="none" className="ion-no-padding">
                         <IonIcon slot="start" icon={cashOutline} color="success" />
                         <IonLabel>
-                            <strong>${propuesta.costoMxn.toLocaleString('es-MX')}</strong> MXN
+                            {/* Puede faltar: una parcela demasiado grande
+                                no cierra el arreglo y se guarda sin costo.
+                                `.toLocaleString()` sobre null revienta el
+                                render, y sin ErrorBoundary eso era la
+                                pantalla en blanco entera. */}
+                            {propuesta.costoMxn != null ? (
+                                <><strong>${propuesta.costoMxn.toLocaleString('es-MX')}</strong> MXN</>
+                            ) : (
+                                <IonText color="medium">Sin costo estimado</IonText>
+                            )}
                         </IonLabel>
                         <IonButton slot="end" fill="clear" size="small" onClick={() => setDetalleAbierto(true)}>
                             Ver detalles
@@ -397,6 +421,10 @@ const MecateCard = ({ parcela }) => {
                             </IonRow>
                         </IonGrid>
 
+                        {/* Nunca dimensionada. Distinto de `obsoleta`, que
+                            se dice arriba: una pide hacerlo y la otra
+                            rehacerlo, y confundirlas hace que alguien crea
+                            que perdió su cálculo. */}
                         <IonItem lines="none" className="ion-no-padding">
                             <IonIcon slot="start" icon={cashOutline} color="medium" />
                             <IonLabel className="ion-text-wrap">

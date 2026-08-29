@@ -1,5 +1,6 @@
 import { IonContent, IonPage, IonSearchbar, IonRefresher, IonRefresherContent, IonHeader, IonToolbar, IonTitle } from '@ionic/react';
 import AppHeader from './AppHeader';
+import LimiteDeError from './LimiteDeError';
 import RefreshButton from './ui/RefreshButton';
 
 // scrollY / fullscreen: pasan a IonContent.
@@ -127,9 +128,14 @@ const AppLayout = ({
                 El `ion-refresher` y el título grande quedan FUERA a propósito:
                 Ionic exige que sean hijos directos de `ion-content` para
                 encontrarlos. */}
-            <div className="pagina-columnas">
-                {children}
-            </div>
+            {/* Un fallo de render aquí dentro se come ESTA página y deja
+                las pestañas en pie. Sin él, React desmonta el árbol entero
+                y la pantalla se queda en blanco — que es lo que pasaba. */}
+            <LimiteDeError donde={`página: ${title ?? 'sin título'}`}>
+                <div className="pagina-columnas">
+                    {children}
+                </div>
+            </LimiteDeError>
 
             {/* Hijo DIRECTO de ion-content, por lo dicho en el prop `fab`. */}
             {fab}

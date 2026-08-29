@@ -35,9 +35,29 @@ function normalizar(p) {
         // MecateDetalleModal.jsx.
         cicloRiego: p.metodo_riego ?? null,
         estadoProyecto: ESTADO_LABEL[p.estado_parcela] ?? 'Borrador',
-        // `propuesta` (resultado de ProyectoDimensionamiento) no se trae
-        // todavía en esta pasada — queda `undefined`, que es justo lo que
-        // MecateCard.jsx ya sabe leer como "falta dimensionar".
+        // El proyecto dimensionado, si lo hay.
+        //
+        // Esto se quedó SIN HACER y era el defecto: la tarjeta decía "Falta
+        // dimensionar" en parcelas con su proyecto calculado y guardado,
+        // mientras el chip de al lado decía "Dimensionado". Dos cosas
+        // contradictorias en el mismo recuadro, y ninguna de las dos
+        // consultaba al proyecto — el chip salía de `estado_parcela` y el
+        // texto de que esta clave nunca llegaba.
+        //
+        // `null` = no se ha dimensionado nunca. Se distingue de `obsoleto`,
+        // que es "se dimensionó y dejó de valer porque cambió el trazo":
+        // uno pide hacerlo, el otro rehacerlo, y no es lo mismo.
+        propuesta: p.propuesta ? {
+            proyectoId: p.propuesta.proyecto_id,
+            estado: p.propuesta.estado,
+            obsoleta: p.propuesta.estado === 'obsoleto',
+            costoMxn: p.propuesta.costo_total_mxn,
+            numPaneles: p.propuesta.num_paneles,
+            potenciaFvKwp: p.propuesta.potencia_fv_kwp,
+            deficitM3Dia: p.propuesta.deficit_m3_dia,
+            cdtM: p.propuesta.cdt_m,
+            actualizadoEn: p.propuesta.actualizado_en,
+        } : null,
     };
 }
 
