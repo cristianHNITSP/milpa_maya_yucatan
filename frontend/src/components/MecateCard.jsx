@@ -157,13 +157,13 @@ const MecateCard = ({ parcela }) => {
                                     await recargarParcelasTrazadas();
                                     avisoOk('Parcela recuperada');
                                 } catch (e) {
-                                    avisoError(e.message || 'No se pudo recuperar');
+                                    avisoError(e, 'No se pudo recuperar la parcela.');
                                 }
                             },
                         });
                         await recargarParcelasTrazadas();
                     } catch (e) {
-                        avisoError(e.message || 'No se pudo eliminar la parcela');
+                        avisoError(e, 'No se pudo eliminar la parcela.');
                     }
                 },
             },

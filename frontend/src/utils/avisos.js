@@ -51,8 +51,29 @@ const DURACION_ERROR = 3200; // más tiempo: hay algo que leer y decidir
  * `respaldo` es lo que se dice cuando el código no aporta nada por sí solo
  * (400, 409): ahí el mensaje del servidor o el de la pantalla son mejores que
  * cualquier texto genérico de aquí.
+ *
+ * ── "Sin status" NO quiere decir "sin red" ──────────────────────────────
+ *
+ * Durante un tiempo sí: `case undefined` devolvía «Sin conexión con el
+ * servidor». Y eso convertía en un fallo de red CUALQUIER cosa que no
+ * fuera una respuesta HTTP — un texto que la pantalla quería decir, un
+ * `err.message`, un fallo de geolocalización. Reportado con captura: al
+ * denegar la ubicación salía «Sin conexión con el servidor. Revisa tu
+ * internet», con el wifi perfectamente puesto.
+ *
+ * Lo insidioso es que también rompía el camino contrario:
+ * `avisoError(e.message)` pasa un STRING, así que el 409 del límite de
+ * parcelas o un 400 de validación —que traen un mensaje bueno del
+ * servidor— se anunciaban igual como "sin conexión".
+ *
+ * Ahora se mira la FORMA de lo que llega: un texto es un texto, y solo un
+ * Error sin `status` —que es lo que lanza `fetch` cuando no hay red— se
+ * lee como un fallo de conexión.
  */
 function mensajeDeError(err, respaldo) {
+    // Un texto es lo que la pantalla quiso decir: se dice, tal cual.
+    if (typeof err === 'string') return err.trim() || respaldo;
+
     const delServidor = err?.data?.error;
     const detalle = err?.data?.detalle;
     const primerDetalle = detalle && Object.values(detalle).flat()[0];
@@ -60,8 +81,17 @@ function mensajeDeError(err, respaldo) {
     switch (err?.status) {
         // Sin `status` no hubo respuesta: el servidor no contestó o no hay red.
         case undefined:
-        case 0:
+        case 0: {
+            // Pero solo si de verdad venía de la red. `fetch` falla con un
+            // TypeError y sin mensaje útil; un Error con mensaje propio —el
+            // que lanza una pantalla— tiene algo mejor que decir que
+            // inventarle un problema de internet que a lo mejor no existe.
+            const propio = typeof err?.message === 'string' ? err.message.trim() : '';
+            const esDeFetch = err instanceof TypeError
+                || /failed to fetch|networkerror|load failed/i.test(propio);
+            if (propio && !esDeFetch) return propio;
             return 'Sin conexión con el servidor. Revisa tu internet e intenta de nuevo.';
+        }
         case 400:
         case 422:
             return primerDetalle || delServidor || respaldo;

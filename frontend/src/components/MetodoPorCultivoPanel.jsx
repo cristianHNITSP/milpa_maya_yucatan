@@ -133,7 +133,7 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado }) => {
             avisoOk('Riego por cultivo guardado');
             onGuardado?.();
         } catch (e) {
-            avisoError(e.message || 'No se pudo guardar el riego por cultivo');
+            avisoError(e, 'No se pudo guardar el riego por cultivo.');
         } finally {
             setGuardando(false);
         }

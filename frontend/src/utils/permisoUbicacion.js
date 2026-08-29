@@ -54,6 +54,7 @@ export const ESTADO = {
     CONCEDIDO: 'concedido',
     PREGUNTAR: 'preguntar',
     DENEGADO: 'denegado',
+    SIN_SENAL: 'sin_senal',
     NO_DISPONIBLE: 'no_disponible',
 };
 
@@ -132,9 +133,16 @@ export async function pedirPermiso() {
     return new Promise((resolve) => {
         navigator.geolocation.getCurrentPosition(
             () => resolve(ESTADO.CONCEDIDO),
+            // Los tres fallos de la API son cosas distintas y llevan a
+            // salidas distintas: denegar es definitivo hasta que se cambie
+            // en el navegador; un timeout o una posición no disponible son
+            // pasajeros y reintentar sí puede servir. Meterlos en el mismo
+            // saco hacía que "estoy bajo techo" se leyera como "dijiste que
+            // no", y se le enseñaban al usuario instrucciones para
+            // desbloquear un permiso que nunca bloqueó.
             (err) => resolve(err.code === err.PERMISSION_DENIED
                 ? ESTADO.DENEGADO
-                : ESTADO.NO_DISPONIBLE),
+                : ESTADO.SIN_SENAL),
             { timeout: 10_000, maximumAge: 60_000 },
         );
     });
