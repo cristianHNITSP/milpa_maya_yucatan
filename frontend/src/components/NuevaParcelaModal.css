@@ -141,3 +141,23 @@ ion-modal.alta-parcela::part(handle) {
 ion-modal.alta-parcela::part(handle):active {
     cursor: grabbing;
 }
+
+/* ── Listas del paso del riego ──────────────────────────────────────────────
+   SIN `inset`. El contenedor del paso ya lleva `ion-padding`, y el margen que
+   `inset` añade por su cuenta se sumaba encima: el bloque del riego quedaba
+   más adentro que los chips de cultivo de arriba, que viven dentro del pintor
+   y solo tienen el padding del contenedor. Se veía como un escalón.
+
+   Los bordes y el redondeo sí se conservan, que es lo que `inset` aportaba de
+   verdad — lo que sobraba era su margen lateral. */
+.alta-parcela__lista {
+    margin-inline: 0;
+    margin-block: 12px;
+    border-radius: var(--radius-md, 10px);
+    border: 1px solid var(--border-light, rgba(0, 0, 0, 0.1));
+    overflow: hidden;
+}
+
+.alta-parcela__lista:first-of-type {
+    margin-block-start: 0;
+}

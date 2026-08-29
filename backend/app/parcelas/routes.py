@@ -157,6 +157,30 @@ def listar_cultivos():
         return safe_500("listar_cultivos")
 
 
+@parcelas_bp.get("/texturas-suelo")
+def listar_texturas_suelo():
+    """
+    Tipos de suelo, con el ancho de banda húmeda que corresponde a cada uno.
+
+    Existe para poder PROPONER en vez de pedir una medida imposible: el
+    ancho de la banda húmeda es del sistema de goteo que se va a instalar,
+    así que quien todavía no tiene riego no puede medirlo. Lo que sí sabe
+    es si su tierra encharca o se le va el agua — de ahí sale la
+    estimación. Ver `TexturaSuelo` en parcelas/models.py.
+    ---
+    get:
+      summary: Lista tipos de suelo
+      tags: [Parcelas]
+      responses:
+        '200':
+          description: OK
+    """
+    from app.parcelas.models import TexturaSuelo
+    filas = (TexturaSuelo.query.filter_by(activo=True)
+             .order_by(TexturaSuelo.orden).all())
+    return jsonify({"texturas": [t.to_dict() for t in filas]}), 200
+
+
 @parcelas_bp.get("/metodos-riego")
 def listar_metodos_riego():
     """

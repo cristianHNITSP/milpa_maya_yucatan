@@ -334,6 +334,27 @@ ion-toggle::part(label) {
   box-shadow: none;
   border: 1px solid var(--border-light);
   border-radius: var(--radius-md);
+  /* Alto COMPLETO de su columna. Sin esto cada tarjeta media lo que midiera su
+     contenido, y bastaba que un valor se partiera en dos líneas —"1,118 m²"
+     cabe, "2.8 mecates" no siempre— para que una quedara más alta que la de al
+     lado y el par se viera descuadrado. Se reportó con captura.
+
+     Con `height: 100%` la tarjeta se estira hasta el alto de la fila, y la fila
+     mide lo que la más alta: las dos acaban iguales sin fijar un alto a mano,
+     que se rompería en cuanto cambie el tamaño de letra. */
+  height: 100%;
+}
+
+/* La columna tiene que dar ese alto para que el 100% de arriba signifique algo:
+   `ion-row` es flex, así que sus columnas se estiran solas, pero el contenido
+   de la columna no hereda el alto si no se le dice. */
+.metric-card__col,
+ion-col:has(> .metric-card) {
+  display: flex;
+}
+
+ion-col:has(> .metric-card) > .metric-card {
+  flex: 1;
 }
 
 .metric-card__label {

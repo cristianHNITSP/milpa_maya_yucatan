@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import {
-    IonCard, IonCardContent, IonButton, IonIcon, IonLabel, IonNote,
-    IonSpinner, IonList, IonItem,
+    IonCard, IonCardContent, IonButton, IonIcon, IonSpinner,
 } from '@ionic/react';
 import { locateOutline, closeOutline, informationCircleOutline } from 'ionicons/icons';
 import usePermisoUbicacion from '../hooks/usePermisoUbicacion';
 import { instruccionesParaActivar, ESTADO, esNativo } from '../utils/permisoUbicacion';
 import { avisoOk, avisoError } from '../utils/avisos';
+import './AvisoUbicacion.css';
 
 /**
  * Pide la ubicación cuando hace falta, y explica cómo activarla si ya se dijo
@@ -45,13 +45,13 @@ const AvisoUbicacion = () => {
         return (
             <IonCard>
                 <IonCardContent>
-                    <IonLabel className="ion-text-wrap">
-                        <p>Este dispositivo no tiene ubicación disponible.</p>
-                        <IonNote>
-                            Puedes trazar tus parcelas igual: busca el lugar en el
-                            mapa y marca las esquinas a mano.
-                        </IonNote>
-                    </IonLabel>
+                    <p className="aviso-ubicacion__titulo">
+                        Este dispositivo no tiene ubicación disponible
+                    </p>
+                    <p className="aviso-ubicacion__cuerpo">
+                        Puedes trazar tus parcelas igual: busca el lugar en el mapa
+                        y marca las esquinas a mano.
+                    </p>
                 </IonCardContent>
             </IonCard>
         );
@@ -62,31 +62,35 @@ const AvisoUbicacion = () => {
         return (
             <IonCard>
                 <IonCardContent>
-                    <IonLabel className="ion-text-wrap">
-                        <p><strong>{titulo}</strong></p>
-                        <IonNote>
-                            La ubicación está bloqueada para SIMDES.
-                            {esNativo()
-                                ? ' El sistema ya no vuelve a preguntar, así que hay que cambiarlo desde los ajustes.'
-                                : ' El navegador recuerda tu respuesta, así que hay que cambiarla desde el candado.'}
-                        </IonNote>
-                    </IonLabel>
-                    <IonList lines="none" style={{ background: 'transparent' }}>
-                        {pasos.map((paso, i) => (
-                            <IonItem key={paso} lines="none" style={{ '--min-height': '28px', '--background': 'transparent' }}>
-                                <IonNote slot="start">{i + 1}.</IonNote>
-                                <IonNote className="ion-text-wrap">{paso}</IonNote>
-                            </IonItem>
+                    <p className="aviso-ubicacion__titulo">{titulo}</p>
+                    <p className="aviso-ubicacion__cuerpo">
+                        La ubicación está bloqueada para SIMDES.
+                        {esNativo()
+                            ? ' El sistema ya no vuelve a preguntar, así que hay que cambiarlo desde los ajustes.'
+                            : ' El navegador recuerda tu respuesta, así que hay que cambiarla desde el candado.'}
+                    </p>
+                    {/* `<ol>` de verdad, no una pila de `IonItem`: son
+                        instrucciones numeradas, no filas accionables. El número
+                        va en una columna propia alineada ARRIBA, que es lo que
+                        lo mantiene pegado al comienzo de su frase cuando el
+                        texto ocupa dos líneas. */}
+                    <ol className="aviso-ubicacion__pasos">
+                        {pasos.map((paso) => (
+                            <li key={paso} className="aviso-ubicacion__paso">
+                                <span>{paso}</span>
+                            </li>
                         ))}
-                    </IonList>
-                    <IonButton size="small" fill="outline" onClick={revisar}>
-                        <IonIcon slot="start" icon={locateOutline} />
-                        Ya lo activé
-                    </IonButton>
-                    <IonButton size="small" fill="clear" onClick={() => setOculto(true)}>
-                        <IonIcon slot="start" icon={closeOutline} />
-                        Ahora no
-                    </IonButton>
+                    </ol>
+                    <div className="aviso-ubicacion__acciones">
+                        <IonButton size="small" fill="outline" onClick={revisar}>
+                            <IonIcon slot="start" icon={locateOutline} />
+                            Ya lo activé
+                        </IonButton>
+                        <IonButton size="small" fill="clear" onClick={() => setOculto(true)}>
+                            <IonIcon slot="start" icon={closeOutline} />
+                            Ahora no
+                        </IonButton>
+                    </div>
                 </IonCardContent>
             </IonCard>
         );
@@ -97,14 +101,13 @@ const AvisoUbicacion = () => {
     return (
         <IonCard>
             <IonCardContent>
-                <IonLabel className="ion-text-wrap">
-                    <p><strong>¿Dónde está tu parcela?</strong></p>
-                    <IonNote>
-                        Con tu ubicación el mapa se centra donde estás y no
-                        tienes que buscar tu terreno desde el estado entero.
-                        Solo se usa aquí, en tu dispositivo.
-                    </IonNote>
-                </IonLabel>
+                <p className="aviso-ubicacion__titulo">¿Dónde está tu parcela?</p>
+                <p className="aviso-ubicacion__cuerpo">
+                    Con tu ubicación el mapa se centra donde estás y no tienes que
+                    buscar tu terreno desde el estado entero. Solo se usa aquí, en
+                    tu dispositivo.
+                </p>
+                <div className="aviso-ubicacion__acciones">
                 <IonButton
                     size="small"
                     disabled={pidiendo}
@@ -123,13 +126,18 @@ const AvisoUbicacion = () => {
                 <IonButton size="small" fill="clear" onClick={() => setOculto(true)}>
                     Ahora no
                 </IonButton>
-                <IonItem lines="none" style={{ '--background': 'transparent', '--padding-start': 0 }}>
-                    <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
-                    <IonNote className="ion-text-wrap">
+                </div>
+                {/* El pie era un `IonItem`, que traía alto mínimo y relleno
+                    propios y dejaba el icono centrado contra un texto de dos
+                    líneas. Aquí es una rejilla de dos columnas alineadas por
+                    arriba. */}
+                <p className="aviso-ubicacion__pie">
+                    <IonIcon icon={informationCircleOutline} aria-hidden="true" />
+                    <span>
                         Puedes seguir sin ella: busca el lugar en el mapa y marca
                         las esquinas a mano.
-                    </IonNote>
-                </IonItem>
+                    </span>
+                </p>
             </IonCardContent>
         </IonCard>
     );

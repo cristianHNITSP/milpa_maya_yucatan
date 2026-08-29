@@ -31,6 +31,12 @@ import RefreshButton from './ui/RefreshButton';
 const AppLayout = ({
     title,
     children,
+    // Botón flotante de la pantalla. Va APARTE de `children` porque Ionic
+    // solo reconoce `slot="fixed"` en hijos DIRECTOS de `ion-content`:
+    // dentro del div de columnas, el slot se ignora y el botón cae en el
+    // flujo normal —pegado al contenido y desplazándose con él— en vez de
+    // quedarse fijo en la esquina. Mismo motivo que el refresher.
+    fab = null,
     scrollY = true,
     fullscreen = false,
     search = true,
@@ -124,6 +130,9 @@ const AppLayout = ({
             <div className="pagina-columnas">
                 {children}
             </div>
+
+            {/* Hijo DIRECTO de ion-content, por lo dicho en el prop `fab`. */}
+            {fab}
         </IonContent>
     </IonPage>
 );

@@ -587,7 +587,7 @@ const NuevaParcelaModal = ({
                                     y fuera de sitio — el riego es una entrada
                                     del cálculo, no un dato administrativo
                                     como el nombre. */}
-                                <IonList inset>
+                                <IonList className="alta-parcela__lista">
                                     <IonItem lines="none">
                                         {(cargandoCatalogos || metodosRiego.length === 0) ? (
                                             <IonLabel>

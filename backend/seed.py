@@ -831,7 +831,12 @@ def seed():
 
     CULTIVOS_NUEVOS = [
         # (clave, nombre, kc_inicial, kc_medio, kc_final, color)
-        ("frijol",         "Frijol",         0.40, 1.15, 0.35, "#7a9b3f"),
+        # Morado y no verde: sobre la foto satelital de Yucatán —selva verde
+        # sobre suelo claro— un verde oliva se confunde con el fondo, y ese
+        # era el problema real; el matiz importa más que el contraste de
+        # luminancia. Morado es el único hueco entre el amarillo del maíz, el
+        # naranja de la calabaza y el rojo de "sin usar".
+        ("frijol",         "Frijol",         0.40, 1.15, 0.35, "#8256c9"),
         ("calabaza",       "Calabaza",       0.50, 1.00, 0.80, "#d97b3a"),
         ("chile_habanero", "Chile habanero", 0.60, 1.05, 0.90, "#c0453f"),
     ]

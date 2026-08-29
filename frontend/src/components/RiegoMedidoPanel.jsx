@@ -1,43 +1,48 @@
 import { useEffect, useState } from 'react';
 import {
     IonList, IonListHeader, IonLabel, IonItem, IonInput, IonNote,
-    IonIcon, IonButton, IonSpinner, IonText,
+    IonIcon, IonButton, IonSpinner, IonRadioGroup, IonRadio, IonText,
 } from '@ionic/react';
-import { waterOutline, resizeOutline, informationCircleOutline } from 'ionicons/icons';
+import {
+    waterOutline, resizeOutline, informationCircleOutline, createOutline,
+    checkmarkCircleOutline,
+} from 'ionicons/icons';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { actualizarParcelaTrazada } from '../utils/parcelasGuardadas';
+import { texturasSuelo } from '../utils/texturasSuelo';
+import { cultivoPorId } from '../utils/cultivos';
 
 /**
- * Las dos medidas que más mueven el presupuesto — y que nadie podía capturar.
+ * Cuánta superficie moja el goteo — SIN pedir que se mida lo que no existe.
  *
- * ── Qué son y por qué se piden ──────────────────────────────────────────────
- * En riego por goteo no se moja toda la superficie: se moja una franja a lo
- * largo de cada cinta y entre banda y banda el suelo queda seco. La planta
- * solo evapotranspira de lo mojado, así que la demanda real es una FRACCIÓN
- * de la que da el balance de superficie completa:
+ * ── El error que esto corrige ───────────────────────────────────────────
  *
- *     fracción mojada = ancho de la banda húmeda ÷ separación entre cintas
+ * La primera versión pedía dos números con cinta métrica: la separación
+ * entre cintas y el ancho de la banda húmeda. Y estaba mal de raíz, porque
+ * los dos son propiedades del SISTEMA DE GOTEO QUE SE VA A INSTALAR, no del
+ * terreno que el agricultor ya tiene. A quien todavía no tiene riego se le
+ * estaba pidiendo que midiera algo que no existe.
  *
- * Las dos se miden con una cinta métrica en la parcela. Y el efecto no es
- * menor — medido para media hectárea en goteo:
+ * El síntoma era exactamente ese: dos campos vacíos que decían "sin medir",
+ * un aviso diciendo que medirlos bajaría la propuesta a la mitad, y ninguna
+ * forma de hacerlo. Y mientras tanto el cálculo suponía que se riega la
+ * superficie entera, que es el supuesto más caro de todos.
  *
- *     sin medir   1.000   22.74 m³/día   5 paneles   $43,443
- *     1.20 m      0.333    7.58 m³/día   2 paneles   $22,503
- *     0.75 m      0.533   12.13 m³/día   4 paneles   $35,232
+ * ── Lo que se hace en su lugar ──────────────────────────────────────────
  *
- * Dos números y una cinta métrica mueven el presupuesto a la mitad. Por eso
- * mientras no haya medida se dice, en vez de dejar correr un supuesto callado:
- * un aviso que no se puede quitar hasta que alguien vaya y mida.
+ * Las dos cifras se PROPONEN de cosas que sí se saben:
  *
- * ── Por qué no hay valor por omisión en los campos ──────────────────────────
- * Vacío significa «no medido», y el motor lo trata así (reposición sobre la
- * superficie entera). Poner 0.75 de arranque convertiría un supuesto en un
- * dato capturado sin que nadie hubiera ido a la parcela — que es exactamente
- * el problema que estos campos existen para resolver.
+ *   · La separación sale del marco de siembra del cultivo — una cinta por
+ *     hilera, y la hilera la fija el cultivo (`separacion_cintas_sugerida_m`).
+ *   · El ancho de la banda sale de cómo el suelo reparte el agua: estrecha
+ *     en arenoso, ancha en arcilloso. El agricultor no sabe decir
+ *     "franco-arcilloso", pero sí sabe si su tierra encharca o se le va el
+ *     agua — y esa es la pregunta que se le hace.
+ *
+ * Quien YA tiene riego instalado puede medir y su número manda siempre. Los
+ * campos siguen ahí, detrás de "Ya tengo el riego puesto", en vez de ser lo
+ * primero que se pide.
  */
-
-/** Lo que el motor calcularía con estas dos medidas. Es la misma división
- *  que hace `desde_parcela.fraccion_mojada`, acotada igual. */
 function fraccionMojada(separacion, ancho) {
     const s = Number(separacion);
     const a = Number(ancho);
@@ -48,38 +53,60 @@ function fraccionMojada(separacion, ancho) {
 const RiegoMedidoPanel = ({ parcela, onGuardado }) => {
     const [separacion, setSeparacion] = useState('');
     const [ancho, setAncho] = useState('');
+    const [textura, setTextura] = useState(null);
+    const [texturas, setTexturas] = useState([]);
+    const [midiendo, setMidiendo] = useState(false);
     const [guardando, setGuardando] = useState(false);
 
-    // Se recarga cuando cambia la parcela: el modal se reutiliza entre
-    // parcelas distintas y sin esto quedarían los valores de la anterior.
+    useEffect(() => { texturasSuelo().then(setTexturas).catch(() => setTexturas([])); }, []);
+
     useEffect(() => {
         setSeparacion(parcela?.separacion_cintas_m ?? '');
         setAncho(parcela?.ancho_mojado_m ?? '');
-    }, [parcela?.id, parcela?.separacion_cintas_m, parcela?.ancho_mojado_m]);
+        setTextura(parcela?.textura_suelo_id ?? null);
+        // Si ya midió, se entra en modo medida: es su dato y manda.
+        setMidiendo(parcela?.separacion_cintas_m != null
+            || parcela?.ancho_mojado_m != null);
+    }, [parcela?.id, parcela?.separacion_cintas_m, parcela?.ancho_mojado_m,
+        parcela?.textura_suelo_id]);
 
     // Solo aplica al goteo: en aspersión no hay bandas, se moja todo.
     const esGoteo = (parcela?.metodo_riego ?? '').toLowerCase().includes('goteo');
     if (!esGoteo) return null;
 
-    const fw = fraccionMojada(separacion, ancho);
-    const yaMedida = parcela?.separacion_cintas_m != null
-        && parcela?.ancho_mojado_m != null;
-    const cambio = String(separacion) !== String(parcela?.separacion_cintas_m ?? '')
-        || String(ancho) !== String(parcela?.ancho_mojado_m ?? '');
+    // La separación que propone el cultivo dominante. Sale del catálogo, no
+    // de aquí: el marco de siembra es dato agronómico.
+    const dominante = cultivoPorId(parcela?.reparto?.[0]?.cultivo_id
+        ?? parcela?.cultivo_id);
+    const sepSugerida = dominante?.separacion_cintas_sugerida_m ?? null;
+    const anchoSugerido = texturas.find((t) => t.id === textura)?.ancho_mojado_m ?? null;
+
+    const fwMedida = fraccionMojada(separacion, ancho);
+    const fwEstimada = fraccionMojada(sepSugerida, anchoSugerido);
+    const fw = midiendo ? fwMedida : fwEstimada;
 
     const guardar = async () => {
         setGuardando(true);
         try {
             const idNumerico = Number(String(parcela.id).split('-').pop());
-            await actualizarParcelaTrazada(idNumerico, {
-                // Vaciar un campo es borrar la medida, no mandar cero.
-                separacion_cintas_m: separacion === '' ? null : Number(separacion),
-                ancho_mojado_m: ancho === '' ? null : Number(ancho),
-            });
-            avisoOk('Medidas del riego guardadas');
+            await actualizarParcelaTrazada(idNumerico, midiendo
+                ? {
+                    // Vaciar un campo es borrar la medida, no mandar cero.
+                    separacion_cintas_m: separacion === '' ? null : Number(separacion),
+                    ancho_mojado_m: ancho === '' ? null : Number(ancho),
+                }
+                : {
+                    // Volver a la estimación: se limpian las medidas para que
+                    // no queden mandando por detrás de una pantalla que ya no
+                    // las enseña.
+                    textura_suelo_id: textura,
+                    separacion_cintas_m: null,
+                    ancho_mojado_m: null,
+                });
+            avisoOk(midiendo ? 'Medidas guardadas' : 'Suelo guardado');
             onGuardado?.();
         } catch (e) {
-            avisoError(e.message || 'No se pudieron guardar las medidas');
+            avisoError(e.message || 'No se pudo guardar');
         } finally {
             setGuardando(false);
         }
@@ -88,74 +115,133 @@ const RiegoMedidoPanel = ({ parcela, onGuardado }) => {
     return (
         <IonList inset>
             <IonListHeader>
-                <IonLabel>Riego por goteo</IonLabel>
+                <IonLabel>Cuánto moja el goteo</IonLabel>
             </IonListHeader>
 
-            {!yaMedida && (
-                <IonItem lines="none">
-                    <IonIcon slot="start" icon={informationCircleOutline} color="warning" />
-                    <IonLabel className="ion-text-wrap">
-                        <p>
-                            Sin estas dos medidas el cálculo supone que se riega
-                            toda la superficie. Medirlas puede bajar la propuesta
-                            a la mitad.
-                        </p>
-                    </IonLabel>
-                </IonItem>
-            )}
-
-            <IonItem>
-                <IonIcon slot="start" icon={resizeOutline} color="primary" />
-                <IonInput
-                    type="number"
-                    inputmode="decimal"
-                    label="Separación entre cintas"
-                    labelPlacement="stacked"
-                    placeholder="sin medir"
-                    helperText="Metros de una cinta a la siguiente."
-                    value={separacion}
-                    onIonInput={(e) => setSeparacion(e.detail.value)}
-                />
-                <IonNote slot="end">m</IonNote>
-            </IonItem>
-
-            <IonItem>
-                <IonIcon slot="start" icon={waterOutline} color="primary" />
-                <IonInput
-                    type="number"
-                    inputmode="decimal"
-                    label="Ancho de la banda húmeda"
-                    labelPlacement="stacked"
-                    placeholder="sin medir"
-                    helperText="Lo que se moja a cada lado de la cinta, sumado."
-                    value={ancho}
-                    onIonInput={(e) => setAncho(e.detail.value)}
-                />
-                <IonNote slot="end">m</IonNote>
-            </IonItem>
-
-            {fw != null && (
-                <IonItem lines="none">
-                    <IonLabel>Superficie que se moja</IonLabel>
-                    <IonNote slot="end">
-                        <IonText color="success">{(fw * 100).toFixed(0)} %</IonText>
+            <IonItem lines="none">
+                <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
+                <IonLabel className="ion-text-wrap">
+                    <IonNote>
+                        El goteo no moja toda la parcela: moja una franja a lo
+                        largo de cada manguera y entre franja y franja el suelo
+                        queda seco. Regar solo esa parte es lo que abarata el
+                        sistema, y por eso hay que saber cuánta es.
                     </IonNote>
-                </IonItem>
+                </IonLabel>
+            </IonItem>
+
+            {!midiendo ? (
+                <>
+                    <IonItem lines="none">
+                        <IonLabel className="ion-text-wrap">
+                            <h3>¿Cómo es tu tierra?</h3>
+                            <IonNote>
+                                De esto depende cuánto se abre el agua a los
+                                lados de la manguera.
+                            </IonNote>
+                        </IonLabel>
+                    </IonItem>
+                    <IonRadioGroup
+                        value={textura}
+                        onIonChange={(e) => setTextura(e.detail.value)}
+                    >
+                        {texturas.map((t) => (
+                            <IonItem key={t.id}>
+                                <IonRadio slot="start" value={t.id} />
+                                <IonLabel className="ion-text-wrap">
+                                    <h3>{t.nombre}</h3>
+                                    <IonNote>{t.como_se_reconoce}</IonNote>
+                                </IonLabel>
+                            </IonItem>
+                        ))}
+                    </IonRadioGroup>
+
+                    {/* Lo que se va a usar, dicho con todas sus letras: es una
+                        estimación, y de dónde sale cada mitad. */}
+                    {textura != null && (
+                        <IonItem lines="none">
+                            <IonIcon slot="start" icon={checkmarkCircleOutline} color="success" />
+                            <IonLabel className="ion-text-wrap">
+                                <p>
+                                    Con eso el cálculo usa mangueras cada{' '}
+                                    <strong>{sepSugerida ?? '—'} m</strong> y una
+                                    franja mojada de{' '}
+                                    <strong>{anchoSugerido ?? '—'} m</strong>
+                                    {fw != null && <> — se riega el <strong>{Math.round(fw * 100)} %</strong> de la superficie</>}.
+                                </p>
+                                <IonNote>
+                                    {dominante?.marco_siembra_nota
+                                        ?? 'La separación sale del marco de siembra de tu cultivo.'}
+                                    {' '}Es una estimación: si ya tienes el riego
+                                    puesto, medirlo da un número mejor.
+                                </IonNote>
+                            </IonLabel>
+                        </IonItem>
+                    )}
+
+                    <IonItem lines="none">
+                        <IonButton size="small" fill="clear" onClick={() => setMidiendo(true)}>
+                            <IonIcon slot="start" icon={createOutline} />
+                            Ya tengo el riego puesto, prefiero medir
+                        </IonButton>
+                    </IonItem>
+                </>
+            ) : (
+                <>
+                    <IonItem>
+                        <IonIcon slot="start" icon={resizeOutline} color="primary" />
+                        <IonInput
+                            type="number" inputMode="decimal" step="0.05" min="0" max="20"
+                            label="De una manguera a la siguiente"
+                            labelPlacement="stacked"
+                            placeholder={sepSugerida ? `${sepSugerida}` : '0.75'}
+                            value={separacion}
+                            onIonInput={(e) => setSeparacion(e.detail.value)}
+                        />
+                        <IonNote slot="end">m</IonNote>
+                    </IonItem>
+                    <IonItem>
+                        <IonIcon slot="start" icon={waterOutline} color="primary" />
+                        <IonInput
+                            type="number" inputMode="decimal" step="0.05" min="0" max="20"
+                            label="Ancho de la franja mojada"
+                            labelPlacement="stacked"
+                            placeholder={anchoSugerido ? `${anchoSugerido}` : '0.40'}
+                            value={ancho}
+                            onIonInput={(e) => setAncho(e.detail.value)}
+                        />
+                        <IonNote slot="end">m</IonNote>
+                    </IonItem>
+                    <IonItem lines="none">
+                        <IonLabel className="ion-text-wrap">
+                            <IonNote>
+                                Riega un rato y mide en el suelo lo que se mojó a
+                                lo ancho, de un borde húmedo al otro.
+                                {fwMedida != null && (
+                                    <> Con eso se riega el{' '}
+                                        <strong>{Math.round(fwMedida * 100)} %</strong>{' '}
+                                        de la superficie.</>
+                                )}
+                            </IonNote>
+                        </IonLabel>
+                    </IonItem>
+                    <IonItem lines="none">
+                        <IonButton size="small" fill="clear" onClick={() => setMidiendo(false)}>
+                            Todavía no lo tengo, estímalo
+                        </IonButton>
+                    </IonItem>
+                </>
             )}
 
-            {cambio && (
-                <IonItem lines="none">
-                    <IonButton
-                        expand="block"
-                        onClick={guardar}
-                        disabled={guardando}
-                    >
-                        {guardando
-                            ? <IonSpinner name="dots" />
-                            : 'Guardar medidas y volver a dimensionar'}
-                    </IonButton>
-                </IonItem>
-            )}
+            <IonItem lines="none">
+                <IonButton
+                    slot="end" size="small"
+                    disabled={guardando || (!midiendo && textura == null)}
+                    onClick={guardar}
+                >
+                    {guardando ? <IonSpinner name="dots" /> : 'Guardar'}
+                </IonButton>
+            </IonItem>
         </IonList>
     );
 };

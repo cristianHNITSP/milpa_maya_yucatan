@@ -53,6 +53,11 @@ class Cultivo(db.Model):
     metodo_riego_sugerido_id = db.Column(
         db.Integer, db.ForeignKey("parcelas.metodo_riego.id"), nullable=True)
     motivo_metodo_riego = db.Column(db.String(200), nullable=True)
+    # Qué separación entre cintas pide su marco de siembra: una cinta por
+    # hilera. Es lo que se le PROPONE a quien todavía no tiene riego y por
+    # tanto no puede medir nada.
+    separacion_cintas_sugerida_m = db.Column(db.Numeric(5, 3), nullable=True)
+    marco_siembra_nota = db.Column(db.String(200), nullable=True)
     activo = db.Column(db.Boolean, nullable=False, default=True)
     # Papelera. `activo` y `deleted_at` NO son lo mismo y por eso son dos
     # columnas: desactivar lo saca del selector pero lo deja a la vista de
@@ -83,6 +88,10 @@ class Cultivo(db.Model):
             # mejor que inventar una recomendación agronómica.
             "metodo_riego_sugerido_id": self.metodo_riego_sugerido_id,
             "motivo_metodo_riego": self.motivo_metodo_riego,
+            # Lo que se le PROPONE a quien todavía no tiene riego: una cinta
+            # por hilera, y la hilera la fija el marco de siembra.
+            "separacion_cintas_sugerida_m": _num(self.separacion_cintas_sugerida_m),
+            "marco_siembra_nota": self.marco_siembra_nota,
             "kc_final": float(self.kc_final) if self.kc_final else None,
             "ciclo_dias": self.ciclo_dias,
             "dias_inicial": self.dias_inicial,
@@ -228,6 +237,11 @@ class Parcela(db.Model):
     # de teclearse — ver calculos/desde_parcela.py::fraccion_mojada.
     separacion_cintas_m = db.Column(db.Numeric(5, 3), nullable=True)
     ancho_mojado_m = db.Column(db.Numeric(5, 3), nullable=True)
+    # El suelo de la parcela. De él sale el ancho de banda húmeda SUGERIDO
+    # cuando no hay medida: quien todavía no tiene riego no puede medir la
+    # banda de un sistema que no existe, pero sí sabe si su tierra encharca.
+    textura_suelo_id = db.Column(
+        db.Integer, db.ForeignKey("parcelas.textura_suelo.id"), nullable=True)
     # ── La conducción de ESTA parcela ───────────────────────────────────
     # Darcy-Weisbach calculaba todas con los mismos 24 m de 2" y una "Te",
     # que son los de la instalación de Valladolid porque es la única
@@ -289,6 +303,7 @@ class Parcela(db.Model):
     usuario = db.relationship("Usuario", foreign_keys=[usuario_id])
     cultivo = db.relationship("Cultivo", back_populates="parcelas")
     metodo_riego = db.relationship("MetodoRiego", back_populates="parcelas")
+    textura_suelo = db.relationship("TexturaSuelo")
     estado = db.relationship("Estado", foreign_keys=[estado_id])
     municipio = db.relationship("Municipio", foreign_keys=[municipio_id])
     pozo = db.relationship("Pozo", foreign_keys=[pozo_id])
@@ -356,6 +371,8 @@ class Parcela(db.Model):
             "fraccion_auxilio": _num(self.fraccion_auxilio),
             "separacion_cintas_m": _num(self.separacion_cintas_m),
             "ancho_mojado_m": _num(self.ancho_mojado_m),
+            "textura_suelo_id": self.textura_suelo_id,
+            "textura_suelo": self.textura_suelo.nombre if self.textura_suelo else None,
             "longitud_tuberia_m": _num(self.longitud_tuberia_m),
             "diametro_tuberia_pulg": _num(self.diametro_tuberia_pulg),
             "accesorios": self.accesorios,
@@ -489,6 +506,39 @@ def _reparto_serializable(parcela) -> list[dict]:
         }
         for c in reparto_por_cultivo(parcela)
     ]
+
+
+class TexturaSuelo(db.Model):
+    """Cómo reparte el agua el suelo — para proponer el ancho de banda húmeda.
+
+    El ancho de la banda húmeda no es del cultivo ni del emisor: es del
+    SUELO. En uno arenoso el agua baja casi recta y moja una franja
+    estrecha; en uno arcilloso se extiende de lado. Por eso vive aquí y no
+    en `cultivo`.
+
+    `como_se_reconoce` es la columna que hace esto usable: un agricultor
+    sabe si su tierra encharca o se le va el agua, pero no va a saber si es
+    "franco-arcilloso". La pregunta tiene que estar en sus términos.
+    """
+    __tablename__ = "textura_suelo"
+    __table_args__ = {"schema": "parcelas"}
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(30), unique=True, nullable=False)
+    nombre = db.Column(db.String(80), nullable=False)
+    como_se_reconoce = db.Column(db.String(300), nullable=True)
+    ancho_mojado_m = db.Column(db.Numeric(5, 3), nullable=False)
+    orden = db.Column(db.SmallInteger, nullable=False, default=0)
+    activo = db.Column(db.Boolean, nullable=False, default=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "clave": self.clave,
+            "nombre": self.nombre,
+            "como_se_reconoce": self.como_se_reconoce,
+            "ancho_mojado_m": _num(self.ancho_mojado_m),
+        }
 
 
 class ParcelaCultivo(db.Model):

@@ -41,7 +41,7 @@ const PasoRiegoCultivos = ({
 
     if (cargando || !metodos.length) {
         return (
-            <IonList inset>
+            <IonList className="alta-parcela__lista">
                 <IonListHeader><IonLabel>Cómo riegas cada cultivo</IonLabel></IonListHeader>
                 {grupos.map((g) => (
                     <IonItem key={g.cultivo}>
@@ -78,7 +78,7 @@ const PasoRiegoCultivos = ({
 
     return (
         <>
-            <IonList inset>
+            <IonList className="alta-parcela__lista">
                 <IonListHeader>
                     <IonLabel>Cómo riegas cada cultivo</IonLabel>
                 </IonListHeader>
@@ -136,7 +136,7 @@ const PasoRiegoCultivos = ({
 
             {/* Lo que va a quedar, de un vistazo: los mismos distintivos que
                 se ven flotando sobre el mapa en el paso anterior. */}
-            <IonList inset>
+            <IonList className="alta-parcela__lista">
                 <IonListHeader><IonLabel>Así queda</IonLabel></IonListHeader>
                 <IonItem lines="none">
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '6px 0' }}>

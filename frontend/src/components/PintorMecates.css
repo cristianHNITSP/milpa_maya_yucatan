@@ -688,3 +688,14 @@ html.ios .pintor__control--expandir {
 .pintor__riego-chip ion-icon {
     font-size: 0.9rem;
 }
+
+/* Reparto ya decidido (paso del riego): los chips se ven, pero no se tocan.
+   Se enseñan en vez de esconderse porque siguen diciendo QUÉ hay sembrado, que
+   es sobre lo que se está decidiendo el riego; lo que no tiene sentido es
+   cambiarlo desde una pantalla que muestra decisiones tomadas encima. Para eso
+   está "Atrás". */
+.pintor__pincel--bloqueado {
+    opacity: 0.55;
+    pointer-events: none;
+    cursor: default;
+}

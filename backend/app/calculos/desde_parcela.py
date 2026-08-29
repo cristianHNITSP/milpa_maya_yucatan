@@ -14,10 +14,14 @@ llamador existente cambie de comportamiento.
 """
 from __future__ import annotations
 
+import logging
+
 from app import data as _d
 
 from app import db
 from app.parcelas.models import Cultivo, Parcela
+
+logger = logging.getLogger(__name__)
 
 
 def kc_ponderado(parcela: Parcela) -> tuple[float | None, Cultivo | None]:
@@ -99,17 +103,77 @@ def fraccion_mojada(parcela) -> float | None:
     el informe de Valladolid, y ajustarlo a ojo sería hacer que el
     resultado cuadre en vez de calcularlo.
 
-    Devuelve None si la parcela no declara su geometría: entonces manda
-    lo que haya en `fraccion_riego`, y si tampoco hay, reposición total.
+    ── Y cuando todavía NO hay riego que medir ─────────────────────────
+
+    Los dos números son del sistema de goteo que se va a INSTALAR, no del
+    terreno. Pedírselos a quien todavía no tiene riego es pedirle que mida
+    algo que no existe, y la pantalla lo hacía: dos campos vacíos que
+    decían "sin medir" y una propuesta calculada como si se regara la
+    superficie entera —lo más caro posible— sin decir por qué.
+
+    Así que se estiman de lo que sí se sabe, y en este orden:
+
+        1. lo MEDIDO en la parcela, si lo hay. Siempre manda.
+        2. la separación del marco de siembra del cultivo dominante
+           (`cultivo.separacion_cintas_sugerida_m`: una cinta por hilera) y
+           el ancho de banda de la textura del suelo declarada
+           (`textura_suelo.ancho_mojado_m`).
+        3. nada: reposición sobre la superficie entera, como antes.
+
+    `origen_fraccion_mojada` dice cuál de los tres se usó, porque una
+    estimación y una medida no valen lo mismo y la propuesta tiene que
+    poder distinguirlas.
     """
+    return _fraccion_mojada_con_origen(parcela)[0]
+
+
+def _fraccion_mojada_con_origen(parcela) -> tuple[float | None, str]:
+    """`(fw, origen)` — 'medida', 'estimada' o 'sin_dato'."""
     sep = parcela.separacion_cintas_m
     ancho = parcela.ancho_mojado_m
+    origen = "medida"
+
+    if not sep:
+        # Del marco de siembra del cultivo con MÁS superficie: es una cinta
+        # por hilera, y la hilera la fija el cultivo.
+        sep = _separacion_sugerida(parcela)
+        origen = "estimada"
+    if not ancho:
+        textura = getattr(parcela, "textura_suelo", None)
+        ancho = textura.ancho_mojado_m if textura else None
+        origen = "estimada"
+
     if not sep or not ancho or float(sep) <= 0:
-        return None
+        return None, "sin_dato"
     fw = float(ancho) / float(sep)
     # Más ancho que la separación significa que las bandas se tocan: se
     # moja todo, y la fracción es 1.0, no más.
-    return round(min(max(fw, FW_MIN), FW_MAX), 4)
+    return round(min(max(fw, FW_MIN), FW_MAX), 4), origen
+
+
+def _separacion_sugerida(parcela):
+    """La del cultivo dominante. `None` si no se puede resolver.
+
+    Consulta la base, así que devuelve `None` en vez de reventar cuando no
+    hay con qué consultar: una parcela sin `id` (todavía sin guardar) o un
+    objeto de prueba fuera del contexto de la aplicación. Estimar es una
+    AYUDA — que falle no debe tumbar un cálculo que sin ella funcionaba.
+    """
+    if getattr(parcela, "id", None) is None:
+        return None
+    try:
+        from app.calculos.reparto import reparto_por_cultivo
+        reparto = reparto_por_cultivo(parcela)
+        claves = [c.cultivo_id for c in reparto] or (
+            [parcela.cultivo_id] if getattr(parcela, "cultivo_id", None) else [])
+        if not claves:
+            return None
+        # `reparto_por_cultivo` ya viene ordenado de mayor a menor superficie.
+        dominante = db.session.get(Cultivo, claves[0])
+        return dominante.separacion_cintas_sugerida_m if dominante else None
+    except Exception:
+        logger.debug("No se pudo estimar la separación de cintas", exc_info=True)
+        return None
 
 
 def contexto(parcela: Parcela) -> dict:
@@ -148,6 +212,7 @@ def contexto(parcela: Parcela) -> dict:
     # tener su propio marco (`parcelas.parcela_cultivo`). Sin reparto, la
     # geometría de la parcela entera, como siempre.
     mojada = None
+    origen_mojada = "sin_dato"
     if clave_riego == "goteo":
         if reparto:
             from app.calculos.reparto import fraccion_mojada_ponderada
@@ -156,8 +221,12 @@ def contexto(parcela: Parcela) -> dict:
                 float(parcela.separacion_cintas_m) if parcela.separacion_cintas_m else None,
                 float(parcela.ancho_mojado_m) if parcela.ancho_mojado_m else None,
             )
-        else:
-            mojada = fraccion_mojada(parcela)
+            origen_mojada = "medida" if mojada is not None else "sin_dato"
+        if mojada is None:
+            # Sin medida (o sin reparto que la resuelva) se ESTIMA del marco
+            # de siembra y del suelo. Antes se caía a "se riega todo", que es
+            # el supuesto más caro de todos y no decía por qué.
+            mojada, origen_mojada = _fraccion_mojada_con_origen(parcela)
 
     auxilio = 1.0
     if parcela.criterio_riego == "auxilio" and parcela.fraccion_auxilio:
@@ -205,6 +274,11 @@ def contexto(parcela: Parcela) -> dict:
         "fraccion_riego": fraccion,
         "origen_fraccion_riego": origen_fraccion,
         "fraccion_mojada": mojada,
+        # 'medida' (la midieron), 'estimada' (del marco de siembra y el
+        # suelo) o 'sin_dato'. Una estimación y una medida NO valen lo
+        # mismo, y la propuesta tiene que poder distinguirlas: sin esto,
+        # un número estimado se lee como un número medido.
+        "origen_fraccion_mojada": origen_mojada,
         "fraccion_auxilio": auxilio,
         "separacion_cintas_m": (float(parcela.separacion_cintas_m)
                                 if parcela.separacion_cintas_m else None),

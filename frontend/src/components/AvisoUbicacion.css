@@ -1,0 +1,159 @@
+/* Tarjeta de permiso de ubicación (AvisoUbicacion.jsx).
+
+   ── Por qué hay CSS propio aquí ──────────────────────────────────────────────
+   Los pasos se montaban con `IonList` + `IonItem`, y el número iba en
+   `slot="start"`. Un `IonItem` CENTRA verticalmente lo que va en ese hueco, así
+   que con el texto en dos líneas el número quedaba flotando a media altura y
+   despegado de su frase — se reportó con captura, y se ve peor cuanto más
+   estrecha es la pantalla, que es justo donde se lee.
+
+   `IonItem` es una FILA DE LISTA: tiene alto mínimo, separadores, estados de
+   pulsación y semántica de elemento accionable. Cuatro instrucciones numeradas
+   no son eso. §1.5 pide el componente de Ionic cuando existe para el trabajo, y
+   para "lista ordenada" el elemento correcto es `<ol>`: además un lector de
+   pantalla anuncia "lista de 4 elementos" y en qué paso va, cosa que una pila
+   de items no dice. */
+
+.aviso-ubicacion__pasos {
+    margin: 0.85rem 0 1rem;
+    padding: 0;
+    /* La numeración la ponemos nosotros con un contador: el marcador nativo de
+       `<ol>` se alinea con la PRIMERA línea y no se le puede dar tipografía. */
+    list-style: none;
+    counter-reset: paso;
+}
+
+/* Rejilla de dos columnas: número y texto. Es lo que mantiene las frases
+   alineadas entre sí aunque una ocupe dos líneas y la siguiente una. */
+.aviso-ubicacion__paso {
+    display: grid;
+    grid-template-columns: 1.35rem 1fr;
+    gap: 0 0.55rem;
+    /* ARRIBA, no centrado: el número acompaña al comienzo de su frase. */
+    align-items: start;
+    padding: 0.28rem 0;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.aviso-ubicacion__paso::before {
+    counter-increment: paso;
+    content: counter(paso);
+    /* Círculo tintado, el mismo vocabulario de los medallones de la app
+       (§1.2: el color vive en la marca, no en el texto). */
+    display: grid;
+    place-items: center;
+    width: 1.35rem;
+    height: 1.35rem;
+    border-radius: 50%;
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg, var(--ion-color-primary));
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    /* Alinea el círculo con la caja de la primera línea del texto. */
+    margin-top: 0.06rem;
+}
+
+/* Los dos botones, en una fila que se parte sola en pantalla estrecha. En el
+   teléfono se veían pegados al borde y a distinta altura porque cada `ion-button`
+   traía su margen suelto. */
+.aviso-ubicacion__acciones {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    /* Aire ARRIBA y ABAJO. Los botones quedaban pegados al párrafo de encima y
+       a la nota de debajo: se leía todo como un bloque, sin separar lo que se
+       cuenta de lo que se puede hacer. */
+    margin: 0.85rem 0 0;
+}
+
+.aviso-ubicacion__acciones ion-button {
+    margin: 0;
+}
+
+/* Nota al pie: icono y texto alineados por arriba. Antes era un `IonItem`, que
+   traía alto mínimo y relleno propios y dejaba el icono centrado contra un
+   texto de dos líneas. */
+.aviso-ubicacion__pie {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.45rem;
+    align-items: start;
+    margin-top: 0.75rem;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    color: var(--text-muted);
+}
+
+.aviso-ubicacion__pie ion-icon {
+    font-size: 1rem;
+    margin-top: 0.1rem;
+    color: var(--text-muted);
+}
+
+.aviso-ubicacion__titulo {
+    margin: 0 0 0.3rem;
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--text-strong);
+}
+
+.aviso-ubicacion__cuerpo {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    white-space: normal;
+}
+
+
+/* ── Entrada y salida ────────────────────────────────────────────────────────
+   La tarjeta aparecía y desaparecía de golpe, y desaparecer de golpe es lo peor
+   de los dos: al pulsar "Ahora no" el contenido de debajo daba un salto hacia
+   arriba sin que nada explicara de dónde venía.
+
+   Se anima el ALTO con `grid-template-rows: 0fr → 1fr`, el mismo recurso que
+   usan los paneles desplegables de la app: no hace falta medir nada con
+   JavaScript ni inventar un `max-height` que recorte el contenido cuando
+   alguien sube el tamaño de letra. Con escala y desenfoque, que es el liquid
+   glass de §11, y sin `translate` (§1.4). */
+.aviso-ubicacion {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows var(--lq-dur-out, 0.32s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1));
+}
+
+.aviso-ubicacion > * {
+    overflow: hidden;
+    min-height: 0;
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+    transform-origin: top center;
+    transition:
+        opacity var(--lq-dur-out, 0.32s) ease,
+        filter var(--lq-dur-out, 0.32s) ease,
+        transform var(--lq-dur-out, 0.32s) ease;
+}
+
+/* Saliendo: se encoge, se desenfoca y se apaga; el hueco se cierra con ella,
+   así que lo de abajo sube acompañando en vez de dar un salto. */
+.aviso-ubicacion--saliendo {
+    grid-template-rows: 0fr;
+}
+
+.aviso-ubicacion--saliendo > * {
+    opacity: 0;
+    filter: blur(4px);
+    transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .aviso-ubicacion,
+    .aviso-ubicacion > * {
+        transition: none;
+    }
+}
