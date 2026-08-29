@@ -548,6 +548,21 @@ def actualizar_parcela(parcela_id: int):
     # reconcilia nuestro resultado con el informe de Valladolid. Un número
     # tecleado ahí no dice de dónde salió; dos medidas con cinta métrica,
     # sí.
+    if "textura_suelo_id" in data:
+        # De aquí sale el ancho de banda húmeda SUGERIDO cuando no hay
+        # medida — que es el caso normal, porque quien todavía no tiene
+        # riego no puede medir la banda de un sistema que no existe. Se
+        # admite `null` para volver a "no lo sé".
+        tid = data.get("textura_suelo_id")
+        if tid is None:
+            parcela.textura_suelo_id = None
+        else:
+            from app.parcelas.models import TexturaSuelo
+            fila = TexturaSuelo.query.filter_by(id=int(tid), activo=True).first()
+            if fila is None:
+                return jsonify({"error": f"textura_suelo_id {tid} no existe"}), 400
+            parcela.textura_suelo_id = fila.id
+
     for campo, etiqueta in (("separacion_cintas_m", "separación entre cintas"),
                             ("ancho_mojado_m", "ancho de la banda húmeda")):
         if campo in data:

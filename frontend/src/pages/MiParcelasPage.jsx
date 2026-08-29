@@ -136,7 +136,23 @@ const MiParcelaPage = () => {
     }
 
     return (
-        <AppLayout title="Mis Parcelas" onRefresh={handleRefresh} loading={cargando}>
+        <AppLayout
+            title="Mis Parcelas"
+            onRefresh={handleRefresh}
+            loading={cargando}
+            /* Trazar una parcela nueva. Lleva al Mapa, que es donde ocurre; el
+               botón vive aquí porque es aquí donde se echa en falta una parcela
+               que no se tiene. Va por prop y no dentro de `children` porque
+               `slot="fixed"` solo funciona en hijos directos de ion-content —
+               dentro del div de columnas quedaba pegado a la primera tarjeta. */
+            fab={!esInvitado && !verEliminadas && (
+                <IonFab vertical="bottom" horizontal="end" slot="fixed">
+                    <IonFabButton onClick={nuevaParcela} aria-label="Marcar una parcela nueva en el mapa">
+                        <IonIcon icon={addOutline} />
+                    </IonFabButton>
+                </IonFab>
+            )}
+        >
             {/* El ÚNICO mapa de esta pantalla: dibuja las vistas previas de
                 todas las tarjetas, una tras otra, fuera de pantalla. Antes
                 cada tarjeta montaba el suyo — un contexto WebGL por tarjeta,
@@ -242,14 +258,6 @@ const MiParcelaPage = () => {
                         </>
                     )}
 
-                    {/* Trazar una parcela nueva. Lleva al Mapa, que es donde ocurre;
-                        el botón vive aquí porque es aquí donde el usuario echa en
-                        falta una parcela que no tiene. */}
-                    <IonFab vertical="bottom" horizontal="end" slot="fixed">
-                        <IonFabButton onClick={nuevaParcela} aria-label="Marcar una parcela nueva en el mapa">
-                            <IonIcon icon={addOutline} />
-                        </IonFabButton>
-                    </IonFab>
                 </>
             )}
         </AppLayout>

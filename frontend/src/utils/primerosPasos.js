@@ -19,7 +19,14 @@ export const PASOS = [
         id: 'municipio',
         icono: locationOutline,
         titulo: 'Agrega tu municipio',
-        cuerpo: 'Lo usamos para calcular el clima de tu zona en cada propuesta.',
+        // Decía "lo usamos para calcular el clima de tu zona en cada propuesta",
+        // y no es cierto: el dimensionamiento saca el clima de las COORDENADAS
+        // DE LA PARCELA (ver backend/app/calculos/brain.py, que prefiere lat/lng
+        // y solo cae al municipio si no las hay). Vivir en Telchac y trazar una
+        // parcela en Sierra Papacal no debe calcular con el clima de Telchac, y
+        // no lo hace. Este campo alimenta el panel de clima de Mi Resumen, que
+        // es un resumen de TU zona, y eso es lo que dice ahora.
+        cuerpo: 'Para mostrarte el clima de tu zona en Mi Resumen. Cada propuesta usa el clima de su propia parcela.',
         ruta: '/perfil',
         completo: ({ perfil }) => Boolean(perfil?.municipio_id),
     },

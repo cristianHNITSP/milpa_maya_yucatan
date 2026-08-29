@@ -29,14 +29,19 @@ const FUERA_DE_PANTALLA = {
     width: 640,
     height: 320,
     pointerEvents: 'none',
-    opacity: 0.01,
+    // Opaco del todo, y escondido solo por estar fuera de la ventana.
+    // Con `opacity` baja algunos navegadores se saltan la composición del
+    // lienzo —no hay nada que ver, no lo pintan— y entonces no queda nada
+    // que capturar: la tarjeta se quedaba en gris para siempre.
+    opacity: 1,
 };
 
 // Techo de espera por miniatura. El mapa avisa con 'idle' cuando no le queda
 // nada pendiente, pero en una zona nueva y con red lenta eso puede tardar:
 // mejor una miniatura con el terreno a medio cargar que una tarjeta en
-// blanco para siempre.
-const MS_MAXIMO = 6000;
+// blanco para siempre. Nueve segundos y no seis porque en un teléfono con
+// relieve y vegetación la primera tanda de teselas tarda de verdad.
+const MS_MAXIMO = 9000;
 
 const FabricaMiniaturas = () => {
     const mapaRef = useRef(null);
@@ -82,7 +87,25 @@ const FabricaMiniaturas = () => {
                 // pintado, y "el último" no siempre es el que se acaba de
                 // pedir.
                 map.redraw();
-                terminar(map.getCanvas().toDataURL('image/webp', 0.85));
+                // WebP si el navegador sabe exportarlo, PNG si no.
+                //
+                // `toDataURL` con un tipo no soportado NO falla: devuelve un
+                // PNG etiquetado como 'image/png' y se queda tan tranquilo.
+                // Safari y los WebKit de iOS (Brave y Chrome de iPhone son
+                // WebKit por dentro) llevan años sin exportar WebP, así que
+                // pedirlo a ciegas funcionaba en el escritorio y en el
+                // teléfono devolvía otra cosa. Se comprueba lo que salió, no
+                // lo que se pidió.
+                const lienzo = map.getCanvas();
+                let url = lienzo.toDataURL('image/webp', 0.85);
+                if (!url.startsWith('data:image/webp')) {
+                    url = lienzo.toDataURL('image/png');
+                }
+                // Un lienzo que todavía no ha pintado nada devuelve un PNG
+                // mínimo. Entregarlo dejaría la tarjeta con un rectángulo en
+                // blanco para siempre, que es peor que reintentar.
+                if (url.length < 1024) { terminar(null); return; }
+                terminar(url);
             } catch {
                 // Un lienzo "sucio" (una tesela de otro origen sin CORS) hace
                 // que toDataURL lance. No es recuperable reintentando, así

@@ -22,6 +22,7 @@ import {
 } from '@ionic/react';
 import {
     leafOutline,
+    waterOutline,
     locationOutline,
     ellipsisVertical,
     cashOutline,
@@ -31,6 +32,7 @@ import {
 } from 'ionicons/icons';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
 import { miniaturaDe, firmaDeParcela } from '../utils/miniaturasParcela';
+import { colorDeCultivoId } from '../utils/cultivos';
 import MecateDetalleModal from './MecateDetalleModal';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
@@ -185,6 +187,18 @@ const MecateCard = ({ parcela }) => {
     const [miniatura, setMiniatura] = useState(undefined);
     const firma = firmaDeParcela(parcela);
 
+    // Lo que de verdad hay en la parcela, del reparto que manda el backend.
+    const cultivosDeLaParcela = (parcela.reparto ?? []).map((c) => ({
+        cultivo_id: c.cultivo_id,
+        nombre: c.nombre,
+        color: colorDeCultivoId(c.cultivo_id),
+    }));
+    // Los métodos presentes, sin repetir: el de cada cultivo o, si no lo
+    // tiene, el de la parcela.
+    const metodosDeLaParcela = [...new Set(
+        (parcela.reparto ?? []).map((c) => c.metodo_riego ?? parcela.cicloRiego),
+    )].filter(Boolean);
+
     useEffect(() => {
         if (!mapaVisible) return undefined;
         let vigente = true;
@@ -231,14 +245,44 @@ const MecateCard = ({ parcela }) => {
                         )}
                     </div>
                 )}
+                {/* El número de la parcela. Antes solo decía "#536" y no
+                    había forma de saber qué era —¿mecates? ¿hectáreas?—; con
+                    "Parcela" delante se lee como lo que es: su folio, el que
+                    sirve para nombrarla al pedir ayuda. */}
                 <div style={badgeWrap}>
-                    <IonBadge color="dark">#{parcela.id.split('-')[1]}</IonBadge>
+                    <IonBadge color="dark" title="Número de parcela">
+                        Parcela {parcela.id.split('-')[1]}
+                    </IonBadge>
                 </div>
                 <div style={chipsWrap}>
-                    <IonChip style={solidChip('milpa')}>
-                        <IonIcon icon={leafOutline} style={chipIcon('milpa')} aria-hidden="true" />
-                        <IonLabel>{parcela.cultivo}</IonLabel>
-                    </IonChip>
+                    {/* TODOS los cultivos, no solo el dominante. `parcela.cultivo`
+                        es el de más mecates y se guarda solo para las vistas que
+                        enseñan uno: aquí enseñaba "Frijol" en una parcela con
+                        tres cultivos y no había forma de saber que había más.
+                        El color sale del catálogo, el mismo que pinta sus
+                        mecates en la miniatura. */}
+                    {cultivosDeLaParcela.map((c) => (
+                        <IonChip
+                            key={c.cultivo_id}
+                            style={{
+                                flexShrink: 0,
+                                '--background': c.color,
+                                '--color': '#fff',
+                            }}
+                        >
+                            <IonIcon icon={leafOutline} style={{ color: '#fff' }} aria-hidden="true" />
+                            <IonLabel>{c.nombre}</IonLabel>
+                        </IonChip>
+                    ))}
+                    {/* Con qué se riega. Faltaba entero: una parcela con maíz
+                        por aspersión y calabaza por goteo se veía igual que una
+                        de un solo método. */}
+                    {metodosDeLaParcela.map((m) => (
+                        <IonChip key={m} outline style={{ flexShrink: 0, '--color': '#fff', '--border-color': '#fff' }}>
+                            <IonIcon icon={waterOutline} style={{ color: '#fff' }} aria-hidden="true" />
+                            <IonLabel>{m}</IonLabel>
+                        </IonChip>
+                    ))}
                     <IonChip style={solidChip(estadoProyectoColor[parcela.estadoProyecto] ?? 'medium')}>
                         <IonLabel>{parcela.estadoProyecto}</IonLabel>
                     </IonChip>

@@ -261,6 +261,7 @@ const PintorMecates = ({
     // quedar SIN ASIGNAR (no en "Sin usar"): tocar el chip es "deshacer esto",
     // no "decidir que aquí no se siembra".
     const borrarGrupo = (valor) => {
+        if (soloLectura) return;
         const resto = Object.fromEntries(
             Object.entries(celdas).filter(([, v]) => v !== valor),
         );
@@ -297,6 +298,9 @@ const PintorMecates = ({
     // nivel de expansión parte el mecate en cuatro, así que el lado se divide
     // entre dos por nivel. Es exacto y no depende de la proyección.
     const medidasSenaladas = (() => {
+        // En modo VER no hay nada que inspeccionar ni partir: la ficha de
+        // medidas y los controles que cuelgan de ella se quedan fuera.
+        if (soloLectura) return null;
         if (pincelActivo !== null || ultimaCelda == null || !porClave.has(ultimaCelda)) return null;
         const lado = MECATE_LADO_M / Math.pow(2, profundidadDeClave(ultimaCelda));
         const redondo = (v) => (Number.isInteger(v) ? v : v.toFixed(1));
@@ -1333,7 +1337,9 @@ const PintorMecates = ({
                             key={o.valor}
                             role="radio"
                             aria-checked={activo}
-                            className={`pintor__pincel${esSinUsar ? ' pintor__pincel--sinusar' : ''}${activo ? ' pintor__pincel--activo' : ''}`}
+                            className={`pintor__pincel${esSinUsar ? ' pintor__pincel--sinusar' : ''}${activo ? ' pintor__pincel--activo' : ''}${soloLectura ? ' pintor__pincel--bloqueado' : ''}`}
+                            disabled={soloLectura}
+                            aria-disabled={soloLectura}
                             // Tocar el que YA está elegido lo DESELECCIONA. Sin
                             // esto no había forma de soltar el pincel: siempre
                             // quedaba un cultivo armado y cualquier arrastre
@@ -1341,6 +1347,11 @@ const PintorMecates = ({
                             // Sin pincel, el arrastre mueve el mapa (ver el
                             // efecto de `dragPan` más abajo).
                             onClick={() => {
+                                // En el paso del riego el reparto ya está
+                                // decidido: para cambiarlo hay que volver
+                                // atrás, no tocarlo por debajo de una pantalla
+                                // que enseña decisiones tomadas sobre él.
+                                if (soloLectura) return;
                                 // Elegir cultivo suelta el mecate fijado: el
                                 // fijado servía para inspeccionar y partir, y a
                                 // partir de aquí el puntero vuelve a pintar.
