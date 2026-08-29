@@ -21,6 +21,7 @@ import { LLUVIA_HABILITADA, obtenerLluviaActiva, onCambioLluviaActiva } from '..
 import { obtenerLluviaModo, onCambioLluviaModo } from '../utils/lluviaModo';
 import LluviaOverlay from './LluviaOverlay';
 import { puntosArbolesEnVista, ZOOM_MINIMO_ARBOLES } from '../utils/arbolesDatos';
+import { registrarIconoMecate, quitarIconosMecate } from '../utils/iconosMecate';
 import { obtenerRasterCapa, onCambioRasterCapa } from '../utils/rasterCapaEstilo';
 import { calidadEfectiva, onCambioCalidadVisual } from '../utils/calidadVisual';
 import { registrarProtocoloRasterColor, rasterColorTiles } from '../utils/rasterCapaColor';
@@ -1178,8 +1179,9 @@ const MapView = ({
     // Se aplica UNA vez, cuando la caja tiene tamaño de verdad. Ver
     // `dibujoSoloArea` para el porqué de no dibujar las esquinas.
     encuadrarA = null,
-    // Rótulos flotando sobre cada mecate: qué se siembra y con qué se riega.
-    // GeoJSON de puntos con `properties: {texto, color}`.
+    // Insignias flotando sobre cada mecate: qué se siembra y con qué se
+    // riega. GeoJSON de puntos con
+    // `properties: {color, metodo, sinUsar}` — el icono se hornea de eso.
     //
     // Van como capa `symbol` del MAPA y no como marcadores HTML porque la
     // miniatura se captura con `toDataURL`, que lee el LIENZO: cualquier
@@ -3206,29 +3208,27 @@ const MapView = ({
         esquinaBuscadorRef.current = esquina;
     }), []);
 
-    // ── Rótulos sobre cada mecate ──────────────────────────────────────────
+    // ── Insignias sobre cada mecate ────────────────────────────────────────
     //
-    // Qué se siembra y con qué se riega, flotando encima de su mecate. Capa
-    // `symbol` del mapa y no marcadores HTML: la miniatura se captura con
-    // `toDataURL`, que lee el LIENZO, así que un chip en HTML se vería en
-    // pantalla y no saldría en la imagen.
+    // Qué se siembra y con qué se riega, encima de su mecate. ICONOS y no
+    // texto: la primera versión pintaba "Maíz / Milpa\naspersión" con
+    // `text-field`, y a la escala a la que se ve una parcela eso son cuatro
+    // líneas diminutas amontonadas y pisándose. Ver utils/iconosMecate.js.
     //
-    // `text-pitch-alignment: viewport` los mantiene de frente aunque la
-    // cámara esté inclinada —que es como se ve la miniatura, con pitch— y
-    // `symbol-z-order: source` los deja por encima del relieve.
+    // Capa `symbol` del mapa y no marcadores HTML: la miniatura se captura
+    // con `toDataURL`, que lee el LIENZO, así que un chip en HTML se vería
+    // en pantalla y desaparecería de la imagen.
     useEffect(() => {
         const map = mapRef.current;
         if (!map) return undefined;
 
         const ID_FUENTE = 'etiquetas-celdas';
-        const IDS = ['etiquetas-celdas-texto'];
+        const ID_CAPA = 'etiquetas-celdas-icono';
 
         const quitar = () => {
-            // El mapa puede haberse ido ya (contexto WebGL perdido, desmontaje):
-            // tocarle capas entonces lanza y tumba el componente. Ver `mapaVivo`.
-            if (!mapaVivo(map)) return;
-            for (const id of IDS) if (map.getLayer(id)) map.removeLayer(id);
+            if (map.getLayer(ID_CAPA)) map.removeLayer(ID_CAPA);
             if (map.getSource(ID_FUENTE)) map.removeSource(ID_FUENTE);
+            quitarIconosMecate(map);
         };
 
         const pintar = () => {
@@ -3237,39 +3237,44 @@ const MapView = ({
             if (!map.getLayer('satelite')) return;
             if (!etiquetasCeldas?.features?.length) { quitar(); return; }
 
+            // Hornear ANTES de pintar: si la capa se añade con un
+            // `icon-image` que todavía no existe, MapLibre no lo dibuja y
+            // tampoco reintenta cuando aparece.
+            const datos = {
+                ...etiquetasCeldas,
+                features: etiquetasCeldas.features.map((f) => ({
+                    ...f,
+                    properties: {
+                        ...f.properties,
+                        icono: registrarIconoMecate(
+                            map, f.properties.color, f.properties.metodo,
+                            f.properties.sinUsar),
+                    },
+                })),
+            };
+
             const fuente = map.getSource(ID_FUENTE);
-            if (fuente) {
-                fuente.setData(etiquetasCeldas);
-                return;
-            }
-            map.addSource(ID_FUENTE, { type: 'geojson', data: etiquetasCeldas });
+            if (fuente) { fuente.setData(datos); return; }
+
+            map.addSource(ID_FUENTE, { type: 'geojson', data: datos });
             map.addLayer({
-                id: 'etiquetas-celdas-texto',
+                id: ID_CAPA,
                 type: 'symbol',
                 source: ID_FUENTE,
                 layout: {
-                    'text-field': ['get', 'texto'],
-                    'text-font': ['Noto Sans Regular'],
-                    'text-size': 11,
-                    'text-anchor': 'center',
-                    // De frente aunque la cámara esté inclinada.
-                    'text-pitch-alignment': 'viewport',
-                    'text-rotation-alignment': 'viewport',
+                    'icon-image': ['get', 'icono'],
+                    'icon-size': ['interpolate', ['linear'], ['zoom'], 15, 0.22, 19, 0.42],
+                    'icon-anchor': 'center',
+                    // De frente aunque la cámara esté inclinada — que es
+                    // como se ve la miniatura, con pitch.
+                    'icon-pitch-alignment': 'viewport',
+                    'icon-rotation-alignment': 'viewport',
                     // NO se ocultan por colisión: en una parcela chica los
                     // mecates quedan pegados y MapLibre escondería casi
-                    // todos. Aquí cada rótulo dice algo distinto de SU
-                    // mecate, así que perder uno es perder el dato.
-                    'text-allow-overlap': true,
-                    'text-ignore-placement': true,
-                },
-                paint: {
-                    // Halo grueso: el rótulo cae sobre el relleno del
-                    // cultivo, que puede ser de cualquier color. Sin halo,
-                    // el texto blanco desaparece sobre el amarillo del maíz.
-                    'text-color': '#ffffff',
-                    'text-halo-color': ['coalesce', ['get', 'color'], '#000000'],
-                    'text-halo-width': 2,
-                    'text-halo-blur': 0.2,
+                    // todos. Cada insignia dice algo distinto del SUYO, así
+                    // que perder una es perder el dato.
+                    'icon-allow-overlap': true,
+                    'icon-ignore-placement': true,
                 },
             });
         };

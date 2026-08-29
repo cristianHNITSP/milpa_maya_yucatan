@@ -4,7 +4,7 @@ import {
     mecatesPintados, segmentosRejilla, celdasMecate, microceldasBorde,
     hojasVisibles,
 } from '../utils/rejillaMecates';
-import { colorDeCultivoId, cultivoPorId, COLOR_SIN_USAR } from '../utils/cultivos';
+import { colorDeCultivoId, COLOR_SIN_USAR } from '../utils/cultivos';
 import { obtenerCatalogos } from '../utils/catalogos';
 import {
     registrarFabrica, siguienteEncargo, entregar,
@@ -70,12 +70,14 @@ function etiquetasDeMecates(parcela, vertices) {
     const porClave = new Map(hojas.map((c) => [c.clave, c]));
 
     const metodos = obtenerCatalogos().metodosRiego ?? [];
-    const nombreMetodo = (id) => metodos.find((m) => m.id === id)?.nombre ?? null;
-    // Con qué se riega cada cultivo: el suyo si lo tiene, el de la parcela si no.
-    const metodoDe = (cultivoId) => {
+    // La CLAVE ('goteo' / 'aspersion'), no el nombre: el icono se elige por
+    // ella, y el nombre es texto para personas —cambia si alguien renombra
+    // el método desde el panel y dejaría los iconos sin dibujo.
+    const claveDe = (id) => metodos.find((m) => m.id === id)?.clave ?? null;
+    const claveMetodoDe = (cultivoId) => {
         const propio = (parcela.reparto ?? [])
             .find((c) => c.cultivo_id === cultivoId)?.metodo_riego_id;
-        return nombreMetodo(propio ?? parcela.metodo_riego_id);
+        return claveDe(propio ?? parcela.metodo_riego_id);
     };
 
     const features = [];
@@ -89,26 +91,21 @@ function etiquetasDeMecates(parcela, vertices) {
             esquinas.reduce((a, e) => a + e[1], 0) / esquinas.length,
         ];
 
-        let texto;
         let color;
-        if (cultivoId == null) {
+        let metodo = null;
+        const sinUsar = cultivoId == null;
+        if (sinUsar) {
             // El mecate que se decidió NO sembrar. Con marca, porque sin
             // ella se lee como un hueco y no como una decisión.
-            texto = 'sin usar';
             color = COLOR_SIN_USAR;
         } else {
-            const cultivo = cultivoPorId(cultivoId);
-            const metodo = metodoDe(cultivoId);
-            // Dos renglones: el cultivo pesa más que el riego, y en un
-            // recuadro de 160 px una sola línea con los dos no cabe.
-            texto = [cultivo?.nombre ?? '—', metodo?.toLowerCase()]
-                .filter(Boolean).join('\n');
             color = colorDeCultivoId(cultivoId);
+            metodo = claveMetodoDe(cultivoId);
         }
 
         features.push({
             type: 'Feature',
-            properties: { texto, color },
+            properties: { color, metodo, sinUsar },
             geometry: { type: 'Point', coordinates: centro },
         });
     }

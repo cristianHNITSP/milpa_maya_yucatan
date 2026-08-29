@@ -1052,8 +1052,17 @@ const PintorMecates = ({
             // compás es propio del control (sus propios manejadores sobre
             // el botón) y NO pasa por dragRotate/touchZoomRotate — no
             // compite con el pincel porque el botón vive fuera del lienzo.
-            controlNav = new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true });
-            mapa.addControl(controlNav, 'top-right');
+            // NO se añade otro NavigationControl.
+            //
+            // El lienzo es PRESTADO del mapa principal, y ese mapa ya trae
+            // el suyo (MapView.jsx, esquina inferior derecha). Añadir uno
+            // aquí dejaba DOS hubs de zoom y rotación a la vez, uno arriba
+            // y otro abajo, sobre el mismo mapa — reportado con captura.
+            //
+            // Se conserva la variable y su limpieza por si algún día el
+            // pintor vuelve a tener lienzo propio; hoy queda en null y el
+            // `removeControl` de la limpieza no hace nada.
+            controlNav = null;
 
             // `once('idle')`: 'load' solo dice que el ESTILO está listo, no
             // que las teselas de la foto ya llegaron — se veía la parcela a
