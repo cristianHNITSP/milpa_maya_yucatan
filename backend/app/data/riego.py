@@ -58,3 +58,21 @@ AREA_MECATE_M2: float = 400.0
 # (30 días, exacto) y los 2 restantes en marzo, donde el volumen diario
 # sale 3.33 % ALTO — el lado seguro.
 DIAS_MES: int = 30
+
+# Cuánto puede sobrar una bomba para seguir mereciendo estar en la lista.
+#
+# Las reglas de compatibilidad solo miran si el equipo ALCANZA: una bomba de
+# 150 m de carga "cumple" para un pozo que pide 36. Y así el documento
+# listaba, junto a una propuesta de $21,033, bombas de $45,630 con cuatro
+# veces la carga necesaria y cinco veces el caudal.
+#
+# Eso no son alternativas: es ruido que hace desconfiar del documento entero
+# —"¿por qué me recomienda algo de 45 mil si mi sistema cuesta 21?"— y además
+# es mal consejo. Una bomba tan sobrada trabaja lejos de su punto de mejor
+# rendimiento: gasta más energía por litro, así que pide más paneles, y el
+# arranque en las horas flojas del día le cuesta más.
+#
+# 2.5 deja sitio de sobra para crecer o para un pozo que baje, sin llegar al
+# disparate. No afecta a la ELECCIÓN —que ya toma la más barata que cumple—
+# solo a lo que se enseña como alternativa.
+HOLGURA_MAXIMA: float = 2.5

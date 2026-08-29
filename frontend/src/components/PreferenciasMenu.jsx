@@ -83,7 +83,7 @@ const cargarGeneral = () => {
  * contraste, escala de texto y negrita sin tener que cerrar Preferencias y
  * recorrer la app. Usa exactamente los mismos tokens que el resto del sistema.
  */
-const PreferenciasMenu = ({ type = 'overlay' }) => {
+const PreferenciasMenu = ({ type = 'push' }) => {
     const { modo, setModo, dark, paleta, setPaleta, paletaFijaModo } = useTheme();
     const {
         escalaTexto, setEscalaTexto,

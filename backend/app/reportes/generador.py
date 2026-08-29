@@ -297,7 +297,8 @@ _EXPLICA_ESCENARIO = {
 }
 
 
-def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None = None) -> bytes:
+def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None = None,
+                  donde_comprar: list | None = None) -> bytes:
     """Arma el documento en memoria y devuelve los bytes.
 
     En memoria y no a disco directamente para poder calcular el hash del
@@ -521,6 +522,24 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
                                  {5: "RIGHT"},
                                  filas_fuertes=(marcados or {}).get(clave, ())))
         hist.append(KeepTogether(bloque))
+
+    # ── 4.4 Dónde comprarlo ─────────────────────────────────────────────
+    #
+    # El documento decía QUÉ comprar y CUÁNTO cuesta, y no DÓNDE. Con eso
+    # el agricultor se queda con una cifra y ningún siguiente paso, que es
+    # justo lo que este documento existe para darle.
+    if donde_comprar:
+        hist.append(KeepTogether([
+            Paragraph("4.4 Dónde comprarlo", est["seccion"]),
+            _tabla([["Pieza", "Tienda", "Precio", "Cómo llegar"]] + donde_comprar,
+                   [2.6, 3.4, 2.4, 8.1], {2: "RIGHT"}),
+            Spacer(1, 6),
+            Paragraph(
+                "Precios y existencias del día del cálculo. Cambian, y una "
+                "tienda puede quedarse sin el equipo: confírmelo antes de ir. "
+                "Donde no hay precio es que la tienda no lo publica y hay que "
+                "preguntarlo.", est["nota"]),
+        ]))
 
     # ── 5. Costo ────────────────────────────────────────────────────────
     hist.append(Paragraph("5. Costo estimado", est["seccion"]))

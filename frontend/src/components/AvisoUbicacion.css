@@ -198,17 +198,16 @@
    El `top` se compone con la altura real de la barra de Ionic más el área
    segura, para quedar JUSTO debajo y no encima de ella ni flotando en medio. */
 .aviso-ubicacion {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
+    position: relative;
     z-index: 25;
+    width: 100%;
     padding: 0;
+    margin: 0 0 0.5rem;
     pointer-events: none;
     display: grid;
     grid-template-rows: 1fr;
-    background: var(--surface-solid);
-    border-bottom: 1px solid var(--border);
+    background: transparent;
+    border: 0;
     transition: grid-template-rows var(--lq-dur-out, 0.32s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1));
 }
 
@@ -219,10 +218,10 @@
     width: 100%;
     max-width: none;
     margin: 0;
-    border: 0;
-    border-radius: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
     background: var(--surface-solid);
-    box-shadow: none;
+    box-shadow: var(--shadow-xs);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     --background: var(--surface-solid);
@@ -242,10 +241,10 @@
 .aviso-ubicacion ion-card:focus-within,
 .aviso-ubicacion ion-card:active {
     background: var(--surface-solid) !important;
-    box-shadow: none !important;
+    box-shadow: var(--shadow-xs) !important;
     transform: none !important;
     filter: none !important;
-    border: 0 !important;
+    border: 1px solid var(--border) !important;
     opacity: 1 !important;
     transition: none !important;
 }
@@ -265,8 +264,8 @@
 /* Con el armazón ancho hay un raíl de 72px a la izquierda: la franja arranca
    después, o el banner quedaría montado encima de la navegación. */
 html.armazon-ancho .aviso-ubicacion {
-    left: 72px;
-    right: 0;
+    width: calc(100% - 72px);
+    margin-left: 72px;
 }
 
 .aviso-ubicacion > * {

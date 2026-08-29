@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import math
 
+from app import data as _d
 from app.data import NUM_PANELES_MAX
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -349,7 +350,51 @@ def bombas_compatibles(bombas: list[dict], contexto: dict) -> list[dict]:
     parcela"; elegir entre ellas es del agricultor y su técnico.
     """
     compatibles = _marcar_proveedor(_resolver(bombas, REGLAS_BOMBA, contexto))
+    compatibles = _sin_sobradas(compatibles, contexto)
     return sorted(compatibles, key=lambda b: float(b.get("precio_mxn") or float("inf")))
+
+
+def _sin_sobradas(bombas: list[dict], contexto: dict) -> list[dict]:
+    """Fuera las que cumplen por MUCHÍSIMO de más.
+
+    Las reglas de compatibilidad solo miran si el equipo ALCANZA, así que
+    una bomba de 150 m de carga y 9 m³/h "cumple" para una parcela que pide
+    36.52 m y 1.88 m³/h. Y el documento la listaba, a $45,630, al lado de
+    una propuesta de $21,033.
+
+    Eso no es una alternativa. Es ruido que hace desconfiar del documento
+    entero —«¿por qué me recomienda algo de 45 mil si mi sistema cuesta
+    21?»— y además es mal consejo: una bomba tan sobrada trabaja lejos de
+    su punto de mejor rendimiento, gasta más energía por litro (o sea, pide
+    más paneles) y le cuesta arrancar en las horas flojas del día.
+
+    Se filtra lo que se ENSEÑA, no lo que se elige: `seleccionar_bomba`
+    sigue viendo la lista completa. Y si el filtro dejara la lista vacía se
+    devuelve la original — quedarse sin ninguna opción es peor que enseñar
+    una sobrada, y con una holgura tan amplia eso solo pasaría en un caso
+    raro que no conviene romper en silencio.
+    """
+    carga = float(contexto.get("carga_requerida_m") or 0)
+    caudal = float(contexto.get("caudal_requerido_m3h") or 0)
+    if carga <= 0 and caudal <= 0:
+        return bombas
+
+    tope_carga = carga * _d.HOLGURA_MAXIMA
+    tope_caudal = caudal * _d.HOLGURA_MAXIMA
+
+    def razonable(b):
+        c = b.get("carga_max_m")
+        q = b.get("caudal_max_m3h")
+        # Sin el dato no se descarta: la falta de una ficha no es motivo
+        # para esconder un equipo que puede servir.
+        if carga > 0 and c is not None and float(c) > tope_carga:
+            return False
+        if caudal > 0 and q is not None and float(q) > tope_caudal:
+            return False
+        return True
+
+    filtradas = [b for b in bombas if razonable(b)]
+    return filtradas or bombas
 
 
 def seleccionar_bomba(bombas: list[dict], contexto: dict) -> dict | None:
