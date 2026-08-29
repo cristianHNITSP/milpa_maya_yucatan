@@ -15,7 +15,8 @@ from app.calculos.engine import (
     perdidas_por_friccion,
 )
 from app.calculos.parametros import eficiencia_panel
-from app.calculos.selector import paneles_compatibles, seleccionar_panel
+from app.calculos.selector import (
+    paneles_compatibles, seleccionar_componentes, seleccionar_panel)
 
 # Los del escenario neutro (calculos.parametro), para no repetirlos.
 NEUTRO = {
@@ -257,24 +258,38 @@ def _panel(marca, potencia_w, precio, enlaces=None):
 VENDIDO = [{"activo": True, "tienda": "una tienda"}]
 
 
-def test_lo_que_nadie_vende_se_lista_pero_no_se_elige():
-    """Sin proveedor sigue siendo una opción técnica; no un presupuesto.
+def test_no_tener_tienda_es_una_marca_y_nada_mas():
+    """El proveedor no decide nada: deciden las specs y el precio.
 
-    Primero se excluía de la lista, y era demasiado grueso: las specs
-    bastan para CALCULAR. Lo que no se puede es COTIZAR algo que nadie
-    vende, así que aparece marcado pero no lo elige el sistema solo.
+    Esta regla se aflojó dos veces. Primero excluía de la LISTA, y era
+    demasiado grueso —las specs bastan para calcular—. Luego excluía solo
+    de la ELECCIÓN, y seguía sobrando: lo que impide poner una cifra en el
+    presupuesto es no tener PRECIO, no no tener tienda, y de eso ya se
+    encarga `_minimo_costo`. Un producto con specs y precio se cotiza; que
+    haya que llamar para conseguirlo se avisa, no se castiga.
     """
     paneles = [
-        _panel("Fantasma", 400, 1.0, enlaces=[]),
-        _panel("Real", 400, 5000.0, enlaces=VENDIDO),
+        _panel("SinTienda", 400, 1000.0, enlaces=[]),
+        _panel("ConTienda", 400, 5000.0, enlaces=VENDIDO),
     ]
     ctx = {"pfv_kwp": 1.0}
-    assert seleccionar_panel(paneles, ctx)["marca"] == "Real"
+    # Gana el barato aunque nadie lo surta: el precio es lo que se cotiza.
+    assert seleccionar_panel(paneles, ctx)["marca"] == "SinTienda"
 
     listados = paneles_compatibles(paneles, ctx)
-    assert {p["marca"] for p in listados} == {"Fantasma", "Real"}
-    marcas = {p["marca"]: p["sin_proveedor"] for p in listados}
-    assert marcas == {"Fantasma": True, "Real": False}
+    assert {p["marca"] for p in listados} == {"SinTienda", "ConTienda"}
+    # Pero la falta de proveedor viaja con la opción, para que se advierta.
+    assert {p["marca"]: p["sin_proveedor"] for p in listados} == {
+        "SinTienda": True, "ConTienda": False}
+
+
+def test_sin_precio_no_se_elige_aunque_tenga_tienda():
+    """Lo que de verdad excluye de la cotización: no tener precio."""
+    paneles = [
+        _panel("SinPrecio", 400, None, enlaces=VENDIDO),
+        _panel("ConPrecio", 400, 5000.0, enlaces=VENDIDO),
+    ]
+    assert seleccionar_panel(paneles, {"pfv_kwp": 1.0})["marca"] == "ConPrecio"
 
 
 def test_sin_ninguna_tienda_el_sistema_no_se_queda_mudo():
@@ -288,10 +303,13 @@ def test_sin_ninguna_tienda_el_sistema_no_se_queda_mudo():
 
 
 def test_un_enlace_dado_de_baja_no_cuenta_como_proveedor():
-    paneles = [_panel("Retirado", 400, 1.0,
+    """Una tienda que cerró no surte: la marca lo dice (aunque no excluya)."""
+    paneles = [_panel("Retirado", 400, 1000.0,
                       enlaces=[{"activo": False, "tienda": "cerró"}]),
                _panel("Real", 400, 5000.0, enlaces=VENDIDO)]
-    assert seleccionar_panel(paneles, {"pfv_kwp": 1.0})["marca"] == "Real"
+    marcas = {p["marca"]: p["sin_proveedor"]
+              for p in paneles_compatibles(paneles, {"pfv_kwp": 1.0})}
+    assert marcas == {"Retirado": True, "Real": False}
 
 
 def test_sin_la_clave_enlaces_el_panel_pasa():
@@ -785,3 +803,45 @@ def test_el_override_por_cultivo_pondera_la_fraccion_mojada():
     # medido: quien llame tiene que poder decir «no se midió».
     sin_override = CultivoEnParcela(6, "calabaza", "Calabaza", 0.2, 1.0)
     assert fraccion_mojada_ponderada([maiz, sin_override], None, None) is None
+
+
+def test_una_parcela_demasiado_grande_dice_por_que_no_hay_arreglo():
+    """Un `num_paneles` en blanco parece una falla; es un tope de diseño.
+
+    La parcela 9 (10.4 ha) pide más kWp de los que caben en 16 módulos,
+    así que ningún panel pasa la regla. Antes se devolvía None y nada
+    más, y quien lo leía no podía saber si era un error del programa o
+    una decisión. Ahora viene el motivo con la cifra que lo explica.
+    """
+    paneles = [_panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
+    bombas = []
+    sel = seleccionar_componentes(
+        bombas=bombas, paneles=paneles, controladores=[],
+        potencia_hidraulica_w=9000.0,
+        potencia_fv_kwp=20.0,          # 20 kWp / 0.505 kW = 40 módulos
+        carga_requerida_m=32.0,
+    )
+
+    assert sel["num_paneles"] is None
+    codigos = {a["codigo"] for a in sel["avisos"]}
+    assert "supera_tope_de_paneles" in codigos
+
+    aviso = next(a for a in sel["avisos"]
+                 if a["codigo"] == "supera_tope_de_paneles")
+    assert aviso["num_paneles_max"] == 16
+    assert aviso["paneles_necesarios"] == 40
+    assert "divide la parcela" in aviso["mensaje"]
+
+
+def test_cuando_todo_cierra_no_hay_avisos():
+    """La lista vacía es la señal de que la propuesta está completa."""
+    paneles = [_panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
+    sel = seleccionar_componentes(
+        bombas=[], paneles=paneles, controladores=[],
+        potencia_hidraulica_w=300.0, potencia_fv_kwp=1.0,
+        carga_requerida_m=30.0,
+    )
+    assert sel["num_paneles"] == 2
+    # Sin bombas en el catálogo sí queda el aviso de bomba, pero no el
+    # del arreglo: el arreglo cerró.
+    assert {a["codigo"] for a in sel["avisos"]} == {"sin_bomba"}

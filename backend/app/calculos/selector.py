@@ -50,6 +50,8 @@ Flujo completo (Figura 3 DOC1):
 from __future__ import annotations
 
 import math
+
+from app.data import NUM_PANELES_MAX
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -118,32 +120,30 @@ def _carga_de(bomba: dict) -> float | None:
 
 
 # ─────────────────────────────────────────────────────────────
-# SE_CONSIGUE: una ADVERTENCIA, no una exclusión
+# SE_CONSIGUE: una ADVERTENCIA, y nada más
 #
-# Esto empezó como cláusula de Horn: un producto sin enlace de compra no
-# entraba en la lista de compatibles. La razón era buena —el catálogo
-# proponía un panel Inessa que nadie vende— pero la regla era demasiado
-# gruesa, y hubo que corregirla:
+# Esto ha ido perdiendo peso dos veces, y las dos por la misma razón: lo
+# que hace falta para PROPONER un equipo son sus specs y su precio; el
+# proveedor es otra cosa.
 #
-#   «si solo no tiene proveedor realmente no importa; basta con tener las
-#    especificaciones técnicas para calcular. Si no hay esa información
-#    pero sí la demás, que no es esencial, no deberíamos quitarla.»
+#   1. Empezó como cláusula de Horn: sin enlace de compra, fuera de la
+#      lista de compatibles. Demasiado grueso — un producto con carga,
+#      caudal y rango FV es una opción técnicamente válida aunque hoy
+#      nadie lo surta, y mañana puede aparecer un distribuidor.
 #
-# Es correcto, y separa dos usos que la cláusula confundía:
+#   2. Pasó a excluirlo solo de la ELECCIÓN automática, y sigue siendo de
+#      más. Lo que impide poner una cifra en el presupuesto es no tener
+#      PRECIO, no no tener tienda — y de eso ya se encarga `_minimo_costo`,
+#      que salta los candidatos sin `precio_mxn`. Un producto con specs y
+#      precio se puede cotizar; que haya que llamar para conseguirlo es
+#      información útil, no un impedimento.
 #
-#   CALCULAR   necesita specs. Un producto con carga, caudal y rango FV
-#              es una opción técnicamente válida aunque hoy nadie lo
-#              surta: mañana puede aparecer un distribuidor, y mientras
-#              tanto sirve para saber QUÉ clase de equipo hace falta.
+# Así que ahora `sin_proveedor` es solo una MARCA que viaja con cada
+# opción. La pantalla la enseña; el cálculo no la mira.
 #
-#   COTIZAR    necesita proveedor. Poner en el presupuesto el precio de
-#              algo que nadie vende es inventar un número, y mandar al
-#              agricultor a buscarlo es hacerle perder el viaje.
-#
-# Así que el producto SÍ aparece entre las opciones que cumplen, marcado
-# con `sin_proveedor`, pero no puede ser el que el sistema elige solo
-# para poner una cifra en el presupuesto. La lista informa; la elección
-# automática compromete dinero.
+# Lo que sí sigue siendo una exclusión de verdad está en otra parte y por
+# otro motivo: `descontinuado` (el fabricante ya no lo hace, así que no
+# hay refacción) y `activo` (decisión nuestra de no ofrecerlo).
 # ─────────────────────────────────────────────────────────────
 
 def _se_consigue(producto: dict) -> bool:
@@ -165,15 +165,6 @@ def _marcar_proveedor(candidatos: list[dict]) -> list[dict]:
     return candidatos
 
 
-def _elegibles(candidatos: list[dict]) -> list[dict]:
-    """Los que pueden ser LA elección automática: los que se consiguen.
-
-    Si ninguno se consigue no se devuelve una lista vacía —eso dejaría al
-    agricultor sin propuesta— sino todos, y la marca `sin_proveedor` de
-    cada uno queda para que la pantalla lo advierta.
-    """
-    con_tienda = [c for c in candidatos if _se_consigue(c)]
-    return con_tienda or candidatos
 
 
 REGLAS_BOMBA: list[Clausula] = [
@@ -280,7 +271,7 @@ REGLAS_PANEL: list[Clausula] = [
         "potencia_cubre_pfv_con_n_paneles",
         lambda p, ctx: (
             (float(p.get("potencia_w") or 0) / 1_000.0)
-            * ctx.get("num_paneles_max", 16)
+            * ctx.get("num_paneles_max", NUM_PANELES_MAX)
             >= ctx["pfv_kwp"]
         ),
     ),
@@ -368,7 +359,7 @@ def seleccionar_bomba(bombas: list[dict], contexto: dict) -> dict | None:
     poner UN número en el presupuesto), no como recomendación: la lista
     completa va en `bombas_compatibles`.
     """
-    compatibles = _elegibles(_resolver(bombas, REGLAS_BOMBA, contexto))
+    compatibles = _marcar_proveedor(_resolver(bombas, REGLAS_BOMBA, contexto))
     return _minimo_costo(compatibles)
 
 
@@ -435,18 +426,18 @@ def _minimo_costo_arreglo(candidatos: list[dict], ctx: dict) -> dict | None:
 def seleccionar_panel(
     paneles: list[dict],
     contexto: dict,
-    num_paneles_max: int = 16,
+    num_paneles_max: int = NUM_PANELES_MAX,
 ) -> dict | None:
     """Resuelve las cláusulas de panel fotovoltaico."""
     ctx = {**contexto, "num_paneles_max": num_paneles_max}
-    compatibles = _elegibles(_resolver(paneles, REGLAS_PANEL, ctx))
+    compatibles = _marcar_proveedor(_resolver(paneles, REGLAS_PANEL, ctx))
     return _minimo_costo_arreglo(compatibles, ctx)
 
 
 def paneles_compatibles(
     paneles: list[dict],
     contexto: dict,
-    num_paneles_max: int = 16,
+    num_paneles_max: int = NUM_PANELES_MAX,
 ) -> list[dict]:
     """TODOS los paneles que cumplen — ver `bombas_compatibles` para el
     porqué de listar en vez de recomendar."""
@@ -495,8 +486,8 @@ def _mejor_pareja(
     potencia_fv_kwp: float,
 ) -> tuple[dict | None, int | None, dict | None]:
     """(panel, num_paneles, bomba) de menor costo total del conjunto."""
-    candidatos = _elegibles(_resolver(paneles, REGLAS_PANEL,
-                                      {**contexto, "num_paneles_max": 16}))
+    candidatos = _marcar_proveedor(_resolver(paneles, REGLAS_PANEL,
+                                             {**contexto, "num_paneles_max": NUM_PANELES_MAX}))
     montaje = float(contexto.get("costo_montaje_por_panel_mxn") or 0.0)
 
     mejor = None
@@ -525,6 +516,58 @@ def _mejor_pareja(
     if panel and n:
         ctx["pfv_kwp"] = n * float(panel["potencia_w"]) / 1_000.0
     return panel, n, seleccionar_bomba(bombas, ctx)
+
+
+
+# ─────────────────────────────────────────────────────────────
+# Cuando no sale propuesta, decirlo — no devolver None a secas
+#
+# Una parcela de 10.4 ha pide más kWp de los que caben en 16 módulos,
+# así que ningún panel pasa la regla y `num_paneles` sale None. El
+# número en blanco parece un error del programa; el motivo es una
+# decisión de diseño (el tope de arreglo) y hay que enseñarlo con la
+# cifra que lo explica, para que se pueda subir el tope a sabiendas o
+# partir la parcela en dos sistemas.
+# ─────────────────────────────────────────────────────────────
+
+def _aviso_sin_arreglo(paneles: list[dict], contexto: dict) -> dict | None:
+    """Explica por qué ningún panel cerró el arreglo, con números."""
+    pfv = float(contexto.get("pfv_kwp") or 0)
+    if pfv <= 0:
+        return {"codigo": "sin_demanda",
+                "mensaje": "No hay potencia que cubrir: revisa la superficie "
+                           "sembrada y el método de riego."}
+
+    tope = int(contexto.get("num_paneles_max") or NUM_PANELES_MAX)
+    activos = [p for p in paneles
+               if p.get("activo", True) and float(p.get("potencia_w") or 0) > 0]
+    if not activos:
+        return {"codigo": "catalogo_vacio",
+                "mensaje": "No hay paneles activos en el catálogo."}
+
+    mayor = max(activos, key=lambda p: float(p["potencia_w"]))
+    w = float(mayor["potencia_w"])
+    necesarios = math.ceil(pfv * 1_000.0 / w)
+    if necesarios > tope:
+        return {
+            "codigo": "supera_tope_de_paneles",
+            "mensaje": (
+                f"Hacen falta {pfv:.2f} kWp y el arreglo está topado en {tope} "
+                f"módulos. Ni con el panel más grande del catálogo "
+                f"({mayor.get('marca', '')} {w:.0f} W) alcanza: pediría "
+                f"{necesarios} módulos. Sube el tope o divide la parcela en "
+                f"varios sistemas."),
+            "kwp_requerido": round(pfv, 3),
+            "num_paneles_max": tope,
+            "paneles_necesarios": necesarios,
+            "panel_mayor_w": w,
+        }
+    return {
+        "codigo": "sin_panel_cotizable",
+        "mensaje": ("Hay paneles que técnicamente sirven, pero ninguno con "
+                    "precio para cotizar el arreglo."),
+        "kwp_requerido": round(pfv, 3),
+    }
 
 
 # ─────────────────────────────────────────────────────────────
@@ -636,7 +679,22 @@ def seleccionar_componentes(
     ids_ctrl = {str(b.get("controlador_id")) for b in opciones_bomba if b.get("controlador_id")}
     opciones_controlador = [c for c in controladores if str(c.get("id")) in ids_ctrl]
 
+    avisos = []
+    if panel is None or not num_paneles:
+        aviso = _aviso_sin_arreglo(paneles, contexto)
+        if aviso:
+            avisos.append(aviso)
+    if bomba is None:
+        avisos.append({
+            "codigo": "sin_bomba",
+            "mensaje": (f"Ninguna bomba del catálogo cubre {carga_requerida_m:.1f} m "
+                        f"de carga con {caudal_requerido_m3h:.2f} m3/h."),
+        })
+
     return {
+        # Vacío cuando todo cerró. Con contenido, dice qué faltó y por qué:
+        # un `num_paneles` en blanco sin explicación parece una falla.
+        "avisos": avisos,
         "bomba": bomba,
         "panel": panel,
         "num_paneles": num_paneles,

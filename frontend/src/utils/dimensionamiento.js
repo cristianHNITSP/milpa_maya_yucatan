@@ -125,7 +125,12 @@ export function resultadoAPropuesta(resultado) {
         deficitM3Dia: ingenieria?.demanda_max_m3_dia ?? 0,
         cdtM: hidraulica?.cdt_calculada_m ?? 0,
         potenciaFvKwp: ingenieria?.potencia_fv_kwp ?? 0,
-        numPaneles: seleccion?.num_paneles ?? 0,
+        // null, NO cero: cuando el arreglo no cierra (una parcela que pide
+        // más módulos que el tope) un 0 se lee como "no necesita paneles".
+        // El porqué viene en `avisos`.
+        numPaneles: seleccion?.num_paneles ?? null,
+        // Qué faltó y por qué. Vacío cuando la propuesta está completa.
+        avisos: seleccion?.avisos ?? [],
         // Con qué supuestos se calculó, y qué saldría con los otros.
         escenario: supuestos?.escenario ?? null,
         escenarioAlterno: comparacion?.escenario ?? null,
