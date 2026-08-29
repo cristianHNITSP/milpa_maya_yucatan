@@ -121,6 +121,11 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
             // seguía marcando el paso pendiente hasta el próximo login.
             recargarPrimerosPasos();
             setGuardado(true);
+            // El documento arranca SOLO al guardar (el backend lo encola),
+            // así que no hay un segundo botón que nadie tocaba. Se dice
+            // aquí para que la espera tenga explicación: guardar es
+            // instantáneo y el PDF tarda unos segundos.
+            avisoOk('Parcela dimensionada. El documento se está generando.');
         } catch (err) {
             setError(err.data?.error || err.message || 'No se pudo guardar la propuesta.');
         } finally {
@@ -382,7 +387,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                                     onClick={guardar}
                                 >
                                     <IonIcon slot="start" icon={guardado ? checkmarkCircle : saveOutline} />
-                                    {guardando ? <IonSpinner name="dots" /> : (guardado ? 'Guardada' : 'Guardar propuesta')}
+                                    {guardando ? <IonSpinner name="dots" /> : (guardado
+                                        ? 'Guardada'
+                                        : 'Guardar y generar documento')}
                                 </IonButton>
                             </IonItem>
                         )}

@@ -27,7 +27,18 @@ class Reporte(db.Model):
     )
     tipo = db.Column(db.String(30), nullable=False)
     titulo = db.Column(db.String(200), nullable=True)
-    archivo_url = db.Column(db.String(500), nullable=False)
+    # Nullable: un documento GENERÁNDOSE todavía no tiene archivo. Era
+    # obligatorio cuando la fila solo nacía al terminar.
+    archivo_url = db.Column(db.String(500), nullable=True)
+    # generando | listo | error. La fila se crea al ENCOLAR, así que un
+    # documento en curso se ve desde cualquier dispositivo y uno que falla
+    # deja rastro en vez de silencio.
+    estado = db.Column(db.String(20), nullable=False, default="generando",
+                       server_default="listo")
+    # El porqué del fallo. No se le enseña crudo al agricultor —no le sirve
+    # un traceback— pero sin esto, quien da soporte tiene que ir a los
+    # registros del worker.
+    error_mensaje = db.Column(db.String(500), nullable=True)
     tamano_bytes = db.Column(db.Integer, nullable=True)
     hash_archivo = db.Column(db.String(64), nullable=True)
     created_at = db.Column(
@@ -72,6 +83,8 @@ class Reporte(db.Model):
             "tipo": self.tipo,
             "titulo": self.titulo,
             "archivo_url": self.archivo_url,
+            "estado": self.estado,
+            "error_mensaje": self.error_mensaje,
             "tamano_bytes": self.tamano_bytes,
             "created_at": self.created_at.isoformat(),
             "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,

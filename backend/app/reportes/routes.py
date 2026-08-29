@@ -74,13 +74,30 @@ def solicitar(proyecto_id: int):
     # que solo hace falta en esta ruta.
     from app.tasks import generar_reporte_proyecto
 
-    tarea = generar_reporte_proyecto.delay(proyecto_id, str(get_jwt_identity()), tipo)
+    # La fila se crea AQUÍ, no al terminar. Así un documento en curso existe
+    # para todo el mundo —se ve desde otro dispositivo, sobrevive a cerrar
+    # la app— y uno que falla deja rastro en vez de silencio. Antes, entre
+    # encolar y terminar no había nada, y si reventaba tampoco.
+    reporte = Reporte(
+        proyecto_id=proyecto_id,
+        usuario_id=int(get_jwt_identity()),
+        tipo=tipo,
+        titulo=f"Propuesta: {proyecto.nombre_proyecto or proyecto_id}",
+        estado="generando",
+    )
+    db.session.add(reporte)
     log_accion("REPORTE_SOLICITADO", "reportes.reporte", str(proyecto_id))
+    # Commit ANTES de encolar: el worker busca la fila por id y podría
+    # arrancar antes de que exista si se encolara primero.
     db.session.commit()
+
+    tarea = generar_reporte_proyecto.delay(
+        proyecto_id, str(get_jwt_identity()), tipo, reporte.id)
     return jsonify({
         "mensaje": "Generación en curso. Se avisará al terminar.",
         "tarea_id": tarea.id,
         "proyecto_id": proyecto_id,
+        "reporte_id": reporte.id,
     }), 202
 
 
