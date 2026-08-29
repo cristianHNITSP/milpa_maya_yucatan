@@ -75,27 +75,35 @@ const AvisoUbicacion = () => {
 
     const envoltorio = `aviso-ubicacion${saliendo ? ' aviso-ubicacion--saliendo' : ''}`;
 
+    // Permiso dado pero sin posición. Es un estado REAL y frecuente —bajo techo,
+    // o con el GPS recién encendido— y se me quedó sin actualizar al rehacer el
+    // resto de la tarjeta: seguía usando `IonLabel`/`IonNote`, que ya no se
+    // importan, y reventaba el componente entero con "IonLabel is not defined"
+    // justo al conceder la ubicación. Ahora usa el mismo marcado que los demás.
     if (estado === ESTADO.SIN_SENAL) {
         return (
-            <IonCard>
+            <div className={envoltorio}>
+            <IonCard className="lq-enter">
                 <IonCardContent>
-                    <IonLabel className="ion-text-wrap">
-                        <p><strong>No se pudo tomar tu ubicación</strong></p>
-                        <IonNote>
-                            El permiso está dado, pero el aparato no dio
-                            posición. Suele pasar bajo techo o con el GPS
-                            recién encendido.
-                        </IonNote>
-                    </IonLabel>
-                    <IonButton size="small" fill="outline" onClick={revisar}>
-                        <IonIcon slot="start" icon={locateOutline} />
-                        Intentar otra vez
-                    </IonButton>
-                    <IonButton size="small" fill="clear" onClick={() => setOculto(true)}>
-                        Ahora no
-                    </IonButton>
+                    <p className="aviso-ubicacion__titulo">
+                        No se pudo tomar tu ubicación
+                    </p>
+                    <p className="aviso-ubicacion__cuerpo">
+                        El permiso está dado, pero el aparato no dio posición.
+                        Suele pasar bajo techo o con el GPS recién encendido.
+                    </p>
+                    <div className="aviso-ubicacion__acciones">
+                        <IonButton size="small" fill="outline" onClick={revisar}>
+                            <IonIcon slot="start" icon={locateOutline} />
+                            Intentar otra vez
+                        </IonButton>
+                        <IonButton size="small" fill="clear" onClick={posponer}>
+                            Ahora no
+                        </IonButton>
+                    </div>
                 </IonCardContent>
             </IonCard>
+            </div>
         );
     }
 

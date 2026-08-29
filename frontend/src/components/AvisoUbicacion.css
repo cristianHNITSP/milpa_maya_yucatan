@@ -120,7 +120,24 @@
    JavaScript ni inventar un `max-height` que recorte el contenido cuando
    alguien sube el tamaño de letra. Con escala y desenfoque, que es el liquid
    glass de §11, y sin `translate` (§1.4). */
+/* ── Pegada arriba ───────────────────────────────────────────────────────────
+   Se queda fija en el borde superior del contenido y lo demás pasa por debajo.
+   Antes bajaba con el scroll y desaparecía: es un aviso de que falta algo para
+   que la pantalla funcione bien, así que tiene que seguir a la vista mientras
+   eso siga faltando.
+
+   `sticky` y no `fixed`: fijo al viewport se saldría del `ion-content` y
+   quedaría flotando sobre la barra de pestañas y los modales. Pegajoso respeta
+   su contenedor, que es justo lo que hace falta cuando cada pantalla lo monta
+   en su propio sitio.
+
+   Fondo OPACO obligatorio: sin él, el contenido se leería a través de la
+   tarjeta al pasar por debajo. */
 .aviso-ubicacion {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--ion-background-color);
     display: grid;
     grid-template-rows: 1fr;
     transition: grid-template-rows var(--lq-dur-out, 0.32s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1));

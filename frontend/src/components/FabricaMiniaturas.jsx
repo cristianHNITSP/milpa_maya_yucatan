@@ -44,11 +44,26 @@ const FUERA_DE_PANTALLA = {
 const MS_MAXIMO = 9000;
 
 const FabricaMiniaturas = () => {
-    const mapaRef = useRef(null);
+    // ── El mapa va en ESTADO, no en un ref ──────────────────────────────
+    //
+    // Con un ref, esto se bloqueaba para siempre y en todas las
+    // plataformas —también en escritorio, así que no era cosa del
+    // teléfono—:
+    //
+    //   1. la tarjeta pide su miniatura: `ocupado = true`, encargo puesto;
+    //   2. el efecto de captura corre y `mapaRef.current` todavía es null,
+    //      porque el mapa tarda ~1.5-2 s en su evento 'load'. Sale;
+    //   3. un ref no dispara render, así que ese efecto NO vuelve a correr
+    //      cuando el mapa por fin llega;
+    //   4. `onReady` llama a `tomarSiguiente`, pero `ocupado` ya es true y
+    //      sale de inmediato.
+    //
+    // Nadie captura nunca y el encargo se queda tomado: la tarjeta en gris
+    // para siempre. En estado, la llegada del mapa vuelve a disparar el
+    // efecto, que es justo lo que hacía falta.
+    const [mapa, setMapa] = useState(null);
     const ocupadoRef = useRef(false);
     const [encargo, setEncargo] = useState(null);
-    const encargoRef = useRef(null);
-    encargoRef.current = encargo;
 
     const tomarSiguiente = useCallback(() => {
         if (ocupadoRef.current) return;
@@ -62,7 +77,7 @@ const FabricaMiniaturas = () => {
 
     // Captura cuando el mapa se queda quieto con el encargo puesto.
     useEffect(() => {
-        const map = mapaRef.current;
+        const map = mapa;
         if (!map || !encargo) return undefined;
 
         let cerrado = false;
@@ -114,15 +129,35 @@ const FabricaMiniaturas = () => {
             }
         };
 
+        // ── Esperar a 'idle', pero solo si hay algo que esperar ─────────
+        //
+        // `once('idle')` NO dispara si el mapa YA está quieto: no hay
+        // transición a idle porque nunca dejó de estarlo. Y eso es
+        // justamente lo normal aquí a partir de la segunda miniatura — la
+        // primera deja el mapa cargado y las demás solo mueven la cámara.
+        // Sin esta comprobación, cada tarjeta a partir de la segunda
+        // esperaba los nueve segundos del techo antes de capturar.
+        //
+        // Es la misma lección que ya está escrita en PintorMecates.jsx,
+        // por el mismo evento y con el mismo síntoma.
+        let raf = 0;
         const alQuedarQuieto = () => capturar();
-        map.once('idle', alQuedarQuieto);
+        if (map.loaded()) {
+            // Un cuadro de margen para que el encuadre nuevo llegue a
+            // pintarse: capturar en el mismo tick devolvería la vista de la
+            // parcela ANTERIOR, que es peor que tardar.
+            raf = requestAnimationFrame(() => requestAnimationFrame(capturar));
+        } else {
+            map.once('idle', alQuedarQuieto);
+        }
         const techo = setTimeout(capturar, MS_MAXIMO);
 
         return () => {
             clearTimeout(techo);
+            if (raf) cancelAnimationFrame(raf);
             map.off('idle', alQuedarQuieto);
         };
-    }, [encargo, tomarSiguiente]);
+    }, [mapa, encargo, tomarSiguiente]);
 
     const parcela = encargo?.parcela ?? null;
     const vertices = parcela?.vertices ?? null;
@@ -158,7 +193,12 @@ const FabricaMiniaturas = () => {
                 rejilla={rejilla}
                 celdasPintadas={celdas}
                 trazadoRiego={parcela?.trazado ?? null}
-                onReady={(map) => { mapaRef.current = map; tomarSiguiente(); }}
+                // La instancia puede cambiar: en desarrollo React monta,
+                // desmonta y vuelve a montar, y el primer mapa llega a
+                // perder su contexto WebGL antes de cargar. Se guarda la
+                // ÚLTIMA, y se intenta tomar encargo por si la cola ya
+                // tenía alguno esperando a que hubiera mapa.
+                onReady={(map) => { setMapa(map); tomarSiguiente(); }}
                 style={{ position: 'absolute', inset: 0 }}
             />
         </div>
