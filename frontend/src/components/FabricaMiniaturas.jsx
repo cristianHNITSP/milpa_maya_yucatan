@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import MapView from './MapView';
-import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
-import { colorDeCultivoId } from '../utils/cultivos';
+import {
+    mecatesPintados, segmentosRejilla, celdasMecate, microceldasBorde,
+    hojasVisibles,
+} from '../utils/rejillaMecates';
+import { colorDeCultivoId, cultivoPorId, COLOR_SIN_USAR } from '../utils/cultivos';
+import { obtenerCatalogos } from '../utils/catalogos';
 import {
     registrarFabrica, siguienteEncargo, entregar,
 } from '../utils/miniaturasParcela';
@@ -43,6 +47,74 @@ const FUERA_DE_PANTALLA = {
 // relieve y vegetación la primera tanda de teselas tarda de verdad.
 const MS_MAXIMO = 9000;
 
+
+/**
+ * Un rótulo por mecate: qué se siembra y con qué se riega.
+ *
+ * Se arma aquí y no en el backend porque son datos que la lista ya tiene —
+ * el reparto, los overrides y el catálogo— y pedirlos otra vez por cada
+ * tarjeta sería una consulta por miniatura.
+ *
+ * Los mecates SIN USAR también llevan el suyo, y ese es el punto: sin
+ * marca, un mecate en barbecho se ve como un hueco y no como una decisión.
+ * El rojo del rótulo es el mismo `COLOR_SIN_USAR` que pinta su relleno.
+ */
+function etiquetasDeMecates(parcela, vertices) {
+    if (!Array.isArray(vertices) || vertices.length < 3) return null;
+
+    const origen = vertices[0];
+    const completas = celdasMecate(vertices, origen);
+    const clavesCompletas = new Set(completas.map((c) => c.clave));
+    const base = [...completas, ...microceldasBorde(vertices, origen, clavesCompletas)];
+    const hojas = hojasVisibles(base, new Set(parcela.rejilla_meta?.expandidas ?? []));
+    const porClave = new Map(hojas.map((c) => [c.clave, c]));
+
+    const metodos = obtenerCatalogos().metodosRiego ?? [];
+    const nombreMetodo = (id) => metodos.find((m) => m.id === id)?.nombre ?? null;
+    // Con qué se riega cada cultivo: el suyo si lo tiene, el de la parcela si no.
+    const metodoDe = (cultivoId) => {
+        const propio = (parcela.reparto ?? [])
+            .find((c) => c.cultivo_id === cultivoId)?.metodo_riego_id;
+        return nombreMetodo(propio ?? parcela.metodo_riego_id);
+    };
+
+    const features = [];
+    for (const [clave, info] of Object.entries(parcela.celdas ?? {})) {
+        const celda = porClave.get(clave);
+        if (!celda) continue;
+        const cultivoId = info?.cultivo_id ?? null;
+        const esquinas = celda.esquinas;
+        const centro = [
+            esquinas.reduce((a, e) => a + e[0], 0) / esquinas.length,
+            esquinas.reduce((a, e) => a + e[1], 0) / esquinas.length,
+        ];
+
+        let texto;
+        let color;
+        if (cultivoId == null) {
+            // El mecate que se decidió NO sembrar. Con marca, porque sin
+            // ella se lee como un hueco y no como una decisión.
+            texto = 'sin usar';
+            color = COLOR_SIN_USAR;
+        } else {
+            const cultivo = cultivoPorId(cultivoId);
+            const metodo = metodoDe(cultivoId);
+            // Dos renglones: el cultivo pesa más que el riego, y en un
+            // recuadro de 160 px una sola línea con los dos no cabe.
+            texto = [cultivo?.nombre ?? '—', metodo?.toLowerCase()]
+                .filter(Boolean).join('\n');
+            color = colorDeCultivoId(cultivoId);
+        }
+
+        features.push({
+            type: 'Feature',
+            properties: { texto, color },
+            geometry: { type: 'Point', coordinates: centro },
+        });
+    }
+    return features.length ? { type: 'FeatureCollection', features } : null;
+}
+
 const FabricaMiniaturas = () => {
     // ── El mapa va en ESTADO, no en un ref ──────────────────────────────
     //
@@ -64,12 +136,19 @@ const FabricaMiniaturas = () => {
     const [mapa, setMapa] = useState(null);
     const ocupadoRef = useRef(false);
     const [encargo, setEncargo] = useState(null);
+    // ¿La vegetación de la vista actual ya está sembrada? Se reinicia con
+    // cada encargo: la del encargo anterior no dice nada del nuevo.
+    const vegetacionRef = useRef(false);
+    // La captura que quedó esperando a la vegetación.
+    const pendienteRef = useRef(null);
 
     const tomarSiguiente = useCallback(() => {
         if (ocupadoRef.current) return;
         const siguiente = siguienteEncargo();
         if (!siguiente) return;
         ocupadoRef.current = true;
+        vegetacionRef.current = false;
+        pendienteRef.current = null;
         setEncargo(siguiente);
     }, []);
 
@@ -94,7 +173,18 @@ const FabricaMiniaturas = () => {
             setTimeout(tomarSiguiente, 0);
         };
 
-        const capturar = () => {
+        const capturar = (forzar = false) => {
+            // Si el mapa ya está quieto pero la vegetación aún no ha
+            // llegado, se aplaza: `onVegetacionLista` vuelve a llamar aquí.
+            // `forzar` lo salta — lo usa el techo de tiempo, que existe
+            // justo para el caso de que algo no llegue nunca: si también se
+            // aplazara, la espera no tendría techo y volveríamos a la
+            // tarjeta en gris para siempre.
+            if (!forzar && !vegetacionRef.current) {
+                pendienteRef.current = capturar;
+                return;
+            }
+            pendienteRef.current = null;
             try {
                 // `redraw()` fuerza un pintado sincrónico ANTES de leer. Sin
                 // esto el lienzo puede estar con el contenido del encargo
@@ -129,6 +219,16 @@ const FabricaMiniaturas = () => {
             }
         };
 
+        // ── Y esperar también a la VEGETACIÓN ───────────────────────────
+        //
+        // 'idle' dice que el mapa terminó de pintar teselas, no que los
+        // árboles estén sembrados: el remuestreo arranca 200 ms DESPUÉS de
+        // 'moveend' y encima baja teselas de dosel. Capturar en 'idle' daba
+        // una miniatura sin un solo árbol — que era justo lo que se veía.
+        //
+        // `vegetacionRef` lo pone `onVegetacionLista`. Si para cuando el
+        // mapa queda quieto todavía no ha llegado, se espera a que llegue;
+        // el techo de tiempo sigue cubriendo el caso de que no llegue nunca.
         // ── Esperar a 'idle', pero solo si hay algo que esperar ─────────
         //
         // `once('idle')` NO dispara si el mapa YA está quieto: no hay
@@ -141,16 +241,16 @@ const FabricaMiniaturas = () => {
         // Es la misma lección que ya está escrita en PintorMecates.jsx,
         // por el mismo evento y con el mismo síntoma.
         let raf = 0;
-        const alQuedarQuieto = () => capturar();
+        const alQuedarQuieto = () => capturar(false);
         if (map.loaded()) {
             // Un cuadro de margen para que el encuadre nuevo llegue a
             // pintarse: capturar en el mismo tick devolvería la vista de la
             // parcela ANTERIOR, que es peor que tardar.
-            raf = requestAnimationFrame(() => requestAnimationFrame(capturar));
+            raf = requestAnimationFrame(() => requestAnimationFrame(() => capturar(false)));
         } else {
             map.once('idle', alQuedarQuieto);
         }
-        const techo = setTimeout(capturar, MS_MAXIMO);
+        const techo = setTimeout(() => capturar(true), MS_MAXIMO);
 
         return () => {
             clearTimeout(techo);
@@ -168,6 +268,7 @@ const FabricaMiniaturas = () => {
     const rejilla = vertices && vertices.length >= 3
         ? segmentosRejilla(vertices, vertices[0])
         : null;
+    const etiquetas = vertices ? etiquetasDeMecates(parcela, vertices) : null;
 
     return (
         <div style={FUERA_DE_PANTALLA} aria-hidden="true">
@@ -192,6 +293,12 @@ const FabricaMiniaturas = () => {
                 dibujoSoloArea
                 rejilla={rejilla}
                 celdasPintadas={celdas}
+                etiquetasCeldas={etiquetas}
+                // Más aire que el del mapa normal: la miniatura es un
+                // recuadro de 160 px y con el encuadre justo la parcela toca
+                // los bordes, que se lee como si estuviera recortada.
+                encuadrePadding={64}
+                encuadreZoomMax={18}
                 trazadoRiego={parcela?.trazado ?? null}
                 // La instancia puede cambiar: en desarrollo React monta,
                 // desmonta y vuelve a montar, y el primer mapa llega a
@@ -199,6 +306,12 @@ const FabricaMiniaturas = () => {
                 // ÚLTIMA, y se intenta tomar encargo por si la cola ya
                 // tenía alguno esperando a que hubiera mapa.
                 onReady={(map) => { setMapa(map); tomarSiguiente(); }}
+                onVegetacionLista={() => {
+                    vegetacionRef.current = true;
+                    // Si la captura ya había llegado y se aplazó por falta de
+                    // árboles, ahora sí.
+                    pendienteRef.current?.(false);
+                }}
                 style={{ position: 'absolute', inset: 0 }}
             />
         </div>

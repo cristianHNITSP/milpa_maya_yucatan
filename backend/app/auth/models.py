@@ -283,6 +283,17 @@ class Sesion(db.Model):
     # routes.py::refresh()). Sin esto, la segunda renovación perdería el
     # "no recordar" y volvería a los 90 días de siempre.
     recordar = db.Column(db.Boolean, nullable=False, default=True, server_default="true")
+    # ── Cuándo se usó por última vez ────────────────────────────────────────
+    # Se actualiza cada vez que esta sesión renueva su token, que es el único
+    # momento en que DEMUESTRA que sigue viva.
+    #
+    # Antes no existía y la lista de "sesiones activas" mostraba `created_at`
+    # bajo la etiqueta "último acceso": una sesión creada hace diez minutos y
+    # abandonada al segundo siguiente seguía diciendo "hace 10 minutos" durante
+    # los 90 días que dura su refresh token. No había forma de distinguir una
+    # sesión en uso de una muerta, que es justo lo que esa pantalla existe para
+    # decir.
+    ultimo_uso = db.Column(db.DateTime(timezone=True), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
