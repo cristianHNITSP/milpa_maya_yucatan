@@ -394,3 +394,66 @@ def estructura(componentes: list[dict], panel: dict | None, num_paneles: int | N
         "peso_total_kg": (round(float(panel.get("peso_kg") or 0) * int(num_paneles), 1)
                           if panel.get("peso_kg") else None),
     }
+
+
+def distribucion_mixta(componentes: list[dict],
+                       areas_por_metodo: dict[str, float],
+                       separacion_cintas_m: float,
+                       caudal_bomba_m3h: float | None = None,
+                       caudal_cinta_lph_m: float = CAUDAL_CINTA_DEFECTO_LPH_M,
+                       traslape: float = _d.TRASLAPE_DEFECTO) -> dict | None:
+    """Lo que hay que comprar cuando la parcela no se riega toda igual.
+
+    Se cotiza CADA MÉTODO CONTRA SU PROPIA SUPERFICIE y se suma. Cotizar
+    los dos contra el área total sería pagar dos veces la misma tierra:
+    cinta para lo que va por aspersión y aspersores para lo que va por
+    goteo.
+
+    Los sectores SE SUMAN, no se toman al máximo, y ahí está lo importante
+    de este diseño: un sector nunca mezcla método, así que cada turno pide
+    solo la presión de su familia de emisores y la bomba —dimensionada a
+    la mayor— la cubre sin reguladores. El costo es tiempo: regar tarda la
+    suma de los turnos.
+
+    Con un solo método devuelve exactamente lo que devolvería
+    `distribucion`, para que nada cambie en el caso normal.
+    """
+    presentes = {k: v for k, v in (areas_por_metodo or {}).items() if v and v > 0}
+    if not presentes:
+        return None
+
+    partes: dict[str, dict] = {}
+    for clave, area_ha in presentes.items():
+        parte = distribucion(
+            componentes, area_ha=area_ha,
+            separacion_cintas_m=separacion_cintas_m,
+            caudal_bomba_m3h=caudal_bomba_m3h,
+            caudal_cinta_lph_m=caudal_cinta_lph_m,
+            metodo_riego=clave, traslape=traslape)
+        if parte is not None:
+            partes[clave] = parte
+
+    if not partes:
+        return None
+    if len(partes) == 1:
+        return next(iter(partes.values()))
+
+    costos = [p.get("costo_mxn") for p in partes.values()]
+    return {
+        "metodo": "mixto",
+        # Qué se compra para cada método, entero. La pantalla y el
+        # documento necesitan poder desglosarlo: "300 m de cinta para el
+        # frijol, 12 aspersores para el maíz" es lo que se va a comprar.
+        "partes": partes,
+        "metodos": sorted(partes),
+        "area_por_metodo_ha": {k: presentes[k] for k in partes},
+        # None si a alguna parte le falta precio: un total que suma solo
+        # lo que tiene precio parece completo y no lo está.
+        "costo_mxn": (round(sum(c for c in costos if c is not None), 2)
+                      if all(c is not None for c in costos) else None),
+        "sin_precio": any(p.get("sin_precio") for p in partes.values()),
+        # La SUMA: los turnos de cada método van uno tras otro porque un
+        # sector no mezcla método.
+        "sectores": sum(p.get("sectores") or 1 for p in partes.values()),
+        "caudal_bomba_m3h": caudal_bomba_m3h,
+    }

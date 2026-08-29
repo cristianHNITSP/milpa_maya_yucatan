@@ -32,6 +32,7 @@ import { useAuth } from '../context/AuthContext';
 import { DIMENSIONES_RASTER } from '../utils/gisRasterDatos';
 import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establecerDimension as establecerRasterDimension } from '../utils/rasterCapaEstilo';
 import './MapPage.css';
+import { leerVista, guardarVista } from '../utils/vistaMapa';
 
 // Avisos de punto inválido: icono grande + texto corto sin jerga técnica
 // (nada de "elevación ≤ 0 m") — pensado para alfabetización baja, el icono
@@ -318,6 +319,14 @@ const MapPage = () => {
     // resultado del buscador (ver handleSeleccionarLugar). Un ref y no
     // estado: cambia sin que nada deba re-renderizar por ello.
     const mapaRef = useRef(null);
+    // Se lee UNA vez, al montar: es el encuadre de ARRANQUE. Leerlo en cada
+    // render haría que el mapa saltara a lo guardado mientras lo mueves, que es
+    // justo lo contrario de recordar dónde estabas.
+    //
+    // `useState` con inicializador perezoso y no un `useRef`: leer un ref
+    // durante el render está prohibido (react-hooks/refs), y aquí el valor se
+    // usa en el JSX. Nunca se actualiza, así que no hace falta el setter.
+    const [vistaGuardada] = useState(leerVista);
     // Ídem, pero en ESTADO — hace falta para poder pasarla como prop a
     // NuevaParcelaModal/PintorMecates.jsx: leer `mapaRef.current` dentro del
     // JSX no dispara ningún re-render cuando el mapa queda listo (el mismo
@@ -389,6 +398,11 @@ const MapPage = () => {
     const handleReady = (map) => {
         mapaRef.current = map;
         setMapaListo(map);
+        // Recordar el encuadre para la próxima vez que se entre al mapa. En
+        // 'moveend' —cuando el gesto TERMINÓ— y no en 'move': durante un
+        // arrastre eso serían decenas de escrituras a sessionStorage por
+        // segundo, y solo interesa dónde se quedó.
+        map.on('moveend', () => guardarVista(map));
         // Se comprueba lo que de verdad importa —que el DEM ya responda— en
         // vez de esperar al evento 'idle'.
         //
@@ -633,11 +647,11 @@ const MapPage = () => {
     return (
         <AppLayout title="Mapa" scrollY={false} pageHead={false} onSearch={() => setBuscadorAbierto(true)}>
             <MapView
-                center={YUCATAN_CENTER}
-                zoom={8}
+                center={vistaGuardada?.center ?? YUCATAN_CENTER}
+                zoom={vistaGuardada?.zoom ?? 8}
                 minZoom={7}
-                pitch={55}
-                bearing={-18}
+                pitch={vistaGuardada?.pitch ?? 55}
+                bearing={vistaGuardada?.bearing ?? -18}
                 maxBounds={YUCATAN_BOUNDS}
                 terrain
                 offlineClaves={offlineClaves}

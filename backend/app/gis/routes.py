@@ -459,10 +459,26 @@ def actualizar_parcela(parcela_id: int):
                     return jsonify({
                         "error": "fecha_siembra debe ser ISO (AAAA-MM-DD)",
                     }), 400
-            # Una fila con los tres campos vacíos no dice nada: sería una
+            # Con qué se riega ESTE cultivo. La parcela sigue siendo un
+            # solo sistema: la bomba se dimensiona a la presión mayor y los
+            # sectores no mezclan método, así que cada uno riega en su
+            # turno y no hacen falta reguladores de presión.
+            metodo = campos.get("metodo_riego_id")
+            if metodo is not None:
+                from app.parcelas.models import MetodoRiego
+                vivo = MetodoRiego.query.filter_by(
+                    id=int(metodo), activo=True).filter(
+                    MetodoRiego.deleted_at.is_(None)).first()
+                if vivo is None:
+                    return jsonify({
+                        "error": f"metodo_riego_id {metodo} no está activo",
+                    }), 400
+                fila.metodo_riego_id = vivo.id
+
+            # Una fila con todos los campos vacíos no dice nada: sería una
             # herencia escrita a mano, y confundiría al leerla.
             if any((fila.separacion_cintas_m, fila.ancho_mojado_m,
-                    fila.fecha_siembra)):
+                    fila.fecha_siembra, fila.metodo_riego_id)):
                 db.session.add(fila)
 
     # ── La conducción: lo que Darcy-Weisbach necesita de esta parcela ───
