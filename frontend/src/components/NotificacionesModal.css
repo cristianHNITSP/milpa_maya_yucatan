@@ -193,12 +193,31 @@ html.md .aviso__ic {
 
 /* ── Escritorio ──────────────────────────────────────────────────────────────
    Ancho legible y centrado: a lo ancho de una ventana grande, una columna de
-   tarjetas estiradas de borde a borde deja el texto en tiras de una línea. */
+   tarjetas estiradas de borde a borde deja el texto en tiras de una línea.
+
+   ── El tope va en PÍXELES, no en rem ────────────────────────────────────────
+   La escala de texto de accesibilidad cambia el `font-size` de la raíz
+   (AccessibilityContext.jsx), así que TODO `rem` se mueve con ella. Con
+   `34rem`, bajar el texto al 80% encogía esta columna de 544 a 435 px y subirlo
+   al 140% la estiraba a 762: el contenido se recolocaba y aparecían márgenes
+   distintos cada vez que alguien tocaba el tamaño de letra. Reportado tal cual:
+   "se empieza a centrar o generar márgenes cuando cambio el tamaño de la
+   fuente".
+
+   Y es un tope de MAQUETA, no de lectura: dice cuánto puede ensancharse una
+   columna dentro de la ventana, que es algo del espacio disponible y no del
+   texto. Los píxeles no se mueven. (Si algún día hiciera falta un tope de
+   MEDIDA DE LECTURA —tantos caracteres por línea— la unidad sería `ch`, que sí
+   debe seguir al texto. No es el caso aquí.)
+
+   El corte del media query sí puede quedarse en `rem`: comprobado que las
+   media queries NO siguen el `font-size` de la raíz, se evalúan contra el
+   tamaño inicial del navegador. */
 @media (min-width: 62rem) {
     .avisos__lista,
     .avisos__etiqueta,
     .avisos__nota {
-        max-width: 34rem;
+        max-width: 544px;
         margin-inline: auto;
     }
 }

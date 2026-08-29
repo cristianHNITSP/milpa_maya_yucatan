@@ -28,12 +28,20 @@ import {
     trashOutline,
 } from 'ionicons/icons';
 import MapView from './MapView';
+import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
 import MecateDetalleModal from './MecateDetalleModal';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
 import { pedirModoEdicion } from '../utils/parcelasGuardadas';
 
 const mapWrap = { position: 'relative', height: 160 };
+// El hueco del mapa mientras la tarjeta no está a la vista. Ocupa el mismo
+// alto para que la lista no dé saltos al desplazarse.
+const mapaEnEspera = {
+    position: 'absolute',
+    inset: 0,
+    background: 'var(--ion-color-light, #eee)',
+};
 const mapStyle = { position: 'absolute', inset: 0 };
 const badgeWrap = { position: 'absolute', top: 8, right: 8 };
 const chipsWrap = {
@@ -75,6 +83,12 @@ const MecateCard = ({ parcela }) => {
         router.push('/map', 'root', 'replace');
     };
 
+    // Un MapView por tarjeta es un contexto WebGL por tarjeta, y el
+    // navegador solo aguanta unos pocos: pasado el tope mata los viejos y
+    // la consola se llena de "WebGL context was lost". Montando solo los
+    // que se ven, el número de contextos deja de crecer con la lista.
+    const [refMapa, mapaVisible] = useVisibleEnPantalla();
+
     const abrirOpciones = () =>
         presentActionSheet({
             header: parcela.nombre,
@@ -89,14 +103,18 @@ const MecateCard = ({ parcela }) => {
     return (
         <IonCard style={{ marginBottom: 22 }}>
             {/* Ubicación de la parcela (mini-mapa) */}
-            <div style={mapWrap}>
-                <MapView
-                    center={parcela.coords}
-                    zoom={11}
-                    interactive={false}
-                    precipitacionMm={parcela.precipitacionMm}
-                    style={mapStyle}
-                />
+            <div style={mapWrap} ref={refMapa}>
+                {mapaVisible ? (
+                    <MapView
+                        center={parcela.coords}
+                        zoom={11}
+                        interactive={false}
+                        precipitacionMm={parcela.precipitacionMm}
+                        style={mapStyle}
+                    />
+                ) : (
+                    <div style={mapaEnEspera} aria-hidden="true" />
+                )}
                 <div style={badgeWrap}>
                     <IonBadge color="dark">#{parcela.id.split('-')[1]}</IonBadge>
                 </div>
