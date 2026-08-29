@@ -48,6 +48,7 @@ import {
 import MapView from './MapView';
 import RiegoMedidoPanel from './RiegoMedidoPanel';
 import LimiteDeError from './LimiteDeError';
+import QueEsEsto from './QueEsEsto';
 import { colorDeCultivoId } from '../utils/cultivos';
 import MetodoPorCultivoPanel from './MetodoPorCultivoPanel';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
@@ -455,16 +456,19 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                             <IonItem>
                                 <IonIcon slot="start" icon={waterOutline} color="primary" />
                                 <IonLabel>Déficit hídrico</IonLabel>
+                                <QueEsEsto clave="demanda" />
                                 <IonNote slot="end">{p.deficitM3Dia} m³/día</IonNote>
                             </IonItem>
                             <IonItem>
                                 <IonIcon slot="start" icon={trendingUpOutline} color="medium" />
                                 <IonLabel>Carga dinámica total (CDT)</IonLabel>
+                                <QueEsEsto clave="cdt" />
                                 <IonNote slot="end">{p.cdtM} m</IonNote>
                             </IonItem>
                             <IonItem>
                                 <IonIcon slot="start" icon={sunnyOutline} color="warning" />
                                 <IonLabel>HSP promedio</IonLabel>
+                                <QueEsEsto clave="hsp" />
                                 <IonNote slot="end">{(hspCalculado ?? parcela.hsp) != null ? `${hspCalculado ?? parcela.hsp} h/día` : 'Sin dato'}</IonNote>
                             </IonItem>
                             {/* Precipitación de temporada de lluvias — el mismo dato
@@ -513,6 +517,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                             <IonItem>
                                 <IonIcon slot="start" icon={flashOutline} color="warning" />
                                 <IonLabel>Potencia fotovoltaica</IonLabel>
+                                <QueEsEsto clave="kwp" />
                                 <IonNote slot="end">{p.potenciaFvKwp} kWp</IonNote>
                             </IonItem>
                             <IonItem>

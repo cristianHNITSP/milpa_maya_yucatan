@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import useBreakpoint from '../hooks/useBreakpoint';
 import './DiagramaSistema.css';
+import QueEsEsto from './QueEsEsto';
+
+// Las tres partes, con la clave de su explicación en data/explicaciones.js.
+// La frase corta va aquí porque es parte del dibujo; el texto largo, allá,
+// donde lo puede corregir quien sabe de riego sin tocar React.
+const PARTES = [
+    { n: 1, clave: 'paneles', frase: 'El sol pega en los paneles y hace la corriente' },
+    { n: 2, clave: 'bomba', frase: 'La bomba, metida en el pozo, sube el agua' },
+    { n: 3, clave: 'mangueras', frase: 'El agua sale por las mangueras y riega tu milpa' },
+];
 
 /**
  * Cómo funciona un sistema de riego solar, dibujado.
@@ -320,19 +330,23 @@ const DiagramaSistema = () => {
 
             {/* Las frases. `aria-hidden`: el `<desc>` del SVG ya cuenta lo mismo
                 seguido, y un lector de pantalla lo diría dos veces. */}
-            <figcaption className="diagrama__pies" aria-hidden="true">
-                <p className="diagrama__pie">
-                    <span className="diagrama__n">1</span>
-                    El sol pega en los paneles y hace la corriente
-                </p>
-                <p className="diagrama__pie">
-                    <span className="diagrama__n">2</span>
-                    La bomba, metida en el pozo, sube el agua
-                </p>
-                <p className="diagrama__pie">
-                    <span className="diagrama__n">3</span>
-                    El agua sale por las mangueras y riega tu milpa
-                </p>
+            {/* Cada frase abre su explicación.
+                El dibujo dice CÓMO encajan las tres partes; tocar una dice
+                QUÉ es y para qué sirve saberlo. Sin eso, el diagrama se
+                entiende como estampa y no como algo que se pueda preguntar.
+
+                `aria-hidden` se quitó: ahora hay botones aquí y esconderlos
+                del lector de pantalla los dejaría inalcanzables. La
+                repetición con el `<desc>` del SVG se evita marcando el
+                texto de la frase, no el bloque entero. */}
+            <figcaption className="diagrama__pies">
+                {PARTES.map(({ n, clave, frase }) => (
+                    <p className="diagrama__pie" key={clave}>
+                        <span className="diagrama__n" aria-hidden="true">{n}</span>
+                        <span aria-hidden="true">{frase}</span>
+                        <QueEsEsto clave={clave} />
+                    </p>
+                ))}
             </figcaption>
         </figure>
     );
