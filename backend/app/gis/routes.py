@@ -193,28 +193,50 @@ def listar_parcelas():
 
     incluir_esquinas = request.args.get("esquinas") == "1"
 
-    # El trazado del riego de cada parcela, para que la vista previa dibuje
-    # los aspersores y las cintas sin volver a dimensionar. UNA consulta
-    # para toda la página, no una por tarjeta: con la lista paginada de diez
-    # en diez, hacerlo dentro del bucle serían diez viajes a la base para
-    # pintar diez recuadros.
+    # El proyecto dimensionado de cada parcela: el trazado para dibujar la
+    # vista previa, y el RESULTADO para que la tarjeta pueda decir lo que
+    # costó.
+    #
+    # Lo segundo faltaba y era el defecto: `parcelasGuardadas.js` dejaba
+    # `propuesta` en `undefined` porque nadie se la mandaba, así que una
+    # parcela con su proyecto calculado y guardado seguía diciendo "Falta
+    # dimensionar" — y al lado, el chip de estado decía "Dimensionado". Dos
+    # cosas contradictorias en la misma tarjeta.
+    #
+    # UNA consulta para toda la página, no una por tarjeta: con la lista
+    # paginada de diez en diez, hacerlo dentro del bucle serían diez viajes
+    # a la base para pintar diez recuadros.
     from app.calculos.models import ProyectoDimensionamiento
     ids = [p.id for p in parcelas]
-    trazados = {}
+    proyectos = {}
     if ids:
-        trazados = {
-            pr.parcela_id: pr.trazado
+        proyectos = {
+            pr.parcela_id: pr
             for pr in ProyectoDimensionamiento.query
             .filter(ProyectoDimensionamiento.parcela_id.in_(ids),
-                    ProyectoDimensionamiento.deleted_at.is_(None),
-                    ProyectoDimensionamiento.trazado.isnot(None))
+                    ProyectoDimensionamiento.deleted_at.is_(None))
             .all()
         }
 
     salida = []
     for p in parcelas:
         d = p.to_dict(incluir_celdas=True, incluir_esquinas=incluir_esquinas)
-        d["trazado"] = trazados.get(p.id)
+        pr = proyectos.get(p.id)
+        d["trazado"] = pr.trazado if pr else None
+        # `None` cuando no se ha dimensionado nunca. La pantalla distingue
+        # eso de `estado == 'obsoleto'`, que es "se dimensionó y dejó de
+        # valer porque cambió el trazo" — son situaciones distintas y piden
+        # mensajes distintos.
+        d["propuesta"] = {
+            "proyecto_id": pr.id,
+            "estado": pr.estado_proyecto,
+            "costo_total_mxn": float(pr.costo_total_mxn) if pr.costo_total_mxn is not None else None,
+            "num_paneles": pr.num_paneles,
+            "potencia_fv_kwp": float(pr.potencia_fv_kwp) if pr.potencia_fv_kwp is not None else None,
+            "deficit_m3_dia": float(pr.deficit_m3_dia) if pr.deficit_m3_dia is not None else None,
+            "cdt_m": float(pr.cdt_m) if pr.cdt_m is not None else None,
+            "actualizado_en": pr.updated_at.isoformat() if pr.updated_at else None,
+        } if pr else None
         salida.append(d)
     return jsonify({"parcelas": salida, "meta": meta}), 200
 
