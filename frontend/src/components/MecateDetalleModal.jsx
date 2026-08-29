@@ -14,6 +14,8 @@ import {
     IonItem,
     IonLabel,
     IonNote,
+    IonSegment,
+    IonSegmentButton,
     IonChip,
     IonBadge,
     IonToggle,
@@ -38,6 +40,7 @@ import {
     saveOutline,
     checkmarkCircle,
     alertCircleOutline,
+    checkmarkCircleOutline,
     trashOutline,
     openOutline,
     callOutline,
@@ -45,6 +48,7 @@ import {
 import MapView from './MapView';
 import RiegoMedidoPanel from './RiegoMedidoPanel';
 import LimiteDeError from './LimiteDeError';
+import { colorDeCultivoId } from '../utils/cultivos';
 import MetodoPorCultivoPanel from './MetodoPorCultivoPanel';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva } from '../utils/lluviaEstilo';
@@ -87,6 +91,21 @@ function avisosDelReparto(parcela) {
         .filter(Boolean);
 }
 
+// Cómo se llama cada juego de supuestos para quien no lo calculó.
+// 'neutro' y 'estudio' son los nombres internos y no dicen nada; lo que
+// importa es qué margen deja cada uno.
+const ETIQUETA_ESCENARIO = {
+    neutro: 'Prudente',
+    estudio: 'Optimista',
+};
+
+const EXPLICACION_ESCENARIO = {
+    neutro: 'Supone poca lluvia aprovechable y paneles con polvo. Pide un '
+        + 'sistema con margen: si falla algo, sigue alcanzando.',
+    estudio: 'Los supuestos del estudio de Valladolid: más lluvia útil y '
+        + 'paneles limpios. Sale más barato, y deja menos margen.',
+};
+
 const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
     const [presentAlert] = useIonAlert();
     // Preferencia GLOBAL (utils/lluviaEstilo.js) — este interruptor prende o
@@ -108,6 +127,13 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
     // (el backend no trae el detalle del último proyecto en la lista de
     // parcelas); recalcular es gratis y siempre da el dato más fresco.
     const [resultadoCrudo, setResultadoCrudo] = useState(null);
+    // Cuál de los dos juegos de supuestos se está mirando. `null` = el que
+    // vino por omisión.
+    //
+    // El backend devuelve los DOS completos en `escenarios` y el frontend
+    // se quedaba con uno, así que no había forma de ver el otro sin volver
+    // a calcular. Alternar aquí no pide nada al servidor.
+    const [escenarioVisto, setEscenarioVisto] = useState(null);
     const [calculando, setCalculando] = useState(false);
     const [guardando, setGuardando] = useState(false);
     const [guardado, setGuardado] = useState(false);
@@ -124,11 +150,28 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
 
     if (!parcela) return null;
     // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
-    const p = resultadoCrudo ? resultadoAPropuesta(resultadoCrudo) : parcela.propuesta;
-    const { hsp: hspCalculado, precipitacionMm: precipitacionCalculada } = resultadoCrudo
-        ? resumenClimaticoDe(resultadoCrudo)
+    // El resultado que se está MIRANDO. Con `escenarioVisto` puesto se
+    // toma ese de `escenarios`; si no existe (un backend viejo, o un solo
+    // escenario), se cae al que vino — nunca a nada.
+    const crudoVisto = (escenarioVisto && resultadoCrudo?.escenarios?.[escenarioVisto])
+        || resultadoCrudo;
+    const p = crudoVisto ? resultadoAPropuesta(crudoVisto) : parcela.propuesta;
+    const { hsp: hspCalculado, precipitacionMm: precipitacionCalculada } = crudoVisto
+        ? resumenClimaticoDe(crudoVisto)
         : { hsp: null, precipitacionMm: null };
     const hectareas = (parcela.areaM2 / 10000).toFixed(2);
+    // Los ids de lo que la propuesta USA, para poder marcarlos en la lista
+    // de compatibles. Sin esto, un equipo caro de la lista parecía el
+    // precio del sistema.
+    // Los escenarios que el servidor calculó, y cuál se mira.
+    const escenariosDisponibles = Object.keys(resultadoCrudo?.escenarios ?? {});
+    const escenarioActual = escenarioVisto
+        ?? crudoVisto?.supuestos?.escenario
+        ?? escenariosDisponibles[0];
+
+    const idsElegidos = new Set(
+        (p?.componentes ?? []).map((c) => c?.producto?.id).filter((v) => v != null),
+    );
     // Sin cupo SOLO si esta parcela no tiene ya el suyo: redimensionar
     // reemplaza el proyecto existente, no crea uno nuevo, así que el tope
     // no debe estorbar a quien solo quiere recalcular lo que ya tenía.
@@ -140,6 +183,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
         try {
             const resultado = await dimensionarParcela(parcela);
             setResultadoCrudo(resultado);
+            // Vuelta al escenario por omisión: el que se estaba mirando
+            // pertenecía al cálculo anterior y puede ni existir en el nuevo.
+            setEscenarioVisto(null);
             setGuardado(false);
         } catch (err) {
             setError(err.data?.error || err.message || 'No se pudo calcular el dimensionamiento.');
@@ -264,11 +310,41 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                     <IonListHeader>
                         <IonLabel>Parcela</IonLabel>
                     </IonListHeader>
-                    <IonItem>
-                        <IonIcon slot="start" icon={leafOutline} color="success" />
-                        <IonLabel>Cultivo</IonLabel>
-                        <IonNote slot="end">{parcela.cultivo}</IonNote>
-                    </IonItem>
+                    {/* TODOS los cultivos, con su superficie y su riego.
+                        Antes decía `parcela.cultivo`, que es solo el
+                        DOMINANTE —el de más mecates, guardado para las
+                        vistas que enseñan uno—: una parcela con maíz,
+                        frijol y calabaza decía "Maíz / Milpa" y no había
+                        forma de saber que había más. En el detalle, que es
+                        donde se va a mirar, eso es esconder la mitad.
+
+                        Sin reparto (parcela sin mecates pintados) se cae al
+                        dominante, que es lo único que hay. */}
+                    {(parcela.reparto?.length ?? 0) > 0 ? (
+                        parcela.reparto.map((c, i) => (
+                            <IonItem key={c.cultivo_id}>
+                                <IonIcon
+                                    slot="start"
+                                    icon={leafOutline}
+                                    style={{ color: colorDeCultivoId(c.cultivo_id) }}
+                                />
+                                <IonLabel className="ion-text-wrap">
+                                    {i === 0 ? 'Cultivos' : '\u00A0'}
+                                    <IonNote> {c.nombre}</IonNote>
+                                </IonLabel>
+                                <IonNote slot="end">
+                                    {c.area_ha != null ? `${c.area_ha.toFixed(3)} ha` : ''}
+                                    {c.metodo_riego ? ` · ${c.metodo_riego}` : ''}
+                                </IonNote>
+                            </IonItem>
+                        ))
+                    ) : (
+                        <IonItem>
+                            <IonIcon slot="start" icon={leafOutline} color="success" />
+                            <IonLabel>Cultivo</IonLabel>
+                            <IonNote slot="end">{parcela.cultivo}</IonNote>
+                        </IonItem>
+                    )}
                     <IonItem>
                         <IonIcon slot="start" icon={locationOutline} color="primary" />
                         <IonLabel>Municipio</IonLabel>
@@ -346,6 +422,36 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                             <IonListHeader>
                                 <IonLabel>Propuesta de dimensionamiento</IonLabel>
                             </IonListHeader>
+
+                            {/* Con qué supuestos. Los dos vienen ya
+                                calculados del servidor, así que alternar no
+                                pide nada — y no es un detalle menor: la
+                                diferencia entre ser prudente y ser optimista
+                                con la lluvia útil y la suciedad de los
+                                paneles vale un panel de cinco. Verla es lo
+                                que permite decidir cuánto margen se quiere. */}
+                            {escenariosDisponibles.length > 1 && (
+                                <>
+                                    <IonItem lines="none">
+                                        <IonSegment
+                                            value={escenarioActual}
+                                            onIonChange={(e) => setEscenarioVisto(e.detail.value)}
+                                        >
+                                            {escenariosDisponibles.map((clave) => (
+                                                <IonSegmentButton key={clave} value={clave}>
+                                                    <IonLabel>{ETIQUETA_ESCENARIO[clave] ?? clave}</IonLabel>
+                                                </IonSegmentButton>
+                                            ))}
+                                        </IonSegment>
+                                    </IonItem>
+                                    <IonItem lines="full">
+                                        <IonNote className="ion-text-wrap">
+                                            {EXPLICACION_ESCENARIO[escenarioActual]
+                                                ?? 'Otro juego de supuestos.'}
+                                        </IonNote>
+                                    </IonItem>
+                                </>
+                            )}
                             <IonItem>
                                 <IonIcon slot="start" icon={waterOutline} color="primary" />
                                 <IonLabel>Déficit hídrico</IonLabel>
@@ -546,11 +652,21 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                             <IonListHeader>
                                 <IonLabel>Equipos que cumplen</IonLabel>
                             </IonListHeader>
+                            {/* El texto decía "el sistema no elige por ti", y
+                                no era cierto: la propuesta de arriba usa UNO
+                                de estos. Con la lista sin marcar, ver un
+                                GRUNDFOS de $45,630 al lado de un total de
+                                $21,033 no cuadra por ninguna parte —
+                                reportado tal cual. Ahora se dice cuál se
+                                eligió y por qué, y las demás quedan como lo
+                                que son: alternativas. */}
                             <IonItem lines="full">
                                 <IonNote className="ion-text-wrap">
-                                    Con los datos de tu parcela, estos equipos cubren lo que
-                                    necesitas. El sistema no elige por ti: compara precio y
-                                    disponibilidad, y confírmalo con tu técnico.
+                                    Todos estos cubren lo que tu parcela necesita.
+                                    La propuesta usa <strong>el más barato que
+                                    cumple</strong> — va marcado. Los demás son
+                                    alternativas: su precio NO es el de tu
+                                    sistema, es lo que costaría cambiarlo por ese.
                                 </IonNote>
                             </IonItem>
                             {[
@@ -562,10 +678,32 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                                     <IonLabel className="ion-text-wrap">
                                         <h3>{titulo} <IonNote>({lista.length})</IonNote></h3>
                                         <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                            {lista.map((x) => (
-                                                <div key={`${x.id}-${x.modelo}`} style={{ display: 'flex', gap: 8 }}>
+                                            {lista.map((x) => {
+                                                const elegido = idsElegidos.has(x.id);
+                                                return (
+                                                <div
+                                                    key={`${x.id}-${x.modelo}`}
+                                                    style={{
+                                                        display: 'flex', gap: 8, alignItems: 'center',
+                                                        fontWeight: elegido ? 600 : 400,
+                                                        // Las alternativas se atenúan: siguen
+                                                        // legibles, pero dejan de competir con
+                                                        // la elegida por la mirada.
+                                                        opacity: elegido ? 1 : 0.62,
+                                                    }}
+                                                >
+                                                    {elegido && (
+                                                        <IonIcon
+                                                            icon={checkmarkCircleOutline}
+                                                            color="success"
+                                                            aria-label="El que usa tu propuesta"
+                                                        />
+                                                    )}
                                                     <span style={{ flex: 1, minWidth: 0 }}>
                                                         {x.marca} {x.modelo}
+                                                        {elegido && (
+                                                            <IonNote> · el de tu propuesta</IonNote>
+                                                        )}
                                                     </span>
                                                     {x.precio_referencia_mxn != null && (
                                                         <span className="mono" style={{ whiteSpace: 'nowrap' }}>
@@ -573,7 +711,8 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                                                         </span>
                                                     )}
                                                 </div>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
                                     </IonLabel>
                                 </IonItem>

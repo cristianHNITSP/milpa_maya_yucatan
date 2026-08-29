@@ -84,14 +84,22 @@ export async function dimensionarParcela(parcela) {
         params.set('lat', lat);
     }
 
-    const { simulacion, comparacion } = await apiFetch(
+    const { simulacion, comparacion, escenarios } = await apiFetch(
         `/api/calculos/dimensionar?${params}`,
     );
     // El contraste con el otro juego de supuestos viaja pegado al
     // resultado: la diferencia entre ser prudente y ser optimista vale un
     // panel de cinco, y esconderla detrás de un número solo es esconder la
     // incertidumbre en vez de nombrarla.
-    return comparacion ? { ...simulacion, comparacion } : simulacion;
+    //
+    // `escenarios` trae los DOS completos, no solo la comparación. El
+    // backend ya los devolvía y el frontend se quedaba con uno, así que
+    // alternar obligaba a pedir de nuevo lo que ya estaba en la mano.
+    return {
+        ...simulacion,
+        ...(comparacion ? { comparacion } : {}),
+        escenarios: escenarios ?? null,
+    };
 }
 
 /** Persiste un resultado ya calculado (el objeto que devuelve
