@@ -76,3 +76,31 @@ DIAS_MES: int = 30
 # disparate. No afecta a la ELECCIÓN —que ya toma la más barata que cumple—
 # solo a lo que se enseña como alternativa.
 HOLGURA_MAXIMA: float = 2.5
+
+# Cuánto más caro puede ser un equipo para seguir siendo una ALTERNATIVA.
+#
+# `HOLGURA_MAXIMA` acota lo sobredimensionado; esto acota lo desproporcionado
+# en precio, que no es lo mismo. Un panel de 465 W entra de sobra en las
+# reglas técnicas, pero si cuesta $45,521 frente a los $2,805 del elegido, el
+# arreglo pasa de $5,611 a $136,565 — veinticuatro veces.
+#
+# Enseñarlo como "alternativa" es una broma, y de las que hacen desconfiar
+# del documento entero: quien lo lee no sabe si el sistema le va a costar
+# 21 mil o 136 mil.
+#
+# Se compara el COSTO DEL CONJUNTO y no el precio unitario, porque es lo que
+# de verdad se paga: un panel caro pero muy potente puede salir a cuenta si
+# hacen falta menos. Tres veces deja sitio a la marca de prestigio o al
+# equipo con mejor garantía, sin llegar al disparate.
+HOLGURA_COSTO: float = 3.0
+
+# Cuántas alternativas enseñar por tipo de equipo.
+#
+# El documento listaba las 20 que pasan el filtro, y una lista de veinte no
+# se compara: se hojea. Ocupaba una página entera de paneles y empujaba el
+# resto del documento sin ayudar a decidir nada.
+#
+# Seis es lo que cabe de un vistazo, y como la lista viene ordenada por lo
+# que cuesta el CONJUNTO, las seis primeras son las que de verdad compiten
+# con la elegida. Quien quiera el catálogo completo lo tiene en la app.
+MAX_ALTERNATIVAS: int = 6

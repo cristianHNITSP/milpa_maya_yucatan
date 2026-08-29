@@ -68,6 +68,35 @@ calculos_bp = Blueprint("calculos", __name__)
 # el suyo, no crea uno nuevo (ver `guardar_proyecto`).
 # ─────────────────────────────────────────────────────────────
 
+def _materiales_de_riego(distribucion: dict) -> list[dict]:
+    """Qué se compra para regar, por método.
+
+    Una lista y no un dict porque una parcela puede llevar DOS métodos —el
+    riego mixto— y entonces hay aspersores y cinta a la vez, cada uno con
+    su cantidad. Aplanar eso a un solo bloque perdería justo lo que hay que
+    ir a comprar.
+    """
+    if not distribucion:
+        return []
+    partes = distribucion.get("partes") or {distribucion.get("metodo"): distribucion}
+    salida = []
+    for clave, parte in partes.items():
+        if not parte:
+            continue
+        salida.append({
+            "metodo": clave,
+            # Aspersión cuenta PIEZAS y su marco; goteo, METROS de cinta y
+            # la separación entre líneas. No son la misma unidad y forzarlas
+            # a una sola las volvería incomparables.
+            "piezas": parte.get("piezas"),
+            "marco_m": parte.get("marco_m"),
+            "metros": parte.get("metros_comprados"),
+            "separacion_m": parte.get("separacion_cintas_m"),
+            "sectores": parte.get("sectores"),
+        })
+    return salida
+
+
 def _tope_de_proyectos(usuario_id, parcela_id):
     """`None` si cabe; si no, la respuesta 409 lista para devolver."""
     from app.data import MAX_PROYECTOS_POR_USUARIO
@@ -576,6 +605,25 @@ def guardar_proyecto():
         proyecto.controlador_id = seleccion.get("controlador", {}).get("id") if seleccion.get("controlador") else None
         proyecto.costo_total_mxn = seleccion.get("costo_total_mxn")
         proyecto.costos = seleccion.get("costos")
+        # Las cantidades detrás de cada partida, para que el documento
+        # pueda decir de qué se compone y no solo cuánto suma.
+        cond = resultado.get("conduccion") or {}
+        estr = resultado.get("estructura") or {}
+        dist = resultado.get("distribucion") or {}
+        proyecto.materiales = {
+            "conduccion": {
+                "metros": cond.get("metros_comprados"),
+                "diametro_mm": cond.get("diametro_interior_mm"),
+                "tramos": cond.get("tramos"),
+            },
+            "estructura": {
+                "metros": estr.get("metros_comprados"),
+                "piezas": estr.get("piezas"),
+                "area_m2": estr.get("area_total_m2"),
+            },
+            "riego": _materiales_de_riego(dist),
+            "sectores": dist.get("sectores"),
+        }
         # El GeoJSON del riego, tal como salió de ESTE cálculo. Se guarda
         # para que la vista previa de Mis Parcelas lo dibuje sin volver a
         # correr el motor por cada tarjeta de la lista.
