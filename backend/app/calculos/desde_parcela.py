@@ -17,7 +17,7 @@ from __future__ import annotations
 from app import data as _d
 
 from app import db
-from app.parcelas.models import Cultivo, Parcela, ParcelaCelda
+from app.parcelas.models import Cultivo, Parcela
 
 
 def kc_ponderado(parcela: Parcela) -> tuple[float | None, Cultivo | None]:
@@ -30,17 +30,21 @@ def kc_ponderado(parcela: Parcela) -> tuple[float | None, Cultivo | None]:
     número y no uno inventado.
 
     Devuelve además el cultivo DOMINANTE —el de más superficie—, que es de
-    donde salen las etapas fenológicas: repartir el ciclo entre dos
-    cultivos con calendarios distintos daría una curva que no es la de
-    ninguno de los dos.
+    donde salen las etapas fenológicas cuando el cálculo usa un solo Kc.
+
+    ── Por qué esto ahora es un envoltorio ─────────────────────────────
+
+    Antes agregaba por su cuenta, fila a fila. Ahora se apoya en
+    `reparto.reparto_por_cultivo`, que hace la misma suma en Postgres.
+    No es solo por eficiencia: eran DOS agregaciones sobre los mismos
+    datos, y dos caminos hacia el mismo número acaban divergiendo. Este
+    se conserva porque la API y el frontend lo consumen; el que manda es
+    el otro.
     """
-    celdas = (
-        db.session.query(ParcelaCelda.cultivo_id, ParcelaCelda.area_m2)
-        .filter(ParcelaCelda.parcela_id == parcela.id,
-                ParcelaCelda.cultivo_id.isnot(None))
-        .all()
-    )
-    if not celdas:
+    from app.calculos.reparto import kc_medio_ponderado, reparto_por_cultivo
+
+    reparto = reparto_por_cultivo(parcela)
+    if not reparto:
         # Sin reparto por mecate, el cultivo de la parcela entera.
         if parcela.cultivo_id:
             cultivo = db.session.get(Cultivo, parcela.cultivo_id)
@@ -48,27 +52,10 @@ def kc_ponderado(parcela: Parcela) -> tuple[float | None, Cultivo | None]:
                 return float(cultivo.kc_medio), cultivo
         return None, None
 
-    cultivos = {
-        c.id: c for c in Cultivo.query.filter(
-            Cultivo.id.in_({cid for cid, _ in celdas})).all()
-    }
-    acumulado = 0.0
-    superficie = 0.0
-    por_cultivo: dict[int, float] = {}
-    for cultivo_id, area in celdas:
-        cultivo = cultivos.get(cultivo_id)
-        area = float(area or 0)
-        if cultivo is None or cultivo.kc_medio is None or area <= 0:
-            continue
-        acumulado += float(cultivo.kc_medio) * area
-        superficie += area
-        por_cultivo[cultivo_id] = por_cultivo.get(cultivo_id, 0.0) + area
-
-    if superficie <= 0:
-        return None, None
-
-    dominante = cultivos.get(max(por_cultivo, key=por_cultivo.get))
-    return round(acumulado / superficie, 4), dominante
+    # `reparto_por_cultivo` ya devuelve de mayor a menor superficie, así
+    # que el dominante es el primero.
+    dominante = db.session.get(Cultivo, reparto[0].cultivo_id)
+    return kc_medio_ponderado(reparto), dominante
 
 
 def etapas_de(cultivo: Cultivo | None) -> dict | None:
