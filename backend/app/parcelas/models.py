@@ -303,6 +303,22 @@ class Parcela(db.Model):
             coords = coords[:-1]
         return [[x, y] for x, y in coords]
 
+    def _punto_equipo_lnglat(self):
+        """[lng, lat] o None. Mismo formato que `centroide`.
+
+        Tolera que el atributo sea todavía la cadena EWKT —recién asignado
+        y antes del refresco— en vez de reventar: se sirve en cada GET de
+        la lista y no puede tumbarla por una escritura a medio camino.
+        """
+        if self.punto_equipo is None:
+            return None
+        from geoalchemy2.shape import to_shape
+        try:
+            p = to_shape(self.punto_equipo)
+        except Exception:
+            return None
+        return [p.x, p.y]
+
     def to_dict(self, incluir_celdas: bool = False, incluir_esquinas: bool = False) -> dict:
         data = {
             "id": self.id,
@@ -326,6 +342,7 @@ class Parcela(db.Model):
             "municipio_id": self.municipio_id,
             "municipio": self.municipio.nomgeo if self.municipio else None,
             "centroide": self._centroide_lnglat(),
+            "punto_equipo": self._punto_equipo_lnglat(),
             "vertices": self._vertices_lnglat(),
             "area_m2": float(self.area_m2) if self.area_m2 else None,
             "perimetro_m": float(self.perimetro_m) if self.perimetro_m else None,
