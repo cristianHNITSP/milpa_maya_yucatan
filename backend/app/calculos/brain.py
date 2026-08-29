@@ -164,7 +164,9 @@ def dimensionar_proyecto(
     """Dimensionamiento completo: agronomía → mes crítico → ingeniería → equipo.
 
     `escenario` elige el juego de parámetros ('neutro' o 'estudio', ver
-    calculos/parametros.py). `fraccion_riego` es el criterio de riego: 1.0
+    calculos/parametros.py). `fraccion_riego` es el PRODUCTO de las dos
+    fracciones que decide la parcela —la mojada, que es física, por la de
+    auxilio, que es manejo— resuelto en `desde_parcela.contexto`: 1.0
     repone todo el déficit, menos es riego de auxilio.
 
     Los tres últimos describen la conducción de la parcela. Sin ellos se

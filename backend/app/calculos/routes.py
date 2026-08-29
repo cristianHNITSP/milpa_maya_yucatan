@@ -321,6 +321,14 @@ def dimensionar():
                     # 'bd' o 'respaldo': si algún día sale 'respaldo' es que
                     # ese método no está dado de alta y conviene sembrarlo.
                     "origen": metodo.get("origen"),
+                    # Las DOS fracciones por separado, porque se multiplican
+                    # y son cosas distintas: la mojada es física (qué parte
+                    # de la superficie moja el goteo) y la de auxilio es una
+                    # decisión de manejo. `fraccion_riego` en `supuestos` es
+                    # el producto de las dos.
+                    "fraccion_mojada": de_parcela.get("fraccion_mojada"),
+                    "fraccion_auxilio": de_parcela.get("fraccion_auxilio"),
+                    "origen_fraccion": de_parcela.get("origen_fraccion_riego"),
                 },
             },
         }), 200
