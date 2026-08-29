@@ -94,12 +94,22 @@ function mensajeDeError(err, respaldo) {
 }
 
 /** Salió bien. Corto, en pasado y diciendo QUÉ pasó, no "Listo". */
-export async function avisoOk(mensaje) {
+export async function avisoOk(mensaje, accion = null) {
+    // `accion` = { texto, onClick } para un deshacer al lado del mensaje.
+    //
+    // Va AQUÍ y no en cada pantalla porque el deshacer solo sirve mientras
+    // el aviso está a la vista: si cada quien lo montara por su cuenta,
+    // acabaría habiendo dos duraciones distintas para lo mismo y un botón
+    // que desaparece antes de que dé tiempo a leerlo. Con acción el aviso
+    // dura más —hay algo que decidir, no solo que leer.
     const t = await toastController.create({
         message: mensaje,
-        duration: DURACION_OK,
+        duration: accion ? DURACION_OK * 2 : DURACION_OK,
         position: 'bottom',
         color: 'success',
+        buttons: accion
+            ? [{ text: accion.texto, role: 'info', handler: accion.onClick }]
+            : undefined,
     });
     await t.present();
 }

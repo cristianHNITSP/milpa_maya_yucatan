@@ -1,7 +1,7 @@
 import uuid as _uuid
 from datetime import datetime, timezone
 
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app import db
 
@@ -75,6 +75,16 @@ class ProyectoDimensionamiento(db.Model):
     # `reporte.leido_en`: un aviso que solo vive en el evento del socket
     # se pierde si la app estaba cerrada.
     visto_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    # El GeoJSON de dónde va cada emisor y cada pieza del equipo, tal como
+    # salió del dimensionado que se guardó.
+    #
+    # Se PERSISTE en vez de recalcularse porque la vista previa de Mis
+    # Parcelas lo necesita para cada tarjeta de la lista: rehacerlo al vuelo
+    # sería correr el motor entero —balance, Darcy, selección— una vez por
+    # parcela solo para dibujar. Y además sería MENTIRA: enseñaría un
+    # trazado con los precios y el catálogo de hoy, no el del proyecto que
+    # el agricultor guardó.
+    trazado = db.Column(JSONB, nullable=True)
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     parcela = db.relationship("Parcela")

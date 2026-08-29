@@ -846,12 +846,48 @@ const PintorMecates = ({
     useEffect(() => {
         if (!mapa) return undefined;
         let cancelado = false;
+        // Una sola vez: el ResizeObserver de abajo reintenta hasta que la
+        // caja tiene tamaño, pero no debe re-encuadrar cada vez que el
+        // usuario gire el aparato a mitad del reparto.
+        let configurado = false;
         let controlNav = null;
         const zoomMinAntes = mapa.getMinZoom();
         const zoomMaxAntes = mapa.getMaxZoom();
 
         const configurar = () => {
             if (cancelado) return;
+            // ── Nada de encuadrar sobre una caja de tamaño cero ──────────
+            //
+            // Al EDITAR se llega desde Mis Parcelas con `router.push('/map')`
+            // y el modal se abre de inmediato: el lienzo puede estar todavía
+            // oculto por el router de Ionic, y entonces mide 0x0.
+            //
+            // `fitBounds` calcula el zoom a partir del tamaño del
+            // contenedor, así que con 0x0 devuelve -Infinity. Eso solo sería
+            // feo si acabara ahí, pero DOS LÍNEAS DESPUÉS ese zoom se usa
+            // para fijar el rango:
+            //
+            //     setMinZoom(max(10, -Infinity - 0.75))  ->  10
+            //     setMaxZoom(min(22, -Infinity + 5))     ->  -Infinity
+            //
+            // maxZoom por debajo de minZoom deja el mapa ENCERRADO: se veía
+            // plano, sin relieve y sin responder al zoom, y solo se
+            // recomponía al girar o hacer zoom a mano —porque eso fuerza un
+            // resize de verdad—. Al cerrar, el `jumpTo` de vuelta de
+            // MapPage.jsx también salía recortado por ese rango, y el mapa
+            // principal quedaba en una posición que nadie había pedido.
+            //
+            // Así que se espera. El ResizeObserver de más abajo vuelve a
+            // llamar aquí en cuanto la caja tenga tamaño real.
+            const caja = mapa.getContainer();
+            if (!caja || caja.clientWidth <= 0 || caja.clientHeight <= 0) return;
+
+            // Y sin polígono no hay nada que encuadrar. Al editar, los
+            // vértices pueden llegar un render después de que el pintor se
+            // monte; encuadrar sobre una lista vacía da el mismo -Infinity
+            // por otro camino.
+            if (!Array.isArray(vertices) || vertices.length < 3) return;
+            configurado = true;
             // El portal (MapView.jsx::portalDestino) puede tardar un par de
             // cuadros en terminar de mover el lienzo Y redimensionarlo al
             // tamaño final del recuadro — `fitBounds` calcula el zoom en
@@ -889,9 +925,16 @@ const PintorMecates = ({
             // alejar de más) hasta -0.75 — acercar de más nunca pierde la
             // parcela de vista, solo la agranda, así que ahí hay más margen
             // sin castigar nada.
+            //
+            // `Number.isFinite` como último cinturón: si por cualquier otro
+            // camino el zoom saliera no finito, se deja el rango como
+            // estaba en vez de encerrar el mapa. Un rango de más es una
+            // molestia; un rango invertido lo deja inservible.
             const zoomIdeal = mapa.getZoom();
-            mapa.setMinZoom(Math.max(10, zoomIdeal - 0.75));
-            mapa.setMaxZoom(Math.min(22, zoomIdeal + 5));
+            if (Number.isFinite(zoomIdeal)) {
+                mapa.setMinZoom(Math.max(10, zoomIdeal - 0.75));
+                mapa.setMaxZoom(Math.min(22, zoomIdeal + 5));
+            }
 
             // `dragPan` de MapLibre se queda APAGADO siempre: el paneo lo
             // hace a mano el efecto de más arriba (`panBy`, tras mantener
@@ -973,11 +1016,24 @@ const PintorMecates = ({
         // Doble cuadro de margen: uno para que el portal termine de mover
         // el lienzo, otro para que su propio resize (MapView.jsx) asiente
         // el tamaño final antes de encuadrar sobre él.
+        //
+        // Los cuadros son una OPTIMISTA, no la garantía: en el camino de
+        // edición el lienzo puede tardar más en tener tamaño. Por eso
+        // `configurar` se protege sola y este ResizeObserver la vuelve a
+        // llamar cuando la caja cambia de verdad —que es la condición que
+        // de verdad importa— hasta que consiga encuadrar una vez.
         let id2 = null;
         const id1 = requestAnimationFrame(() => { id2 = requestAnimationFrame(configurar); });
 
+        const caja = mapa.getContainer();
+        const ro = caja ? new ResizeObserver(() => {
+            if (!configurado) configurar();
+        }) : null;
+        if (caja && ro) ro.observe(caja);
+
         return () => {
             cancelado = true;
+            ro?.disconnect();
             cancelAnimationFrame(id1);
             if (id2 != null) cancelAnimationFrame(id2);
             // Devolver el mapa TAL COMO estaba — sobrevive a este componente,
