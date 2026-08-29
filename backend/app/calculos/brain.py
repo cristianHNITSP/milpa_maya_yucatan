@@ -245,6 +245,10 @@ def dimensionar_proyecto(
     metodos_de_la_parcela = [metodo["clave"]]
     presion_riego_m = metodo["presion_m"]
     avisos_metodo: list[dict] = []
+    # {clave: aprovechamiento} de los métodos presentes. `None` mientras no
+    # haya reparto: entonces hay una sola técnica y la eficiencia global
+    # basta, que es el camino de siempre.
+    eficiencia_por_metodo: dict | None = None
     if reparto:
         from app.calculos.reparto import (
             avisos_de_metodo, eficiencia_ponderada, metodos_presentes)
@@ -256,11 +260,24 @@ def dimensionar_proyecto(
         # "no la impongo" —así lo lee la línea de arriba con su `or`— y
         # comparar contra None dejaba fuera justo el caso normal.
         if not parametros.get("eficiencia_riego"):
+            # Por cultivo: es lo que de verdad usa el balance.
+            eficiencia_por_metodo = {k: f["aprovechamiento"]
+                                     for k, f in fichas.items()}
+            # Y la media ponderada, SOLO para poder enseñar un número en
+            # `supuestos`. El cálculo no pasa por ella —pasar por ella era
+            # justo el defecto—, pero "¿con qué eficiencia se calculó
+            # esto?" necesita una respuesta y esta es la honesta.
             eta_mezcla = eficiencia_ponderada(
                 reparto, metodo["clave"],
                 {k: f["aprovechamiento"] for k, f in fichas.items()})
             if eta_mezcla is not None:
                 eficiencia_riego = eta_mezcla
+        # Con el escenario imponiendo la eficiencia (el del estudio pone
+        # 1.00 porque el informe no divide por ella), `eficiencia_por_metodo`
+        # se queda en None y manda la impuesta. Ese escenario existe para
+        # reproducir SU modelo: meterle la eficiencia por método sería
+        # corregirlo, y entonces ya no estaríamos contrastando lo que
+        # calcularon.
         # Dónde el método usado no le conviene al cultivo. No bloquea ni
         # cambia el cálculo: el agricultor sabe de su tierra más que la
         # tabla. Es para que la decisión sea suya y esté tomada a sabiendas.
@@ -349,6 +366,13 @@ def dimensionar_proyecto(
                     lluvia_efectiva=parametros["lluvia_efectiva"],
                     fraccion_riego=fraccion_riego,
                     fecha_siembra_defecto=fecha_siembra,
+                    # Cada cultivo divide por el aprovechamiento de SU
+                    # método. Con uno solo esto es el mismo número para
+                    # todos y nada cambia; con dos, promediar y dividir al
+                    # final daba 1.4 % de agua de menos — ver el bloque de
+                    # la desigualdad recíproca en `balance_por_cultivo`.
+                    eficiencia_por_metodo=eficiencia_por_metodo,
+                    metodo_defecto=metodo.get("clave") or tipo_riego,
                 )
                 # Derivado, solo para la respuesta: el cálculo nunca pasa
                 # por él. Si se usara como entrada volvería el sesgo.

@@ -13,10 +13,11 @@ from app.calculos.reparto import (
 from app.calculos.tuberia import distribucion_mixta
 
 
-def _cultivo(nombre, area_ha, metodo=None, sugerido=None, motivo=None):
+def _cultivo(nombre, area_ha, metodo=None, sugerido=None, motivo=None,
+             kc=1.0):
     return CultivoEnParcela(
         cultivo_id=abs(hash(nombre)) % 1000, clave=nombre.lower(),
-        nombre=nombre, area_ha=area_ha, kc_medio=1.0,
+        nombre=nombre, area_ha=area_ha, kc_medio=kc,
         metodo_riego_clave=metodo, metodo_sugerido_clave=sugerido,
         motivo_metodo=motivo)
 
@@ -119,3 +120,116 @@ def test_un_total_incompleto_no_se_presenta_como_completo():
     if mixto and mixto.get("metodo") == "mixto":
         assert mixto["sin_precio"] is True
         assert mixto["costo_mxn"] is None
+
+
+# ─────────────────────────────────────────────────────────────
+# La eficiencia va por cultivo, no promediada
+#
+# El defecto que esto fija: promediar los aprovechamientos por superficie
+# y dividir UNA vez al final. Está mal por la forma recíproca de la misma
+# desigualdad que ya mordió con el Kc:
+#
+#     Σ (Aᵢ·dᵢ / ηᵢ)  ≠  (Σ Aᵢ·dᵢ) / η̄
+#
+# y va siempre en el mismo sentido: dividir al final da MENOS agua de la
+# que hace falta. Medido, un 1.46 % de menos todos los meses — lo bastante
+# poco para no verlo mirando, que es justo por lo que había que medirlo.
+# ─────────────────────────────────────────────────────────────
+
+def _reparto_dos_metodos():
+    """El reparto real de la parcela de prueba, con sus Kc de verdad.
+
+    Los Kc importan para la magnitud del defecto: con dos cultivos de Kc
+    igual el desvío sale del 0.7 %, y con los de la milpa (maíz 1.20,
+    calabaza 1.00) del 1.4 %. El SIGNO no depende de nada — siempre es de
+    menos— pero fijar la cifra pide los números de la realidad.
+    """
+    return [
+        _cultivo("Maíz", 0.4, metodo="aspersion", kc=1.20),
+        _cultivo("Calabaza", 0.2, kc=1.00),     # hereda el de la parcela
+    ]
+
+
+def test_cada_cultivo_divide_por_la_eficiencia_de_su_metodo():
+    from app.calculos.engine import balance_por_cultivo
+
+    _, _, demanda, desglose = balance_por_cultivo(
+        130.0, 12.0, 4, _reparto_dos_metodos(),
+        eficiencia_riego=0.90, lluvia_efectiva=0.75,
+        eficiencia_por_metodo=APROV, metodo_defecto="goteo")
+
+    # Cada fila trae con qué se regó y qué aprovecha, para que su agua se
+    # pueda reproducir a mano desde el déficit y el área.
+    por_metodo = {c["nombre"]: c["metodo_riego"] for c in desglose}
+    assert por_metodo == {"Maíz": "aspersion", "Calabaza": "goteo"}
+    assert {c["nombre"]: c["eficiencia_riego"] for c in desglose} == {
+        "Maíz": 0.75, "Calabaza": 0.90}
+
+    a_mano = sum((c["deficit_mm"] / 1000.0) * (c["area_ha"] * 10_000.0)
+                 / c["eficiencia_riego"] for c in desglose)
+    assert demanda == pytest.approx(a_mano, abs=0.01)
+
+
+def test_promediar_la_eficiencia_daria_menos_agua():
+    """El defecto medido, con su cifra: no es un empate, es de menos."""
+    from app.calculos.engine import balance_por_cultivo
+
+    _, _, demanda, desglose = balance_por_cultivo(
+        130.0, 12.0, 4, _reparto_dos_metodos(),
+        eficiencia_riego=0.90, lluvia_efectiva=0.75,
+        eficiencia_por_metodo=APROV, metodo_defecto="goteo")
+
+    area = sum(c["area_ha"] for c in desglose)
+    eta_promedio = sum(c["area_ha"] * c["eficiencia_riego"]
+                       for c in desglose) / area
+    como_antes = sum((c["deficit_mm"] / 1000.0) * (c["area_ha"] * 10_000.0)
+                     for c in desglose) / eta_promedio
+
+    assert como_antes < demanda            # subdimensionaba, no sobredimensionaba
+    desvio = (como_antes - demanda) / demanda
+    # −1.42 % con el reparto de la parcela de prueba. El margen es para no
+    # atar la prueba al tercer decimal, no porque la cifra sea vaga.
+    assert -0.016 < desvio < -0.012
+
+
+def test_con_un_solo_metodo_no_cambia_nada():
+    """Paridad con el camino de siempre.
+
+    Es la mitad de la corrección: una parcela de una sola técnica —que son
+    casi todas— tiene que dar exactamente el mismo número que antes, o
+    esto no sería un arreglo sino un cambio de resultados.
+    """
+    from app.calculos.engine import balance_por_cultivo
+
+    reparto = [_cultivo("Maíz", 0.4), _cultivo("Calabaza", 0.2)]
+    argumentos = dict(eficiencia_riego=0.90, lluvia_efectiva=0.75)
+
+    _, _, sin_dict, _ = balance_por_cultivo(130.0, 12.0, 4, reparto, **argumentos)
+    _, _, con_dict, _ = balance_por_cultivo(
+        130.0, 12.0, 4, reparto,
+        eficiencia_por_metodo={"goteo": 0.90}, metodo_defecto="goteo",
+        **argumentos)
+
+    assert sin_dict == con_dict
+
+
+def test_el_escenario_que_impone_eficiencia_manda_sobre_el_metodo():
+    """Reproducir el estudio no es corregirlo.
+
+    El escenario 'estudio' fija la eficiencia en 1.00 porque el informe de
+    Valladolid no divide por ella. Meterle la eficiencia por método sería
+    arreglarle el modelo, y entonces ya no se estaría contrastando lo que
+    calcularon. Se comprueba en el motor, que es donde se decide.
+    """
+    from app.calculos.brain import dimensionar_proyecto
+    import inspect
+    assert "eficiencia_por_metodo" in inspect.signature(
+        __import__("app.calculos.engine", fromlist=["x"]).balance_por_cultivo
+    ).parameters
+    # El motor solo arma el dict cuando el escenario NO impone eficiencia.
+    fuente = inspect.getsource(dimensionar_proyecto)
+    i_guarda = fuente.index('if not parametros.get("eficiencia_riego")')
+    i_dict = fuente.index("eficiencia_por_metodo = {")
+    assert i_dict > i_guarda, (
+        "el dict por método debe construirse DENTRO de la guarda del "
+        "escenario, o el escenario del estudio dejaría de reproducirse")

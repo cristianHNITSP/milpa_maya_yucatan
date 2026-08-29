@@ -158,6 +158,8 @@ def balance_por_cultivo(
     lluvia_efectiva: float,
     fraccion_riego: float = 1.0,
     fecha_siembra_defecto=None,
+    eficiencia_por_metodo: dict | None = None,
+    metodo_defecto: str | None = None,
 ) -> tuple[float, float, float, list[dict]]:
     """Balance del mes con VARIOS cultivos, cada uno con su Kc y su área.
 
@@ -189,6 +191,28 @@ def balance_por_cultivo(
     valores ya redondeados mete una deriva que rompería la paridad exacta
     con `calcular_deficit_hidrico` cuando el reparto tiene un solo
     cultivo.
+
+    ── Y por qué la EFICIENCIA también va por cultivo ──────────────────
+
+    Cuando la parcela se riega con dos métodos, cada uno tiene su
+    aprovechamiento (goteo 0.90, aspersión 0.75). La primera versión
+    promediaba las dos por superficie y dividía UNA vez al final, y eso
+    está mal por la misma razón que el Kc, en su forma recíproca:
+
+        Σ (Aᵢ·dᵢ / ηᵢ)  ≠  (Σ Aᵢ·dᵢ) / η̄
+
+    El promedio del recíproco no es el recíproco del promedio, y la
+    desigualdad va siempre en el mismo sentido: dividir al final da MENOS
+    agua de la que hace falta. Medido en la parcela de prueba (0.4 ha de
+    maíz por aspersión, 0.2 de calabaza por goteo):
+
+        correcto                       967.49 m³/mes
+        una sola eficiencia (η̄ = 0.80) 953.79 m³/mes   −1.42 %
+
+    Un 1.4 % de agua de menos todos los meses no se nota mirando, y es
+    justo por eso que había que medirlo. `eficiencia_por_metodo` es
+    `{clave: aprovechamiento}`; sin él se usa `eficiencia_riego` para
+    todos, que es el camino de una sola técnica y no cambia en nada.
     """
     pe_mm = precipitacion_mm * lluvia_efectiva
     superficie_ha = sum(c.area_ha for c in reparto)
@@ -213,7 +237,14 @@ def balance_por_cultivo(
 
         etc_i = et0_mm * kc_i
         deficit_i = max(0.0, etc_i - pe_mm) * fraccion_riego
-        demanda_i = (deficit_i / 1_000.0) * (c.area_ha * 10_000.0) / eficiencia_riego
+
+        # La eficiencia de SU método, no la media de la parcela. Ver el
+        # bloque de la desigualdad recíproca en el docstring.
+        metodo_i = getattr(c, "metodo_riego_clave", None) or metodo_defecto
+        eta_i = eficiencia_riego
+        if eficiencia_por_metodo and metodo_i in eficiencia_por_metodo:
+            eta_i = eficiencia_por_metodo[metodo_i]
+        demanda_i = (deficit_i / 1_000.0) * (c.area_ha * 10_000.0) / eta_i
 
         etc_pesado += etc_i * c.area_ha
         deficit_pesado += deficit_i * c.area_ha
@@ -228,6 +259,12 @@ def balance_por_cultivo(
             "etc_mm": round(etc_i, 2),
             "deficit_mm": round(deficit_i, 2),
             "demanda_m3": round(demanda_i, 2),
+            # Con qué se riega y qué aprovecha. Va en el desglose para que
+            # el agua de cada cultivo se pueda comprobar a mano: sin la
+            # eficiencia, `demanda_m3` no se puede reproducir desde
+            # `deficit_mm` y `area_ha`.
+            "metodo_riego": metodo_i,
+            "eficiencia_riego": round(eta_i, 4),
         })
 
     return (round(etc_pesado / superficie_ha, 2),
