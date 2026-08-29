@@ -1148,6 +1148,20 @@ const MapView = ({
     // El anillo se cruza a sí mismo: se pinta en rojo para que se vea CUÁL es
     // el problema. Sin esto, el usuario solo veía un botón deshabilitado.
     dibujoInvalido = false,
+    // Enseñar el ÁREA, no el trazo: relleno y contorno sí, esquinas y sus
+    // rótulos ("1 Aquí empecé") no. Los vértices son andamio de CAPTURA —
+    // dicen por dónde se fue tocando— y en una vista previa de una parcela
+    // ya guardada solo estorban: lo que ahí importa es la forma, el reparto
+    // de mecates y el riego encima.
+    dibujoSoloArea = false,
+    // Encuadrar la cámara a un polígono en vez de fijar `center`/`zoom` a
+    // ojo. Un zoom fijo no puede servir a la vez para un mecate de 137 m² y
+    // para una parcela de 10 ha: en la tarjeta de Mis Parcelas se usaba 11
+    // —zoom de municipio— y por eso la parcela no se veía, solo el pueblo.
+    //
+    // Se aplica UNA vez, cuando la caja tiene tamaño de verdad. Ver
+    // `dibujoSoloArea` para el porqué de no dibujar las esquinas.
+    encuadrarA = null,
     // El trazo ya tiene esquinas suficientes para cerrarse. Marca el primer
     // vértice como diana de cierre y activa el resalte al pasar el puntero.
     dibujoCerrable = false,
@@ -1351,6 +1365,8 @@ const MapView = ({
     // Rótulos de las esquinas del trazado. Son marcadores DOM y no una capa
     // `symbol`, por el motivo largo que está junto a `pintarRotulosVertices`.
     const rotulosVerticeRef = useRef([]);
+    // Qué polígono se encuadró ya, para no repetirlo en cada render.
+    const encuadradoRef = useRef(null);
 
     // Capa de datos GIS (rasters): igual que estiloDosel, es una preferencia
     // que vive fuera de React (rasterCapaEstilo.js) pero aquí se necesita
@@ -2356,7 +2372,14 @@ const MapView = ({
                 });
             };
 
-            pintarRotulosVertices();
+            // En modo "solo área" no hay rótulos: se limpian los que
+            // hubiera (el mapa se reutiliza entre modos) y no se pinta ninguno.
+            if (dibujoSoloArea) {
+                for (const m of rotulosVerticeRef.current) m.remove();
+                rotulosVerticeRef.current = [];
+            } else {
+                pintarRotulosVertices();
+            }
 
             const fuente = map.getSource('dibujo');
             if (fuente) {
@@ -2451,6 +2474,19 @@ const MapView = ({
                 // poner la siguiente.
                 map.setPaintProperty('dibujo-relleno', 'fill-opacity', dibujoCerrado ? 0.22 : 0);
             }
+            // Las esquinas se APAGAN con opacidad, no se dejan de crear: el
+            // resto del efecto (y varios de más abajo) dan por hecho que las
+            // capas existen —les cambian el color, las filtran, mueven el
+            // vértice de cierre—. Quitarlas obligaría a poner una guarda en
+            // cada uno de esos sitios, y una guarda olvidada sería un fallo
+            // silencioso. Con la opacidad, el trazo se ve y las esquinas no.
+            for (const id of ['dibujo-vertices', 'dibujo-vertice-nuevo',
+                              'dibujo-vertice-alta', 'dibujo-vertice-cierre']) {
+                if (!map.getLayer(id)) continue;
+                map.setPaintProperty(id, 'circle-opacity', dibujoSoloArea ? 0 : 1);
+                map.setPaintProperty(id, 'circle-stroke-opacity', dibujoSoloArea ? 0 : 1);
+            }
+
             if (map.getLayer('dibujo-vertices')) map.setPaintProperty('dibujo-vertices', 'circle-stroke-color', color);
             if (map.getLayer('dibujo-vertice-alta')) map.setPaintProperty('dibujo-vertice-alta', 'circle-stroke-color', color);
             if (map.getLayer('dibujo-vertice-cierre')) map.setPaintProperty('dibujo-vertice-cierre', 'circle-color', color);
@@ -2618,7 +2654,7 @@ const MapView = ({
             // salir del modo, la mano se queda pegada por todo el mapa.
             if (map.getCanvas()) map.getCanvas().style.cursor = '';
         };
-    }, [dibujo, dibujoCerrado, dibujoInvalido, dibujoCerrable, terrain, rejilla]);
+    }, [dibujo, dibujoCerrado, dibujoInvalido, dibujoCerrable, dibujoSoloArea, terrain, rejilla]);
 
     // ── Rejilla de mecates (mapas SIN relieve) ──────────────────────────────
     //
@@ -3081,6 +3117,45 @@ const MapView = ({
         map.addControl(ctrl, esquina);
         esquinaBuscadorRef.current = esquina;
     }), []);
+
+    // ── Encuadrar a un polígono ────────────────────────────────────────────
+    //
+    // `fitBounds` calcula el zoom con el tamaño ACTUAL del contenedor, así
+    // que llamarlo antes de que la caja tenga medidas da -Infinity y deja el
+    // mapa inservible — es el mismo fallo que se corrigió en
+    // PintorMecates.jsx, y por eso aquí se espera igual: se intenta, y si la
+    // caja todavía no mide nada, el ResizeObserver vuelve a intentarlo.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !Array.isArray(encuadrarA) || encuadrarA.length < 3) {
+            return undefined;
+        }
+        // La firma del polígono, no su identidad: `encuadrarA` es un array
+        // nuevo en cada render del consumidor, y sin esto el efecto volvería
+        // a encuadrar en cada uno — el usuario no podría mover el mapa
+        // porque la cámara se le devolvería sola.
+        const firma = JSON.stringify(encuadrarA);
+        if (encuadradoRef.current === firma) return undefined;
+        const encuadrar = () => {
+            if (encuadradoRef.current === firma) return;
+            const caja = map.getContainer();
+            if (!caja || caja.clientWidth <= 0 || caja.clientHeight <= 0) return;
+            const lngs = encuadrarA.map((v) => v[0]);
+            const lats = encuadrarA.map((v) => v[1]);
+            if (!lngs.every(Number.isFinite) || !lats.every(Number.isFinite)) return;
+            map.fitBounds(
+                [[Math.min(...lngs), Math.min(...lats)],
+                 [Math.max(...lngs), Math.max(...lats)]],
+                { padding: 24, duration: 0, maxZoom: 19 },
+            );
+            encuadradoRef.current = firma;
+        };
+        encuadrar();
+        const caja = map.getContainer();
+        const ro = caja ? new ResizeObserver(encuadrar) : null;
+        if (caja && ro) ro.observe(caja);
+        return () => ro?.disconnect();
+    }, [encuadrarA]);
 
     // ── Remedir SIEMPRE que el contenedor cambie de tamaño ──────────────────
     //

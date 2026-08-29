@@ -53,6 +53,16 @@ export const cultivoPorId = (id) =>
 export const colorDeCultivo = (nombre) =>
     nombre === SIN_USAR ? COLOR_SIN_USAR : (cultivoPorNombre(nombre)?.color ?? COLOR_SIN_USAR);
 
+/** El color desde el ID, que es como la API guarda el cultivo de cada mecate.
+ *
+ *  El pintor trabaja con NOMBRES (es lo que el usuario toca en los chips) y la
+ *  base con IDs. La vista previa lee de la base, así que necesita esta puerta;
+ *  sin ella habría que traducir en cada pantalla que dibuje mecates guardados,
+ *  y una traducción olvidada pinta la parcela entera del gris de "sin usar"
+ *  sin dar ningún error. */
+export const colorDeCultivoId = (id) =>
+    id == null ? COLOR_SIN_USAR : (cultivoPorId(id)?.color ?? COLOR_SIN_USAR);
+
 /**
  * Agrupa el reparto de celdas en lo que necesita el dimensionamiento.
  *

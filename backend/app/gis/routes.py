@@ -126,13 +126,31 @@ def listar_parcelas():
     parcelas, meta = paginar(query.order_by(Parcela.created_at.desc()))
 
     incluir_esquinas = request.args.get("esquinas") == "1"
-    return jsonify({
-        "parcelas": [
-            p.to_dict(incluir_celdas=True, incluir_esquinas=incluir_esquinas)
-            for p in parcelas
-        ],
-        "meta": meta,
-    }), 200
+
+    # El trazado del riego de cada parcela, para que la vista previa dibuje
+    # los aspersores y las cintas sin volver a dimensionar. UNA consulta
+    # para toda la página, no una por tarjeta: con la lista paginada de diez
+    # en diez, hacerlo dentro del bucle serían diez viajes a la base para
+    # pintar diez recuadros.
+    from app.calculos.models import ProyectoDimensionamiento
+    ids = [p.id for p in parcelas]
+    trazados = {}
+    if ids:
+        trazados = {
+            pr.parcela_id: pr.trazado
+            for pr in ProyectoDimensionamiento.query
+            .filter(ProyectoDimensionamiento.parcela_id.in_(ids),
+                    ProyectoDimensionamiento.deleted_at.is_(None),
+                    ProyectoDimensionamiento.trazado.isnot(None))
+            .all()
+        }
+
+    salida = []
+    for p in parcelas:
+        d = p.to_dict(incluir_celdas=True, incluir_esquinas=incluir_esquinas)
+        d["trazado"] = trazados.get(p.id)
+        salida.append(d)
+    return jsonify({"parcelas": salida, "meta": meta}), 200
 
 
 @gis_bp.post("/parcelas")

@@ -411,3 +411,42 @@ export function hojasVisibles(celdasBase, expandidas) {
     celdasBase.forEach(visitar);
     return resultado;
 }
+
+
+/**
+ * Los mecates de una parcela ya guardada, listos para pintar.
+ *
+ * Reconstruye la rejilla igual que lo hace el pintor —mecates de 20×20,
+ * micromecates de borde y las expansiones manuales— y les cuelga el color
+ * del cultivo que cada uno tenga asignado.
+ *
+ * Vive aquí y no en el pintor porque la vista previa de Mis Parcelas
+ * necesita exactamente lo mismo: si cada pantalla se lo armara por su
+ * cuenta, un cambio en la regla de la rejilla dejaría a una de las dos
+ * dibujando celdas que no coinciden con las que se guardaron. El ancla es
+ * `vertices[0]`, la misma que usa el backend.
+ *
+ * @param vertices  anillo de la parcela, [[lng,lat], …]
+ * @param celdas    {clave: cultivoId} — lo que devuelve la API
+ * @param expandidas claves partidas a mano (rejilla_meta.expandidas)
+ * @param colorDe   (cultivoId) => color; quien llama decide la paleta
+ */
+export function mecatesPintados(vertices, celdas, expandidas, colorDe) {
+    if (!Array.isArray(vertices) || vertices.length < 3) return [];
+    const origen = vertices[0];
+    const completas = celdasMecate(vertices, origen);
+    const clavesCompletas = new Set(completas.map((c) => c.clave));
+    const base = [...completas, ...microceldasBorde(vertices, origen, clavesCompletas)];
+    const hojas = hojasVisibles(base, new Set(expandidas ?? []));
+    const porClave = new Map(hojas.map((c) => [c.clave, c]));
+
+    return Object.entries(celdas ?? {})
+        .filter(([clave]) => porClave.has(clave))
+        .map(([clave, valor]) => ({
+            clave,
+            esquinas: porClave.get(clave).esquinas,
+            // La API devuelve {cultivo_id, area_m2}; el pintor, el id pelado.
+            // Se admiten las dos formas para que este helper sirva a ambos.
+            color: colorDe(valor?.cultivo_id ?? valor),
+        }));
+}

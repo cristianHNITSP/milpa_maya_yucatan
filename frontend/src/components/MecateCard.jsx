@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
     IonCard,
     IonCardHeader,
@@ -16,6 +16,7 @@ import {
     IonCol,
     IonItem,
     useIonActionSheet,
+    useIonAlert,
     useIonRouter,
 } from '@ionic/react';
 import {
@@ -29,10 +30,16 @@ import {
 } from 'ionicons/icons';
 import MapView from './MapView';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
+import { mecatesPintados } from '../utils/rejillaMecates';
+import { colorDeCultivoId } from '../utils/cultivos';
 import MecateDetalleModal from './MecateDetalleModal';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
-import { pedirModoEdicion } from '../utils/parcelasGuardadas';
+import {
+    pedirModoEdicion, borrarParcelaTrazada, restaurarParcelaTrazada,
+    recargarParcelasTrazadas,
+} from '../utils/parcelasGuardadas';
+import { avisoOk, avisoError } from '../utils/avisos';
 
 const mapWrap = { position: 'relative', height: 160 };
 // El hueco del mapa mientras la tarjeta no está a la vista. Ocupa el mismo
@@ -70,6 +77,7 @@ const chipIcon = (color) => ({ color: `var(--ion-color-${color}-contrast)` });
 const MecateCard = ({ parcela }) => {
     const [detalleAbierto, setDetalleAbierto] = useState(false);
     const [presentActionSheet] = useIonActionSheet();
+    const [presentAlert] = useIonAlert();
     const router = useIonRouter();
     // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
     const { propuesta } = parcela;
@@ -78,10 +86,81 @@ const MecateCard = ({ parcela }) => {
     // la parcela en una bandera de un solo uso y navega al Mapa, que la
     // consume al entrar y abre el asistente directo en el paso de reparto
     // (el trazo ya existe, no hay nada que dibujar — ver MapPage.jsx).
-    const editar = () => {
+    const irAEditar = () => {
         pedirModoEdicion(parcela);
         router.push('/map', 'root', 'replace');
     };
+
+    // ── Las tres acciones piden confirmación ────────────────────────────
+    //
+    // Ninguna la pedía, y dos de ellas ni siquiera hacían nada: eran
+    // `console.log('Eliminar', id)` — el borrado se veía en la consola del
+    // navegador y la parcela seguía ahí.
+    //
+    // Editar y Redimensionar SACAN de esta pantalla y llevan al mapa, así
+    // que se avisa antes: un toque despistado en el menú de tres puntos no
+    // debe mudar al usuario de sección.
+    const editar = () => presentAlert({
+        header: 'Editar la parcela',
+        message: `Se abrirá «${parcela.nombre}» en el mapa para cambiar el `
+            + 'reparto de mecates. El trazo no se toca.',
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            { text: 'Editar', handler: irAEditar },
+        ],
+    });
+
+    // Redimensionar es lo mismo pero avisando de lo que SÍ se puede perder:
+    // mover una esquina cambia qué mecates caen dentro, y los que queden
+    // fuera se llevan su cultivo. Decirlo antes evita rehacer el reparto.
+    const redimensionar = () => presentAlert({
+        header: 'Cambiar el trazo',
+        message: 'Al mover las esquinas cambia qué mecates quedan dentro. '
+            + 'Los que salgan del nuevo trazo pierden su cultivo y hay que '
+            + 'repartirlos otra vez.',
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            { text: 'Continuar', handler: irAEditar },
+        ],
+    });
+
+    // Eliminar va a la PAPELERA, no se borra. El backend ya lo hacía así
+    // (soft delete + /restaurar + /permanente) y la pantalla no lo usaba.
+    // El mensaje lo dice para que nadie crea que perdió el trabajo, y el
+    // aviso deja deshacerlo sin ir a buscar la papelera.
+    const eliminar = () => presentAlert({
+        header: '¿Mandar a la papelera?',
+        message: `«${parcela.nombre}» dejará de aparecer en tus parcelas. `
+            + 'Puedes recuperarla desde la papelera; ahí se borra de verdad.',
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            {
+                text: 'Mandar a la papelera',
+                role: 'destructive',
+                handler: async () => {
+                    const idNumerico = Number(String(parcela.id).split('-').pop());
+                    try {
+                        await borrarParcelaTrazada(idNumerico);
+                        avisoOk(`«${parcela.nombre}» está en la papelera`, {
+                            texto: 'Deshacer',
+                            onClick: async () => {
+                                try {
+                                    await restaurarParcelaTrazada(idNumerico);
+                                    await recargarParcelasTrazadas();
+                                    avisoOk('Parcela recuperada');
+                                } catch (e) {
+                                    avisoError(e.message || 'No se pudo recuperar');
+                                }
+                            },
+                        });
+                        await recargarParcelasTrazadas();
+                    } catch (e) {
+                        avisoError(e.message || 'No se pudo eliminar la parcela');
+                    }
+                },
+            },
+        ],
+    });
 
     // Un MapView por tarjeta es un contexto WebGL por tarjeta, y el
     // navegador solo aguanta unos pocos: pasado el tope mata los viejos y
@@ -89,13 +168,31 @@ const MecateCard = ({ parcela }) => {
     // que se ven, el número de contextos deja de crecer con la lista.
     const [refMapa, mapaVisible] = useVisibleEnPantalla();
 
+    // ── La vista previa: el ÁREA, no el trazo ───────────────────────────
+    //
+    // Antes era `center={coords} zoom={11}`, y 11 es zoom de MUNICIPIO: se
+    // veía el pueblo y la parcela no aparecía por ninguna parte. Un zoom
+    // fijo no puede servir a la vez a un mecate de 137 m² y a una parcela
+    // de 10 ha, así que se encuadra al polígono.
+    //
+    // Y se enseña sin las esquinas numeradas: los vértices son andamio de
+    // CAPTURA —"aquí empecé", "aquí terminé"— y en una parcela ya guardada
+    // solo tapan lo que de verdad importa, que es la forma, el reparto de
+    // mecates y el riego encima.
+    const vertices = parcela.vertices ?? null;
+    const celdasPintadas = useMemo(
+        () => mecatesPintados(vertices, parcela.celdas,
+                              parcela.rejilla_meta?.expandidas, colorDeCultivoId),
+        [vertices, parcela.celdas, parcela.rejilla_meta],
+    );
+
     const abrirOpciones = () =>
         presentActionSheet({
             header: parcela.nombre,
             buttons: [
                 { text: 'Editar', icon: createOutline, handler: editar },
-                { text: 'Redimensionar', icon: resizeOutline, handler: () => console.log('Redimensionar', parcela.id) },
-                { text: 'Eliminar', icon: trashOutline, role: 'destructive', handler: () => console.log('Eliminar', parcela.id) },
+                { text: 'Redimensionar', icon: resizeOutline, handler: redimensionar },
+                { text: 'Eliminar', icon: trashOutline, role: 'destructive', handler: eliminar },
                 { text: 'Cancelar', role: 'cancel' },
             ],
         });
@@ -108,6 +205,17 @@ const MecateCard = ({ parcela }) => {
                     <MapView
                         center={parcela.coords}
                         zoom={11}
+                        // Manda sobre center/zoom cuando hay polígono; los de
+                        // arriba quedan como arranque para el caso raro de una
+                        // parcela sin vértices.
+                        encuadrarA={vertices}
+                        dibujo={vertices}
+                        dibujoCerrado
+                        dibujoSoloArea
+                        celdasPintadas={celdasPintadas}
+                        // Aspersores, cintas, paneles y bomba tal como
+                        // quedaron en el proyecto guardado.
+                        trazadoRiego={parcela.trazado ?? null}
                         interactive={false}
                         precipitacionMm={parcela.precipitacionMm}
                         style={mapStyle}
