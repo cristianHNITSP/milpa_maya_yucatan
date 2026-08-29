@@ -17,28 +17,6 @@ import { obtenerCatalogos } from './catalogos';
 // Kc de respaldo (FAO-56, fase media típica de hortaliza) para el caso
 // límite de una parcela cuyos mecates están todos "sin usar" — sin esto no
 // habría ningún Kc con el que correr el cálculo.
-/** Kc ponderado por área entre los mecates con cultivo asignado.
- *
- * Devuelve `null` cuando no hay ningún mecate con cultivo: antes devolvía
- * un KC_RESPALDO de 0.85 escrito aquí, que se mandaba como si fuera el Kc
- * de la parcela y GANABA sobre el del cultivo que la parcela sí tiene
- * registrado —el `kc` explícito manda sobre lo que el backend deduce—. O
- * sea que una parcela de maíz (Kc 1.20) se dimensionaba con 0.85 sin que
- * nada lo dijera. Sin número, el backend lo resuelve de la base. */
-function kcPonderado(celdas) {
-    const { cultivos } = obtenerCatalogos();
-    const porId = new Map(cultivos.map((c) => [c.id, c]));
-    let areaTotal = 0;
-    let acumulado = 0;
-    Object.values(celdas || {}).forEach(({ cultivo_id: cultivoId, area_m2: areaM2 }) => {
-        const cultivo = cultivoId != null ? porId.get(cultivoId) : null;
-        if (!cultivo || cultivo.kc == null || !areaM2) return;
-        areaTotal += areaM2;
-        acumulado += cultivo.kc * areaM2;
-    });
-    return areaTotal > 0 ? acumulado / areaTotal : null;
-}
-
 function tipoRiegoDe(parcela) {
     // Se manda la CLAVE REAL del método, tal cual está en la base.
     //
@@ -68,38 +46,42 @@ export function puedeDimensionar(parcela) {
 /** Simulación al vuelo — no persiste nada (ver docstring de la ruta en el
  * backend). Puede llamarse tantas veces como se quiera. */
 export async function dimensionarParcela(parcela) {
-    const areaHa = (parcela.area_m2 || 0) / 10_000;
-    const kc = kcPonderado(parcela.celdas);
-    const tipoRiego = tipoRiegoDe(parcela);
+    const params = new URLSearchParams({ tipo_riego: tipoRiegoDe(parcela) });
 
-    const params = new URLSearchParams({
-        area_ha: areaHa.toFixed(4),
-        tipo_riego: tipoRiego,
-    });
-    // El Kc va solo si de verdad se pudo ponderar por mecate. Si no, se
-    // omite y lo resuelve el backend con el cultivo de la parcela, que es
-    // más fiable que cualquier número por omisión de este lado.
-    if (kc != null) params.set('kc', kc.toFixed(2));
+    // ── Ni `kc` ni `area_ha` cuando hay parcela_id ──────────────────────
+    //
+    // Aquí se ponderaba el Kc por mecate y se mandaba junto con el área
+    // del trazo, y como el backend hace ganar a lo explícito, esos dos
+    // números decidían el cálculo. Eran una SEGUNDA agregación sobre los
+    // mismos datos, y divergía de la del servidor en dos cosas que
+    // importan:
+    //
+    //   · el área era la del TRAZO, no la de los mecates pintados, así
+    //     que el barbecho pedía agua — medido, 8 paneles contra 6 en una
+    //     parcela con 25 % sin sembrar;
+    //   · el Kc promediado se calculaba ANTES del balance, y el clamp
+    //     `max(0, ETc − Pe)` no es lineal, así que en los meses de lluvia
+    //     daba menos de lo que da sumar cultivo por cultivo.
+    //
+    // El backend ya lee el reparto de `parcelas.parcela_celda` y resuelve
+    // las dos cosas. Mandarle nuestra versión era pisarle el dato bueno
+    // con uno peor.
+    const idNumerico = Number(String(parcela.id ?? '').split('-').pop());
+    const hayParcela = Number.isFinite(idNumerico) && idNumerico > 0;
+    if (hayParcela) {
+        params.set('parcela_id', idNumerico);
+    } else {
+        // Sin parcela guardada no hay reparto que leer: es una simulación
+        // suelta y el área del trazo es lo único que hay.
+        params.set('area_ha', ((parcela.area_m2 || 0) / 10_000).toFixed(4));
+    }
+
     if (parcela.municipio_id != null) {
         params.set('municipio_id', parcela.municipio_id);
     } else {
         const [lng, lat] = parcela.centroide;
         params.set('lng', lng);
         params.set('lat', lat);
-    }
-
-    // El id de la parcela va SIEMPRE que se tenga. Con él, el backend saca
-    // de la parcela lo que solo ella sabe —su criterio de riego, su fecha
-    // de siembra, la manguera que tiene puesta— y que desde aquí no se
-    // puede mandar. Lo que sí calculamos (área, Kc ponderado, método) sigue
-    // yendo explícito y sigue mandando: así el resultado no cambia de golpe
-    // en una parcela que todavía no tiene esos datos capturados.
-    // `parcela.id` viene normalizado como "PRC-<n>" (parcelasGuardadas.js);
-    // el backend espera el numérico, y si le llega el texto lo descarta en
-    // silencio — que es peor que no mandarlo, porque parecería que sí.
-    const idNumerico = Number(String(parcela.id ?? '').split('-').pop());
-    if (Number.isFinite(idNumerico) && idNumerico > 0) {
-        params.set('parcela_id', idNumerico);
     }
 
     const { simulacion, comparacion } = await apiFetch(
