@@ -1,3 +1,5 @@
+import { water, rainy, closeCircle, leaf } from 'ionicons/icons';
+
 /**
  * Una insignia por mecate: qué se siembra y con qué se riega.
  *
@@ -6,112 +8,115 @@
  * La primera versión pintaba `text-field` con "Maíz / Milpa\naspersión" en
  * cada celda. A la escala a la que se ve una parcela —mecates de 20 m en un
  * recuadro de 160 px— eso son cuatro líneas de letra diminuta amontonadas y
- * pisándose, ilegibles y feas. Reportado tal cual.
+ * pisándose. Un icono dice lo mismo de un vistazo.
  *
- * Un icono dice lo mismo de un vistazo: la pastilla lleva el color del
- * cultivo (el MISMO que pinta su relleno, así que se reconoce sin leer) y
- * dentro va el signo del riego — la gota del goteo o el abanico de la
- * aspersión. El mecate sin usar lleva su equis roja.
+ * ── Por qué SVG y no dibujo a mano ──────────────────────────────────────
  *
- * ── Cómo se hornea ──────────────────────────────────────────────────────
+ * La segunda versión dibujaba la gota y el abanico con la API 2D del
+ * canvas: `bezierCurveTo`, `moveTo`, tres líneas para el chorro. Funcionaba
+ * y estaba mal por dos motivos:
  *
- * Mismo camino ya probado en `utils/poiIconos.js`: se dibuja en un
- * `<canvas>` y se le pasan los píxeles ya listos a `map.addImage`. No se usa
- * `createImageBitmap` sobre el SVG porque ahí la decodificación falla en
- * algunos navegadores; `drawImage` sí rasteriza SVG sin problema, y aquí
- * además se dibuja todo a mano con la API 2D, que no depende de ninguna.
+ *   · El proyecto YA rasteriza SVG en `utils/poiIconos.js`, con el camino
+ *     probado y sus dos trampas documentadas (`createImageBitmap` falla con
+ *     SVG sin `width`/`height`; `drawImage` sí los rasteriza). Tener dos
+ *     formas de hacer lo mismo obliga a arreglar cada fallo dos veces.
+ *   · Un glifo dibujado a mano no es el mismo glifo que usa el resto de la
+ *     interfaz. La gota del chip de riego venía de ionicons y la del mapa
+ *     era otra: parecidas, no iguales, y esa clase de diferencia se nota
+ *     sin poder decir por qué.
  *
- * El id lleva el color y el método dentro (`mecate-e0a32e-aspersion`) para
- * que dos cultivos distintos no compartan imagen y para que registrar sea
- * idempotente: si ya existe, no se rehace.
+ * Ahora salen del MISMO juego de iconos que la interfaz, por el MISMO
+ * camino que los POI.
+ *
+ * ── Cómo se compone ─────────────────────────────────────────────────────
+ *
+ * Pastilla del color del cultivo —el mismo que pinta su relleno, así que se
+ * reconoce sin leer— con aro blanco y el glifo del riego encima. El aro no
+ * es adorno: la insignia cae SOBRE el relleno de su propio mecate, que es de
+ * ese color, y sin aro se funde con el fondo.
  */
 
-// Raster grande y `pixelRatio: 2` al registrarlo: en pantalla se ve a unos
-// 22-28 px, y hornear a ese tamaño deja el borde dentado en cuanto el mapa
-// se inclina.
+// El glifo de cada situación, del mismo juego que usa la interfaz.
+const GLIFO = {
+    goteo: water,          // la gota
+    aspersion: rainy,      // el chorro abriéndose
+    sinusar: closeCircle,  // "aquí no se siembra"
+    ninguno: leaf,         // hay cultivo pero no se sabe con qué se riega
+};
+
+// Lado del raster. No es el tamaño en pantalla —eso lo decide `icon-size` en
+// MapView— sino el detalle con el que se hornea: 96 con `pixelRatio: 2` deja
+// nítido un icono que en pantalla ronda los 22-28 px, incluso al inclinar.
 const LADO = 96;
+const PROPORCION_GLIFO = 0.5;
 
-/** El id de imagen que le toca a una combinación. Determinista a propósito:
- *  quien pinta la capa lo calcula igual sin preguntar. */
-export function idIconoMecate(color, metodo) {
+/** El id de imagen de una combinación. Determinista: quien pinta la capa lo
+ *  calcula igual sin preguntar. */
+export function idIconoMecate(color, situacion) {
     const limpio = String(color || '#888888').replace('#', '').toLowerCase();
-    return `mecate-${limpio}-${metodo || 'ninguno'}`;
+    return `mecate-${limpio}-${situacion || 'ninguno'}`;
 }
 
-function dibujarGota(ctx, cx, cy, r, color) {
-    // Gota: un círculo con la punta hacia arriba. Es la forma con la que se
-    // reconoce el goteo sin explicación.
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - r * 1.5);
-    ctx.bezierCurveTo(cx + r, cy - r * 0.2, cx + r, cy + r, cx, cy + r);
-    ctx.bezierCurveTo(cx - r, cy + r, cx - r, cy - r * 0.2, cx, cy - r * 1.5);
-    ctx.closePath();
-    ctx.fillStyle = color;
-    ctx.fill();
-}
-
-function dibujarAbanico(ctx, cx, cy, r, color) {
-    // Tres chorros abriéndose desde un punto: la aspersión.
-    ctx.strokeStyle = color;
-    ctx.lineWidth = r * 0.34;
-    ctx.lineCap = 'round';
-    for (const angulo of [-Math.PI * 0.72, -Math.PI * 0.5, -Math.PI * 0.28]) {
-        ctx.beginPath();
-        ctx.moveTo(cx, cy + r * 0.9);
-        ctx.lineTo(cx + Math.cos(angulo) * r * 1.5,
-                   cy + r * 0.9 + Math.sin(angulo) * r * 1.6);
-        ctx.stroke();
-    }
-}
-
-function dibujarEquis(ctx, cx, cy, r, color) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = r * 0.42;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx - r, cy - r); ctx.lineTo(cx + r, cy + r);
-    ctx.moveTo(cx + r, cy - r); ctx.lineTo(cx - r, cy + r);
-    ctx.stroke();
+/** Mismo tratamiento que en poiIconos.js, y por el mismo motivo: sin
+ *  `width`/`height` explícitos el SVG no se puede rasterizar de forma
+ *  fiable, porque a diferencia de un <img> de la página no tiene tamaño
+ *  natural del que tirar. */
+function svgListo(icono, relleno) {
+    const svg = decodeURIComponent(
+        icono.replace(/^data:image\/svg\+xml;utf8,/, ''));
+    return svg.replace('<svg ', `<svg width="512" height="512" fill="${relleno}" `);
 }
 
 /**
  * Registra (si falta) la insignia de una combinación y devuelve su id.
  *
- * @param map     instancia de MapLibre
- * @param color   color del cultivo, o el de "sin usar"
- * @param metodo  'goteo' | 'aspersion' | null
- * @param sinUsar true para el mecate que se decidió no sembrar
+ * El registro es ASÍNCRONO —la imagen del SVG tiene que cargar— pero el id
+ * se devuelve ya: quien pinta la capa lo necesita en el mismo tick. Por eso
+ * la capa se añade después de llamar a esto para todas sus celdas, y quien
+ * llame debe volver a pintar si el icono aparece tarde. En la práctica el
+ * data URI resuelve en el mismo cuadro, pero `onIconoListo` existe para no
+ * depender de eso.
  */
-export function registrarIconoMecate(map, color, metodo, sinUsar = false) {
-    const id = idIconoMecate(color, sinUsar ? 'sinusar' : metodo);
+export function registrarIconoMecate(map, color, situacion, onIconoListo) {
+    const id = idIconoMecate(color, situacion);
     if (!map || map.hasImage?.(id)) return id;
 
-    const lienzo = document.createElement('canvas');
-    lienzo.width = LADO;
-    lienzo.height = LADO;
-    const ctx = lienzo.getContext('2d');
-    const c = LADO / 2;
+    const glifo = GLIFO[situacion] ?? GLIFO.ninguno;
+    const imagen = new Image();
 
-    // Pastilla del color del cultivo, con aro blanco.
-    //
-    // El aro no es adorno: la insignia cae SOBRE el relleno de su propio
-    // mecate, que es de ese mismo color. Sin aro, el icono se funde con el
-    // fondo y no se ve nada.
-    ctx.beginPath();
-    ctx.arc(c, c, c - 7, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-    ctx.lineWidth = 7;
-    ctx.strokeStyle = '#ffffff';
-    ctx.stroke();
+    imagen.onload = () => {
+        // Pudo registrarse mientras cargaba: dos celdas del mismo cultivo
+        // piden el mismo icono casi a la vez.
+        if (map.hasImage?.(id)) return;
 
-    const tinta = '#ffffff';
-    if (sinUsar) dibujarEquis(ctx, c, c, LADO * 0.19, tinta);
-    else if (metodo === 'aspersion') dibujarAbanico(ctx, c, c, LADO * 0.17, tinta);
-    else dibujarGota(ctx, c, c, LADO * 0.17, tinta);
+        const lienzo = document.createElement('canvas');
+        lienzo.width = LADO;
+        lienzo.height = LADO;
+        const ctx = lienzo.getContext('2d');
+        const c = LADO / 2;
 
-    const { data } = ctx.getImageData(0, 0, LADO, LADO);
-    map.addImage(id, { width: LADO, height: LADO, data }, { pixelRatio: 2 });
+        ctx.beginPath();
+        ctx.arc(c, c, c - 7, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+
+        const lado = LADO * PROPORCION_GLIFO;
+        const margen = (LADO - lado) / 2;
+        ctx.drawImage(imagen, margen, margen, lado, lado);
+
+        const { data } = ctx.getImageData(0, 0, LADO, LADO);
+        map.addImage(id, { width: LADO, height: LADO, data }, { pixelRatio: 2 });
+        onIconoListo?.(id);
+    };
+    // Un icono que no carga deja esa celda sin insignia. No es motivo para
+    // que fallen las demás ni para tumbar el mapa.
+    imagen.onerror = () => {};
+    imagen.src = `data:image/svg+xml;utf8,${encodeURIComponent(
+        svgListo(glifo, '#ffffff'))}`;
+
     return id;
 }
 

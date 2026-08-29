@@ -579,3 +579,47 @@ html.ios .vertice-rotulo__pie {
         border-inline-start: 1px solid var(--border-light);
     }
 }
+
+/* ── Rótulo de una pieza del equipo ─────────────────────────────────────────
+   Dice QUÉ es cada sprite del sistema: la bomba, el controlador, los paneles.
+   Sin esto, un mapa dimensionado son cuatro figuritas junto a una esquina y
+   no hay forma de saber cuál es cuál.
+
+   Marcador HTML y no capa `symbol` porque es texto que tiene que leerse
+   siempre igual de grande, esté el mapa inclinado o girado — eso una capa de
+   símbolos no lo garantiza. Y aquí SÍ se puede: el mapa del detalle no se
+   captura con `toDataURL`, a diferencia de la miniatura. */
+.mapa__rotulo-equipo {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    width: max-content;
+    max-width: 11rem;
+    padding: 0.26rem 0.6rem;
+    border-radius: var(--radius-pill, 999px);
+    font-size: 0.72rem;
+    line-height: 1.25;
+    text-align: center;
+    color: var(--ion-color-dark, #1c1c1c);
+    background: var(--ion-background-color, #fdfdf7);
+    border: 1px solid var(--border-light, rgba(0, 0, 0, 0.12));
+    box-shadow: 0 1px 5px rgb(0 0 0 / 26%);
+    /* Informa, no se toca: por encima de un rótulo se sigue pudiendo
+       interactuar con el mapa. */
+    pointer-events: none;
+}
+
+.mapa__rotulo-equipo span {
+    font-size: 0.66rem;
+    color: var(--text-muted, #6b6f6a);
+}
+
+/* La posición del equipo es una PROPUESTA mientras nadie marque el pozo. Se
+   dice en el propio rótulo, que es donde alguien lo va a mirar y decidir si
+   moverlo — no en una nota al pie que nadie lee. */
+.mapa__rotulo-equipo em {
+    font-size: 0.62rem;
+    font-style: normal;
+    color: var(--ion-color-warning-shade, #b88400);
+}
