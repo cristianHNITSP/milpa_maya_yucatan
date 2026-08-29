@@ -263,7 +263,12 @@ const NuevaParcelaModal = ({
                 ? cultivoPorNombre(grupos.reduce((a, b) => (b.mecates > a.mecates ? b : a)).cultivo)?.id ?? null
                 : null,
             metodo_riego_id: metodoRiegoId,
-            municipio: (municipio || 'Yucatán').trim(),
+            // Antes iba `municipio || 'Yucatán'`. Yucatán es el ESTADO, no un
+            // municipio: nunca casaba contra gis.municipio y la parcela se
+            // guardaba sin `municipio_id` sin decir nada — así quedó la #32,
+            // con el mismo centroide que la #31 pero sin ubicación. Mejor no
+            // mandar nada y que el backend lo resuelva por las coordenadas.
+            municipio: municipio?.trim() || null,
         });
         limpiar();
     };
@@ -288,7 +293,12 @@ const NuevaParcelaModal = ({
     // Qué hace falta para salir de cada paso. El 1 no pide nada —solo
     // confirmar lo medido—; el 2 exige al menos un cultivo, porque sin eso no
     // hay nada que dimensionar; el 3, el nombre.
-    const puedeSeguir = paso === 1 || (paso === 2 ? hayCultivos : nombre.trim().length > 0);
+    // El método de riego es obligatorio: de él dependen la presión, los
+    // emisores y la cotización entera. Guardarlo en blanco dejaba que el
+    // cálculo cayera al de omisión sin que nadie lo hubiera decidido.
+    const puedeSeguir = paso === 1 || (paso === 2
+        ? hayCultivos
+        : nombre.trim().length > 0 && metodoRiegoId != null);
 
     const cancelar = () => { limpiar(); onCancelar(); };
 
@@ -550,7 +560,7 @@ const NuevaParcelaModal = ({
                                     misma petición, así que se veía media pantalla
                                     con esqueleto y la otra media con un campo
                                     muerto. */}
-                                {cargandoCatalogos ? (
+                                {(cargandoCatalogos || metodosRiego.length === 0) ? (
                                     <IonLabel>
                                         <IonSkeletonText animated style={{ width: '18%', height: 11, marginBottom: 8 }} />
                                         <IonSkeletonText animated style={{ width: '55%', height: 17 }} />
@@ -559,6 +569,13 @@ const NuevaParcelaModal = ({
                                     <IonSelect
                                         label="Riego"
                                         labelPlacement="stacked"
+                                        /* Sin placeholder el campo se veía vacío y
+                                           no decía que hubiera nada que elegir —
+                                           y como no era obligatorio, se guardaba
+                                           una parcela sin método y el
+                                           dimensionado caía al de omisión sin
+                                           avisar. */
+                                        placeholder="Elige cómo vas a regar"
                                         value={metodoRiegoId}
                                         onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
                                     >

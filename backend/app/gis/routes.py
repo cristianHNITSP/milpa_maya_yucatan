@@ -199,6 +199,42 @@ def crear_parcela():
         ).first()
         municipio_id = municipio.id if municipio else None
 
+    # Si el nombre no casó —o no vino— se resuelve por GEOMETRÍA: el
+    # municipio que contiene el centroide del trazado. Es más fiable que el
+    # nombre, porque la geocodificación inversa devuelve el POBLADO, que
+    # muchas veces no se llama como el municipio.
+    #
+    # Antes no había este respaldo y el frontend mandaba 'Yucatán' cuando
+    # no sabía. Yucatán es el estado: no casa contra ningún `nomgeo`, así
+    # que la parcela se guardaba sin municipio y sin avisar — de ahí la #32,
+    # con el mismo centroide que la #31 pero sin ubicación en la tarjeta.
+    if not municipio_id:
+        # Por CENTROIDE MÁS CERCANO, no por contención: los 106 municipios
+        # de gis.municipio tienen `geom` en NULL —solo se cargaron los
+        # centroides—, así que un ST_Contains no casaría nunca y este
+        # respaldo no serviría de nada. Con el operador <-> el índice GiST
+        # de `centroide` sí entra.
+        #
+        # Es una aproximación: el centroide más cercano no siempre es el
+        # municipio que te contiene, sobre todo en los alargados. Para
+        # elegir el clima del dimensionamiento alcanza —los municipios de
+        # Yucatán miden decenas de km y las series climáticas son
+        # regionales—, pero se acota a 50 km para no asignar un municipio
+        # de Yucatán a una parcela trazada en otro estado.
+        from geoalchemy2 import Geography
+        from app.gis.models import Municipio
+        punto = db.func.ST_GeomFromEWKT(f"SRID=4326;{centroide_wkt}")
+        municipio = (
+            Municipio.query
+            .filter(Municipio.centroide.isnot(None))
+            .filter(db.func.ST_DWithin(
+                db.cast(Municipio.centroide, Geography),
+                db.cast(punto, Geography), 50_000))
+            .order_by(Municipio.centroide.op("<->")(punto))
+            .first()
+        )
+        municipio_id = municipio.id if municipio else None
+
     parcela = Parcela(
         nombre=nombre,
         usuario_id=identity,
