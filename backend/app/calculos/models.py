@@ -93,6 +93,13 @@ class ProyectoDimensionamiento(db.Model):
     # entero: para contrastar bastan tres cifras, y guardar dos resultados
     # completos por proyecto es pagar disco por algo que nadie lee.
     escenario = db.Column(db.String(20), nullable=True)
+    # Lo hondo que está el agua, y de dónde salió ese número. Casi nunca se
+    # mide: se interpola de los pozos de CONAGUA cercanos. Un dato y su
+    # procedencia valen más que el dato solo — 4.45 m medidos y 4.45 m
+    # interpolados llevan a la misma bomba pero no merecen la misma
+    # confianza, y quien va a comprarla tiene que poder distinguirlo.
+    profundidad_pozo_m = db.Column(db.Numeric(6, 2), nullable=True)
+    origen_profundidad = db.Column(db.String(20), nullable=True)
     comparacion = db.Column(JSONB, nullable=True)
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 

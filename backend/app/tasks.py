@@ -1460,48 +1460,52 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             "controladores": (seleccion.get("controlador") or {}).get("id"),
         }
 
-        def _marca(nombre, id_fila, clave):
-            """El nombre con la señal de "este es".
+        def _indice_elegido(lista, clave):
+            """Qué fila de la tabla lleva el equipo elegido (1 = primera).
 
-            Un símbolo y no color: el documento se imprime, y muchos se
-            imprimen en blanco y negro.
-
-            Y «»» y no «►»: las fuentes base de ReportLab (Helvetica) son
-            Latin-1 y no tienen el triángulo — salía un cuadrado de
-            reemplazo, que es peor que no marcar nada porque parece un
-            fallo de codificación. «»» sí está en Latin-1.
+            El índice y no un símbolo delante del nombre: el sistema de
+            diseño prohíbe los caracteres decorativos para contrastar
+            (SISTEMA-DE-DISENO-REFERENCIA §3.1) y la tabla lo resuelve con
+            negrita, que se ve igual impresa en blanco y negro.
             """
-            return (f"» {nombre}" if id_fila is not None
-                    and id_fila == elegidos.get(clave) else nombre)
+            objetivo = elegidos.get(clave)
+            if objetivo is None:
+                return []
+            for i, x in enumerate(lista, start=1):
+                if x.get("id") == objetivo:
+                    return [i]
+            return []
 
         def _fila_bomba(b):
-            return [_marca(b.get("marca") or "—", b.get("id"), "bombas"),
-                    b.get("modelo") or "—",
-                    b.get("tipo_bomba") or "—",
+            return [b.get("marca") or "Sin marca",
+                    b.get("modelo") or "Sin modelo",
+                    b.get("tipo_bomba") or "Sin tipo",
                     # CAUDAL y no potencia en HP: la potencia solo la tienen
                     # 7 de las 26 bombas del catálogo, así que la columna
                     # salía casi entera en «Sin dato». El caudal lo tienen
                     # todas y además es el criterio con el que se eligen —
                     # una bomba se escoge por cuánta agua mueve a qué
                     # altura, no por sus caballos.
-                    generador._num(b.get("caudal_max_m3h"), 2, " m³/h", vacio="—"),
-                    generador._num(b.get("carga_max_m"), 1, " m", vacio="—"),
+                    generador._num(b.get("caudal_max_m3h"), 2, " m³/h", vacio="No publicado"),
+                    generador._num(b.get("carga_max_m"), 1, " m", vacio="No publicado"),
                     generador._mxn(b.get("precio_mxn"))]
 
         def _fila_panel(p):
-            return [_marca(p.get("marca") or "—", p.get("id"), "paneles"),
-                    p.get("modelo") or "—",
-                    generador._num(p.get("potencia_w"), 0, " W", vacio="—"),
-                    p.get("tipo_celda") or "—",
-                    generador._num(p.get("eficiencia_pct"), 1, " %", vacio="—"),
+            return [p.get("marca") or "Sin marca",
+                    p.get("modelo") or "Sin modelo",
+                    generador._num(p.get("potencia_w"), 0, " W", vacio="No publicado"),
+                    p.get("tipo_celda") or "No publicado",
+                    generador._num(p.get("eficiencia_pct"), 1, " %", vacio="No publicado"),
                     generador._mxn(p.get("precio_mxn"))]
 
         def _fila_ctrl(c):
-            return [_marca(c.get("marca") or "—", c.get("id"), "controladores"),
-                    c.get("modelo") or "—",
-                    c.get("tipo") or "—",
-                    generador._num(c.get("potencia_max_w"), 0, " W", vacio="—"),
-                    generador._num(c.get("corriente_max_a"), 1, " A", vacio="—"),
+            return [c.get("marca") or "Sin marca",
+                    c.get("modelo") or "Sin modelo",
+                    c.get("tipo") or "Sin tipo",
+                    # Voltaje y no potencia: ver el comentario de la
+                    # cabecera en generador.py. Estos los traen los 11.
+                    c.get("voltaje_entrada_v") or "No publicado",
+                    c.get("voltaje_salida_v") or "No publicado",
                     generador._mxn(c.get("precio_mxn"))]
 
         candidatos = {
@@ -1509,9 +1513,18 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             "paneles": [_fila_panel(p) for p in opciones.get("paneles", [])],
             "controladores": [_fila_ctrl(c) for c in opciones.get("controladores", [])],
         }
+        # Qué fila de cada tabla lleva el equipo que usa la propuesta. La
+        # tabla la pone en negrita; ver `_indice_elegido`.
+        marcados = {
+            "bombas": _indice_elegido(opciones.get("bombas", []), "bombas"),
+            "paneles": _indice_elegido(opciones.get("paneles", []), "paneles"),
+            "controladores": _indice_elegido(
+                opciones.get("controladores", []), "controladores"),
+        }
 
         avanzar(70, "Dibujando el documento")
-        contenido = generador.construir_pdf(proyecto, resultados, candidatos)
+        contenido = generador.construir_pdf(proyecto, resultados, candidatos,
+                                            marcados=marcados)
         avanzar(90, "Guardando el archivo")
         ruta, sha = generador.escribir(proyecto, contenido)
 

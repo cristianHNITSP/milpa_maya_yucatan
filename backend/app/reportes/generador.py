@@ -146,6 +146,11 @@ def _num(valor, decimales=2, sufijo="", vacio="Sin dato") -> str:
 _CELDA = ParagraphStyle("celda", fontName="Helvetica", fontSize=8, leading=10,
                         textColor=TINTA)
 _CELDA_DER = ParagraphStyle("celda-der", parent=_CELDA, alignment=TA_RIGHT)
+# La fila del equipo ELEGIDO. Peso, no símbolo — ver `_tabla`.
+_CELDA_FUERTE = ParagraphStyle("celda-fuerte", parent=_CELDA,
+                               fontName="Helvetica-Bold")
+_CELDA_DER_FUERTE = ParagraphStyle("celda-der-fuerte", parent=_CELDA_FUERTE,
+                                   alignment=TA_RIGHT)
 _CELDA_CAB = ParagraphStyle("celda-cab", parent=_CELDA, fontName="Helvetica-Bold",
                             textColor=colors.white)
 
@@ -161,7 +166,25 @@ def _celda(valor, estilo):
     return Paragraph(escape(str(valor if valor is not None else "")), estilo)
 
 
-def _tabla(datos, anchos, alineaciones=None):
+def _tabla(datos, anchos, alineaciones=None, filas_fuertes=()):
+    """Tabla del documento. `filas_fuertes` son índices (1 = primera de
+    datos) que van en negrita.
+
+    ── Por qué negrita y no un símbolo ─────────────────────────────────
+
+    Para marcar el equipo elegido se probó un «►» delante del nombre, y
+    estaba mal por dos motivos, uno de forma y otro de fondo:
+
+      · La fuente base de ReportLab es Latin-1 y no tiene ese glifo: salía
+        un cuadrado de reemplazo, que parece un fallo de codificación.
+      · Y el de fondo: el sistema de diseño lo prohíbe
+        (docs/SISTEMA-DE-DISENO-REFERENCIA.md §3.1). Para contrastar
+        información se usa FORMATO NATIVO —peso, color, espacio— no
+        caracteres decorativos que hay que aprender a leer.
+
+    La negrita se ve igual impresa en blanco y negro, no depende de
+    ningún glifo y no hay nada que interpretar.
+    """
     # Los anchos llegan en proporciones y se reparten sobre el ancho REAL del
     # marco. Antes iban en centímetros fijos: una tabla de 16.6 cm cabía por
     # poco, y en cuanto se tocaba un margen o se añadía una columna se salía de
@@ -170,10 +193,13 @@ def _tabla(datos, anchos, alineaciones=None):
     anchos = [ANCHO_UTIL * a / total for a in anchos]
 
     alineaciones = alineaciones or {}
+    fuertes = set(filas_fuertes)
     cuerpo = [[_celda(c, _CELDA_CAB) for c in datos[0]]]
-    for fila in datos[1:]:
+    for n, fila in enumerate(datos[1:], start=1):
+        derecha = _CELDA_DER_FUERTE if n in fuertes else _CELDA_DER
+        normal = _CELDA_FUERTE if n in fuertes else _CELDA
         cuerpo.append([
-            _celda(c, _CELDA_DER if alineaciones.get(i) == "RIGHT" else _CELDA)
+            _celda(c, derecha if alineaciones.get(i) == "RIGHT" else normal)
             for i, c in enumerate(fila)
         ])
     t = Table(cuerpo, colWidths=anchos, repeatRows=1)
@@ -247,6 +273,13 @@ def _grafica_barras(valores, etiquetas, ancho, alto, titulo, color=VERDE):
 
 # Cómo se llama cada juego de supuestos para quien no lo calculó, y qué
 # supone. 'neutro' y 'estudio' son los nombres internos y no dicen nada.
+# Cómo se dice de dónde salió la profundidad, sin jerga.
+_ORIGEN_PROFUNDIDAD = {
+    "medido": "Medido en este pozo",
+    "interpolado": "Estimado de pozos cercanos (CONAGUA)",
+    "respaldo": "Valor de respaldo, sin pozos cerca",
+}
+
 _NOMBRE_ESCENARIO = {
     "neutro": "Prudente",
     "estudio": "Optimista",
@@ -255,7 +288,7 @@ _NOMBRE_ESCENARIO = {
 _EXPLICA_ESCENARIO = {
     "neutro": "El prudente supone poca lluvia aprovechable y paneles con "
               "polvo: pide un sistema con margen. El optimista usa los "
-              "supuestos del estudio de Valladolid — sale más barato y deja "
+              "supuestos del estudio de Valladolid. Sale más barato y deja "
               "menos margen si el año viene malo.",
     "estudio": "El optimista usa los supuestos del estudio de Valladolid "
                "(más lluvia útil, paneles limpios). El prudente supone poca "
@@ -264,7 +297,7 @@ _EXPLICA_ESCENARIO = {
 }
 
 
-def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
+def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None = None) -> bytes:
     """Arma el documento en memoria y devuelve los bytes.
 
     En memoria y no a disco directamente para poder calcular el hash del
@@ -352,9 +385,9 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
         hist.append(Spacer(1, 8))
         filas_esc = [["Supuestos", "Potencia", "Paneles", "Costo"]]
         filas_esc.append([
-            f"» {_NOMBRE_ESCENARIO.get(proyecto.escenario, proyecto.escenario)}",
+            _NOMBRE_ESCENARIO.get(proyecto.escenario, proyecto.escenario),
             _num(proyecto.potencia_fv_kwp, 3, " kWp"),
-            str(proyecto.num_paneles or "—"),
+            str(proyecto.num_paneles or "No sale"),
             _mxn(proyecto.costo_total_mxn),
         ])
         comp = getattr(proyecto, "comparacion", None) or {}
@@ -362,14 +395,52 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
             filas_esc.append([
                 _NOMBRE_ESCENARIO.get(comp["escenario"], comp["escenario"]),
                 _num(comp.get("potencia_fv_kwp"), 3, " kWp"),
-                str(comp.get("num_paneles") or "—"),
+                str(comp.get("num_paneles") or "No sale"),
                 _mxn(comp.get("costo_total_mxn")),
             ])
         hist.append(_tabla(filas_esc, [6.5, 3.4, 2.6, 4.0],
-                           {1: "RIGHT", 2: "RIGHT", 3: "RIGHT"}))
+                           {1: "RIGHT", 2: "RIGHT", 3: "RIGHT"},
+                           filas_fuertes=[1]))
         hist.append(Paragraph(
-            "El renglón con <b>»</b> es el de este documento. "
+            "El renglón en negrita es el de este documento. "
             + _EXPLICA_ESCENARIO.get(proyecto.escenario, ""), est["nota"]))
+
+    # ── El pozo: de dónde sale la mitad de la CDT ───────────────────────
+    #
+    # Faltaba ENTERO, y era el hueco más grande del documento. La CDT
+    # decide qué bomba se compra, y la CDT depende de lo hondo que esté el
+    # agua — un número que casi nunca se mide: se interpola de los pozos
+    # de CONAGUA cercanos.
+    #
+    # Sin esto, el documento enseñaba «CDT 36.52 m» y nadie podía saber
+    # que 4.45 de esos son una ESTIMACIÓN. Si el pozo real tiene 25 m, la
+    # bomba propuesta no sirve y no había forma de darse cuenta.
+    if getattr(proyecto, "profundidad_pozo_m", None) is not None:
+        hist.append(Spacer(1, 10))
+        hist.append(Paragraph("2.1 El pozo", est["seccion"]))
+        origen = getattr(proyecto, "origen_profundidad", None)
+        hist.append(_tabla([
+            ["Dato", "Valor", "De dónde sale"],
+            ["Profundidad al agua",
+             _num(proyecto.profundidad_pozo_m, 2, " m"),
+             _ORIGEN_PROFUNDIDAD.get(origen, "Sin determinar")],
+        ], [5, 4, 7.5]))
+        hist.append(Spacer(1, 6))
+        if origen != "medido":
+            hist.append(Paragraph(
+                "<b>Mida su pozo antes de comprar.</b> La profundidad de "
+                "arriba es una estimación, y de ella depende la carga "
+                "contra la que trabaja la bomba. Si su pozo resulta bastante "
+                "más hondo, la bomba de esta propuesta se queda corta.",
+                est["nota"]))
+        hist.append(Spacer(1, 4))
+        hist.append(Paragraph(
+            "El tipo de bomba también depende de esto. Con el agua a pocos "
+            "metros, una bomba de superficie puede bastar y suele ser más "
+            "fácil de sacar para darle servicio; a partir de unos siete u "
+            "ocho metros ya no puede succionar y hace falta una sumergible. "
+            "La propuesta elige la más barata que cumple, sea del tipo que "
+            "sea.", est["nota"]))
 
     # ── 3. Comportamiento a lo largo del año ────────────────────────────
     if resultados:
@@ -420,7 +491,7 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
         "<b>Esto es una lista de opciones, no una recomendación de compra.</b> "
         "Todo el equipo listado cumple con lo que la parcela necesita según el "
         "cálculo anterior. El que lleva <b>►</b> es el que usa el costo de la "
-        "sección 5: el más barato que cumple. Los demás son alternativas — su "
+        "sección 5: el más barato que cumple. Los demás son alternativas. Su "
         "precio NO es el de su sistema, es lo que costaría cambiarlo por ese. "
         "El precio y la disponibilidad cambian, y la elección depende de a qué "
         "proveedor tenga acceso cada quien.", est["cuerpo"]))
@@ -429,7 +500,13 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
     etiquetas = {
         "bombas": ("4.1 Bombas", ["Marca", "Modelo", "Tipo", "Caudal máx.", "Carga máx.", "Precio"]),
         "paneles": ("4.2 Paneles", ["Marca", "Modelo", "Potencia", "Celda", "Eficiencia", "Precio"]),
-        "controladores": ("4.3 Controladores", ["Marca", "Modelo", "Tipo", "Potencia", "Corriente", "Precio"]),
+        # Voltaje de entrada y salida y no potencia/corriente: la potencia
+        # solo la traen 6 de los 11 controladores del catálogo y la
+        # corriente 4, así que esas dos columnas salían casi vacías. El
+        # voltaje lo tienen los 11 — y además es lo que de verdad define a
+        # un controlador solar: tiene que casar con el arreglo por un lado
+        # y con la bomba por el otro.
+        "controladores": ("4.3 Controladores", ["Marca", "Modelo", "Tipo", "Entrada", "Salida", "Precio"]),
     }
     for clave, (titulo, cabecera) in etiquetas.items():
         filas_datos = candidatos.get(clave) or []
@@ -441,7 +518,8 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
         else:
             bloque.append(_tabla([cabecera] + filas_datos,
                                  [2.6, 4.2, 2.4, 2.2, 2.2, 2.9],
-                                 {5: "RIGHT"}))
+                                 {5: "RIGHT"},
+                                 filas_fuertes=(marcados or {}).get(clave, ())))
         hist.append(KeepTogether(bloque))
 
     # ── 5. Costo ────────────────────────────────────────────────────────

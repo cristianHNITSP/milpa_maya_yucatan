@@ -71,12 +71,68 @@
     margin: 0;
     --border-radius: 999px;
     min-height: 2.2rem;
+    --background: transparent;
+    --background-hover: transparent;
+    --background-activated: transparent;
+    --background-focused: transparent;
+    --color: var(--ion-color-primary);
+    --color-hover: var(--ion-color-primary);
+    --color-activated: var(--ion-color-primary);
+    --color-focused: var(--ion-color-primary);
+    --box-shadow: none;
+    --ripple-color: transparent;
+    box-shadow: none;
+    transform: none;
+    transition: none;
+}
+
+.aviso-ubicacion__acciones ion-button::part(native),
+.aviso-ubicacion__acciones ion-button:hover::part(native),
+.aviso-ubicacion__acciones ion-button:focus-visible::part(native),
+.aviso-ubicacion__acciones ion-button:active::part(native),
+.aviso-ubicacion__acciones ion-button:hover,
+.aviso-ubicacion__acciones ion-button:focus-visible,
+.aviso-ubicacion__acciones ion-button:active {
+    background: transparent !important;
+    color: var(--ion-color-primary) !important;
+    box-shadow: none !important;
+    transform: none !important;
+    filter: none !important;
+    border: 0 !important;
+    opacity: 1 !important;
+    transition: none !important;
 }
 
 .aviso-ubicacion__acciones ion-button[fill="solid"] {
-    --background: linear-gradient(135deg, var(--ion-color-primary), #2f6f8d);
-    --color: white;
-    box-shadow: 0 6px 14px rgba(23, 96, 124, 0.2);
+    --background: var(--ion-color-primary);
+    --background-hover: var(--ion-color-primary);
+    --background-activated: var(--ion-color-primary);
+    --background-focused: var(--ion-color-primary);
+    --color: var(--ion-color-primary-contrast);
+    --color-hover: var(--ion-color-primary-contrast);
+    --color-activated: var(--ion-color-primary-contrast);
+    --color-focused: var(--ion-color-primary-contrast);
+    --box-shadow: none;
+    --ripple-color: transparent;
+    box-shadow: none;
+    transition: none;
+}
+
+.aviso-ubicacion__acciones ion-button[fill="solid"]::part(native),
+.aviso-ubicacion__acciones ion-button[fill="solid"]:hover::part(native),
+.aviso-ubicacion__acciones ion-button[fill="solid"]:focus-visible::part(native),
+.aviso-ubicacion__acciones ion-button[fill="solid"]:active::part(native),
+.aviso-ubicacion__acciones ion-button[fill="solid"]:hover,
+.aviso-ubicacion__acciones ion-button[fill="solid"]:focus-visible,
+.aviso-ubicacion__acciones ion-button[fill="solid"]:active {
+    background: var(--ion-color-primary) !important;
+    color: var(--ion-color-primary-contrast) !important;
+    box-shadow: none !important;
+    transform: none !important;
+    filter: none !important;
+    border: 0 !important;
+    opacity: 1 !important;
+    transition: none !important;
 }
 
 /* Nota al pie: icono y texto alineados por arriba. Antes era un `IonItem`, que
@@ -143,16 +199,16 @@
    segura, para quedar JUSTO debajo y no encima de ella ni flotando en medio. */
 .aviso-ubicacion {
     position: fixed;
-    top: calc(var(--ion-safe-area-top, 0px) + 56px);
-    inset-inline: 0;
-    z-index: 15;
-    padding: 0 0.5rem;
-    pointer-events: none; /* el hueco no bloquea el mapa ni las listas */
-    /* Rejilla de una fila: es lo que permite animar la salida encogiendo el
-       alto (`0fr`) sin medir nada con JavaScript. Ver el bloque de entrada y
-       salida más abajo. */
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 25;
+    padding: 0;
+    pointer-events: none;
     display: grid;
     grid-template-rows: 1fr;
+    background: var(--surface-solid);
+    border-bottom: 1px solid var(--border);
     transition: grid-template-rows var(--lq-dur-out, 0.32s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1));
 }
 
@@ -160,35 +216,57 @@
    banda invisible de lado a lado se comía los clics de lo que hay debajo. */
 .aviso-ubicacion ion-card {
     pointer-events: auto;
-    max-width: 760px;
-    margin-inline: auto;
-    border-radius: 0 0 18px 18px;
-    border: 1px solid rgba(37, 99, 131, 0.14);
-    border-top: 0;
-    background: rgba(255, 255, 255, 0.78);
-    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: var(--surface-solid);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    --background: var(--surface-solid);
+    --background-hover: var(--surface-solid);
+    --background-activated: var(--surface-solid);
+    --background-focused: var(--surface-solid);
+    --box-shadow: none;
+    --ripple-color: transparent;
+}
+
+.aviso-ubicacion ion-card::part(card),
+.aviso-ubicacion ion-card::part(container),
+.aviso-ubicacion ion-card:hover::part(card),
+.aviso-ubicacion ion-card:focus-within::part(card),
+.aviso-ubicacion ion-card:active::part(card),
+.aviso-ubicacion ion-card:hover,
+.aviso-ubicacion ion-card:focus-within,
+.aviso-ubicacion ion-card:active {
+    background: var(--surface-solid) !important;
+    box-shadow: none !important;
+    transform: none !important;
+    filter: none !important;
+    border: 0 !important;
+    opacity: 1 !important;
+    transition: none !important;
 }
 
 .aviso-ubicacion ion-card::before {
     content: "";
     position: absolute;
-    inset: 0 auto auto 0;
-    width: 100%;
-    height: 3px;
-    background: linear-gradient(90deg, var(--ion-color-primary), rgba(78, 125, 169, 0.5));
-    border-radius: 0 0 18px 18px;
+    inset: 0 0 auto 0;
+    height: 1px;
+    background: var(--border-light);
 }
 
 .aviso-ubicacion ion-card-content {
-    padding: 0.9rem 1rem 0.8rem;
+    padding: 0.75rem 1rem 0.85rem;
 }
 
 /* Con el armazón ancho hay un raíl de 72px a la izquierda: la franja arranca
    después, o el banner quedaría montado encima de la navegación. */
 html.armazon-ancho .aviso-ubicacion {
-    inset-inline-start: 72px;
+    left: 72px;
+    right: 0;
 }
 
 .aviso-ubicacion > * {
@@ -196,12 +274,11 @@ html.armazon-ancho .aviso-ubicacion {
     min-height: 0;
     opacity: 1;
     filter: blur(0);
-    transform: scale(1);
+    transform: none;
     transform-origin: top center;
     transition:
         opacity var(--lq-dur-out, 0.32s) ease,
-        filter var(--lq-dur-out, 0.32s) ease,
-        transform var(--lq-dur-out, 0.32s) ease;
+        filter var(--lq-dur-out, 0.32s) ease;
 }
 
 /* Saliendo: se encoge, se desenfoca y se apaga. Al estar fuera del layout no
@@ -214,7 +291,7 @@ html.armazon-ancho .aviso-ubicacion {
 .aviso-ubicacion--saliendo > * {
     opacity: 0;
     filter: blur(4px);
-    transform: scale(0.97);
+    transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
