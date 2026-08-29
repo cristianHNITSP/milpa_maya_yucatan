@@ -7,6 +7,7 @@ import usePermisoUbicacion from '../hooks/usePermisoUbicacion';
 import { instruccionesParaActivar, ESTADO, esNativo } from '../utils/permisoUbicacion';
 import { avisoOk, avisoError } from '../utils/avisos';
 import './AvisoUbicacion.css';
+import { useLocation } from 'react-router-dom';
 
 /**
  * Pide la ubicación cuando hace falta, y explica cómo activarla si ya se dijo
@@ -40,6 +41,17 @@ import './AvisoUbicacion.css';
 // No es para siempre: se guarda CUÁNDO se descartó y vuelve a ofrecerse pasada
 // una semana. Quien dijo "ahora no" no dijo "nunca", y sin ubicación el mapa se
 // abre en el estado entero cada vez, que es peor servicio.
+// Dónde tiene sentido pedir la ubicación: solo donde CAMBIA lo que se ve.
+//   · Mis Parcelas — desde ahí se traza una parcela nueva.
+//   · Mi Resumen   — la pestaña de clima es la de tu zona.
+//   · Mi perfil    — ahí vive el campo de municipio.
+// En el mapa NO: ahí hay un modal propio que interrumpe, porque la ubicación
+// decide lo primero que ves (UbicacionInicialModal.jsx). Y en Administración
+// tampoco: no cambia nada de lo que se muestra, y un permiso pedido sin un para
+// qué visible es la forma más rápida de que alguien diga que no — un "no" que
+// en el navegador queda pegado al sitio y ya solo se deshace desde los ajustes.
+const RUTAS_CON_AVISO = ['/parcelas', '/miresumen', '/perfil'];
+
 const CLAVE_POSPUESTO = 'simdes:ubicacion-pospuesta';
 const DIAS_SILENCIO = 7;
 
@@ -53,6 +65,7 @@ function estaPospuesto() {
 }
 
 const AvisoUbicacion = () => {
+    const { pathname } = useLocation();
     const { estado, pidiendo, pedir, revisar } = usePermisoUbicacion();
     const [oculto, setOculto] = useState(estaPospuesto);
     // Fase de salida: la tarjeta sigue montada mientras se encoge, y solo
@@ -71,7 +84,11 @@ const AvisoUbicacion = () => {
     // `null` = todavía consultando. Nada de esqueletos aquí: es una tarjeta
     // que puede no hacer falta, y enseñar un hueco que a lo mejor
     // desaparece es peor que no enseñar nada.
-    if (estado === null || estado === ESTADO.CONCEDIDO || oculto) return null;
+    // Comparación en minúsculas: las rutas del router mezclan mayúsculas
+    // ('/Parcelas') y escribirlas dos veces con distinta caja es un fallo que
+    // no avisa, solo deja de aparecer.
+    const enRuta = RUTAS_CON_AVISO.includes(pathname.toLowerCase());
+    if (!enRuta || estado === null || estado === ESTADO.CONCEDIDO || oculto) return null;
 
     const envoltorio = `aviso-ubicacion${saliendo ? ' aviso-ubicacion--saliendo' : ''}`;
 

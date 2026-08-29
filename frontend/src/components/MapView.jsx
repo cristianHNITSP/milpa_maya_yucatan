@@ -1102,6 +1102,22 @@ const cuandoEstiloUsable = (map, fn) => {
  * onReady(map) y onClick(e, map) entregan la instancia del mapa para que
  * el consumidor haga consultas (elevación, etc.) o gestione marcadores.
  */
+/**
+ * ¿Sigue vivo el mapa como para tocarle capas?
+ *
+ * Un mapa al que se le perdió el contexto WebGL —o que ya se destruyó— se queda
+ * SIN `style`, y a partir de ahí cualquier `getLayer`/`getSource` lanza
+ * "can't access property getLayer, this.style is undefined". El problema es que
+ * las limpiezas de los efectos corren JUSTO en ese momento: React desmonta,
+ * llama al cleanup, y el cleanup se encuentra un mapa que ya no existe. La
+ * excepción sube y se lleva por delante el componente entero — el mapa se
+ * quedaba en gris y no se podía entrar.
+ *
+ * Se mira `style` y no `isStyleLoaded()`: ese método también entra en el estilo
+ * y lanza igual. La propiedad simplemente sale `undefined`.
+ */
+const mapaVivo = (map) => Boolean(map && map.style);
+
 const MapView = ({
     center,
     zoom = 8,
@@ -2264,6 +2280,9 @@ const MapView = ({
         // dibuja como círculos y nunca oculta.
         const IDS = ['dibujo-relleno', 'dibujo-linea-plana', 'dibujo-vertices', 'dibujo-vertice-nuevo', 'dibujo-vertice-alta', 'dibujo-vertice-cierre'];
         const quitar = () => {
+            // El mapa puede haberse ido ya (contexto WebGL perdido, desmontaje):
+            // tocarle capas entonces lanza y tumba el componente. Ver `mapaVivo`.
+            if (!mapaVivo(map)) return;
             for (const m of rotulosVerticeRef.current) m.remove();
             rotulosVerticeRef.current = [];
             for (const id of IDS) if (map.getLayer(id)) map.removeLayer(id);
@@ -2733,6 +2752,9 @@ const MapView = ({
         if (!map) return;
 
         const quitar = () => {
+            // El mapa puede haberse ido ya (contexto WebGL perdido, desmontaje):
+            // tocarle capas entonces lanza y tumba el componente. Ver `mapaVivo`.
+            if (!mapaVivo(map)) return;
             if (map.getLayer('rejilla-mecates')) map.removeLayer('rejilla-mecates');
             if (map.getSource('rejilla-mecates')) map.removeSource('rejilla-mecates');
         };
@@ -2825,6 +2847,9 @@ const MapView = ({
         if (!map) return;
 
         const quitar = () => {
+            // El mapa puede haberse ido ya (contexto WebGL perdido, desmontaje):
+            // tocarle capas entonces lanza y tumba el componente. Ver `mapaVivo`.
+            if (!mapaVivo(map)) return;
             if (map.getLayer('celda-foco')) map.removeLayer('celda-foco');
             if (map.getLayer('celda-foco-relleno')) map.removeLayer('celda-foco-relleno');
             if (map.getSource('celda-foco')) map.removeSource('celda-foco');
@@ -2902,6 +2927,9 @@ const MapView = ({
         if (!map) return;
 
         const quitar = () => {
+            // El mapa puede haberse ido ya (contexto WebGL perdido, desmontaje):
+            // tocarle capas entonces lanza y tumba el componente. Ver `mapaVivo`.
+            if (!mapaVivo(map)) return;
             if (map.getLayer('celdas-relleno')) map.removeLayer('celdas-relleno');
             if (map.getLayer('celdas-borde')) map.removeLayer('celdas-borde');
             if (map.getSource('celdas')) map.removeSource('celdas');
@@ -2989,6 +3017,9 @@ const MapView = ({
 
         const IDS = ['riego-lineas', 'riego-gotas', 'riego-emisores', 'riego-equipo'];
         const quitar = () => {
+            // El mapa puede haberse ido ya (contexto WebGL perdido, desmontaje):
+            // tocarle capas entonces lanza y tumba el componente. Ver `mapaVivo`.
+            if (!mapaVivo(map)) return;
             IDS.forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); });
             ['riego-trazado', 'riego-equipo-src'].forEach((id) => {
                 if (map.getSource(id)) map.removeSource(id);
@@ -3193,6 +3224,9 @@ const MapView = ({
         const IDS = ['etiquetas-celdas-texto'];
 
         const quitar = () => {
+            // El mapa puede haberse ido ya (contexto WebGL perdido, desmontaje):
+            // tocarle capas entonces lanza y tumba el componente. Ver `mapaVivo`.
+            if (!mapaVivo(map)) return;
             for (const id of IDS) if (map.getLayer(id)) map.removeLayer(id);
             if (map.getSource(ID_FUENTE)) map.removeSource(ID_FUENTE);
         };

@@ -43,3 +43,16 @@ NUM_PANELES_MAX: int = 16
 # número en un sitio; el frontend lee su propio gemelo en
 # `src/data/limites.js`, y los dos apuntan a este comentario.
 MAX_PROYECTOS_POR_USUARIO: int = 5
+
+# Cuánto puede tardar un documento antes de darlo por perdido.
+#
+# Un PDF de propuesta tarda segundos, no minutos: si lleva diez, no está
+# tardando, está caído. El número existe porque el `try/except` de la tarea
+# NO cubre todos los fallos — un error al DESPACHARLA (firma cambiada, worker
+# desfasado) ocurre antes de entrar a la función, así que la red de seguridad
+# de dentro nunca corre.
+#
+# Pasó: cinco reportes se quedaron en 'generando' durante días con un
+# TypeError en el worker, y nadie se enteró porque nada los vigilaba. La
+# pantalla decía "generando el documento…" indefinidamente.
+MINUTOS_REPORTE_COLGADO: int = 10

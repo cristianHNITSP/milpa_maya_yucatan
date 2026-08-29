@@ -853,6 +853,14 @@ celery_app.conf.beat_schedule = {
         "task": "validar_fichas_catalogo",
         "schedule": crontab(minute=30, hour=5, day_of_week=1),
     },
+    # Cada cinco minutos: la mitad del plazo que considera colgado un
+    # documento, para que ninguno espere mucho más de ese plazo. Es barata
+    # —una consulta indexada por estado que casi siempre devuelve cero— y lo
+    # que evita es que un fallo se quede callado durante días.
+    "rescate-reportes-colgados": {
+        "task": "rescatar_reportes_colgados",
+        "schedule": crontab(minute="*/5"),
+    },
 }
 
 
@@ -1252,6 +1260,73 @@ def actualizar_denue():
 # ═══════════════════════════════════════════════════════════════════════════
 # Documento de propuesta (PDF)
 # ═══════════════════════════════════════════════════════════════════════════
+
+@celery_app.task(name="rescatar_reportes_colgados")
+def rescatar_reportes_colgados():
+    """Marca como fallidos los documentos que llevan demasiado 'generando'.
+
+    ── Por qué hace falta si la tarea ya captura sus errores ───────────
+
+    Porque el `try/except` de `generar_reporte_proyecto` solo cubre los
+    fallos DENTRO de la función. Un fallo al DESPACHARLA —una firma que
+    cambió y un worker que todavía no la tiene, que es exactamente lo que
+    pasó— revienta antes de entrar, así que esa red nunca se despliega.
+
+    Y el resultado no fue un error visible sino algo peor: cinco filas se
+    quedaron en 'generando' durante días, con la pantalla diciendo
+    "generando el documento…" para siempre. Un fallo que se anuncia se
+    arregla; uno que se queda esperando, no.
+
+    Esto es la red de FUERA: no sabe por qué falló, pero sabe que un PDF
+    que tarda diez minutos no está tardando, está caído.
+    """
+    from datetime import timedelta
+
+    from app.common.eventos import publicar
+    from app.data import MINUTOS_REPORTE_COLGADO
+    from app.reportes.models import Reporte
+
+    app = create_app()
+    with app.app_context():
+        limite = datetime.now(timezone.utc) - timedelta(
+            minutes=MINUTOS_REPORTE_COLGADO)
+        colgados = Reporte.query.filter(
+            Reporte.estado == "generando",
+            Reporte.created_at < limite,
+        ).all()
+        if not colgados:
+            return 0
+
+        for reporte in colgados:
+            reporte.estado = "error"
+            reporte.error_mensaje = (
+                f"El documento no llegó a generarse en "
+                f"{MINUTOS_REPORTE_COLGADO} minutos. Vuelve a pedirlo; si "
+                f"sigue fallando, avisa a soporte.")
+            logger.error(
+                "Reporte %s del proyecto %s colgado en 'generando' desde %s "
+                "— marcado como error", reporte.id, reporte.proyecto_id,
+                reporte.created_at)
+
+        db.session.commit()
+
+        # El aviso va DESPUÉS del commit: si se publicara antes y el commit
+        # fallara, el usuario recibiría un aviso de algo que no ocurrió.
+        for reporte in colgados:
+            try:
+                publicar("REPORTE_LISTO",
+                         {"reporte_id": reporte.id,
+                          "proyecto_id": reporte.proyecto_id,
+                          "estado": "error"},
+                         usuario_id=int(reporte.usuario_id))
+            except Exception:  # noqa: BLE001
+                # Sin Redis el aviso se pierde, pero la fila ya quedó en
+                # 'error': al recargar se ve. Lo que no puede es tumbar el
+                # rescate de los demás.
+                logger.exception("No se pudo avisar del reporte %s", reporte.id)
+
+        return len(colgados)
+
 
 @celery_app.task(name="generar_reporte_proyecto", bind=True, max_retries=2)
 def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
