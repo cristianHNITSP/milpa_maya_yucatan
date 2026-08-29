@@ -635,3 +635,41 @@ def test_cada_cultivo_usa_su_propia_curva():
     assert por_nombre["maíz"]["kc"] == 0.0          # sembrado en junio
     assert por_nombre["calabaza"]["origen_kc"] == "kc_medio"
     assert por_nombre["calabaza"]["kc"] == 1.0      # sigue pidiendo agua
+
+
+def test_los_mecates_en_barbecho_no_piden_agua(app):
+    """El sesgo de área: se regaba el trazo entero, no lo sembrado.
+
+    `area_ha` es el polígono completo, pero el Kc solo pesaba las celdas
+    CON cultivo. Los mecates sin pintar consumían agua en el modelo.
+    """
+    from app.calculos.brain import dimensionar_proyecto
+    from app.calculos.reparto import CultivoEnParcela
+
+    # Trazo de 0.8 ha con 0.6 sembradas: 25 % en barbecho.
+    reparto = [
+        CultivoEnParcela(cultivo_id=1, clave="maiz", nombre="Maíz",
+                         area_ha=0.4, kc_medio=1.2),
+        CultivoEnParcela(cultivo_id=6, clave="calabaza", nombre="Calabaza",
+                         area_ha=0.2, kc_medio=1.0),
+    ]
+    kc_pond = (1.2 * 0.4 + 1.0 * 0.2) / 0.6
+
+    with app.app_context():
+        comun = dict(municipio_id=102, area_ha=0.8, kc=kc_pond,
+                     tipo_riego="goteo", escenario="neutro")
+        trazo = dimensionar_proyecto(**comun)
+        sembrado = dimensionar_proyecto(**comun, reparto=reparto)
+
+    agua_trazo = trazo["ingenieria"]["demanda_max_m3_dia"]
+    agua_sembrado = sembrado["ingenieria"]["demanda_max_m3_dia"]
+
+    # 0.6/0.8 = 0.75 exacto: el mes crítico no tiene lluvia efectiva que
+    # rompa la proporción (ver test_en_el_mes_critico_...).
+    assert agua_sembrado == pytest.approx(agua_trazo * 0.75, rel=0.01)
+
+    area = sembrado["supuestos"]["area"]
+    assert area == {"parcela_ha": 0.8, "sembrada_ha": 0.6,
+                    "efectiva_ha": 0.6, "origen": "reparto", "cultivos": 2}
+    # Y sin reparto se declara que se usó el trazo, no un silencio.
+    assert trazo["supuestos"]["area"]["origen"] == "trazo"

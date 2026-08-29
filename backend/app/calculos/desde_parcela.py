@@ -119,6 +119,11 @@ def contexto(parcela: Parcela) -> dict:
     que la ruta las pasa tal cual y no hay una tercera traducción donde
     equivocarse.
     """
+    # Local y no arriba: `reparto` importa `etapas_de` de este módulo,
+    # así que a nivel de módulo sería un ciclo. Mismo motivo que en
+    # `kc_ponderado`.
+    from app.calculos.reparto import reparto_por_cultivo
+
     kc, dominante = kc_ponderado(parcela)
 
     # El criterio: reponer todo el déficit o dar un riego de auxilio. La
@@ -170,6 +175,10 @@ def contexto(parcela: Parcela) -> dict:
         "municipio_id": parcela.municipio_id,
         "fecha_siembra": parcela.fecha_siembra,
         "etapas_cultivo": etapas_de(dominante),
+        # El reparto real de mecates. Es lo que el motor usa para calcular
+        # por cultivo y para saber cuánta superficie se sembró de verdad;
+        # `kc` y `area_ha` se quedan como respaldo y para `fuentes`.
+        "reparto": reparto_por_cultivo(parcela),
         "fraccion_riego": fraccion,
         "origen_fraccion_riego": origen_fraccion,
         "separacion_cintas_m": (float(parcela.separacion_cintas_m)

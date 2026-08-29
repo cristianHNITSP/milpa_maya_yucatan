@@ -25,6 +25,7 @@ from app.calculos.parametros import (
     cargar as cargar_parametros, eficiencia_panel, factores_k,
 )
 from app.calculos.queries import profundidad_de_municipio
+from app.calculos.reparto import area_sembrada_ha
 from app.calculos.selector import seleccionar_componentes
 from app.calculos.tuberia import (
     candidatas as tuberias_candidatas, cotizar as cotizar_tuberia,
@@ -232,6 +233,18 @@ def dimensionar_proyecto(
         ("dias_inicial", "dias_desarrollo", "dias_media", "dias_final")
     )
 
+    # ── Qué superficie manda ──────────────────────────────────────
+    #
+    # `area_ha` es el TRAZO de la parcela. Con reparto, lo que se riega es
+    # la suma de los mecates PINTADOS, que es menos: los que quedaron sin
+    # cultivo están en barbecho y no piden agua.
+    #
+    # Se estaba calculando el agua sobre el trazo entero mientras el Kc
+    # solo pesaba las celdas con cultivo. Con 25 % sin pintar eso son 33 %
+    # de agua de más, y propaga a caudal, a fricción y a paneles.
+    area_sembrada = area_sembrada_ha(reparto) if reparto else None
+    area_efectiva_ha = area_sembrada if area_sembrada else area_ha
+
     # Cuántas Te se asumen si la parcela no lista sus accesorios.
     accesorios_por_defecto = {"te": int(
         parametros.get("accesorios_te") or ACCESORIOS_DEFECTO.get("te", 1))}
@@ -295,7 +308,8 @@ def dimensionar_proyecto(
                     if usa_curva else kc
                 )
                 etc, deficit, demanda = calcular_deficit_hidrico(
-                    d.et0_mm_mes, kc_mes, d.precipitacion_mm_mes, area_ha,
+                    d.et0_mm_mes, kc_mes, d.precipitacion_mm_mes,
+                    area_efectiva_ha,
                     eficiencia_riego=eficiencia_riego,
                     lluvia_efectiva=parametros["lluvia_efectiva"],
                     fraccion_riego=fraccion_riego,
@@ -469,8 +483,9 @@ def dimensionar_proyecto(
     # porque su costo entra al total.
     separacion = (separacion_cintas_m if separacion_cintas_m is not None
                   else float(parametros.get("separacion_cintas_defecto_m") or 0.75))
-    reparto = calcular_distribucion(
-        tuberias, area_ha=area_ha, separacion_cintas_m=separacion,
+    reparto_riego = calcular_distribucion(
+        # La cinta se compra para lo SEMBRADO, no para el barbecho.
+        tuberias, area_ha=area_efectiva_ha, separacion_cintas_m=separacion,
         caudal_bomba_m3h=res_critico["caudal_m3_h"],
         metodo_riego=metodo.get("clave") or tipo_riego,
         traslape=float(parametros.get("traslape_aspersion") or 0.60))
@@ -494,7 +509,7 @@ def dimensionar_proyecto(
         costo_montaje_por_panel_mxn=float(
             parametros.get("costo_montaje_por_panel_mxn") or 0.0),
         conduccion=conduccion,
-        distribucion=reparto,
+        distribucion=reparto_riego,
     )
 
     # Sobre qué van montados los paneles. Va después de la selección
@@ -542,7 +557,7 @@ def dimensionar_proyecto(
         "conduccion": conduccion,
         # La cinta dentro de la parcela, y en cuántos sectores
         # hay que regarla para que la bomba alcance.
-        "distribucion": reparto,
+        "distribucion": reparto_riego,
         # El soporte del arreglo: metros de riel, superficie y peso.
         "estructura": soporte,
         # Con qué supuestos se calculó todo esto. Sin este bloque, dos
@@ -558,6 +573,17 @@ def dimensionar_proyecto(
                 "costo_montaje_por_panel_mxn"),
             "inclinacion_arreglo_grados": parametros.get(
                 "inclinacion_arreglo_grados"),
+            # Las tres superficies, porque no son la misma y la diferencia
+            # entre ellas se ve en el presupuesto. `parcela_ha` es el
+            # trazo; `sembrada_ha` la suma de los mecates pintados; la que
+            # se usó para el agua es `efectiva_ha`.
+            "area": {
+                "parcela_ha": round(area_ha, 4),
+                "sembrada_ha": round(area_sembrada, 4) if area_sembrada else None,
+                "efectiva_ha": round(area_efectiva_ha, 4),
+                "origen": "reparto" if area_sembrada else "trazo",
+                "cultivos": len(reparto) if reparto else 0,
+            },
             "area_mecate_m2": parametros.get("area_mecate_m2"),
             # La conducción con la que se calculó la fricción, y de dónde
             # salió: sin esto no se puede saber si son los metros de la
