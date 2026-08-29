@@ -5,6 +5,8 @@ import { colorDeCultivoId } from '../utils/cultivos';
 // El MISMO helper que usa el detalle: duplicarlo dejaría que la miniatura y
 // el mapa grande enseñaran cosas distintas de la misma parcela.
 import { etiquetasDeMecates } from '../utils/etiquetasMecates';
+import { preferenciasMapa, onCambioPreferenciasMapa } from '../utils/preferenciasMapa';
+import { leerVista } from '../utils/vistaMapa';
 import {
     registrarFabrica, siguienteEncargo, entregar,
 } from '../utils/miniaturasParcela';
@@ -48,6 +50,12 @@ const MS_MAXIMO = 9000;
 
 
 const FabricaMiniaturas = () => {
+    // Cómo tiene el usuario configurado SU mapa. Se sigue, no se inventa.
+    const [prefs, setPrefs] = useState(preferenciasMapa);
+    useEffect(() => onCambioPreferenciasMapa(setPrefs), []);
+    // El pitch de su última vista: si mira en plano, la miniatura en plano.
+    const vista = leerVista();
+
     // ── El mapa va en ESTADO, no en un ref ──────────────────────────────
     //
     // Con un ref, esto se bloqueaba para siempre y en todas las
@@ -206,18 +214,24 @@ const FabricaMiniaturas = () => {
         <div style={FUERA_DE_PANTALLA} aria-hidden="true">
             <MapView
                 capturable
-                // Con relieve y vegetación: es lo que hace que la miniatura se
-                // parezca a lo que el agricultor vio al trazar. Aquí sí sale a
-                // cuenta —se paga una vez y se reparte entre todas— mientras
-                // que un mapa por tarjeta no podía permitírselo.
-                terrain
-                // La vegetación no sale sola: la capa 3D arranca vacía y solo
-                // se puebla con `mostrarDosel` encendido y a zoom >= 13
-                // (ZOOM_MINIMO_ARBOLES). Encuadrada a una parcela el zoom
-                // ronda 18-19, así que la condición se cumple.
-                mostrarDosel
-                pitch={50}
-                bearing={-20}
+                // ── La configuración es la DEL USUARIO, no la nuestra ──
+                //
+                // Antes iban `terrain` y `mostrarDosel` forzados aquí. Se
+                // veía bien, y estaba mal: si alguien puso el mapa
+                // principal en foto plana sin relieve ni árboles es porque
+                // así lo quiere ver —o porque su aparato no da para más— y
+                // devolvérselo en 3D en otra pantalla es ignorar una
+                // decisión suya.
+                //
+                // Ahora sale de `preferenciasMapa()`, que es donde el mapa
+                // principal las deja.
+                terrain={prefs.relieve}
+                mostrarDosel={prefs.relieve}
+                baseLayer={prefs.baseLayer}
+                // La cámara también: si mira en plano, la miniatura en
+                // plano. `vistaMapa` guarda el pitch de su última vista.
+                pitch={vista?.pitch ?? 50}
+                bearing={vista?.bearing ?? -20}
                 interactive={false}
                 encuadrarA={vertices}
                 dibujo={vertices}

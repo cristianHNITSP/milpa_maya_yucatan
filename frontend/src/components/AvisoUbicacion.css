@@ -155,19 +155,21 @@
    usan los paneles desplegables de la app: no hace falta medir nada con
    JavaScript ni inventar un `max-height` que recorte el contenido cuando
    alguien sube el tamaño de letra. Con escala y desenfoque, que es el liquid
-   glass de §11, y sin `translate` (§1.4). */
-/* ── Anclada bajo la cabecera, FUERA del layout ──────────────────────────────
-   Vive a nivel de app (ver App.jsx), como el menú de preferencias o un toast:
-   no está dentro del contenido de ninguna página. Eso resuelve de raíz lo que
-   fallaba cuando sí lo estaba — empujaba el contenido al aparecer y al irse, y
-   cada pantalla llevaba su propia copia con su propio estado.
+   glass de §11, y sin `translate` (§1.4). Ahora que vive dentro del flujo de
+   la página (antes flotaba fuera y este colchón nunca se notaba) es lo que
+   hace que el contenido de debajo suba con un repliegue y no con un salto. */
+/* ── Anclada arriba, DENTRO del layout ────────────────────────────────────────
+   Vive dentro de `IonContent` (ver AppLayout.jsx), como primer elemento del
+   contenido de cada página — no a nivel de app. Antes vivía fuera de
+   cualquier layout con `position: sticky` colgando de nada: el scroll real de
+   Ionic ocurre dentro del shadow DOM de `ion-content`, no en el documento, así
+   que el "pegajoso" no tenía de qué pegarse y la tarjeta se quedaba clavada al
+   viewport en vez de correr con el resto de la pantalla y frenar arriba.
 
-   `fixed` y no `sticky`: pegajoso necesita vivir dentro del contenedor que
-   scrollea, y aquí justamente no vive dentro de nada. Fijo se ancla al viewport,
-   que es lo que se pide de un banner de cabecera.
-
-   El `top` se compone con la altura real de la barra de Ionic más el área
-   segura, para quedar JUSTO debajo y no encima de ella ni flotando en medio. */
+   `sticky` y no `fixed`/`absolute`: al estar dentro del propio contenedor que
+   scrollea, sticky es exactamente lo que hace falta — sin sacarla del flujo,
+   sin calcular su alto a mano, y sin pelearse con el raíl de escritorio (que
+   ya lo resuelve el layout, no esta tarjeta). */
 .aviso-ubicacion {
     position: sticky;
     top: 0;
@@ -175,21 +177,34 @@
     width: 100%;
     padding: 0;
     margin: 0;
-    display: block;
-    grid-template-rows: none;
-    transition: transform var(--lq-dur-out, 0.32s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1));
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows var(--lq-dur-out, 0.32s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1));
 }
 
+/* Vidrio por ALFA, no `backdrop-filter` (§1.8 del sistema de diseño): el
+   banner queda fijo arriba mientras el contenido de debajo se desplaza, así
+   que un desenfoque del fondo se recalcularía en cada cuadro de scroll.
+   `--surface-overlay` ya trae el tono correcto para cada tema (claro/oscuro) —
+   por eso no hace falta una regla aparte para `html.dark`, que antes duplicaba
+   a mano un color que el token ya resuelve. */
 .aviso-ubicacion__banner {
     position: relative;
     pointer-events: auto;
     width: 100%;
-    background: rgba(255, 255, 255, 0.18);
-    backdrop-filter: blur(18px) saturate(180%);
-    -webkit-backdrop-filter: blur(18px) saturate(180%);
-    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
-    box-shadow: none;
+    background: var(--surface-overlay);
+    /* Filo del cristal en vez de un borde dibujado, mismo recurso que la barra
+       de pestañas flotante y la barra de guardado del perfil. */
+    box-shadow: inset 0 -0.5px 0 0 color-mix(in srgb, var(--text-strong) 12%, transparent);
     padding: 0.7rem 0;
+}
+
+/* Alto contraste: cristal fuera, superficie sólida y borde marcado — un
+   translúcido sobre contenido arbitrario no garantiza el ratio de contraste
+   que pide Preferencias al activar este modo. */
+.ion-palette-high-contrast .aviso-ubicacion__banner {
+    background: var(--surface-solid);
+    box-shadow: inset 0 -1px 0 0 var(--border-strong);
 }
 
 .aviso-ubicacion__content {
@@ -197,17 +212,6 @@
     max-width: none;
     margin: 0;
     padding: 0 1rem;
-}
-
-html.dark .aviso-ubicacion__banner {
-    background: rgba(15, 23, 42, 0.18);
-    border-bottom-color: rgba(148, 163, 184, 0.2);
-}
-
-/* Con el armazón ancho hay un raíl de 72px a la izquierda: la franja arranca
-   después, o el banner quedaría montado encima de la navegación. */
-html.armazon-ancho .aviso-ubicacion {
-    inset-inline-start: 72px;
 }
 
 .aviso-ubicacion > * {
@@ -223,9 +227,9 @@ html.armazon-ancho .aviso-ubicacion {
         transform var(--lq-dur-out, 0.32s) ease;
 }
 
-/* Saliendo: se encoge, se desenfoca y se apaga. Al estar fuera del layout no
-   empuja a nadie al irse — el alto que se cierra es el suyo propio, y eso es lo
-   que hace que la salida se lea como un repliegue y no como una desaparición. */
+/* Saliendo: se encoge, se desenfoca y se apaga. El alto que se cierra es el
+   propio de la fila de grid, así que el contenido de debajo sube con la misma
+   transición — se lee como un repliegue y no como una desaparición brusca. */
 .aviso-ubicacion--saliendo {
     grid-template-rows: 0fr;
 }
