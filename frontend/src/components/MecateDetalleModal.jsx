@@ -44,6 +44,7 @@ import {
 } from 'ionicons/icons';
 import MapView from './MapView';
 import RiegoMedidoPanel from './RiegoMedidoPanel';
+import MetodoPorCultivoPanel from './MetodoPorCultivoPanel';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva } from '../utils/lluviaEstilo';
 import {
@@ -55,6 +56,34 @@ import {
 } from '../utils/dimensionamiento';
 import { actualizarParcelaTrazada, borrarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { recargarPrimerosPasos } from '../utils/primerosPasos';
+
+/** Los avisos de método ANTES de dimensionar.
+ *
+ *  El backend los calcula en `reparto.avisos_de_metodo` y los devuelve con
+ *  el dimensionado, pero el panel se usa antes de dimensionar. Esto es la
+ *  misma comparación sobre los datos que el propio backend ya mandó en
+ *  `parcela.reparto` — no una regla nueva, y por eso no puede divergir:
+ *  `metodo_sugerido` y `motivo_metodo` vienen del catálogo, no de aquí.
+ */
+function avisosDelReparto(parcela) {
+    const usaParcela = (parcela?.metodo_riego ?? '').toLowerCase();
+    return (parcela?.reparto ?? [])
+        .map((c) => {
+            const usa = c.metodo_riego ?? usaParcela;
+            if (!c.metodo_sugerido || !usa) return null;
+            if (c.metodo_sugerido === usa) return null;
+            return {
+                codigo: 'metodo_no_sugerido',
+                cultivo_id: c.cultivo_id,
+                cultivo: c.nombre,
+                usa,
+                sugerido: c.metodo_sugerido,
+                area_ha: c.area_ha,
+                motivo: c.motivo_metodo,
+            };
+        })
+        .filter(Boolean);
+}
 
 const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
     const [presentAlert] = useIonAlert();
@@ -265,6 +294,18 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                     // Medir cambia el cálculo, así que la propuesta que
                     // había en pantalla deja de valer: se descarta en vez
                     // de dejarla ahí contradiciendo a las medidas nuevas.
+                    onGuardado={() => { setResultadoCrudo(null); setGuardado(false); }}
+                />
+
+                {/* Con qué se riega cada cultivo. Va junto a las medidas y
+                    antes de la propuesta por lo mismo: es una ENTRADA del
+                    cálculo, no un detalle del resultado. Los avisos salen
+                    del dimensionado cuando lo hay; antes de dimensionar,
+                    del propio reparto que manda el backend. */}
+                <MetodoPorCultivoPanel
+                    parcela={parcela}
+                    avisos={resultadoCrudo?.agronomia?.avisos_metodo
+                        ?? avisosDelReparto(parcela)}
                     onGuardado={() => { setResultadoCrudo(null); setGuardado(false); }}
                 />
 

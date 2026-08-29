@@ -63,6 +63,17 @@ class CultivoEnParcela:
     # parcela — ver `desde_parcela.fraccion_mojada`.
     separacion_cintas_m: float | None = None
     ancho_mojado_m: float | None = None
+    # Con qué se riega ESTE cultivo. None hereda el de la parcela, que es
+    # el caso normal. Cuando no todos coinciden, la parcela sigue siendo
+    # UN sistema: la bomba se dimensiona a la presión mayor y los sectores
+    # no mezclan método, así que cada uno riega en su turno.
+    metodo_riego_id: int | None = None
+    metodo_riego_clave: str | None = None
+    # Lo que le CONVENDRÍA a este cultivo, del catálogo. Solo para avisar
+    # cuando se riega todo igual y a alguno no le va bien; no decide nada.
+    metodo_sugerido_id: int | None = None
+    metodo_sugerido_clave: str | None = None
+    motivo_metodo: str | None = None
 
 
 def reparto_por_cultivo(parcela: Parcela) -> list[CultivoEnParcela]:
@@ -91,6 +102,10 @@ def reparto_por_cultivo(parcela: Parcela) -> list[CultivoEnParcela]:
         c.id: c for c in Cultivo.query.filter(
             Cultivo.id.in_([f.cultivo_id for f in filas])).all()
     }
+    # Las claves de los métodos, para no arrastrar ids sueltos hasta el
+    # motor: allí se compara por clave ('goteo', 'aspersion').
+    from app.parcelas.models import MetodoRiego
+    metodos = {m.id: m.clave for m in MetodoRiego.query.all()}
     # Lo que se sale de la norma. Vacío en el caso normal: la milpa lleva
     # un solo sistema de cintas y una sola fecha, y todo se hereda de la
     # parcela.
@@ -123,6 +138,12 @@ def reparto_por_cultivo(parcela: Parcela) -> list[CultivoEnParcela]:
                                  if o and o.separacion_cintas_m else None),
             ancho_mojado_m=(float(o.ancho_mojado_m)
                             if o and o.ancho_mojado_m else None),
+            metodo_riego_id=o.metodo_riego_id if o else None,
+            metodo_riego_clave=(metodos.get(o.metodo_riego_id)
+                                if o and o.metodo_riego_id else None),
+            metodo_sugerido_id=cultivo.metodo_riego_sugerido_id,
+            metodo_sugerido_clave=metodos.get(cultivo.metodo_riego_sugerido_id),
+            motivo_metodo=cultivo.motivo_metodo_riego,
         ))
 
     # De mayor a menor: el primero es el dominante, y así quien solo
@@ -188,3 +209,101 @@ def fraccion_mojada_ponderada(reparto: list[CultivoEnParcela],
         acumulado += fw * c.area_ha
 
     return round(acumulado / superficie, 4) if hay_medida else None
+
+
+# ─────────────────────────────────────────────────────────────
+# Cuando no todos los cultivos se riegan igual
+#
+# La parcela sigue siendo UN sistema: una bomba, un arreglo, una
+# conducción. Lo que cambia es que hay dos familias de emisores y cada una
+# quiere su presión (aspersión 30.00 m, goteo 21.12 m en la tabla).
+#
+# La forma barata de resolverlo es la que ya usa el sistema para otra
+# cosa: SECTORES POR TURNOS. Si un sector nunca mezcla método, la bomba
+# entrega en cada turno la presión que ese turno necesita y no hacen falta
+# reguladores. A cambio, el riego tarda más — que es exactamente el
+# intercambio que ya se acepta al sectorizar por caudal.
+#
+# La bomba se dimensiona a la presión MAYOR de las presentes, porque tiene
+# que poder con el turno más exigente.
+# ─────────────────────────────────────────────────────────────
+
+def metodos_presentes(reparto: list[CultivoEnParcela],
+                      metodo_parcela: str | None) -> list[str]:
+    """Las claves de método que de verdad se usan, sin repetir."""
+    claves = {c.metodo_riego_clave or metodo_parcela for c in reparto}
+    claves.discard(None)
+    return sorted(claves)
+
+
+def es_mixta(reparto: list[CultivoEnParcela],
+             metodo_parcela: str | None) -> bool:
+    """¿Hay más de un método en la misma parcela?"""
+    return len(metodos_presentes(reparto, metodo_parcela)) > 1
+
+
+def area_por_metodo(reparto: list[CultivoEnParcela],
+                    metodo_parcela: str | None) -> dict[str, float]:
+    """Cuánta superficie riega cada método. La cinta y los aspersores se
+    cotizan contra esto, no contra el área total: comprar cinta para lo
+    que va por aspersión sería pagar dos veces la misma superficie."""
+    areas: dict[str, float] = {}
+    for c in reparto:
+        clave = c.metodo_riego_clave or metodo_parcela
+        if clave is None:
+            continue
+        areas[clave] = round(areas.get(clave, 0.0) + c.area_ha, 6)
+    return areas
+
+
+def eficiencia_ponderada(reparto: list[CultivoEnParcela],
+                         metodo_parcela: str | None,
+                         aprovechamiento: dict[str, float]) -> float | None:
+    """La eficiencia de riego pesada por superficie.
+
+    Con un solo método sale su propio valor y nada cambia. Con dos, un
+    promedio simple mentiría: media hectárea de goteo (0.90) y media de
+    aspersión (0.75) no se riegan al 0.825 salvo que ocupen lo mismo.
+    """
+    total = sum(c.area_ha for c in reparto)
+    if total <= 0:
+        return None
+    acumulado = 0.0
+    for c in reparto:
+        clave = c.metodo_riego_clave or metodo_parcela
+        eta = aprovechamiento.get(clave) if clave else None
+        if eta is None:
+            return None
+        acumulado += c.area_ha * float(eta)
+    return round(acumulado / total, 6)
+
+
+def avisos_de_metodo(reparto: list[CultivoEnParcela],
+                     metodo_parcela: str | None) -> list[dict]:
+    """Dónde el método elegido no le conviene al cultivo.
+
+    Solo habla cuando el catálogo tiene una sugerencia Y difiere de lo que
+    se va a usar. Sin sugerencia (NULL) se calla: inventar una
+    recomendación agronómica sería peor que no decir nada.
+
+    No bloquea ni cambia el cálculo — el agricultor sabe de su tierra más
+    que la tabla. Es información para que la decisión sea suya y esté
+    tomada a sabiendas.
+    """
+    avisos = []
+    for c in reparto:
+        usado = c.metodo_riego_clave or metodo_parcela
+        if not c.metodo_sugerido_clave or not usado:
+            continue
+        if c.metodo_sugerido_clave == usado:
+            continue
+        avisos.append({
+            "codigo": "metodo_no_sugerido",
+            "cultivo_id": c.cultivo_id,
+            "cultivo": c.nombre,
+            "usa": usado,
+            "sugerido": c.metodo_sugerido_clave,
+            "area_ha": c.area_ha,
+            "motivo": c.motivo_metodo,
+        })
+    return avisos

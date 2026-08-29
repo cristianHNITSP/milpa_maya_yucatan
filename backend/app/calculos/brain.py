@@ -88,10 +88,15 @@ def caracteristicas_riego(clave: str) -> dict:
                 else _RESPALDO_METODO.get(clave, {}).get("presion_m", 10.0)
             ),
             "nombre": fila.nombre,
+            # La clave viaja dentro: quien recibe la ficha la necesita para
+            # comparar métodos entre sí (una parcela puede tener dos) y
+            # tenía que llevarla aparte.
+            "clave": clave,
             "origen": "bd",
         }
     if clave in _RESPALDO_METODO:
-        return {**_RESPALDO_METODO[clave], "nombre": clave, "origen": "respaldo"}
+        return {**_RESPALDO_METODO[clave], "nombre": clave,
+                "clave": clave, "origen": "respaldo"}
     return {}
 
 
@@ -220,6 +225,46 @@ def dimensionar_proyecto(
     # pero el escenario existe para reproducir SU modelo — con la corrección
     # puesta no estaríamos contrastando lo que calcularon.
     eficiencia_riego = parametros.get("eficiencia_riego") or metodo["aprovechamiento"]
+
+    # ── Cuando la parcela no se riega toda igual ──────────────────────
+    #
+    # Cada cultivo puede declarar su propio método (parcela_cultivo). Sigue
+    # siendo UN sistema —una bomba, un arreglo, una conducción— pero hay
+    # dos familias de emisores, y eso mueve dos números:
+    #
+    #   · la PRESIÓN, que es la mayor de las presentes: la bomba tiene que
+    #     poder con el turno más exigente (aspersión 30.00 m sobre goteo
+    #     21.12 m);
+    #   · la EFICIENCIA, que es la media pesada por superficie. Un
+    #     promedio simple mentiría en cuanto las áreas no fueran iguales.
+    #
+    # Los sectores no mezclan método (ver `distribucion` en tuberia.py),
+    # así que cada turno recibe la presión que le toca sin reguladores.
+    # A cambio el riego tarda más — el mismo intercambio que ya se acepta
+    # al sectorizar por caudal.
+    metodos_de_la_parcela = [metodo["clave"]]
+    presion_riego_m = metodo["presion_m"]
+    avisos_metodo: list[dict] = []
+    if reparto:
+        from app.calculos.reparto import (
+            avisos_de_metodo, eficiencia_ponderada, metodos_presentes)
+        metodos_de_la_parcela = metodos_presentes(reparto, metodo["clave"])
+        fichas = {clave: caracteristicas_riego(clave)
+                  for clave in metodos_de_la_parcela}
+        presion_riego_m = max(f["presion_m"] for f in fichas.values())
+        # `not`, no `is None`: el escenario neutro guarda 0.00 para decir
+        # "no la impongo" —así lo lee la línea de arriba con su `or`— y
+        # comparar contra None dejaba fuera justo el caso normal.
+        if not parametros.get("eficiencia_riego"):
+            eta_mezcla = eficiencia_ponderada(
+                reparto, metodo["clave"],
+                {k: f["aprovechamiento"] for k, f in fichas.items()})
+            if eta_mezcla is not None:
+                eficiencia_riego = eta_mezcla
+        # Dónde el método usado no le conviene al cultivo. No bloquea ni
+        # cambia el cálculo: el agricultor sabe de su tierra más que la
+        # tabla. Es para que la decisión sea suya y esté tomada a sabiendas.
+        avisos_metodo = avisos_de_metodo(reparto, metodo["clave"])
 
     if profundidad_pozo_m is None:
         # Último recurso: ni pozos en el municipio ni vecinos que interpolar.
@@ -372,7 +417,7 @@ def dimensionar_proyecto(
             )
             cdt_mes = calcular_cdt(
                 profundidad_pozo_m,
-                presion_riego_m=metodo["presion_m"],
+                presion_riego_m=presion_riego_m,
                 abatimiento_m=parametros["abatimiento_pozo_m"],
                 perdidas_m=perdidas["total_m"],
             )
@@ -493,12 +538,26 @@ def dimensionar_proyecto(
     # porque su costo entra al total.
     separacion = (separacion_cintas_m if separacion_cintas_m is not None
                   else float(parametros.get("separacion_cintas_defecto_m") or 0.75))
-    reparto_riego = calcular_distribucion(
-        # La cinta se compra para lo SEMBRADO, no para el barbecho.
-        tuberias, area_ha=area_efectiva_ha, separacion_cintas_m=separacion,
-        caudal_bomba_m3h=res_critico["caudal_m3_h"],
-        metodo_riego=metodo.get("clave") or tipo_riego,
-        traslape=float(parametros.get("traslape_aspersion") or 0.60))
+    traslape_asp = float(parametros.get("traslape_aspersion") or 0.60)
+    if len(metodos_de_la_parcela) > 1:
+        # Cada método contra SU propia superficie. Cotizar los dos contra
+        # el área entera sería pagar dos veces la misma tierra: cinta para
+        # lo que va por aspersión y aspersores para lo que va por goteo.
+        from app.calculos.reparto import area_por_metodo
+        from app.calculos.tuberia import distribucion_mixta
+        reparto_riego = distribucion_mixta(
+            tuberias,
+            areas_por_metodo=area_por_metodo(reparto, metodo.get("clave")),
+            separacion_cintas_m=separacion,
+            caudal_bomba_m3h=res_critico["caudal_m3_h"],
+            traslape=traslape_asp)
+    else:
+        reparto_riego = calcular_distribucion(
+            # La cinta se compra para lo SEMBRADO, no para el barbecho.
+            tuberias, area_ha=area_efectiva_ha, separacion_cintas_m=separacion,
+            caudal_bomba_m3h=res_critico["caudal_m3_h"],
+            metodo_riego=metodo.get("clave") or tipo_riego,
+            traslape=traslape_asp)
 
     seleccion = seleccionar_componentes(
         bombas=bombas,
@@ -590,7 +649,7 @@ def dimensionar_proyecto(
             "profundidad_estimada_m": profundidad_pozo_m,
             "origen_profundidad": origen_profundidad,
             "abatimiento_m": parametros["abatimiento_pozo_m"],
-            "presion_riego_m": metodo["presion_m"],
+            "presion_riego_m": presion_riego_m,
             "perdidas": res_critico["perdidas"],
             "caudal_diseno_m3h": res_critico["caudal_m3_h"],
             "caudal_diseno_lpm": round(res_critico["caudal_m3_h"] * 1000 / 60, 2),
@@ -602,6 +661,14 @@ def dimensionar_proyecto(
             # Qué pide cada cultivo. None cuando no hay mecates pintados y
             # el cálculo corrió con un solo Kc, que es el caso de siempre.
             "reparto": resumen_cultivos,
+            # Los métodos que de verdad se usan. Una sola clave en el caso
+            # normal; dos cuando el agricultor asignó riego por cultivo.
+            "metodos_riego": metodos_de_la_parcela,
+            "riego_mixto": len(metodos_de_la_parcela) > 1,
+            # Dónde el método usado no le conviene al cultivo, con el
+            # motivo. Vacío si no hay nada que decir. No bloquea: es para
+            # que la decisión sea del agricultor y esté tomada a sabiendas.
+            "avisos_metodo": avisos_metodo,
         },
         "ingenieria": {
             "potencia_hidraulica_w": round(ph_w, 2),

@@ -44,6 +44,15 @@ class Cultivo(db.Model):
     dias_desarrollo = db.Column(db.SmallInteger, nullable=True)
     dias_media = db.Column(db.SmallInteger, nullable=True)
     dias_final = db.Column(db.SmallInteger, nullable=True)
+    # Qué método le conviene a este cultivo, y por qué en una frase.
+    #
+    # NO decide nada: solo alimenta el aviso que se enseña cuando la
+    # parcela riega todo con un método y algún cultivo pediría otro. NULL
+    # = no se sabe, y entonces no se avisa nada — que es mejor que
+    # inventar una recomendación.
+    metodo_riego_sugerido_id = db.Column(
+        db.Integer, db.ForeignKey("parcelas.metodo_riego.id"), nullable=True)
+    motivo_metodo_riego = db.Column(db.String(200), nullable=True)
     activo = db.Column(db.Boolean, nullable=False, default=True)
     # Papelera. `activo` y `deleted_at` NO son lo mismo y por eso son dos
     # columnas: desactivar lo saca del selector pero lo deja a la vista de
@@ -69,6 +78,11 @@ class Cultivo(db.Model):
             # `activo` faltaba, y la UI lo lee para pintar el estado: sin él
             # todos los cultivos salían marcados como inactivos.
             "activo": self.activo,
+            # Qué método le conviene y por qué. Solo alimenta el aviso —no
+            # decide nada— y va en NULL para lo que no se sepa, que es
+            # mejor que inventar una recomendación agronómica.
+            "metodo_riego_sugerido_id": self.metodo_riego_sugerido_id,
+            "motivo_metodo_riego": self.motivo_metodo_riego,
             "kc_final": float(self.kc_final) if self.kc_final else None,
             "ciclo_dias": self.ciclo_dias,
             "dias_inicial": self.dias_inicial,
@@ -363,6 +377,12 @@ class Parcela(db.Model):
         # Vacío en el caso normal. Se manda siempre porque la pantalla de
         # riego necesita saber si hay override para pintarlo distinto, y
         # son a lo sumo tres filas.
+        # El reparto de cultivos con su superficie, tal como lo ve el
+        # motor. Va desde el backend y NO se deriva en el cliente: una
+        # segunda agregación sobre `celdas` puede divergir de esta, y ya
+        # pasó una vez (el `kcPonderado` del frontend pisaba el reparto
+        # del backend y seis fases quedaban invisibles).
+        data["reparto"] = _reparto_serializable(self)
         data["overrides_cultivo"] = {
             str(o.cultivo_id): o.to_dict() for o in self.overrides_cultivo
         }
@@ -449,6 +469,28 @@ class ParcelaCelda(db.Model):
 # parcelas.parcela_cultivo — lo que se sale de la norma
 # ─────────────────────────────────────────────────────────────
 
+def _reparto_serializable(parcela) -> list[dict]:
+    """Los cultivos de la parcela con su superficie, para la pantalla.
+
+    Import perezoso: `calculos.reparto` importa de aquí, así que hacerlo
+    arriba cerraría el círculo.
+    """
+    from app.calculos.reparto import reparto_por_cultivo
+    return [
+        {
+            "cultivo_id": c.cultivo_id,
+            "clave": c.clave,
+            "nombre": c.nombre,
+            "area_ha": c.area_ha,
+            "metodo_riego_id": c.metodo_riego_id,
+            "metodo_riego": c.metodo_riego_clave,
+            "metodo_sugerido": c.metodo_sugerido_clave,
+            "motivo_metodo": c.motivo_metodo,
+        }
+        for c in reparto_por_cultivo(parcela)
+    ]
+
+
 class ParcelaCultivo(db.Model):
     """Override por cultivo de lo que normalmente es de la parcela entera.
 
@@ -483,6 +525,15 @@ class ParcelaCultivo(db.Model):
     separacion_cintas_m = db.Column(db.Numeric(5, 3), nullable=True)
     ancho_mojado_m = db.Column(db.Numeric(5, 3), nullable=True)
     fecha_siembra = db.Column(db.Date, nullable=True)
+    # Con qué se riega ESTE cultivo. NULL = el de la parcela, que es el
+    # caso normal.
+    #
+    # Sigue siendo UN solo sistema: una bomba, un arreglo, una conducción.
+    # Lo que cambia es que los sectores no pueden mezclar método —cada uno
+    # riega en su turno— y así la bomba entrega la presión que toca sin
+    # necesidad de reguladores. Ver `presion_del_reparto` en brain.py.
+    metodo_riego_id = db.Column(
+        db.Integer, db.ForeignKey("parcelas.metodo_riego.id"), nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False,
                            default=lambda: datetime.now(timezone.utc))
     updated_at = db.Column(db.DateTime(timezone=True), nullable=False,
@@ -499,4 +550,5 @@ class ParcelaCultivo(db.Model):
             "ancho_mojado_m": _num(self.ancho_mojado_m),
             "fecha_siembra": (self.fecha_siembra.isoformat()
                               if self.fecha_siembra else None),
+            "metodo_riego_id": self.metodo_riego_id,
         }
