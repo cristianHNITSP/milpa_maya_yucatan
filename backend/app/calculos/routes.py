@@ -239,6 +239,11 @@ def dimensionar():
             longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
             diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
             accesorios=de_parcela.get("accesorios"),
+            # La geometría del goteo que la parcela declara. Se producía en
+            # `contexto()` y no llegaba aquí, así que toda la cotización de
+            # cinta corría con los 0.75 m por omisión aunque la parcela
+            # tuviera su separación medida.
+            separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
         )
 
         # El OTRO escenario, para poder enseñar el rango. La diferencia
@@ -255,6 +260,9 @@ def dimensionar():
                 longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
                 diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
                 accesorios=de_parcela.get("accesorios"),
+                # También aquí: si el alterno corriera con otra geometría
+                # de riego, la comparación dejaría de comparar lo mismo.
+                separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
             )
             # El resumen de siempre, y además el escenario alterno
             # ENTERO. La comparación con cuatro cifras servía para decir

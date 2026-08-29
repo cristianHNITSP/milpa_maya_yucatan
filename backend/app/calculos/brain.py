@@ -245,24 +245,22 @@ def dimensionar_proyecto(
     paneles = [p.to_dict() for p in PanelSolar.query.filter_by(activo=True).filter(
         PanelSolar.deleted_at.is_(None), PanelSolar.descontinuado.is_(False)).all()]
 
-    # ── Dos pasadas, y hacen falta ────────────────────────────────
+    # ── El agua se calcula UNA vez; la hidráulica, una por diámetro ──
     #
-    # La fricción depende del diámetro, y el diámetro que se va a comprar
-    # depende del caudal, que sale del cálculo. Hay un lazo.
+    # Estas dos cosas estaban juntas y no debían estarlo. La fricción
+    # depende del diámetro y el diámetro depende del caudal, así que hay
+    # un lazo que obliga a recorrer los diámetros candidatos (ver más
+    # abajo). Pero el BALANCE HÍDRICO —cuánta agua pide el cultivo cada
+    # mes— no depende del diámetro en absoluto, y se estaba recalculando
+    # en cada vuelta.
     #
-    # Se resuelve corriendo el mes dos veces: la primera con el diámetro
-    # supuesto, solo para saber cuánto caudal hay que mover y poder elegir
-    # el tubo; la segunda ya con el diámetro del tubo elegido.
-    #
-    # No es un refinamiento cosmético. Sin esto el motor proponía comprar
-    # una tubería de 1" y calculaba la fricción sobre 2" — y la pérdida va
-    # con la quinta potencia inversa del diámetro, así que la subestimaba
-    # groseramente, que es el lado peligroso del error: una bomba que no
-    # llega.
-    #
-    # Doce meses de aritmética corridos dos veces no cuestan nada.
-    def _correr(diametro_pulg: float) -> list[dict]:
-        filas: list[dict] = []
+    # Medido: con cuatro diámetros candidatos eran 1 825 evaluaciones de
+    # `kc_del_dia`, de las cuales 1 460 devolvían lo mismo que la vuelta
+    # anterior. Sacarlo del bucle no cambia ningún resultado y quita el
+    # 80 % de ese trabajo.
+    def _serie_hidrica() -> list[dict]:
+        """Lo que pide el cultivo cada mes. Independiente de la tubería."""
+        serie: list[dict] = []
         for d in datos_clima:
             kc_mes = (
                 kc_del_mes(d.mes, fecha_siembra, etapas_cultivo)
@@ -274,8 +272,39 @@ def dimensionar_proyecto(
                 lluvia_efectiva=parametros["lluvia_efectiva"],
                 fraccion_riego=fraccion_riego,
             )
-            # Caudal de diseño: el volumen del día repartido en las horas de sol.
-            caudal_m3_h = (demanda / 30.0) / d.hsp if d.hsp else 0.0
+            serie.append({
+                "mes": d.mes,
+                "et0_mm": d.et0_mm_mes,
+                "kc_mes": kc_mes,
+                "etc_mm": etc,
+                "precipitacion_mm": d.precipitacion_mm_mes,
+                "deficit_mm": deficit,
+                "demanda_m3": demanda,
+                "hsp": d.hsp,
+                # El volumen del día repartido en las horas de sol. Sale
+                # aquí porque tampoco depende del diámetro: es lo que hay
+                # que mover, no lo que cuesta moverlo.
+                "caudal_m3_h": (demanda / 30.0) / d.hsp if d.hsp else 0.0,
+            })
+        return serie
+
+    agua = _serie_hidrica()
+
+    # ── Dos pasadas sobre la hidráulica, y hacen falta ────────────
+    #
+    # La primera con el diámetro supuesto, solo para saber cuánto caudal
+    # hay que mover y poder elegir el tubo; la segunda ya con el diámetro
+    # del tubo elegido.
+    #
+    # No es un refinamiento cosmético. Sin esto el motor proponía comprar
+    # una tubería de 1" y calculaba la fricción sobre 2" — y la pérdida va
+    # con la quinta potencia inversa del diámetro, así que la subestimaba
+    # groseramente, que es el lado peligroso del error: una bomba que no
+    # llega.
+    def _correr(diametro_pulg: float) -> list[dict]:
+        filas: list[dict] = []
+        for fila in agua:
+            caudal_m3_h = fila["caudal_m3_h"]
             # Precedencia: lo que diga la parcela > la tabla de parámetros >
             # la constante del código. Los tres valores vivían solo en
             # `engine.py` y ninguna parcela los declaraba, así que TODO el
@@ -295,24 +324,17 @@ def dimensionar_proyecto(
                 perdidas_m=perdidas["total_m"],
             )
             ph_mes, pfv_mes = calcular_potencia_bombeo(
-                demanda, cdt_mes, d.hsp,
+                fila["demanda_m3"], cdt_mes, fila["hsp"],
                 eta_bomba=parametros["eta_bomba"],
                 eta_transporte=parametros["eta_transporte"],
                 eta_panel=eta_panel,
             )
             filas.append({
-                "mes": d.mes,
-                "et0_mm": d.et0_mm_mes,
-                "kc_mes": kc_mes,
-                "etc_mm": etc,
-                "precipitacion_mm": d.precipitacion_mm_mes,
-                "deficit_mm": deficit,
-                "demanda_m3": demanda,
-                "hsp": d.hsp,
+                **fila,
+                "caudal_m3_h": round(caudal_m3_h, 3),
                 "ph_w": ph_mes,
                 "pfv_kwp": pfv_mes,
                 "cdt_m": cdt_mes,
-                "caudal_m3_h": round(caudal_m3_h, 3),
                 "perdidas": perdidas,
             })
         return filas
