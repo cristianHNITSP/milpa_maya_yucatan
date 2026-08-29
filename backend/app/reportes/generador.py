@@ -216,6 +216,99 @@ def _tabla(datos, anchos, alineaciones=None, filas_fuertes=()):
     return t
 
 
+def _diagrama_sistema(proyecto, materiales, ancho, alto=118):
+    """El sistema dibujado, con SUS cantidades.
+
+    ── Por qué un dibujo y no otra tabla ───────────────────────────────
+
+    La sección 5.1 ya dice "24 m de tubería" y "uno cada 12.96 m", pero
+    leer eso no es lo mismo que verlo: hace falta imaginar dónde está el
+    pozo, por dónde va el tubo y a qué distancia queda un aspersor del
+    siguiente. Para quien nunca ha montado un riego, ese salto es el
+    difícil.
+
+    Es el mismo recurso que la app usa en el alta de parcela
+    (components/DiagramaSistema.jsx) y por el mismo motivo: tres piezas y
+    una flecha explican en un vistazo lo que tres párrafos no.
+
+    La diferencia con aquel es que este lleva las cifras de ESTA parcela.
+    Un dibujo genérico decora; uno con los 24 m y los 2 paneles reales se
+    puede llevar al campo y comprobar.
+
+    Sobre `Drawing` y no una imagen: mismo criterio que `_grafica_barras`
+    — matplotlib son ~60 MB para algo que aquí son diez primitivas.
+    """
+    from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, Rect, String
+
+    d = Drawing(ancho, alto)
+    suelo = 46
+    tinta = colors.HexColor("#4a4a4a")
+
+    # El suelo, que es la referencia de todo lo demás.
+    d.add(Line(0, suelo, ancho, suelo, strokeColor=FILO, strokeWidth=1.2))
+
+    # ── El arreglo de paneles, inclinado ────────────────────────────────
+    n_paneles = proyecto.num_paneles or 1
+    panel_x = 26
+    d.add(Line(panel_x + 14, suelo, panel_x + 14, suelo + 18,
+               strokeColor=tinta, strokeWidth=1.4))
+    d.add(Polygon([panel_x, suelo + 22, panel_x + 30, suelo + 34,
+                   panel_x + 34, suelo + 27, panel_x + 4, suelo + 15],
+                  fillColor=colors.HexColor("#3d6b8f"), strokeColor=tinta,
+                  strokeWidth=0.7))
+    d.add(String(panel_x - 4, suelo + 40,
+                 f"{n_paneles} panel{'es' if n_paneles != 1 else ''}",
+                 fontName="Helvetica-Bold", fontSize=7.5, fillColor=VERDE))
+
+    # ── El pozo y la bomba ──────────────────────────────────────────────
+    pozo_x = panel_x + 78
+    prof = getattr(proyecto, "profundidad_pozo_m", None)
+    d.add(Rect(pozo_x, suelo - 34, 15, 34, fillColor=colors.HexColor("#dfe6ea"),
+               strokeColor=FILO, strokeWidth=0.6))
+    d.add(Rect(pozo_x + 3, suelo - 26, 9, 15,
+               fillColor=colors.HexColor("#2f2f2f"), strokeColor=None))
+    if prof is not None:
+        # La profundidad, con su flecha: es el dato del que cuelga la
+        # bomba entera y el que hay que ir a comprobar al pozo.
+        d.add(Line(pozo_x - 9, suelo, pozo_x - 9, suelo - 34,
+                   strokeColor=tinta, strokeWidth=0.6))
+        d.add(String(pozo_x - 42, suelo - 20, f"{float(prof):.1f} m",
+                     fontName="Helvetica", fontSize=7, fillColor=tinta))
+
+    # ── La conducción, del pozo a la parcela ────────────────────────────
+    cond = (materiales or {}).get("conduccion") or {}
+    tubo_ini = pozo_x + 15
+    tubo_fin = ancho - 16
+    d.add(Line(tubo_ini, suelo + 9, tubo_fin, suelo + 9,
+               strokeColor=colors.HexColor("#3f83a3"), strokeWidth=2.4))
+    if cond.get("metros"):
+        d.add(String((tubo_ini + tubo_fin) / 2 - 22, suelo + 14,
+                     f"{float(cond['metros']):.0f} m de tubería",
+                     fontName="Helvetica", fontSize=7, fillColor=tinta))
+
+    # ── Los emisores, con su separación ─────────────────────────────────
+    riego = (materiales or {}).get("riego") or []
+    paso = 26
+    x = tubo_ini + 22
+    etiqueta_emisor = None
+    for r_ in riego:
+        if r_.get("marco_m"):
+            etiqueta_emisor = f"un aspersor cada {float(r_['marco_m']):.1f} m"
+        elif r_.get("separacion_m"):
+            etiqueta_emisor = f"una línea cada {float(r_['separacion_m']):.2f} m"
+        break
+    while x < tubo_fin - 6:
+        d.add(Line(x, suelo + 9, x, suelo + 2, strokeColor=tinta, strokeWidth=0.7))
+        d.add(Circle(x, suelo, 2.2, fillColor=colors.HexColor("#7aa5bd"),
+                     strokeColor=None))
+        x += paso
+    if etiqueta_emisor:
+        d.add(String(tubo_ini + 16, suelo - 12, etiqueta_emisor,
+                     fontName="Helvetica", fontSize=7, fillColor=tinta))
+
+    return d
+
+
 def _grafica_barras(valores, etiquetas, ancho, alto, titulo, color=VERDE):
     """Barras dibujadas a mano sobre un Drawing.
 
@@ -691,6 +784,12 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
             hist.append(Spacer(1, 10))
             hist.append(KeepTogether([
                 Paragraph("5.1 De qué se compone", est["seccion"]),
+                # El dibujo ANTES de la tabla: enseña cómo encajan las
+                # piezas, y con eso la tabla de cantidades ya se lee sabiendo
+                # de qué habla. Al revés hay que leer los números a ciegas y
+                # después buscarles sitio.
+                _diagrama_sistema(proyecto, mat, ANCHO_UTIL),
+                Spacer(1, 6),
                 _tabla(filas_mat, [3.6, 2.6, 8.9]),
             ]))
 

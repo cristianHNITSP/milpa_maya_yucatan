@@ -280,9 +280,15 @@ def test_no_tener_tienda_es_una_marca_y_nada_mas():
     encarga `_minimo_costo`. Un producto con specs y precio se cotiza; que
     haya que llamar para conseguirlo se avisa, no se castiga.
     """
+    # Precios CERCANOS a propósito. La lista de compatibles descarta lo
+    # desproporcionado (ver `_sin_desproporcionados`), así que con 1000
+    # contra 5000 el segundo se caía por caro y esta prueba fallaba por un
+    # motivo que no tiene nada que ver con lo que comprueba. Lo que se
+    # verifica aquí es la marca de PROVEEDOR; el precio solo tiene que
+    # dejar que ambos lleguen a la lista.
     paneles = [
-        _panel("SinTienda", 400, 1000.0, enlaces=[]),
-        _panel("ConTienda", 400, 5000.0, enlaces=VENDIDO),
+        _panel("SinTienda", 400, 2600.0, enlaces=[]),
+        _panel("ConTienda", 400, 3100.0, enlaces=VENDIDO),
     ]
     ctx = {"pfv_kwp": 1.0}
     # Gana el barato aunque nadie lo surta: el precio es lo que se cotiza.
@@ -316,9 +322,11 @@ def test_sin_ninguna_tienda_el_sistema_no_se_queda_mudo():
 
 def test_un_enlace_dado_de_baja_no_cuenta_como_proveedor():
     """Una tienda que cerró no surte: la marca lo dice (aunque no excluya)."""
-    paneles = [_panel("Retirado", 400, 1000.0,
+    # Precios cercanos, por lo mismo que en la prueba de arriba: aquí se
+    # comprueba la marca de proveedor, no el filtro de precio.
+    paneles = [_panel("Retirado", 400, 2600.0,
                       enlaces=[{"activo": False, "tienda": "cerró"}]),
-               _panel("Real", 400, 5000.0, enlaces=VENDIDO)]
+               _panel("Real", 400, 3100.0, enlaces=VENDIDO)]
     marcas = {p["marca"]: p["sin_proveedor"]
               for p in paneles_compatibles(paneles, {"pfv_kwp": 1.0})}
     assert marcas == {"Retirado": True, "Real": False}
@@ -899,3 +907,39 @@ def test_si_todas_sobran_se_enseñan_igual():
                      _bomba("B", carga=200, caudal=8.0, precio=49060.0)]
 
     assert len(bombas_compatibles(solo_sobradas, ctx)) == 2
+
+
+def test_no_se_listan_paneles_desproporcionados():
+    """Un panel de $45,521 no es alternativa a uno de $2,805.
+
+    Es el caso real que había: el arreglo pasaba de $5,611 a $136,565
+    —veinticuatro veces— y el documento lo enseñaba como si fuera una
+    opción. Quien lo leía no podía saber si su sistema costaba 21 mil o
+    136 mil.
+
+    Se compara el costo del CONJUNTO y no el unitario: es lo que se paga,
+    y un panel caro pero muy potente puede salir a cuenta si hacen falta
+    menos.
+    """
+    ctx = {"pfv_kwp": 1.033, "costo_montaje_por_panel_mxn": 0.0}
+    barato = _panel("ETSOLAR", 550, 2805.67, enlaces=VENDIDO)
+    absurdo = _panel("JINKO", 465, 45521.74, enlaces=VENDIDO)
+
+    listados = [p["marca"] for p in paneles_compatibles([barato, absurdo], ctx)]
+    assert "ETSOLAR" in listados
+    assert "JINKO" not in listados
+
+
+def test_un_panel_sin_precio_no_se_esconde():
+    """Sin dato no se puede juzgar.
+
+    Descartarlo por caro sería tratar una falta de información como si
+    fuera un veredicto: puede ser el más barato del catálogo y nadie lo
+    sabría.
+    """
+    ctx = {"pfv_kwp": 1.033, "costo_montaje_por_panel_mxn": 0.0}
+    barato = _panel("ETSOLAR", 550, 2805.67, enlaces=VENDIDO)
+    sin_precio = _panel("DESCONOCIDO", 500, None, enlaces=VENDIDO)
+
+    listados = [p["marca"] for p in paneles_compatibles([barato, sin_precio], ctx)]
+    assert "DESCONOCIDO" in listados
