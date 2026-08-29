@@ -334,6 +334,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                         // una parcela ya dimensionada enseñaba el mapa
                         // pelado hasta volver a calcular.
                         trazadoRiego={crudoVisto?.trazado ?? parcela.trazado ?? null}
+                        // Los rótulos van SOLO aquí, no en la miniatura: son
+                        // marcadores HTML y `toDataURL` no los capturaría.
+                        // Este mapa no se captura, así que puede llevarlos.
+                        rotularEquipo
                         style={{ position: 'absolute', inset: 0 }}
                     />
                     <div style={{ position: 'absolute', top: 8, right: 8 }}>

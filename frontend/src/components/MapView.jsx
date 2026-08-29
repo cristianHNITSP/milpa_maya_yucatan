@@ -1084,6 +1084,15 @@ class RasterCapaControl {
  * funcionan, esperar a que además no quede ni un tile en vuelo no aporta nada.
  * Se sondea con una capa que el estilo siempre trae (`satelite`).
  */
+// Cómo se llama cada pieza para quien la mira. `tipo` es la clave interna
+// del trazado; esto es lo que se lee en el mapa.
+const NOMBRE_PIEZA = {
+    bomba: 'Bomba',
+    controlador: 'Controlador',
+    panel: 'Panel solar',
+    estructura: 'Estructura',
+};
+
 const cuandoEstiloUsable = (map, fn) => {
     if (map.getLayer('satelite')) return fn();
     const reintentar = () => {
@@ -1179,6 +1188,16 @@ const MapView = ({
     // Se aplica UNA vez, cuando la caja tiene tamaño de verdad. Ver
     // `dibujoSoloArea` para el porqué de no dibujar las esquinas.
     encuadrarA = null,
+    // Rótulos de las piezas del equipo (bomba, paneles, controlador…) sobre
+    // el mapa. `true` para ponerlos.
+    //
+    // Estos SÍ son marcadores HTML, a diferencia de las insignias de los
+    // mecates. La diferencia no es capricho: la MINIATURA se captura con
+    // `toDataURL`, que lee el lienzo, y ahí el HTML no sale — pero el mapa
+    // del detalle no se captura, así que puede llevar rótulos de verdad,
+    // con su tipografía y su pastilla, como los del pintor. Ese era el
+    // límite real, y solo aplicaba a un lado.
+    rotularEquipo = false,
     // Insignias flotando sobre cada mecate: qué se siembra y con qué se
     // riega. GeoJSON de puntos con
     // `properties: {color, metodo, sinUsar}` — el icono se hornea de eso.
@@ -3239,7 +3258,19 @@ const MapView = ({
 
             // Hornear ANTES de pintar: si la capa se añade con un
             // `icon-image` que todavía no existe, MapLibre no lo dibuja y
-            // tampoco reintenta cuando aparece.
+            // TAMPOCO reintenta cuando aparece.
+            //
+            // Y el horneado es asíncrono —el SVG tiene que cargar— así que
+            // no basta con llamarlo antes: hay que volver a poner los datos
+            // cuando cada icono llegue. Un `setData` con el mismo contenido
+            // es lo que obliga a MapLibre a mirar otra vez sus imágenes.
+            // Sin esto, el primer pintado de una parcela salía sin
+            // insignias y solo aparecían al mover la cámara.
+            const refrescar = () => {
+                const src = map.getSource(ID_FUENTE);
+                if (src) src.setData(map.__datosEtiquetas ?? datos);
+            };
+
             const datos = {
                 ...etiquetasCeldas,
                 features: etiquetasCeldas.features.map((f) => ({
@@ -3247,11 +3278,13 @@ const MapView = ({
                     properties: {
                         ...f.properties,
                         icono: registrarIconoMecate(
-                            map, f.properties.color, f.properties.metodo,
-                            f.properties.sinUsar),
+                            map, f.properties.color,
+                            f.properties.sinUsar ? 'sinusar' : (f.properties.metodo ?? 'ninguno'),
+                            refrescar),
                     },
                 })),
             };
+            map.__datosEtiquetas = datos;
 
             const fuente = map.getSource(ID_FUENTE);
             if (fuente) { fuente.setData(datos); return; }
@@ -3282,6 +3315,64 @@ const MapView = ({
         cuandoEstiloUsable(map, pintar);
         return quitar;
     }, [etiquetasCeldas]);
+
+    // ── Rótulos de las piezas del equipo ───────────────────────────────────
+    //
+    // El sprite dice DÓNDE va cada cosa; el rótulo, QUÉ es. Sin él, mirar
+    // el mapa dimensionado es ver cuatro figuritas junto a una esquina sin
+    // saber cuál es la bomba y cuál el controlador.
+    //
+    // Mismo recurso que los rótulos de vértice del pintor (`maplibregl
+    // .Marker` con un elemento propio) y por la misma razón: es texto que
+    // tiene que leerse siempre igual de grande, esté el mapa como esté, y
+    // eso una capa `symbol` no lo da.
+    const rotulosEquipoRef = useRef([]);
+    useEffect(() => {
+        const map = mapRef.current;
+        const quitar = () => {
+            for (const m of rotulosEquipoRef.current) m.remove();
+            rotulosEquipoRef.current = [];
+        };
+        if (!map || !rotularEquipo) { quitar(); return quitar; }
+
+        const piezas = trazadoRiego?.equipo?.features ?? [];
+        // Solo las piezas del EQUIPO, no los emisores: hay ochenta cintas y
+        // un rótulo por cada una sería una mancha de texto.
+        const conNombre = piezas.filter(
+            (f) => f?.properties?.tipo && f.properties.tipo !== 'cinta'
+                && f.properties.tipo !== 'aspersor');
+
+        quitar();
+        rotulosEquipoRef.current = conNombre.map((f) => {
+            const el = document.createElement('div');
+            el.className = 'mapa__rotulo-equipo';
+            const titulo = document.createElement('strong');
+            titulo.textContent = NOMBRE_PIEZA[f.properties.tipo] ?? f.properties.tipo;
+            el.appendChild(titulo);
+            if (f.properties.etiqueta) {
+                const detalle = document.createElement('span');
+                detalle.textContent = f.properties.etiqueta;
+                el.appendChild(detalle);
+            }
+            // Cuando el punto del equipo es una PROPUESTA y no un dato, se
+            // dice aquí mismo: es donde alguien lo va a mirar y decidir si
+            // moverlo.
+            if (f.properties.origen_punto === 'supuesto') {
+                const nota = document.createElement('em');
+                nota.textContent = 'posición supuesta';
+                el.appendChild(nota);
+            }
+            return new maplibregl.Marker({
+                element: el,
+                anchor: 'bottom',
+                offset: [0, -14],
+                opacityWhenCovered: '1',
+                pitchAlignment: 'viewport',
+            }).setLngLat(f.geometry.coordinates).addTo(map);
+        });
+
+        return quitar;
+    }, [rotularEquipo, trazadoRiego]);
 
     // ── Encuadrar a un polígono ────────────────────────────────────────────
     //
