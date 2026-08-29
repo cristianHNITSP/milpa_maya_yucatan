@@ -244,6 +244,7 @@ export class CapaArboles3D {
         this._tAplastar = 0;
         this._aplastando = false;
         this._dentroCache = new Map();
+        this._firmaAplastar = null;
         this._creciendoId = null;
     }
 
@@ -446,8 +447,15 @@ export class CapaArboles3D {
      */
     aplastarDentroDe(anillo) {
         const nuevo = Array.isArray(anillo) && anillo.length >= 3 ? anillo : null;
-        const mismo = nuevo === this._anilloAplastar;
-        if (mismo || (!nuevo && !this._anilloAplastar)) return;
+        // Se compara por CONTENIDO, no por referencia. Quien llama a esto le
+        // pasa el array de vértices tal cual, y React entrega uno nuevo en cada
+        // render aunque los vértices sean los mismos: comparando referencias,
+        // cada render reiniciaba la transición desde cero. El resultado era el
+        // reportado — los árboles se redibujaban sin parar y nunca llegaban a
+        // aplastarse, porque el reloj volvía al principio antes de avanzar.
+        const firma = nuevo ? nuevo.map((v) => `${v[0]},${v[1]}`).join(';') : null;
+        if (firma === this._firmaAplastar) return;
+        this._firmaAplastar = firma;
         if (nuevo) this._anilloAplastar = nuevo;
         this._aplastando = !!nuevo;
         this._tAplastar = performance.now();
@@ -845,10 +853,25 @@ export class CapaArboles3D {
             // la parte de más queda bajo la malla, invisible. El extremo de
             // ARRIBA no se toca (sigue en `suelo + alturaTronco`, para no
             // desajustar dónde empieza la copa); solo se estira hacia abajo.
-            const alturaTroncoTotal = alturaTronco + HUNDIMIENTO_TRONCO_M;
-            const centroTronco = suelo + (alturaTronco - HUNDIMIENTO_TRONCO_M) / 2;
+            // El tronco se acorta CON la copa. Faltaba, y era lo que se veía
+            // mal: la copa bajaba al 16% y el tronco seguía a su altura
+            // completa, así que asomaba por encima de una copa aplastada y el
+            // conjunto parecía un árbol hundido en el suelo. Reportado como
+            // "se ponen bajo tierra".
+            //
+            // El hundimiento NO se escala: es el trozo que queda por debajo de
+            // la malla del terreno para que la base no deje ver cielo en
+            // pendiente. Encogerlo con el resto reabriría ese hueco justo
+            // cuando el árbol está más bajo y más se nota.
+            const alturaTroncoApl = alturaTronco * aplAlto;
+            const alturaTroncoTotal = alturaTroncoApl + HUNDIMIENTO_TRONCO_M;
+            const centroTronco = suelo + (alturaTroncoApl - HUNDIMIENTO_TRONCO_M) / 2;
             m.makeTranslation(ex, centroTronco, ez)
-                .multiply(tmp.makeScale(radio * 0.9 * crecimientoSuave, alturaTroncoTotal, radio * 0.9 * crecimientoSuave));
+                .multiply(tmp.makeScale(
+                    radio * 0.9 * crecimientoSuave * aplAncho,
+                    alturaTroncoTotal,
+                    radio * 0.9 * crecimientoSuave * aplAncho,
+                ));
             this._tronco.setMatrixAt(nTronco, m);
             this._tronco.setColorAt(nTronco, color.setRGB(1, 1, 1));
             nTronco++;
