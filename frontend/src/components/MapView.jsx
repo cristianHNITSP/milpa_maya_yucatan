@@ -3120,8 +3120,14 @@ const MapView = ({
             map.addLayer({
                 id: 'riego-lineas', type: 'line', source: 'riego-trazado',
                 filter: ['==', ['geometry-type'], 'LineString'],
-                paint: { 'line-color': COLOR_SECTOR, 'line-width': 1.5,
-                         'line-opacity': 0.9 },
+                paint: {
+                    'line-color': COLOR_SECTOR,
+                    // Más gruesa al acercarse: a 1.5 fijo, una parcela con
+                    // 54 cintas se veía como un rayado gris sin forma.
+                    'line-width': ['interpolate', ['linear'], ['zoom'],
+                                   14, 1.2, 18, 2.6],
+                    'line-opacity': 0.92,
+                },
             });
             map.addLayer({
                 id: 'riego-gotas', type: 'symbol', source: 'riego-trazado',
@@ -3137,22 +3143,72 @@ const MapView = ({
                     // parecía suciedad de la foto.
                     'symbol-spacing': 58,
                     'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  14, 0.4, 18, 0.75],
+                                  14, 0.45, 18, 0.9],
                     'icon-allow-overlap': false,
+                    // DE PIE, no tumbadas sobre el terreno.
+                    //
+                    // Sin esto el sprite se plancha con el suelo y en un
+                    // mapa inclinado se ve de canto: un puñado de manchas
+                    // aplastadas que no se leen como gotas. Con la
+                    // alineación al viewport encara siempre a la cámara,
+                    // como un cartel plantado en el campo.
+                    'icon-pitch-alignment': 'viewport',
+                    'icon-rotation-alignment': 'viewport',
+                    // Se apoya SOBRE la línea en vez de partirla por la
+                    // mitad.
+                    'icon-anchor': 'bottom',
+                },
+                paint: { 'icon-color': COLOR_SECTOR },
+            });
+            // ── Los aspersores, en DOS estados ─────────────────────────
+            //
+            // De lejos y de cerca no hace falta lo mismo, y mezclarlo daba
+            // lo peor de ambos: unos cuantos aspersores diminutos que
+            // aparecían y desaparecían según el encuadre, como si el mapa
+            // no acabara de cargar.
+            //
+            // Ahora son dos capas con su franja de zoom, sin solaparse:
+            //
+            //   LEJOS  hasta z17: se dejan colisionar, así que MapLibre
+            //          esconde los que se pisan y queda uno por zona. Lo
+            //          que se lee ahí es "por aquí va aspersión", no
+            //          cuántos hay.
+            //   CERCA  desde z17: TODOS, grandes y sin ocultarse. Ahí sí se
+            //          está mirando la posición final de cada pieza.
+            map.addLayer({
+                id: 'riego-emisores-lejos', type: 'symbol', source: 'riego-trazado',
+                maxzoom: 17,
+                filter: ['==', ['geometry-type'], 'Point'],
+                layout: {
+                    'icon-image': 'riego-aspersor',
+                    'icon-size': ['interpolate', ['linear'], ['zoom'],
+                                  13, 0.55, 17, 0.9],
+                    // Que se pisen y se escondan: eso ES el nivel de
+                    // detalle de lejos.
+                    'icon-allow-overlap': false,
+                    'icon-padding': 14,
+                    'icon-pitch-alignment': 'viewport',
+                    'icon-rotation-alignment': 'viewport',
+                    'icon-anchor': 'bottom',
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
             });
             map.addLayer({
                 id: 'riego-emisores', type: 'symbol', source: 'riego-trazado',
+                minzoom: 17,
                 filter: ['==', ['geometry-type'], 'Point'],
                 layout: {
                     'icon-image': 'riego-aspersor',
-                    // Crece con el zoom, y en grande: un aspersor es UNA
-                    // pieza que hay que poder señalar con el dedo, no un
-                    // punto. A 0.5 fijo no se distinguía de las gotas.
+                    // Grandes: un aspersor es UNA pieza que hay que poder
+                    // señalar con el dedo, no un punto.
                     'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  14, 0.7, 18, 1.3],
+                                  17, 1.0, 20, 1.9],
                     'icon-allow-overlap': true,
+                    'icon-ignore-placement': true,
+                    // De pie y encarando la cámara, como los de verdad.
+                    'icon-pitch-alignment': 'viewport',
+                    'icon-rotation-alignment': 'viewport',
+                    'icon-anchor': 'bottom',
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
             });
@@ -3165,7 +3221,10 @@ const MapView = ({
                     // perdían entre los emisores. Con esto la bomba y los
                     // paneles se ven antes que nada.
                     'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  14, 0.9, 18, 1.8],
+                                  14, 1.0, 18, 2.0],
+                    'icon-pitch-alignment': 'viewport',
+                    'icon-rotation-alignment': 'viewport',
+                    'icon-anchor': 'bottom',
                     // El equipo NO se oculta al chocar: es una pieza sola de
                     // cada tipo y esconderla dejaría el sistema incompleto en
                     // pantalla sin que nada lo dijera.
@@ -3425,50 +3484,63 @@ const MapView = ({
 
         quitar();
 
-        // ── El orden importa, y la separación también ───────────────────
+        // ── UN rótulo para todo el equipo, no uno por pieza ─────────────
         //
-        // Las cuatro piezas van casi en el mismo punto —la bomba en el
-        // pozo y el resto a un par de metros— así que sus rótulos se
-        // amontonaban unos sobre otros y encima tapaban la parcela.
+        // Las cuatro o cinco piezas van casi en el mismo punto —la bomba en
+        // el pozo y el resto a un par de metros— así que un rótulo por
+        // pieza daba una columna de pastillas apiladas que tapaba media
+        // parcela y en la que solo se leía la de arriba. Separarlas más
+        // solo alejaba el problema.
         //
-        // Se apilan hacia arriba en un orden fijo: primero lo que se busca
-        // (la bomba), al final lo accesorio (la estructura). Así el rótulo
-        // de la estructura, que es el más largo y el que menos se consulta,
-        // queda arriba del todo y fuera del terreno en vez de encima.
+        // Una sola tarjeta con la lista dice lo mismo, ocupa un tercio y no
+        // hay que perseguir cuál va con cuál: todas están AHÍ, que es
+        // justamente lo que el mapa tiene que comunicar.
         const ORDEN = ['bomba', 'controlador', 'panel', 'estructura'];
         const ordenadas = [...conNombre].sort(
             (a, b) => ORDEN.indexOf(a.properties.tipo) - ORDEN.indexOf(b.properties.tipo));
 
-        rotulosEquipoRef.current = ordenadas.map((f, i) => {
-            const el = document.createElement('div');
-            el.className = 'mapa__rotulo-equipo';
-            const titulo = document.createElement('strong');
-            titulo.textContent = NOMBRE_PIEZA[f.properties.tipo] ?? f.properties.tipo;
-            el.appendChild(titulo);
-            if (f.properties.etiqueta) {
-                const detalle = document.createElement('span');
-                detalle.textContent = f.properties.etiqueta;
-                el.appendChild(detalle);
-            }
-            // Cuando el punto del equipo es una PROPUESTA y no un dato, se
-            // dice aquí mismo: es donde alguien lo va a mirar y decidir si
-            // moverlo.
-            if (f.properties.origen_punto === 'supuesto') {
-                const nota = document.createElement('em');
-                nota.textContent = 'posición supuesta';
-                el.appendChild(nota);
-            }
-            return new maplibregl.Marker({
+        // Se agrupan por tipo: dos paneles no son dos renglones, son
+        // "Paneles solares x2".
+        const porTipo = new Map();
+        for (const f of ordenadas) {
+            const t = f.properties.tipo;
+            const previo = porTipo.get(t);
+            if (previo) previo.n += 1;
+            else porTipo.set(t, { n: 1, props: f.properties });
+        }
+
+        const ancla = ordenadas[0];
+        const el = document.createElement('div');
+        el.className = 'mapa__rotulo-equipo';
+
+        const titulo = document.createElement('strong');
+        titulo.textContent = 'Aquí va el equipo';
+        el.appendChild(titulo);
+
+        for (const [tipo, { n, props }] of porTipo) {
+            const linea = document.createElement('span');
+            const nombre = NOMBRE_PIEZA[tipo] ?? tipo;
+            linea.textContent = n > 1 ? `${nombre} x${n}` : nombre;
+            if (props.etiqueta) linea.title = props.etiqueta;
+            el.appendChild(linea);
+        }
+
+        // Que la posición es una PROPUESTA se dice UNA vez, no cinco.
+        if (ancla?.properties?.origen_punto === 'supuesto') {
+            const nota = document.createElement('em');
+            nota.textContent = 'posición supuesta, muévela si no es aquí';
+            el.appendChild(nota);
+        }
+
+        rotulosEquipoRef.current = [
+            new maplibregl.Marker({
                 element: el,
                 anchor: 'bottom',
-                // Escalonados: cada uno 26 px más arriba que el anterior,
-                // que es lo que mide un rótulo de dos líneas. Sin esto los
-                // cuatro caían en el mismo sitio y se leía uno.
-                offset: [0, -14 - i * 26],
+                offset: [0, -18],
                 opacityWhenCovered: '1',
                 pitchAlignment: 'viewport',
-            }).setLngLat(f.geometry.coordinates).addTo(map);
-        });
+            }).setLngLat(ancla.geometry.coordinates).addTo(map),
+        ];
 
         return quitar;
     }, [rotularEquipo, trazadoRiego]);

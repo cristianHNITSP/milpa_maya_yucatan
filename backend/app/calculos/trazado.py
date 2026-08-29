@@ -155,46 +155,80 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
 
     nombres = {c.cultivo_id: c.nombre for c in reparto}
     overrides = {c.cultivo_id: c.separacion_cintas_m for c in reparto}
-    piezas: list[tuple] = []           # (cultivo_id, geometría)
+    piezas: list[tuple] = []           # (cultivo_id, geometría, tipo)
 
-    if metodo_clave == "goteo":
-        for cultivo_id, superficie in superficies.items():
-            sep = overrides.get(cultivo_id) or separacion_parcela_m
+    # ── El método de CADA cultivo, no uno para toda la parcela ──────────
+    #
+    # Esto tomaba `metodo_clave` y pintaba la parcela entera con él. Y el
+    # resto del sistema ya sabía que puede ser mixta —el reparto guarda el
+    # método por cultivo, el balance usa la eficiencia de cada uno, la
+    # cotización compra aspersores Y cinta— así que el mapa era el único
+    # sitio que seguía creyendo que solo hay un riego.
+    #
+    # El síntoma: una parcela con el maíz por aspersión y la calabaza por
+    # goteo salía con 81 cintas y cero aspersores, cinta incluso encima del
+    # maíz. El dibujo contradecía al presupuesto que iba al lado.
+    metodos = {c.cultivo_id: (c.metodo_riego_clave or metodo_clave)
+               for c in reparto}
+
+    # `distribucion` trae `partes` cuando hay mezcla y los datos sueltos
+    # cuando no: se normaliza para poder pedirle a cada método los suyos.
+    partes = distribucion.get("partes") or {
+        distribucion.get("metodo") or metodo_clave: distribucion}
+
+    caudal_por_pieza: dict = {}
+    for cultivo_id, superficie in superficies.items():
+        clave = metodos.get(cultivo_id) or metodo_clave
+        parte = partes.get(clave) or {}
+
+        if clave == "goteo":
+            sep = overrides.get(cultivo_id) or parte.get("separacion_cintas_m") \
+                or separacion_parcela_m
             if not sep:
                 continue
             for linea in _lineas_de_cinta(superficie, float(sep), lat):
-                piezas.append((cultivo_id, linea))
-        # Cada cinta entrega su caudal por metro; el sector se corta por
-        # longitud, no por número de líneas.
-        caudal_m = float(distribucion.get("caudal_cinta_lph_m") or 0) / 1000.0
-        caudal_pieza = caudal_m * 20.0     # una cinta típica de 20 m de mecate
-    elif metodo_clave == "aspersion":
-        marco = float(distribucion.get("marco_m") or 0)
-        for cultivo_id, superficie in superficies.items():
+                piezas.append((cultivo_id, linea, "cinta"))
+            # Cada cinta entrega su caudal por metro; el sector se corta por
+            # longitud, no por número de líneas.
+            caudal_m = float(parte.get("caudal_cinta_lph_m") or 0) / 1000.0
+            caudal_por_pieza["cinta"] = caudal_m * 20.0   # cinta de un mecate
+        elif clave == "aspersion":
+            marco = float(parte.get("marco_m") or 0)
+            if marco <= 0:
+                continue
             for punto in _puntos_de_aspersor(superficie, marco, lat):
-                piezas.append((cultivo_id, punto))
-        caudal_pieza = float(distribucion.get("caudal_emisor_lph") or 0) / 1000.0
-    else:
-        return None
+                piezas.append((cultivo_id, punto, "aspersor"))
+            caudal_por_pieza["aspersor"] = (
+                float(parte.get("caudal_emisor_lph") or 0) / 1000.0)
 
     if not piezas:
         return None
 
-    sectores = _repartir_en_sectores(
-        piezas, caudal_pieza, distribucion.get("caudal_bomba_m3h"))
-
+    # Los sectores no mezclan método —esa es la premisa que permite una
+    # sola bomba— así que se reparten POR SEPARADO y luego se corren los
+    # números del segundo para que no repita los del primero.
     features = []
-    for (cultivo_id, geom), sector in zip(piezas, sectores):
-        features.append({
-            "type": "Feature",
-            "geometry": mapping(geom),
-            "properties": {
-                "tipo": "cinta" if metodo_clave == "goteo" else "aspersor",
-                "cultivo_id": cultivo_id,
-                "cultivo": nombres.get(cultivo_id),
-                "sector": sector,
-            },
-        })
+    sector_base = 0
+    for tipo in ("cinta", "aspersor"):
+        del_tipo = [(c, g) for c, g, t in piezas if t == tipo]
+        if not del_tipo:
+            continue
+        sectores = _repartir_en_sectores(
+            del_tipo, caudal_por_pieza.get(tipo, 0.0),
+            distribucion.get("caudal_bomba_m3h"))
+        for (cultivo_id, geom), sector in zip(del_tipo, sectores):
+            features.append({
+                "type": "Feature",
+                "geometry": mapping(geom),
+                "properties": {
+                    "tipo": tipo,
+                    "metodo": "goteo" if tipo == "cinta" else "aspersion",
+                    "cultivo_id": cultivo_id,
+                    "cultivo": nombres.get(cultivo_id),
+                    "sector": sector_base + sector,
+                },
+            })
+        sector_base += (max(sectores) if sectores else 0) + 1
 
     return {
         "type": "FeatureCollection",
@@ -212,10 +246,18 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
             # — si el trazado pone MÁS que lo cotizado, falta presupuesto.
             "piezas_cotizadas": distribucion.get("piezas")
                                 or distribucion.get("rollos"),
-            "sectores": max(sectores) if sectores else 0,
+            # `sector_base` quedó en el siguiente libre tras repartir los
+            # dos métodos, así que el último usado es el anterior.
+            "sectores": max(0, sector_base - 1),
             "sectores_cotizados": distribucion.get("sectores"),
             "por_cultivo": {
-                nombres.get(cid, str(cid)): sum(1 for c, _ in piezas if c == cid)
+                nombres.get(cid, str(cid)): sum(1 for c, _, _ in piezas if c == cid)
+                for cid in superficies
+            },
+            # Qué método le tocó a cada cultivo, para que quien lea el
+            # trazado no tenga que deducirlo contando piezas.
+            "metodo_por_cultivo": {
+                nombres.get(cid, str(cid)): metodos.get(cid)
                 for cid in superficies
             },
         },

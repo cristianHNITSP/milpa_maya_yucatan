@@ -233,3 +233,59 @@ def test_el_escenario_que_impone_eficiencia_manda_sobre_el_metodo():
     assert i_dict > i_guarda, (
         "el dict por método debe construirse DENTRO de la guarda del "
         "escenario, o el escenario del estudio dejaría de reproducirse")
+
+
+def test_el_trazado_respeta_el_metodo_de_cada_cultivo(app):
+    """El mapa no puede contradecir al presupuesto.
+
+    `trazado_riego` tomaba UN `metodo_clave` y pintaba la parcela entera
+    con él, cuando el resto del sistema ya sabía que puede ser mixta: el
+    reparto guarda el método por cultivo, el balance usa la eficiencia de
+    cada uno y la cotización compra aspersores Y cinta.
+
+    El síntoma medido en la parcela 753 (maíz por aspersión, calabaza y
+    frijol por goteo): 81 cintas y CERO aspersores, con cinta encima del
+    maíz. El dibujo decía una cosa y la factura de al lado, otra.
+    """
+    from app.calculos.reparto import reparto_por_cultivo
+    from app.calculos.trazado import trazado_riego
+    from app.parcelas.models import Parcela
+
+    with app.app_context():
+        parcela = (Parcela.query
+                   .filter(Parcela.deleted_at.is_(None))
+                   .filter(Parcela.id == 753).first())
+        if parcela is None:
+            pytest.skip("hace falta la parcela 753 (mixta) en la base")
+
+        reparto = reparto_por_cultivo(parcela)
+        metodos = {c.metodo_riego_clave for c in reparto if c.metodo_riego_clave}
+        if not metodos or metodos == {"goteo"}:
+            pytest.skip("la 753 dejó de ser mixta")
+
+        # La distribución mixta, como la arma el motor.
+        distribucion = {
+            "metodo": "mixto",
+            "partes": {
+                "goteo": {"metodo": "goteo", "separacion_cintas_m": 0.75,
+                          "caudal_cinta_lph_m": 3.33},
+                "aspersion": {"metodo": "aspersion", "marco_m": 12.96,
+                              "caudal_emisor_lph": 1590.0},
+            },
+            "caudal_bomba_m3h": 2.0,
+        }
+        salida = trazado_riego(parcela, reparto, "goteo", distribucion, 0.75)
+        assert salida, "la 753 tiene mecates pintados, debería haber trazado"
+
+        tipos = {f["properties"]["tipo"] for f in salida["features"]}
+        assert tipos == {"cinta", "aspersor"}, (
+            "una parcela con dos métodos tiene que dibujar los dos")
+
+        # Y cada pieza sobre el cultivo que le toca, no mezcladas.
+        por_cultivo = {}
+        for f in salida["features"]:
+            por_cultivo.setdefault(f["properties"]["cultivo"], set()).add(
+                f["properties"]["tipo"])
+        for cultivo, suyos in por_cultivo.items():
+            assert len(suyos) == 1, (
+                f"{cultivo} tiene {suyos}: un cultivo se riega de UNA forma")
