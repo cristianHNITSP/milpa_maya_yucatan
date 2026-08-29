@@ -62,6 +62,11 @@ const chipsWrap = {
     gap: 4,
     overflowX: 'auto',
     scrollbarWidth: 'none',
+    // Desvanece el último chip contra el borde en vez de cortarlo en seco.
+    // Un chip cortado a la mitad parece un fallo de maquetación; uno que se
+    // desvanece dice "hay más, desplaza".
+    maskImage: 'linear-gradient(to right, #000 calc(100% - 24px), transparent)',
+    WebkitMaskImage: 'linear-gradient(to right, #000 calc(100% - 24px), transparent)',
 };
 
 // Chip sólido con el color de dominio/estado del proyecto. El texto usa el
@@ -277,12 +282,21 @@ const MecateCard = ({ parcela }) => {
                     {/* Con qué se riega. Faltaba entero: una parcela con maíz
                         por aspersión y calabaza por goteo se veía igual que una
                         de un solo método. */}
-                    {metodosDeLaParcela.map((m) => (
-                        <IonChip key={m} outline style={{ flexShrink: 0, '--color': '#fff', '--border-color': '#fff' }}>
+                    {/* UN chip, no uno por método. Con tres cultivos y dos
+                        métodos la fila se llenaba y el último quedaba cortado
+                        por el borde de la tarjeta. Lo que hay que saber de un
+                        vistazo es si se riega de una forma o de dos; el
+                        desglose está en el detalle. */}
+                    {metodosDeLaParcela.length > 0 && (
+                        <IonChip outline style={{ flexShrink: 0, '--color': '#fff', '--border-color': '#fff' }}>
                             <IonIcon icon={waterOutline} style={{ color: '#fff' }} aria-hidden="true" />
-                            <IonLabel>{m}</IonLabel>
+                            <IonLabel>
+                                {metodosDeLaParcela.length === 1
+                                    ? metodosDeLaParcela[0]
+                                    : `${metodosDeLaParcela.length} riegos`}
+                            </IonLabel>
                         </IonChip>
-                    ))}
+                    )}
                     <IonChip style={solidChip(estadoProyectoColor[parcela.estadoProyecto] ?? 'medium')}>
                         <IonLabel>{parcela.estadoProyecto}</IonLabel>
                     </IonChip>
