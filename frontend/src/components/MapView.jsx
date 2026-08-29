@@ -2242,6 +2242,23 @@ const MapView = ({
         const cerrable = dibujoCerrable && !dibujoCerrado;
 
         const pintar = () => {
+            // GUARDA propia, no solo en el llamador de arriba.
+            //
+            // `pintar` se dispara también desde eventos del mapa ('zoomend'
+            // y compañía), y CUALQUIER movimiento de cámara los emite —
+            // incluido un `fitBounds` de encuadre que ocurra antes de que
+            // el estilo esté montado. Ahí `addSource` lanza "Style is not
+            // done loading", y como es un throw dentro de un handler de
+            // MapLibre, sube hasta React y tumba el <MapView> entero: el
+            // mapa se desmonta, se vuelve a montar, pierde su contexto
+            // WebGL y el ciclo se repite.
+            //
+            // Protegerlo en el llamador no basta: son varios y basta con
+            // que uno se olvide. Aquí es donde la condición se puede
+            // garantizar. Sobre por qué NO se usa `isStyleLoaded`, ver
+            // `cuandoEstiloUsable`.
+            if (!map.getLayer('satelite')) return;
+
             const c = mapColors();
             const color = dibujoInvalido ? c.dibujoInvalido : c.dibujo;
 
@@ -3150,9 +3167,17 @@ const MapView = ({
             );
             encuadradoRef.current = firma;
         };
-        encuadrar();
+        // Con el estilo montado, no antes: `fitBounds` mueve la cámara y
+        // eso emite 'moveend'/'zoomend', que es de donde salían las
+        // llamadas prematuras a `pintar`.
+        cuandoEstiloUsable(map, encuadrar);
         const caja = map.getContainer();
-        const ro = caja ? new ResizeObserver(encuadrar) : null;
+        // Solo mientras quede algo que encuadrar: `cuandoEstiloUsable`
+        // engancha un listener de 'styledata' cuando el estilo aún no está
+        // montado, y llamarlo en cada resize los iría acumulando.
+        const ro = caja ? new ResizeObserver(() => {
+            if (encuadradoRef.current !== firma) cuandoEstiloUsable(map, encuadrar);
+        }) : null;
         if (caja && ro) ro.observe(caja);
         return () => ro?.disconnect();
     }, [encuadrarA]);
