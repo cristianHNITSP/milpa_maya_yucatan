@@ -6,7 +6,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 from app import cache
 
 from app import db
-from app.parcelas.models import Parcela, ParcelaCelda
+from app.parcelas.models import Parcela, ParcelaCelda, ParcelaCultivo
 from app.common.audit import log_accion
 from app.gis.services import (
     calcular_area_ha,
@@ -359,6 +359,53 @@ def actualizar_parcela(parcela_id: int):
                              "no es plausible. ¿Se capturó en centímetros?",
                 }), 400
             setattr(parcela, campo, valor)
+
+    # ── El override por cultivo ────────────────────────────────────────
+    #
+    # Vacío en el caso normal: la milpa lleva un solo sistema de cintas y
+    # todo se hereda de la parcela. Se manda como
+    # {cultivo_id: {separacion_cintas_m, ancho_mojado_m, fecha_siembra}}.
+    #
+    # REEMPLAZO TOTAL, igual que las celdas: mandar el objeto entero es lo
+    # que la pantalla tiene a mano, y un parche por cultivo obligaría a
+    # inventar cómo se borra una fila.
+    if "overrides_cultivo" in data:
+        crudo = data.get("overrides_cultivo") or {}
+        if not isinstance(crudo, dict):
+            return jsonify({"error": "overrides_cultivo debe ser un objeto"}), 400
+        ParcelaCultivo.query.filter_by(parcela_id=parcela.id).delete()
+        for cultivo_id, campos in crudo.items():
+            campos = campos or {}
+            fila = ParcelaCultivo(parcela_id=parcela.id,
+                                  cultivo_id=int(cultivo_id))
+            for campo, tope in (("separacion_cintas_m", 20),
+                                ("ancho_mojado_m", 20)):
+                valor = campos.get(campo)
+                if valor is None:
+                    continue
+                try:
+                    valor = float(valor)
+                except (TypeError, ValueError):
+                    return jsonify({"error": f"{campo} debe ser un número"}), 400
+                if not (0 < valor <= tope):
+                    return jsonify({
+                        "error": f"{campo} va en METROS y entre 0 y {tope}",
+                    }), 400
+                setattr(fila, campo, valor)
+            siembra = campos.get("fecha_siembra")
+            if siembra:
+                from datetime import date as _d2
+                try:
+                    fila.fecha_siembra = _d2.fromisoformat(str(siembra))
+                except ValueError:
+                    return jsonify({
+                        "error": "fecha_siembra debe ser ISO (AAAA-MM-DD)",
+                    }), 400
+            # Una fila con los tres campos vacíos no dice nada: sería una
+            # herencia escrita a mano, y confundiría al leerla.
+            if any((fila.separacion_cintas_m, fila.ancho_mojado_m,
+                    fila.fecha_siembra)):
+                db.session.add(fila)
 
     # ── La conducción: lo que Darcy-Weisbach necesita de esta parcela ───
     if "longitud_tuberia_m" in data:

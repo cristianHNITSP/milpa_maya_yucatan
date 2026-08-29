@@ -40,7 +40,8 @@ from datetime import date
 from sqlalchemy import func
 
 from app import db
-from app.parcelas.models import Cultivo, Parcela, ParcelaCelda
+from app.parcelas.models import (
+    Cultivo, Parcela, ParcelaCelda, ParcelaCultivo)
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,13 @@ def reparto_por_cultivo(parcela: Parcela) -> list[CultivoEnParcela]:
         c.id: c for c in Cultivo.query.filter(
             Cultivo.id.in_([f.cultivo_id for f in filas])).all()
     }
+    # Lo que se sale de la norma. Vacío en el caso normal: la milpa lleva
+    # un solo sistema de cintas y una sola fecha, y todo se hereda de la
+    # parcela.
+    overrides = {
+        o.cultivo_id: o for o in ParcelaCultivo.query.filter_by(
+            parcela_id=parcela.id).all()
+    }
 
     reparto: list[CultivoEnParcela] = []
     for fila in filas:
@@ -101,6 +109,7 @@ def reparto_por_cultivo(parcela: Parcela) -> list[CultivoEnParcela]:
         # resultado sin decirlo.
         if cultivo is None or cultivo.kc_medio is None or area_m2 <= 0:
             continue
+        o = overrides.get(cultivo.id)
         reparto.append(CultivoEnParcela(
             cultivo_id=cultivo.id,
             clave=cultivo.clave,
@@ -108,6 +117,12 @@ def reparto_por_cultivo(parcela: Parcela) -> list[CultivoEnParcela]:
             area_ha=area_m2 / 10_000.0,
             kc_medio=float(cultivo.kc_medio),
             etapas=etapas_de(cultivo),
+            # None hereda lo de la parcela — lo resuelve quien consume.
+            fecha_siembra=o.fecha_siembra if o else None,
+            separacion_cintas_m=(float(o.separacion_cintas_m)
+                                 if o and o.separacion_cintas_m else None),
+            ancho_mojado_m=(float(o.ancho_mojado_m)
+                            if o and o.ancho_mojado_m else None),
         ))
 
     # De mayor a menor: el primero es el dominante, y así quien solo
@@ -138,3 +153,38 @@ def kc_medio_ponderado(reparto: list[CultivoEnParcela]) -> float | None:
         return None
     return round(
         sum(c.kc_medio * c.area_ha for c in reparto) / superficie, 4)
+
+
+def fraccion_mojada_ponderada(reparto: list[CultivoEnParcela],
+                              separacion_parcela: float | None,
+                              ancho_parcela: float | None) -> float | None:
+    """La fracción mojada del conjunto cuando cada cultivo tiene la suya.
+
+    Se pondera por superficie, que es lo que significa: qué parte del
+    total se moja. Un cultivo sin override usa la geometría de la
+    parcela; si tampoco hay, ese bloque cuenta como mojado entero (1.0)
+    — no se puede afirmar que se moje menos sin un dato que lo diga.
+
+    Devuelve None si NADIE declara geometría, para que quien llame sepa
+    que no hay medida y lo pueda decir en vez de inventar un 1.0 que
+    parecería medido.
+    """
+    from app.calculos.desde_parcela import FW_MAX, FW_MIN
+
+    superficie = sum(c.area_ha for c in reparto)
+    if superficie <= 0:
+        return None
+
+    hay_medida = False
+    acumulado = 0.0
+    for c in reparto:
+        sep = c.separacion_cintas_m or separacion_parcela
+        ancho = c.ancho_mojado_m or ancho_parcela
+        if sep and ancho and sep > 0:
+            fw = min(max(ancho / sep, FW_MIN), FW_MAX)
+            hay_medida = True
+        else:
+            fw = 1.0
+        acumulado += fw * c.area_ha
+
+    return round(acumulado / superficie, 4) if hay_medida else None
