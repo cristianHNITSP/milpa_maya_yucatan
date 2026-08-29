@@ -15,6 +15,7 @@ from app.calculos.engine import (
     LONGITUD_TUBERIA_DEFECTO,
     ResultadoAgronomico,
     calcular_cdt,
+    balance_por_cultivo,
     calcular_deficit_hidrico,
     calcular_potencia_bombeo,
     kc_del_mes,
@@ -153,6 +154,11 @@ def dimensionar_proyecto(
     separacion_cintas_m: Optional[float] = None,
     fecha_siembra=None,
     etapas_cultivo: Optional[dict] = None,
+    # El reparto real de mecates: una lista de `CultivoEnParcela`. Va al
+    # final y por palabra clave a propósito — con None el camino escalar
+    # de siempre (`kc` y `area_ha`) corre idéntico y ninguna llamada
+    # existente cambia. Ver app/calculos/reparto.py.
+    reparto: Optional[list] = None,
 ) -> dict:
     """Dimensionamiento completo: agronomía → mes crítico → ingeniería → equipo.
 
@@ -259,19 +265,41 @@ def dimensionar_proyecto(
     # anterior. Sacarlo del bucle no cambia ningún resultado y quita el
     # 80 % de ese trabajo.
     def _serie_hidrica() -> list[dict]:
-        """Lo que pide el cultivo cada mes. Independiente de la tubería."""
+        """Lo que pide el cultivo cada mes. Independiente de la tubería.
+
+        Dos ramas: con `reparto` cada cultivo aporta su propia demanda y
+        se suman; sin él, el camino escalar de siempre. La rama del
+        reparto NO promedia el Kc antes del balance — ver el docstring de
+        `engine.balance_por_cultivo` para por qué eso da otro número.
+        """
         serie: list[dict] = []
         for d in datos_clima:
-            kc_mes = (
-                kc_del_mes(d.mes, fecha_siembra, etapas_cultivo)
-                if usa_curva else kc
-            )
-            etc, deficit, demanda = calcular_deficit_hidrico(
-                d.et0_mm_mes, kc_mes, d.precipitacion_mm_mes, area_ha,
-                eficiencia_riego=eficiencia_riego,
-                lluvia_efectiva=parametros["lluvia_efectiva"],
-                fraccion_riego=fraccion_riego,
-            )
+            if reparto:
+                etc, deficit, demanda, por_cultivo = balance_por_cultivo(
+                    d.et0_mm_mes, d.precipitacion_mm_mes, d.mes, reparto,
+                    eficiencia_riego=eficiencia_riego,
+                    lluvia_efectiva=parametros["lluvia_efectiva"],
+                    fraccion_riego=fraccion_riego,
+                    fecha_siembra_defecto=fecha_siembra,
+                )
+                # Derivado, solo para la respuesta: el cálculo nunca pasa
+                # por él. Si se usara como entrada volvería el sesgo.
+                superficie = sum(c.area_ha for c in reparto) or 1.0
+                kc_mes = round(
+                    sum(x["kc"] * x["area_ha"] for x in por_cultivo)
+                    / superficie, 4)
+            else:
+                por_cultivo = None
+                kc_mes = (
+                    kc_del_mes(d.mes, fecha_siembra, etapas_cultivo)
+                    if usa_curva else kc
+                )
+                etc, deficit, demanda = calcular_deficit_hidrico(
+                    d.et0_mm_mes, kc_mes, d.precipitacion_mm_mes, area_ha,
+                    eficiencia_riego=eficiencia_riego,
+                    lluvia_efectiva=parametros["lluvia_efectiva"],
+                    fraccion_riego=fraccion_riego,
+                )
             serie.append({
                 "mes": d.mes,
                 "et0_mm": d.et0_mm_mes,
@@ -280,6 +308,7 @@ def dimensionar_proyecto(
                 "precipitacion_mm": d.precipitacion_mm_mes,
                 "deficit_mm": deficit,
                 "demanda_m3": demanda,
+                "por_cultivo": por_cultivo,
                 "hsp": d.hsp,
                 # El volumen del día repartido en las horas de sol. Sale
                 # aquí porque tampoco depende del diámetro: es lo que hay
