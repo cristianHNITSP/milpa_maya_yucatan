@@ -50,6 +50,9 @@ import RiegoMedidoPanel from './RiegoMedidoPanel';
 import LimiteDeError from './LimiteDeError';
 import QueEsEsto from './QueEsEsto';
 import { colorDeCultivoId } from '../utils/cultivos';
+import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
+import { etiquetasDeMecates } from '../utils/etiquetasMecates';
+import { pausarFabrica, reanudarFabrica } from '../utils/miniaturasParcela';
 import MetodoPorCultivoPanel from './MetodoPorCultivoPanel';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva } from '../utils/lluviaEstilo';
@@ -149,6 +152,16 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
         limiteProyectos().then(setCupo).catch(() => setCupo(null));
     }, [isOpen]);
 
+    // Mientras este detalle está abierto, su mapa es EL mapa: la fábrica de
+    // miniaturas se detiene para que no haya dos instancias de MapLibre
+    // —dos contextos WebGL— peleándose la GPU en la misma pantalla. La cola
+    // no se pierde; sigue por donde iba al cerrar.
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        pausarFabrica();
+        return () => reanudarFabrica();
+    }, [isOpen]);
+
     if (!parcela) return null;
     // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
     // El resultado que se está MIRANDO. Con `escenarioVisto` puesto se
@@ -169,6 +182,19 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
     const escenarioActual = escenarioVisto
         ?? crudoVisto?.supuestos?.escenario
         ?? escenariosDisponibles[0];
+
+    // Lo que el mapa necesita para dibujar la parcela. Mismos helpers que
+    // la miniatura: si se calcularan aparte, el recuadro de la lista y el
+    // mapa de aquí podrían enseñar cosas distintas de la misma parcela.
+    const vertices = parcela.vertices ?? null;
+    const celdasPintadas = vertices
+        ? mecatesPintados(vertices, parcela.celdas,
+                          parcela.rejilla_meta?.expandidas, colorDeCultivoId)
+        : null;
+    const rejillaMecates = vertices && vertices.length >= 3
+        ? segmentosRejilla(vertices, vertices[0])
+        : null;
+    const etiquetas = vertices ? etiquetasDeMecates(parcela, vertices) : null;
 
     const idsElegidos = new Set(
         (p?.componentes ?? []).map((c) => c?.producto?.id).filter((v) => v != null),
@@ -269,18 +295,45 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
 
             <IonContent>
                 {/* Ubicación (mapa estático) */}
-                <div style={{ position: 'relative', height: 220 }}>
+                {/* ── El mapa de la parcela, de verdad ────────────────
+                    Antes era un `zoom` fijo con un alfiler en el centroide:
+                    enseñaba DÓNDE cae la parcela y nada más — ni su forma,
+                    ni sus mecates, ni el riego. Justo lo que hay que mirar
+                    aquí.
+
+                    Ahora es el mismo mapa que al trazar (relieve,
+                    vegetación, foto), encuadrado al polígono, con los
+                    mecates de su color, las insignias de cultivo y riego, y
+                    los sprites del equipo cuando está dimensionado.
+
+                    INTERACTIVO pero acotado: se puede girar y acercar para
+                    mirar el trazado de cerca, y `encuadreZoomMax` impide
+                    alejarse hasta perder la parcela entre las vecinas —el
+                    mismo criterio que ya usa PintorMecates. */}
+                <div style={{ position: 'relative', height: 280 }}>
                     <MapView
                         center={parcela.coords}
-                        // Al dimensionar se acerca: el trazado son cintas
-                        // cada 75 cm y a zoom 13 no se distingue nada. Sin
-                        // trazado se queda como estaba, enseñando dónde cae
-                        // la parcela.
-                        zoom={resultadoCrudo?.trazado ? 18 : 13}
-                        interactive={false}
-                        marker={parcela.coords}
+                        zoom={17}
+                        terrain
+                        mostrarDosel
+                        pitch={50}
+                        bearing={-20}
+                        interactive
+                        encuadrarA={vertices}
+                        encuadrePadding={48}
+                        encuadreZoomMax={19}
+                        dibujo={vertices}
+                        dibujoCerrado
+                        dibujoSoloArea
+                        rejilla={rejillaMecates}
+                        celdasPintadas={celdasPintadas}
+                        etiquetasCeldas={etiquetas}
                         precipitacionMm={parcela.precipitacionMm}
-                        trazadoRiego={resultadoCrudo?.trazado ?? null}
+                        // El del cálculo recién hecho si lo hay; si no, el
+                        // que se guardó con el proyecto. Sin esto, reabrir
+                        // una parcela ya dimensionada enseñaba el mapa
+                        // pelado hasta volver a calcular.
+                        trazadoRiego={crudoVisto?.trazado ?? parcela.trazado ?? null}
                         style={{ position: 'absolute', inset: 0 }}
                     />
                     <div style={{ position: 'absolute', top: 8, right: 8 }}>
