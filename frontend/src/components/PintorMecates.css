@@ -636,3 +636,36 @@ html.ios .pintor__control--expandir {
 .pintor__mapa .maplibregl-canvas-container .maplibregl-canvas {
     touch-action: none;
 }
+
+/* ── Distintivo de riego por cultivo ────────────────────────────────────────
+   Flota sobre el bloque de mecates de cada cultivo en el paso del riego.
+   Mismo recurso que la ficha de medidas —un rótulo 2D anclado a un punto del
+   mapa— y por la misma razón: leer "el maíz por aspersión" en una lista no
+   dice DÓNDE queda eso.
+
+   `translate(-50%, -50%)` centra el chip en su ancla, y `pointer-events:none`
+   lo deja fuera del camino: informa, no se toca. z-index por debajo de los
+   controles del mapa (5) por el mismo criterio que la ficha de medidas — si
+   se solapan, gana el control. */
+.pintor__riego-chip {
+    position: absolute;
+    z-index: 4;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--ion-color-dark, #1c1c1c);
+    background: var(--ion-background-color, #fdfdf7);
+    border: 1px solid var(--ion-color-medium, #92949c);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 22%);
+}
+
+.pintor__riego-chip ion-icon {
+    font-size: 0.9rem;
+}

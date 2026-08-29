@@ -3,6 +3,7 @@ import maplibregl from 'maplibre-gl';
 import { IonLabel, IonIcon, IonChip, IonSpinner, IonSkeletonText } from '@ionic/react';
 import {
     closeCircleOutline, closeOutline, informationCircleOutline, cubeOutline, imageOutline, gridOutline,
+    waterOutline, sunnyOutline,
 } from 'ionicons/icons';
 import { BASE_LAYERS } from './mapBaseLayers';
 import {
@@ -10,7 +11,9 @@ import {
 } from '../utils/rejillaMecates';
 import {
     obtenerCultivos, onCambioCultivos, SIN_USAR, colorDeCultivo, contarSinUsar, gruposDeCultivo,
+    cultivoPorNombre,
 } from '../utils/cultivos';
+import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 import { areaPoligonoM2, MECATE_M2, MECATE_LADO_M } from '../utils/mecates';
 import { pointInRing } from '../utils/geo';
 import './PintorMecates.css';
@@ -65,6 +68,14 @@ const PintorMecates = ({
     vertices, celdas, onCambio, expandidas, onCambioExpandidas,
     mapa, onPintorMontado, onPintorDesmontado,
     baseLayerActual, onCambiarBaseLayer, onCapasCambian,
+    // Modo VER: el mapa se queda con el reparto a la vista pero deja de
+    // pintar. Lo usa el paso del riego, donde el reparto ya está hecho y
+    // el mapa sirve para ver sobre qué se decide, no para cambiarlo.
+    soloLectura = false,
+    // {cultivo_id: metodo_riego_id} y el de la parcela: para el distintivo
+    // flotante de cada cultivo. `null` = no enseñar ninguno.
+    riegoPorCultivo = null,
+    metodoParcelaId = null,
 }) => {
     // Arranca SIN cultivo elegido. Preseleccionar maíz hacía que el primer
     // roce sobre el mapa pintara algo que nadie había pedido, y además quitaba
@@ -72,12 +83,21 @@ const PintorMecates = ({
     // mecates— nada más entrar. Que no haya pincel es el estado neutro correcto
     // para empezar; el rótulo de la paleta ya dice qué hacer.
     const [pincel, setPincel] = useState(null);
+    // En modo VER no hay pincel posible, se elija lo que se elija.
+    const pincelActivo = soloLectura ? null : pincel;
     // Catálogo de cultivos (utils/catalogos.js) — puede llegar DESPUÉS de
     // que este componente ya esté montado (la petición se dispara al
     // arrancar la app, en AuthContext.jsx, no aquí), así que la paleta
     // tiene que reaccionar a `onCambioCultivos` en vez de leer un array
     // fijo. `cargandoCultivos` maneja el skeleton de la fila de chips
     // mientras tanto.
+    // El catálogo de métodos, solo para poner nombre e icono al distintivo
+    // flotante. En un ref y no en estado: se lee dentro del render de los
+    // chips y no debe provocar uno nuevo por sí mismo.
+    const metodosRiegoRef = useRef(obtenerCatalogos().metodosRiego);
+    useEffect(() => onCambioCatalogos(({ metodosRiego }) => {
+        metodosRiegoRef.current = metodosRiego;
+    }), []);
     const [cultivos, setCultivos] = useState(obtenerCultivos);
     const [cargandoCultivos, setCargandoCultivos] = useState(() => obtenerCultivos().length === 0);
     useEffect(() => onCambioCultivos((c, cargando) => {
@@ -109,7 +129,9 @@ const PintorMecates = ({
     // Se asignan en un efecto y no en el cuerpo del render: escribir un ref
     // durante el render rompe las garantías de React (y lo marca el linter).
     // Mismo patrón que TabPill.jsx.
-    const pincelRef = useRef(pincel);
+    // El ACTIVO, no el elegido: los manejadores de puntero leen de aquí,
+    // y en modo VER tienen que ver `null` aunque haya un chip marcado.
+    const pincelRef = useRef(pincelActivo);
     const celdasRef = useRef(celdas);
     const onCambioRef = useRef(onCambio);
     // Mecate FIJADO por un toque: se queda señalado aunque el puntero se vaya.
@@ -126,7 +148,7 @@ const PintorMecates = ({
     // ¿Hay un gesto de puntero en curso? Mientras lo haya, el hover no manda:
     // el puntero está ocupado moviendo o girando el mapa.
     const gestoActivoRef = useRef(false);
-    useEffect(() => { pincelRef.current = pincel; }, [pincel]);
+    useEffect(() => { pincelRef.current = pincelActivo; }, [pincelActivo]);
     useEffect(() => { celdasRef.current = celdas; }, [celdas]);
     useEffect(() => { onCambioRef.current = onCambio; }, [onCambio]);
 
@@ -275,7 +297,7 @@ const PintorMecates = ({
     // nivel de expansión parte el mecate en cuatro, así que el lado se divide
     // entre dos por nivel. Es exacto y no depende de la proyección.
     const medidasSenaladas = (() => {
-        if (pincel !== null || ultimaCelda == null || !porClave.has(ultimaCelda)) return null;
+        if (pincelActivo !== null || ultimaCelda == null || !porClave.has(ultimaCelda)) return null;
         const lado = MECATE_LADO_M / Math.pow(2, profundidadDeClave(ultimaCelda));
         const redondo = (v) => (Number.isInteger(v) ? v : v.toFixed(1));
         return {
@@ -284,6 +306,51 @@ const PintorMecates = ({
             entero: profundidadDeClave(ultimaCelda) === 0,
         };
     })();
+
+    // ── Distintivos de riego, uno por cultivo ───────────────────────────
+    //
+    // En el paso del riego el mapa deja de pintar y pasa a ENSEÑAR: sobre
+    // el bloque de mecates de cada cultivo flota qué método le tocó. Es el
+    // mismo recurso que la ficha de medidas —un rótulo 2D pegado a un punto
+    // del mapa— y por la misma razón: leer "el maíz por aspersión" en una
+    // lista no dice DÓNDE queda eso; verlo encima de sus mecates, sí.
+    //
+    // El ancla es el centro de los mecates de ESE cultivo, no el de la
+    // parcela: con dos cultivos, un solo rótulo en el centro no diría a
+    // cuál se refiere.
+    const anclasRiego = useMemo(() => {
+        if (!riegoPorCultivo) return [];
+        const porCultivo = new Map();
+        for (const [clave, nombreCultivo] of Object.entries(celdas)) {
+            if (nombreCultivo === SIN_USAR || !porClave.has(clave)) continue;
+            const esquinas = porClave.get(clave).esquinas;
+            const cx = esquinas.reduce((a, e) => a + e[0], 0) / esquinas.length;
+            const cy = esquinas.reduce((a, e) => a + e[1], 0) / esquinas.length;
+            const previo = porCultivo.get(nombreCultivo) ?? { x: 0, y: 0, n: 0 };
+            porCultivo.set(nombreCultivo,
+                { x: previo.x + cx, y: previo.y + cy, n: previo.n + 1 });
+        }
+        return [...porCultivo.entries()].map(([nombreCultivo, a]) => ({
+            cultivo: nombreCultivo,
+            lngLat: [a.x / a.n, a.y / a.n],
+            cultivoId: cultivoPorNombre(nombreCultivo)?.id ?? null,
+        }));
+    }, [riegoPorCultivo, celdas, porClave]);
+
+    // Se reposicionan al mover el mapa, igual que la ficha de medidas: sin
+    // esto se quedarían clavados en píxeles mientras el terreno se mueve
+    // debajo.
+    const [posRiego, setPosRiego] = useState([]);
+    useEffect(() => {
+        if (!mapa || !anclasRiego.length) { setPosRiego([]); return undefined; }
+        const situar = () => setPosRiego(anclasRiego.map((a) => {
+            const pt = mapa.project(a.lngLat);
+            return { ...a, x: pt.x, y: pt.y };
+        }));
+        situar();
+        mapa.on('move', situar);
+        return () => mapa.off('move', situar);
+    }, [mapa, anclasRiego]);
 
     // Dónde cae en pantalla el mecate señalado. Es lo que permite que la ficha
     // de medidas flote SOBRE él —como el indicador de "objeto interactivo" de
@@ -386,7 +453,7 @@ const PintorMecates = ({
     useEffect(() => {
         if (!mapa) return;
         const lienzo = mapa.getCanvas();
-        lienzo.classList.toggle('pintor__lienzo--pintando', pincel !== null);
+        lienzo.classList.toggle('pintor__lienzo--pintando', pincelActivo !== null);
         lienzo.classList.toggle('pintor__lienzo--agarrable', pincel === null);
     }, [mapa, pincel]);
 
@@ -1157,6 +1224,24 @@ const PintorMecates = ({
                     <IonIcon icon={gridOutline} aria-hidden="true" />
                     <span className="pintor__control-texto">Partir en 4</span>
                 </button>
+
+                {/* Qué método le tocó a cada cultivo, encima de sus mecates. */}
+                {posRiego.map((a) => {
+                    const metodoId = riegoPorCultivo?.[a.cultivoId] ?? metodoParcelaId;
+                    const m = metodosRiegoRef.current.find((x) => x.id === metodoId);
+                    if (!m) return null;
+                    return (
+                        <div
+                            key={a.cultivo}
+                            className="pintor__riego-chip"
+                            style={{ left: `${a.x}px`, top: `${a.y}px` }}
+                            aria-hidden="true"
+                        >
+                            <IonIcon icon={m.clave === 'goteo' ? waterOutline : sunnyOutline} />
+                            <span>{m.nombre}</span>
+                        </div>
+                    );
+                })}
 
                 {/* Ficha con las medidas del mecate señalado. Flota abajo sobre
                     el mapa, donde no tapa la zona que se está mirando. */}
