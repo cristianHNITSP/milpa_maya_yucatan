@@ -673,3 +673,50 @@ def test_los_mecates_en_barbecho_no_piden_agua(app):
                     "efectiva_ha": 0.6, "origen": "reparto", "cultivos": 2}
     # Y sin reparto se declara que se usó el trazo, no un silencio.
     assert trazo["supuestos"]["area"]["origen"] == "trazo"
+
+
+def test_con_ciclos_disjuntos_el_mes_critico_se_mueve(app):
+    """El fin del ciclo del dominante apagaba la demanda de toda la parcela.
+
+    Con la curva de un solo cultivo, los meses en que ESE está cosechado
+    dan cero aunque el otro siga en pie. Con reparto, cada uno vive su
+    calendario — y el mes que dimensiona puede dejar de ser el mismo.
+    """
+    from datetime import date
+    from app.calculos.brain import dimensionar_proyecto
+    from app.calculos.reparto import CultivoEnParcela
+
+    MAIZ = {"kc_inicial": 0.30, "kc_medio": 1.20, "kc_final": 0.35,
+            "dias_inicial": 20, "dias_desarrollo": 35,
+            "dias_media": 40, "dias_final": 30}
+    CALA = {"kc_inicial": 0.50, "kc_medio": 1.00, "kc_final": 0.80,
+            "dias_inicial": 20, "dias_desarrollo": 30,
+            "dias_media": 25, "dias_final": 20}
+
+    # Maíz en junio (temporal) y calabaza en enero (la seca, con riego).
+    reparto = [
+        CultivoEnParcela(1, "maiz", "Maíz", 0.5, 1.2, etapas=MAIZ,
+                         fecha_siembra=date(2026, 6, 15)),
+        CultivoEnParcela(6, "calabaza", "Calabaza", 0.5, 1.0, etapas=CALA,
+                         fecha_siembra=date(2026, 1, 15)),
+    ]
+    comun = dict(municipio_id=102, area_ha=1.0, tipo_riego="goteo",
+                 escenario="neutro", fecha_siembra=date(2026, 6, 15))
+
+    with app.app_context():
+        solo_dominante = dimensionar_proyecto(kc=1.1, etapas_cultivo=MAIZ, **comun)
+        con_reparto = dimensionar_proyecto(kc=1.1, reparto=reparto, **comun)
+
+    def demanda_de(r, mes):
+        return next(m["demanda_m3"] for m in r["agronomia"]["desglose_mensual"]
+                    if m["mes"] == mes)
+
+    # Marzo: el maíz está cosechado, la calabaza en plena etapa media y la
+    # seca no perdona. El dominante dice cero; el reparto, no.
+    assert demanda_de(solo_dominante, 3) == 0
+    assert demanda_de(con_reparto, 3) > 0
+
+    # Y por eso el mes que dimensiona deja de ser el mismo.
+    assert (con_reparto["agronomia"]["mes_critico"]["mes"]
+            != solo_dominante["agronomia"]["mes_critico"]["mes"])
+    assert con_reparto["supuestos"]["kc"] == "reparto por cultivo (2)"

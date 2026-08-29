@@ -523,6 +523,32 @@ def dimensionar_proyecto(
 
     # 6. Estructura de Respuesta Unificada
     mes_critico = max(resultados_mensuales, key=lambda r: r.potencia_fv_kwp)
+
+    # Qué aporta cada cultivo al año, para poder enseñar el reparto en vez
+    # de un solo número. Se arma de la serie mensual que ya se calculó: no
+    # hay un segundo recorrido.
+    resumen_cultivos = None
+    if reparto:
+        acumulado: dict[int, dict] = {}
+        for fila in temp_resultados:
+            for x in (fila.get("por_cultivo") or []):
+                r = acumulado.setdefault(x["cultivo_id"], {
+                    "cultivo_id": x["cultivo_id"],
+                    "nombre": x["nombre"],
+                    "area_ha": x["area_ha"],
+                    "origen_kc": x["origen_kc"],
+                    "volumen_anual_m3": 0.0,
+                    "kc_por_mes": {},
+                })
+                r["volumen_anual_m3"] += x["demanda_m3"]
+                r["kc_por_mes"][fila["mes"]] = x["kc"]
+        superficie = sum(c.area_ha for c in reparto) or 1.0
+        resumen_cultivos = []
+        for r in acumulado.values():
+            r["volumen_anual_m3"] = round(r["volumen_anual_m3"], 2)
+            r["fraccion_superficie"] = round(r["area_ha"] / superficie, 4)
+            resumen_cultivos.append(r)
+        resumen_cultivos.sort(key=lambda r: r["area_ha"], reverse=True)
     
     return {
         "hidraulica": {
@@ -538,7 +564,10 @@ def dimensionar_proyecto(
         },
         "agronomia": {
             "mes_critico": mes_critico._asdict(),
-            "desglose_mensual": [r._asdict() for r in resultados_mensuales]
+            "desglose_mensual": [r._asdict() for r in resultados_mensuales],
+            # Qué pide cada cultivo. None cuando no hay mecates pintados y
+            # el cálculo corrió con un solo Kc, que es el caso de siempre.
+            "reparto": resumen_cultivos,
         },
         "ingenieria": {
             "potencia_hidraulica_w": round(ph_w, 2),
@@ -599,7 +628,10 @@ def dimensionar_proyecto(
                 "origen_diametro": ("catalogo" if conduccion else "supuesto"),
             },
             "fraccion_riego": fraccion_riego,
-            "kc": "curva fenológica" if usa_curva else f"fijo {kc}",
+            # Con reparto, el Kc no es una entrada sino una consecuencia:
+            # cada cultivo tiene el suyo y lo que se suma son volúmenes.
+            "kc": (f"reparto por cultivo ({len(reparto)})" if reparto
+                   else "curva fenológica" if usa_curva else f"fijo {kc}"),
             "eficiencia_riego": eficiencia_riego,
             "origen_eficiencia_riego": (
                 "escenario" if parametros.get("eficiencia_riego") else "metodo_riego"
