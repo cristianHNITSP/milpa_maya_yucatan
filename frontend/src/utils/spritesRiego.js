@@ -26,7 +26,16 @@
 //     fotograma. La sectorización se sigue leyendo por color, que es la
 //     información; el movimiento solo la subraya.
 
-const TAM = 48;                    // px del lienzo de cada sprite
+// Lienzo de cada sprite, en píxeles.
+//
+// Eran 48, y con `icon-size` subido para que las piezas se distingan (hasta
+// 1.8 en el equipo) un raster de 48 se escala por encima de su tamaño y se
+// ve dentado. 96 con `pixelRatio: 2` aguanta ese aumento sin pesar de más:
+// son seis dibujos, no una textura de terreno.
+const TAM = 96;
+// El lienzo para el que se escribieron los dibujos. No se toca: es la
+// referencia contra la que se escala.
+const LADO_BASE = 48;
 const CUADROS_POR_SEGUNDO = 12;    // suficiente para leerse, barato de pintar
 
 /** ¿El sistema pidió menos movimiento? Se consulta en cada registro y no una
@@ -55,7 +64,16 @@ function spriteAnimado(mapa, id, pintar, { duracionMs = 1200 } = {}) {
                 ? 0
                 : ((performance.now() - (inicio ?? 0)) % duracionMs) / duracionMs;
             ctx.clearRect(0, 0, TAM, TAM);
+            // Los dibujos de abajo están escritos en coordenadas de un
+            // lienzo de 48, que es el tamaño que tenían cuando se hicieron.
+            // Al agrandar el raster se escala el CONTEXTO en vez de
+            // reescribir seis dibujos a mano: el resultado es idéntico, y
+            // una conversión hecha en seis sitios es una conversión que
+            // alguien va a olvidar en el séptimo.
+            ctx.save();
+            ctx.scale(TAM / LADO_BASE, TAM / LADO_BASE);
             pintar(ctx, t);
+            ctx.restore();
             this.data = ctx.getImageData(0, 0, TAM, TAM).data;
             // Devolver `false` cuando no hay movimiento evita que el mapa se
             // repinte sesenta veces por segundo para dibujar lo mismo.
