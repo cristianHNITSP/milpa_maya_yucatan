@@ -201,10 +201,29 @@
    (más ancho, otra proporción) el hueco era aún más raro. El punteado ya
    basta para distinguirlo del bloque de colores sin depender de dónde cae
    el salto de línea de un ancho de pantalla a otro. */
+/* "Sin usar" en ROJO, no en gris apagado.
+   El punteado sigue diciendo "vacío a propósito", pero el gris lo hacía
+   parecer un chip deshabilitado —el mismo tratamiento que un botón que no se
+   puede pulsar— cuando en realidad es una DECISIÓN del agricultor que cambia
+   el dimensionamiento: ese mecate no lleva cinta, no consume agua y no entra
+   en el presupuesto. Eso tiene que verse.
+   El color se toma del token, no se repite el hex: la muestra del mapa y este
+   chip salen del mismo sitio (utils/cultivos.js) y no pueden separarse. */
 .pintor__pincel--sinusar {
     border-style: dashed;
+    border-color: var(--sin-usar, #c62828);
     background: transparent;
-    color: var(--text-muted);
+    color: var(--sin-usar, #c62828);
+}
+
+.pintor__pincel--sinusar.pintor__pincel--activo {
+    background: color-mix(in srgb, var(--sin-usar, #c62828) 14%, transparent);
+    border-style: solid;
+}
+
+.pintor__pincel--sinusar ion-icon,
+.pintor__pincel--sinusar ion-label {
+    color: inherit;
 }
 
 /* Cuadro de color del cultivo, dentro del botón de la paleta y de cada chip del

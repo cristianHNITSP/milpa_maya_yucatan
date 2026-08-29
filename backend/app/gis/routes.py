@@ -376,9 +376,32 @@ def _numero_o_none(crudo, minimo, maximo):
 @jwt_required()
 def actualizar_parcela(parcela_id: int):
     """
-    Actualiza una parcela existente — nombre, método de riego, estado y/o el
-    reparto de cultivo por mecate. La geometría (`geom`) NO se toca aquí: si
-    cambia el trazado, es una parcela nueva.
+    Actualiza una parcela existente — nombre, método de riego, estado, el
+    reparto de cultivo por mecate y, si se manda `geometry`, el TRAZO.
+
+    ── Redimensionar cuesta el reparto, y hay que decirlo ──────────────
+
+    Durante un tiempo el trazo era intocable ("si cambia el trazado, es
+    una parcela nueva"), y eso dejaba a un agricultor que se equivocó por
+    una esquina sin más salida que volver a empezar. Pero permitirlo tiene
+    una consecuencia que no se ve y que hay que declarar:
+
+    Las claves de los mecates ("12,7") no son identificadores sueltos: se
+    calculan desde `vertices[0]`, que es el ancla de la rejilla (ver
+    `celdasMecate` en utils/rejillaMecates.js). Mover el trazo mueve el
+    ancla, y con ella TODA la numeración — el mecate "12,7" del trazo
+    nuevo no es el mismo terreno que el "12,7" del viejo.
+
+    Así que el reparto no se puede conservar por clave: sería repartir
+    cultivos sobre mecates equivocados y nadie lo notaría, porque el mapa
+    se vería lleno de color igual. Se conserva por GEOMETRÍA — cada celda
+    vieja se queda si su terreno sigue dentro del trazo nuevo— y lo que
+    caiga fuera se pierde. La respuesta dice cuántos, para que la pantalla
+    pueda avisar en vez de que el agricultor lo descubra mirando.
+
+    Y el dimensionamiento guardado deja de valer: se calculó sobre otra
+    superficie. Se marca como recalculable en vez de borrarlo — el
+    agricultor puede querer ver lo que tenía antes de rehacerlo.
     ---
     patch:
       summary: Actualiza parcela
@@ -408,6 +431,58 @@ def actualizar_parcela(parcela_id: int):
         return jsonify({"error": "Parcela no encontrada"}), 404
     if parcela.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
         return jsonify({"error": "Sin permisos para editar esta parcela"}), 403
+
+    # ── El trazo, si se manda ──────────────────────────────────────────
+    #
+    # Va PRIMERO: si el trazo cambia, las celdas que vengan en esta misma
+    # petición tienen que medirse contra el polígono nuevo, no contra el
+    # viejo. Ver el bloque de la docstring para por qué el reparto no se
+    # puede conservar por clave.
+    mecates_perdidos = 0
+    trazo_cambio = False
+    if "geometry" in data and data.get("geometry"):
+        nueva_geom = data.get("geometry")
+        err = validar_geometry(nueva_geom)
+        if err:
+            return jsonify({"error": err}), 400
+
+        from shapely.geometry import shape as _shape
+        forma = _shape(nueva_geom)
+        parcela.geom = f"SRID=4326;{forma.wkt}"
+        parcela.centroide = f"SRID=4326;{forma.centroid.wkt}"
+        area_ha = calcular_area_ha(nueva_geom)
+        parcela.area_m2 = round(area_ha * 10_000, 2)
+        parcela.rejilla_meta = {"expandidas": data.get("expandidas", [])}
+        trazo_cambio = True
+
+        # Las celdas que ya no caben. Se comparan por GEOMETRÍA —su
+        # centroide contra el polígono nuevo— y no por clave, porque las
+        # claves se recalculan desde el ancla y con el trazo movido dejan
+        # de señalar el mismo terreno.
+        #
+        # Solo si esta petición NO trae celdas nuevas: cuando las trae, el
+        # bloque de más abajo las reemplaza enteras y podarlas aquí sería
+        # trabajo tirado.
+        if "celdas" not in data:
+            fuera = [
+                c for c in ParcelaCelda.query.filter_by(parcela_id=parcela.id)
+                if db.session.scalar(
+                    db.select(db.func.ST_Contains(
+                        db.func.ST_GeomFromEWKT(f"SRID=4326;{forma.wkt}"),
+                        db.func.ST_Centroid(c.geom)))) is False
+            ]
+            mecates_perdidos = len(fuera)
+            for c in fuera:
+                db.session.delete(c)
+
+        # El dimensionamiento guardado se calculó sobre otra superficie:
+        # deja de valer. Se marca en vez de borrarse — el agricultor puede
+        # querer ver lo que tenía antes de rehacerlo.
+        from app.calculos.models import ProyectoDimensionamiento
+        (ProyectoDimensionamiento.query
+         .filter_by(parcela_id=parcela.id, deleted_at=None)
+         .update({"estado_proyecto": "obsoleto"}))
+        parcela.estado_parcela = "borrador"
 
     if "nombre" in data:
         nombre = (data.get("nombre") or "").strip()
@@ -583,7 +658,14 @@ def actualizar_parcela(parcela_id: int):
             db.session.add(celda)
 
     db.session.commit()
-    return jsonify({"parcela": parcela.to_dict(incluir_celdas=True)}), 200
+    salida = {"parcela": parcela.to_dict(incluir_celdas=True)}
+    if trazo_cambio:
+        # Para que la pantalla lo pueda AVISAR en vez de que el agricultor
+        # descubra mirando que le faltan mecates pintados.
+        salida["trazo_cambio"] = True
+        salida["mecates_perdidos"] = mecates_perdidos
+        salida["proyecto_obsoleto"] = True
+    return jsonify(salida), 200
 
 
 @gis_bp.delete("/parcelas/<int:parcela_id>")
