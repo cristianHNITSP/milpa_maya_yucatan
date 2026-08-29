@@ -604,6 +604,22 @@ def guardar_proyecto():
         try:
             from app.reportes.models import Reporte
             from app.tasks import generar_reporte_proyecto
+
+            # Los documentos ANTERIORES de este proyecto dejan de valer: se
+            # hicieron con otras cifras. A la papelera, no borrados — el
+            # archivo sigue en disco y quien tenga el enlace abierto no se
+            # queda con un 404 a media descarga.
+            #
+            # Esto es lo que permite que `/solicitar` no deje pedir un
+            # segundo documento cuando ya hay uno: mientras el proyecto no
+            # cambie, el PDF sería idéntico; cuando cambia, el viejo se
+            # retira aquí y el siguiente se genera solo.
+            (Reporte.query
+             .filter_by(proyecto_id=proyecto.id)
+             .filter(Reporte.deleted_at.is_(None))
+             .update({"deleted_at": datetime.now(timezone.utc)},
+                     synchronize_session=False))
+
             reporte = Reporte(proyecto_id=proyecto.id, usuario_id=identity,
                               tipo="propuesta", estado="generando",
                               titulo=f"Propuesta: {proyecto.nombre_proyecto or proyecto.id}")

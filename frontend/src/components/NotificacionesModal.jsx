@@ -10,6 +10,7 @@ import {
     IonIcon,
     IonNote,
     IonSpinner,
+    IonProgressBar,
     useIonRouter,
 } from '@ionic/react';
 import {
@@ -187,9 +188,23 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                                 && ` · $${p.costo_total_mxn.toLocaleString('es-MX', { maximumFractionDigits: 0 })}`}
                                             {'. '}
                                             {listo && 'El documento ya está listo, toca para descargarlo.'}
-                                            {!listo && !fallo && 'Generando el documento…'}
+                                            {/* Qué está haciendo, no solo que está haciendo
+                                                algo. Un "generando…" que no cambia en veinte
+                                                segundos se lee como colgado; "eligiendo bomba,
+                                                paneles y controlador" se lee como que avanza. */}
+                                            {!listo && !fallo && (doc?.paso
+                                                ? `${doc.paso}…`
+                                                : 'Generando el documento…')}
                                             {fallo && 'El documento no se pudo generar. Se puede volver a pedir.'}
                                         </p>
+                                        {/* La barra solo mientras se genera: al terminar
+                                            estorba, y en un fallo mentiría. */}
+                                        {!listo && !fallo && doc?.progreso != null && (
+                                            <IonProgressBar
+                                                value={Math.min(1, doc.progreso / 100)}
+                                                style={{ marginTop: 6 }}
+                                            />
+                                        )}
                                         <IonIcon
                                             className="aviso__flecha"
                                             icon={listo ? downloadOutline : chevronForwardOutline}

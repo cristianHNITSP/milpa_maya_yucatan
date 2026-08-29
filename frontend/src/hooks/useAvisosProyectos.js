@@ -70,6 +70,10 @@ export function useAvisosProyectos() {
         const sueltas = [
             suscribir('PROYECTO_GUARDADO', refrescar),
             suscribir('REPORTE_LISTO', refrescar),
+            // El progreso del documento, mientras se genera. Sin esto la
+            // barra solo se movería al terminar, que es cuando ya no sirve:
+            // lo que hace llevadera una espera es verla avanzar.
+            suscribir('REPORTE_PROGRESO', refrescar),
             suscribir(RECONECTADO, refrescar),
         ];
         suscritos.add(refrescar);
