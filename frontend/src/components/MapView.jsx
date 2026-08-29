@@ -1162,6 +1162,23 @@ const MapView = ({
     // Se aplica UNA vez, cuando la caja tiene tamaño de verdad. Ver
     // `dibujoSoloArea` para el porqué de no dibujar las esquinas.
     encuadrarA = null,
+    // Rótulos flotando sobre cada mecate: qué se siembra y con qué se riega.
+    // GeoJSON de puntos con `properties: {texto, color}`.
+    //
+    // Van como capa `symbol` del MAPA y no como marcadores HTML porque la
+    // miniatura se captura con `toDataURL`, que lee el LIENZO: cualquier
+    // cosa dibujada en HTML encima —un chip, un marcador de MapLibre— se ve
+    // en pantalla y desaparece en la imagen.
+    etiquetasCeldas = null,
+    // Se llama cuando la vegetación 3D termina de sembrarse para la vista
+    // actual. Lo usa la fábrica de miniaturas: capturar en 'idle' sale sin
+    // árboles, porque el remuestreo arranca 200 ms DESPUÉS de 'moveend' y
+    // encima baja teselas de dosel — para cuando siembra, la foto ya se
+    // tomó.
+    onVegetacionLista = null,
+    // Cuánto aire dejar alrededor del polígono al encuadrar, en píxeles.
+    encuadrePadding = 24,
+    encuadreZoomMax = 19,
     // Permite leer el lienzo con `toDataURL`. Solo la fábrica de miniaturas
     // lo enciende — ver el porqué en `canvasContextAttributes`.
     capturable = false,
@@ -1290,6 +1307,8 @@ const MapView = ({
     // Refs para que el handler registrado una sola vez use siempre la última versión.
     const onClickRef = useRef(onClick);
     onClickRef.current = onClick;
+    const onVegetacionListaRef = useRef(onVegetacionLista);
+    onVegetacionListaRef.current = onVegetacionLista;
     const onReadyRef = useRef(onReady);
     onReadyRef.current = onReady;
     const onCargandoDenueRef = useRef(onCargandoDenue);
@@ -1943,6 +1962,10 @@ const MapView = ({
             // `map.getTerrain()` — no hace falta repetir el chequeo aquí.
             if (!modo3D || !mostrarDoselRef.current || map.getZoom() < ZOOM_MINIMO_ARBOLES) {
                 capa.actualizarArboles([]);
+                // También aquí: quien espera vegetación tiene que enterarse
+                // de que no va a haber ninguna, o se queda esperando hasta
+                // agotar su propio techo de tiempo.
+                onVegetacionListaRef.current?.({ arboles: 0, elevacionCompleta: true });
                 return;
             }
             // TEMP PERF
@@ -1960,6 +1983,12 @@ const MapView = ({
             const { puntos, elevacionCompleta } = await puntosArbolesEnVista(map, alProgresar);
             if (cancelado || mia !== generacion) return;
             capa.actualizarArboles(puntos);
+            // La vegetación de ESTA vista ya está sembrada. Lo usa la
+            // fábrica de miniaturas para saber cuándo tiene sentido
+            // capturar: en 'idle' todavía no hay un solo árbol.
+            onVegetacionListaRef.current?.({
+                arboles: puntos.length, elevacionCompleta,
+            });
             console.log(`[perf][remuestrear] ciclo completo=${(performance.now() - tPerfRemuestreo).toFixed(1)}ms`);
 
             // Si el terreno de parte del recuadro aún no había cargado, la
@@ -3146,6 +3175,75 @@ const MapView = ({
         esquinaBuscadorRef.current = esquina;
     }), []);
 
+    // ── Rótulos sobre cada mecate ──────────────────────────────────────────
+    //
+    // Qué se siembra y con qué se riega, flotando encima de su mecate. Capa
+    // `symbol` del mapa y no marcadores HTML: la miniatura se captura con
+    // `toDataURL`, que lee el LIENZO, así que un chip en HTML se vería en
+    // pantalla y no saldría en la imagen.
+    //
+    // `text-pitch-alignment: viewport` los mantiene de frente aunque la
+    // cámara esté inclinada —que es como se ve la miniatura, con pitch— y
+    // `symbol-z-order: source` los deja por encima del relieve.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map) return undefined;
+
+        const ID_FUENTE = 'etiquetas-celdas';
+        const IDS = ['etiquetas-celdas-texto'];
+
+        const quitar = () => {
+            for (const id of IDS) if (map.getLayer(id)) map.removeLayer(id);
+            if (map.getSource(ID_FUENTE)) map.removeSource(ID_FUENTE);
+        };
+
+        const pintar = () => {
+            // Misma guarda que el resto de capas: sin estilo montado,
+            // `addSource` lanza y el throw sube hasta React.
+            if (!map.getLayer('satelite')) return;
+            if (!etiquetasCeldas?.features?.length) { quitar(); return; }
+
+            const fuente = map.getSource(ID_FUENTE);
+            if (fuente) {
+                fuente.setData(etiquetasCeldas);
+                return;
+            }
+            map.addSource(ID_FUENTE, { type: 'geojson', data: etiquetasCeldas });
+            map.addLayer({
+                id: 'etiquetas-celdas-texto',
+                type: 'symbol',
+                source: ID_FUENTE,
+                layout: {
+                    'text-field': ['get', 'texto'],
+                    'text-font': ['Noto Sans Regular'],
+                    'text-size': 11,
+                    'text-anchor': 'center',
+                    // De frente aunque la cámara esté inclinada.
+                    'text-pitch-alignment': 'viewport',
+                    'text-rotation-alignment': 'viewport',
+                    // NO se ocultan por colisión: en una parcela chica los
+                    // mecates quedan pegados y MapLibre escondería casi
+                    // todos. Aquí cada rótulo dice algo distinto de SU
+                    // mecate, así que perder uno es perder el dato.
+                    'text-allow-overlap': true,
+                    'text-ignore-placement': true,
+                },
+                paint: {
+                    // Halo grueso: el rótulo cae sobre el relleno del
+                    // cultivo, que puede ser de cualquier color. Sin halo,
+                    // el texto blanco desaparece sobre el amarillo del maíz.
+                    'text-color': '#ffffff',
+                    'text-halo-color': ['coalesce', ['get', 'color'], '#000000'],
+                    'text-halo-width': 2,
+                    'text-halo-blur': 0.2,
+                },
+            });
+        };
+
+        cuandoEstiloUsable(map, pintar);
+        return quitar;
+    }, [etiquetasCeldas]);
+
     // ── Encuadrar a un polígono ────────────────────────────────────────────
     //
     // `fitBounds` calcula el zoom con el tamaño ACTUAL del contenedor, así
@@ -3174,7 +3272,7 @@ const MapView = ({
             map.fitBounds(
                 [[Math.min(...lngs), Math.min(...lats)],
                  [Math.max(...lngs), Math.max(...lats)]],
-                { padding: 24, duration: 0, maxZoom: 19 },
+                { padding: encuadrePadding, duration: 0, maxZoom: encuadreZoomMax },
             );
             encuadradoRef.current = firma;
         };
@@ -3191,7 +3289,7 @@ const MapView = ({
         }) : null;
         if (caja && ro) ro.observe(caja);
         return () => ro?.disconnect();
-    }, [encuadrarA]);
+    }, [encuadrarA, encuadrePadding, encuadreZoomMax]);
 
     // ── Los árboles se apartan de lo que se está marcando ───────────────────
     //

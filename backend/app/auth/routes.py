@@ -439,6 +439,11 @@ def refresh():
     if sesion and not sesion.revocada:
         sesion.refresh_token_hash = _hash_token(tokens["refresh_token"])
         sesion.expira_en = datetime.now(timezone.utc) + duracion_refresh
+        # Renovar es la ÚNICA prueba de que esa sesión sigue existiendo: quien
+        # borró sus cookies o desinstaló el navegador no vuelve a pasar por
+        # aquí. Es lo que permite que la lista distinga un dispositivo en uso
+        # de uno abandonado.
+        sesion.ultimo_uso = datetime.now(timezone.utc)
 
     db.session.commit()
 
@@ -769,6 +774,11 @@ def me_resumen():
 # GET /api/auth/sessions · DELETE /api/auth/sessions/<id>
 # ─────────────────────────────────────────────────────────────
 
+# Días sin renovar tras los que una sesión deja de contar como activa. Ver el
+# comentario largo en `listar_sesiones`.
+DIAS_SESION_INACTIVA = 7
+
+
 def _dispositivo_de(user_agent: str | None) -> str:
     """Parseo simple de user-agent → 'Navegador · SO', sin librería nueva.
     Basta para lo que pide "Mi perfil" (no es detección forense)."""
@@ -822,15 +832,34 @@ def listar_sesiones():
     identity = int(get_jwt_identity())
     sid_actual = get_jwt().get("sid")
 
+    # ── Qué cuenta como sesión ACTIVA ───────────────────────────────────────
+    # No basta con "no revocada y sin expirar": el refresh token dura 90 días,
+    # así que un aparato al que le borraron las cookies seguía apareciendo
+    # tres meses. El servidor no puede enterarse de que borraste tus cookies
+    # —no hay forma, y quien te diga lo contrario se lo inventa—, pero sí puede
+    # ver que esa sesión LLEVA SIN APARECER.
+    #
+    # Con el access token de 24h, cualquier sesión de verdad renueva al menos
+    # una vez al día. Un margen de 7 días es holgado para quien no abre la app
+    # en toda una semana, y hace que una sesión abandonada desaparezca sola en
+    # días en vez de en meses.
+    limite_inactividad = datetime.now(timezone.utc) - timedelta(days=DIAS_SESION_INACTIVA)
     consulta = Sesion.query.filter_by(usuario_id=identity, revocada=False).filter(
         Sesion.expira_en > datetime.now(timezone.utc),
-    ).order_by(Sesion.created_at.desc())
+        # `ultimo_uso` puede ser NULL en filas anteriores a la columna: se cae
+        # a `created_at`, que es lo que se mostraba antes.
+        db.func.coalesce(Sesion.ultimo_uso, Sesion.created_at) > limite_inactividad,
+    ).order_by(db.func.coalesce(Sesion.ultimo_uso, Sesion.created_at).desc())
 
     sesiones, meta = paginar(consulta, lambda s: {
         "id": s.id,
         "dispositivo": _dispositivo_de(s.user_agent),
         "ubicacion": ubicacion_de_ip(s.ip_origen),
-        "ultimo_acceso": s.created_at.isoformat(),
+        # El dato real, no la fecha de creación. La etiqueta decía "último
+        # acceso" y mandaba `created_at`: una sesión de tres meses recién
+        # abierta y nunca vuelta a usar se anunciaba como reciente para siempre.
+        "ultimo_acceso": (s.ultimo_uso or s.created_at).isoformat(),
+        "creada_en": s.created_at.isoformat(),
         "actual": s.id == sid_actual,
     })
 
