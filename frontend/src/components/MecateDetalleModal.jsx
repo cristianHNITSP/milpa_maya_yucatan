@@ -176,15 +176,38 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                 <div style={{ position: 'relative', height: 220 }}>
                     <MapView
                         center={parcela.coords}
-                        zoom={13}
+                        // Al dimensionar se acerca: el trazado son cintas
+                        // cada 75 cm y a zoom 13 no se distingue nada. Sin
+                        // trazado se queda como estaba, enseñando dónde cae
+                        // la parcela.
+                        zoom={resultadoCrudo?.trazado ? 18 : 13}
                         interactive={false}
                         marker={parcela.coords}
                         precipitacionMm={parcela.precipitacionMm}
+                        trazadoRiego={resultadoCrudo?.trazado ?? null}
                         style={{ position: 'absolute', inset: 0 }}
                     />
                     <div style={{ position: 'absolute', top: 8, right: 8 }}>
                         <IonBadge color="dark">#{parcela.id.split('-')[1]}</IonBadge>
                     </div>
+                    {/* Lo que el trazado enseña, dicho con palabras: el
+                        dibujo se lee de un vistazo pero no dice cuántos
+                        turnos de riego son, y eso cambia la faena diaria. */}
+                    {resultadoCrudo?.trazado?.emisores?.resumen && (
+                        <div style={{
+                            position: 'absolute', left: 8, bottom: 8,
+                            background: 'rgba(0,0,0,.62)', color: '#fff',
+                            padding: '6px 10px', borderRadius: 8,
+                            fontSize: 12, lineHeight: 1.4,
+                        }}>
+                            {(() => {
+                                const r = resultadoCrudo.trazado.emisores.resumen;
+                                return `${r.piezas} ${r.metodo === 'goteo'
+                                    ? 'líneas de cinta' : 'aspersores'} · `
+                                    + `${r.sectores} sector${r.sectores === 1 ? '' : 'es'}`;
+                            })()}
+                        </div>
+                    )}
                 </div>
 
                 {/* Parcela */}

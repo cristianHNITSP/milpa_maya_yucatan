@@ -6,6 +6,9 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './MapView.css';
 import { BASE_LAYERS } from './mapBaseLayers';
 import { fuentePmtilesLocal, fuentePmtilesCombo, fuentePmtilesRemota, registrarProtocoloCombo } from '../utils/relieveProtocol';
+import {
+    registrarSpritesRiego, quitarSpritesRiego,
+} from '../utils/spritesRiego';
 import { edificiosUrl, callesUrl, aguaUrl, humedalUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
 import { registrarProtocoloHibrido, HYBRID_DEM_TILES } from '../utils/relieveHybrid';
 import { registrarProtocoloDoselColor, doselColorTiles } from '../utils/dosel';
@@ -1151,6 +1154,10 @@ const MapView = ({
     // Mecates ya asignados a un cultivo: [{ clave, esquinas, color }]. Se
     // pintan como relleno por celda — es la vista previa del reparto.
     celdasPintadas = null,
+    // GeoJSON que devuelve el dimensionamiento: dónde va cada cinta, cada
+    // aspersor y cada pieza del equipo. `null` mientras no se ha
+    // dimensionado o si la parcela no tiene mecates pintados.
+    trazadoRiego = null,
     // Segmentos de la rejilla de mecates: [[[lng,lat],[lng,lat]], …]. La
     // calcula quien llama (utils/rejillaMecates.js) — MapView solo la pinta.
     // En mapas CON relieve la dibuja la capa 3D; esto es para los planos.
@@ -2865,6 +2872,119 @@ const MapView = ({
 
         cuandoEstiloUsable(map, pintar);
     }, [celdasPintadas]);
+
+
+    // ── El trazado del riego: dónde va cada cinta, cada aspersor y el
+    //    equipo, con sprites que siempre encaran la cámara ────────────────
+    //
+    // El backend lo calcula sobre la geometría real de los mecates
+    // (backend/app/calculos/trazado.py) y aquí solo se pinta. Dos capas de
+    // símbolos y una de líneas:
+    //
+    //   · las CINTAS son LineString y se dibujan como línea, con un sprite
+    //     de gota repetido encima (`symbol-placement: line`) — una cinta no
+    //     es un punto, y ponerle un solo icono al centro no diría por dónde
+    //     pasa;
+    //   · los ASPERSORES y el EQUIPO son puntos, un sprite cada uno.
+    //
+    // El COLOR lo pone el sector, no el cultivo: lo que hay que leer de un
+    // vistazo es qué se riega junto, y el cultivo ya se ve en los mecates
+    // de abajo.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map) return;
+
+        const IDS = ['riego-lineas', 'riego-gotas', 'riego-emisores', 'riego-equipo'];
+        const quitar = () => {
+            IDS.forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); });
+            ['riego-trazado', 'riego-equipo-src'].forEach((id) => {
+                if (map.getSource(id)) map.removeSource(id);
+            });
+        };
+
+        if (!trazadoRiego) { quitar(); return; }
+
+        const pintar = () => {
+            registrarSpritesRiego(map);
+
+            const emisores = trazadoRiego.emisores
+                ?? { type: 'FeatureCollection', features: [] };
+            const equipo = trazadoRiego.equipo
+                ?? { type: 'FeatureCollection', features: [] };
+
+            const refrescar = (idFuente, datos) => {
+                const f = map.getSource(idFuente);
+                if (f) { f.setData(datos); return true; }
+                map.addSource(idFuente, { type: 'geojson', data: datos });
+                return false;
+            };
+            const yaEstaba = refrescar('riego-trazado', emisores);
+            refrescar('riego-equipo-src', equipo);
+            if (yaEstaba) { map.triggerRepaint(); return; }
+
+            // Un color por sector, ciclando. No es una paleta de datos: es
+            // "estos van juntos", y con seis o siete sectores lo único que
+            // importa es que dos vecinos no coincidan.
+            const COLOR_SECTOR = [
+                'match', ['%', ['get', 'sector'], 6],
+                0, '#0E5E63', 1, '#B8791C', 2, '#4FA8D8',
+                3, '#7A9E3F', 4, '#A4361F', '#6E7877',
+            ];
+
+            map.addLayer({
+                id: 'riego-lineas', type: 'line', source: 'riego-trazado',
+                filter: ['==', ['geometry-type'], 'LineString'],
+                paint: { 'line-color': COLOR_SECTOR, 'line-width': 1.5,
+                         'line-opacity': 0.9 },
+            });
+            map.addLayer({
+                id: 'riego-gotas', type: 'symbol', source: 'riego-trazado',
+                filter: ['==', ['geometry-type'], 'LineString'],
+                layout: {
+                    'icon-image': 'riego-cinta',
+                    // A lo largo de la cinta y cada 40 px de PANTALLA: así se
+                    // ven las mismas gotas de cerca y de lejos, en vez de un
+                    // borrón al alejarse.
+                    'symbol-placement': 'line',
+                    'symbol-spacing': 40,
+                    'icon-size': 0.35,
+                    'icon-allow-overlap': false,
+                },
+                paint: { 'icon-color': COLOR_SECTOR },
+            });
+            map.addLayer({
+                id: 'riego-emisores', type: 'symbol', source: 'riego-trazado',
+                filter: ['==', ['geometry-type'], 'Point'],
+                layout: { 'icon-image': 'riego-aspersor', 'icon-size': 0.5,
+                          'icon-allow-overlap': true },
+                paint: { 'icon-color': COLOR_SECTOR },
+            });
+            map.addLayer({
+                id: 'riego-equipo', type: 'symbol', source: 'riego-equipo-src',
+                layout: {
+                    'icon-image': ['concat', 'riego-', ['get', 'tipo']],
+                    'icon-size': 0.6,
+                    // El equipo NO se oculta al chocar: es una pieza sola de
+                    // cada tipo y esconderla dejaría el sistema incompleto en
+                    // pantalla sin que nada lo dijera.
+                    'icon-allow-overlap': true,
+                    'text-field': ['get', 'etiqueta'],
+                    'text-size': 10,
+                    'text-offset': [0, 1.4],
+                    'text-optional': true,
+                },
+                paint: {
+                    'text-color': '#171A19',
+                    'text-halo-color': '#ffffff',
+                    'text-halo-width': 1.5,
+                },
+            });
+            map.triggerRepaint();
+        };
+
+        cuandoEstiloUsable(map, pintar);
+        return () => { quitarSpritesRiego(map); };
+    }, [trazadoRiego]);
 
     // Ver comentario junto a la prop `bloqueado`: apaga los manejadores de
     // interacción (no el mapa completo — sigue pudiendo hacer zoom con los
