@@ -153,6 +153,71 @@ def listar_parcelas():
     return jsonify({"parcelas": salida, "meta": meta}), 200
 
 
+def _aplicar_overrides_cultivo(parcela, crudo):
+    """Escribe el override por cultivo. `None` si fue bien, o la respuesta de error.
+
+    Extraído para que el ALTA y la edición usen el MISMO código. Estaba
+    solo en el PATCH, así que una parcela creada con el riego ya elegido
+    por cultivo lo perdía en silencio: el alta lo mandaba y nadie lo leía.
+
+    REEMPLAZO TOTAL, igual que las celdas: mandar el objeto entero es lo
+    que la pantalla tiene a mano, y un parche por cultivo obligaría a
+    inventar cómo se borra una fila.
+    """
+    if not isinstance(crudo, dict):
+        return jsonify({"error": "overrides_cultivo debe ser un objeto"}), 400
+    ParcelaCultivo.query.filter_by(parcela_id=parcela.id).delete()
+    for cultivo_id, campos in crudo.items():
+        campos = campos or {}
+        fila = ParcelaCultivo(parcela_id=parcela.id,
+                              cultivo_id=int(cultivo_id))
+        for campo, tope in (("separacion_cintas_m", 20),
+                            ("ancho_mojado_m", 20)):
+            valor = campos.get(campo)
+            if valor is None:
+                continue
+            try:
+                valor = float(valor)
+            except (TypeError, ValueError):
+                return jsonify({"error": f"{campo} debe ser un número"}), 400
+            if not (0 < valor <= tope):
+                return jsonify({
+                    "error": f"{campo} va en METROS y entre 0 y {tope}",
+                }), 400
+            setattr(fila, campo, valor)
+        siembra = campos.get("fecha_siembra")
+        if siembra:
+            from datetime import date as _d2
+            try:
+                fila.fecha_siembra = _d2.fromisoformat(str(siembra))
+            except ValueError:
+                return jsonify({
+                    "error": "fecha_siembra debe ser ISO (AAAA-MM-DD)",
+                }), 400
+        # Con qué se riega ESTE cultivo. La parcela sigue siendo un
+        # solo sistema: la bomba se dimensiona a la presión mayor y los
+        # sectores no mezclan método, así que cada uno riega en su
+        # turno y no hacen falta reguladores de presión.
+        metodo = campos.get("metodo_riego_id")
+        if metodo is not None:
+            from app.parcelas.models import MetodoRiego
+            vivo = MetodoRiego.query.filter_by(
+                id=int(metodo), activo=True).filter(
+                MetodoRiego.deleted_at.is_(None)).first()
+            if vivo is None:
+                return jsonify({
+                    "error": f"metodo_riego_id {metodo} no está activo",
+                }), 400
+            fila.metodo_riego_id = vivo.id
+
+        # Una fila con todos los campos vacíos no dice nada: sería una
+        # herencia escrita a mano, y confundiría al leerla.
+        if any((fila.separacion_cintas_m, fila.ancho_mojado_m,
+                fila.fecha_siembra, fila.metodo_riego_id)):
+            db.session.add(fila)
+    return None
+
+
 @gis_bp.post("/parcelas")
 @jwt_required()
 def crear_parcela():
@@ -273,6 +338,18 @@ def crear_parcela():
 
     for celda in _construir_celdas(parcela.id, data.get("celdas")):
         db.session.add(celda)
+
+
+    # El riego por cultivo, si el alta lo trae. Va en la MISMA transacción
+    # que la parcela y sus celdas: es una entrada del cálculo, y una
+    # parcela guardada sin él dimensionaría con supuestos que el agricultor
+    # ya había corregido en la pantalla anterior.
+    if "overrides_cultivo" in data:
+        error = _aplicar_overrides_cultivo(
+            parcela, data.get("overrides_cultivo") or {})
+        if error is not None:
+            db.session.rollback()
+            return error
 
     db.session.commit()
     return jsonify({"parcela": parcela.to_dict(incluir_celdas=True)}), 201
@@ -446,58 +523,10 @@ def actualizar_parcela(parcela_id: int):
     # que la pantalla tiene a mano, y un parche por cultivo obligaría a
     # inventar cómo se borra una fila.
     if "overrides_cultivo" in data:
-        crudo = data.get("overrides_cultivo") or {}
-        if not isinstance(crudo, dict):
-            return jsonify({"error": "overrides_cultivo debe ser un objeto"}), 400
-        ParcelaCultivo.query.filter_by(parcela_id=parcela.id).delete()
-        for cultivo_id, campos in crudo.items():
-            campos = campos or {}
-            fila = ParcelaCultivo(parcela_id=parcela.id,
-                                  cultivo_id=int(cultivo_id))
-            for campo, tope in (("separacion_cintas_m", 20),
-                                ("ancho_mojado_m", 20)):
-                valor = campos.get(campo)
-                if valor is None:
-                    continue
-                try:
-                    valor = float(valor)
-                except (TypeError, ValueError):
-                    return jsonify({"error": f"{campo} debe ser un número"}), 400
-                if not (0 < valor <= tope):
-                    return jsonify({
-                        "error": f"{campo} va en METROS y entre 0 y {tope}",
-                    }), 400
-                setattr(fila, campo, valor)
-            siembra = campos.get("fecha_siembra")
-            if siembra:
-                from datetime import date as _d2
-                try:
-                    fila.fecha_siembra = _d2.fromisoformat(str(siembra))
-                except ValueError:
-                    return jsonify({
-                        "error": "fecha_siembra debe ser ISO (AAAA-MM-DD)",
-                    }), 400
-            # Con qué se riega ESTE cultivo. La parcela sigue siendo un
-            # solo sistema: la bomba se dimensiona a la presión mayor y los
-            # sectores no mezclan método, así que cada uno riega en su
-            # turno y no hacen falta reguladores de presión.
-            metodo = campos.get("metodo_riego_id")
-            if metodo is not None:
-                from app.parcelas.models import MetodoRiego
-                vivo = MetodoRiego.query.filter_by(
-                    id=int(metodo), activo=True).filter(
-                    MetodoRiego.deleted_at.is_(None)).first()
-                if vivo is None:
-                    return jsonify({
-                        "error": f"metodo_riego_id {metodo} no está activo",
-                    }), 400
-                fila.metodo_riego_id = vivo.id
-
-            # Una fila con todos los campos vacíos no dice nada: sería una
-            # herencia escrita a mano, y confundiría al leerla.
-            if any((fila.separacion_cintas_m, fila.ancho_mojado_m,
-                    fila.fecha_siembra, fila.metodo_riego_id)):
-                db.session.add(fila)
+        error = _aplicar_overrides_cultivo(
+            parcela, data.get("overrides_cultivo") or {})
+        if error is not None:
+            return error
 
     # ── La conducción: lo que Darcy-Weisbach necesita de esta parcela ───
     if "longitud_tuberia_m" in data:
