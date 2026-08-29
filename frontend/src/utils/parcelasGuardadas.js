@@ -88,12 +88,17 @@ export async function guardarParcelaTrazada(datos) {
 /** Actualiza una parcela existente (reparto de cultivo, método de riego,
  * estado, nombre) y refresca la lista. */
 export async function actualizarParcelaTrazada(id, datos) {
-    const { parcela } = await apiFetch(`/api/gis/parcelas/${id}`, {
+    const respuesta = await apiFetch(`/api/gis/parcelas/${id}`, {
         method: 'PATCH',
         body: JSON.stringify(datos),
     });
     await recargarParcelasTrazadas();
-    return parcela;
+    // La parcela con lo que el backend tenga que CONTAR encima. Devolver
+    // solo `parcela` perdía `trazo_cambio` y `mecates_perdidos`, que son
+    // justo lo que hay que avisar al redimensionar: sin ellos, el
+    // agricultor descubre mirando que le faltan mecates. Se conserva
+    // `...parcela` en la raíz para no romper a quien ya la leía así.
+    return { ...respuesta.parcela, ...respuesta };
 }
 
 /** Elimina (soft delete, recuperable) una parcela y refresca la lista. */
@@ -169,7 +174,33 @@ export function consumirCentroDibujo() {
 // backend/app/gis/routes.py::actualizar_parcela).
 let parcelaAEditar = null;
 
-export const pedirModoEdicion = (parcela) => { parcelaAEditar = parcela; };
+export const pedirModoEdicion = (parcela) => {
+    parcelaAEditar = parcela;
+    redibujarTrazo = false;
+};
+
+/** Como `pedirModoEdicion`, pero volviendo a marcar las ESQUINAS.
+ *
+ *  La diferencia no es de pantalla sino de qué se puede cambiar: editar entra
+ *  con el trazo puesto y cerrado, y solo deja repartir mecates; redimensionar
+ *  entra en blanco para volver a marcar el terreno.
+ *
+ *  Y tiene consecuencias que la de editar no tiene: las claves de los mecates
+ *  se calculan desde `vertices[0]` (utils/rejillaMecates.js), así que mover el
+ *  trazo mueve el ancla y el reparto no se puede conservar por clave. El
+ *  backend lo resuelve por geometría y devuelve cuántos mecates se perdieron
+ *  — ver `actualizar_parcela` en backend/app/gis/routes.py. */
+export const pedirModoRedimensionar = (parcela) => {
+    parcelaAEditar = parcela;
+    redibujarTrazo = true;
+};
+
+let redibujarTrazo = false;
+
+/** ¿La edición pedida era un redimensionado? Se lee JUNTO a
+ *  `consumirModoEdicion` — no lo consume por su cuenta para que las dos
+ *  banderas no puedan quedar desparejadas. */
+export const eraRedimensionar = () => redibujarTrazo;
 
 export function consumirModoEdicion() {
     const parcela = parcelaAEditar;

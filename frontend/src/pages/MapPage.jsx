@@ -17,7 +17,7 @@ import TrazadoPanel from '../components/TrazadoPanel';
 import '../components/TrazadoPanel.css';
 import NuevaParcelaModal from '../components/NuevaParcelaModal';
 import { seCruza, areaPoligonoM2, mecatesDe, MAX_MECATES_PARCELA } from '../utils/mecates';
-import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion } from '../utils/parcelasGuardadas';
+import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar } from '../utils/parcelasGuardadas';
 import { pointInFeature } from '../utils/geo';
 import yucatanFrontera from './data/yucatan-frontera.json';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -239,12 +239,28 @@ const MapPage = () => {
         // pedido. `consumirModoEdicion()` se revisa primero: son excluyentes
         // (nunca se piden los dos a la vez), pero si algún día lo fueran,
         // editar una parcela concreta gana sobre "empezar una nueva".
+        const redibujar = eraRedimensionar();
         const parcela = consumirModoEdicion();
         if (parcela && !esInvitado) {
             setReadout(null);
             setMarker(null);
-            // El trazo ya existe — se entra con el polígono puesto y CERRADO
-            // de una, sin pasar por "toca el mapa para marcarlo".
+            if (redibujar) {
+                // REDIMENSIONAR: se entra en blanco para volver a marcar las
+                // esquinas. No se precargan los vértices viejos porque no se
+                // pueden arrastrar —el trazado es "toca las esquinas", no un
+                // editor de nodos—, y dejarlos puestos daría a entender que sí.
+                setVertices([]);
+                setDibujoCerrado(false);
+                setModoDibujo(true);
+                setParcelaEnEdicion(parcela);
+                presentToast({
+                    message: `Vuelve a marcar las esquinas de ${parcela.nombre}.`,
+                    duration: 3400, position: 'bottom',
+                });
+                return;
+            }
+            // EDITAR: el trazo ya existe — se entra con el polígono puesto y
+            // CERRADO de una, sin pasar por "toca el mapa para marcarlo".
             setVertices(parcela.vertices ?? []);
             setDibujoCerrado(true);
             setModoDibujo(true);
@@ -290,14 +306,32 @@ const MapPage = () => {
     const handleGuardarParcela = async (datos) => {
         // Editando: mismo trazo, mismo id — PATCH sobre la parcela existente.
         // Nueva: POST crea una fila. `geometry` viaja igual en los dos casos
-        // (NuevaParcelaModal no distingue), pero el PATCH la ignora a
-        // propósito (ver actualizar_parcela() en backend/app/gis/routes.py:
-        // cambiar el trazo de una parcela ya guardada es otra parcela).
+        // (NuevaParcelaModal no distingue) y el PATCH ahora SÍ la aplica: el
+        // trazo ya se puede cambiar. Editar manda el mismo polígono que ya
+        // tenía, así que no cambia nada; redimensionar manda uno nuevo y el
+        // backend poda los mecates que quedan fuera —ver `actualizar_parcela`
+        // en backend/app/gis/routes.py para por qué el reparto no se puede
+        // conservar por clave.
         const editando = Boolean(parcelaEnEdicion);
         try {
             if (editando) {
                 const idNumerico = Number(parcelaEnEdicion.id.split('-')[1]);
-                await actualizarParcelaTrazada(idNumerico, datos);
+                const res = await actualizarParcelaTrazada(idNumerico, datos);
+                // Redimensionar tiene un costo que no se ve: los mecates que
+                // caen fuera del trazo nuevo se pierden, y el
+                // dimensionamiento guardado deja de valer porque se calculó
+                // sobre otra superficie. Se dice; descubrirlo mirando sería
+                // peor que la molestia del aviso.
+                if (res?.trazo_cambio) {
+                    const perdidos = res.mecates_perdidos ?? 0;
+                    presentToast({
+                        message: perdidos > 0
+                            ? `Trazo actualizado. ${perdidos} mecate${perdidos === 1 ? '' : 's'} `
+                              + 'quedaron fuera y hay que volver a dimensionar.'
+                            : 'Trazo actualizado. Hay que volver a dimensionar.',
+                        duration: 4200, position: 'bottom', color: 'warning',
+                    });
+                }
             } else {
                 await guardarParcelaTrazada(datos);
             }

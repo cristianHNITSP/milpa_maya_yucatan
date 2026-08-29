@@ -26,10 +26,25 @@ import { obtenerCatalogos, onCambioCatalogos } from './catalogos';
 /** Marca de "este mecate no se siembra". No es un cultivo: no consume agua. */
 export const SIN_USAR = '__sin_usar__';
 
-// Gris neutro y no un color de cultivo: un mecate sin usar es ausencia de
-// siembra, no una siembra más. Con un color saturado se leería como un cultivo
-// que nadie recuerda haber elegido.
-export const COLOR_SIN_USAR = '#8b8f8a';
+// ── Dos colores, no uno ─────────────────────────────────────────────────────
+//
+// Empezaron siendo el mismo gris, y eso escondía dos cosas distintas:
+//
+//   · SIN USAR es una DECISIÓN: el agricultor dijo "aquí no siembro". Ese
+//     mecate no consume agua, no lleva cinta y no entra en el presupuesto, y
+//     como esa decisión cambia el dimensionamiento hay que verla de lejos.
+//     Rojo intenso: no es una advertencia de error, es "aquí no va nada" —
+//     el mismo lenguaje que un tachado.
+//
+//   · DESCONOCIDO es falta de DATOS: un cultivo que la celda referencia y el
+//     catálogo no tiene (borrado, o todavía sin cargar). Ahí el gris es lo
+//     honesto, porque no se sabe.
+//
+// Pintarlos igual hacía que un catálogo a medio cargar tiñera la parcela
+// entera de "sin usar" sin dar ningún error — y ahora, con el rojo, ese
+// mismo fallo se leería como que el agricultor decidió no sembrar nada.
+export const COLOR_SIN_USAR = '#c62828';
+export const COLOR_CULTIVO_DESCONOCIDO = '#8b8f8a';
 
 /** Cultivos del catálogo (vacío hasta que `cargarCatalogos()` resuelve). */
 export const obtenerCultivos = () => obtenerCatalogos().cultivos;
@@ -51,7 +66,9 @@ export const cultivoPorId = (id) =>
     id == null ? null : obtenerCultivos().find((c) => c.id === id) ?? null;
 
 export const colorDeCultivo = (nombre) =>
-    nombre === SIN_USAR ? COLOR_SIN_USAR : (cultivoPorNombre(nombre)?.color ?? COLOR_SIN_USAR);
+    nombre === SIN_USAR
+        ? COLOR_SIN_USAR
+        : (cultivoPorNombre(nombre)?.color ?? COLOR_CULTIVO_DESCONOCIDO);
 
 /** El color desde el ID, que es como la API guarda el cultivo de cada mecate.
  *
@@ -61,7 +78,9 @@ export const colorDeCultivo = (nombre) =>
  *  y una traducción olvidada pinta la parcela entera del gris de "sin usar"
  *  sin dar ningún error. */
 export const colorDeCultivoId = (id) =>
-    id == null ? COLOR_SIN_USAR : (cultivoPorId(id)?.color ?? COLOR_SIN_USAR);
+    id == null
+        ? COLOR_SIN_USAR                       // NULL en la base = sin usar
+        : (cultivoPorId(id)?.color ?? COLOR_CULTIVO_DESCONOCIDO);
 
 /**
  * Agrupa el reparto de celdas en lo que necesita el dimensionamiento.

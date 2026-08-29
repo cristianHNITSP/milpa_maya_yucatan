@@ -35,7 +35,7 @@ import MecateDetalleModal from './MecateDetalleModal';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
 import {
-    pedirModoEdicion, borrarParcelaTrazada, restaurarParcelaTrazada,
+    pedirModoEdicion, pedirModoRedimensionar, borrarParcelaTrazada, restaurarParcelaTrazada,
     recargarParcelasTrazadas,
 } from '../utils/parcelasGuardadas';
 import { avisoOk, avisoError } from '../utils/avisos';
@@ -113,13 +113,20 @@ const MecateCard = ({ parcela }) => {
     // mover una esquina cambia qué mecates caen dentro, y los que queden
     // fuera se llevan su cultivo. Decirlo antes evita rehacer el reparto.
     const redimensionar = () => presentAlert({
-        header: 'Cambiar el trazo',
-        message: 'Al mover las esquinas cambia qué mecates quedan dentro. '
-            + 'Los que salgan del nuevo trazo pierden su cultivo y hay que '
-            + 'repartirlos otra vez.',
+        header: 'Volver a marcar el terreno',
+        message: 'Vas a marcar las esquinas otra vez. Los mecates que queden '
+            + 'fuera del trazo nuevo pierden su cultivo, y habrá que volver a '
+            + 'dimensionar: el cálculo actual se hizo sobre la superficie de '
+            + 'ahora.',
         buttons: [
             { text: 'Cancelar', role: 'cancel' },
-            { text: 'Continuar', handler: irAEditar },
+            {
+                text: 'Continuar',
+                handler: () => {
+                    pedirModoRedimensionar(parcela);
+                    router.push('/map', 'root', 'replace');
+                },
+            },
         ],
     });
 
