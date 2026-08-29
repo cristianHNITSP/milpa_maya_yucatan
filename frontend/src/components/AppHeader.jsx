@@ -24,6 +24,7 @@ import {
 import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
 import { useAvisosReportes } from '../hooks/useAvisosReportes';
+import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
 import NotificacionesModal from './NotificacionesModal';
 
 /**
@@ -56,11 +57,15 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
     // diría "2" y el panel enseñaría uno.
     const { pasos: pasosPendientes } = usePrimerosPasos();
     const { sinLeer: reportesSinLeer } = useAvisosReportes();
+    // Los dos conteos suman en la MISMA campana: para quien la mira hay
+    // «cosas nuevas», no «cosas nuevas de dos clases». Separarlos en dos
+    // insignias haría que la pantalla explicara su propia arquitectura.
+    const { sinVer: proyectosSinVer } = useAvisosProyectos();
     // La campana cuenta lo que RECLAMA ATENCIÓN: pasos por hacer y reportes
     // que aún no se han visto. Un reporte ya leído sigue en el panel para poder
     // volver a descargarlo, pero deja de contar — si no, el número no baja
     // nunca y la campana pasa a ser decorativa.
-    const pendientes = pasosPendientes.length + reportesSinLeer;
+    const pendientes = pasosPendientes.length + reportesSinLeer + proyectosSinVer;
 
     const openOptions = () => present({
         header: 'Opciones',

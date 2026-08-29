@@ -1255,7 +1255,25 @@ def actualizar_denue():
 
 @celery_app.task(name="generar_reporte_proyecto", bind=True, max_retries=2)
 def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
-                             tipo: str = "propuesta"):
+                             tipo: str = "propuesta",
+                             reporte_id: int | None = None):
+    """Genera el documento y, si falla, lo deja dicho.
+
+    La generación en sí está en `_generar_reporte`. Esto solo es la red:
+    un fallo aquí no puede quedarse en silencio, porque del otro lado hay
+    alguien esperando un documento.
+    """
+    try:
+        return _generar_reporte(self, proyecto_id, usuario_id, tipo, reporte_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Falló la generación del reporte del proyecto %s",
+                         proyecto_id)
+        _marcar_reporte_con_error(reporte_id, usuario_id, proyecto_id, str(exc))
+        raise
+
+
+def _generar_reporte(self, proyecto_id: int, usuario_id: str,
+                     tipo: str, reporte_id: int | None):
     """Construye el PDF de un proyecto y registra la fila en reportes.reporte.
 
     Corre en el worker y no en la petición: ver la cabecera de
@@ -1349,16 +1367,21 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
         contenido = generador.construir_pdf(proyecto, resultados, candidatos)
         ruta, sha = generador.escribir(proyecto, contenido)
 
-        reporte = Reporte(
-            proyecto_id=proyecto.id,
-            usuario_id=int(usuario_id),
-            tipo=tipo,
-            titulo=f"Propuesta: {proyecto.nombre_proyecto or proyecto.id}",
-            archivo_url=str(ruta),
-            tamano_bytes=len(contenido),
-            hash_archivo=sha,
-        )
-        db.session.add(reporte)
+        # La fila ya existe desde que se encoló, en estado `generando`:
+        # así un documento en curso se ve desde cualquier dispositivo. Aquí
+        # solo se completa. Si por lo que sea no llegó (una tarea encolada
+        # antes de este cambio), se crea.
+        reporte = (db.session.get(Reporte, reporte_id) if reporte_id else None)
+        if reporte is None:
+            reporte = Reporte(proyecto_id=proyecto.id,
+                              usuario_id=int(usuario_id), tipo=tipo)
+            db.session.add(reporte)
+        reporte.titulo = f"Propuesta: {proyecto.nombre_proyecto or proyecto.id}"
+        reporte.archivo_url = str(ruta)
+        reporte.tamano_bytes = len(contenido)
+        reporte.hash_archivo = sha
+        reporte.estado = "listo"
+        reporte.error_mensaje = None
         db.session.commit()
 
         logger.info("Reporte %s generado (%s bytes) para proyecto %s",
@@ -1375,3 +1398,31 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
 
         return {"estado": "listo", "reporte_id": reporte.id,
                 "bytes": len(contenido)}
+
+
+def _marcar_reporte_con_error(reporte_id: int | None, usuario_id: str,
+                              proyecto_id: int, motivo: str) -> None:
+    """Deja constancia de un documento que no salió.
+
+    Antes un fallo no dejaba NADA —ni fila, ni aviso— y el usuario se
+    quedaba esperando un documento que nunca iba a llegar, sin forma de
+    saberlo. Con la fila en `error` al menos se ve, y quien da soporte
+    tiene el motivo sin ir a los registros del worker.
+    """
+    if not reporte_id:
+        return
+    from app.common.eventos import publicar
+    from app.reportes.models import Reporte
+
+    app = create_app()
+    with app.app_context():
+        reporte = db.session.get(Reporte, reporte_id)
+        if reporte is None:
+            return
+        reporte.estado = "error"
+        reporte.error_mensaje = motivo[:500]
+        db.session.commit()
+        publicar("REPORTE_LISTO",
+                 {"reporte_id": reporte.id, "proyecto_id": proyecto_id,
+                  "estado": "error"},
+                 usuario_id=int(usuario_id))

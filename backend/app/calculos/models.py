@@ -70,6 +70,11 @@ class ProyectoDimensionamiento(db.Model):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+    # Cuándo su dueño vio el aviso de que la parcela quedó dimensionada.
+    # NULL = sin ver. En la BASE y no en el navegador por lo mismo que
+    # `reporte.leido_en`: un aviso que solo vive en el evento del socket
+    # se pierde si la app estaba cerrada.
+    visto_en = db.Column(db.DateTime(timezone=True), nullable=True)
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     parcela = db.relationship("Parcela")

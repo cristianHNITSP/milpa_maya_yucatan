@@ -16,6 +16,7 @@ Endpoints:
   GET  /api/calculos/proyectos            — proyectos guardados del usuario
   POST /api/calculos/proyectos/<id>/guardar — persiste resultado en BD
 """
+import logging
 from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request
@@ -37,6 +38,9 @@ from app.common.decorators import NIVEL_ADMIN, investigador_required
 from app.common.maintenance import check_maintenance
 from app.gis.models import Municipio
 from app.parcelas.models import Parcela
+
+
+logger = logging.getLogger(__name__)
 
 calculos_bp = Blueprint("calculos", __name__)
 
@@ -530,14 +534,133 @@ def guardar_proyecto():
             )
             db.session.add(res_mes)
 
+        # Guardar deja el proyecto SIN VER: es lo que dispara el aviso
+        # «tu parcela ha sido dimensionada». Se pone en cada guardado,
+        # también al recalcular, porque un recálculo cambia la propuesta y
+        # el dueño tiene que enterarse igual.
+        proyecto.visto_en = None
         db.session.commit()
+
+        # El documento arranca solo, sin pedirlo aparte. Guardar y generar
+        # eran dos pasos manuales y nadie daba el segundo; ahora el aviso
+        # dice «generando…» y cambia a «listo» cuando llega REPORTE_LISTO.
+        reporte_id = None
+        try:
+            from app.reportes.models import Reporte
+            from app.tasks import generar_reporte_proyecto
+            reporte = Reporte(proyecto_id=proyecto.id, usuario_id=identity,
+                              tipo="propuesta", estado="generando",
+                              titulo=f"Propuesta: {proyecto.nombre_proyecto or proyecto.id}")
+            db.session.add(reporte)
+            db.session.commit()
+            reporte_id = reporte.id
+            generar_reporte_proyecto.delay(proyecto.id, str(identity),
+                                           "propuesta", reporte.id)
+        except Exception:
+            # Sin worker o sin Redis el proyecto YA está guardado, que es lo
+            # que el usuario pidió. El documento se puede pedir después.
+            logger.exception("No se pudo encolar el documento del proyecto %s",
+                             proyecto.id)
+            db.session.rollback()
+
+        # Aviso al dueño, solo a él: la parcela de alguien no se anuncia a
+        # la plataforma entera. Y después del commit, nunca antes.
+        try:
+            from app.common.eventos import publicar
+            publicar("PROYECTO_GUARDADO",
+                     {"proyecto_id": proyecto.id, "parcela_id": parcela.id,
+                      "nombre": proyecto.nombre_proyecto,
+                      "reporte_id": reporte_id},
+                     usuario_id=identity)
+        except Exception:
+            logger.exception("No se pudo publicar PROYECTO_GUARDADO")
+
         mensaje = "Proyecto guardado con éxito" if es_nuevo else "Proyecto recalculado y actualizado"
-        return jsonify({"message": mensaje, "proyecto_id": proyecto.id}), 201 if es_nuevo else 200
+        return jsonify({"message": mensaje, "proyecto_id": proyecto.id,
+                        "reporte_id": reporte_id}), 201 if es_nuevo else 200
 
     except Exception:
         db.session.rollback()
         return safe_500("calculos.guardar_proyecto")
 
+
+
+
+# ─────────────────────────────────────────────────────────────
+# Avisos de «tu parcela ha sido dimensionada»
+#
+# Mismo reparto que los documentos (`reportes.reporte.leido_en`): la marca
+# de visto vive en la BASE, no en el navegador. Un proyecto guardado con
+# la app cerrada tiene que seguir avisando al volver a entrar, y leerlo en
+# el teléfono tiene que contar en el ordenador. Con la columna, «sin ver»
+# es una consulta y no hay nada que sincronizar.
+# ─────────────────────────────────────────────────────────────
+
+@calculos_bp.get("/proyectos/sin-ver")
+@jwt_required()
+@check_maintenance
+def proyectos_sin_ver():
+    """Cuántos y cuáles. El conteo va aparte porque la campana está en
+    todas las pantallas y el listado solo en una."""
+    identity = int(get_jwt_identity())
+    consulta = (ProyectoDimensionamiento.query
+                .filter(ProyectoDimensionamiento.usuario_id == identity,
+                        ProyectoDimensionamiento.deleted_at.is_(None),
+                        ProyectoDimensionamiento.visto_en.is_(None))
+                .order_by(ProyectoDimensionamiento.created_at.desc()))
+    proyectos = consulta.limit(20).all()
+
+    from app.reportes.models import Reporte
+    ultimos = {}
+    if proyectos:
+        for r in (Reporte.query
+                  .filter(Reporte.proyecto_id.in_([p.id for p in proyectos]),
+                          Reporte.deleted_at.is_(None))
+                  .order_by(Reporte.created_at.desc()).all()):
+            # El más reciente de cada proyecto: es el que la pantalla ofrece
+            # abrir, y los viejos ya están en la bandeja de documentos.
+            ultimos.setdefault(r.proyecto_id, r)
+
+    return jsonify({
+        "sin_ver": consulta.count(),
+        "proyectos": [{
+            "proyecto_id": p.id,
+            "parcela_id": p.parcela_id,
+            "nombre": p.nombre_proyecto,
+            "creado_en": p.created_at.isoformat(),
+            "num_paneles": p.num_paneles,
+            "costo_total_mxn": (float(p.costo_total_mxn)
+                                if p.costo_total_mxn is not None else None),
+            # El estado del documento va pegado: sin esto la pantalla
+            # tendría que pedir los reportes aparte solo para saber si
+            # enseñar «Ver documento» o «Generando…».
+            "documento": (ultimos[p.id].to_dict() if p.id in ultimos else None),
+        } for p in proyectos],
+    }), 200
+
+
+@calculos_bp.post("/proyectos/marcar-vistos")
+@jwt_required()
+@check_maintenance
+def marcar_proyectos_vistos():
+    """Marca como vistos los que se acaban de enseñar.
+
+    Se marcan los IDs que manda la pantalla y no «todos los del usuario»:
+    entre que se pidió la lista y se marcó pudo entrar otro, y borrarlo
+    sin que nadie lo hubiera visto es justo lo que un aviso no debe hacer.
+    """
+    identity = int(get_jwt_identity())
+    ids = (request.get_json(silent=True) or {}).get("proyecto_ids") or []
+    if not isinstance(ids, list) or not ids:
+        return jsonify({"marcados": 0}), 200
+    n = (ProyectoDimensionamiento.query
+         .filter(ProyectoDimensionamiento.usuario_id == identity,
+                 ProyectoDimensionamiento.id.in_([int(i) for i in ids]),
+                 ProyectoDimensionamiento.visto_en.is_(None))
+         .update({"visto_en": datetime.now(timezone.utc)},
+                 synchronize_session=False))
+    db.session.commit()
+    return jsonify({"marcados": n}), 200
 
 
 # ─────────────────────────────────────────────────────────────

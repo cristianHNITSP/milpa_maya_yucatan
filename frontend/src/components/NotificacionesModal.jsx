@@ -12,9 +12,13 @@ import {
     IonSpinner,
     useIonRouter,
 } from '@ionic/react';
-import { notificationsOffOutline, chevronForwardOutline, documentTextOutline, downloadOutline } from 'ionicons/icons';
+import {
+    notificationsOffOutline, chevronForwardOutline, documentTextOutline,
+    downloadOutline, leafOutline,
+} from 'ionicons/icons';
 import { esModoIOS } from '../utils/platform';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
+import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
 import { useAvisosReportes } from '../hooks/useAvisosReportes';
 import { pedirRegistro } from '../utils/accesoInicial';
 import { descargarReporte } from '../utils/reportes';
@@ -66,6 +70,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
     const router = useIonRouter();
     const { pasos, cargando } = usePrimerosPasos();
     const { reportes, cargarLista, marcarLeidos } = useAvisosReportes();
+    const { proyectos, marcarVistos } = useAvisosProyectos();
 
     // Abrir el panel es haberlos visto. Se marca al ABRIR y no al tocar cada
     // uno porque el aviso ya se leyó entero aquí: obligar a tocarlo para
@@ -78,9 +83,15 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
     useEffect(() => {
         if (!isOpen) return undefined;
         cargarLista();
-        const t = setTimeout(marcarLeidos, 1200);
+        const t = setTimeout(() => {
+            marcarLeidos();
+            // Se marcan los que se ESTÁN enseñando, por id. Marcar «todos
+            // los del usuario» borraría uno que hubiera entrado entre pedir
+            // la lista y marcarla, sin que nadie lo hubiera visto.
+            marcarVistos(proyectos.map((p) => p.proyecto_id));
+        }, 1200);
         return () => clearTimeout(t);
-    }, [isOpen, cargarLista, marcarLeidos]);
+    }, [isOpen, cargarLista, marcarLeidos, marcarVistos, proyectos]);
     const { perfil, cerrarSesion } = useAuth();
     const primerNombre = perfil?.nombre?.split(' ')[0];
 
@@ -127,6 +138,68 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
             <IonContent className="avisos__contenido">
                 {primerNombre && (
                     <p className="avisos__saludo">{saludoPorHora()}, {primerNombre}</p>
+                )}
+
+                {proyectos.length > 0 && (
+                    <>
+                        <p className="avisos__etiqueta">Parcelas</p>
+                        <div className="avisos__lista lq-stagger">
+                            {proyectos.map((p) => {
+                                const doc = p.documento;
+                                const listo = doc?.estado === 'listo';
+                                const fallo = doc?.estado === 'error';
+                                return (
+                                    <article
+                                        key={p.proyecto_id}
+                                        className="aviso"
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={() => {
+                                            if (listo) descargarReporte(doc.id, doc.titulo);
+                                            else { onDidDismiss(); router.push('/mis-parcelas'); }
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter' || e.key === ' ') {
+                                                e.preventDefault();
+                                                if (listo) descargarReporte(doc.id, doc.titulo);
+                                                else { onDidDismiss(); router.push('/mis-parcelas'); }
+                                            }
+                                        }}
+                                    >
+                                        <div className="aviso__cab">
+                                            <span className="aviso__ic">
+                                                <IonIcon icon={leafOutline} aria-hidden="true" />
+                                            </span>
+                                            <span className="aviso__app">
+                                                SIMDES<span className="aviso__categoria">Parcelas</span>
+                                            </span>
+                                            <span className="aviso__nuevo">Nuevo</span>
+                                        </div>
+                                        <p className="aviso__titulo">
+                                            {p.nombre || `Parcela ${p.parcela_id}`} ha sido dimensionada
+                                        </p>
+                                        {/* El estado del documento, en la misma tarjeta: guardar
+                                            es instantáneo y el PDF tarda, así que sin esto el
+                                            aviso aparecería y no se sabría si esperar. */}
+                                        <p className="aviso__cuerpo">
+                                            {p.num_paneles != null && `${p.num_paneles} paneles`}
+                                            {p.costo_total_mxn != null
+                                                && ` · $${p.costo_total_mxn.toLocaleString('es-MX', { maximumFractionDigits: 0 })}`}
+                                            {'. '}
+                                            {listo && 'El documento ya está listo, toca para descargarlo.'}
+                                            {!listo && !fallo && 'Generando el documento…'}
+                                            {fallo && 'El documento no se pudo generar. Se puede volver a pedir.'}
+                                        </p>
+                                        <IonIcon
+                                            className="aviso__flecha"
+                                            icon={listo ? downloadOutline : chevronForwardOutline}
+                                            aria-hidden="true"
+                                        />
+                                    </article>
+                                );
+                            })}
+                        </div>
+                    </>
                 )}
 
                 {reportes.length > 0 && (
@@ -180,7 +253,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                             ))}
                         </div>
                     </>
-                ) : reportes.length > 0 ? null : (
+                ) : (reportes.length > 0 || proyectos.length > 0) ? null : (
                     // Estado real: no hay avisos pendientes. Se dice con todas las
                     // letras — inventar avisos aquí se leería como recibidos.
                     <div className="avisos__vacio">
