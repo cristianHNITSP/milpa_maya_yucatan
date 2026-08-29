@@ -63,15 +63,20 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.35rem;
-    /* Aire ARRIBA y ABAJO. Los botones quedaban pegados al párrafo de encima y
-       a la nota de debajo: se leía todo como un bloque, sin separar lo que se
-       cuenta de lo que se puede hacer. */
-    margin: 0.85rem 0 0;
+    gap: 0.45rem;
+    margin: 0.9rem 0 0;
 }
 
 .aviso-ubicacion__acciones ion-button {
     margin: 0;
+    --border-radius: 999px;
+    min-height: 2.2rem;
+}
+
+.aviso-ubicacion__acciones ion-button[fill="solid"] {
+    --background: linear-gradient(135deg, var(--ion-color-primary), #2f6f8d);
+    --color: white;
+    box-shadow: 0 6px 14px rgba(23, 96, 124, 0.2);
 }
 
 /* Nota al pie: icono y texto alineados por arriba. Antes era un `IonItem`, que
@@ -82,28 +87,32 @@
     grid-template-columns: auto 1fr;
     gap: 0.45rem;
     align-items: start;
-    margin-top: 0.75rem;
+    margin-top: 0.8rem;
+    padding-top: 0.7rem;
+    border-top: 1px solid rgba(148, 163, 184, 0.25);
     font-size: 0.78rem;
-    line-height: 1.35;
+    line-height: 1.4;
     color: var(--text-muted);
 }
 
 .aviso-ubicacion__pie ion-icon {
     font-size: 1rem;
     margin-top: 0.1rem;
-    color: var(--text-muted);
+    color: var(--ion-color-primary);
 }
 
 .aviso-ubicacion__titulo {
     margin: 0 0 0.3rem;
-    font-size: 0.98rem;
-    font-weight: 700;
+    font-size: 1.04rem;
+    line-height: 1.25;
+    font-weight: 800;
+    letter-spacing: -0.02em;
     color: var(--text-strong);
 }
 
 .aviso-ubicacion__cuerpo {
     margin: 0;
-    font-size: 0.85rem;
+    font-size: 0.9rem;
     line-height: 1.45;
     color: var(--text-secondary);
     white-space: normal;
@@ -151,12 +160,29 @@
    banda invisible de lado a lado se comía los clics de lo que hay debajo. */
 .aviso-ubicacion ion-card {
     pointer-events: auto;
-    /* Ancho de lectura y centrada: de lado a lado en un monitor, tres líneas de
-       texto quedan en tiras. En píxeles y no en `rem` — es un tope de maqueta,
-       no de lectura, y con `rem` se movería cada vez que alguien cambia el
-       tamaño de letra. */
-    max-width: 560px;
+    max-width: 760px;
     margin-inline: auto;
+    border-radius: 0 0 18px 18px;
+    border: 1px solid rgba(37, 99, 131, 0.14);
+    border-top: 0;
+    background: rgba(255, 255, 255, 0.78);
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+}
+
+.aviso-ubicacion ion-card::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    height: 3px;
+    background: linear-gradient(90deg, var(--ion-color-primary), rgba(78, 125, 169, 0.5));
+    border-radius: 0 0 18px 18px;
+}
+
+.aviso-ubicacion ion-card-content {
+    padding: 0.9rem 1rem 0.8rem;
 }
 
 /* Con el armazón ancho hay un raíl de 72px a la izquierda: la franja arranca

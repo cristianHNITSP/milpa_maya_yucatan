@@ -171,13 +171,15 @@ export const SPRITE_POR_TIPO = {
     estructura: 'riego-estructura',
 };
 
+const mapaVivo = (mapa) => Boolean(mapa && mapa.style);
+
 /**
  * Registra los sprites en el mapa. Idempotente: se puede llamar en cada
  * cambio de estilo sin duplicar nada (`hasImage` lo evita), que es lo que
  * hace falta porque un cambio de capa base tira todas las imágenes.
  */
 export function registrarSpritesRiego(mapa) {
-    if (!mapa) return;
+    if (!mapaVivo(mapa)) return;
     Object.entries(DIBUJOS).forEach(([id, { pintar, duracionMs }]) => {
         if (mapa.hasImage?.(id)) return;
         mapa.addImage(id, spriteAnimado(mapa, id, pintar, { duracionMs }),
@@ -188,7 +190,7 @@ export function registrarSpritesRiego(mapa) {
 /** Quita los sprites. Se llama al desmontar para no dejar `render()`
  *  corriendo contra un mapa que ya no se mira. */
 export function quitarSpritesRiego(mapa) {
-    if (!mapa) return;
+    if (!mapaVivo(mapa)) return;
     Object.keys(DIBUJOS).forEach((id) => {
         if (mapa.hasImage?.(id)) mapa.removeImage(id);
     });

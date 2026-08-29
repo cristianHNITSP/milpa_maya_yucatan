@@ -19,6 +19,8 @@ Endpoints:
 import logging
 from datetime import datetime, timezone
 
+from app import data as _d
+
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
 
@@ -577,6 +579,22 @@ def guardar_proyecto():
         # para que la vista previa de Mis Parcelas lo dibuje sin volver a
         # correr el motor por cada tarjeta de la lista.
         proyecto.trazado = resultado.get("trazado")
+        # Con qué supuestos, y qué daría el otro. Sin esto el documento no
+        # podía decir cuál de los dos estaba enseñando ni ofrecer el
+        # contraste, que es lo que permite juzgar cuánto margen se compra.
+        proyecto.escenario = (resultado.get("supuestos") or {}).get("escenario")
+        comp = resultado.get("comparacion") or {}
+        proyecto.comparacion = {
+            "escenario": comp.get("escenario"),
+            "potencia_fv_kwp": comp.get("potencia_fv_kwp"),
+            "num_paneles": comp.get("num_paneles"),
+            # El total viene DENTRO de `costos` (ver la construcción de
+            # `comparacion` más arriba), no suelto. Leerlo del sitio
+            # equivocado dejaba el costo del escenario alterno en null y el
+            # documento decía «Sin dato» justo en la cifra que sirve para
+            # contrastar — que es la única razón de que esa fila exista.
+            "costo_total_mxn": (comp.get("costos") or {}).get("total_mxn"),
+        } if comp else None
         proyecto.estado_proyecto = "calculado"
         db.session.flush()
 
@@ -584,9 +602,24 @@ def guardar_proyecto():
             res_mes = ResultadoCalculo(
                 proyecto_id=proyecto.id,
                 mes=r["mes"],
-                eto_mm_dia=r["et0_mm"],
+                # A mm/DÍA, que es lo que dice el nombre de la columna.
+                #
+                # El motor trabaja en mm/MES (`DatoClimatico.et0_mm_mes`) y
+                # aquí se guardaba tal cual: el documento enseñaba «ET0
+                # 171.25 mm/d», que serían más de cinco metros de agua al
+                # mes. Nadie lo vio porque el número no se usa para
+                # calcular nada —el cálculo va con el mensual, dentro del
+                # motor— solo para enseñarlo, y una cifra que solo se mira
+                # no se contrasta con nada.
+                eto_mm_dia=round(r["et0_mm"] / _d.DIAS_MES, 3),
                 deficit_hidrico_m3=r["demanda_m3"],
                 irradiancia_kwh_m2=r["hsp"],
+                # Las tres de energía salían «Sin dato» en el documento: el
+                # motor las calcula con el sistema ya dimensionado y aquí
+                # no se guardaban.
+                energia_requerida_kwh=r.get("energia_requerida_kwh"),
+                energia_disponible_kwh=r.get("energia_disponible_kwh"),
+                balance_energetico=r.get("balance_kwh"),
             )
             db.session.add(res_mes)
 

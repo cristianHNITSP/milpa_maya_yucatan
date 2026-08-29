@@ -85,6 +85,15 @@ class ProyectoDimensionamiento(db.Model):
     # trazado con los precios y el catálogo de hoy, no el del proyecto que
     # el agricultor guardó.
     trazado = db.Column(JSONB, nullable=True)
+    # Con qué supuestos se calculó esto ('neutro' | 'estudio'), y qué daría
+    # el otro. Un dimensionamiento no es un número: es un número BAJO UNOS
+    # SUPUESTOS, y sin decir cuáles el documento no se puede juzgar.
+    #
+    # `comparacion` es un resumen —kWp, paneles, costo— y no el cálculo
+    # entero: para contrastar bastan tres cifras, y guardar dos resultados
+    # completos por proyecto es pagar disco por algo que nadie lee.
+    escenario = db.Column(db.String(20), nullable=True)
+    comparacion = db.Column(JSONB, nullable=True)
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     parcela = db.relationship("Parcela")

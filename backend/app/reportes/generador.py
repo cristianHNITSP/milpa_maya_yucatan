@@ -121,9 +121,21 @@ def _mxn(valor) -> str:
     return f"${float(valor):,.2f}"
 
 
-def _num(valor, decimales=2, sufijo="") -> str:
+def _num(valor, decimales=2, sufijo="", vacio="Sin dato") -> str:
+    """Un número con formato, o `vacio` si no lo hay.
+
+    `vacio` es un parámetro porque no todos los huecos significan lo mismo.
+    En la tabla de RESULTADOS, "Sin dato" está bien: ahí cada fila es algo
+    que el sistema calculó, y que falte es una anomalía que hay que ver.
+
+    En las fichas del CATÁLOGO no: que una bomba no traiga sus caballos de
+    potencia no es un fallo del cálculo —esa cifra no se usa para nada, se
+    elige por caudal y carga— es un campo que el fabricante no publica.
+    Ahí "Sin dato" se lee como si faltara algo esencial y hace dudar de
+    todo el documento; un guion se lee como lo que es: no consta.
+    """
     if valor is None:
-        return "Sin dato"
+        return vacio
     return f"{float(valor):,.{decimales}f}{sufijo}"
 
 
@@ -233,6 +245,25 @@ def _grafica_barras(valores, etiquetas, ancho, alto, titulo, color=VERDE):
     return d
 
 
+# Cómo se llama cada juego de supuestos para quien no lo calculó, y qué
+# supone. 'neutro' y 'estudio' son los nombres internos y no dicen nada.
+_NOMBRE_ESCENARIO = {
+    "neutro": "Prudente",
+    "estudio": "Optimista",
+}
+
+_EXPLICA_ESCENARIO = {
+    "neutro": "El prudente supone poca lluvia aprovechable y paneles con "
+              "polvo: pide un sistema con margen. El optimista usa los "
+              "supuestos del estudio de Valladolid — sale más barato y deja "
+              "menos margen si el año viene malo.",
+    "estudio": "El optimista usa los supuestos del estudio de Valladolid "
+               "(más lluvia útil, paneles limpios). El prudente supone poca "
+               "lluvia aprovechable y paneles con polvo: cuesta más y "
+               "aguanta un año malo.",
+}
+
+
 def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
     """Arma el documento en memoria y devuelve los bytes.
 
@@ -301,9 +332,44 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
          "Con el panel de referencia del catálogo"],
         ["HSP promedio", _num(proyecto.hsp_promedio, 2, " h"),
          "Horas de sol pico del municipio"],
-        ["Calibre de cable", f"{proyecto.calibre_cable_awg} AWG"
-         if proyecto.calibre_cable_awg else "Sin dato", "Para la caída de tensión admisible"],
+        # El calibre de cable se quitó de esta tabla.
+        #
+        # SIMDES no lo calcula —no hay nada en el motor que lo haga— así
+        # que la fila salía siempre en «Sin dato», y una fila que nunca
+        # tiene valor no informa: hace pensar que faltó un dato que en
+        # realidad nunca se prometió. Se dice abajo, donde corresponde:
+        # entre lo que hay que confirmar con el instalador.
     ], [5, 4, 7.5]))
+
+    # ── Con qué supuestos, y qué daría el otro ──────────────────────────
+    #
+    # Un dimensionamiento no es un número: es un número BAJO UNOS
+    # SUPUESTOS. Enseñarlo sin decir cuáles deja al lector sin poder
+    # juzgarlo, y sin el contraste no hay forma de ver cuánto margen se
+    # está comprando — que es justo la decisión que este documento
+    # tendría que ayudar a tomar.
+    if getattr(proyecto, "escenario", None):
+        hist.append(Spacer(1, 8))
+        filas_esc = [["Supuestos", "Potencia", "Paneles", "Costo"]]
+        filas_esc.append([
+            f"» {_NOMBRE_ESCENARIO.get(proyecto.escenario, proyecto.escenario)}",
+            _num(proyecto.potencia_fv_kwp, 3, " kWp"),
+            str(proyecto.num_paneles or "—"),
+            _mxn(proyecto.costo_total_mxn),
+        ])
+        comp = getattr(proyecto, "comparacion", None) or {}
+        if comp.get("escenario"):
+            filas_esc.append([
+                _NOMBRE_ESCENARIO.get(comp["escenario"], comp["escenario"]),
+                _num(comp.get("potencia_fv_kwp"), 3, " kWp"),
+                str(comp.get("num_paneles") or "—"),
+                _mxn(comp.get("costo_total_mxn")),
+            ])
+        hist.append(_tabla(filas_esc, [6.5, 3.4, 2.6, 4.0],
+                           {1: "RIGHT", 2: "RIGHT", 3: "RIGHT"}))
+        hist.append(Paragraph(
+            "El renglón con <b>»</b> es el de este documento. "
+            + _EXPLICA_ESCENARIO.get(proyecto.escenario, ""), est["nota"]))
 
     # ── 3. Comportamiento a lo largo del año ────────────────────────────
     if resultados:
@@ -353,12 +419,15 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
     hist.append(Paragraph(
         "<b>Esto es una lista de opciones, no una recomendación de compra.</b> "
         "Todo el equipo listado cumple con lo que la parcela necesita según el "
-        "cálculo anterior. El precio y la disponibilidad cambian, y la elección "
-        "depende de a qué proveedor tenga acceso cada quien.", est["cuerpo"]))
+        "cálculo anterior. El que lleva <b>►</b> es el que usa el costo de la "
+        "sección 5: el más barato que cumple. Los demás son alternativas — su "
+        "precio NO es el de su sistema, es lo que costaría cambiarlo por ese. "
+        "El precio y la disponibilidad cambian, y la elección depende de a qué "
+        "proveedor tenga acceso cada quien.", est["cuerpo"]))
     hist.append(Spacer(1, 8))
 
     etiquetas = {
-        "bombas": ("4.1 Bombas", ["Marca", "Modelo", "Tipo", "Potencia", "Carga máx.", "Precio"]),
+        "bombas": ("4.1 Bombas", ["Marca", "Modelo", "Tipo", "Caudal máx.", "Carga máx.", "Precio"]),
         "paneles": ("4.2 Paneles", ["Marca", "Modelo", "Potencia", "Celda", "Eficiencia", "Precio"]),
         "controladores": ("4.3 Controladores", ["Marca", "Modelo", "Tipo", "Potencia", "Corriente", "Precio"]),
     }
@@ -392,7 +461,9 @@ def construir_pdf(proyecto, resultados, candidatos: dict) -> bytes:
     hist.append(Paragraph("6. Alcance de este documento", est["seccion"]))
     hist.append(Paragraph(
         "SIMDES dimensiona y propone; no vende, no instala y no da "
-        "seguimiento en operación. Este documento sirve para que usted arme "
+        "seguimiento en operación. <b>No calcula el cableado</b> (calibre ni "
+        "protecciones): eso lo define el instalador con la distancia real "
+        "entre el arreglo y la bomba. Este documento sirve para que usted arme "
         "su propio sistema o lo lleve a un instalador. Los cálculos usan datos "
         "climatológicos promedio del municipio (NASA POWER): un año seco o uno "
         "muy lluvioso se apartarán de estos números.", est["nota"]))

@@ -27,7 +27,13 @@ _FACTOR_CONVERSION_KWH: float = _d.FACTOR_CONVERSION_KWH
 
 
 class ResultadoAgronomico(NamedTuple):
-    """Contenedor para balance hídrico mensual."""
+    """Contenedor para balance hídrico mensual.
+
+    `et0_mm` y `etc_mm` son del MES, no del día. Se dice porque la columna
+    donde se guardaba se llama `eto_mm_dia`, y ahí acabó un valor mensual
+    presentado como diario: el documento enseñaba «ET0 171.25 mm/d», que
+    serían más de cinco metros de agua al mes.
+    """
     mes: int
     et0_mm: float
     kc_mes: float
@@ -39,6 +45,15 @@ class ResultadoAgronomico(NamedTuple):
     potencia_hidraulica_w: float = 0.0
     potencia_fv_kwp: float = 0.0
     balance_kwh: float = 0.0
+    # Las dos mitades del balance, no solo su resta.
+    #
+    # Se calculaban y se quedaban dentro de la función, así que las tres
+    # columnas de energía del documento salían «Sin dato» — con el sistema
+    # ya dimensionado y los números en la mano. El balance a secas dice si
+    # sobra o falta; estas dicen CUÁNTO se pide y cuánto se puede dar, que
+    # es lo que permite ver de dónde viene el problema en un mes flojo.
+    energia_requerida_kwh: float = 0.0
+    energia_disponible_kwh: float = 0.0
 
 # ─────────────────────────────────────────────────────────────
 # Funciones Puras
