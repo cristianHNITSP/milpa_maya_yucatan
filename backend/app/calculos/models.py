@@ -101,6 +101,11 @@ class ProyectoDimensionamiento(db.Model):
     profundidad_pozo_m = db.Column(db.Numeric(6, 2), nullable=True)
     origen_profundidad = db.Column(db.String(20), nullable=True)
     comparacion = db.Column(JSONB, nullable=True)
+    # De qué se compone el total: bomba, paneles, controlador, conducción,
+    # emisores y estructura. Se guarda el DESGLOSE y no solo la suma porque
+    # una cifra sola no se puede juzgar — y porque sin él el documento no
+    # podía decir con verdad qué queda fuera del monto.
+    costos = db.Column(JSONB, nullable=True)
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     parcela = db.relationship("Parcela")

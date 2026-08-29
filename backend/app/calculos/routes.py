@@ -575,6 +575,7 @@ def guardar_proyecto():
         proyecto.panel_id = seleccion.get("panel", {}).get("id") if seleccion.get("panel") else None
         proyecto.controlador_id = seleccion.get("controlador", {}).get("id") if seleccion.get("controlador") else None
         proyecto.costo_total_mxn = seleccion.get("costo_total_mxn")
+        proyecto.costos = seleccion.get("costos")
         # El GeoJSON del riego, tal como salió de ESTE cálculo. Se guarda
         # para que la vista previa de Mis Parcelas lo dibuje sin volver a
         # correr el motor por cada tarjeta de la lista.
