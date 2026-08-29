@@ -106,7 +106,7 @@ const RiegoMedidoPanel = ({ parcela, onGuardado }) => {
             avisoOk(midiendo ? 'Medidas guardadas' : 'Suelo guardado');
             onGuardado?.();
         } catch (e) {
-            avisoError(e.message || 'No se pudo guardar');
+            avisoError(e, 'No se pudo guardar.');
         } finally {
             setGuardando(false);
         }

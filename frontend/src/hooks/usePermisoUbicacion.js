@@ -53,5 +53,8 @@ export default function usePermisoUbicacion() {
         denegado: estado === ESTADO.DENEGADO,
         puedePreguntar: estado === ESTADO.PREGUNTAR,
         sinSoporte: estado === ESTADO.NO_DISPONIBLE,
+        // El permiso está dado pero no hubo posición: se reintenta, no se
+        // manda a los ajustes.
+        sinSenal: estado === ESTADO.SIN_SENAL,
     };
 }

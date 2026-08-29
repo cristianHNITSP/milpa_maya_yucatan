@@ -76,6 +76,72 @@ def _construir_celdas(parcela_id: int, celdas_payload: dict) -> list[ParcelaCeld
     return filas
 
 
+# Radio máximo para atribuir un municipio a un punto. Fuera de eso no se
+# atribuye ninguno: mejor sin municipio que uno inventado.
+RADIO_MUNICIPIO_M = 50_000
+
+
+def municipio_de_wkt(punto_wkt: str):
+    """El municipio de un punto, por CENTROIDE MÁS CERCANO.
+
+    No por contención: los 106 municipios de `gis.municipio` tienen `geom` en
+    NULL —solo se cargaron los centroides—, así que un `ST_Contains` no casaría
+    nunca. Con el operador `<->` el índice GiST de `centroide` sí entra.
+
+    Es una aproximación: el centroide más cercano no siempre es el municipio que
+    te contiene, sobre todo en los alargados. Para elegir clima alcanza —los
+    municipios de Yucatán miden decenas de km y las series climáticas son
+    regionales— y se acota a 50 km para no atribuir un municipio de Yucatán a un
+    punto de otro estado.
+
+    Vive aquí y no dentro de `crear_parcela` porque lo usan dos caminos: guardar
+    una parcela y resolver dónde está el usuario (endpoint /municipio-en).
+    Duplicarlo habría dejado dos criterios que se separan con el tiempo.
+    """
+    from geoalchemy2 import Geography
+
+    from app.gis.models import Municipio
+
+    punto = db.func.ST_GeomFromEWKT(f"SRID=4326;{punto_wkt}")
+    return (
+        Municipio.query
+        .filter(Municipio.centroide.isnot(None))
+        .filter(db.func.ST_DWithin(
+            db.cast(Municipio.centroide, Geography),
+            db.cast(punto, Geography), RADIO_MUNICIPIO_M))
+        .order_by(Municipio.centroide.op("<->")(punto))
+        .first()
+    )
+
+
+@gis_bp.get("/municipio-en")
+def municipio_en():
+    """Qué municipio corresponde a un punto. `?lat=&lng=`.
+
+    Lo pide el mapa cuando alguien concede su ubicación: con las coordenadas del
+    navegador no basta, hace falta el municipio para guardarlo en el perfil y
+    para que Mi Resumen sepa de qué zona enseñar el clima.
+
+    Sin autenticación, igual que el resto de `/api/gis`: la respuesta es un dato
+    público del estado (qué municipio hay en tal punto), no información de nadie.
+    """
+    try:
+        lat = float(request.args["lat"])
+        lng = float(request.args["lng"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "Se requieren lat y lng numéricos."}), 400
+
+    municipio = municipio_de_wkt(f"POINT({lng} {lat})")
+    if not municipio:
+        # Fuera del radio: no se inventa uno. Que el cliente sepa que no hay
+        # respuesta es mejor que darle el municipio de Yucatán más cercano a
+        # alguien que abrió la app en otro estado.
+        return jsonify({"municipio": None}), 200
+    return jsonify({
+        "municipio": {"id": municipio.id, "nombre": municipio.nomgeo},
+    }), 200
+
+
 @gis_bp.get("/parcelas")
 @jwt_required()
 def listar_parcelas():
@@ -304,18 +370,7 @@ def crear_parcela():
         # Yucatán miden decenas de km y las series climáticas son
         # regionales—, pero se acota a 50 km para no asignar un municipio
         # de Yucatán a una parcela trazada en otro estado.
-        from geoalchemy2 import Geography
-        from app.gis.models import Municipio
-        punto = db.func.ST_GeomFromEWKT(f"SRID=4326;{centroide_wkt}")
-        municipio = (
-            Municipio.query
-            .filter(Municipio.centroide.isnot(None))
-            .filter(db.func.ST_DWithin(
-                db.cast(Municipio.centroide, Geography),
-                db.cast(punto, Geography), 50_000))
-            .order_by(Municipio.centroide.op("<->")(punto))
-            .first()
-        )
+        municipio = municipio_de_wkt(centroide_wkt)
         municipio_id = municipio.id if municipio else None
 
     parcela = Parcela(

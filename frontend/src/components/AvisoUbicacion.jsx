@@ -32,18 +32,77 @@ import './AvisoUbicacion.css';
  * cambiarlo. Tratarlos igual deja al usuario pulsando un botón que no
  * responde.
  */
+// Quién ya dijo "ahora no". En `localStorage` y no en el estado del
+// componente: la tarjeta se monta de nuevo en cada visita a la pantalla, así
+// que un estado local la hacía reaparecer una y otra vez aunque acabaras de
+// descartarla. Reportado: "no veo que sea persistente en las demás visitas".
+//
+// No es para siempre: se guarda CUÁNDO se descartó y vuelve a ofrecerse pasada
+// una semana. Quien dijo "ahora no" no dijo "nunca", y sin ubicación el mapa se
+// abre en el estado entero cada vez, que es peor servicio.
+const CLAVE_POSPUESTO = 'simdes:ubicacion-pospuesta';
+const DIAS_SILENCIO = 7;
+
+function estaPospuesto() {
+    try {
+        const t = Number(localStorage.getItem(CLAVE_POSPUESTO));
+        return Number.isFinite(t) && Date.now() - t < DIAS_SILENCIO * 864e5;
+    } catch {
+        return false;
+    }
+}
+
 const AvisoUbicacion = () => {
     const { estado, pidiendo, pedir, revisar } = usePermisoUbicacion();
-    const [oculto, setOculto] = useState(false);
+    const [oculto, setOculto] = useState(estaPospuesto);
+    // Fase de salida: la tarjeta sigue montada mientras se encoge, y solo
+    // entonces se desmonta. Sin esto no hay nada que animar — desaparecer del
+    // árbol es instantáneo por definición.
+    const [saliendo, setSaliendo] = useState(false);
+
+    const posponer = () => {
+        try {
+            localStorage.setItem(CLAVE_POSPUESTO, String(Date.now()));
+        } catch { /* modo privado: al menos se oculta en esta sesión */ }
+        setSaliendo(true);
+        setTimeout(() => setOculto(true), 320); // el mismo tiempo que la transición
+    };
 
     // `null` = todavía consultando. Nada de esqueletos aquí: es una tarjeta
     // que puede no hacer falta, y enseñar un hueco que a lo mejor
     // desaparece es peor que no enseñar nada.
     if (estado === null || estado === ESTADO.CONCEDIDO || oculto) return null;
 
-    if (estado === ESTADO.NO_DISPONIBLE) {
+    const envoltorio = `aviso-ubicacion${saliendo ? ' aviso-ubicacion--saliendo' : ''}`;
+
+    if (estado === ESTADO.SIN_SENAL) {
         return (
             <IonCard>
+                <IonCardContent>
+                    <IonLabel className="ion-text-wrap">
+                        <p><strong>No se pudo tomar tu ubicación</strong></p>
+                        <IonNote>
+                            El permiso está dado, pero el aparato no dio
+                            posición. Suele pasar bajo techo o con el GPS
+                            recién encendido.
+                        </IonNote>
+                    </IonLabel>
+                    <IonButton size="small" fill="outline" onClick={revisar}>
+                        <IonIcon slot="start" icon={locateOutline} />
+                        Intentar otra vez
+                    </IonButton>
+                    <IonButton size="small" fill="clear" onClick={() => setOculto(true)}>
+                        Ahora no
+                    </IonButton>
+                </IonCardContent>
+            </IonCard>
+        );
+    }
+
+    if (estado === ESTADO.NO_DISPONIBLE) {
+        return (
+            <div className={envoltorio}>
+            <IonCard className="lq-enter">
                 <IonCardContent>
                     <p className="aviso-ubicacion__titulo">
                         Este dispositivo no tiene ubicación disponible
@@ -54,13 +113,15 @@ const AvisoUbicacion = () => {
                     </p>
                 </IonCardContent>
             </IonCard>
+            </div>
         );
     }
 
     if (estado === ESTADO.DENEGADO) {
         const { titulo, pasos } = instruccionesParaActivar();
         return (
-            <IonCard>
+            <div className={envoltorio}>
+            <IonCard className="lq-enter">
                 <IonCardContent>
                     <p className="aviso-ubicacion__titulo">{titulo}</p>
                     <p className="aviso-ubicacion__cuerpo">
@@ -86,20 +147,22 @@ const AvisoUbicacion = () => {
                             <IonIcon slot="start" icon={locateOutline} />
                             Ya lo activé
                         </IonButton>
-                        <IonButton size="small" fill="clear" onClick={() => setOculto(true)}>
+                        <IonButton size="small" fill="clear" onClick={posponer}>
                             <IonIcon slot="start" icon={closeOutline} />
                             Ahora no
                         </IonButton>
                     </div>
                 </IonCardContent>
             </IonCard>
+            </div>
         );
     }
 
     // ESTADO.PREGUNTAR: aquí sí tiene sentido un botón, porque el diálogo
     // del sistema va a salir de verdad.
     return (
-        <IonCard>
+        <div className={envoltorio}>
+        <IonCard className="lq-enter">
             <IonCardContent>
                 <p className="aviso-ubicacion__titulo">¿Dónde está tu parcela?</p>
                 <p className="aviso-ubicacion__cuerpo">
@@ -113,9 +176,20 @@ const AvisoUbicacion = () => {
                     disabled={pidiendo}
                     onClick={async () => {
                         const r = await pedir();
-                        if (r === ESTADO.CONCEDIDO) avisoOk('Ubicación activada');
-                        else if (r === ESTADO.DENEGADO) {
-                            avisoError('Sin ubicación. Abajo te digo cómo activarla.');
+                        if (r === ESTADO.CONCEDIDO) {
+                            avisoOk('Ubicación activada');
+                        } else if (r === ESTADO.DENEGADO) {
+                            // No es un error de la app: es una respuesta del
+                            // usuario. La tarjeta de abajo ya explica cómo
+                            // cambiarla, así que aquí no hace falta un aviso
+                            // rojo encima diciendo lo mismo.
+                            avisoOk('Sin ubicación. Abajo te digo cómo activarla.');
+                        } else if (r === ESTADO.SIN_SENAL) {
+                            // Dijo que sí y el aparato no dio posición. Eso NO
+                            // es un permiso denegado y no se arregla en los
+                            // ajustes: se arregla saliendo o esperando.
+                            avisoError('No se pudo tomar tu ubicación. Prueba '
+                                + 'a cielo abierto o inténtalo otra vez.');
                         }
                     }}
                 >
@@ -123,7 +197,7 @@ const AvisoUbicacion = () => {
                         ? <IonSpinner name="dots" />
                         : <><IonIcon slot="start" icon={locateOutline} />Usar mi ubicación</>}
                 </IonButton>
-                <IonButton size="small" fill="clear" onClick={() => setOculto(true)}>
+                <IonButton size="small" fill="clear" onClick={posponer}>
                     Ahora no
                 </IonButton>
                 </div>
@@ -140,6 +214,7 @@ const AvisoUbicacion = () => {
                 </p>
             </IonCardContent>
         </IonCard>
+        </div>
     );
 };
 

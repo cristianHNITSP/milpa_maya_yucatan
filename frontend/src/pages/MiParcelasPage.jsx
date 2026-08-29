@@ -110,7 +110,15 @@ const MiParcelaPage = () => {
         // gente diga que no. Sin permiso, se sigue igual que siempre.
         let centro = null;
         if (await consultarPermiso() === ESTADO.CONCEDIDO) {
-            centro = await ubicacionActual();
+            // Con TOPE. `getCurrentPosition` puede tardar sus buenos segundos
+            // con el GPS frío o bajo techo, y esto está en el camino de un
+            // botón: quedarse esperando convierte "Nueva parcela" en un botón
+            // que no responde. La ubicación es una comodidad —centra el mapa—,
+            // no un requisito: si no llega a tiempo, se sigue sin ella.
+            centro = await Promise.race([
+                ubicacionActual(),
+                new Promise((r) => setTimeout(() => r(null), 2500)),
+            ]);
         }
         pedirModoDibujo(centro);
         router.push('/map', 'root', 'replace');
