@@ -144,6 +144,11 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
     const [prefsMapa, setPrefsMapa] = useState(preferenciasMapa);
     useEffect(() => onCambioPreferenciasMapa(setPrefsMapa), []);
     const vistaMapa = leerVista();
+    // El mapa tarda lo que tarda el terreno; hasta entonces se dice.
+    const [mapaListo, setMapaListo] = useState(false);
+    // Cada parcela vuelve a cargar: si no se reiniciara, abrir la segunda
+    // enseñaría el mapa de la primera sin aviso mientras se recoloca.
+    useEffect(() => { setMapaListo(false); }, [parcela?.id, isOpen]);
     const [calculando, setCalculando] = useState(false);
     const [guardando, setGuardando] = useState(false);
     const [guardado, setGuardado] = useState(false);
@@ -330,9 +335,18 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                         pitch={vistaMapa?.pitch ?? 50}
                         bearing={vistaMapa?.bearing ?? -20}
                         interactive
+                        // Los mismos controles que el minimapa del pintor:
+                        // sin ellos, en un ratón sin rueda o con el dedo
+                        // torpe no hay forma de acercarse ni de enderezar la
+                        // cámara si se gira sin querer.
+                        navControl
                         encuadrarA={vertices}
                         encuadrePadding={48}
                         encuadreZoomMax={19}
+                        // Atado a la parcela: se puede mirar de cerca y
+                        // asomarse al borde, no pasear por el estado. Esta
+                        // vista existe para mirar ESTA parcela.
+                        acotarAlEncuadre
                         dibujo={vertices}
                         dibujoCerrado
                         dibujoSoloArea
@@ -349,8 +363,29 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                         // marcadores HTML y `toDataURL` no los capturaría.
                         // Este mapa no se captura, así que puede llevarlos.
                         rotularEquipo
+                        onReady={() => setMapaListo(true)}
                         style={{ position: 'absolute', inset: 0 }}
                     />
+
+                    {/* Mientras el mapa carga.
+                        Sin esto se veía un rectángulo gris durante los
+                        segundos que tarda el terreno, sin nada que dijera si
+                        estaba trabajando o si había fallado — y con la
+                        parcela apareciendo de golpe al final. Mismo
+                        tratamiento que el mini-mapa del pintor. */}
+                    {!mapaListo && (
+                        <div
+                            style={{
+                                position: 'absolute', inset: 0,
+                                display: 'flex', alignItems: 'center',
+                                justifyContent: 'center', gap: 10,
+                                background: 'var(--ion-color-light, #f1f1ef)',
+                            }}
+                        >
+                            <IonSpinner name="crescent" />
+                            <IonNote>Cargando el terreno…</IonNote>
+                        </div>
+                    )}
                     <div style={{ position: 'absolute', top: 8, right: 8 }}>
                         <IonBadge color="dark">#{parcela.id.split('-')[1]}</IonBadge>
                     </div>

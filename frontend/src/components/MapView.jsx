@@ -1218,6 +1218,14 @@ const MapView = ({
     // Cuánto aire dejar alrededor del polígono al encuadrar, en píxeles.
     encuadrePadding = 24,
     encuadreZoomMax = 19,
+    // Deja el mapa ATADO a la parcela tras encuadrarla: no se puede alejar
+    // hasta perderla ni irse a otro sitio.
+    //
+    // Mismo criterio que ya usa PintorMecates, y por el mismo motivo: una
+    // vista que existe para mirar UNA parcela y deja pasear por el estado
+    // entero no es una vista de esa parcela, es el mapa general abierto por
+    // casualidad ahí — y volver es trabajo que nadie pidió.
+    acotarAlEncuadre = false,
     // Permite leer el lienzo con `toDataURL`. Solo la fábrica de miniaturas
     // lo enciende — ver el porqué en `canvasContextAttributes`.
     capturable = false,
@@ -1983,7 +1991,17 @@ const MapView = ({
 
         const remuestrear = async (esReintento = false) => {
             const capa = capaArbolesRef.current;
-            if (!capa) return;
+            if (!capa) {
+                // Sin capa de árboles NO hay vegetación que esperar, y hay
+                // que decirlo: la capa solo se crea con `terrain`, así que
+                // con el relieve apagado esto salía en silencio y quien
+                // esperaba la señal —la fábrica de miniaturas— se quedaba
+                // colgado hasta agotar su techo de nueve segundos por cada
+                // tarjeta. Una espera sin fin es peor que no haber
+                // esperado.
+                onVegetacionListaRef.current?.({ arboles: 0, elevacionCompleta: true });
+                return;
+            }
             if (!esReintento) intentosElevacion = 0; // vista nueva de verdad (moveend/montaje), no un reintento — arranca de cero
             const mia = ++generacion;
 
@@ -2664,7 +2682,21 @@ const MapView = ({
             const INICIO = performance.now();
             const DURACION = 320;
             const paso = (ahora) => {
-                const t = Math.min(1, (ahora - INICIO) / DURACION);
+                // Acotado por los DOS lados. `Math.min` solo cerraba por
+                // arriba, y el timestamp que entrega `requestAnimationFrame`
+                // puede ser ANTERIOR a la marca de `performance.now()` con
+                // que se abrió la animación —el navegador entrega el del
+                // cuadro que ya estaba en cola—. Con `t` negativo la curva
+                // de salida se dispara fuera de [0,1] y MapLibre RECHAZA los
+                // valores:
+                //
+                //     circle-stroke-opacity: 1.0915... is greater than 1
+                //     circle-radius: -1.6402... is less than 0
+                //
+                // Y no es un aviso: `setPaintProperty` lanza, el throw sube
+                // desde el rAF y se lleva por delante lo que quedara del
+                // montaje del mapa. De ahí el "ahora ni carga".
+                const t = Math.min(1, Math.max(0, (ahora - INICIO) / DURACION));
                 if (!map.getLayer('dibujo-vertice-nuevo')) return;
                 // Salida desacelerada: rápido al principio, frenando al final.
                 const e = 1 - Math.pow(1 - t, 3);
@@ -2709,7 +2741,14 @@ const MapView = ({
             pintar();
             // Solo al AÑADIR una esquina: deshacer, cerrar o un repintado por
             // otra causa (cambio de color, de estilo) no deben pulsar nada.
-            if (dibujo.length > verticesPreviosRef.current) pulsar();
+            //
+            // Y nunca en modo VER (`dibujoSoloArea`): ahí los vértices están
+            // apagados a propósito y la animación los volvía a encender un
+            // instante, peleándose con la opacidad que se les acaba de
+            // poner. Animar algo que nadie mira es, además, trabajo tirado.
+            if (!dibujoSoloArea && dibujo.length > verticesPreviosRef.current) {
+                pulsar();
+            }
             verticesPreviosRef.current = dibujo.length;
         });
 
@@ -3093,8 +3132,12 @@ const MapView = ({
                     // ven las mismas gotas de cerca y de lejos, en vez de un
                     // borrón al alejarse.
                     'symbol-placement': 'line',
-                    'symbol-spacing': 40,
-                    'icon-size': 0.35,
+                    // Más separadas y más grandes. A 40 px y 0.35 eran un
+                    // punteado que no se leía como gotas: en la parcela
+                    // parecía suciedad de la foto.
+                    'symbol-spacing': 58,
+                    'icon-size': ['interpolate', ['linear'], ['zoom'],
+                                  14, 0.4, 18, 0.75],
                     'icon-allow-overlap': false,
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
@@ -3102,15 +3145,27 @@ const MapView = ({
             map.addLayer({
                 id: 'riego-emisores', type: 'symbol', source: 'riego-trazado',
                 filter: ['==', ['geometry-type'], 'Point'],
-                layout: { 'icon-image': 'riego-aspersor', 'icon-size': 0.5,
-                          'icon-allow-overlap': true },
+                layout: {
+                    'icon-image': 'riego-aspersor',
+                    // Crece con el zoom, y en grande: un aspersor es UNA
+                    // pieza que hay que poder señalar con el dedo, no un
+                    // punto. A 0.5 fijo no se distinguía de las gotas.
+                    'icon-size': ['interpolate', ['linear'], ['zoom'],
+                                  14, 0.7, 18, 1.3],
+                    'icon-allow-overlap': true,
+                },
                 paint: { 'icon-color': COLOR_SECTOR },
             });
             map.addLayer({
                 id: 'riego-equipo', type: 'symbol', source: 'riego-equipo-src',
                 layout: {
                     'icon-image': ['concat', 'riego-', ['get', 'tipo']],
-                    'icon-size': 0.6,
+                    // El equipo es lo MÁS grande del mapa: son las piezas
+                    // que hay que comprar y colocar, y hasta ahora se
+                    // perdían entre los emisores. Con esto la bomba y los
+                    // paneles se ven antes que nada.
+                    'icon-size': ['interpolate', ['linear'], ['zoom'],
+                                  14, 0.9, 18, 1.8],
                     // El equipo NO se oculta al chocar: es una pieza sola de
                     // cada tipo y esconderla dejaría el sistema incompleto en
                     // pantalla sin que nada lo dijera.
@@ -3369,7 +3424,22 @@ const MapView = ({
                 && f.properties.tipo !== 'aspersor');
 
         quitar();
-        rotulosEquipoRef.current = conNombre.map((f) => {
+
+        // ── El orden importa, y la separación también ───────────────────
+        //
+        // Las cuatro piezas van casi en el mismo punto —la bomba en el
+        // pozo y el resto a un par de metros— así que sus rótulos se
+        // amontonaban unos sobre otros y encima tapaban la parcela.
+        //
+        // Se apilan hacia arriba en un orden fijo: primero lo que se busca
+        // (la bomba), al final lo accesorio (la estructura). Así el rótulo
+        // de la estructura, que es el más largo y el que menos se consulta,
+        // queda arriba del todo y fuera del terreno en vez de encima.
+        const ORDEN = ['bomba', 'controlador', 'panel', 'estructura'];
+        const ordenadas = [...conNombre].sort(
+            (a, b) => ORDEN.indexOf(a.properties.tipo) - ORDEN.indexOf(b.properties.tipo));
+
+        rotulosEquipoRef.current = ordenadas.map((f, i) => {
             const el = document.createElement('div');
             el.className = 'mapa__rotulo-equipo';
             const titulo = document.createElement('strong');
@@ -3391,7 +3461,10 @@ const MapView = ({
             return new maplibregl.Marker({
                 element: el,
                 anchor: 'bottom',
-                offset: [0, -14],
+                // Escalonados: cada uno 26 px más arriba que el anterior,
+                // que es lo que mide un rótulo de dos líneas. Sin esto los
+                // cuatro caían en el mismo sitio y se leía uno.
+                offset: [0, -14 - i * 26],
                 opacityWhenCovered: '1',
                 pitchAlignment: 'viewport',
             }).setLngLat(f.geometry.coordinates).addTo(map);
@@ -3425,11 +3498,35 @@ const MapView = ({
             const lngs = encuadrarA.map((v) => v[0]);
             const lats = encuadrarA.map((v) => v[1]);
             if (!lngs.every(Number.isFinite) || !lats.every(Number.isFinite)) return;
-            map.fitBounds(
-                [[Math.min(...lngs), Math.min(...lats)],
-                 [Math.max(...lngs), Math.max(...lats)]],
-                { padding: encuadrePadding, duration: 0, maxZoom: encuadreZoomMax },
-            );
+            const caja2 = [[Math.min(...lngs), Math.min(...lats)],
+                           [Math.max(...lngs), Math.max(...lats)]];
+            map.fitBounds(caja2, {
+                padding: encuadrePadding, duration: 0, maxZoom: encuadreZoomMax,
+            });
+
+            if (acotarAlEncuadre) {
+                // El rango se calcula DESDE el encuadre, no con números
+                // fijos: una parcela de 137 m² y una de 10 ha necesitan
+                // topes distintos. `duration: 0` deja la cámara ya en su
+                // sitio, así que `getZoom()` da el que esta parcela pide.
+                const z = map.getZoom();
+                if (Number.isFinite(z)) {
+                    // Menos margen hacia afuera que hacia adentro: alejarse
+                    // pierde la parcela entre las vecinas, acercarse solo la
+                    // agranda. Misma asimetría que en PintorMecates, que se
+                    // ajustó con capturas hasta dar con ella.
+                    map.setMinZoom(Math.max(3, z - 1.5));
+                    map.setMaxZoom(Math.min(22, z + 4));
+                }
+                // Y un cinturón de paseo alrededor del trazo: se puede mirar
+                // el borde y lo que hay al lado, no irse a otro municipio.
+                const margenLng = (caja2[1][0] - caja2[0][0]) || 0.001;
+                const margenLat = (caja2[1][1] - caja2[0][1]) || 0.001;
+                map.setMaxBounds([
+                    [caja2[0][0] - margenLng * 2, caja2[0][1] - margenLat * 2],
+                    [caja2[1][0] + margenLng * 2, caja2[1][1] + margenLat * 2],
+                ]);
+            }
             encuadradoRef.current = firma;
         };
         // Con el estilo montado, no antes: `fitBounds` mueve la cámara y
@@ -3445,7 +3542,7 @@ const MapView = ({
         }) : null;
         if (caja && ro) ro.observe(caja);
         return () => ro?.disconnect();
-    }, [encuadrarA, encuadrePadding, encuadreZoomMax]);
+    }, [encuadrarA, encuadrePadding, encuadreZoomMax, acotarAlEncuadre]);
 
     // ── Los árboles se apartan de lo que se está marcando ───────────────────
     //
