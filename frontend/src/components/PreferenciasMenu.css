@@ -44,7 +44,7 @@
    ritmo tipográfico de las notas. Todo con tokens (variables.css). */
 
 ion-menu {
-    --width: min(420px, 88vw);
+    --width: min(360px, 84vw);
 }
 
 ion-menu::part(container) {

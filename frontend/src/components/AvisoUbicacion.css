@@ -63,14 +63,23 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.45rem;
-    margin: 0.9rem 0 0;
+    gap: 0.35rem;
+    /* Aire ARRIBA y ABAJO. Los botones quedaban pegados al párrafo de encima y
+       a la nota de debajo: se leía todo como un bloque, sin separar lo que se
+       cuenta de lo que se puede hacer. */
+    margin: 0.85rem 0 0;
+}
+
+.aviso-ubicacion__acciones {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    margin: 0.7rem 0 0;
 }
 
 .aviso-ubicacion__acciones ion-button {
     margin: 0;
-    --border-radius: 999px;
-    min-height: 2.2rem;
     --background: transparent;
     --background-hover: transparent;
     --background-activated: transparent;
@@ -80,10 +89,10 @@
     --color-activated: var(--ion-color-primary);
     --color-focused: var(--ion-color-primary);
     --box-shadow: none;
-    --ripple-color: transparent;
+    --border-radius: 0;
+    --padding-start: 0.5rem;
+    --padding-end: 0.5rem;
     box-shadow: none;
-    transform: none;
-    transition: none;
 }
 
 .aviso-ubicacion__acciones ion-button::part(native),
@@ -98,41 +107,7 @@
     box-shadow: none !important;
     transform: none !important;
     filter: none !important;
-    border: 0 !important;
-    opacity: 1 !important;
-    transition: none !important;
-}
-
-.aviso-ubicacion__acciones ion-button[fill="solid"] {
-    --background: var(--ion-color-primary);
-    --background-hover: var(--ion-color-primary);
-    --background-activated: var(--ion-color-primary);
-    --background-focused: var(--ion-color-primary);
-    --color: var(--ion-color-primary-contrast);
-    --color-hover: var(--ion-color-primary-contrast);
-    --color-activated: var(--ion-color-primary-contrast);
-    --color-focused: var(--ion-color-primary-contrast);
-    --box-shadow: none;
-    --ripple-color: transparent;
-    box-shadow: none;
-    transition: none;
-}
-
-.aviso-ubicacion__acciones ion-button[fill="solid"]::part(native),
-.aviso-ubicacion__acciones ion-button[fill="solid"]:hover::part(native),
-.aviso-ubicacion__acciones ion-button[fill="solid"]:focus-visible::part(native),
-.aviso-ubicacion__acciones ion-button[fill="solid"]:active::part(native),
-.aviso-ubicacion__acciones ion-button[fill="solid"]:hover,
-.aviso-ubicacion__acciones ion-button[fill="solid"]:focus-visible,
-.aviso-ubicacion__acciones ion-button[fill="solid"]:active {
-    background: var(--ion-color-primary) !important;
-    color: var(--ion-color-primary-contrast) !important;
-    box-shadow: none !important;
-    transform: none !important;
-    filter: none !important;
-    border: 0 !important;
-    opacity: 1 !important;
-    transition: none !important;
+    border-radius: 0 !important;
 }
 
 /* Nota al pie: icono y texto alineados por arriba. Antes era un `IonItem`, que
@@ -143,32 +118,28 @@
     grid-template-columns: auto 1fr;
     gap: 0.45rem;
     align-items: start;
-    margin-top: 0.8rem;
-    padding-top: 0.7rem;
-    border-top: 1px solid rgba(148, 163, 184, 0.25);
+    margin-top: 0.75rem;
     font-size: 0.78rem;
-    line-height: 1.4;
+    line-height: 1.35;
     color: var(--text-muted);
 }
 
 .aviso-ubicacion__pie ion-icon {
     font-size: 1rem;
     margin-top: 0.1rem;
-    color: var(--ion-color-primary);
+    color: var(--text-muted);
 }
 
 .aviso-ubicacion__titulo {
     margin: 0 0 0.3rem;
-    font-size: 1.04rem;
-    line-height: 1.25;
-    font-weight: 800;
-    letter-spacing: -0.02em;
+    font-size: 0.98rem;
+    font-weight: 700;
     color: var(--text-strong);
 }
 
 .aviso-ubicacion__cuerpo {
     margin: 0;
-    font-size: 0.9rem;
+    font-size: 0.85rem;
     line-height: 1.45;
     color: var(--text-secondary);
     white-space: normal;
@@ -198,74 +169,45 @@
    El `top` se compone con la altura real de la barra de Ionic más el área
    segura, para quedar JUSTO debajo y no encima de ella ni flotando en medio. */
 .aviso-ubicacion {
-    position: relative;
-    z-index: 25;
+    position: sticky;
+    top: 0;
+    z-index: 30;
     width: 100%;
     padding: 0;
-    margin: 0 0 0.5rem;
-    pointer-events: none;
-    display: grid;
-    grid-template-rows: 1fr;
-    background: transparent;
-    border: 0;
-    transition: grid-template-rows var(--lq-dur-out, 0.32s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1));
+    margin: 0;
+    display: block;
+    grid-template-rows: none;
+    transition: transform var(--lq-dur-out, 0.32s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1));
 }
 
-/* Solo la tarjeta recibe toques; el resto de la franja deja pasar. Sin esto, la
-   banda invisible de lado a lado se comía los clics de lo que hay debajo. */
-.aviso-ubicacion ion-card {
+.aviso-ubicacion__banner {
+    position: relative;
     pointer-events: auto;
+    width: 100%;
+    background: rgba(255, 255, 255, 0.18);
+    backdrop-filter: blur(18px) saturate(180%);
+    -webkit-backdrop-filter: blur(18px) saturate(180%);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    box-shadow: none;
+    padding: 0.7rem 0;
+}
+
+.aviso-ubicacion__content {
     width: 100%;
     max-width: none;
     margin: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface-solid);
-    box-shadow: var(--shadow-xs);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    --background: var(--surface-solid);
-    --background-hover: var(--surface-solid);
-    --background-activated: var(--surface-solid);
-    --background-focused: var(--surface-solid);
-    --box-shadow: none;
-    --ripple-color: transparent;
+    padding: 0 1rem;
 }
 
-.aviso-ubicacion ion-card::part(card),
-.aviso-ubicacion ion-card::part(container),
-.aviso-ubicacion ion-card:hover::part(card),
-.aviso-ubicacion ion-card:focus-within::part(card),
-.aviso-ubicacion ion-card:active::part(card),
-.aviso-ubicacion ion-card:hover,
-.aviso-ubicacion ion-card:focus-within,
-.aviso-ubicacion ion-card:active {
-    background: var(--surface-solid) !important;
-    box-shadow: var(--shadow-xs) !important;
-    transform: none !important;
-    filter: none !important;
-    border: 1px solid var(--border) !important;
-    opacity: 1 !important;
-    transition: none !important;
-}
-
-.aviso-ubicacion ion-card::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 1px;
-    background: var(--border-light);
-}
-
-.aviso-ubicacion ion-card-content {
-    padding: 0.75rem 1rem 0.85rem;
+html.dark .aviso-ubicacion__banner {
+    background: rgba(15, 23, 42, 0.18);
+    border-bottom-color: rgba(148, 163, 184, 0.2);
 }
 
 /* Con el armazón ancho hay un raíl de 72px a la izquierda: la franja arranca
    después, o el banner quedaría montado encima de la navegación. */
 html.armazon-ancho .aviso-ubicacion {
-    width: calc(100% - 72px);
-    margin-left: 72px;
+    inset-inline-start: 72px;
 }
 
 .aviso-ubicacion > * {
@@ -273,11 +215,12 @@ html.armazon-ancho .aviso-ubicacion {
     min-height: 0;
     opacity: 1;
     filter: blur(0);
-    transform: none;
+    transform: scale(1);
     transform-origin: top center;
     transition:
         opacity var(--lq-dur-out, 0.32s) ease,
-        filter var(--lq-dur-out, 0.32s) ease;
+        filter var(--lq-dur-out, 0.32s) ease,
+        transform var(--lq-dur-out, 0.32s) ease;
 }
 
 /* Saliendo: se encoge, se desenfoca y se apaga. Al estar fuera del layout no
@@ -290,7 +233,7 @@ html.armazon-ancho .aviso-ubicacion {
 .aviso-ubicacion--saliendo > * {
     opacity: 0;
     filter: blur(4px);
-    transform: none;
+    transform: scale(0.97);
 }
 
 @media (prefers-reduced-motion: reduce) {

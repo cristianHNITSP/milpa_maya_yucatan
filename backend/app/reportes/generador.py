@@ -274,6 +274,20 @@ def _grafica_barras(valores, etiquetas, ancho, alto, titulo, color=VERDE):
 # Cómo se llama cada juego de supuestos para quien no lo calculó, y qué
 # supone. 'neutro' y 'estudio' son los nombres internos y no dicen nada.
 # Cómo se dice de dónde salió la profundidad, sin jerga.
+# Qué es cada renglón del costo, dicho para quien no lo calculó. El orden
+# es el de la tabla.
+_CONCEPTOS_COSTO = [
+    ("bomba_mxn", "Bomba", "La que sube el agua del pozo"),
+    ("paneles_mxn", "Paneles solares", "Todos los del arreglo, no uno"),
+    ("controlador_mxn", "Controlador", "Gobierna la bomba con la luz que hay"),
+    ("tuberia_mxn", "Tubería de conducción",
+     "Del pozo hasta la parcela"),
+    ("distribucion_mxn", "Emisores de riego",
+     "Aspersores o cinta de goteo, y lo que los reparte"),
+    ("montaje_mxn", "Estructura de los paneles",
+     "El riel que los sostiene, para que no queden en el suelo"),
+]
+
 _ORIGEN_PROFUNDIDAD = {
     "medido": "Medido en este pozo",
     "interpolado": "Estimado de pozos cercanos (CONAGUA)",
@@ -531,28 +545,70 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
     if donde_comprar:
         hist.append(KeepTogether([
             Paragraph("4.4 Dónde comprarlo", est["seccion"]),
-            _tabla([["Pieza", "Tienda", "Precio", "Cómo llegar"]] + donde_comprar,
+            Paragraph(
+                "Tiendas donde consta que se consigue cada pieza de las "
+                "elegidas. No son recomendaciones ni hay acuerdo con "
+                "ninguna: es dónde se encontró el equipo al armar el "
+                "catálogo, para que usted no tenga que buscarlo.",
+                est["cuerpo"]),
+            Spacer(1, 4),
+            _tabla([["Pieza", "Tienda", "Precio en tienda", "Cómo llegar"]]
+                   + donde_comprar,
                    [2.6, 3.4, 2.4, 8.1], {2: "RIGHT"}),
             Spacer(1, 6),
+            # La distinción que faltaba, y que hacía dudar del cálculo
+            # entero: «si esta tienda no tiene precio, ¿de dónde salieron
+            # los $4,500 del controlador?».
             Paragraph(
-                "Precios y existencias del día del cálculo. Cambian, y una "
-                "tienda puede quedarse sin el equipo: confírmelo antes de ir. "
-                "Donde no hay precio es que la tienda no lo publica y hay que "
-                "preguntarlo.", est["nota"]),
+                "<b>El precio de esta tabla es el de la tienda; el del costo "
+                "de arriba es el del catálogo.</b> Donde dice Sin dato es que "
+                "esa tienda no lo publica en línea y hay que preguntarlo, no "
+                "que el equipo no tenga precio: el que se usó para calcular "
+                "está en la sección 4, junto a cada equipo. Precios y "
+                "existencias del día del cálculo: cambian, y una tienda puede "
+                "quedarse sin el equipo. Confírmelo antes de ir.",
+                est["nota"]),
         ]))
 
     # ── 5. Costo ────────────────────────────────────────────────────────
     hist.append(Paragraph("5. Costo estimado", est["seccion"]))
-    hist.append(_tabla([
-        ["Concepto", "Monto"],
-        ["Costo total estimado del sistema", _mxn(proyecto.costo_total_mxn)],
-    ], [11, 5.5], {1: "RIGHT"}))
+
+    # ── El DESGLOSE, no solo el total ───────────────────────────────────
+    #
+    # Enseñaba una cifra sola —"Costo total estimado $21,033.94"— y debajo
+    # una nota que decía que ese monto NO incluía tubería ni estructura de
+    # montaje. Era FALSO: los $21,033.94 llevan dentro $720.60 de
+    # conducción, $4,720 de aspersores y cinta, y $2,800 de riel. El
+    # documento se contradecía a sí mismo y hacía pensar que faltaban
+    # miles por gastar.
+    #
+    # Con el desglose delante, cada renglón se puede contrastar con la
+    # sección 4 y la suma deja de ser un acto de fe.
+    costos = getattr(proyecto, "costos", None) or {}
+    if costos:
+        filas_costo = [["Concepto", "Qué es", "Monto"]]
+        for clave, etiqueta, explica in _CONCEPTOS_COSTO:
+            if costos.get(clave) is None:
+                continue
+            filas_costo.append([etiqueta, explica, _mxn(costos[clave])])
+        filas_costo.append(["Total estimado del sistema", "",
+                            _mxn(costos.get("total_mxn", proyecto.costo_total_mxn))])
+        hist.append(_tabla(filas_costo, [4.2, 8.0, 3.0], {2: "RIGHT"},
+                           filas_fuertes=[len(filas_costo) - 1]))
+    else:
+        hist.append(_tabla([
+            ["Concepto", "Monto"],
+            ["Costo total estimado del sistema", _mxn(proyecto.costo_total_mxn)],
+        ], [11, 5.5], {1: "RIGHT"}))
+
     hist.append(Spacer(1, 6))
     hist.append(Paragraph(
         "El monto sale de los precios registrados en el catálogo el día del "
-        "cálculo y <b>no incluye</b> instalación, obra civil, tubería, "
-        "estructura de montaje ni flete. Los precios de tienda cambian: "
-        "confírmelos antes de comprar.", est["nota"]))
+        "cálculo. <b>Sí incluye</b> los materiales de arriba, incluidas la "
+        "tubería de conducción, los emisores de riego y la estructura de los "
+        "paneles. <b>No incluye</b> mano de obra, la perforación o limpieza "
+        "del pozo, cableado eléctrico, cercado ni flete. Los precios de "
+        "tienda cambian: confírmelos antes de comprar.", est["nota"]))
 
     # ── 6. Alcance ──────────────────────────────────────────────────────
     hist.append(Paragraph("6. Alcance de este documento", est["seccion"]))
