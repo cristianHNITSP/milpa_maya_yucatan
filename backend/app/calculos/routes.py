@@ -49,6 +49,44 @@ calculos_bp = Blueprint("calculos", __name__)
 # GET /api/calculos/dimensionar — Simulación al vuelo
 # ─────────────────────────────────────────────────────────────
 
+# ─────────────────────────────────────────────────────────────
+# El tope de proyectos del piloto
+#
+# Se cuenta sobre PROYECTOS y no sobre parcelas a propósito: trazar el
+# terreno es libre —dibujar no cuesta y es lo que engancha— y lo que se
+# acota es dimensionar, que es lo que consume cálculo, documento y
+# revisión.
+#
+# Y se comprueba ANTES de dimensionar, no solo al guardar. Dejar calcular
+# para negarlo al guardar sería lo peor de las dos: el usuario mide su
+# parcela, ve su propuesta, y descubre el límite justo cuando cree haber
+# terminado.
+#
+# Una parcela que YA tiene proyecto no cuenta: redimensionarla reemplaza
+# el suyo, no crea uno nuevo (ver `guardar_proyecto`).
+# ─────────────────────────────────────────────────────────────
+
+def _tope_de_proyectos(usuario_id, parcela_id):
+    """`None` si cabe; si no, la respuesta 409 lista para devolver."""
+    from app.data import MAX_PROYECTOS_POR_USUARIO
+    from app.calculos.models import ProyectoDimensionamiento as _P
+    q = _P.query.filter(_P.usuario_id == int(usuario_id),
+                        _P.deleted_at.is_(None))
+    usados = q.count()
+    if usados < MAX_PROYECTOS_POR_USUARIO:
+        return None
+    if parcela_id is not None and q.filter(_P.parcela_id == parcela_id).first():
+        return None
+    return jsonify({
+        "error": (f"Llegaste al limite de {MAX_PROYECTOS_POR_USUARIO} parcelas "
+                  "dimensionadas del piloto. Elimina alguna para dimensionar "
+                  "otra; el trazo de tus parcelas no se toca."),
+        "codigo": "limite_proyectos",
+        "limite": MAX_PROYECTOS_POR_USUARIO,
+        "usados": usados,
+    }), 409
+
+
 @calculos_bp.get("/dimensionar")
 @jwt_required()
 @check_maintenance
@@ -143,6 +181,12 @@ def dimensionar():
             if (parcela.usuario_id != int(get_jwt_identity())
                     and claims.get("nivel", 0) < NIVEL_ADMIN):
                 return jsonify({"error": "Sin permisos sobre esta parcela"}), 403
+            # El tope se mira AQUÍ y no solo al guardar: enterarse del
+            # límite después de haber visto la propuesta es lo peor de las
+            # dos opciones.
+            tope = _tope_de_proyectos(parcela.usuario_id, parcela_id)
+            if tope is not None:
+                return tope
             de_parcela = contexto_parcela(parcela)
 
         municipio_id = request.args.get("municipio_id", type=int)
@@ -482,6 +526,14 @@ def guardar_proyecto():
     if parcela.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
         return jsonify({"error": "Sin permisos sobre esta parcela"}), 403
 
+    # Otra vez, y no por desconfianza del cliente: entre que se dimensionó y
+    # que se guarda pudo entrar otro proyecto desde otro dispositivo. La
+    # comprobación de `dimensionar` es para no hacer trabajar en balde; esta
+    # es la que de verdad sostiene el límite.
+    tope = _tope_de_proyectos(parcela.usuario_id, parcela_id)
+    if tope is not None:
+        return tope
+
     try:
         # Extraer datos del resultado para persistir
         seleccion = resultado.get("seleccion", {})
@@ -599,6 +651,28 @@ def guardar_proyecto():
 # el teléfono tiene que contar en el ordenador. Con la columna, «sin ver»
 # es una consulta y no hay nada que sincronizar.
 # ─────────────────────────────────────────────────────────────
+
+@calculos_bp.get("/proyectos/limite")
+@jwt_required()
+def limite_proyectos():
+    """Cuántas parcelas dimensionadas caben y cuántas van.
+
+    Existe para que la pantalla pueda DECIRLO antes de que alguien lo
+    intente. Un botón que se niega en el momento de pulsarlo explica el
+    límite tarde; el mismo botón deshabilitado con el motivo al lado lo
+    explica a tiempo.
+    """
+    from app.data import MAX_PROYECTOS_POR_USUARIO
+    identity = int(get_jwt_identity())
+    usados = ProyectoDimensionamiento.query.filter(
+        ProyectoDimensionamiento.usuario_id == identity,
+        ProyectoDimensionamiento.deleted_at.is_(None)).count()
+    return jsonify({
+        "limite": MAX_PROYECTOS_POR_USUARIO,
+        "usados": usados,
+        "restantes": max(0, MAX_PROYECTOS_POR_USUARIO - usados),
+    }), 200
+
 
 @calculos_bp.get("/proyectos/sin-ver")
 @jwt_required()

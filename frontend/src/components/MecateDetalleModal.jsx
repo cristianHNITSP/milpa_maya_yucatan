@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import {
     IonModal,
@@ -51,6 +51,7 @@ import {
     puedeDimensionar,
     dimensionarParcela,
     guardarProyecto,
+    limiteProyectos,
     resultadoAPropuesta,
     resumenClimaticoDe,
 } from '../utils/dimensionamiento';
@@ -110,6 +111,15 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
     const [guardando, setGuardando] = useState(false);
     const [guardado, setGuardado] = useState(false);
     const [error, setError] = useState(null);
+    // Cuántas parcelas dimensionadas caben. El límite lo HACE CUMPLIR el
+    // backend (dos veces: al dimensionar y al guardar); esto es para poder
+    // decirlo a tiempo, porque enterarse al pulsar el botón es enterarse
+    // tarde. `null` mientras no se sabe: en ese hueco no se estorba.
+    const [cupo, setCupo] = useState(null);
+    useEffect(() => {
+        if (!isOpen) return;
+        limiteProyectos().then(setCupo).catch(() => setCupo(null));
+    }, [isOpen]);
 
     if (!parcela) return null;
     // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
@@ -118,6 +128,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
         ? resumenClimaticoDe(resultadoCrudo)
         : { hsp: null, precipitacionMm: null };
     const hectareas = (parcela.areaM2 / 10000).toFixed(2);
+    // Sin cupo SOLO si esta parcela no tiene ya el suyo: redimensionar
+    // reemplaza el proyecto existente, no crea uno nuevo, así que el tope
+    // no debe estorbar a quien solo quiere recalcular lo que ya tenía.
+    const sinCupo = cupo != null && cupo.restantes <= 0 && !parcela.propuesta;
 
     const calcular = async () => {
         setError(null);
@@ -467,13 +481,30 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                                 slot="end"
                                 fill="solid"
                                 size="small"
-                                disabled={calculando || !puedeDimensionar(parcela)}
+                                disabled={calculando || !puedeDimensionar(parcela)
+                                    || sinCupo}
                                 onClick={calcular}
                             >
                                 <IonIcon slot="start" icon={calculatorOutline} />
                                 {calculando ? <IonSpinner name="dots" /> : 'Dimensionar'}
                             </IonButton>
                         </IonItem>
+                        {sinCupo && (
+                            <IonItem lines="none">
+                                <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
+                                <IonLabel className="ion-text-wrap">
+                                    <p>
+                                        Llegaste a las {cupo.limite} parcelas
+                                        dimensionadas del piloto.
+                                    </p>
+                                    <IonNote>
+                                        Elimina el dimensionamiento de otra para
+                                        hacer sitio. El trazo de tus parcelas no
+                                        se toca.
+                                    </IonNote>
+                                </IonLabel>
+                            </IonItem>
+                        )}
                         {!puedeDimensionar(parcela) && (
                             <IonItem lines="none">
                                 <IonIcon slot="start" icon={alertCircleOutline} color="medium" />

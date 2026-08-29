@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
     IonButton,
     IonIcon,
@@ -13,6 +13,7 @@ import { alertCircle, closeOutline, createOutline, timeOutline, refreshOutline }
 import { useIonAlert } from '@ionic/react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { listarVersiones, restaurarVersion, tieneHistorialDeVersiones } from '../utils/catalogoAdmin';
+import { confirmarDescarte } from '../utils/confirmarDescarte';
 import './CatalogoItemPanel.css';
 
 // Cómo se llegó a archivar cada versión, en palabras. 'restauracion' es el
@@ -57,14 +58,32 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
     // Que cambie de ítem lo resuelve el `key` con el que la página monta este
     // componente — sin copiar props a estado en un efecto, que es el patrón que
     // React desaconseja y que dejaba lo escrito del ítem anterior.
-    const [form, setForm] = useState(() => {
-        const inicial = {};
+    const inicial = useMemo(() => {
+        const base = {};
         for (const { clave, tipo } of campos) {
             const valor = item ? item[clave] : undefined;
-            inicial[clave] = tipo === 'toggle' ? (valor ?? false) : (valor ?? '');
+            base[clave] = tipo === 'toggle' ? (valor ?? false) : (valor ?? '');
         }
-        return inicial;
-    });
+        return base;
+    }, [campos, item]);
+    const [form, setForm] = useState(inicial);
+
+    // Si de verdad cambió algo. Comparar contra los valores DE ARRANQUE y no
+    // usar una bandera de "tocó una tecla": escribir una letra y borrarla deja
+    // el formulario igual que estaba, y preguntar ahí por unos cambios que no
+    // existen enseña a la gente a descartar el aviso sin leerlo — y entonces
+    // no sirve el día que sí hay algo que perder.
+    const hayCambios = useMemo(
+        () => campos.some(({ clave }) => String(form[clave] ?? '') !== String(inicial[clave] ?? '')),
+        [campos, form, inicial],
+    );
+
+    // Toda salida pasa por aquí. Sin cambios, cierra sin preguntar: un diálogo
+    // para confirmar que no se pierde nada es solo un obstáculo.
+    const cerrarConAviso = async () => {
+        if (hayCambios && !(await confirmarDescarte())) return;
+        onCerrar();
+    };
     const [guardando, setGuardando] = useState(false);
     const [presentAlert] = useIonAlert();
     // Versiones archivadas del producto. `null` = panel cerrado, aún no se ha
@@ -208,7 +227,7 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
                                 size="small"
                                 className="sin-medallon"
                                 aria-label="Cerrar el formulario"
-                                onClick={onCerrar}
+                                onClick={cerrarConAviso}
                             >
                                 <IonIcon slot="icon-only" icon={closeOutline} />
                             </IonButton>
@@ -234,7 +253,7 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
                             <div className="panel-edicion__acciones">
                                 {soloLectura ? (
                                     <>
-                                        <IonButton fill="clear" size="small" onClick={onCerrar}>Cerrar</IonButton>
+                                        <IonButton fill="clear" size="small" onClick={cerrarConAviso}>Cerrar</IonButton>
                                         {/* Solo con ítem existente: uno que
                                             todavía no se ha guardado no tiene
                                             historial que enseñar. */}
@@ -267,7 +286,14 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
                                         <IonButton
                                             fill="clear"
                                             size="small"
-                                            onClick={() => (item ? setEditando(false) : onCerrar())}
+                                            // "Cancelar" con un ítem existente vuelve a LECTURA,
+                                            // así que también descarta lo escrito: pasa por el
+                                            // mismo aviso que cerrar.
+                                            onClick={async () => {
+                                                if (hayCambios && !(await confirmarDescarte())) return;
+                                                if (item) { setForm(inicial); setEditando(false); }
+                                                else onCerrar();
+                                            }}
                                         >
                                             Cancelar
                                         </IonButton>

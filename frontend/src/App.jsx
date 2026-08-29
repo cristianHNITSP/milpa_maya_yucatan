@@ -11,6 +11,7 @@ import { useAuth } from './context/AuthContext';
 import { rutaInicioPorRol, inicioEsExterno } from './pages/data/perfil.data';
 import { useEffect, useState } from 'react';
 import { onPedidoRegistro } from './utils/accesoInicial';
+import { confirmarDescarte } from './utils/confirmarDescarte';
 
 function App() {
   const { haySesion, cargandoSesion, rol } = useAuth();
@@ -87,7 +88,23 @@ function App() {
   }
 
   return (
-    <IonReactRouter>
+    <IonReactRouter
+      /*
+       * Cómo se pregunta antes de abandonar una pantalla con cambios sin
+       * guardar. Sin esto, React Router usa `window.confirm`: un diálogo que
+       * dibuja el NAVEGADOR, sin nuestro tema, sin respetar la escala de texto
+       * de accesibilidad y con la tipografía del sistema. Es justo lo que §1.5
+       * manda evitar cuando existe el componente de Ionic.
+       *
+       * Va aquí y no en cada pantalla a propósito: así CUALQUIER pantalla que
+       * llame a `history.block` recibe nuestro diálogo, sin tener que
+       * acordarse de nada. React Router pasa el mensaje que devolvió el
+       * bloqueo, así que cada una puede escribir el suyo.
+       */
+      getUserConfirmation={(mensaje, callback) => {
+        confirmarDescarte({ mensaje }).then(callback);
+      }}
+    >
       <PreferenciasMenu />
       <IonRouterOutlet id="main-content">
         <Route render={() => <MainTabs />} />

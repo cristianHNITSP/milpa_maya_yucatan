@@ -58,6 +58,7 @@ import { apiFetch } from '../utils/apiCliente';
 import { municipios as obtenerMunicipios } from '../utils/buscarLugar';
 import { ROLES, TONO_RESUMEN } from './data/perfil.data';
 import './ProfilePage.css';
+import { useHistory } from 'react-router-dom';
 
 // Topes de longitud — mismos que PerfilUpdateSchema (auth/schemas.py),
 // espejo de las columnas reales de `Usuario` (auth/models.py). Sin esto el
@@ -379,6 +380,7 @@ const ProfilePage = () => {
     const inputFoto = useRef(null);
 
     const errores = useMemo(() => validar(form, REGLAS), [form]);
+    const history = useHistory();
     const sucio = useMemo(() => hayCambios(form, original), [form, original]);
     const valido = Object.keys(errores).length === 0;
     const rol = perfil ? (ROLES[perfil.rol] ?? { label: perfil.rol, tono: 'medium' }) : null;
@@ -390,8 +392,22 @@ const ProfilePage = () => {
     const set = (clave) => (e) => setForm((f) => ({ ...f, [clave]: e.detail.value ?? '' }));
     const marcarTocado = (clave) => () => setTocados((t) => ({ ...t, [clave]: true }));
 
-    // Aviso del navegador al recargar/cerrar con cambios sin guardar. En la
-    // navegación interna el aviso lo damos nosotros (botón Descartar).
+    // ── Salir con cambios sin guardar ───────────────────────────────────────
+    //
+    // Dos caminos distintos, y solo uno se puede controlar:
+    //
+    //   · CERRAR O RECARGAR la pestaña: `beforeunload`. El diálogo lo dibuja el
+    //     navegador y no hay forma de sustituirlo — ignora cualquier mensaje
+    //     propio a propósito, para que una página no pueda inventarse un aviso
+    //     del sistema. Se deja porque es lo único que hay ahí.
+    //
+    //   · NAVEGAR DENTRO de la app: `history.block`. Este sí es nuestro. Antes
+    //     no existía: se podía irse a otra pestaña con el formulario a medias y
+    //     los cambios se perdían sin decir nada. El botón "Descartar" avisaba,
+    //     pero solo si te acordabas de pulsarlo.
+    //
+    // El diálogo que sale es el de la app: `getUserConfirmation` está puesto en
+    // el router (App.jsx), así que este bloqueo no dibuja un `window.confirm`.
     useEffect(() => {
         if (!sucio) return undefined;
         const onBeforeUnload = (e) => {
@@ -399,8 +415,14 @@ const ProfilePage = () => {
             e.returnValue = '';
         };
         window.addEventListener('beforeunload', onBeforeUnload);
-        return () => window.removeEventListener('beforeunload', onBeforeUnload);
-    }, [sucio]);
+        const soltarBloqueo = history.block(
+            'Tienes cambios en tu perfil sin guardar. Si sales ahora se perderán.',
+        );
+        return () => {
+            window.removeEventListener('beforeunload', onBeforeUnload);
+            soltarBloqueo();
+        };
+    }, [sucio, history]);
 
     // `passwordConfirm`: solo llega cuando username o correo cambiaron (ver
     // `intentarGuardar`, más abajo) — el backend la exige para esos dos

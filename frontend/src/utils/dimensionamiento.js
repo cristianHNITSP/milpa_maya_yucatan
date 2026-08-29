@@ -197,3 +197,14 @@ export function resumenClimaticoDe(resultado) {
     const precipitacionMm = desglose.reduce((s, r) => s + (r.precipitacion_mm ?? 0), 0) / desglose.length;
     return { hsp: Math.round(hsp * 10) / 10, precipitacionMm: Math.round(precipitacionMm) };
 }
+
+
+/** Cuántas parcelas dimensionadas caben y cuántas van.
+ *
+ *  El número lo da el BACKEND, no `data/limites.js`: la constante local es
+ *  para poder escribir el texto sin esperar a la red, pero el conteo real
+ *  depende de cuántos proyectos tenga el usuario ahora mismo — y eso puede
+ *  haber cambiado desde otro dispositivo. */
+export function limiteProyectos() {
+    return apiFetch('/api/calculos/proyectos/limite');
+}

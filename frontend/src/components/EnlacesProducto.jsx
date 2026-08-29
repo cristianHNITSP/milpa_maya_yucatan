@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { IonButton, IonIcon, IonNote, IonSpinner, useIonAlert } from '@ionic/react';
 import {
@@ -11,6 +11,7 @@ import {
     restaurarEnlace, eliminarEnlacePermanente, historialEnlaces,
 } from '../utils/catalogoAdmin';
 import './EnlacesProducto.css';
+import { confirmarDescarte } from '../utils/confirmarDescarte';
 
 const pesos = (n) => `$${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 2 })}`;
 
@@ -74,7 +75,15 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
         }
     };
 
-    const abrirNuevo = () => { setForm(VACIO); setError(null); setEditando('nuevo'); };
+    // Los valores con los que se abrió el formulario, para saber si de verdad
+    // cambió algo antes de avisar al cerrar. En un ref y no en estado: solo se
+    // consulta al salir, no participa en el render.
+    const inicialRef = useRef(VACIO);
+
+    const abrirNuevo = () => {
+        setForm(VACIO); inicialRef.current = VACIO;
+        setError(null); setEditando('nuevo');
+    };
     const abrirEditar = (e) => {
         setForm({
             tienda: e.tienda ?? '',
@@ -87,8 +96,25 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
             descuento_precio_antes_mxn: e.descuento_precio_antes_mxn ?? '',
             descuento_vigente_hasta: e.descuento_vigente_hasta ?? '',
         });
+        inicialRef.current = {
+            tienda: e.tienda ?? '', url: e.url ?? '', telefono: e.telefono ?? '',
+            precio_mxn: e.precio_mxn ?? '', nota: e.nota ?? '',
+            principal: Boolean(e.principal), descuento_pct: e.descuento_pct ?? '',
+            descuento_precio_antes_mxn: e.descuento_precio_antes_mxn ?? '',
+            descuento_vigente_hasta: e.descuento_vigente_hasta ?? '',
+        };
         setError(null);
         setEditando(e.id);
+    };
+
+    // Cerrar el formulario de tienda pierde lo escrito, así que pasa por el
+    // mismo aviso que el resto de los CRUD. Sin cambios cierra directo.
+    const cerrarFormulario = async () => {
+        const cambio = Object.keys(inicialRef.current).some(
+            (k) => String(form[k] ?? '') !== String(inicialRef.current[k] ?? ''),
+        );
+        if (cambio && !(await confirmarDescarte())) return;
+        setEditando(null);
     };
 
     const guardar = async () => {
@@ -571,7 +597,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                     </label>
                     {error && <p className="enlaces__error" role="alert">{error}</p>}
                     <div className="enlaces__form-acciones">
-                        <IonButton fill="clear" size="small" onClick={() => setEditando(null)}>
+                        <IonButton fill="clear" size="small" onClick={cerrarFormulario}>
                             <IonIcon slot="start" icon={closeOutline} />
                             Cancelar
                         </IonButton>
