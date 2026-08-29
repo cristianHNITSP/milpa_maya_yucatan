@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
     IonCard,
     IonCardHeader,
@@ -6,6 +6,7 @@ import {
     IonCardSubtitle,
     IonCardContent,
     IonBadge,
+    IonSkeletonText,
     IonChip,
     IonButton,
     IonIcon,
@@ -28,10 +29,8 @@ import {
     resizeOutline,
     trashOutline,
 } from 'ionicons/icons';
-import MapView from './MapView';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
-import { mecatesPintados } from '../utils/rejillaMecates';
-import { colorDeCultivoId } from '../utils/cultivos';
+import { miniaturaDe, firmaDeParcela } from '../utils/miniaturasParcela';
 import MecateDetalleModal from './MecateDetalleModal';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
@@ -162,29 +161,33 @@ const MecateCard = ({ parcela }) => {
         ],
     });
 
-    // Un MapView por tarjeta es un contexto WebGL por tarjeta, y el
-    // navegador solo aguanta unos pocos: pasado el tope mata los viejos y
-    // la consola se llena de "WebGL context was lost". Montando solo los
-    // que se ven, el número de contextos deja de crecer con la lista.
-    const [refMapa, mapaVisible] = useVisibleEnPantalla();
+    // ── La vista previa ─────────────────────────────────────────────────
+    //
+    // Ya no hay un mapa por tarjeta. La dibuja UNA sola instancia fuera de
+    // pantalla (components/FabricaMiniaturas.jsx) y aquí se enseña la
+    // imagen: un contexto WebGL en total en vez de uno por tarjeta, y con
+    // terreno y vegetación, que con un mapa por tarjeta era impensable.
+    //
+    // Se pide solo cuando la tarjeta está a la vista: con la lista de diez
+    // en diez, encargar las diez de golpe haría esperar a las dos que se
+    // ven por ocho que no.
+    const [refMapa, mapaVisible] = useVisibleEnPantalla({ unaVez: true });
+    // `undefined` = todavía no se sabe; `null` = se intentó y no salió.
+    // Distinguirlos importa: un esqueleto animado sobre algo que ya falló
+    // dice "espera un poco más" para siempre.
+    const [miniatura, setMiniatura] = useState(undefined);
+    const firma = firmaDeParcela(parcela);
 
-    // ── La vista previa: el ÁREA, no el trazo ───────────────────────────
-    //
-    // Antes era `center={coords} zoom={11}`, y 11 es zoom de MUNICIPIO: se
-    // veía el pueblo y la parcela no aparecía por ninguna parte. Un zoom
-    // fijo no puede servir a la vez a un mecate de 137 m² y a una parcela
-    // de 10 ha, así que se encuadra al polígono.
-    //
-    // Y se enseña sin las esquinas numeradas: los vértices son andamio de
-    // CAPTURA —"aquí empecé", "aquí terminé"— y en una parcela ya guardada
-    // solo tapan lo que de verdad importa, que es la forma, el reparto de
-    // mecates y el riego encima.
-    const vertices = parcela.vertices ?? null;
-    const celdasPintadas = useMemo(
-        () => mecatesPintados(vertices, parcela.celdas,
-                              parcela.rejilla_meta?.expandidas, colorDeCultivoId),
-        [vertices, parcela.celdas, parcela.rejilla_meta],
-    );
+    useEffect(() => {
+        if (!mapaVisible) return undefined;
+        let vigente = true;
+        miniaturaDe(parcela).then((url) => { if (vigente) setMiniatura(url); });
+        return () => { vigente = false; };
+        // Por FIRMA y no por el objeto: `parcela` es nuevo en cada recarga de
+        // la lista aunque no haya cambiado nada, y sin esto se volvería a
+        // pedir la misma miniatura una y otra vez.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [mapaVisible, firma]);
 
     const abrirOpciones = () =>
         presentActionSheet({
@@ -201,27 +204,25 @@ const MecateCard = ({ parcela }) => {
         <IonCard style={{ marginBottom: 22 }}>
             {/* Ubicación de la parcela (mini-mapa) */}
             <div style={mapWrap} ref={refMapa}>
-                {mapaVisible ? (
-                    <MapView
-                        center={parcela.coords}
-                        zoom={11}
-                        // Manda sobre center/zoom cuando hay polígono; los de
-                        // arriba quedan como arranque para el caso raro de una
-                        // parcela sin vértices.
-                        encuadrarA={vertices}
-                        dibujo={vertices}
-                        dibujoCerrado
-                        dibujoSoloArea
-                        celdasPintadas={celdasPintadas}
-                        // Aspersores, cintas, paneles y bomba tal como
-                        // quedaron en el proyecto guardado.
-                        trazadoRiego={parcela.trazado ?? null}
-                        interactive={false}
-                        precipitacionMm={parcela.precipitacionMm}
-                        style={mapStyle}
+                {miniatura ? (
+                    <img
+                        src={miniatura}
+                        alt={`Vista de ${parcela.nombre}`}
+                        style={{ ...mapStyle, width: '100%', height: '100%',
+                                 objectFit: 'cover' }}
                     />
                 ) : (
-                    <div style={mapaEnEspera} aria-hidden="true" />
+                    // Mientras se prepara — y también si no salió: una
+                    // miniatura que falla deja este hueco, no un error. La
+                    // tarjeta sigue diciendo todo lo demás.
+                    <div style={mapaEnEspera} aria-hidden="true">
+                        {mapaVisible && miniatura === undefined && (
+                            <IonSkeletonText
+                                animated
+                                style={{ width: '100%', height: '100%', margin: 0 }}
+                            />
+                        )}
+                    </div>
                 )}
                 <div style={badgeWrap}>
                     <IonBadge color="dark">#{parcela.id.split('-')[1]}</IonBadge>

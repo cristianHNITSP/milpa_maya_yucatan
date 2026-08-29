@@ -1162,6 +1162,9 @@ const MapView = ({
     // Se aplica UNA vez, cuando la caja tiene tamaño de verdad. Ver
     // `dibujoSoloArea` para el porqué de no dibujar las esquinas.
     encuadrarA = null,
+    // Permite leer el lienzo con `toDataURL`. Solo la fábrica de miniaturas
+    // lo enciende — ver el porqué en `canvasContextAttributes`.
+    capturable = false,
     // El trazo ya tiene esquinas suficientes para cerrarse. Marca el primer
     // vértice como diana de cierre y activa el resalte al pasar el puntero.
     dibujoCerrable = false,
@@ -1416,7 +1419,15 @@ const MapView = ({
             // de GPU, pero en un mapa centrado en terreno vale la pena. En
             // MapLibre GL v5 va anidado en canvasContextAttributes, no como
             // opción de nivel superior (ahí se ignora silenciosamente).
-            canvasContextAttributes: { antialias: true },
+            canvasContextAttributes: {
+                antialias: true,
+                // Leer el lienzo con `toDataURL` exige que el navegador NO
+                // deseche el buffer tras pintar. Cuesta rendimiento, así que
+                // solo lo pide quien de verdad va a capturar: la fábrica de
+                // miniaturas (utils/miniaturasParcela.js). El mapa normal
+                // sigue igual.
+                preserveDrawingBuffer: capturable,
+            },
             // Sin el control de atribución de MapLibre: lo sustituye el botón
             // de Créditos de MapPage (components/CreditosMapaModal.jsx). El
             // suyo es un <details> diminuto anclado abajo-izquierda que la
