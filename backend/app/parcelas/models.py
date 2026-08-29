@@ -206,8 +206,11 @@ class Parcela(db.Model):
                                default="reposicion_total",
                                server_default="reposicion_total")
     # Solo aplica con criterio 'auxilio'.
-    fraccion_riego = db.Column(db.Numeric(3, 2), nullable=True)
-    # Geometría del goteo. Con las dos, `fraccion_riego` se calcula en vez
+    # Qué parte del déficit se repone A PROPÓSITO. Es manejo, no física:
+    # la fracción MOJADA (que sale de la geometría de abajo) siempre
+    # aplica en goteo y se multiplica con esta.
+    fraccion_auxilio = db.Column(db.Numeric(3, 2), nullable=True)
+    # Geometría del goteo. Con las dos, la fracción MOJADA se calcula en vez
     # de teclearse — ver calculos/desde_parcela.py::fraccion_mojada.
     separacion_cintas_m = db.Column(db.Numeric(5, 3), nullable=True)
     ancho_mojado_m = db.Column(db.Numeric(5, 3), nullable=True)
@@ -310,7 +313,7 @@ class Parcela(db.Model):
             "ciclo_riego": self.ciclo_riego,
             "fecha_siembra": self.fecha_siembra.isoformat() if self.fecha_siembra else None,
             "criterio_riego": self.criterio_riego,
-            "fraccion_riego": _num(self.fraccion_riego),
+            "fraccion_auxilio": _num(self.fraccion_auxilio),
             "separacion_cintas_m": _num(self.separacion_cintas_m),
             "ancho_mojado_m": _num(self.ancho_mojado_m),
             "longitud_tuberia_m": _num(self.longitud_tuberia_m),

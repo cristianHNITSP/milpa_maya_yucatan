@@ -127,24 +127,31 @@ def contexto(parcela: Parcela) -> dict:
     kc, dominante = kc_ponderado(parcela)
 
     # El criterio: reponer todo el déficit o dar un riego de auxilio. La
-    # fracción solo aplica al segundo; con reposición total es 1.0 aunque
-    # la columna traiga otra cosa, para que un valor viejo no se cuele.
-    fraccion = 1.0
-    origen_fraccion = "reposicion_total"
-    if parcela.criterio_riego == "auxilio":
-        # Si la parcela declara su geometría de riego, la fracción se
-        # CALCULA. Ver `fraccion_mojada`: un número medido con cinta
-        # métrica vale más que uno tecleado.
-        #
-        # Solo en GOTEO: la geometría de cintas no existe en aspersión,
-        # que moja toda la superficie. Aplicarla ahí daría una fracción
-        # menor que 1 sin que nada la justifique.
-        clave_riego = parcela.metodo_riego.clave if parcela.metodo_riego else None
-        medida = fraccion_mojada(parcela) if clave_riego == "goteo" else None
-        if medida is not None:
-            fraccion, origen_fraccion = medida, "geometria"
-        elif parcela.fraccion_riego:
-            fraccion, origen_fraccion = float(parcela.fraccion_riego), "capturada"
+    # ── Dos fracciones que se MULTIPLICAN, no que se sustituyen ────
+    #
+    # La mojada es física: en goteo se moja una franja por cinta y entre
+    # banda y banda el suelo queda seco. Pasa siempre.
+    #
+    # La de auxilio es una decisión: dar a propósito solo parte del
+    # déficit.
+    #
+    # Estaban en un solo campo y condicionadas a `criterio_riego ==
+    # 'auxilio'`, así que el caso más común —reposición total en goteo—
+    # ignoraba la geometría medida y capturarla no servía de nada.
+    clave_riego = parcela.metodo_riego.clave if parcela.metodo_riego else None
+
+    # Solo en GOTEO: en aspersión no hay bandas, se moja todo.
+    mojada = fraccion_mojada(parcela) if clave_riego == "goteo" else None
+
+    auxilio = 1.0
+    if parcela.criterio_riego == "auxilio" and parcela.fraccion_auxilio:
+        auxilio = float(parcela.fraccion_auxilio)
+
+    fraccion = round((mojada if mojada is not None else 1.0) * auxilio, 4)
+    origen_fraccion = "-".join(filter(None, [
+        "geometria" if mojada is not None else None,
+        "auxilio" if auxilio < 1.0 else None,
+    ])) or "reposicion_total"
 
     metodo = parcela.metodo_riego.clave if parcela.metodo_riego else None
 
@@ -181,6 +188,8 @@ def contexto(parcela: Parcela) -> dict:
         "reparto": reparto_por_cultivo(parcela),
         "fraccion_riego": fraccion,
         "origen_fraccion_riego": origen_fraccion,
+        "fraccion_mojada": mojada,
+        "fraccion_auxilio": auxilio,
         "separacion_cintas_m": (float(parcela.separacion_cintas_m)
                                 if parcela.separacion_cintas_m else None),
         "ancho_mojado_m": (float(parcela.ancho_mojado_m)

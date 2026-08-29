@@ -720,3 +720,45 @@ def test_con_ciclos_disjuntos_el_mes_critico_se_mueve(app):
     assert (con_reparto["agronomia"]["mes_critico"]["mes"]
             != solo_dominante["agronomia"]["mes_critico"]["mes"])
     assert con_reparto["supuestos"]["kc"] == "reparto por cultivo (2)"
+
+
+def test_la_fraccion_mojada_y_la_de_auxilio_se_multiplican(app):
+    """Eran un solo campo, y el caso más común no funcionaba.
+
+    En goteo siempre se moja una franja: eso es física y pasa aunque se
+    reponga el déficit entero. Dar solo parte del déficit es otra cosa,
+    una decisión. Con un campo condicionado a `criterio_riego = auxilio`,
+    «reposición total pero en goteo con cintas cada 0.75 m» —que es lo
+    normal— ignoraba la geometría medida.
+    """
+    from app import db
+    from app.parcelas.models import Parcela, MetodoRiego
+    from app.calculos.desde_parcela import contexto
+
+    with app.app_context():
+        parcela = (Parcela.query.filter(Parcela.deleted_at.is_(None))
+                   .filter(Parcela.metodo_riego_id.isnot(None)).first())
+        if parcela is None:
+            pytest.skip("no hay parcela con método de riego en la base")
+        if parcela.metodo_riego.clave != "goteo":
+            parcela.metodo_riego = MetodoRiego.query.filter_by(clave="goteo").first()
+
+        def con(criterio, sep, ancho, auxilio):
+            parcela.criterio_riego = criterio
+            parcela.separacion_cintas_m = sep
+            parcela.ancho_mojado_m = ancho
+            parcela.fraccion_auxilio = auxilio
+            c = contexto(parcela)
+            return c["fraccion_riego"], c["origen_fraccion_riego"]
+
+        try:
+            # Lo que antes se ignoraba: geometría con reposición total.
+            assert con("reposicion_total", 0.75, 0.40, None) == (0.5333, "geometria")
+            # Sin medir sigue siendo reposición entera.
+            assert con("reposicion_total", None, None, None) == (1.0, "reposicion_total")
+            # Auxilio solo, como antes.
+            assert con("auxilio", None, None, 0.6) == (0.6, "auxilio")
+            # Y las dos juntas se MULTIPLICAN.
+            assert con("auxilio", 0.75, 0.40, 0.6) == (0.32, "geometria-auxilio")
+        finally:
+            db.session.rollback()

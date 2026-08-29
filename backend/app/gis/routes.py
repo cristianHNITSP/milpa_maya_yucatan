@@ -314,25 +314,29 @@ def actualizar_parcela(parcela_id: int):
                 "error": "criterio_riego debe ser 'reposicion_total' o 'auxilio'",
             }), 400
         parcela.criterio_riego = criterio
-    if "fraccion_riego" in data:
-        crudo = data.get("fraccion_riego")
+    # `fraccion_riego` se aceptaba con ese nombre; ahora es
+    # `fraccion_auxilio`, porque solo describe el riego de auxilio —la
+    # fracción MOJADA sale de la geometría y se multiplica aparte. Se
+    # admiten los dos nombres para no romper a quien ya integraba.
+    if "fraccion_auxilio" in data or "fraccion_riego" in data:
+        crudo = data.get("fraccion_auxilio", data.get("fraccion_riego"))
         if crudo is None:
-            parcela.fraccion_riego = None
+            parcela.fraccion_auxilio = None
         else:
             try:
                 fraccion = float(crudo)
             except (TypeError, ValueError):
-                return jsonify({"error": "fraccion_riego debe ser un número"}), 400
+                return jsonify({"error": "fraccion_auxilio debe ser un número"}), 400
             if not (0 < fraccion <= 1):
                 return jsonify({
-                    "error": "fraccion_riego va entre 0 y 1: es qué parte del "
+                    "error": "fraccion_auxilio va entre 0 y 1: es qué parte del "
                              "déficit se repone",
                 }), 400
-            parcela.fraccion_riego = fraccion
+            parcela.fraccion_auxilio = fraccion
 
     # ── La geometría del goteo, para no teclear la fracción ────────────
     #
-    # Con estos dos medidos, `fraccion_riego` se CALCULA
+    # Con estos dos medidos, la fracción MOJADA se CALCULA
     # (calculos/desde_parcela.py::fraccion_mojada) y lo capturado a mano
     # deja de usarse. Es el parámetro más sensible del modelo: el que
     # reconcilia nuestro resultado con el informe de Valladolid. Un número
