@@ -222,31 +222,79 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
     }
 
 
+def _esquina_para_el_equipo(parcela):
+    """El vértice más cercano al centroide del trazo, o `None`.
+
+    Una ESQUINA y no el centro: el equipo se planta en el borde del
+    terreno —donde llega el camino y donde no estorba a la siembra—, no en
+    mitad de la parcela. Y de las esquinas, la más cercana al centro es la
+    que menos conducción pide en promedio hacia cualquier punto.
+
+    Es una propuesta, no un dato. Quien la consume la marca como
+    `supuesto` para que se pueda corregir.
+    """
+    from sqlalchemy import text
+    fila = db.session.execute(text(
+        "SELECT ST_AsText(ST_ClosestPoint("
+        "         ST_Points(geom::geometry),"
+        "         ST_Centroid(geom::geometry)))"
+        "  FROM parcelas.parcela WHERE id = :i"), {"i": parcela.id}).first()
+    if not fila or not fila[0]:
+        return None
+    # 'POINT(-89.3 20.2)' -> (-89.3, 20.2)
+    try:
+        crudo = fila[0].replace("POINT(", "").rstrip(")")
+        lng, lat = (float(v) for v in crudo.split())
+    except (ValueError, AttributeError):
+        return None
+    return lng, lat
+
+
 def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
                    panel: dict | None) -> dict | None:
     """Bomba, controlador, arreglo y estructura, plantados en el pozo.
 
-    Devuelve None si la parcela no ha marcado dónde va el equipo. Es un
-    hueco declarado y no un supuesto: colocar una bomba en el centroide
-    porque «algún lado tenía que ser» pondría el pozo donde no está y
-    nadie lo notaría al mirar el mapa.
+    ── Cuando nadie ha marcado el pozo ─────────────────────────────────
+
+    Antes devolvía None y punto. El razonamiento era bueno —poner la bomba
+    en el centroide porque «algún lado tenía que ser» la pondría donde no
+    está y nadie lo notaría— pero la consecuencia no: como marcar el punto
+    solo se podía por API, NADIE lo marcaba nunca, así que el equipo no
+    aparecía en el mapa de ninguna parcela. Un hueco declarado que nadie
+    puede rellenar es un hueco a secas.
+
+    Ahora se PROPONE el vértice más cercano al centroide —una esquina del
+    terreno, que es donde de verdad se suele poner— y se marca con
+    `origen: "supuesto"`. La pantalla lo dice y deja moverlo; en cuanto
+    alguien lo mueve pasa a `"marcado"` y manda su punto. Ver que el
+    equipo está en el sitio equivocado es lo que hace que se corrija;
+    no ver nada, no.
 
     Los paneles se reparten en una fila junto al controlador, separados
     por el ancho del módulo — es como se montan de verdad, uno junto a
     otro sobre el mismo riel.
     """
-    if parcela.punto_equipo is None:
-        return None
-    # Se lee con SQL y no con `to_shape` sobre el atributo: recién
-    # asignado todavía es la cadena EWKT y no una geometría, y ahí
-    # `to_shape` revienta. Postgres siempre devuelve el punto.
-    from sqlalchemy import text
-    fila = db.session.execute(text(
-        "SELECT ST_X(punto_equipo::geometry), ST_Y(punto_equipo::geometry) "
-        "  FROM parcelas.parcela WHERE id = :i"), {"i": parcela.id}).first()
-    if not fila or fila[0] is None:
-        return None
-    lng0, lat0 = float(fila[0]), float(fila[1])
+    origen_punto = "marcado"
+    lng0 = lat0 = None
+
+    if parcela.punto_equipo is not None:
+        # Se lee con SQL y no con `to_shape` sobre el atributo: recién
+        # asignado todavía es la cadena EWKT y no una geometría, y ahí
+        # `to_shape` revienta. Postgres siempre devuelve el punto.
+        from sqlalchemy import text
+        fila = db.session.execute(text(
+            "SELECT ST_X(punto_equipo::geometry), ST_Y(punto_equipo::geometry) "
+            "  FROM parcelas.parcela WHERE id = :i"), {"i": parcela.id}).first()
+        if fila and fila[0] is not None:
+            lng0, lat0 = float(fila[0]), float(fila[1])
+
+    if lng0 is None:
+        propuesto = _esquina_para_el_equipo(parcela)
+        if propuesto is None:
+            return None
+        lng0, lat0 = propuesto
+        origen_punto = "supuesto"
+
     _, m_lng = metros_por_grado(lat0)
 
     features = [
@@ -291,4 +339,10 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
                            .get("perfil", {}).get("modelo")},
         })
 
-    return {"type": "FeatureCollection", "features": features}
+    # `origen` en CADA pieza: la pantalla necesita saber si puede fiarse
+    # de dónde está el equipo, y las piezas se consumen sueltas.
+    for f in features:
+        f["properties"]["origen_punto"] = origen_punto
+
+    return {"type": "FeatureCollection", "features": features,
+            "origen_punto": origen_punto}
