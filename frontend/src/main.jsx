@@ -1,4 +1,5 @@
 import { StrictMode } from 'react'
+import { limpiarClavesRetiradas } from './utils/limpiezaLocal';
 import { createRoot } from 'react-dom/client'
 import { IonApp, setupIonicReact } from '@ionic/react'
 
@@ -112,6 +113,9 @@ setupIonicReact({
 // El armazón (raíl o barra inferior) se decide aquí, no con una media query:
 // ver utils/armazon.js. Antes de montar, para que el primer pintado ya salga bien.
 vigilarArmazon()
+
+// Se van las claves que la aplicación dejó de usar. Ver el módulo.
+limpiarClavesRetiradas();
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

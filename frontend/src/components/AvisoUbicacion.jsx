@@ -38,14 +38,6 @@ import { useIonRouter } from '@ionic/react';
  * cambiarlo. Tratarlos igual deja al usuario pulsando un botón que no
  * responde.
  */
-// Quién ya dijo "ahora no". En `localStorage` y no en el estado del
-// componente: la tarjeta se monta de nuevo en cada visita a la pantalla, así
-// que un estado local la hacía reaparecer una y otra vez aunque acabaras de
-// descartarla. Reportado: "no veo que sea persistente en las demás visitas".
-//
-// No es para siempre: se guarda CUÁNDO se descartó y vuelve a ofrecerse pasada
-// una semana. Quien dijo "ahora no" no dijo "nunca", y sin ubicación el mapa se
-// abre en el estado entero cada vez, que es peor servicio.
 // Dónde tiene sentido pedir la ubicación: solo donde CAMBIA lo que se ve.
 //   · Mis Parcelas — desde ahí se traza una parcela nueva.
 //   · Mi Resumen   — la pestaña de clima es la de tu zona.
@@ -57,17 +49,19 @@ import { useIonRouter } from '@ionic/react';
 // en el navegador queda pegado al sitio y ya solo se deshace desde los ajustes.
 const RUTAS_CON_AVISO = ['/parcelas', '/miresumen', '/perfil'];
 
-const CLAVE_POSPUESTO = 'simdes:ubicacion-pospuesta';
-const DIAS_SILENCIO = 7;
-
-function estaPospuesto() {
-    try {
-        const t = Number(localStorage.getItem(CLAVE_POSPUESTO));
-        return Number.isFinite(t) && Date.now() - t < DIAS_SILENCIO * 864e5;
-    } catch {
-        return false;
-    }
-}
+// ── SIN marcas guardadas ────────────────────────────────────────────────────
+//
+// Aquí había un "ahora no" que se apuntaba en el navegador y silenciaba el
+// aviso una semana. Estorbaba, y por lo mismo que estorba cualquier copia de
+// un estado que ya existe en otro sitio: la verdad de si hace falta pedir la
+// ubicación es si el perfil tiene MUNICIPIO, y eso vive en la base. La marca
+// contradecía ese dato —seguía callando un aviso que había vuelto a hacer
+// falta— y encima había que acordarse de borrarla a mano en cada cambio.
+//
+// Ahora se mira el dato y ya. "Ahora no" sigue existiendo, pero solo cierra
+// la tarjeta EN ESTA VISITA: al volver a entrar, si el municipio sigue sin
+// ponerse, el aviso vuelve — porque sigue haciendo falta. Y en cuanto se
+// pone, se va solo sin que nadie apunte nada.
 
 const AvisoUbicacion = () => {
     const { pathname } = useLocation();
@@ -135,26 +129,17 @@ const AvisoUbicacion = () => {
     // Para que el municipio recién guardado se vea sin recargar: el perfil
     // está en contexto y otras pantallas lo leen.
     const { actualizarPerfil, perfil } = useAuth();
-    const [oculto, setOculto] = useState(estaPospuesto);
+    // Cerrado en esta visita. No se guarda: ver la nota de arriba.
+    const [oculto, setOculto] = useState(false);
 
     // Fase de salida: la tarjeta sigue montada mientras se encoge, y solo
     // entonces se desmonta. Sin esto no hay nada que animar — desaparecer del
     // árbol es instantáneo por definición.
     const [saliendo, setSaliendo] = useState(false);
 
-    // ── Quedarse sin municipio vuelve a hacer falta el aviso ────────────
-    //
-    // Si el usuario borra su municipio, la tarjeta tiene que volver: hay otra
-    // vez algo que ofrecer. Y no volvía por dos motivos a la vez — el "ahora
-    // no" silencia una semana y se leía UNA sola vez al montar, así que un
-    // aplazamiento de hace tres días tapaba un aviso que había vuelto a hacer
-    // falta por una acción de ahora mismo.
-    //
-    // El aplazamiento se borra, no solo se ignora: si no, al cambiar de
-    // pantalla el componente se monta de nuevo, vuelve a leer la marca vieja
-    // y se esconde otra vez.
-    //
-    // Solo en la transición de TENER a NO TENER. Al arrancar, `perfil` es
+    // Quedarse sin municipio vuelve a hacer falta el aviso, y basta con que
+    // la tarjeta deje de estar cerrada: no hay ninguna marca que borrar.
+    // Solo en la transición de TENER a NO TENER — al arrancar, `perfil` es
     // nulo un instante y eso no es que nadie haya borrado nada.
     const teniaMunicipioRef = useRef(null);
     useEffect(() => {
@@ -162,20 +147,16 @@ const AvisoUbicacion = () => {
         const antes = teniaMunicipioRef.current;
         teniaMunicipioRef.current = ahora;
         if (antes && !ahora) {
-            try {
-                localStorage.removeItem(CLAVE_POSPUESTO);
-            } catch { /* modo privado: basta con enseñarlo en esta sesión */ }
             setOculto(false);
             setSaliendo(false);
         }
     }, [perfil?.municipio_id]);
 
     const posponer = () => {
-        try {
-            localStorage.setItem(CLAVE_POSPUESTO, String(Date.now()));
-        } catch { /* modo privado: al menos se oculta en esta sesión */ }
         setSaliendo(true);
-        setTimeout(() => setOculto(true), 320); // el mismo tiempo que la transición
+        // El mismo tiempo que la transición: la tarjeta se encoge y solo
+        // entonces se desmonta.
+        setTimeout(() => setOculto(true), 320);
     };
 
     // `null` = todavía consultando. Nada de esqueletos aquí: es una tarjeta

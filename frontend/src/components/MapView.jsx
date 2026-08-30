@@ -12,7 +12,7 @@ import {
 import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
 import { IonIcon } from '@ionic/react';
 import { alertCircleOutline } from 'ionicons/icons';
-import { webglDisponible, MOTIVO_SIN_MAPA } from '../utils/webglDisponible';
+import { webglDisponible, marcarSinWebgl, MOTIVO_SIN_MAPA } from '../utils/webglDisponible';
 import './MapViewSinWebgl.css';
 import { edificiosUrl, callesUrl, aguaUrl, humedalUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
 import { registrarProtocoloHibrido, HYBRID_DEM_TILES } from '../utils/relieveHybrid';
@@ -1517,6 +1517,10 @@ const MapView = ({
             // otro mapa se llevó el último disponible, el controlador se cayó.
             // Se degrada igual que arriba en vez de tumbar la pantalla.
             console.warn('[mapa] no se pudo crear:', e);
+            // Y que lo sepan los demás: la fábrica de miniaturas y el mapa del
+            // detalle no tienen por qué repetir un intento que ya se sabe
+            // perdido. Ver utils/webglDisponible.js.
+            marcarSinWebgl();
             // Marcar el fallo es justo para lo que sirve el estado, y aquí no
             // hay cascada: pasa una vez, en la rama de error, y lo único que
             // provoca es pintar el aviso en lugar del lienzo.
