@@ -3207,7 +3207,7 @@ const MapView = ({
         if (!map) return;
 
         const IDS = ['riego-lineas-halo', 'riego-lineas',
-                     'riego-cableado', 'riego-tuberia',
+                     'riego-cableado-halo', 'riego-cableado', 'riego-tuberia',
                      'riego-gotas-lejos', 'riego-gotas', 'riego-emisores-lejos',
                      'riego-emisores', 'riego-equipo'];
         const quitar = () => {
@@ -3411,6 +3411,20 @@ const MapView = ({
             // calculos/trazado.py::sprites_equipo): dibujarlas aquí sería
             // repetir el reparto de las piezas y que las dos copias se
             // separaran con el primer cambio.
+            // El halo va DEBAJO: un trazo oscuro sobre la foto del terreno se
+            // pierde, y con el filo claro se lee sobre cualquier fondo. Es el
+            // mismo recurso que usan las líneas de riego.
+            map.addLayer({
+                id: 'riego-cableado-halo', type: 'line', source: 'riego-equipo-src',
+                filter: ['in', ['get', 'tipo'],
+                         ['literal', ['cable_cc', 'cable_bomba', 'tuberia']]],
+                paint: {
+                    'line-color': RIEGO_HALO,
+                    'line-width': ['interpolate', ['linear'], ['zoom'],
+                                   14, 4.5, 19, 8.0],
+                    'line-opacity': 0.85,
+                },
+            });
             map.addLayer({
                 id: 'riego-tuberia', type: 'line', source: 'riego-equipo-src',
                 filter: ['==', ['get', 'tipo'], 'tuberia'],
@@ -3428,14 +3442,17 @@ const MapView = ({
                 filter: ['in', ['get', 'tipo'],
                          ['literal', ['cable_cc', 'cable_bomba']]],
                 paint: {
+                    // Más grueso y con halo: a 1.2 px sobre terreno satelital
+                    // el cable no se veía —"apenas se ve"—, y es lo que dice
+                    // que las piezas están conectadas.
                     'line-color': RIEGO_TINTA,
                     'line-width': ['interpolate', ['linear'], ['zoom'],
-                                   14, 1.2, 19, 2.6],
+                                   14, 2.2, 19, 4.0],
                     // Discontinua: es corriente, no agua. Que se
                     // distingan de un vistazo importa — una se entierra en
                     // zanja y la otra va por bandeja.
                     'line-dasharray': [2, 1.6],
-                    'line-opacity': 0.9,
+                    'line-opacity': 1,
                 },
             });
             map.addLayer({

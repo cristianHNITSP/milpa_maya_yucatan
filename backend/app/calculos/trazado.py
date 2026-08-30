@@ -285,6 +285,27 @@ def _punto_de_entrada(parcela, lng: float, lat: float):
     return [float(fila[0]), float(fila[1])]
 
 
+def _direccion_hacia_fuera(parcela, lng: float, lat: float):
+    """Hacia dónde se aleja del terreno, desde un punto de su borde.
+
+    Un vector unitario que apunta del centroide al punto: siguiéndolo se sale
+    de la parcela. Sirve para plantar el equipo FUERA, que es donde va.
+    """
+    from sqlalchemy import text
+    fila = db.session.execute(text(
+        "SELECT ST_X(c), ST_Y(c) FROM ("
+        "  SELECT ST_Centroid(geom::geometry) AS c"
+        "    FROM parcelas.parcela WHERE id = :i) q"), {"i": parcela.id}).first()
+    if not fila or fila[0] is None:
+        return 1.0, 0.0
+    dx, dy = lng - float(fila[0]), lat - float(fila[1])
+    largo = math.hypot(dx, dy)
+    # Punto y centroide coincidentes: no hay dirección, se usa el este.
+    if largo < 1e-12:
+        return 1.0, 0.0
+    return dx / largo, dy / largo
+
+
 def _esquina_para_el_equipo(parcela):
     """El vértice más cercano al centroide del trazo, o `None`.
 
@@ -385,14 +406,14 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
     SEPARACION_ARREGLO_M = 16.0
     HUECO_ENTRE_MODULOS_M = 1.6
 
-    def al_este(metros, norte=0.0):
+    def afuera(metros, norte=0.0):
         return [lng0 + metros / m_lng, lat0 + norte / m_lat]
 
     _, m_lat = metros_por_grado(lat0)          # para el desplazamiento N-S
     m_lat = m_lat if m_lat else 111_320.0
 
     bomba = [lng0, lat0]
-    ctrl_xy = al_este(SEPARACION_CONTROLADOR_M)
+    ctrl_xy = afuera(SEPARACION_CONTROLADOR_M)
 
     features = [
         {"type": "Feature",
@@ -417,7 +438,7 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
     # Centrada en el eje: con dos módulos, uno a cada lado del centro del
     # arreglo, en vez de crecer siempre hacia un lado.
     x0 = SEPARACION_ARREGLO_M - (n - 1) * paso_m / 2 if n else SEPARACION_ARREGLO_M
-    paneles_xy = [al_este(x0 + i * paso_m) for i in range(n)]
+    paneles_xy = [afuera(x0 + i * paso_m) for i in range(n)]
 
     for i, xy in enumerate(paneles_xy):
         features.append({
@@ -437,7 +458,7 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
         features.append({
             "type": "Feature",
             "geometry": {"type": "Point",
-                         "coordinates": al_este(SEPARACION_ARREGLO_M)},
+                         "coordinates": afuera(SEPARACION_ARREGLO_M)},
             "properties": {"tipo": "estructura",
                            "etiqueta": (seleccion.get("estructura") or {})
                            .get("perfil", {}).get("modelo")},
