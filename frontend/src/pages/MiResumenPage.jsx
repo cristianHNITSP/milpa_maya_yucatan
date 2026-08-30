@@ -5,6 +5,7 @@ import { usePaginaLocal } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
 import { avisarResultadoMasivo } from '../utils/accionMasiva';
+import PanelDeSegmento from '../components/PanelDeSegmento';
 import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
 import {
     IonAvatar,
@@ -677,6 +678,10 @@ const MiResumenPage = () => {
         ...(puedeAdministrar ? [{ value: 'alertas', label: 'Alertas', icon: alertCircleOutline }] : []),
     ];
 
+    // El orden sale de los propios SEGMENTOS para que no puedan discrepar de
+    // lo que se ve en pantalla.
+    const ordenSegmentos = SEGMENTOS.map((x) => x.value);
+
     // Mismo criterio que ProfilePage.jsx/PreferenciasMenu.jsx: el rol no es
     // información de interés para quien traza sus propias parcelas.
     const mostrarRol = perfil && perfil.rol !== 'agricultor';
@@ -755,699 +760,706 @@ const MiResumenPage = () => {
                 cargando el segmento en vez de la pantalla. */}
 
             {/* Resumen: KPIs de dimensionamiento + proyectos por estado */}
-            {segmento === 'resumen' && (
-                cargando ? (
-                    <>
-                        <SkeletonKpis count={4} />
-                        <SkeletonList title="Mis proyectos" rows={3} />
-                    </>
-                ) : (
-                    <>
-                        <IonGrid style={kpiGridStyle}>
-                            <IonRow className="lq-stagger">
-                                <IonCol size="6" style={kpiColStyle}>
-                                    <KpiCard icon={leafOutline} color="success" value={totalParcelas} label="Parcelas" />
-                                </IonCol>
-                                <IonCol size="6" style={kpiColStyle}>
-                                    <KpiCard icon={leafOutline} color="primary" value={superficieHa.toFixed(1)} unit="ha" label="Superficie total" />
-                                </IonCol>
-                                <IonCol size="6" style={kpiColStyle}>
-                                    <KpiCard icon={flashOutline} color="warning" value={potenciaTotal.toFixed(1)} unit="kWp" label="Potencia propuesta" />
-                                </IonCol>
-                                <IonCol size="6" style={kpiColStyle}>
-                                    <KpiCard icon={cashOutline} color="success" value={`$${(inversionTotal / 1000).toFixed(0)}k`} unit="MXN" label="Inversión estimada" />
-                                </IonCol>
-                            </IonRow>
-                        </IonGrid>
+            {/* Solo el contenido de la pestaña se mueve al cambiar, igual
+                que en Administración: los indicadores de arriba y la barra
+                de pestañas se quedan. Estaba en una pantalla y no en la
+                otra, y dos pantallas con pestañas que se comportan distinto
+                se notan. Ver components/PanelDeSegmento.jsx. */}
+            <PanelDeSegmento valor={segmento} orden={ordenSegmentos}>
+                {segmento === 'resumen' && (
+                    cargando ? (
+                        <>
+                            <SkeletonKpis count={4} />
+                            <SkeletonList title="Mis proyectos" rows={3} />
+                        </>
+                    ) : (
+                        <>
+                            <IonGrid style={kpiGridStyle}>
+                                <IonRow className="lq-stagger">
+                                    <IonCol size="6" style={kpiColStyle}>
+                                        <KpiCard icon={leafOutline} color="success" value={totalParcelas} label="Parcelas" />
+                                    </IonCol>
+                                    <IonCol size="6" style={kpiColStyle}>
+                                        <KpiCard icon={leafOutline} color="primary" value={superficieHa.toFixed(1)} unit="ha" label="Superficie total" />
+                                    </IonCol>
+                                    <IonCol size="6" style={kpiColStyle}>
+                                        <KpiCard icon={flashOutline} color="warning" value={potenciaTotal.toFixed(1)} unit="kWp" label="Potencia propuesta" />
+                                    </IonCol>
+                                    <IonCol size="6" style={kpiColStyle}>
+                                        <KpiCard icon={cashOutline} color="success" value={`$${(inversionTotal / 1000).toFixed(0)}k`} unit="MXN" label="Inversión estimada" />
+                                    </IonCol>
+                                </IonRow>
+                            </IonGrid>
 
-                        {totalParcelas === 0 ? (
-                            <IonList inset>
-                                <IonItem lines="none">
-                                    <IonIcon slot="start" icon={leafOutline} color="medium" />
-                                    <IonLabel className="ion-text-wrap">
-                                        Todavía no tienes parcelas
-                                        <IonNote> traza una desde Mis Parcelas para ver tu resumen aquí.</IonNote>
-                                    </IonLabel>
-                                </IonItem>
-                            </IonList>
-                        ) : (
-                            <IonList inset>
-                                <IonListHeader>
-                                    <IonLabel>Mis proyectos</IonLabel>
-                                </IonListHeader>
-                                {porEstado.map((e, i) => (
-                                    <IonItem key={e.estado} lines={i === porEstado.length - 1 ? 'none' : 'full'}>
-                                        <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoColor[e.estado]} />
-                                        <IonLabel>
-                                            <h3>{e.estado}</h3>
-                                            <IonProgressBar value={e.cantidad / totalParcelas} color={estadoProyectoColor[e.estado]} style={{ marginTop: 8 }} />
+                            {totalParcelas === 0 ? (
+                                <IonList inset>
+                                    <IonItem lines="none">
+                                        <IonIcon slot="start" icon={leafOutline} color="medium" />
+                                        <IonLabel className="ion-text-wrap">
+                                            Todavía no tienes parcelas
+                                            <IonNote> traza una desde Mis Parcelas para ver tu resumen aquí.</IonNote>
                                         </IonLabel>
-                                        <IonNote slot="end">{e.cantidad}</IonNote>
                                     </IonItem>
-                                ))}
-                            </IonList>
-                        )}
-                    </>
-                )
-            )}
+                                </IonList>
+                            ) : (
+                                <IonList inset>
+                                    <IonListHeader>
+                                        <IonLabel>Mis proyectos</IonLabel>
+                                    </IonListHeader>
+                                    {porEstado.map((e, i) => (
+                                        <IonItem key={e.estado} lines={i === porEstado.length - 1 ? 'none' : 'full'}>
+                                            <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoColor[e.estado]} />
+                                            <IonLabel>
+                                                <h3>{e.estado}</h3>
+                                                <IonProgressBar value={e.cantidad / totalParcelas} color={estadoProyectoColor[e.estado]} style={{ marginTop: 8 }} />
+                                            </IonLabel>
+                                            <IonNote slot="end">{e.cantidad}</IonNote>
+                                        </IonItem>
+                                    ))}
+                                </IonList>
+                            )}
+                        </>
+                    )
+                )}
 
-            {/* Proyecto: último proyecto calculado — detalle de dimensionamiento */}
-            {segmento === 'proyecto' && (
-                cargando ? (
-                    <SkeletonList title="Último proyecto calculado" rows={4} />
-                ) : ultimoProyecto ? (
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Último proyecto calculado</IonLabel>
-                            <IonNote slot="end" style={{ paddingInlineEnd: 16 }}>
-                                <IonChip color={estadoProyectoDbColor[ultimoProyecto.estado_proyecto] ?? 'medium'} outline>
-                                    <IonLabel>{estadoProyectoDbLabel[ultimoProyecto.estado_proyecto] ?? ultimoProyecto.estado_proyecto}</IonLabel>
-                                </IonChip>
-                            </IonNote>
-                        </IonListHeader>
-                        <IonItem lines="full">
-                            <IonIcon slot="start" icon={leafOutline} color="success" />
-                            <IonLabel>
-                                <h3 style={{ fontWeight: 600 }}>{ultimoProyecto.nombre_proyecto}</h3>
-                                <IonNote>
-                                    {parcelaDelUltimo
-                                        ? (parcelaDelUltimo.municipio
-                                            ? `${parcelaDelUltimo.cultivo} en ${parcelaDelUltimo.municipio}`
-                                            : parcelaDelUltimo.cultivo)
-                                        : 'Parcela'}
+                {/* Proyecto: último proyecto calculado — detalle de dimensionamiento */}
+                {segmento === 'proyecto' && (
+                    cargando ? (
+                        <SkeletonList title="Último proyecto calculado" rows={4} />
+                    ) : ultimoProyecto ? (
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Último proyecto calculado</IonLabel>
+                                <IonNote slot="end" style={{ paddingInlineEnd: 16 }}>
+                                    <IonChip color={estadoProyectoDbColor[ultimoProyecto.estado_proyecto] ?? 'medium'} outline>
+                                        <IonLabel>{estadoProyectoDbLabel[ultimoProyecto.estado_proyecto] ?? ultimoProyecto.estado_proyecto}</IonLabel>
+                                    </IonChip>
                                 </IonNote>
-                            </IonLabel>
-                            {/* AL proyecto, no solo hablar de él.
-                                Esta pestaña enseñaba el dimensionamiento
-                                —déficit, CDT, potencia, paneles— y no
-                                llevaba a ninguna parte: para ver la
-                                propuesta entera había que ir a Mis
-                                Parcelas, encontrar la parcela entre las
-                                demás y abrirla a mano. */}
-                            {parcelaDelUltimo && (
+                            </IonListHeader>
+                            <IonItem lines="full">
+                                <IonIcon slot="start" icon={leafOutline} color="success" />
+                                <IonLabel>
+                                    <h3 style={{ fontWeight: 600 }}>{ultimoProyecto.nombre_proyecto}</h3>
+                                    <IonNote>
+                                        {parcelaDelUltimo
+                                            ? (parcelaDelUltimo.municipio
+                                                ? `${parcelaDelUltimo.cultivo} en ${parcelaDelUltimo.municipio}`
+                                                : parcelaDelUltimo.cultivo)
+                                            : 'Parcela'}
+                                    </IonNote>
+                                </IonLabel>
+                                {/* AL proyecto, no solo hablar de él.
+                                    Esta pestaña enseñaba el dimensionamiento
+                                    —déficit, CDT, potencia, paneles— y no
+                                    llevaba a ninguna parte: para ver la
+                                    propuesta entera había que ir a Mis
+                                    Parcelas, encontrar la parcela entre las
+                                    demás y abrirla a mano. */}
+                                {parcelaDelUltimo && (
+                                    <IonButton
+                                        slot="end"
+                                        size="small"
+                                        fill="clear"
+                                        onClick={() => abrirProyecto(parcelaDelUltimo)}
+                                    >
+                                        Ver el dimensionamiento
+                                        <IonIcon slot="end" icon={chevronForwardOutline} />
+                                    </IonButton>
+                                )}
+                            </IonItem>
+                            <IonGrid className="ion-padding-horizontal">
+                                <IonRow>
+                                    <DatoProyecto
+                                        icon={waterOutline} color="primary" label="Déficit hídrico"
+                                        value={ultimoProyecto.deficit_m3_dia} unit="m³/día"
+                                        sinDato="No se pudo calcular el déficit hídrico de este proyecto"
+                                    />
+                                    <DatoProyecto
+                                        icon={layersOutline} color="medium" label="CDT"
+                                        value={ultimoProyecto.cdt_m} unit="m"
+                                        sinDato="No se pudo calcular la carga dinámica total"
+                                    />
+                                    <DatoProyecto
+                                        icon={flashOutline} color="warning" label="Potencia FV"
+                                        value={ultimoProyecto.potencia_fv_kwp} unit="kWp"
+                                        sinDato="No se pudo calcular la potencia fotovoltaica"
+                                    />
+                                    <DatoProyecto
+                                        icon={gridOutline} color="primary" label="Paneles"
+                                        value={ultimoProyecto.num_paneles}
+                                        sinDato="Ningún panel del catálogo calza con esta potencia"
+                                    />
+                                    <DatoProyecto
+                                        icon={hardwareChipOutline} color="medium" label="Bomba"
+                                        value={ultimoProyecto.bomba}
+                                        sinDato="Ninguna bomba del catálogo calza con este proyecto"
+                                    />
+                                    <DatoProyecto
+                                        icon={cashOutline} color="success" label="Costo estimado"
+                                        value={ultimoProyecto.costo_total_mxn != null ? `$${ultimoProyecto.costo_total_mxn.toLocaleString('es-MX')}` : null}
+                                        sinDato="Sin equipo seleccionado, no hay costo que estimar"
+                                    />
+                                </IonRow>
+                            </IonGrid>
+                        </IonList>
+                    ) : (
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Último proyecto calculado</IonLabel>
+                            </IonListHeader>
+                            <IonItem lines="none">
+                                <IonIcon slot="start" icon={flashOutline} color="medium" />
+                                <IonLabel className="ion-text-wrap">
+                                    Aún no calculas ningún proyecto
+                                    <IonNote> abre una parcela en Mis Parcelas y dimensiónala.</IonNote>
+                                </IonLabel>
+                                {/* El estado vacío LLEVA a donde se resuelve. Decir
+                                    qué falta sin decir dónde arreglarlo deja al
+                                    usuario buscando la pantalla por su cuenta. */}
                                 <IonButton
                                     slot="end"
-                                    size="small"
                                     fill="clear"
-                                    onClick={() => abrirProyecto(parcelaDelUltimo)}
+                                    size="small"
+                                    onClick={() => router.push('/Parcelas', 'forward')}
                                 >
-                                    Ver el dimensionamiento
+                                    Ir a Mis Parcelas
                                     <IonIcon slot="end" icon={chevronForwardOutline} />
                                 </IonButton>
-                            )}
-                        </IonItem>
-                        <IonGrid className="ion-padding-horizontal">
-                            <IonRow>
-                                <DatoProyecto
-                                    icon={waterOutline} color="primary" label="Déficit hídrico"
-                                    value={ultimoProyecto.deficit_m3_dia} unit="m³/día"
-                                    sinDato="No se pudo calcular el déficit hídrico de este proyecto"
-                                />
-                                <DatoProyecto
-                                    icon={layersOutline} color="medium" label="CDT"
-                                    value={ultimoProyecto.cdt_m} unit="m"
-                                    sinDato="No se pudo calcular la carga dinámica total"
-                                />
-                                <DatoProyecto
-                                    icon={flashOutline} color="warning" label="Potencia FV"
-                                    value={ultimoProyecto.potencia_fv_kwp} unit="kWp"
-                                    sinDato="No se pudo calcular la potencia fotovoltaica"
-                                />
-                                <DatoProyecto
-                                    icon={gridOutline} color="primary" label="Paneles"
-                                    value={ultimoProyecto.num_paneles}
-                                    sinDato="Ningún panel del catálogo calza con esta potencia"
-                                />
-                                <DatoProyecto
-                                    icon={hardwareChipOutline} color="medium" label="Bomba"
-                                    value={ultimoProyecto.bomba}
-                                    sinDato="Ninguna bomba del catálogo calza con este proyecto"
-                                />
-                                <DatoProyecto
-                                    icon={cashOutline} color="success" label="Costo estimado"
-                                    value={ultimoProyecto.costo_total_mxn != null ? `$${ultimoProyecto.costo_total_mxn.toLocaleString('es-MX')}` : null}
-                                    sinDato="Sin equipo seleccionado, no hay costo que estimar"
-                                />
-                            </IonRow>
-                        </IonGrid>
-                    </IonList>
-                ) : (
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Último proyecto calculado</IonLabel>
-                        </IonListHeader>
-                        <IonItem lines="none">
-                            <IonIcon slot="start" icon={flashOutline} color="medium" />
-                            <IonLabel className="ion-text-wrap">
-                                Aún no calculas ningún proyecto
-                                <IonNote> abre una parcela en Mis Parcelas y dimensiónala.</IonNote>
-                            </IonLabel>
-                            {/* El estado vacío LLEVA a donde se resuelve. Decir
-                                qué falta sin decir dónde arreglarlo deja al
-                                usuario buscando la pantalla por su cuenta. */}
-                            <IonButton
-                                slot="end"
-                                fill="clear"
-                                size="small"
-                                onClick={() => router.push('/Parcelas', 'forward')}
-                            >
-                                Ir a Mis Parcelas
-                                <IonIcon slot="end" icon={chevronForwardOutline} />
-                            </IonButton>
-                        </IonItem>
-                    </IonList>
-                )
-            )}
-
-            {/* Clima: resumen climático del municipio (promedios históricos) */}
-            {segmento === 'clima' && (
-                <>
-                {cargandoClima ? (
-                    <SkeletonList title="Datos climatológicos" rows={4} />
-                ) : clima ? (
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>
-                                Datos climatológicos
-                                {clima.municipio ? ` de ${clima.municipio}` : ''}
-                            </IonLabel>
-                        </IonListHeader>
-                        {/* De DÓNDE son estos datos. Sin esta línea, quien no
-                            tiene municipio en su perfil leía el nombre del
-                            municipio de su parcela como si fuera el suyo. */}
-                        <IonItem lines="full">
-                            <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
-                            <IonLabel className="ion-text-wrap">
-                                <IonNote>
-                                    {parcelaDelClima
-                                        ? `Promedios históricos de donde está tu parcela `
-                                          + `${parcelaDelClima.nombre ?? ''}`.trim()
-                                          + '. Pon tu municipio en Mi perfil para ver el de tu zona.'
-                                        : 'Promedios históricos del municipio de tu perfil. '
-                                          + 'Cada propuesta usa el clima de su propia parcela.'}
-                                </IonNote>
-                            </IonLabel>
-                        </IonItem>
-                        <IonGrid>
-                            <IonRow>
-                                <DatoProyecto
-                                    icon={sunnyOutline} color="warning" label="HSP"
-                                    value={clima.hsp} unit="h"
-                                    sinDato="Sin datos de irradiación para esta zona"
-                                />
-                                <DatoProyecto
-                                    icon={waterOutline} color="primary" label="ET0"
-                                    value={clima.et0_mm_dia} unit="mm/día"
-                                    sinDato="Sin datos de evapotranspiración para esta zona"
-                                />
-                                <DatoProyecto
-                                    icon={rainyOutline} color="primary" label="Precipitación"
-                                    value={clima.precipitacion_mm} unit="mm/mes"
-                                    sinDato="Sin datos de precipitación para tu municipio"
-                                />
-                                <DatoProyecto
-                                    icon={layersOutline} color="medium" label="Nivel freático"
-                                    value={clima.nivel_freatico_m} unit="m"
-                                    sinDato="Sin pozos con mediciones registradas cerca de tu municipio"
-                                />
-                            </IonRow>
-                        </IonGrid>
-                    </IonList>
-                ) : (
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Clima</IonLabel>
-                        </IonListHeader>
-                        <IonItem lines="none">
-                            <IonIcon slot="start" icon={sunnyOutline} color="medium" />
-                            <IonLabel className="ion-text-wrap">
-                                Falta un municipio para saber tu clima
-                                <IonNote> agrégalo en Mi Perfil o traza una parcela con municipio.</IonNote>
-                            </IonLabel>
-                            <IonButton
-                                slot="end"
-                                fill="clear"
-                                size="small"
-                                onClick={() => router.push('/perfil', 'forward')}
-                            >
-                                Elegir municipio
-                                <IonIcon slot="end" icon={chevronForwardOutline} />
-                            </IonButton>
-                        </IonItem>
-                    </IonList>
+                            </IonItem>
+                        </IonList>
+                    )
                 )}
-                </>
-            )}
 
-            {/* Reportes: los proyectos calculados, con trazabilidad de fecha/estado
-                — y su propia vista de "Eliminados" (soft delete). */}
-            {segmento === 'reportes' && verEliminadosProyectos && (
-                cargandoProyectosElim ? (
-                    <SkeletonList title="Proyectos eliminados" rows={2} />
-                ) : (
+                {/* Clima: resumen climático del municipio (promedios históricos) */}
+                {segmento === 'clima' && (
                     <>
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Proyectos eliminados</IonLabel>
-                            {paginaProyectosElim.items.length > 0 && (
-                                <IonButton onClick={() => selProyectosElim.alternarTodos(paginaProyectosElim.items.map((p) => p.id))}>
-                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                    {selProyectosElim.cantidad === paginaProyectosElim.items.length ? 'Ninguno' : 'Todos'}
-                                </IonButton>
-                            )}
-                            <IonButton onClick={() => setVerEliminadosProyectos(false)}>
-                                <IonIcon slot="start" icon={eyeOutline} />
-                                Ver proyectos
-                            </IonButton>
-                        </IonListHeader>
-                        {proyectosElim.length === 0 && (
-                            <IonItem lines="none">
-                                <IonNote>No hay proyectos eliminados.</IonNote>
-                            </IonItem>
-                        )}
-                        {paginaProyectosElim.items.map((p, i) => (
-                            <IonItem key={p.id} className="lq-enter" lines={i === paginaProyectosElim.items.length - 1 ? 'none' : 'full'}>
-                                <IonCheckbox
-                                    slot="start"
-                                    checked={selProyectosElim.estaMarcado(p.id)}
-                                    onIonChange={() => selProyectosElim.alternar(p.id)}
-                                    aria-label={`Seleccionar ${p.nombre_proyecto}`}
-                                />
+                    {cargandoClima ? (
+                        <SkeletonList title="Datos climatológicos" rows={4} />
+                    ) : clima ? (
+                        <IonList inset>
+                            <IonListHeader>
                                 <IonLabel>
-                                    <h3 style={{ fontWeight: 600 }}>{p.nombre_proyecto}</h3>
-                                    <IonNote>{relativo(p.created_at)}</IonNote>
+                                    Datos climatológicos
+                                    {clima.municipio ? ` de ${clima.municipio}` : ''}
                                 </IonLabel>
-                                <IonButtons slot="end">
-                                    <IonButton onClick={() => restaurarProyectoAccion(p)}>
-                                        <IonIcon slot="start" icon={refreshOutline} />
-                                        Restaurar
-                                    </IonButton>
-                                    <IonButton color="danger" onClick={() => eliminarProyectoPermanenteAccion(p)}>
-                                        <IonIcon slot="start" icon={trashOutline} />
-                                        Eliminar
-                                    </IonButton>
-                                </IonButtons>
+                            </IonListHeader>
+                            {/* De DÓNDE son estos datos. Sin esta línea, quien no
+                                tiene municipio en su perfil leía el nombre del
+                                municipio de su parcela como si fuera el suyo. */}
+                            <IonItem lines="full">
+                                <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
+                                <IonLabel className="ion-text-wrap">
+                                    <IonNote>
+                                        {parcelaDelClima
+                                            ? `Promedios históricos de donde está tu parcela `
+                                              + `${parcelaDelClima.nombre ?? ''}`.trim()
+                                              + '. Pon tu municipio en Mi perfil para ver el de tu zona.'
+                                            : 'Promedios históricos del municipio de tu perfil. '
+                                              + 'Cada propuesta usa el clima de su propia parcela.'}
+                                    </IonNote>
+                                </IonLabel>
                             </IonItem>
-                        ))}
-                        <Paginador
-                            meta={paginaProyectosElim.meta}
-                            onPagina={paginaProyectosElim.irAPagina}
-                            etiqueta="proyectos eliminados"
-                        />
-                    </IonList>
-                    {/* FUERA del IonList: `ion-list` de Ionic trae `contain`/
-                        `overflow: hidden` de fábrica, que vuelve al propio
-                        IonList el contenedor de scroll más cercano y rompe
-                        el `position: sticky` de la barra — se queda clavada
-                        en su sitio en vez de flotar, y encima deja de
-                        reservarle hueco al resto. Reportado tal cual: "sale
-                        para seleccionarlos pero no el botón para eliminarlos
-                        arriba, con la cantidad". Mismo arreglo en las otras
-                        pantallas con selección masiva. */}
-                    <BarraSeleccionMasiva
-                        cantidad={selProyectosElim.cantidad}
-                        onCancelar={selProyectosElim.limpiar}
-                        acciones={[{
-                            clave: 'restaurar',
-                            etiqueta: `Restaurar (${selProyectosElim.cantidad})`,
-                            icono: refreshOutline,
-                            color: 'primary',
-                            fill: 'outline',
-                            onClick: restaurarProyectosMasivo,
-                        }, {
-                            clave: 'permanente',
-                            etiqueta: `Eliminar para siempre (${selProyectosElim.cantidad})`,
-                            icono: trashOutline,
-                            color: 'danger',
-                            onClick: eliminarProyectosPermanenteMasivo,
-                        }]}
-                    />
+                            <IonGrid>
+                                <IonRow>
+                                    <DatoProyecto
+                                        icon={sunnyOutline} color="warning" label="HSP"
+                                        value={clima.hsp} unit="h"
+                                        sinDato="Sin datos de irradiación para esta zona"
+                                    />
+                                    <DatoProyecto
+                                        icon={waterOutline} color="primary" label="ET0"
+                                        value={clima.et0_mm_dia} unit="mm/día"
+                                        sinDato="Sin datos de evapotranspiración para esta zona"
+                                    />
+                                    <DatoProyecto
+                                        icon={rainyOutline} color="primary" label="Precipitación"
+                                        value={clima.precipitacion_mm} unit="mm/mes"
+                                        sinDato="Sin datos de precipitación para tu municipio"
+                                    />
+                                    <DatoProyecto
+                                        icon={layersOutline} color="medium" label="Nivel freático"
+                                        value={clima.nivel_freatico_m} unit="m"
+                                        sinDato="Sin pozos con mediciones registradas cerca de tu municipio"
+                                    />
+                                </IonRow>
+                            </IonGrid>
+                        </IonList>
+                    ) : (
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Clima</IonLabel>
+                            </IonListHeader>
+                            <IonItem lines="none">
+                                <IonIcon slot="start" icon={sunnyOutline} color="medium" />
+                                <IonLabel className="ion-text-wrap">
+                                    Falta un municipio para saber tu clima
+                                    <IonNote> agrégalo en Mi Perfil o traza una parcela con municipio.</IonNote>
+                                </IonLabel>
+                                <IonButton
+                                    slot="end"
+                                    fill="clear"
+                                    size="small"
+                                    onClick={() => router.push('/perfil', 'forward')}
+                                >
+                                    Elegir municipio
+                                    <IonIcon slot="end" icon={chevronForwardOutline} />
+                                </IonButton>
+                            </IonItem>
+                        </IonList>
+                    )}
                     </>
-                )
-            )}
+                )}
 
-            {segmento === 'reportes' && !verEliminadosProyectos && (
-                cargando ? (
-                    <SkeletonList title="Proyectos calculados" rows={3} />
-                ) : (
-                    <div className="mr-reportes-columnas">
-                        {/* Cada columna es un DIV propio, no un fragmento: la
-                            barra de selección tiene que salir del `IonList`
-                            (ver el porqué unas líneas más abajo) sin dejar de
-                            ser UN SOLO hijo de la grid de dos columnas — un
-                            fragmento aquí metería la barra como un tercer
-                            elemento de la grid y rompería el reparto 1-2. */}
-                        <div>
-                        {proyectos.length === 0 ? (
-                            <IonList inset>
-                                <IonListHeader>
-                                    <IonLabel>Proyectos calculados</IonLabel>
-                                    <IonButton onClick={() => setVerEliminadosProyectos(true)}>
-                                        <IonIcon slot="start" icon={eyeOffOutline} />
-                                        Eliminados
+                {/* Reportes: los proyectos calculados, con trazabilidad de fecha/estado
+                    — y su propia vista de "Eliminados" (soft delete). */}
+                {segmento === 'reportes' && verEliminadosProyectos && (
+                    cargandoProyectosElim ? (
+                        <SkeletonList title="Proyectos eliminados" rows={2} />
+                    ) : (
+                        <>
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Proyectos eliminados</IonLabel>
+                                {paginaProyectosElim.items.length > 0 && (
+                                    <IonButton onClick={() => selProyectosElim.alternarTodos(paginaProyectosElim.items.map((p) => p.id))}>
+                                        <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                        {selProyectosElim.cantidad === paginaProyectosElim.items.length ? 'Ninguno' : 'Todos'}
                                     </IonButton>
-                                </IonListHeader>
+                                )}
+                                <IonButton onClick={() => setVerEliminadosProyectos(false)}>
+                                    <IonIcon slot="start" icon={eyeOutline} />
+                                    Ver proyectos
+                                </IonButton>
+                            </IonListHeader>
+                            {proyectosElim.length === 0 && (
                                 <IonItem lines="none">
-                                    <IonIcon slot="start" icon={documentTextOutline} color="medium" />
-                                    <IonLabel className="ion-text-wrap">Aún no tienes proyectos calculados.</IonLabel>
+                                    <IonNote>No hay proyectos eliminados.</IonNote>
                                 </IonItem>
-                            </IonList>
-                        ) : (
-                            <>
+                            )}
+                            {paginaProyectosElim.items.map((p, i) => (
+                                <IonItem key={p.id} className="lq-enter" lines={i === paginaProyectosElim.items.length - 1 ? 'none' : 'full'}>
+                                    <IonCheckbox
+                                        slot="start"
+                                        checked={selProyectosElim.estaMarcado(p.id)}
+                                        onIonChange={() => selProyectosElim.alternar(p.id)}
+                                        aria-label={`Seleccionar ${p.nombre_proyecto}`}
+                                    />
+                                    <IonLabel>
+                                        <h3 style={{ fontWeight: 600 }}>{p.nombre_proyecto}</h3>
+                                        <IonNote>{relativo(p.created_at)}</IonNote>
+                                    </IonLabel>
+                                    <IonButtons slot="end">
+                                        <IonButton onClick={() => restaurarProyectoAccion(p)}>
+                                            <IonIcon slot="start" icon={refreshOutline} />
+                                            Restaurar
+                                        </IonButton>
+                                        <IonButton color="danger" onClick={() => eliminarProyectoPermanenteAccion(p)}>
+                                            <IonIcon slot="start" icon={trashOutline} />
+                                            Eliminar
+                                        </IonButton>
+                                    </IonButtons>
+                                </IonItem>
+                            ))}
+                            <Paginador
+                                meta={paginaProyectosElim.meta}
+                                onPagina={paginaProyectosElim.irAPagina}
+                                etiqueta="proyectos eliminados"
+                            />
+                        </IonList>
+                        {/* FUERA del IonList: `ion-list` de Ionic trae `contain`/
+                            `overflow: hidden` de fábrica, que vuelve al propio
+                            IonList el contenedor de scroll más cercano y rompe
+                            el `position: sticky` de la barra — se queda clavada
+                            en su sitio en vez de flotar, y encima deja de
+                            reservarle hueco al resto. Reportado tal cual: "sale
+                            para seleccionarlos pero no el botón para eliminarlos
+                            arriba, con la cantidad". Mismo arreglo en las otras
+                            pantallas con selección masiva. */}
+                        <BarraSeleccionMasiva
+                            cantidad={selProyectosElim.cantidad}
+                            onCancelar={selProyectosElim.limpiar}
+                            acciones={[{
+                                clave: 'restaurar',
+                                etiqueta: `Restaurar (${selProyectosElim.cantidad})`,
+                                icono: refreshOutline,
+                                color: 'primary',
+                                fill: 'outline',
+                                onClick: restaurarProyectosMasivo,
+                            }, {
+                                clave: 'permanente',
+                                etiqueta: `Eliminar para siempre (${selProyectosElim.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarProyectosPermanenteMasivo,
+                            }]}
+                        />
+                        </>
+                    )
+                )}
+
+                {segmento === 'reportes' && !verEliminadosProyectos && (
+                    cargando ? (
+                        <SkeletonList title="Proyectos calculados" rows={3} />
+                    ) : (
+                        <div className="mr-reportes-columnas">
+                            {/* Cada columna es un DIV propio, no un fragmento: la
+                                barra de selección tiene que salir del `IonList`
+                                (ver el porqué unas líneas más abajo) sin dejar de
+                                ser UN SOLO hijo de la grid de dos columnas — un
+                                fragmento aquí metería la barra como un tercer
+                                elemento de la grid y rompería el reparto 1-2. */}
+                            <div>
+                            {proyectos.length === 0 ? (
+                                <IonList inset>
+                                    <IonListHeader>
+                                        <IonLabel>Proyectos calculados</IonLabel>
+                                        <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                            <IonIcon slot="start" icon={eyeOffOutline} />
+                                            Eliminados
+                                        </IonButton>
+                                    </IonListHeader>
+                                    <IonItem lines="none">
+                                        <IonIcon slot="start" icon={documentTextOutline} color="medium" />
+                                        <IonLabel className="ion-text-wrap">Aún no tienes proyectos calculados.</IonLabel>
+                                    </IonItem>
+                                </IonList>
+                            ) : (
+                                <>
+                                <IonList inset>
+                                    <IonListHeader>
+                                        <IonLabel>Proyectos calculados</IonLabel>
+                                        {paginaProyectos.items.length > 0 && (
+                                            <IonButton onClick={() => selProyectos.alternarTodos(paginaProyectos.items.map((p) => p.id))}>
+                                                <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                                {selProyectos.cantidad === paginaProyectos.items.length ? 'Ninguno' : 'Todos'}
+                                            </IonButton>
+                                        )}
+                                        <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                            <IonIcon slot="start" icon={eyeOffOutline} />
+                                            Eliminados
+                                        </IonButton>
+                                    </IonListHeader>
+                                    {paginaProyectos.items.map((p, i) => (
+                                        <IonItem key={p.id} className="lq-enter" lines={i === proyectos.length - 1 ? 'none' : 'full'}>
+                                            <IonCheckbox
+                                                slot="start"
+                                                checked={selProyectos.estaMarcado(p.id)}
+                                                onIonChange={() => selProyectos.alternar(p.id)}
+                                                aria-label={`Seleccionar ${p.nombre_proyecto}`}
+                                            />
+                                            <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
+                                            {/* El nombre LLEVA al proyecto. Es lo
+                                                que se toca por instinto, y hasta
+                                                ahora no hacía nada: para ver el
+                                                dimensionamiento había que ir a Mis
+                                                Parcelas y buscar la parcela a mano.
+                                                El botón de al lado hace lo mismo
+                                                para quien no adivine que el
+                                                renglón es pulsable. */}
+                                            <IonLabel
+                                                className="mr-proyecto-abrir"
+                                                role="button"
+                                                tabIndex={0}
+                                                onClick={() => abrirProyectoPorId(p)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter' || e.key === ' ') {
+                                                        e.preventDefault();
+                                                        abrirProyectoPorId(p);
+                                                    }
+                                                }}
+                                            >
+                                                <h3>{p.nombre_proyecto}</h3>
+                                                <IonNote>{relativo(p.created_at)}</IonNote>
+                                            </IonLabel>
+                                            <IonButton
+                                                slot="end"
+                                                fill="clear"
+                                                className="mr-accion-icono mr-accion-icono--neutral"
+                                                onClick={() => abrirProyectoPorId(p)}
+                                                aria-label={`Ver el dimensionamiento de ${p.nombre_proyecto}`}
+                                            >
+                                                <IonIcon slot="icon-only" icon={chevronForwardOutline} />
+                                            </IonButton>
+                                            <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
+                                                <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
+                                            </IonChip>
+                                            <IonButton
+                                                slot="end"
+                                                fill="clear"
+                                                className="mr-accion-icono mr-accion-icono--neutral"
+                                                onClick={() => generarDocumento(p)}
+                                                disabled={generando === p.id}
+                                                aria-label={generando === p.id
+                                                    ? `Generando el documento de ${p.nombre_proyecto}`
+                                                    : `Generar documento de ${p.nombre_proyecto}`}
+                                            >
+                                                {/* El botón se desactiva mientras dura la
+                                                    generación: sin eso, dos toques seguidos
+                                                    encolan dos tareas y salen dos PDF
+                                                    idénticos con distinta marca de tiempo.
+                                                    El reloj de arena GIRA (.mr-generando):
+                                                    un glifo distinto y quieto se leía como
+                                                    un icono roto, no como "está trabajando". */}
+                                                <IonIcon
+                                                    slot="icon-only"
+                                                    icon={generando === p.id ? hourglassOutline : downloadOutline}
+                                                    className={generando === p.id ? 'mr-generando' : undefined}
+                                                />
+                                            </IonButton>
+                                            <IonButton
+                                                slot="end"
+                                                fill="clear"
+                                                color="danger"
+                                                className="mr-accion-icono mr-accion-icono--danger"
+                                                onClick={() => eliminarProyectoAccion(p)}
+                                                aria-label={`Eliminar ${p.nombre_proyecto}`}
+                                            >
+                                                <IonIcon slot="icon-only" icon={trashOutline} />
+                                            </IonButton>
+                                        </IonItem>
+                                    ))}
+                                    <Paginador
+                                        meta={paginaProyectos.meta}
+                                        onPagina={paginaProyectos.irAPagina}
+                                        etiqueta="proyectos"
+                                    />
+                                </IonList>
+                                {/* FUERA del IonList: ver el comentario largo
+                                    sobre `position: sticky` en
+                                    MiParcelasPage.jsx. */}
+                                <BarraSeleccionMasiva
+                                    cantidad={selProyectos.cantidad}
+                                    onCancelar={selProyectos.limpiar}
+                                    acciones={[{
+                                        clave: 'eliminar',
+                                        etiqueta: `Eliminar (${selProyectos.cantidad})`,
+                                        icono: trashOutline,
+                                        color: 'danger',
+                                        onClick: eliminarProyectosMasivo,
+                                    }]}
+                                />
+                                </>
+                            )}
+                            </div>
+
+                            {/* Documentos generados: los PDF que el agricultor se lleva.
+                                Van aparte de la lista de proyectos porque son cosas
+                                distintas — un proyecto es el cálculo; el documento es
+                                el archivo, y de un mismo proyecto puede haber varios
+                                (se regenera cuando cambian los precios del catálogo). */}
+                            <div>
                             <IonList inset>
                                 <IonListHeader>
-                                    <IonLabel>Proyectos calculados</IonLabel>
-                                    {paginaProyectos.items.length > 0 && (
-                                        <IonButton onClick={() => selProyectos.alternarTodos(paginaProyectos.items.map((p) => p.id))}>
+                                    <IonLabel>Documentos generados</IonLabel>
+                                    {!documentosElim && paginaDocumentos.items.length > 0 && (
+                                        <IonButton onClick={() => selDocumentos.alternarTodos(paginaDocumentos.items.map((d) => d.id))}>
                                             <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                            {selProyectos.cantidad === paginaProyectos.items.length ? 'Ninguno' : 'Todos'}
+                                            {selDocumentos.cantidad === paginaDocumentos.items.length ? 'Ninguno' : 'Todos'}
                                         </IonButton>
                                     )}
-                                    <IonButton onClick={() => setVerEliminadosProyectos(true)}>
-                                        <IonIcon slot="start" icon={eyeOffOutline} />
-                                        Eliminados
+                                    <IonButton onClick={() => (documentosElim
+                                        ? setDocumentosElim(null)
+                                        : cargarDocumentosElim())}>
+                                        <IonIcon slot="start" icon={documentosElim ? eyeOutline : eyeOffOutline} />
+                                        {documentosElim ? 'Ocultar' : 'Eliminados'}
                                     </IonButton>
                                 </IonListHeader>
-                                {paginaProyectos.items.map((p, i) => (
-                                    <IonItem key={p.id} className="lq-enter" lines={i === proyectos.length - 1 ? 'none' : 'full'}>
+                                {documentos.length === 0 ? (
+                                    <IonItem lines="none">
+                                        <IonIcon slot="start" icon={documentTextOutline} color="medium" />
+                                        <IonLabel className="ion-text-wrap">
+                                            <h3>Todavía no has generado ninguno</h3>
+                                            <IonNote>
+                                                Usa el botón de descarga en un proyecto calculado para
+                                                crear su propuesta en PDF.
+                                            </IonNote>
+                                        </IonLabel>
+                                    </IonItem>
+                                ) : paginaDocumentos.items.map((d, i) => (
+                                    <IonItem
+                                        key={d.id}
+                                        className="lq-enter"
+                                        button
+                                        detail={false}
+                                        onClick={() => descargarDocumento(d)}
+                                        lines={i === documentos.length - 1 ? 'none' : 'full'}
+                                    >
                                         <IonCheckbox
                                             slot="start"
-                                            checked={selProyectos.estaMarcado(p.id)}
-                                            onIonChange={() => selProyectos.alternar(p.id)}
-                                            aria-label={`Seleccionar ${p.nombre_proyecto}`}
+                                            checked={selDocumentos.estaMarcado(d.id)}
+                                            onIonChange={(e) => { e.stopPropagation(); selDocumentos.alternar(d.id); }}
+                                            onClick={(e) => e.stopPropagation()}
+                                            aria-label={`Seleccionar documento de ${d.proyecto || d.titulo}`}
                                         />
-                                        <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
-                                        {/* El nombre LLEVA al proyecto. Es lo
-                                            que se toca por instinto, y hasta
-                                            ahora no hacía nada: para ver el
-                                            dimensionamiento había que ir a Mis
-                                            Parcelas y buscar la parcela a mano.
-                                            El botón de al lado hace lo mismo
-                                            para quien no adivine que el
-                                            renglón es pulsable. */}
-                                        <IonLabel
-                                            className="mr-proyecto-abrir"
-                                            role="button"
-                                            tabIndex={0}
-                                            onClick={() => abrirProyectoPorId(p)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter' || e.key === ' ') {
-                                                    e.preventDefault();
-                                                    abrirProyectoPorId(p);
-                                                }
-                                            }}
-                                        >
-                                            <h3>{p.nombre_proyecto}</h3>
-                                            <IonNote>{relativo(p.created_at)}</IonNote>
+                                        <IonIcon slot="start" icon={documentTextOutline} color="primary" />
+                                        <IonLabel className="ion-text-wrap">
+                                            <h3>{d.proyecto || d.titulo}</h3>
+                                            <IonNote>
+                                                {relativo(d.created_at)}, {Math.round((d.tamano_bytes || 0) / 1024)} KB
+                                            </IonNote>
                                         </IonLabel>
-                                        <IonButton
-                                            slot="end"
-                                            fill="clear"
-                                            className="mr-accion-icono mr-accion-icono--neutral"
-                                            onClick={() => abrirProyectoPorId(p)}
-                                            aria-label={`Ver el dimensionamiento de ${p.nombre_proyecto}`}
-                                        >
-                                            <IonIcon slot="icon-only" icon={chevronForwardOutline} />
-                                        </IonButton>
-                                        <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
-                                            <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
-                                        </IonChip>
-                                        <IonButton
-                                            slot="end"
-                                            fill="clear"
-                                            className="mr-accion-icono mr-accion-icono--neutral"
-                                            onClick={() => generarDocumento(p)}
-                                            disabled={generando === p.id}
-                                            aria-label={generando === p.id
-                                                ? `Generando el documento de ${p.nombre_proyecto}`
-                                                : `Generar documento de ${p.nombre_proyecto}`}
-                                        >
-                                            {/* El botón se desactiva mientras dura la
-                                                generación: sin eso, dos toques seguidos
-                                                encolan dos tareas y salen dos PDF
-                                                idénticos con distinta marca de tiempo.
-                                                El reloj de arena GIRA (.mr-generando):
-                                                un glifo distinto y quieto se leía como
-                                                un icono roto, no como "está trabajando". */}
-                                            <IonIcon
-                                                slot="icon-only"
-                                                icon={generando === p.id ? hourglassOutline : downloadOutline}
-                                                className={generando === p.id ? 'mr-generando' : undefined}
-                                            />
-                                        </IonButton>
+                                        <IonIcon slot="end" icon={downloadOutline} color="medium" />
+                                        {/* stopPropagation: la fila entera descarga al
+                                            pulsarla, así que sin esto eliminar dispararía
+                                            también la descarga del documento. */}
                                         <IonButton
                                             slot="end"
                                             fill="clear"
                                             color="danger"
                                             className="mr-accion-icono mr-accion-icono--danger"
-                                            onClick={() => eliminarProyectoAccion(p)}
-                                            aria-label={`Eliminar ${p.nombre_proyecto}`}
+                                            onClick={(ev) => { ev.stopPropagation(); eliminarDocumento(d); }}
+                                            aria-label={`Eliminar documento de ${d.proyecto || d.titulo}`}
                                         >
                                             <IonIcon slot="icon-only" icon={trashOutline} />
                                         </IonButton>
                                     </IonItem>
                                 ))}
                                 <Paginador
-                                    meta={paginaProyectos.meta}
-                                    onPagina={paginaProyectos.irAPagina}
-                                    etiqueta="proyectos"
+                                    meta={paginaDocumentos.meta}
+                                    onPagina={paginaDocumentos.irAPagina}
+                                    etiqueta="documentos"
                                 />
+                                {documentosElim && (
+                                    <>
+                                        {/* IonItemDivider y no un IonItem con una nota:
+                                            un item se lee como una fila más de la lista
+                                            —parecía contenido saliéndose de la tarjeta— y
+                                            esto es un corte de sección. Es el componente
+                                            que Ionic tiene justo para eso. */}
+                                        <IonItemDivider>
+                                            <IonLabel>Eliminados ({documentosElim.length})</IonLabel>
+                                            {paginaDocumentosElim.items.length > 0 && (
+                                                <IonButton
+                                                    slot="end"
+                                                    fill="clear"
+                                                    onClick={() => selDocumentosElim.alternarTodos(paginaDocumentosElim.items.map((d) => d.id))}
+                                                >
+                                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                                    {selDocumentosElim.cantidad === paginaDocumentosElim.items.length ? 'Ninguno' : 'Todos'}
+                                                </IonButton>
+                                            )}
+                                        </IonItemDivider>
+                                        {documentosElim.length === 0 && (
+                                            <IonItem lines="none">
+                                                <IonLabel color="medium">Ninguno. Nada que recuperar.</IonLabel>
+                                            </IonItem>
+                                        )}
+                                        {paginaDocumentosElim.items.map((d, i) => (
+                                            <IonItem key={`elim-${d.id}`}
+                                                     className="lq-enter"
+                                                     lines={i === paginaDocumentosElim.items.length - 1 ? 'none' : 'full'}>
+                                                <IonCheckbox
+                                                    slot="start"
+                                                    checked={selDocumentosElim.estaMarcado(d.id)}
+                                                    onIonChange={() => selDocumentosElim.alternar(d.id)}
+                                                    aria-label={`Seleccionar documento de ${d.proyecto || d.titulo}`}
+                                                />
+                                                <IonIcon slot="start" icon={documentTextOutline} color="medium" />
+                                                <IonLabel className="ion-text-wrap">
+                                                    <h3>{d.proyecto || d.titulo}</h3>
+                                                    <IonNote>{relativo(d.created_at)}</IonNote>
+                                                </IonLabel>
+                                                <IonButtons slot="end">
+                                                    <IonButton onClick={() => restaurarDocumento(d)}>
+                                                        <IonIcon slot="start" icon={refreshOutline} />
+                                                        Restaurar
+                                                    </IonButton>
+                                                    <IonButton color="danger"
+                                                               onClick={() => borrarDocumentoParaSiempre(d)}>
+                                                        <IonIcon slot="icon-only" icon={trashOutline} />
+                                                    </IonButton>
+                                                </IonButtons>
+                                            </IonItem>
+                                        ))}
+                                        <Paginador
+                                            meta={paginaDocumentosElim.meta}
+                                            onPagina={paginaDocumentosElim.irAPagina}
+                                            etiqueta="documentos eliminados"
+                                        />
+                                    </>
+                                )}
                             </IonList>
-                            {/* FUERA del IonList: ver el comentario largo
-                                sobre `position: sticky` en
-                                MiParcelasPage.jsx. */}
-                            <BarraSeleccionMasiva
-                                cantidad={selProyectos.cantidad}
-                                onCancelar={selProyectos.limpiar}
-                                acciones={[{
-                                    clave: 'eliminar',
-                                    etiqueta: `Eliminar (${selProyectos.cantidad})`,
-                                    icono: trashOutline,
-                                    color: 'danger',
-                                    onClick: eliminarProyectosMasivo,
-                                }]}
-                            />
-                            </>
-                        )}
+                            {/* FUERA del IonList: ver el comentario largo sobre
+                                `position: sticky` en MiParcelasPage.jsx. Solo una
+                                de las dos barras vive montada a la vez —
+                                "Eliminados" reemplaza la vista entera, no la
+                                suma— así que nunca compiten por el mismo hueco. */}
+                            {!documentosElim && (
+                                <BarraSeleccionMasiva
+                                    cantidad={selDocumentos.cantidad}
+                                    onCancelar={selDocumentos.limpiar}
+                                    acciones={[{
+                                        clave: 'eliminar',
+                                        etiqueta: `Eliminar (${selDocumentos.cantidad})`,
+                                        icono: trashOutline,
+                                        color: 'danger',
+                                        onClick: eliminarDocumentosMasivo,
+                                    }]}
+                                />
+                            )}
+                            {documentosElim && (
+                                <BarraSeleccionMasiva
+                                    cantidad={selDocumentosElim.cantidad}
+                                    onCancelar={selDocumentosElim.limpiar}
+                                    acciones={[{
+                                        clave: 'restaurar',
+                                        etiqueta: `Restaurar (${selDocumentosElim.cantidad})`,
+                                        icono: refreshOutline,
+                                        color: 'primary',
+                                        fill: 'outline',
+                                        onClick: restaurarDocumentosMasivo,
+                                    }, {
+                                        clave: 'permanente',
+                                        etiqueta: `Borrar para siempre (${selDocumentosElim.cantidad})`,
+                                        icono: trashOutline,
+                                        color: 'danger',
+                                        onClick: eliminarDocumentosPermanenteMasivo,
+                                    }]}
+                                />
+                            )}
+                            </div>
                         </div>
+                    )
+                )}
 
-                        {/* Documentos generados: los PDF que el agricultor se lleva.
-                            Van aparte de la lista de proyectos porque son cosas
-                            distintas — un proyecto es el cálculo; el documento es
-                            el archivo, y de un mismo proyecto puede haber varios
-                            (se regenera cuando cambian los precios del catálogo). */}
-                        <div>
+                {/* Alertas: vista operativa (solo técnico/admin) — parcelas trazadas
+                    que todavía no se dimensionaron. */}
+                {segmento === 'alertas' && puedeAdministrar && (
+                    cargando ? (
+                        <SkeletonList title="Parcelas sin dimensionar" rows={2} />
+                    ) : (
                         <IonList inset>
                             <IonListHeader>
-                                <IonLabel>Documentos generados</IonLabel>
-                                {!documentosElim && paginaDocumentos.items.length > 0 && (
-                                    <IonButton onClick={() => selDocumentos.alternarTodos(paginaDocumentos.items.map((d) => d.id))}>
-                                        <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                        {selDocumentos.cantidad === paginaDocumentos.items.length ? 'Ninguno' : 'Todos'}
-                                    </IonButton>
-                                )}
-                                <IonButton onClick={() => (documentosElim
-                                    ? setDocumentosElim(null)
-                                    : cargarDocumentosElim())}>
-                                    <IonIcon slot="start" icon={documentosElim ? eyeOutline : eyeOffOutline} />
-                                    {documentosElim ? 'Ocultar' : 'Eliminados'}
-                                </IonButton>
+                                <IonLabel>Parcelas sin dimensionar</IonLabel>
                             </IonListHeader>
-                            {documentos.length === 0 ? (
+                            {parcelasSinDimensionar.length === 0 ? (
                                 <IonItem lines="none">
-                                    <IonIcon slot="start" icon={documentTextOutline} color="medium" />
-                                    <IonLabel className="ion-text-wrap">
-                                        <h3>Todavía no has generado ninguno</h3>
-                                        <IonNote>
-                                            Usa el botón de descarga en un proyecto calculado para
-                                            crear su propuesta en PDF.
-                                        </IonNote>
-                                    </IonLabel>
-                                </IonItem>
-                            ) : paginaDocumentos.items.map((d, i) => (
-                                <IonItem
-                                    key={d.id}
-                                    className="lq-enter"
-                                    button
-                                    detail={false}
-                                    onClick={() => descargarDocumento(d)}
-                                    lines={i === documentos.length - 1 ? 'none' : 'full'}
-                                >
-                                    <IonCheckbox
-                                        slot="start"
-                                        checked={selDocumentos.estaMarcado(d.id)}
-                                        onIonChange={(e) => { e.stopPropagation(); selDocumentos.alternar(d.id); }}
-                                        onClick={(e) => e.stopPropagation()}
-                                        aria-label={`Seleccionar documento de ${d.proyecto || d.titulo}`}
-                                    />
-                                    <IonIcon slot="start" icon={documentTextOutline} color="primary" />
-                                    <IonLabel className="ion-text-wrap">
-                                        <h3>{d.proyecto || d.titulo}</h3>
-                                        <IonNote>
-                                            {relativo(d.created_at)}, {Math.round((d.tamano_bytes || 0) / 1024)} KB
-                                        </IonNote>
-                                    </IonLabel>
-                                    <IonIcon slot="end" icon={downloadOutline} color="medium" />
-                                    {/* stopPropagation: la fila entera descarga al
-                                        pulsarla, así que sin esto eliminar dispararía
-                                        también la descarga del documento. */}
-                                    <IonButton
-                                        slot="end"
-                                        fill="clear"
-                                        color="danger"
-                                        className="mr-accion-icono mr-accion-icono--danger"
-                                        onClick={(ev) => { ev.stopPropagation(); eliminarDocumento(d); }}
-                                        aria-label={`Eliminar documento de ${d.proyecto || d.titulo}`}
-                                    >
-                                        <IonIcon slot="icon-only" icon={trashOutline} />
-                                    </IonButton>
-                                </IonItem>
-                            ))}
-                            <Paginador
-                                meta={paginaDocumentos.meta}
-                                onPagina={paginaDocumentos.irAPagina}
-                                etiqueta="documentos"
-                            />
-                            {documentosElim && (
-                                <>
-                                    {/* IonItemDivider y no un IonItem con una nota:
-                                        un item se lee como una fila más de la lista
-                                        —parecía contenido saliéndose de la tarjeta— y
-                                        esto es un corte de sección. Es el componente
-                                        que Ionic tiene justo para eso. */}
-                                    <IonItemDivider>
-                                        <IonLabel>Eliminados ({documentosElim.length})</IonLabel>
-                                        {paginaDocumentosElim.items.length > 0 && (
-                                            <IonButton
-                                                slot="end"
-                                                fill="clear"
-                                                onClick={() => selDocumentosElim.alternarTodos(paginaDocumentosElim.items.map((d) => d.id))}
-                                            >
-                                                <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                                {selDocumentosElim.cantidad === paginaDocumentosElim.items.length ? 'Ninguno' : 'Todos'}
-                                            </IonButton>
-                                        )}
-                                    </IonItemDivider>
-                                    {documentosElim.length === 0 && (
-                                        <IonItem lines="none">
-                                            <IonLabel color="medium">Ninguno. Nada que recuperar.</IonLabel>
-                                        </IonItem>
-                                    )}
-                                    {paginaDocumentosElim.items.map((d, i) => (
-                                        <IonItem key={`elim-${d.id}`}
-                                                 className="lq-enter"
-                                                 lines={i === paginaDocumentosElim.items.length - 1 ? 'none' : 'full'}>
-                                            <IonCheckbox
-                                                slot="start"
-                                                checked={selDocumentosElim.estaMarcado(d.id)}
-                                                onIonChange={() => selDocumentosElim.alternar(d.id)}
-                                                aria-label={`Seleccionar documento de ${d.proyecto || d.titulo}`}
-                                            />
-                                            <IonIcon slot="start" icon={documentTextOutline} color="medium" />
-                                            <IonLabel className="ion-text-wrap">
-                                                <h3>{d.proyecto || d.titulo}</h3>
-                                                <IonNote>{relativo(d.created_at)}</IonNote>
-                                            </IonLabel>
-                                            <IonButtons slot="end">
-                                                <IonButton onClick={() => restaurarDocumento(d)}>
-                                                    <IonIcon slot="start" icon={refreshOutline} />
-                                                    Restaurar
-                                                </IonButton>
-                                                <IonButton color="danger"
-                                                           onClick={() => borrarDocumentoParaSiempre(d)}>
-                                                    <IonIcon slot="icon-only" icon={trashOutline} />
-                                                </IonButton>
-                                            </IonButtons>
-                                        </IonItem>
-                                    ))}
-                                    <Paginador
-                                        meta={paginaDocumentosElim.meta}
-                                        onPagina={paginaDocumentosElim.irAPagina}
-                                        etiqueta="documentos eliminados"
-                                    />
-                                </>
-                            )}
-                        </IonList>
-                        {/* FUERA del IonList: ver el comentario largo sobre
-                            `position: sticky` en MiParcelasPage.jsx. Solo una
-                            de las dos barras vive montada a la vez —
-                            "Eliminados" reemplaza la vista entera, no la
-                            suma— así que nunca compiten por el mismo hueco. */}
-                        {!documentosElim && (
-                            <BarraSeleccionMasiva
-                                cantidad={selDocumentos.cantidad}
-                                onCancelar={selDocumentos.limpiar}
-                                acciones={[{
-                                    clave: 'eliminar',
-                                    etiqueta: `Eliminar (${selDocumentos.cantidad})`,
-                                    icono: trashOutline,
-                                    color: 'danger',
-                                    onClick: eliminarDocumentosMasivo,
-                                }]}
-                            />
-                        )}
-                        {documentosElim && (
-                            <BarraSeleccionMasiva
-                                cantidad={selDocumentosElim.cantidad}
-                                onCancelar={selDocumentosElim.limpiar}
-                                acciones={[{
-                                    clave: 'restaurar',
-                                    etiqueta: `Restaurar (${selDocumentosElim.cantidad})`,
-                                    icono: refreshOutline,
-                                    color: 'primary',
-                                    fill: 'outline',
-                                    onClick: restaurarDocumentosMasivo,
-                                }, {
-                                    clave: 'permanente',
-                                    etiqueta: `Borrar para siempre (${selDocumentosElim.cantidad})`,
-                                    icono: trashOutline,
-                                    color: 'danger',
-                                    onClick: eliminarDocumentosPermanenteMasivo,
-                                }]}
-                            />
-                        )}
-                        </div>
-                    </div>
-                )
-            )}
-
-            {/* Alertas: vista operativa (solo técnico/admin) — parcelas trazadas
-                que todavía no se dimensionaron. */}
-            {segmento === 'alertas' && puedeAdministrar && (
-                cargando ? (
-                    <SkeletonList title="Parcelas sin dimensionar" rows={2} />
-                ) : (
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Parcelas sin dimensionar</IonLabel>
-                        </IonListHeader>
-                        {parcelasSinDimensionar.length === 0 ? (
-                            <IonItem lines="none">
-                                <IonIcon slot="start" icon={checkmarkCircleOutline} color="success" />
-                                <IonLabel>
-                                    <h3>Sin pendientes</h3>
-                                    <IonNote>Todas las parcelas ya tienen un proyecto calculado.</IonNote>
-                                </IonLabel>
-                            </IonItem>
-                        ) : (
-                            paginaSinDimensionar.items.map((p, i) => (
-                                <IonItem key={p.id} lines={i === paginaSinDimensionar.items.length - 1 ? 'none' : 'full'}>
-                                    <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
+                                    <IonIcon slot="start" icon={checkmarkCircleOutline} color="success" />
                                     <IonLabel>
-                                        <h3>{p.nombre}</h3>
-                                        <IonNote>Falta calcular el sistema de riego</IonNote>
+                                        <h3>Sin pendientes</h3>
+                                        <IonNote>Todas las parcelas ya tienen un proyecto calculado.</IonNote>
                                     </IonLabel>
                                 </IonItem>
-                            ))
-                        )}
-                        <Paginador
-                            meta={paginaSinDimensionar.meta}
-                            onPagina={paginaSinDimensionar.irAPagina}
-                            etiqueta="parcelas sin dimensionar"
-                        />
-                    </IonList>
-                )
-            )}
+                            ) : (
+                                paginaSinDimensionar.items.map((p, i) => (
+                                    <IonItem key={p.id} lines={i === paginaSinDimensionar.items.length - 1 ? 'none' : 'full'}>
+                                        <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
+                                        <IonLabel>
+                                            <h3>{p.nombre}</h3>
+                                            <IonNote>Falta calcular el sistema de riego</IonNote>
+                                        </IonLabel>
+                                    </IonItem>
+                                ))
+                            )}
+                            <Paginador
+                                meta={paginaSinDimensionar.meta}
+                                onPagina={paginaSinDimensionar.irAPagina}
+                                etiqueta="parcelas sin dimensionar"
+                            />
+                        </IonList>
+                    )
+                )}
+            </PanelDeSegmento>
         </AppLayout>
     );
 };

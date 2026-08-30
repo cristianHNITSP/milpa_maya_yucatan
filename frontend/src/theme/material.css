@@ -82,7 +82,20 @@ html.ion-palette-high-contrast.md .panel {
    en iOS la lista es una tarjeta redondeada. En Material la lista va de borde
    a borde y se separa de la siguiente por espacio, no por margen lateral.
    El !important es necesario para ganarle a esa regla global. */
-html.md ion-list[inset] {
+/* `.list-inset.list-inset` además del atributo, y NO por gusto: Ionic React
+   no refleja la prop `inset` como atributo —el elemento sale con
+   `class="list-inset"` y sin `inset=""`—, así que el selector de atributo no
+   casaba con nada y estas tres reglas llevaban SIN APLICARSE desde que se
+   escribieron. El resultado era lo peor de las dos formas: identidad.css sí
+   le quitaba el borde lateral y el radio (porque usa la clase), y esto no le
+   quitaba el margen, así que la lista quedaba metida 16 px con los cantos
+   solo arriba y abajo. Es el mismo motivo que ya está documentado en
+   identidad.css.
+
+   La clase repetida sube la especificidad para ganarle al radio que Ionic
+   define en `.list-ios.list-inset`. */
+html.md ion-list[inset],
+html.md ion-list.list-inset.list-inset {
     margin-left: 0 !important;
     margin-right: 0 !important;
     margin-top: 0;
@@ -95,7 +108,8 @@ html.md ion-list[inset] {
 }
 
 /* Los ítems ya no necesitan el margen interno del inset iOS. */
-html.md ion-list[inset] ion-item {
+html.md ion-list[inset] ion-item,
+html.md ion-list.list-inset.list-inset ion-item {
     --padding-start: 16px;
     --inner-padding-end: 16px;
 }

@@ -69,7 +69,7 @@ import { ROLES, ROLES_ASIGNABLES } from './data/perfil.data';
 import EditarUsuarioPanel from '../components/EditarUsuarioPanel';
 import { RECURSOS_CATALOGO, recursosDe, primerRecursoDe } from './data/catalogoCampos.data';
 import { retrasoEntrada } from '../utils/entradaEscalonada';
-import { useDireccionSegmento } from '../utils/direccionSegmento';
+import PanelDeSegmento from '../components/PanelDeSegmento';
 import CatalogoItemPanel from '../components/CatalogoItemPanel';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
@@ -527,10 +527,9 @@ const AdminResumenPage = () => {
             : []),
     ], [puedeAdministrar]);
 
-    // De qué lado entra el contenido al cambiar de pestaña. El orden sale de
-    // los propios SEGMENTOS para que no puedan discrepar de lo que se ve.
+    // El orden sale de los propios SEGMENTOS para que no puedan discrepar de
+    // lo que se ve en pantalla.
     const ordenSegmentos = useMemo(() => SEGMENTOS.map((x) => x.value), [SEGMENTOS]);
-    const claseEntrada = useDireccionSegmento(segmento, ordenSegmentos);
 
     // No pone `cargandoUsuarios` en `true` aquí: el estado ya arranca en
     // `true` (useState de arriba) para la carga inicial. Recargas
@@ -1029,17 +1028,7 @@ const AdminResumenPage = () => {
     }
 
     return (
-        <AppLayout
-            title="Administración"
-            onRefresh={handleRefresh}
-            loading={cargando}
-            // El contenido entra por el lado del que viene. Va en el
-            // contenedor de columnas y no en un `<div>` propio: uno
-            // intermedio esconde las listas del selector que reparte la
-            // pantalla en dos columnas. Ver components/AppLayout.jsx.
-            claseContenido={claseEntrada}
-            claveContenido={segmento}
-        >
+        <AppLayout title="Administración" onRefresh={handleRefresh} loading={cargando}>
             {/* KPIs de plataforma */}
             {cargando ? (
                 <SkeletonKpis count={puedeAdministrar ? 9 : 7} size="4" />
@@ -1108,841 +1097,846 @@ const AdminResumenPage = () => {
                 CONTENIDO, el de los segmentos— se leía como si estuviera
                 cargando el segmento en vez de la pantalla. */}
 
-            {/* Operación: proyectos, cultivos, municipios, catálogo (técnico + admin) */}
-            {segmento === 'operacion' && (
-                cargando ? (
-                    <>
-                        {/* Esqueletos CON LA FORMA de cada gráfica, no renglones
-                            de lista: el hueco queda reservado con la silueta
-                            correcta y la página no da un salto al llegar los
-                            datos. El del catálogo sí es una lista, porque lo
-                            que llega ahí es una lista. */}
-                        <EsqueletoGrafica tipo="dona" titulo="Proyectos por estado" />
-                        <EsqueletoGrafica tipo="barras" titulo="Parcelas por cultivo" filas={4} />
-                        <EsqueletoGrafica tipo="barras" titulo="Parcelas por municipio" filas={4} />
-                        <EsqueletoGrafica tipo="dispersion" titulo="Superficie contra potencia propuesta" />
-                        <SkeletonList title="Catálogo de componentes" rows={3} icono chip />
-                    </>
-                ) : (
-                    <>
-                        {/* Dona: los estados de un proyecto SÍ son una partición
-                            (un proyecto está en uno y solo uno), que es la única
-                            situación en que un pastel dice algo. */}
-                        <IonList inset>
-                            <Dona datos={proyectosPorEstado} titulo="Proyectos por estado" />
-                        </IonList>
+            {/* Solo el contenido de la pestaña se mueve al cambiar: los
+                indicadores de arriba y la barra de pestañas se quedan.
+                Ver components/PanelDeSegmento.jsx. */}
+            <PanelDeSegmento valor={segmento} orden={ordenSegmentos}>
+                {/* Operación: proyectos, cultivos, municipios, catálogo (técnico + admin) */}
+                {segmento === 'operacion' && (
+                    cargando ? (
+                        <>
+                            {/* Esqueletos CON LA FORMA de cada gráfica, no renglones
+                                de lista: el hueco queda reservado con la silueta
+                                correcta y la página no da un salto al llegar los
+                                datos. El del catálogo sí es una lista, porque lo
+                                que llega ahí es una lista. */}
+                            <EsqueletoGrafica tipo="dona" titulo="Proyectos por estado" />
+                            <EsqueletoGrafica tipo="barras" titulo="Parcelas por cultivo" filas={4} />
+                            <EsqueletoGrafica tipo="barras" titulo="Parcelas por municipio" filas={4} />
+                            <EsqueletoGrafica tipo="dispersion" titulo="Superficie contra potencia propuesta" />
+                            <SkeletonList title="Catálogo de componentes" rows={3} icono chip />
+                        </>
+                    ) : (
+                        <>
+                            {/* Dona: los estados de un proyecto SÍ son una partición
+                                (un proyecto está en uno y solo uno), que es la única
+                                situación en que un pastel dice algo. */}
+                            <IonList inset>
+                                <Dona datos={proyectosPorEstado} titulo="Proyectos por estado" />
+                            </IonList>
 
-                        {/* Barras y no pastel: un municipio puede tener muchas
-                            parcelas y lo que se compara es entre municipios, no
-                            la parte que cada uno ocupa de un todo. */}
-                        <IonList inset>
-                            <BarrasCategoria
-                                datos={porCultivo}
-                                claveEtiqueta="cultivo"
-                                titulo="Parcelas por cultivo"
-                            />
-                        </IonList>
-
-                        <IonList inset>
-                            <BarrasCategoria
-                                datos={porMunicipio}
-                                claveEtiqueta="municipio"
-                                titulo="Parcelas por municipio"
-                            />
-                        </IonList>
-
-                        <IonList inset>
-                            <Tendencia
-                                titulo="Altas por mes (últimos 12)"
-                                series={[
-                                    { nombre: 'Parcelas', datos: tendencias.parcelas },
-                                    { nombre: 'Proyectos', datos: tendencias.proyectos },
-                                ]}
-                            />
-                        </IonList>
-
-                        <IonList inset>
-                            <Dispersion
-                                titulo="Superficie contra potencia propuesta"
-                                puntos={dispersion.puntos}
-                                regresion={dispersion.regresion}
-                                // Cuántos proyectos hay DETRÁS: por encima de unos
-                                // miles el servidor manda la nube agregada en celdas,
-                                // y contar los puntos recibidos diría "2 333
-                                // proyectos" habiendo medio millón.
-                                total={dispersion.total}
-                                agregado={dispersion.agregado}
-                                ejeX="Superficie (ha)"
-                                ejeY="kWp"
-                            />
-                        </IonList>
-
-                        <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Catálogo de componentes</IonLabel>
-                            </IonListHeader>
-                            {/* Cada renglón LLEVA a su parte del catálogo.
-                                Antes eran items muertos: un recuento con
-                                aspecto de fila pulsable —icono, etiqueta,
-                                cifra a la derecha— que al tocarlo no hacía
-                                nada, y desde el que había que ir a mano a la
-                                pestaña Catálogo y elegir el recurso otra vez.
-
-                                Lleva `button` y `detail` para que se VEA que
-                                lleva a algún sitio: una fila que navega sin
-                                chevrón se descubre por accidente. */}
-                            {[
-                                { clave: 'bombas', label: 'Bombas', icono: hardwareChipOutline, color: 'medium', cuenta: catalogo.bombas },
-                                { clave: 'paneles', label: 'Paneles solares', icono: gridOutline, color: 'primary', cuenta: catalogo.paneles },
-                                { clave: 'controladores', label: 'Controladores', icono: buildOutline, color: 'medium', cuenta: catalogo.controladores },
-                            ].map((r, i, todos) => (
-                                <IonItem
-                                    key={r.clave}
-                                    button
-                                    detail
-                                    lines={i === todos.length - 1 ? 'none' : 'full'}
-                                    onClick={() => { setCatalogoRecurso(r.clave); setSegmento('catalogo'); }}
-                                >
-                                    <IonIcon slot="start" icon={r.icono} color={r.color} />
-                                    <IonLabel>{r.label}</IonLabel>
-                                    <IonNote slot="end">{r.cuenta}</IonNote>
-                                </IonItem>
-                            ))}
-                        </IonList>
-                    </>
-                )
-            )}
-
-            {segmento === 'usuarios' && puedeAdministrar && verEliminadosUsuarios && (
-                cargandoUsuariosElim ? (
-                    // Las piezas que va a tener de verdad: casilla para
-                    // seleccionar, chip de estado y los botones de restaurar
-                    // y borrar. Sin ellas la pantalla daba un salto al cargar
-                    // y aparecían controles de la nada.
-                    <SkeletonList
-                        title="Usuarios eliminados"
-                        rows={2}
-                        seleccionable
-                        chip
-                        acciones={2}
-                    />
-                ) : (
-                    <>
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Usuarios eliminados</IonLabel>
-                            {paginaUsuariosElim.items.length > 0 && (
-                                <IonButton onClick={() => selUsuariosElim.alternarTodos(paginaUsuariosElim.items.map((u) => u.id))}>
-                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                    {selUsuariosElim.cantidad === paginaUsuariosElim.items.length ? 'Ninguno' : 'Todos'}
-                                </IonButton>
-                            )}
-                            <IonButton onClick={() => setVerEliminadosUsuarios(false)}>
-                                <IonIcon slot="start" icon={eyeOutline} />
-                                Ver activos
-                            </IonButton>
-                        </IonListHeader>
-                        {usuariosElim.length === 0 && (
-                            <IonItem lines="none">
-                                <IonNote>No hay usuarios eliminados.</IonNote>
-                            </IonItem>
-                        )}
-                        {/* De uno en uno, como el resto de listas de la
-                            aplicación. Ver utils/entradaEscalonada.js. */}
-                        {paginaUsuariosElim.items.map((u, i) => (
-                            <IonItem key={u.id} className="lq-enter" style={retrasoEntrada(i)} lines={i === paginaUsuariosElim.items.length - 1 ? 'none' : 'full'}>
-                                <IonCheckbox
-                                    slot="start"
-                                    checked={selUsuariosElim.estaMarcado(u.id)}
-                                    onIonChange={() => selUsuariosElim.alternar(u.id)}
-                                    aria-label={`Seleccionar a ${u.nombre}`}
+                            {/* Barras y no pastel: un municipio puede tener muchas
+                                parcelas y lo que se compara es entre municipios, no
+                                la parte que cada uno ocupa de un todo. */}
+                            <IonList inset>
+                                <BarrasCategoria
+                                    datos={porCultivo}
+                                    claveEtiqueta="cultivo"
+                                    titulo="Parcelas por cultivo"
                                 />
-                                <IonLabel>
-                                    <h3 style={{ fontWeight: 600 }}>{u.nombre}</h3>
-                                    <IonNote>{u.email}</IonNote>
-                                </IonLabel>
-                                <IonButtons slot="end">
-                                    <IonButton onClick={() => restaurarUsuario(u)}>
-                                        <IonIcon slot="start" icon={refreshOutline} />
-                                        Restaurar
-                                    </IonButton>
-                                    <IonButton color="danger" onClick={() => eliminarUsuarioPermanente(u)}>
-                                        <IonIcon slot="start" icon={trashOutline} />
-                                        Eliminar
-                                    </IonButton>
-                                </IonButtons>
-                            </IonItem>
-                        ))}
-                        <Paginador
-                            meta={paginaUsuariosElim.meta}
-                            onPagina={paginaUsuariosElim.irAPagina}
-                            etiqueta="usuarios eliminados"
-                        />
-                    </IonList>
-                    {/* FUERA del IonList: `ion-list` clipa (`contain`/
-                        `overflow: hidden` de fábrica de Ionic) y rompe el
-                        `position: sticky` de dentro — ver el comentario
-                        largo en MiParcelasPage.jsx. */}
-                    <BarraSeleccionMasiva
-                        cantidad={selUsuariosElim.cantidad}
-                        onCancelar={selUsuariosElim.limpiar}
-                        acciones={[{
-                            clave: 'restaurar',
-                            etiqueta: `Restaurar (${selUsuariosElim.cantidad})`,
-                            icono: refreshOutline,
-                            color: 'primary',
-                            fill: 'outline',
-                            onClick: restaurarUsuariosMasivo,
-                        }, {
-                            clave: 'permanente',
-                            etiqueta: `Eliminar para siempre (${selUsuariosElim.cantidad})`,
-                            icono: trashOutline,
-                            color: 'danger',
-                            onClick: eliminarUsuariosPermanenteMasivo,
-                        }]}
-                    />
-                    </>
-                )
-            )}
+                            </IonList>
 
-            {segmento === 'usuarios' && puedeAdministrar && !verEliminadosUsuarios && (
-                cargandoUsuarios ? (
-                    <>
-                        {/* La dona va primero, así que su hueco también. */}
-                        <EsqueletoGrafica tipo="dona" titulo="Usuarios por rol" />
-                        <SkeletonList title="Usuarios" rows={4} icono chip acciones={2} />
-                    </>
-                ) : (
-                    <>
-                    {/* CUÁNTOS Y DE QUÉ CLASE, antes de la lista.
-                        La pestaña abría directamente con la lista, y una
-                        lista no dice de un vistazo cuánta gente hay ni de
-                        qué tipo — hay que contarla, y con varias páginas ni
-                        eso. El dato ya venía del servidor (`por_rol`) y no
-                        se estaba pintando: sabíamos el reparto y no lo
-                        enseñábamos. */}
-                    {porRol.length > 0 && (
-                        <IonList inset>
-                            <Dona
-                                datos={porRol}
-                                claveEtiqueta="rol"
-                                titulo="Usuarios por rol"
-                                // Un rol no es un estado: se colorea por
-                                // posición con la paleta categórica.
-                                color="serie"
-                                unidad="persona"
-                                unidadPlural="personas"
-                            />
-                        </IonList>
-                    )}
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Usuarios</IonLabel>
-                            {usuariosSeleccionables.length > 0 && (
-                                <IonButton onClick={() => selUsuarios.alternarTodos(usuariosSeleccionables)}>
-                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                    {selUsuarios.cantidad === usuariosSeleccionables.length ? 'Ninguno' : 'Todos'}
-                                </IonButton>
-                            )}
-                            <IonButton onClick={() => setVerEliminadosUsuarios(true)}>
-                                <IonIcon slot="start" icon={eyeOffOutline} />
-                                Eliminados
-                            </IonButton>
-                            <IonButton onClick={() => setMostrarAlta(true)}>
-                                <IonIcon slot="start" icon={personAddOutline} />
-                                Dar de alta
-                            </IonButton>
-                        </IonListHeader>
-                        {errorAlta && (
-                            <IonItem lines="full">
-                                <IonNote color="danger">{errorAlta}</IonNote>
-                            </IonItem>
-                        )}
-                        <IonItem lines="full">
-                            {/* Sin separadores decorativos (§3): cada dato es su
-                                propio chip, con el número en mono. */}
-                            <div className="chain">
-                                <span className="chain__seg">
-                                    <span className="mono">{activos}</span>&nbsp;activos
-                                </span>
-                                <span className="chain__seg">
-                                    <span className="mono">{inactivos}</span>&nbsp;inactivos
-                                </span>
-                                <span className="chain__seg">
-                                    <span className="mono">{totalUsuarios}</span>&nbsp;en total
-                                </span>
-                            </div>
-                        </IonItem>
-                        {usuarios.map((u, i) => {
-                            const esUnoMismo = u.id === perfil?.id;
-                            const fueraDeAlcance = !esAdminReal && u.rol === 'admin';
-                            return (
-                                <Fragment key={u.id}>
-                                <IonItem
-                                    className="lq-enter"
-                                    style={retrasoEntrada(i)}
-                                    lines={i === usuarios.length - 1 ? 'none' : 'full'}
-                                    // Pulsar la fila abre la edición — salvo en
-                                    // las dos que el servidor va a rechazar de
-                                    // todos modos: tu propia cuenta (se cambia
-                                    // en Mi Perfil) y, para un técnico, las de
-                                    // admin. Sin `button` la fila ni siquiera
-                                    // se ilumina, que es como se ve que ahí no
-                                    // hay nada que tocar.
-                                    button={!esUnoMismo && !fueraDeAlcance}
-                                    detail={false}
-                                    onClick={() => {
-                                        if (esUnoMismo || fueraDeAlcance) return;
-                                        setErrorAlta(null);
-                                        alternarUsuario(u.id);
-                                    }}
-                                >
-                                    {!esUnoMismo && !fueraDeAlcance && (
-                                        <IonCheckbox
-                                            slot="start"
-                                            checked={selUsuarios.estaMarcado(u.id)}
-                                            onIonChange={(e) => {
-                                                e.stopPropagation();
-                                                selUsuarios.alternar(u.id);
-                                            }}
-                                            onClick={(e) => e.stopPropagation()}
-                                            aria-label={`Seleccionar a ${u.nombre}`}
-                                        />
-                                    )}
-                                    <IonLabel>
-                                        <h3 style={{ fontWeight: 600 }}>
-                                            {u.nombre}{esUnoMismo && <IonNote> (tú)</IonNote>}
-                                        </h3>
-                                        <IonNote>{u.email}</IonNote>
-                                        <div style={{ marginTop: 4 }}>
-                                            <IonBadge color={rolColor[u.rol] ?? 'medium'}>
-                                                {ROLES[u.rol]?.label ?? u.rol}
-                                            </IonBadge>{' '}
-                                            <IonBadge color={u.activo ? 'success' : 'medium'}>
-                                                {u.activo ? 'activo' : 'inactivo'}
-                                            </IonBadge>
-                                        </div>
-                                    </IonLabel>
-                                    {/* ── Un solo punto de entrada: los tres
-                                        puntos ────────────────────────────────
-                                        Antes la fila llevaba un lápiz Y un
-                                        interruptor, los dos a la vista: dos
-                                        controles distintos compitiendo en el
-                                        mismo sitio, y el interruptor además
-                                        ejecutaba un alta o baja de cuenta de un
-                                        solo toque, sin preguntar.
-
-                                        Con el menú, las acciones se NOMBRAN
-                                        ("Editar", "Dar de baja") en vez de
-                                        adivinarse por un glifo, caben las que
-                                        vengan en el futuro sin ensanchar la
-                                        fila, y la destructiva pide confirmación
-                                        antes de correr. El glifo sigue la
-                                        plataforma: horizontal en iOS, vertical
-                                        en Material. */}
-                                    {!esUnoMismo && !fueraDeAlcance && (
-                                        <IonButton
-                                            slot="end"
-                                            fill="clear"
-                                            className="sin-medallon"
-                                            aria-label={`Acciones de ${u.nombre || u.email}`}
-                                            onClick={(ev) => { ev.stopPropagation(); abrirAcciones(u); }}
-                                        >
-                                            <IonIcon
-                                                slot="icon-only"
-                                                ios={ellipsisHorizontal}
-                                                md={ellipsisVertical}
-                                                color="medium"
-                                            />
-                                        </IonButton>
-                                    )}
-                                    {!esUnoMismo && !fueraDeAlcance && (
-                                        <IonButton
-                                            slot="end"
-                                            fill="clear"
-                                            color="danger"
-                                            onClick={(e) => { e.stopPropagation(); eliminarUsuario(u); }}
-                                            aria-label={`Eliminar a ${u.nombre}`}
-                                        >
-                                            <IonIcon slot="icon-only" icon={trashOutline} />
-                                        </IonButton>
-                                    )}
-                                </IonItem>
-                                {/* El panel de edición vive DENTRO de la lista,
-                                    justo bajo su fila: se despliega empujando lo
-                                    de abajo en vez de tapar la pantalla. Ver
-                                    components/EditarUsuarioPanel.jsx.
-
-                                    `key` en el panel: al pasar de editar a una
-                                    persona a otra, se REHACE y sus campos nacen
-                                    con los valores de quien tocaste. */}
-                                <EditarUsuarioPanel
-                                    key={`panel-${u.id}-${editando.has(u.id) ? 'abierto' : 'cerrado'}`}
-                                    usuario={editando.has(u.id) ? u : null}
-                                    rolesAsignables={ROLES_ASIGNABLES}
-                                    puedeAsignarAdmin={esAdminReal}
-                                    error={errorAlta}
-                                    onCerrar={() => { cerrarUsuario(u.id); setErrorAlta(null); }}
-                                    onGuardar={(datos) => guardarUsuario(u, datos)}
+                            <IonList inset>
+                                <BarrasCategoria
+                                    datos={porMunicipio}
+                                    claveEtiqueta="municipio"
+                                    titulo="Parcelas por municipio"
                                 />
-                            </Fragment>
-                            );
-                        })}
-                        <Paginador
-                            meta={metaUsuarios}
-                            onPagina={setPaginaUsuarios}
-                            etiqueta="usuarios"
-                        />
-                    </IonList>
-                    {/* FUERA del IonList: ver el comentario largo sobre
-                        `position: sticky` en MiParcelasPage.jsx. */}
-                    <BarraSeleccionMasiva
-                        cantidad={selUsuarios.cantidad}
-                        onCancelar={selUsuarios.limpiar}
-                        acciones={[{
-                            clave: 'eliminar',
-                            etiqueta: `Eliminar (${selUsuarios.cantidad})`,
-                            icono: trashOutline,
-                            color: 'danger',
-                            onClick: eliminarUsuariosMasivo,
-                        }]}
-                    />
-                    </>
-                )
-            )}
+                            </IonList>
 
-            {/* Catálogo: bombas / paneles / controladores, con su propia
-                vista de "Eliminados" (soft delete) — admin y técnico. */}
-            {(segmento === 'catalogo' || segmento === 'agronomia') && puedeAdministrar && (
-                <>
-                    {/* ── Elegir recurso: píldoras, no un segundo segmento ────
-                        Había un `IonSegment` DENTRO del segmento principal. Dos
-                        barras de pestañas apiladas, con la misma forma y el
-                        mismo subrayado, compiten entre sí: no se ve cuál manda
-                        sobre cuál, y la de abajo parece que va a cambiar de
-                        pantalla igual que la de arriba.
+                            <IonList inset>
+                                <Tendencia
+                                    titulo="Altas por mes (últimos 12)"
+                                    series={[
+                                        { nombre: 'Parcelas', datos: tendencias.parcelas },
+                                        { nombre: 'Proyectos', datos: tendencias.proyectos },
+                                    ]}
+                                />
+                            </IonList>
 
-                        Son cosas distintas y ahora se ven distintas: arriba
-                        NAVEGAS entre secciones; aquí FILTRAS qué parte del
-                        catálogo estás mirando. Filtrar es lo que hacen las
-                        píldoras —el mismo gesto que los chips que ya usa la app
-                        para contar activos e inactivos—, así que reusa un
-                        vocabulario que ya existe en vez de traer otro.
+                            <IonList inset>
+                                <Dispersion
+                                    titulo="Superficie contra potencia propuesta"
+                                    puntos={dispersion.puntos}
+                                    regresion={dispersion.regresion}
+                                    // Cuántos proyectos hay DETRÁS: por encima de unos
+                                    // miles el servidor manda la nube agregada en celdas,
+                                    // y contar los puntos recibidos diría "2 333
+                                    // proyectos" habiendo medio millón.
+                                    total={dispersion.total}
+                                    agregado={dispersion.agregado}
+                                    ejeX="Superficie (ha)"
+                                    ejeY="kWp"
+                                />
+                            </IonList>
 
-                        Y llevan el CONTEO: el número es la mitad de la
-                        información cuando administras un catálogo, y antes
-                        había que entrar en cada pestaña para saberlo. */}
-                    <div className="filtro-pildoras" role="tablist"
-                         aria-label={segmento === 'agronomia' ? 'Parámetro agronómico' : 'Recurso del catálogo'}>
-                        {recursosDe(ambitoRecursos).map(([clave, { titulo }]) => (
-                            <button
-                                key={clave}
-                                type="button"
-                                role="tab"
-                                aria-selected={recursoActivo === clave}
-                                className={`pildora${recursoActivo === clave ? ' pildora--activa' : ''}`}
-                                onClick={() => {
-                                    setCatalogoRecurso(clave);
-                                    setPaginaCatalogo(1);
-                                    if (!tieneCicloDeBaja(clave)) setVerEliminadosCatalogo(false);
-                                }}
-                            >
-                                <IonIcon icon={iconoRecurso(clave)} aria-hidden="true" />
-                                {titulo}
-                                {catalogo?.[clave] != null && (
-                                    <span className="pildora__cuenta mono">{catalogo[clave]}</span>
-                                )}
-                            </button>
-                        ))}
-                    </div>
+                            <IonList inset>
+                                <IonListHeader>
+                                    <IonLabel>Catálogo de componentes</IonLabel>
+                                </IonListHeader>
+                                {/* Cada renglón LLEVA a su parte del catálogo.
+                                    Antes eran items muertos: un recuento con
+                                    aspecto de fila pulsable —icono, etiqueta,
+                                    cifra a la derecha— que al tocarlo no hacía
+                                    nada, y desde el que había que ir a mano a la
+                                    pestaña Catálogo y elegir el recurso otra vez.
 
-                    {cargandoCatalogo ? (
+                                    Lleva `button` y `detail` para que se VEA que
+                                    lleva a algún sitio: una fila que navega sin
+                                    chevrón se descubre por accidente. */}
+                                {[
+                                    { clave: 'bombas', label: 'Bombas', icono: hardwareChipOutline, color: 'medium', cuenta: catalogo.bombas },
+                                    { clave: 'paneles', label: 'Paneles solares', icono: gridOutline, color: 'primary', cuenta: catalogo.paneles },
+                                    { clave: 'controladores', label: 'Controladores', icono: buildOutline, color: 'medium', cuenta: catalogo.controladores },
+                                ].map((r, i, todos) => (
+                                    <IonItem
+                                        key={r.clave}
+                                        button
+                                        detail
+                                        lines={i === todos.length - 1 ? 'none' : 'full'}
+                                        onClick={() => { setCatalogoRecurso(r.clave); setSegmento('catalogo'); }}
+                                    >
+                                        <IonIcon slot="start" icon={r.icono} color={r.color} />
+                                        <IonLabel>{r.label}</IonLabel>
+                                        <IonNote slot="end">{r.cuenta}</IonNote>
+                                    </IonItem>
+                                ))}
+                            </IonList>
+                        </>
+                    )
+                )}
+
+                {segmento === 'usuarios' && puedeAdministrar && verEliminadosUsuarios && (
+                    cargandoUsuariosElim ? (
+                        // Las piezas que va a tener de verdad: casilla para
+                        // seleccionar, chip de estado y los botones de restaurar
+                        // y borrar. Sin ellas la pantalla daba un salto al cargar
+                        // y aparecían controles de la nada.
                         <SkeletonList
-                            title={RECURSOS_CATALOGO[recursoActivo].titulo}
-                            rows={4}
+                            title="Usuarios eliminados"
+                            rows={2}
                             seleccionable
-                            icono
                             chip
-                            acciones={1}
+                            acciones={2}
                         />
                     ) : (
+                        <>
                         <IonList inset>
                             <IonListHeader>
-                                <IonLabel>{RECURSOS_CATALOGO[recursoActivo].titulo}</IonLabel>
-                                {/* Los cinco recursos tienen papelera. En los
-                                    agronómicos hay además un paso previo:
-                                    desactivarlos los saca del selector sin
-                                    moverlos de sitio, y eso vive en el panel de
-                                    cada uno. */}
-                                {catalogoItems.length > 0 && (
-                                    <IonButton onClick={() => selCatalogo.alternarTodos(catalogoItems.map((it) => it.id))}>
+                                <IonLabel>Usuarios eliminados</IonLabel>
+                                {paginaUsuariosElim.items.length > 0 && (
+                                    <IonButton onClick={() => selUsuariosElim.alternarTodos(paginaUsuariosElim.items.map((u) => u.id))}>
                                         <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                        {selCatalogo.cantidad === catalogoItems.length ? 'Ninguno' : 'Todos'}
+                                        {selUsuariosElim.cantidad === paginaUsuariosElim.items.length ? 'Ninguno' : 'Todos'}
                                     </IonButton>
                                 )}
-                                {tieneCicloDeBaja(recursoActivo) && (
-                                    <IonButton onClick={() => { setVerEliminadosCatalogo((v) => !v); setPaginaCatalogo(1); }}>
-                                        <IonIcon slot="start" icon={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} />
-                                        {verEliminadosCatalogo ? 'Ver activos' : 'Eliminados'}
-                                    </IonButton>
-                                )}
-                                {!verEliminadosCatalogo && sePuedeCrear(catalogoRecurso) && (
-                                    <IonButton onClick={() => setAltaCatalogoAbierta(true)}>
-                                        <IonIcon slot="start" icon={addOutline} />
-                                        Nuevo
-                                    </IonButton>
-                                )}
+                                <IonButton onClick={() => setVerEliminadosUsuarios(false)}>
+                                    <IonIcon slot="start" icon={eyeOutline} />
+                                    Ver activos
+                                </IonButton>
                             </IonListHeader>
-                            {catalogoItems.length === 0 && (
+                            {usuariosElim.length === 0 && (
                                 <IonItem lines="none">
-                                    <IonNote>
-                                        {verEliminadosCatalogo ? 'No hay eliminados.' : 'Sin registros todavía.'}
-                                    </IonNote>
+                                    <IonNote>No hay usuarios eliminados.</IonNote>
                                 </IonItem>
                             )}
-                            {catalogoItems.map((item, i) => (
-                                <Fragment key={item.id}>
-                                <IonItem
-                                    className="lq-enter"
-                                    style={retrasoEntrada(i)}
-                                    lines={i === catalogoItems.length - 1 ? 'none' : 'full'}
-                                    button={!verEliminadosCatalogo}
-                                    detail={false}
-                                    onClick={() => {
-                                        if (verEliminadosCatalogo) return;
-                                        alternarItemCatalogo(item.id);
-                                    }}
-                                >
+                            {/* De uno en uno, como el resto de listas de la
+                                aplicación. Ver utils/entradaEscalonada.js. */}
+                            {paginaUsuariosElim.items.map((u, i) => (
+                                <IonItem key={u.id} className="lq-enter" style={retrasoEntrada(i)} lines={i === paginaUsuariosElim.items.length - 1 ? 'none' : 'full'}>
                                     <IonCheckbox
                                         slot="start"
-                                        checked={selCatalogo.estaMarcado(item.id)}
-                                        onIonChange={(e) => { e.stopPropagation(); selCatalogo.alternar(item.id); }}
-                                        onClick={(e) => e.stopPropagation()}
-                                        aria-label={`Seleccionar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
+                                        checked={selUsuariosElim.estaMarcado(u.id)}
+                                        onIonChange={() => selUsuariosElim.alternar(u.id)}
+                                        aria-label={`Seleccionar a ${u.nombre}`}
                                     />
                                     <IonLabel>
-                                        <h3 style={{ fontWeight: 600 }}>
-                                            {RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}
-                                        </h3>
-                                        {/* Precio COMPARADO, no un número suelto: de
-                                            cuántas tiendas sale, cuánto se ahorra
-                                            eligiendo la más barata y si alguna trae
-                                            descuento. Sin esto la tabla enseñaba un
-                                            precio sin decir de dónde salía. */}
-                                        {esAgronomico || esParametro ? (
-                                            <ResumenAgronomico recurso={recursoActivo} item={item} />
-                                        ) : (
-                                            <ResumenPrecios item={item} />
-                                        )}
-                                        {!item.activo && !verEliminadosCatalogo && (
-                                            <div style={{ marginTop: 4 }}>
-                                                <IonBadge color="medium">inactivo</IonBadge>
-                                            </div>
-                                        )}
+                                        <h3 style={{ fontWeight: 600 }}>{u.nombre}</h3>
+                                        <IonNote>{u.email}</IonNote>
                                     </IonLabel>
-                                    {verEliminadosCatalogo ? (
-                                        <IonButtons slot="end">
-                                            <IonButton onClick={() => restaurarCatalogoItem(item)}>
-                                                <IonIcon slot="start" icon={refreshOutline} />
-                                                Restaurar
-                                            </IonButton>
-                                            <IonButton color="danger" onClick={() => eliminarCatalogoItemPermanente(item)}>
-                                                <IonIcon slot="start" icon={trashOutline} />
-                                                Eliminar
-                                            </IonButton>
-                                        </IonButtons>
-                                    ) : esAgronomico || esParametro ? (
-                                        // Sin "Tiendas" — no tienen enlaces de
-                                        // compra. Cultivo/método además tienen
-                                        // papelera: el paso previo, desactivarlo
-                                        // para que nadie más lo elija, es el
-                                        // interruptor `activo` del formulario, que
-                                        // se toca abriendo el renglón. Parámetros
-                                        // no tiene ni ese paso ni papelera —el botón
-                                        // de aquí ya es el borrado final, ver
-                                        // `eliminarCatalogoItem`.
-                                        <IonButton
-                                            slot="end"
-                                            fill="clear"
-                                            color="danger"
-                                            onClick={(e) => { e.stopPropagation(); eliminarCatalogoItem(item); }}
-                                            aria-label={`Eliminar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
-                                        >
-                                            <IonIcon slot="icon-only" icon={trashOutline} />
+                                    <IonButtons slot="end">
+                                        <IonButton onClick={() => restaurarUsuario(u)}>
+                                            <IonIcon slot="start" icon={refreshOutline} />
+                                            Restaurar
                                         </IonButton>
-                                    ) : (
-                                        <>
+                                        <IonButton color="danger" onClick={() => eliminarUsuarioPermanente(u)}>
+                                            <IonIcon slot="start" icon={trashOutline} />
+                                            Eliminar
+                                        </IonButton>
+                                    </IonButtons>
+                                </IonItem>
+                            ))}
+                            <Paginador
+                                meta={paginaUsuariosElim.meta}
+                                onPagina={paginaUsuariosElim.irAPagina}
+                                etiqueta="usuarios eliminados"
+                            />
+                        </IonList>
+                        {/* FUERA del IonList: `ion-list` clipa (`contain`/
+                            `overflow: hidden` de fábrica de Ionic) y rompe el
+                            `position: sticky` de dentro — ver el comentario
+                            largo en MiParcelasPage.jsx. */}
+                        <BarraSeleccionMasiva
+                            cantidad={selUsuariosElim.cantidad}
+                            onCancelar={selUsuariosElim.limpiar}
+                            acciones={[{
+                                clave: 'restaurar',
+                                etiqueta: `Restaurar (${selUsuariosElim.cantidad})`,
+                                icono: refreshOutline,
+                                color: 'primary',
+                                fill: 'outline',
+                                onClick: restaurarUsuariosMasivo,
+                            }, {
+                                clave: 'permanente',
+                                etiqueta: `Eliminar para siempre (${selUsuariosElim.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarUsuariosPermanenteMasivo,
+                            }]}
+                        />
+                        </>
+                    )
+                )}
+
+                {segmento === 'usuarios' && puedeAdministrar && !verEliminadosUsuarios && (
+                    cargandoUsuarios ? (
+                        <>
+                            {/* La dona va primero, así que su hueco también. */}
+                            <EsqueletoGrafica tipo="dona" titulo="Usuarios por rol" />
+                            <SkeletonList title="Usuarios" rows={4} icono chip acciones={2} />
+                        </>
+                    ) : (
+                        <>
+                        {/* CUÁNTOS Y DE QUÉ CLASE, antes de la lista.
+                            La pestaña abría directamente con la lista, y una
+                            lista no dice de un vistazo cuánta gente hay ni de
+                            qué tipo — hay que contarla, y con varias páginas ni
+                            eso. El dato ya venía del servidor (`por_rol`) y no
+                            se estaba pintando: sabíamos el reparto y no lo
+                            enseñábamos. */}
+                        {porRol.length > 0 && (
+                            <IonList inset>
+                                <Dona
+                                    datos={porRol}
+                                    claveEtiqueta="rol"
+                                    titulo="Usuarios por rol"
+                                    // Un rol no es un estado: se colorea por
+                                    // posición con la paleta categórica.
+                                    color="serie"
+                                    unidad="persona"
+                                    unidadPlural="personas"
+                                />
+                            </IonList>
+                        )}
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Usuarios</IonLabel>
+                                {usuariosSeleccionables.length > 0 && (
+                                    <IonButton onClick={() => selUsuarios.alternarTodos(usuariosSeleccionables)}>
+                                        <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                        {selUsuarios.cantidad === usuariosSeleccionables.length ? 'Ninguno' : 'Todos'}
+                                    </IonButton>
+                                )}
+                                <IonButton onClick={() => setVerEliminadosUsuarios(true)}>
+                                    <IonIcon slot="start" icon={eyeOffOutline} />
+                                    Eliminados
+                                </IonButton>
+                                <IonButton onClick={() => setMostrarAlta(true)}>
+                                    <IonIcon slot="start" icon={personAddOutline} />
+                                    Dar de alta
+                                </IonButton>
+                            </IonListHeader>
+                            {errorAlta && (
+                                <IonItem lines="full">
+                                    <IonNote color="danger">{errorAlta}</IonNote>
+                                </IonItem>
+                            )}
+                            <IonItem lines="full">
+                                {/* Sin separadores decorativos (§3): cada dato es su
+                                    propio chip, con el número en mono. */}
+                                <div className="chain">
+                                    <span className="chain__seg">
+                                        <span className="mono">{activos}</span>&nbsp;activos
+                                    </span>
+                                    <span className="chain__seg">
+                                        <span className="mono">{inactivos}</span>&nbsp;inactivos
+                                    </span>
+                                    <span className="chain__seg">
+                                        <span className="mono">{totalUsuarios}</span>&nbsp;en total
+                                    </span>
+                                </div>
+                            </IonItem>
+                            {usuarios.map((u, i) => {
+                                const esUnoMismo = u.id === perfil?.id;
+                                const fueraDeAlcance = !esAdminReal && u.rol === 'admin';
+                                return (
+                                    <Fragment key={u.id}>
+                                    <IonItem
+                                        className="lq-enter"
+                                        style={retrasoEntrada(i)}
+                                        lines={i === usuarios.length - 1 ? 'none' : 'full'}
+                                        // Pulsar la fila abre la edición — salvo en
+                                        // las dos que el servidor va a rechazar de
+                                        // todos modos: tu propia cuenta (se cambia
+                                        // en Mi Perfil) y, para un técnico, las de
+                                        // admin. Sin `button` la fila ni siquiera
+                                        // se ilumina, que es como se ve que ahí no
+                                        // hay nada que tocar.
+                                        button={!esUnoMismo && !fueraDeAlcance}
+                                        detail={false}
+                                        onClick={() => {
+                                            if (esUnoMismo || fueraDeAlcance) return;
+                                            setErrorAlta(null);
+                                            alternarUsuario(u.id);
+                                        }}
+                                    >
+                                        {!esUnoMismo && !fueraDeAlcance && (
+                                            <IonCheckbox
+                                                slot="start"
+                                                checked={selUsuarios.estaMarcado(u.id)}
+                                                onIonChange={(e) => {
+                                                    e.stopPropagation();
+                                                    selUsuarios.alternar(u.id);
+                                                }}
+                                                onClick={(e) => e.stopPropagation()}
+                                                aria-label={`Seleccionar a ${u.nombre}`}
+                                            />
+                                        )}
+                                        <IonLabel>
+                                            <h3 style={{ fontWeight: 600 }}>
+                                                {u.nombre}{esUnoMismo && <IonNote> (tú)</IonNote>}
+                                            </h3>
+                                            <IonNote>{u.email}</IonNote>
+                                            <div style={{ marginTop: 4 }}>
+                                                <IonBadge color={rolColor[u.rol] ?? 'medium'}>
+                                                    {ROLES[u.rol]?.label ?? u.rol}
+                                                </IonBadge>{' '}
+                                                <IonBadge color={u.activo ? 'success' : 'medium'}>
+                                                    {u.activo ? 'activo' : 'inactivo'}
+                                                </IonBadge>
+                                            </div>
+                                        </IonLabel>
+                                        {/* ── Un solo punto de entrada: los tres
+                                            puntos ────────────────────────────────
+                                            Antes la fila llevaba un lápiz Y un
+                                            interruptor, los dos a la vista: dos
+                                            controles distintos compitiendo en el
+                                            mismo sitio, y el interruptor además
+                                            ejecutaba un alta o baja de cuenta de un
+                                            solo toque, sin preguntar.
+
+                                            Con el menú, las acciones se NOMBRAN
+                                            ("Editar", "Dar de baja") en vez de
+                                            adivinarse por un glifo, caben las que
+                                            vengan en el futuro sin ensanchar la
+                                            fila, y la destructiva pide confirmación
+                                            antes de correr. El glifo sigue la
+                                            plataforma: horizontal en iOS, vertical
+                                            en Material. */}
+                                        {!esUnoMismo && !fueraDeAlcance && (
                                             <IonButton
                                                 slot="end"
                                                 fill="clear"
-                                                onClick={(e) => { e.stopPropagation(); alternarEnlaces(item.id); }}
-                                                aria-label={`Tiendas de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
+                                                className="sin-medallon"
+                                                aria-label={`Acciones de ${u.nombre || u.email}`}
+                                                onClick={(ev) => { ev.stopPropagation(); abrirAcciones(u); }}
                                             >
-                                                <IonIcon slot="start" icon={storefrontOutline} />
-                                                {/* Con palabra y no solo el número:
-                                                    un "1" suelto junto a un icono no
-                                                    dice que ahí se agregan tiendas, y
-                                                    se reportó no encontrar dónde
-                                                    hacerlo. */}
-                                                Tiendas ({item.enlaces?.length ?? 0})
+                                                <IonIcon
+                                                    slot="icon-only"
+                                                    ios={ellipsisHorizontal}
+                                                    md={ellipsisVertical}
+                                                    color="medium"
+                                                />
                                             </IonButton>
+                                        )}
+                                        {!esUnoMismo && !fueraDeAlcance && (
+                                            <IonButton
+                                                slot="end"
+                                                fill="clear"
+                                                color="danger"
+                                                onClick={(e) => { e.stopPropagation(); eliminarUsuario(u); }}
+                                                aria-label={`Eliminar a ${u.nombre}`}
+                                            >
+                                                <IonIcon slot="icon-only" icon={trashOutline} />
+                                            </IonButton>
+                                        )}
+                                    </IonItem>
+                                    {/* El panel de edición vive DENTRO de la lista,
+                                        justo bajo su fila: se despliega empujando lo
+                                        de abajo en vez de tapar la pantalla. Ver
+                                        components/EditarUsuarioPanel.jsx.
+
+                                        `key` en el panel: al pasar de editar a una
+                                        persona a otra, se REHACE y sus campos nacen
+                                        con los valores de quien tocaste. */}
+                                    <EditarUsuarioPanel
+                                        key={`panel-${u.id}-${editando.has(u.id) ? 'abierto' : 'cerrado'}`}
+                                        usuario={editando.has(u.id) ? u : null}
+                                        rolesAsignables={ROLES_ASIGNABLES}
+                                        puedeAsignarAdmin={esAdminReal}
+                                        error={errorAlta}
+                                        onCerrar={() => { cerrarUsuario(u.id); setErrorAlta(null); }}
+                                        onGuardar={(datos) => guardarUsuario(u, datos)}
+                                    />
+                                </Fragment>
+                                );
+                            })}
+                            <Paginador
+                                meta={metaUsuarios}
+                                onPagina={setPaginaUsuarios}
+                                etiqueta="usuarios"
+                            />
+                        </IonList>
+                        {/* FUERA del IonList: ver el comentario largo sobre
+                            `position: sticky` en MiParcelasPage.jsx. */}
+                        <BarraSeleccionMasiva
+                            cantidad={selUsuarios.cantidad}
+                            onCancelar={selUsuarios.limpiar}
+                            acciones={[{
+                                clave: 'eliminar',
+                                etiqueta: `Eliminar (${selUsuarios.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarUsuariosMasivo,
+                            }]}
+                        />
+                        </>
+                    )
+                )}
+
+                {/* Catálogo: bombas / paneles / controladores, con su propia
+                    vista de "Eliminados" (soft delete) — admin y técnico. */}
+                {(segmento === 'catalogo' || segmento === 'agronomia') && puedeAdministrar && (
+                    <>
+                        {/* ── Elegir recurso: píldoras, no un segundo segmento ────
+                            Había un `IonSegment` DENTRO del segmento principal. Dos
+                            barras de pestañas apiladas, con la misma forma y el
+                            mismo subrayado, compiten entre sí: no se ve cuál manda
+                            sobre cuál, y la de abajo parece que va a cambiar de
+                            pantalla igual que la de arriba.
+
+                            Son cosas distintas y ahora se ven distintas: arriba
+                            NAVEGAS entre secciones; aquí FILTRAS qué parte del
+                            catálogo estás mirando. Filtrar es lo que hacen las
+                            píldoras —el mismo gesto que los chips que ya usa la app
+                            para contar activos e inactivos—, así que reusa un
+                            vocabulario que ya existe en vez de traer otro.
+
+                            Y llevan el CONTEO: el número es la mitad de la
+                            información cuando administras un catálogo, y antes
+                            había que entrar en cada pestaña para saberlo. */}
+                        <div className="filtro-pildoras" role="tablist"
+                             aria-label={segmento === 'agronomia' ? 'Parámetro agronómico' : 'Recurso del catálogo'}>
+                            {recursosDe(ambitoRecursos).map(([clave, { titulo }]) => (
+                                <button
+                                    key={clave}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={recursoActivo === clave}
+                                    className={`pildora${recursoActivo === clave ? ' pildora--activa' : ''}`}
+                                    onClick={() => {
+                                        setCatalogoRecurso(clave);
+                                        setPaginaCatalogo(1);
+                                        if (!tieneCicloDeBaja(clave)) setVerEliminadosCatalogo(false);
+                                    }}
+                                >
+                                    <IonIcon icon={iconoRecurso(clave)} aria-hidden="true" />
+                                    {titulo}
+                                    {catalogo?.[clave] != null && (
+                                        <span className="pildora__cuenta mono">{catalogo[clave]}</span>
+                                    )}
+                                </button>
+                            ))}
+                        </div>
+
+                        {cargandoCatalogo ? (
+                            <SkeletonList
+                                title={RECURSOS_CATALOGO[recursoActivo].titulo}
+                                rows={4}
+                                seleccionable
+                                icono
+                                chip
+                                acciones={1}
+                            />
+                        ) : (
+                            <IonList inset>
+                                <IonListHeader>
+                                    <IonLabel>{RECURSOS_CATALOGO[recursoActivo].titulo}</IonLabel>
+                                    {/* Los cinco recursos tienen papelera. En los
+                                        agronómicos hay además un paso previo:
+                                        desactivarlos los saca del selector sin
+                                        moverlos de sitio, y eso vive en el panel de
+                                        cada uno. */}
+                                    {catalogoItems.length > 0 && (
+                                        <IonButton onClick={() => selCatalogo.alternarTodos(catalogoItems.map((it) => it.id))}>
+                                            <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                            {selCatalogo.cantidad === catalogoItems.length ? 'Ninguno' : 'Todos'}
+                                        </IonButton>
+                                    )}
+                                    {tieneCicloDeBaja(recursoActivo) && (
+                                        <IonButton onClick={() => { setVerEliminadosCatalogo((v) => !v); setPaginaCatalogo(1); }}>
+                                            <IonIcon slot="start" icon={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} />
+                                            {verEliminadosCatalogo ? 'Ver activos' : 'Eliminados'}
+                                        </IonButton>
+                                    )}
+                                    {!verEliminadosCatalogo && sePuedeCrear(catalogoRecurso) && (
+                                        <IonButton onClick={() => setAltaCatalogoAbierta(true)}>
+                                            <IonIcon slot="start" icon={addOutline} />
+                                            Nuevo
+                                        </IonButton>
+                                    )}
+                                </IonListHeader>
+                                {catalogoItems.length === 0 && (
+                                    <IonItem lines="none">
+                                        <IonNote>
+                                            {verEliminadosCatalogo ? 'No hay eliminados.' : 'Sin registros todavía.'}
+                                        </IonNote>
+                                    </IonItem>
+                                )}
+                                {catalogoItems.map((item, i) => (
+                                    <Fragment key={item.id}>
+                                    <IonItem
+                                        className="lq-enter"
+                                        style={retrasoEntrada(i)}
+                                        lines={i === catalogoItems.length - 1 ? 'none' : 'full'}
+                                        button={!verEliminadosCatalogo}
+                                        detail={false}
+                                        onClick={() => {
+                                            if (verEliminadosCatalogo) return;
+                                            alternarItemCatalogo(item.id);
+                                        }}
+                                    >
+                                        <IonCheckbox
+                                            slot="start"
+                                            checked={selCatalogo.estaMarcado(item.id)}
+                                            onIonChange={(e) => { e.stopPropagation(); selCatalogo.alternar(item.id); }}
+                                            onClick={(e) => e.stopPropagation()}
+                                            aria-label={`Seleccionar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
+                                        />
+                                        <IonLabel>
+                                            <h3 style={{ fontWeight: 600 }}>
+                                                {RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}
+                                            </h3>
+                                            {/* Precio COMPARADO, no un número suelto: de
+                                                cuántas tiendas sale, cuánto se ahorra
+                                                eligiendo la más barata y si alguna trae
+                                                descuento. Sin esto la tabla enseñaba un
+                                                precio sin decir de dónde salía. */}
+                                            {esAgronomico || esParametro ? (
+                                                <ResumenAgronomico recurso={recursoActivo} item={item} />
+                                            ) : (
+                                                <ResumenPrecios item={item} />
+                                            )}
+                                            {!item.activo && !verEliminadosCatalogo && (
+                                                <div style={{ marginTop: 4 }}>
+                                                    <IonBadge color="medium">inactivo</IonBadge>
+                                                </div>
+                                            )}
+                                        </IonLabel>
+                                        {verEliminadosCatalogo ? (
+                                            <IonButtons slot="end">
+                                                <IonButton onClick={() => restaurarCatalogoItem(item)}>
+                                                    <IonIcon slot="start" icon={refreshOutline} />
+                                                    Restaurar
+                                                </IonButton>
+                                                <IonButton color="danger" onClick={() => eliminarCatalogoItemPermanente(item)}>
+                                                    <IonIcon slot="start" icon={trashOutline} />
+                                                    Eliminar
+                                                </IonButton>
+                                            </IonButtons>
+                                        ) : esAgronomico || esParametro ? (
+                                            // Sin "Tiendas" — no tienen enlaces de
+                                            // compra. Cultivo/método además tienen
+                                            // papelera: el paso previo, desactivarlo
+                                            // para que nadie más lo elija, es el
+                                            // interruptor `activo` del formulario, que
+                                            // se toca abriendo el renglón. Parámetros
+                                            // no tiene ni ese paso ni papelera —el botón
+                                            // de aquí ya es el borrado final, ver
+                                            // `eliminarCatalogoItem`.
                                             <IonButton
                                                 slot="end"
                                                 fill="clear"
                                                 color="danger"
                                                 onClick={(e) => { e.stopPropagation(); eliminarCatalogoItem(item); }}
-                                                aria-label="Eliminar"
+                                                aria-label={`Eliminar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
                                             >
                                                 <IonIcon slot="icon-only" icon={trashOutline} />
                                             </IonButton>
-                                        </>
-                                    )}
-                                </IonItem>
-
-                                {/* Tiendas donde comprarlo — se despliegan bajo
-                                    su fila, sin tapar la lista (mismo criterio
-                                    que el panel de edición de abajo).
-                                    
-                                    NO va envuelto en <IonItem>: ion-item
-                                    maqueta su contenido con flex dentro de su
-                                    shadow DOM y con una altura mínima propia,
-                                    así que RECORTABA este bloque —lista de
-                                    tiendas, formulario y todo— y parecía que
-                                    los enlaces no existían. El panel de
-                                    edición de abajo tampoco va envuelto, por
-                                    lo mismo. */}
-                                {!verEliminadosCatalogo && enlacesAbiertos.has(item.id) && (
-                                    <div className="catalogo-enlaces-fila">
-                                        <EnlacesProducto
-                                            recurso={recursoActivo}
-                                            producto={item}
-                                            onCambio={cargarCatalogo}
-                                        />
-                                    </div>
-                                )}
-
-                                {/* Panel de EDICIÓN, bajo su propia fila. Ver
-                                    components/CatalogoItemPanel.jsx: era un
-                                    modal y tapaba el listado para editar una de
-                                    sus filas. */}
-                                <CatalogoItemPanel
-                                    key={`cat-${recursoActivo}-${item.id}-${itemsCatalogoAbiertos.has(item.id) ? 'abierto' : 'cerrado'}`}
-                                    abierto={itemsCatalogoAbiertos.has(item.id)}
-                                    titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
-                                    campos={RECURSOS_CATALOGO[recursoActivo].campos}
-                                    item={item}
-                                    recurso={recursoActivo}
-                                    onGuardar={(datos) => guardarItemCatalogo(datos, item)}
-                                    onCerrar={() => cerrarItemCatalogo(item.id)}
-                                    onRestaurado={cargarCatalogo}
-                                />
-                            </Fragment>
-                            ))}
-                            <Paginador
-                                meta={metaCatalogo}
-                                onPagina={setPaginaCatalogo}
-                                etiqueta={RECURSOS_CATALOGO[recursoActivo].titulo.toLowerCase()}
-                            />
-                        </IonList>
-                    )}
-                    {/* FUERA del IonList: ver el comentario largo sobre
-                        `position: sticky` en MiParcelasPage.jsx. */}
-                    {!cargandoCatalogo && (
-                        <BarraSeleccionMasiva
-                            cantidad={selCatalogo.cantidad}
-                            onCancelar={selCatalogo.limpiar}
-                            acciones={verEliminadosCatalogo ? [{
-                                clave: 'restaurar',
-                                etiqueta: `Restaurar (${selCatalogo.cantidad})`,
-                                icono: refreshOutline,
-                                color: 'primary',
-                                fill: 'outline',
-                                onClick: restaurarCatalogoMasivo,
-                            }, {
-                                clave: 'permanente',
-                                etiqueta: `Eliminar para siempre (${selCatalogo.cantidad})`,
-                                icono: trashOutline,
-                                color: 'danger',
-                                onClick: eliminarCatalogoPermanenteMasivo,
-                            }] : [{
-                                clave: 'eliminar',
-                                etiqueta: `Eliminar (${selCatalogo.cantidad})`,
-                                icono: trashOutline,
-                                color: 'danger',
-                                onClick: eliminarCatalogoMasivo,
-                            }]}
-                        />
-                    )}
-
-                    {/* Panel de ALTA. El de edición va dentro de la lista,
-                        bajo la fila que se está editando (más arriba): un
-                        formulario de edición tiene que abrirse donde está el
-                        dato, no en una capa encima. El alta no tiene fila
-                        propia todavía, así que se despliega al final del
-                        listado, que es donde aparecerá el ítem nuevo. */}
-                    <CatalogoItemPanel
-                        key={`alta-${recursoActivo}-${altaCatalogoAbierta ? 'abierto' : 'cerrado'}`}
-                        abierto={altaCatalogoAbierta}
-                        titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
-                        // Solo el alta de Parámetros pide más campos que su
-                        // edición (clave/escenario/unidad, la identidad que
-                        // nace aquí) — ver catalogoCampos.data.js.
-                        campos={RECURSOS_CATALOGO[recursoActivo].camposAlta ?? RECURSOS_CATALOGO[recursoActivo].campos}
-                        item={null}
-                        onGuardar={(datos) => guardarItemCatalogo(datos, null)}
-                        onCerrar={() => setAltaCatalogoAbierta(false)}
-                    />
-                </>
-            )}
-
-            {/* Auditoría reciente (solo admin) */}
-            {segmento === 'auditoria' && puedeAdministrar && (
-                cargando ? (
-                    <SkeletonList title="Auditoría reciente" rows={6} icono chip />
-                ) : (
-                    <>
-                    {/* Píldoras de ÁMBITO. Mismo componente que ya divide los
-                        recursos del catálogo, por el mismo motivo: 44 acciones
-                        distintas en una sola corrida —desde entrar a la app
-                        hasta borrar un usuario para siempre— no se pueden leer.
-                        Cada píldora trae su cuenta, que además responde de un
-                        vistazo "¿ha pasado algo por aquí?". */}
-                    <div className="filtro-pildoras" role="tablist" aria-label="Ámbito de la auditoría">
-                        {AMBITOS.map((am) => {
-                            // La cuenta la da el SERVIDOR sobre la tabla entera,
-                            // no lo que quepa en esta página. Contándola aquí,
-                            // un ámbito con movimientos aparecía vacío solo
-                            // porque los accesos son más recientes y copaban
-                            // la ventana.
-                            const cuenta = conteosAuditoria[am.clave] ?? 0;
-                            // Un ámbito sin nada no se ofrece: una píldora que
-                            // lleva a una lista vacía solo gasta sitio.
-                            if (cuenta === 0 && am.clave !== 'todo') return null;
-                            const activa = ambitoAuditoria === am.clave;
-                            return (
-                                <button
-                                    key={am.clave}
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={activa}
-                                    className={`pildora${activa ? ' pildora--activa' : ''}`}
-                                    // Cambiar de ámbito vuelve a la página 1:
-                                    // seguir en la 3 al saltar a un ámbito que
-                                    // tiene una sola página deja la lista vacía
-                                    // sin explicar por qué.
-                                    onClick={() => { setAmbitoAuditoria(am.clave); setPaginaAuditoria(1); }}
-                                >
-                                    <IonIcon aria-hidden="true" icon={am.icono} />
-                                    {am.label}
-                                    <span className="pildora__cuenta mono">{cuenta}</span>
-                                </button>
-                            );
-                        })}
-                    </div>
-
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Auditoría reciente</IonLabel>
-                        </IonListHeader>
-                        {(() => {
-                            const visibles = filasAuditoria;
-                            if (visibles.length === 0) {
-                                return (
-                                    <IonItem lines="none">
-                                        <IonLabel color="medium">
-                                            {(conteosAuditoria.todo ?? 0) === 0
-                                                ? 'Sin movimientos registrados'
-                                                : 'Sin movimientos de este tipo'}
-                                        </IonLabel>
+                                        ) : (
+                                            <>
+                                                <IonButton
+                                                    slot="end"
+                                                    fill="clear"
+                                                    onClick={(e) => { e.stopPropagation(); alternarEnlaces(item.id); }}
+                                                    aria-label={`Tiendas de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
+                                                >
+                                                    <IonIcon slot="start" icon={storefrontOutline} />
+                                                    {/* Con palabra y no solo el número:
+                                                        un "1" suelto junto a un icono no
+                                                        dice que ahí se agregan tiendas, y
+                                                        se reportó no encontrar dónde
+                                                        hacerlo. */}
+                                                    Tiendas ({item.enlaces?.length ?? 0})
+                                                </IonButton>
+                                                <IonButton
+                                                    slot="end"
+                                                    fill="clear"
+                                                    color="danger"
+                                                    onClick={(e) => { e.stopPropagation(); eliminarCatalogoItem(item); }}
+                                                    aria-label="Eliminar"
+                                                >
+                                                    <IonIcon slot="icon-only" icon={trashOutline} />
+                                                </IonButton>
+                                            </>
+                                        )}
                                     </IonItem>
-                                );
-                            }
-                            return visibles.map((a, i) => {
-                                const leido = leerAccion(a.accion);
-                                return (
-                                <IonItem
-                                    key={`${a.created_at}-${i}`}
-                                    className="lq-enter"
-                                    style={retrasoEntrada(i)}
-                                    lines={i === visibles.length - 1 ? 'none' : 'full'}
-                                >
-                                    {/* El icono dice QUÉ clase de movimiento fue
-                                        (creó, editó, borró) en vez de un reloj
-                                        igual en las 44: el reloj ya lo dice la
-                                        hora de la derecha. */}
-                                    <IonIcon slot="start" icon={leido.icono} color="medium" />
-                                    <IonLabel>
-                                        <h3>{leido.texto}</h3>
-                                        {/* Quien lo hizo, en texto; el objeto
-                                            afectado, en chip. Antes iban los dos
-                                            seguidos separados por un punto medio,
-                                            que es justo lo que §3 manda resolver
-                                            con formato en vez de con un carácter. */}
-                                        <IonNote>{a.usuario}</IonNote>
-                                    </IonLabel>
-                                    {a.tabla_afectada && (
-                                        <IonChip slot="end" className="chip-tint chip-tint--medium auditoria-tabla">
-                                            {a.tabla_afectada}
-                                        </IonChip>
-                                    )}
-                                    {/* Fecha Y hora: la auditoría del día tiene varias
-                                        entradas y sin la hora no se puede ordenar lo
-                                        que pasó, que es justo para lo que se mira. */}
-                                    <IonNote slot="end">{formatoFechaHora(a.created_at)}</IonNote>
-                                    {/* El tono solo se pinta cuando NO es rutina:
-                                        si todo lleva color, el color deja de
-                                        señalar. Un acceso fallido entre
-                                        doscientos correctos es lo único que
-                                        importa de esta pantalla. */}
-                                    {leido.tono !== 'neutro' && (
-                                        <IonChip slot="end" className={`chip-tint ${TONO_CHIP[leido.tono]} auditoria-tono`}>
-                                            {leido.tono === 'grave' ? 'Irreversible'
-                                                : leido.tono === 'baja' ? 'Baja'
-                                                    : leido.tono === 'alta' ? 'Alta' : 'Cambio'}
-                                        </IonChip>
-                                    )}
-                                </IonItem>
-                                );
-                            });
-                        })()}
-                    </IonList>
 
-                    {/* Paginador. Solo aparece si de verdad hay más de una
-                        página: unos botones apagados bajo una lista de cuatro
-                        entradas solo dicen "aquí no hay nada más" ocupando sitio.
+                                    {/* Tiendas donde comprarlo — se despliegan bajo
+                                        su fila, sin tapar la lista (mismo criterio
+                                        que el panel de edición de abajo).
+                                    
+                                        NO va envuelto en <IonItem>: ion-item
+                                        maqueta su contenido con flex dentro de su
+                                        shadow DOM y con una altura mínima propia,
+                                        así que RECORTABA este bloque —lista de
+                                        tiendas, formulario y todo— y parecía que
+                                        los enlaces no existían. El panel de
+                                        edición de abajo tampoco va envuelto, por
+                                        lo mismo. */}
+                                    {!verEliminadosCatalogo && enlacesAbiertos.has(item.id) && (
+                                        <div className="catalogo-enlaces-fila">
+                                            <EnlacesProducto
+                                                recurso={recursoActivo}
+                                                producto={item}
+                                                onCambio={cargarCatalogo}
+                                            />
+                                        </div>
+                                    )}
 
-                        Va DEBAJO de la lista, que es donde se llega leyendo, y
-                        dice de cuántas páginas se trata: sin el total, "siguiente"
-                        es un salto a ciegas y no hay forma de saber si queda
-                        mucho por revisar. */}
-                    {paginasAuditoria > 1 && (
-                        <div className="auditoria-paginador">
-                            <IonButton
-                                fill="clear"
-                                size="small"
-                                disabled={paginaAuditoria <= 1 || cargandoAuditoria}
-                                onClick={() => setPaginaAuditoria((n) => Math.max(1, n - 1))}
-                            >
-                                Anterior
-                            </IonButton>
-                            <span className="auditoria-paginador__cuenta">
-                                Página <span className="mono">{paginaAuditoria}</span> de{' '}
-                                <span className="mono">{paginasAuditoria}</span>
-                                <IonNote> ({totalAmbito} movimientos)</IonNote>
-                            </span>
-                            <IonButton
-                                fill="clear"
-                                size="small"
-                                disabled={paginaAuditoria >= paginasAuditoria || cargandoAuditoria}
-                                onClick={() => setPaginaAuditoria((n) => Math.min(paginasAuditoria, n + 1))}
-                            >
-                                Siguiente
-                            </IonButton>
-                        </div>
-                    )}
+                                    {/* Panel de EDICIÓN, bajo su propia fila. Ver
+                                        components/CatalogoItemPanel.jsx: era un
+                                        modal y tapaba el listado para editar una de
+                                        sus filas. */}
+                                    <CatalogoItemPanel
+                                        key={`cat-${recursoActivo}-${item.id}-${itemsCatalogoAbiertos.has(item.id) ? 'abierto' : 'cerrado'}`}
+                                        abierto={itemsCatalogoAbiertos.has(item.id)}
+                                        titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
+                                        campos={RECURSOS_CATALOGO[recursoActivo].campos}
+                                        item={item}
+                                        recurso={recursoActivo}
+                                        onGuardar={(datos) => guardarItemCatalogo(datos, item)}
+                                        onCerrar={() => cerrarItemCatalogo(item.id)}
+                                        onRestaurado={cargarCatalogo}
+                                    />
+                                </Fragment>
+                                ))}
+                                <Paginador
+                                    meta={metaCatalogo}
+                                    onPagina={setPaginaCatalogo}
+                                    etiqueta={RECURSOS_CATALOGO[recursoActivo].titulo.toLowerCase()}
+                                />
+                            </IonList>
+                        )}
+                        {/* FUERA del IonList: ver el comentario largo sobre
+                            `position: sticky` en MiParcelasPage.jsx. */}
+                        {!cargandoCatalogo && (
+                            <BarraSeleccionMasiva
+                                cantidad={selCatalogo.cantidad}
+                                onCancelar={selCatalogo.limpiar}
+                                acciones={verEliminadosCatalogo ? [{
+                                    clave: 'restaurar',
+                                    etiqueta: `Restaurar (${selCatalogo.cantidad})`,
+                                    icono: refreshOutline,
+                                    color: 'primary',
+                                    fill: 'outline',
+                                    onClick: restaurarCatalogoMasivo,
+                                }, {
+                                    clave: 'permanente',
+                                    etiqueta: `Eliminar para siempre (${selCatalogo.cantidad})`,
+                                    icono: trashOutline,
+                                    color: 'danger',
+                                    onClick: eliminarCatalogoPermanenteMasivo,
+                                }] : [{
+                                    clave: 'eliminar',
+                                    etiqueta: `Eliminar (${selCatalogo.cantidad})`,
+                                    icono: trashOutline,
+                                    color: 'danger',
+                                    onClick: eliminarCatalogoMasivo,
+                                }]}
+                            />
+                        )}
+
+                        {/* Panel de ALTA. El de edición va dentro de la lista,
+                            bajo la fila que se está editando (más arriba): un
+                            formulario de edición tiene que abrirse donde está el
+                            dato, no en una capa encima. El alta no tiene fila
+                            propia todavía, así que se despliega al final del
+                            listado, que es donde aparecerá el ítem nuevo. */}
+                        <CatalogoItemPanel
+                            key={`alta-${recursoActivo}-${altaCatalogoAbierta ? 'abierto' : 'cerrado'}`}
+                            abierto={altaCatalogoAbierta}
+                            titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
+                            // Solo el alta de Parámetros pide más campos que su
+                            // edición (clave/escenario/unidad, la identidad que
+                            // nace aquí) — ver catalogoCampos.data.js.
+                            campos={RECURSOS_CATALOGO[recursoActivo].camposAlta ?? RECURSOS_CATALOGO[recursoActivo].campos}
+                            item={null}
+                            onGuardar={(datos) => guardarItemCatalogo(datos, null)}
+                            onCerrar={() => setAltaCatalogoAbierta(false)}
+                        />
                     </>
-                )
-            )}
+                )}
+
+                {/* Auditoría reciente (solo admin) */}
+                {segmento === 'auditoria' && puedeAdministrar && (
+                    cargando ? (
+                        <SkeletonList title="Auditoría reciente" rows={6} icono chip />
+                    ) : (
+                        <>
+                        {/* Píldoras de ÁMBITO. Mismo componente que ya divide los
+                            recursos del catálogo, por el mismo motivo: 44 acciones
+                            distintas en una sola corrida —desde entrar a la app
+                            hasta borrar un usuario para siempre— no se pueden leer.
+                            Cada píldora trae su cuenta, que además responde de un
+                            vistazo "¿ha pasado algo por aquí?". */}
+                        <div className="filtro-pildoras" role="tablist" aria-label="Ámbito de la auditoría">
+                            {AMBITOS.map((am) => {
+                                // La cuenta la da el SERVIDOR sobre la tabla entera,
+                                // no lo que quepa en esta página. Contándola aquí,
+                                // un ámbito con movimientos aparecía vacío solo
+                                // porque los accesos son más recientes y copaban
+                                // la ventana.
+                                const cuenta = conteosAuditoria[am.clave] ?? 0;
+                                // Un ámbito sin nada no se ofrece: una píldora que
+                                // lleva a una lista vacía solo gasta sitio.
+                                if (cuenta === 0 && am.clave !== 'todo') return null;
+                                const activa = ambitoAuditoria === am.clave;
+                                return (
+                                    <button
+                                        key={am.clave}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={activa}
+                                        className={`pildora${activa ? ' pildora--activa' : ''}`}
+                                        // Cambiar de ámbito vuelve a la página 1:
+                                        // seguir en la 3 al saltar a un ámbito que
+                                        // tiene una sola página deja la lista vacía
+                                        // sin explicar por qué.
+                                        onClick={() => { setAmbitoAuditoria(am.clave); setPaginaAuditoria(1); }}
+                                    >
+                                        <IonIcon aria-hidden="true" icon={am.icono} />
+                                        {am.label}
+                                        <span className="pildora__cuenta mono">{cuenta}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Auditoría reciente</IonLabel>
+                            </IonListHeader>
+                            {(() => {
+                                const visibles = filasAuditoria;
+                                if (visibles.length === 0) {
+                                    return (
+                                        <IonItem lines="none">
+                                            <IonLabel color="medium">
+                                                {(conteosAuditoria.todo ?? 0) === 0
+                                                    ? 'Sin movimientos registrados'
+                                                    : 'Sin movimientos de este tipo'}
+                                            </IonLabel>
+                                        </IonItem>
+                                    );
+                                }
+                                return visibles.map((a, i) => {
+                                    const leido = leerAccion(a.accion);
+                                    return (
+                                    <IonItem
+                                        key={`${a.created_at}-${i}`}
+                                        className="lq-enter"
+                                        style={retrasoEntrada(i)}
+                                        lines={i === visibles.length - 1 ? 'none' : 'full'}
+                                    >
+                                        {/* El icono dice QUÉ clase de movimiento fue
+                                            (creó, editó, borró) en vez de un reloj
+                                            igual en las 44: el reloj ya lo dice la
+                                            hora de la derecha. */}
+                                        <IonIcon slot="start" icon={leido.icono} color="medium" />
+                                        <IonLabel>
+                                            <h3>{leido.texto}</h3>
+                                            {/* Quien lo hizo, en texto; el objeto
+                                                afectado, en chip. Antes iban los dos
+                                                seguidos separados por un punto medio,
+                                                que es justo lo que §3 manda resolver
+                                                con formato en vez de con un carácter. */}
+                                            <IonNote>{a.usuario}</IonNote>
+                                        </IonLabel>
+                                        {a.tabla_afectada && (
+                                            <IonChip slot="end" className="chip-tint chip-tint--medium auditoria-tabla">
+                                                {a.tabla_afectada}
+                                            </IonChip>
+                                        )}
+                                        {/* Fecha Y hora: la auditoría del día tiene varias
+                                            entradas y sin la hora no se puede ordenar lo
+                                            que pasó, que es justo para lo que se mira. */}
+                                        <IonNote slot="end">{formatoFechaHora(a.created_at)}</IonNote>
+                                        {/* El tono solo se pinta cuando NO es rutina:
+                                            si todo lleva color, el color deja de
+                                            señalar. Un acceso fallido entre
+                                            doscientos correctos es lo único que
+                                            importa de esta pantalla. */}
+                                        {leido.tono !== 'neutro' && (
+                                            <IonChip slot="end" className={`chip-tint ${TONO_CHIP[leido.tono]} auditoria-tono`}>
+                                                {leido.tono === 'grave' ? 'Irreversible'
+                                                    : leido.tono === 'baja' ? 'Baja'
+                                                        : leido.tono === 'alta' ? 'Alta' : 'Cambio'}
+                                            </IonChip>
+                                        )}
+                                    </IonItem>
+                                    );
+                                });
+                            })()}
+                        </IonList>
+
+                        {/* Paginador. Solo aparece si de verdad hay más de una
+                            página: unos botones apagados bajo una lista de cuatro
+                            entradas solo dicen "aquí no hay nada más" ocupando sitio.
+
+                            Va DEBAJO de la lista, que es donde se llega leyendo, y
+                            dice de cuántas páginas se trata: sin el total, "siguiente"
+                            es un salto a ciegas y no hay forma de saber si queda
+                            mucho por revisar. */}
+                        {paginasAuditoria > 1 && (
+                            <div className="auditoria-paginador">
+                                <IonButton
+                                    fill="clear"
+                                    size="small"
+                                    disabled={paginaAuditoria <= 1 || cargandoAuditoria}
+                                    onClick={() => setPaginaAuditoria((n) => Math.max(1, n - 1))}
+                                >
+                                    Anterior
+                                </IonButton>
+                                <span className="auditoria-paginador__cuenta">
+                                    Página <span className="mono">{paginaAuditoria}</span> de{' '}
+                                    <span className="mono">{paginasAuditoria}</span>
+                                    <IonNote> ({totalAmbito} movimientos)</IonNote>
+                                </span>
+                                <IonButton
+                                    fill="clear"
+                                    size="small"
+                                    disabled={paginaAuditoria >= paginasAuditoria || cargandoAuditoria}
+                                    onClick={() => setPaginaAuditoria((n) => Math.min(paginasAuditoria, n + 1))}
+                                >
+                                    Siguiente
+                                </IonButton>
+                            </div>
+                        )}
+                        </>
+                    )
+                )}
+            </PanelDeSegmento>
 
             <IonAlert
                 isOpen={mostrarAlta}
