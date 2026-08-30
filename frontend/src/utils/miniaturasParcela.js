@@ -32,6 +32,8 @@
  * sobre la misma instancia, en el orden en que se pidieron.
  */
 
+import { webglDisponible } from './webglDisponible';
+
 // ── Caché ───────────────────────────────────────────────────────────────
 // Por FIRMA, no por id: si cambia el reparto de mecates o el trazado del
 // riego, la miniatura vieja ya no representa la parcela y hay que rehacerla.
@@ -60,6 +62,12 @@ export function firmaDeParcela(parcela) {
  * haya (la lista de Mis Parcelas monta una).
  */
 export function miniaturaDe(parcela) {
+    // Sin WebGL no va a haber miniatura nunca: se contesta que no la hay en
+    // vez de encolar una petición que nadie va a atender. Sin esto las
+    // tarjetas se quedaban con su recuadro en gris esperando para siempre —
+    // y esperando por algo que este navegador no puede hacer.
+    if (!webglDisponible()) return Promise.resolve(null);
+
     const firma = firmaDeParcela(parcela);
     if (cache.has(firma)) return Promise.resolve(cache.get(firma));
     if (enCurso.has(firma)) return enCurso.get(firma);

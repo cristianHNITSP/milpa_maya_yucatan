@@ -1,0 +1,30 @@
+/* Lo que se ve cuando el navegador no puede dibujar mapas.
+ *
+ * No es un error de la aplicación —las parcelas se siguen viendo enteras, con
+ * sus datos y su propuesta—, así que no lleva el rojo de fallo: es una
+ * función que falta y se dice con calma, con el sitio donde arreglarlo. */
+.mapa-sin-webgl {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    padding: 1.25rem;
+    text-align: center;
+    background: var(--ion-color-light, #f1f1ef);
+    color: var(--text-secondary, var(--ion-color-medium));
+}
+
+.mapa-sin-webgl ion-icon {
+    font-size: 1.75rem;
+    color: var(--ion-color-medium);
+}
+
+.mapa-sin-webgl p {
+    margin: 0;
+    max-width: 34ch;
+    font-size: 0.85rem;
+    line-height: 1.45;
+}
