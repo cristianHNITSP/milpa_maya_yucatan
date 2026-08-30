@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
     IonButton, IonIcon, IonSpinner,
 } from '@ionic/react';
@@ -136,10 +136,39 @@ const AvisoUbicacion = () => {
     // está en contexto y otras pantallas lo leen.
     const { actualizarPerfil, perfil } = useAuth();
     const [oculto, setOculto] = useState(estaPospuesto);
+
     // Fase de salida: la tarjeta sigue montada mientras se encoge, y solo
     // entonces se desmonta. Sin esto no hay nada que animar — desaparecer del
     // árbol es instantáneo por definición.
     const [saliendo, setSaliendo] = useState(false);
+
+    // ── Quedarse sin municipio vuelve a hacer falta el aviso ────────────
+    //
+    // Si el usuario borra su municipio, la tarjeta tiene que volver: hay otra
+    // vez algo que ofrecer. Y no volvía por dos motivos a la vez — el "ahora
+    // no" silencia una semana y se leía UNA sola vez al montar, así que un
+    // aplazamiento de hace tres días tapaba un aviso que había vuelto a hacer
+    // falta por una acción de ahora mismo.
+    //
+    // El aplazamiento se borra, no solo se ignora: si no, al cambiar de
+    // pantalla el componente se monta de nuevo, vuelve a leer la marca vieja
+    // y se esconde otra vez.
+    //
+    // Solo en la transición de TENER a NO TENER. Al arrancar, `perfil` es
+    // nulo un instante y eso no es que nadie haya borrado nada.
+    const teniaMunicipioRef = useRef(null);
+    useEffect(() => {
+        const ahora = perfil?.municipio_id ?? null;
+        const antes = teniaMunicipioRef.current;
+        teniaMunicipioRef.current = ahora;
+        if (antes && !ahora) {
+            try {
+                localStorage.removeItem(CLAVE_POSPUESTO);
+            } catch { /* modo privado: basta con enseñarlo en esta sesión */ }
+            setOculto(false);
+            setSaliendo(false);
+        }
+    }, [perfil?.municipio_id]);
 
     const posponer = () => {
         try {

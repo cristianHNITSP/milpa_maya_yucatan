@@ -25,9 +25,20 @@ export function webglDisponible() {
             || c.getContext('webgl')
             || c.getContext('experimental-webgl');
         cache = Boolean(gl);
-        // Y se suelta en el acto: este contexto era solo para preguntar, y
-        // dejarlo vivo gasta uno de los pocos que el navegador permite.
-        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+        // NO se llama a `WEBGL_lose_context.loseContext()`.
+        //
+        // Estaba, para "soltar en el acto" un contexto que solo servía para
+        // preguntar. Y es contraproducente: forzar la pérdida cuenta como una
+        // pérdida DE VERDAD para el navegador, que lleva un tope por página
+        // —y al pasarlo deja de conceder contextos nuevos—. Con la fábrica de
+        // miniaturas, el mapa del detalle y el principal montándose y
+        // desmontándose, ese tope se alcanza, y entonces el mapa se queda
+        // gris: WebGL bloqueado por haber preguntado si había WebGL.
+        //
+        // No hace falta soltarlo: la comprobación se cachea, así que este
+        // contexto se crea UNA vez por carga de página, y el canvas queda sin
+        // referencias en cuanto termina la función — el recolector se lleva
+        // el contexto con él.
     } catch {
         cache = false;
     }

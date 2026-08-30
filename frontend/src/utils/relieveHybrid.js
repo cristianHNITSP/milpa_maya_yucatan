@@ -61,7 +61,20 @@ async function terrariumComoMapbox(z, x, y) {
 // deciden, por geografía, si un tile lo sirve el DEM propio o Terrarium.
 const yucatanPM = new PMTiles(relieveEstadoUrl());
 let boundsListos = null;
-const headerListo = yucatanPM.getHeader().then((h) => { boundsListos = h; });
+// Con `.catch()`, y no es adorno: sin él, un fallo al leer el header —el
+// archivo no está, la red se cayó, el rango devuelve otra cosa— deja esta
+// promesa RECHAZADA para siempre, y el `await headerListo` de abajo lanza en
+// cada tesela. O sea que un problema con el PMTiles del estado tumbaba también
+// el respaldo de Terrarium, que existe justamente para cubrir ese caso.
+//
+// Sin header no hay bounds, y sin bounds `tileDentroDeBounds` no se cumple: se
+// va al respaldo, que es lo correcto.
+const headerListo = yucatanPM.getHeader()
+    .then((h) => { boundsListos = h; })
+    .catch((e) => {
+        console.warn('[relieve] sin header del PMTiles del estado, se usa el '
+            + 'respaldo online:', e?.message ?? e);
+    });
 
 function tileLatLon(z, x, y) {
     const n = 2 ** z;
