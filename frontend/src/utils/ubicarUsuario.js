@@ -94,10 +94,19 @@ export function mensajeDeUbicacion({ estado, municipio }) {
         // El permiso SÍ quedó dado: decir solo "no se pudo" era media
         // verdad, y por eso parecía que el aviso se contradecía —salía el
         // error y acto seguido el municipio aparecía relleno—.
+        //
+        // Y la causa NO siempre es estar bajo techo. Un ordenador no tiene
+        // GPS: calcula la posición contra un servicio del navegador, y ese
+        // servicio puede sencillamente no contestar —el de Firefox lo cerró
+        // Mozilla, comprobado: devuelve 404—. Decir "sal a cielo abierto" a
+        // quien está en un escritorio es mandarle a hacer algo que no va a
+        // cambiar nada, así que se dicen las dos cosas y, sobre todo, la
+        // salida: el municipio se puede elegir a mano.
         return {
             ok: false,
-            texto: 'Permiso concedido, pero todavía no hay señal. Se usará en '
-                + 'cuanto la haya; a cielo abierto llega antes.',
+            texto: 'Diste el permiso, pero tu aparato no dio ninguna posición. '
+                + 'En un teléfono suele ser el techo; en un ordenador, que no '
+                + 'tiene GPS. Puedes elegir tu municipio en Mi perfil.',
         };
     }
     return { ok: false, texto: 'Este dispositivo no da ubicación.' };

@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import './AvisoUbicacion.css';
 import { useLocation } from 'react-router-dom';
+import { useIonRouter } from '@ionic/react';
 
 /**
  * Pide la ubicación cuando hace falta, y explica cómo activarla si ya se dijo
@@ -70,6 +71,7 @@ function estaPospuesto() {
 
 const AvisoUbicacion = () => {
     const { pathname } = useLocation();
+    const router = useIonRouter();
     const { estado, revisar } = usePermisoUbicacion();
     // El "estoy en ello" es de ESTE botón, no del hook.
     //
@@ -79,6 +81,57 @@ const AvisoUbicacion = () => {
     // botón no daba ninguna señal de estar trabajando. Se pulsaba, no pasaba
     // nada visible durante varios segundos, y luego aparecía el aviso.
     const [trabajando, setTrabajando] = useState(false);
+    // El último intento se quedó SIN SEÑAL, con el permiso ya dado.
+    //
+    // Hace falta porque el permiso y la posición son cosas distintas y el
+    // hook solo mira el permiso: en cuanto lo concedes dice CONCEDIDO, la
+    // tarjeta se da por cumplida y desaparece. Si además no hubo posición
+    // —un escritorio sin GPS, o un navegador cuyo servicio de
+    // geolocalización no contesta— te quedabas sin municipio Y sin ninguna
+    // forma de volver a intentarlo: no había botón en ninguna parte.
+    const [sinSenal, setSinSenal] = useState(false);
+
+    // Pedir la ubicación. UNA función y no la misma lógica escrita dentro de
+    // cada botón: la piden el de "usar mi ubicación" y el de "intentar otra
+    // vez", y tienen que hacer exactamente lo mismo.
+    //
+    // Hace el MISMO trabajo que el modal del mapa: permiso, posición,
+    // municipio y guardado en el perfil. Antes esto solo pedía el permiso,
+    // así que conceder la ubicación desde aquí dejaba el municipio tan vacío
+    // como estaba.
+    const pedirUbicacion = async () => {
+        setTrabajando(true);
+        let r;
+        try {
+            r = await ubicarYGuardarMunicipio();
+        } finally {
+            setTrabajando(false);
+        }
+        // Permiso dado y sin posición: la tarjeta se queda, con la salida de
+        // elegir el municipio a mano. Ver `sinSenal`.
+        setSinSenal(r.estado === ESTADO.SIN_SENAL);
+
+        const m = mensajeDeUbicacion(r);
+        (m.ok ? avisoOk : avisoError)(m.texto);
+
+        // `revisar` DESPUÉS del aviso: releer el permiso cambia el estado del
+        // hook y repinta la tarjeta, y hacerlo antes dejaba el mensaje del
+        // resultado peleando con la tarjeta nueva — se veía "no se pudo" y
+        // acto seguido que sí.
+        revisar();
+
+        // Y NO se navega a ninguna parte. Quien pulsa esto está mirando otra
+        // cosa; sacarlo de su pantalla es cobrarle un viaje que no pidió.
+        if (r.perfil) actualizarPerfil(r.perfil);
+        // Para que el mapa abra AHÍ la próxima vez, en vez de en el encuadre
+        // de la visita anterior.
+        if (r.punto) recordarPuntoParaElMapa(r.punto);
+    };
+
+    // Reintentar es volver a pedir la POSICIÓN, no volver a mirar el permiso:
+    // el permiso ya estaba dado, así que `revisar` no cambiaba nada y el
+    // botón de "intentar otra vez" no hacía nada visible.
+    const reintentar = pedirUbicacion;
     // Para que el municipio recién guardado se vea sin recargar: el perfil
     // está en contexto y otras pantallas lo leen.
     const { actualizarPerfil } = useAuth();
@@ -103,7 +156,10 @@ const AvisoUbicacion = () => {
     // ('/Parcelas') y escribirlas dos veces con distinta caja es un fallo que
     // no avisa, solo deja de aparecer.
     const enRuta = RUTAS_CON_AVISO.includes(pathname.toLowerCase());
-    if (!enRuta || estado === null || estado === ESTADO.CONCEDIDO || oculto) return null;
+    // Con el permiso dado la tarjeta sobra... salvo que no haya llegado a
+    // haber posición. Ver `sinSenal`.
+    const cumplido = estado === ESTADO.CONCEDIDO && !sinSenal;
+    if (!enRuta || estado === null || cumplido || oculto) return null;
 
     const envoltorio = `aviso-ubicacion${saliendo ? ' aviso-ubicacion--saliendo' : ''}`;
 
@@ -112,22 +168,49 @@ const AvisoUbicacion = () => {
     // resto de la tarjeta: seguía usando `IonLabel`/`IonNote`, que ya no se
     // importan, y reventaba el componente entero con "IonLabel is not defined"
     // justo al conceder la ubicación. Ahora usa el mismo marcado que los demás.
-    if (estado === ESTADO.SIN_SENAL) {
+    if (estado === ESTADO.SIN_SENAL || sinSenal) {
         return (
             <div className={envoltorio}>
                 <div className="aviso-ubicacion__banner lq-enter">
                     <div className="aviso-ubicacion__content">
                         <p className="aviso-ubicacion__titulo">
-                            No se pudo tomar tu ubicación
+                            Tu aparato no dio la ubicación
                         </p>
                         <p className="aviso-ubicacion__cuerpo">
-                            El permiso está dado, pero el aparato no dio posición.
-                            Suele pasar bajo techo o con el GPS recién encendido.
+                            El permiso está dado, pero no llegó ninguna posición.
+                            Pasa bajo techo, con el GPS recién encendido, y en
+                            ordenadores sin GPS, que la calculan por red y no
+                            siempre lo consiguen.
                         </p>
                         <div className="aviso-ubicacion__acciones">
-                            <IonButton size="small" fill="outline" onClick={revisar}>
-                                <IonIcon slot="start" icon={locateOutline} />
-                                Intentar otra vez
+                            {/* Reintentar de verdad: `revisar` solo vuelve a
+                                mirar el PERMISO, que ya estaba dado, así que
+                                no cambiaba nada y el botón parecía roto. Lo
+                                que hay que reintentar es la POSICIÓN. */}
+                            <IonButton
+                                size="small"
+                                fill="outline"
+                                disabled={trabajando}
+                                onClick={reintentar}
+                            >
+                                {trabajando
+                                    ? <IonSpinner name="dots" />
+                                    : (
+                                        <>
+                                            <IonIcon slot="start" icon={locateOutline} />
+                                            Intentar otra vez
+                                        </>
+                                    )}
+                            </IonButton>
+                            {/* Y la salida que no había: elegirlo a mano. Sin
+                                esto, quien no consigue señal se queda sin
+                                municipio y sin camino para ponerlo. */}
+                            <IonButton
+                                size="small"
+                                fill="clear"
+                                onClick={() => router.push('/perfil', 'forward')}
+                            >
+                                Elegir mi municipio
                             </IonButton>
                             <IonButton size="small" fill="clear" onClick={posponer}>
                                 Ahora no
@@ -211,39 +294,7 @@ const AvisoUbicacion = () => {
                         <IonButton
                             size="small"
                             disabled={trabajando}
-                            onClick={async () => {
-                                // El MISMO trabajo que hace el modal del mapa:
-                                // permiso, posición, municipio y guardado en el
-                                // perfil. Antes esto solo pedía el permiso, así
-                                // que conceder la ubicación desde aquí dejaba el
-                                // municipio tan vacío como estaba.
-                                setTrabajando(true);
-                                let r;
-                                try {
-                                    r = await ubicarYGuardarMunicipio();
-                                } finally {
-                                    setTrabajando(false);
-                                }
-                                const m = mensajeDeUbicacion(r);
-                                (m.ok ? avisoOk : avisoError)(m.texto);
-                                // `revisar` DESPUÉS del aviso: releer el
-                                // permiso cambia el estado del hook y
-                                // repinta la tarjeta, y hacerlo antes
-                                // dejaba el mensaje del resultado peleando
-                                // con la tarjeta nueva — se veía "no se
-                                // pudo" y acto seguido que sí.
-                                revisar();
-                                // Y NO se navega a ninguna parte. Quien pulsa
-                                // esto está mirando otra cosa; sacarlo de su
-                                // pantalla es cobrarle un viaje que no pidió.
-                                // Al mapa se va cuando se quiere ir al mapa, y
-                                // entonces ya abre donde toca.
-                                if (r.perfil) actualizarPerfil(r.perfil);
-                                // Para que el mapa abra AHÍ la próxima vez
-                                // que se entre, en vez de en el encuadre de
-                                // la visita anterior.
-                                if (r.punto) recordarPuntoParaElMapa(r.punto);
-                            }}
+                            onClick={pedirUbicacion}
                         >
                             {trabajando
                                 ? <IonSpinner name="dots" />

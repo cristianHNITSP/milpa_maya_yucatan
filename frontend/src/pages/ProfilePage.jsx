@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { avisoOk } from '../utils/avisos';
+import { avisoOk, avisoError } from '../utils/avisos';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
 import {
@@ -10,6 +10,7 @@ import {
     IonItem,
     IonLabel,
     IonButton,
+    IonSpinner,
     IonButtons,
     IonIcon,
     IonNote,
@@ -39,6 +40,7 @@ import {
     documentTextOutline,
     createOutline,
     chevronDownOutline,
+    locateOutline,
 } from 'ionicons/icons';
 
 import AppLayout from '../components/AppLayout';
@@ -56,6 +58,10 @@ import { validar, requerido, correoValido, telefonoValido, longitudMin, longitud
 const PASSWORD_MAX = 128;
 import { apiFetch } from '../utils/apiCliente';
 import { municipios as obtenerMunicipios } from '../utils/buscarLugar';
+import {
+    ubicarYGuardarMunicipio, mensajeDeUbicacion, recordarPuntoParaElMapa,
+} from '../utils/ubicarUsuario';
+import { ESTADO as ESTADO_UBIC } from '../utils/permisoUbicacion';
 import { ROLES, TONO_RESUMEN } from './data/perfil.data';
 import './ProfilePage.css';
 import { useHistory } from 'react-router-dom';
@@ -334,6 +340,41 @@ const ProfilePage = () => {
     const [listaMunicipios, setListaMunicipios] = useState([]);
     useEffect(() => { obtenerMunicipios().then(setListaMunicipios); }, []);
     const [municipioAbierto, setMunicipioAbierto] = useState(false);
+
+    // Detectar el municipio desde la ubicación, sin salir de aquí.
+    //
+    // Escribe el nombre en el formulario en vez de guardarlo por su cuenta:
+    // este campo se guarda con el resto del perfil, y que un botón guardara
+    // solo lo suyo dejaría el formulario diciendo una cosa y la base otra.
+    const [detectando, setDetectando] = useState(false);
+    const detectarMunicipio = async () => {
+        setDetectando(true);
+        let r;
+        try {
+            r = await ubicarYGuardarMunicipio();
+        } finally {
+            setDetectando(false);
+        }
+        if (r.municipio) {
+            setForm((f) => ({ ...f, municipio: r.municipio }));
+            if (r.perfil) actualizarPerfil(r.perfil);
+            if (r.punto) recordarPuntoParaElMapa(r.punto);
+            avisoOk(`Estás en ${r.municipio}.`);
+            return;
+        }
+        // Sin municipio hay dos motivos distintos, y llevan a sitios
+        // distintos: o no se pudo leer la posición, o se leyó y cae fuera de
+        // Yucatán. En los dos, la salida es la lista de arriba — y se dice,
+        // que es lo que faltaba.
+        const m = mensajeDeUbicacion(r);
+        avisoError(
+            r.estado === ESTADO_UBIC.CONCEDIDO
+                ? 'Tu ubicación no cae en ningún municipio de Yucatán. Elígelo en la lista.'
+                : `${m.texto} Mientras tanto puedes elegirlo en la lista.`,
+            'No se pudo detectar tu municipio.',
+            { texto: 'Elegirlo', onClick: () => setMunicipioAbierto(true) },
+        );
+    };
 
     // Resumen de la cuenta (GET /api/auth/me/resumen) y sesiones activas
     // (GET /api/auth/sessions) — cada uno con su propio `cargando`: son dos
@@ -821,6 +862,33 @@ const ProfilePage = () => {
                             readonly
                         />
                         <IonIcon slot="end" icon={chevronDownOutline} color="medium" aria-hidden="true" />
+                    </IonItem>
+                    {/* ── Detectarlo, aquí ────────────────────────────────
+                        La única forma de poner el municipio era buscarlo en
+                        una lista de 106 y elegirlo a mano. Y el aviso que
+                        ofrecía detectarlo desaparece en cuanto el permiso
+                        está dado, así que quien lo concedía y se quedaba sin
+                        señal se encontraba sin ninguna manera de volver a
+                        intentarlo.
+
+                        Este botón está SIEMPRE: es el campo del municipio,
+                        y es donde se busca. */}
+                    <IonItem lines="none">
+                        <IonButton
+                            size="small"
+                            fill="clear"
+                            disabled={detectando}
+                            onClick={detectarMunicipio}
+                        >
+                            {detectando
+                                ? <IonSpinner name="dots" />
+                                : (
+                                    <>
+                                        <IonIcon slot="start" icon={locateOutline} />
+                                        Detectarlo con mi ubicación
+                                    </>
+                                )}
+                        </IonButton>
                     </IonItem>
                 </IonList>
             )}
