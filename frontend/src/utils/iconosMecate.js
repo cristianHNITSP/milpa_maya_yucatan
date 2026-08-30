@@ -1,4 +1,4 @@
-import { water, rainy, closeCircle, leaf } from 'ionicons/icons';
+import { water, closeCircle, leaf } from 'ionicons/icons';
 
 /**
  * Una insignia por mecate: qué se siembra y con qué se riega.
@@ -39,10 +39,67 @@ import { water, rainy, closeCircle, leaf } from 'ionicons/icons';
 // El glifo de cada situación, del mismo juego que usa la interfaz.
 const GLIFO = {
     goteo: water,          // la gota
-    aspersion: rainy,      // el chorro abriéndose
+    // aspersion NO está aquí: se dibuja aparte, ver `aspersorEnBlanco`.
     sinusar: closeCircle,  // "aquí no se siembra"
     ninguno: leaf,         // hay cultivo pero no se sabe con qué se riega
 };
+
+/**
+ * El aspersor, dibujado a mano y por una razón.
+ *
+ * Llevaba el glifo `rainy` de Ionicons, que es una NUBE con lluvia. En un
+ * mapa de riego una nube significa clima —y de hecho es el icono de la
+ * pestaña del tiempo—, así que la insignia no se entendía: se reportó como
+ * "las nubes, no se entiende qué son".
+ *
+ * El juego de iconos no tiene aspersor, y usar uno que ya significa otra cosa
+ * es peor que dibujar el concepto correcto. Es la misma silueta del sprite
+ * que el mapa planta sobre el terreno (utils/spritesRiego.js): el poste y el
+ * chorro abriéndose. Así la insignia del mecate y el emisor que hay dentro
+ * dicen lo mismo con la misma forma, que es de lo que va tener un lenguaje
+ * visual.
+ *
+ * Se pinta en BLANCO sobre la pastilla del cultivo, igual que los glifos.
+ */
+function aspersorEnBlanco(ctx, lado, x0, y0) {
+    const u = lado / 24;              // rejilla de 24, como los iconos
+    const cx = x0 + lado / 2;
+    const base = y0 + lado * 0.86;
+
+    ctx.save();
+    ctx.strokeStyle = '#ffffff';
+    ctx.fillStyle = '#ffffff';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // El tubo y su peana.
+    ctx.lineWidth = 2.6 * u;
+    ctx.beginPath();
+    ctx.moveTo(cx, base);
+    ctx.lineTo(cx, y0 + lado * 0.42);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx, base, 4.2 * u, 1.6 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // La cabeza.
+    ctx.beginPath();
+    ctx.arc(cx, y0 + lado * 0.38, 2.6 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // El chorro, a los dos lados: sale hacia arriba y cae.
+    ctx.lineWidth = 2 * u;
+    for (const signo of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + signo * 1.5 * u, y0 + lado * 0.33);
+        ctx.quadraticCurveTo(
+            cx + signo * 7 * u, y0 + lado * 0.14,
+            cx + signo * 9.5 * u, y0 + lado * 0.52,
+        );
+        ctx.stroke();
+    }
+    ctx.restore();
+}
 
 // Lado del raster. No es el tamaño en pantalla —eso lo decide `icon-size` en
 // MapView— sino el detalle con el que se hornea: 96 con `pixelRatio: 2` deja
@@ -81,20 +138,15 @@ export function registrarIconoMecate(map, color, situacion, onIconoListo) {
     const id = idIconoMecate(color, situacion);
     if (!map || map.hasImage?.(id)) return id;
 
-    const glifo = GLIFO[situacion] ?? GLIFO.ninguno;
-    const imagen = new Image();
+    const glifo = GLIFO[situacion];
 
-    imagen.onload = () => {
-        // Pudo registrarse mientras cargaba: dos celdas del mismo cultivo
-        // piden el mismo icono casi a la vez.
-        if (map.hasImage?.(id)) return;
-
+    // La pastilla, común a las dos vías.
+    const pastilla = () => {
         const lienzo = document.createElement('canvas');
         lienzo.width = LADO;
         lienzo.height = LADO;
         const ctx = lienzo.getContext('2d');
         const c = LADO / 2;
-
         ctx.beginPath();
         ctx.arc(c, c, c - 7, 0, Math.PI * 2);
         ctx.fillStyle = color;
@@ -102,14 +154,37 @@ export function registrarIconoMecate(map, color, situacion, onIconoListo) {
         ctx.lineWidth = 7;
         ctx.strokeStyle = '#ffffff';
         ctx.stroke();
+        return [lienzo, ctx];
+    };
 
+    const entregar = (lienzo, ctx) => {
+        const { data } = ctx.getImageData(0, 0, LADO, LADO);
+        if (map.hasImage?.(id)) return;
+        map.addImage(id, { width: LADO, height: LADO, data }, { pixelRatio: 2 });
+        onIconoListo?.(id);
+    };
+
+    // El aspersor no viene de un archivo: se dibuja. Sin `Image`, sin espera.
+    if (!glifo) {
+        const [lienzo, ctx] = pastilla();
+        const lado = LADO * PROPORCION_GLIFO;
+        const margen = (LADO - lado) / 2;
+        aspersorEnBlanco(ctx, lado, margen, margen);
+        entregar(lienzo, ctx);
+        return id;
+    }
+
+    const imagen = new Image();
+
+    imagen.onload = () => {
+        // Pudo registrarse mientras cargaba: dos celdas del mismo cultivo
+        // piden el mismo icono casi a la vez.
+        if (map.hasImage?.(id)) return;
+        const [lienzo, ctx] = pastilla();
         const lado = LADO * PROPORCION_GLIFO;
         const margen = (LADO - lado) / 2;
         ctx.drawImage(imagen, margen, margen, lado, lado);
-
-        const { data } = ctx.getImageData(0, 0, LADO, LADO);
-        map.addImage(id, { width: LADO, height: LADO, data }, { pixelRatio: 2 });
-        onIconoListo?.(id);
+        entregar(lienzo, ctx);
     };
     // Un icono que no carga deja esa celda sin insignia. No es motivo para
     // que fallen las demás ni para tumbar el mapa.

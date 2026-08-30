@@ -58,6 +58,7 @@ import { pausarFabrica, reanudarFabrica } from '../utils/miniaturasParcela';
 import { preferenciasMapa, onCambioPreferenciasMapa } from '../utils/preferenciasMapa';
 import { leerVista } from '../utils/vistaMapa';
 import MetodoPorCultivoPanel from './MetodoPorCultivoPanel';
+import LeyendaRiego from './LeyendaRiego';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva } from '../utils/lluviaEstilo';
 import {
@@ -311,6 +312,15 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     // Cuántas piezas de riego y cuántos turnos. El dibujo se lee de un
     // vistazo pero no dice cuántos turnos son, y eso cambia la faena
     // diaria.
+    // Con qué se riega en esta parcela, para saber qué explicar en la
+    // leyenda. Sale del reparto —lo que el usuario eligió— y no del trazado,
+    // que puede no estar todavía.
+    const metodosEnUso = new Set(
+        (parcela.reparto ?? [])
+            .map((c) => c.metodo_riego_clave)
+            .filter(Boolean),
+    );
+
     const resumenEmisores = (() => {
         const r = resultadoCrudo?.trazado?.emisores?.resumen;
         if (!r) return null;
@@ -453,6 +463,15 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                     Aquí la información es la misma y no estorba a nadie.
                     Cada chip es una pieza; el número de piezas iguales va
                     en el propio chip ("Panel solar x2"). */}
+                {/* Qué es cada cosa del dibujo. Va aquí, con los chips, y no
+                    sobre el terreno: los rótulos encima tapan justo la
+                    esquina del equipo. */}
+                <LeyendaRiego
+                    hayGoteo={metodosEnUso.has('goteo')}
+                    hayAspersion={metodosEnUso.has('aspersion')}
+                    hayEquipo={Boolean(resumenEquipo)}
+                />
+
                 {(resumenEquipo || resumenEmisores) && (
                     <div className="modal-parcela__chips">
                         {resumenEmisores && (
