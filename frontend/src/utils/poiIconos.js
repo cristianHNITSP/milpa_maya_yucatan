@@ -121,12 +121,25 @@ const PROPORCION_GLIFO = 0.58;
 // `map.addImage`, que los acepta directo sin volver a decodificar nada.
 function construirIcono(map, grupo, colorFondo, colorBorde) {
     const id = `poi-${grupo}`;
-    if (map.hasImage(id)) return;
+    if (!map?.style || !map.hasImage || map.hasImage(id)) return;
     const uri = `data:image/svg+xml;utf8,${encodeURIComponent(
         svgConEstilo(ICONO_POR_GRUPO[grupo], 'fill="#ffffff"')
     )}`;
     const imagen = new Image();
     imagen.onload = () => {
+        // ── El mapa pudo IRSE mientras la imagen cargaba ────────────────
+        //
+        // Entre pedir el SVG y tenerlo pasan milisegundos, y en ese hueco el
+        // mapa puede haberse desmontado o haber perdido su contexto WebGL —
+        // que es lo que ocurre al cambiar de pantalla o al quedarse sin
+        // contextos—. Entonces `map.style` es `undefined` y `hasImage`
+        // revienta con "can't access property getImage": el error salía seis
+        // veces seguidas en el registro, justo detrás de cinco "WebGL
+        // context was lost".
+        //
+        // Es el mismo caso que ya estaba resuelto en `iconosMecate.js`;
+        // aquí faltaba.
+        if (!map?.style || !map.hasImage) return;
         if (map.hasImage(id)) return; // pudo registrarse mientras cargaba (dos disparadores casi juntos)
         const lienzo = document.createElement('canvas');
         lienzo.width = LADO_ICONO_PX;
@@ -158,6 +171,11 @@ function construirIcono(map, grupo, colorFondo, colorBorde) {
         ctx.drawImage(imagen, offset, offset, ladoGlifo, ladoGlifo);
 
         const { data } = ctx.getImageData(0, 0, LADO_ICONO_PX, LADO_ICONO_PX);
+        // Y otra vez aquí: entre la comprobación de arriba y esta línea se
+        // dibuja el icono entero en un lienzo, y el contexto WebGL se puede
+        // perder en ese rato. `addImage` sobre un mapa sin estilo lanza
+        // igual que `hasImage`.
+        if (!map?.style) return;
         map.addImage(id, { width: LADO_ICONO_PX, height: LADO_ICONO_PX, data });
     };
     // Sin red, o el data URI de algún ícono resultó inválido: esa categoría

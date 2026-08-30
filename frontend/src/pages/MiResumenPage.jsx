@@ -401,22 +401,6 @@ const MiResumenPage = () => {
         router.push('/Parcelas', 'forward');
     };
 
-    // ── Qué hay pendiente de verdad ─────────────────────────────────────
-    //
-    // "Alertas" enseñaba solo las parcelas sin dimensionar. Un proyecto en
-    // BORRADOR es igual de pendiente —está empezado y no cuenta para nada
-    // hasta que se calcula— y no aparecía por ninguna parte: había que
-    // buscarlo en la lista de proyectos y darse cuenta por el color de su
-    // etiqueta.
-    const proyectosBorrador = proyectos.filter(
-        (p) => p.estado_proyecto === 'borrador',
-    );
-
-    // Lo que se cuenta en la insignia de la pestaña. Sin número, "Alertas"
-    // no dice si hay algo que mirar: había que entrar para descubrir que no
-    // había nada.
-    const totalAlertas = parcelasSinDimensionar.length + proyectosBorrador.length;
-
     const municipioIdClima = climaDelPerfil ?? parcelaDelClima?.municipio_id ?? null;
     const [clima, setClima] = useState(null);
     const [cargandoClima, setCargandoClima] = useState(true);
@@ -715,6 +699,22 @@ const MiResumenPage = () => {
         [parcelas],
     );
     const paginaSinDimensionar = usePaginaLocal(parcelasSinDimensionar);
+
+    // ── Qué hay pendiente de verdad ─────────────────────────────────────
+    //
+    // "Alertas" enseñaba solo las parcelas sin dimensionar. Un proyecto en
+    // BORRADOR es igual de pendiente —está empezado y no cuenta para nada
+    // hasta que se calcula— y no aparecía por ninguna parte: había que
+    // buscarlo en la lista de proyectos y darse cuenta por el color de su
+    // etiqueta.
+    const proyectosBorrador = proyectos.filter(
+        (p) => p.estado_proyecto === 'borrador',
+    );
+
+    // Lo que se cuenta en la insignia de la pestaña. Sin número, "Alertas"
+    // no dice si hay algo que mirar: había que entrar para descubrir que no
+    // había nada.
+    const totalAlertas = parcelasSinDimensionar.length + proyectosBorrador.length;
 
     const SEGMENTOS = [
         { value: 'resumen', label: 'Resumen', icon: leafOutline },
