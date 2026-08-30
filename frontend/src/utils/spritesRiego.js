@@ -119,35 +119,86 @@ function spriteAnimado(mapa, id, pintar, { duracionMs = 1200 } = {}) {
 const TINTA = RIEGO_TINTA;
 const AGUA = RIEGO_AGUA;
 
+// El SUELO del sprite. Las capas llevan `icon-anchor: bottom`, así que
+// este borde del lienzo es la línea donde la pieza toca la tierra. Todo lo
+// que se dibuje debe apoyarse aquí y crecer hacia arriba.
+//
+// No era así: el aspersor se dibujaba centrado en el lienzo, o sea flotando
+// media altura por encima del terreno, y el goteo tenía el emisor arriba y
+// la gota cayendo hacia el suelo desde el aire. De ahí "salen cosas del
+// suelo" y "los traga el suelo": las dos figuras estaban a la altura
+// equivocada.
+const SUELO = LADO_BASE;
+const EJE = LADO_BASE / 2;
+
 function gota(ctx, t) {
-    // Cae y se desvanece: el ciclo entero es una gota, no una lluvia.
-    const y = 14 + t * 22;
-    ctx.globalAlpha = 1 - t * 0.85;
+    // La manguera de goteo va TENDIDA en la tierra, así que el gotero está
+    // a ras de suelo y la gota cae un palmo, no medio lienzo. La línea de
+    // la capa `riego-lineas` es la manguera; esto solo marca dónde gotea.
+    const yGotero = SUELO - 12;
+
+    // El gotero: un cuerpecito sobre la manguera. Redondo y no un
+    // rectángulo — el rectángulo, repetido por toda la parcela, se leía
+    // como cuadraditos sueltos tirados por el suelo.
+    ctx.fillStyle = TINTA;
+    ctx.beginPath();
+    ctx.arc(EJE, yGotero, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // La gota: cae del gotero al suelo y se desvanece al llegar.
+    const y = yGotero + 2 + t * 6;
+    ctx.globalAlpha = 1 - t * 0.8;
     ctx.fillStyle = AGUA;
     ctx.beginPath();
-    ctx.ellipse(LADO_BASE / 2, y, 4, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(EJE, y, 2.6, 3.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // La mancha mojada, que es de lo que trata el goteo: el agua no cae en
+    // un punto, moja una banda.
+    ctx.globalAlpha = 0.35 * t;
+    ctx.beginPath();
+    ctx.ellipse(EJE, SUELO - 3, 7 * t + 3, 2.2, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
-    // El emisor, fijo arriba.
-    ctx.fillStyle = TINTA;
-    ctx.fillRect(LADO_BASE / 2 - 7, 8, 14, 6);
 }
 
 function abanico(ctx, t) {
-    // Barre de lado a lado, como un aspersor de impacto de verdad.
-    const centro = LADO_BASE / 2;
-    const ang = -Math.PI / 2 + Math.sin(t * Math.PI * 2) * 1.1;
-    ctx.strokeStyle = AGUA;
+    // Un aspersor está LEVANTADO sobre su tubo: eso es lo que lo distingue
+    // del goteo de un vistazo, y es lo que se pidió ver.
+    const yCabeza = SUELO - 26;
+
+    // El tubo, desde la tierra.
+    ctx.strokeStyle = TINTA;
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(centro, centro + 6);
-    ctx.lineTo(centro + Math.cos(ang) * 18, centro + 6 + Math.sin(ang) * 18);
+    ctx.moveTo(EJE, SUELO - 1);
+    ctx.lineTo(EJE, yCabeza);
     ctx.stroke();
-    ctx.fillStyle = TINTA;
+
+    // La base, para que se apoye y no parezca clavado en el aire.
     ctx.beginPath();
-    ctx.arc(centro, centro + 8, 6, 0, Math.PI * 2);
+    ctx.ellipse(EJE, SUELO - 1.5, 5, 2, 0, 0, Math.PI * 2);
+    ctx.fillStyle = TINTA;
     ctx.fill();
+
+    // La cabeza.
+    ctx.beginPath();
+    ctx.arc(EJE, yCabeza, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // El chorro, barriendo de lado a lado como uno de impacto de verdad.
+    // Sale HACIA ARRIBA y cae, que es como riega: un rayo recto horizontal
+    // no se leía como agua.
+    const barrido = Math.sin(t * Math.PI * 2);
+    ctx.strokeStyle = AGUA;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(EJE, yCabeza - 2);
+    ctx.quadraticCurveTo(
+        EJE + barrido * 9, yCabeza - 12,
+        EJE + barrido * 17, SUELO - 6);
+    ctx.stroke();
 }
 
 /** Los del equipo no se mueven: no hay nada que animar en un panel. */
@@ -163,23 +214,30 @@ const rect = (ctx, x, y, w, h, color) => {
 const DIBUJOS = {
     'riego-cinta': { pintar: gota, duracionMs: 1400 },
     'riego-aspersor': { pintar: abanico, duracionMs: 2000 },
+    // Las tres piezas de abajo se apoyan en SUELO. Estaban dibujadas a
+    // media altura del lienzo y, con `icon-anchor: bottom`, quedaban
+    // flotando sobre el terreno.
     'riego-bomba': {
         pintar: estatico((ctx) => {
-            rect(ctx, 18, 10, 12, 28, TINTA);
-            rect(ctx, 14, 34, 20, 6, TINTA);
-            rect(ctx, 21, 4, 6, 6, AGUA);
+            // Cuerpo, peana y boca de salida.
+            rect(ctx, EJE - 7, SUELO - 34, 14, 26, TINTA);
+            rect(ctx, EJE - 11, SUELO - 9, 22, 7, TINTA);
+            rect(ctx, EJE - 3, SUELO - 40, 6, 6, AGUA);
         }),
     },
     'riego-controlador': {
         pintar: estatico((ctx) => {
-            rect(ctx, 12, 14, 24, 20, TINTA);
-            rect(ctx, 16, 18, 16, 6, AGUA);
+            // Caja sobre su poste: un controlador no va en el suelo.
+            rect(ctx, EJE - 1.5, SUELO - 16, 3, 15, TINTA);
+            rect(ctx, EJE - 11, SUELO - 34, 22, 19, TINTA);
+            rect(ctx, EJE - 7, SUELO - 30, 14, 6, AGUA);
         }),
     },
     'riego-panel': {
         pintar: estatico((ctx) => {
             ctx.save();
-            ctx.translate(LADO_BASE / 2, LADO_BASE / 2);
+            // Sobre su estructura, inclinado, apoyado en el suelo.
+            ctx.translate(EJE, SUELO - 20);
             ctx.rotate(-0.26);            // los 15° de inclinación del arreglo
             rect(ctx, -18, -11, 36, 22, TINTA);
             ctx.strokeStyle = AGUA;
@@ -198,9 +256,9 @@ const DIBUJOS = {
             ctx.strokeStyle = TINTA;
             ctx.lineWidth = 4;
             ctx.beginPath();
-            ctx.moveTo(10, 38); ctx.lineTo(20, 16);
-            ctx.moveTo(38, 38); ctx.lineTo(28, 16);
-            ctx.moveTo(16, 26); ctx.lineTo(32, 26);
+            ctx.moveTo(EJE - 14, SUELO - 2); ctx.lineTo(EJE - 4, SUELO - 24);
+            ctx.moveTo(EJE + 14, SUELO - 2); ctx.lineTo(EJE + 4, SUELO - 24);
+            ctx.moveTo(EJE - 8, SUELO - 14); ctx.lineTo(EJE + 8, SUELO - 14);
             ctx.stroke();
         }),
     },

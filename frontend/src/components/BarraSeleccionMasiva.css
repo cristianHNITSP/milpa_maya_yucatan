@@ -1,0 +1,55 @@
+/* Barra de selección masiva (BarraSeleccionMasiva.jsx).
+
+   Mismo patrón que `.perfil-guardar` (ProfilePage.css): anclada con
+   `position: sticky` DENTRO de `ion-content`, nunca `fixed` — así respeta el
+   contenedor del router y el raíl de escritorio en vez de pelearse con ellos.
+   Vidrio por ALFA, no `backdrop-filter` (§1.8 del sistema de diseño): la
+   barra queda fija abajo mientras la lista de encima se desplaza. */
+.barra-seleccion {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.75rem 16px;
+    margin-bottom: calc(0.75rem + var(--ion-safe-area-bottom, 0px));
+    padding: 0.5rem 0.6rem;
+
+    background: var(--surface-overlay);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+}
+
+.ion-palette-high-contrast .barra-seleccion {
+    background: var(--surface-solid);
+    border-color: var(--border-strong);
+}
+
+.barra-seleccion__info {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.barra-seleccion__cuenta {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-strong);
+    /* Números tabulares: al pasar de "9" a "10" seleccionados el resto de la
+       barra no debe temblar por el cambio de ancho del dígito. */
+    font-variant-numeric: tabular-nums;
+}
+
+.barra-seleccion__acciones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.barra-seleccion__acciones ion-button {
+    margin: 0;
+}

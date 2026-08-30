@@ -116,6 +116,9 @@ const EXPLICACION_ESCENARIO = {
 
 const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     const [presentAlert] = useIonAlert();
+    // Las piezas del equipo, que el mapa entrega en vez de escribirlas
+    // encima del terreno. Ver `onResumenEquipo` en MapView.
+    const [resumenEquipo, setResumenEquipo] = useState(null);
     // Preferencia GLOBAL (utils/lluviaEstilo.js) — este interruptor prende o
     // apaga la lluvia en TODOS los mini-mapas 3D de la app a la vez (el de
     // aquí abajo y el de cada tarjeta en Mis Parcelas, MecateCard.jsx), no
@@ -295,6 +298,17 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     // terreno y competía con los controles.
     const numeroCorto = String(parcela.id).split('-')[1] ?? parcela.id;
 
+    // Cuántas piezas de riego y cuántos turnos. El dibujo se lee de un
+    // vistazo pero no dice cuántos turnos son, y eso cambia la faena
+    // diaria.
+    const resumenEmisores = (() => {
+        const r = resultadoCrudo?.trazado?.emisores?.resumen;
+        if (!r) return null;
+        const que = r.metodo === 'goteo' ? 'líneas de cinta' : 'aspersores';
+        return `${r.piezas} ${que} · ${r.sectores} `
+            + `sector${r.sectores === 1 ? '' : 'es'}`;
+    })();
+
     return (
         // A PANTALLA COMPLETA. Con el alto por omisión de Ion el mapa cabía
         // en 280 px y la ficha quedaba en un canuto con scroll: esta vista
@@ -363,14 +377,12 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         // cámara si se gira sin querer.
                         navControl
                         encuadrarA={vertices}
-                        // MENOS cerca. Con 19 la parcela llenaba el cuadro
-                        // de borde a borde y no se veía dónde cae: el
-                        // camino de al lado, el lindero, por dónde se
-                        // entra. Se sigue pudiendo acercar a mano hasta el
-                        // detalle del trazado; lo que cambia es dónde
-                        // ABRE.
-                        encuadrePadding={72}
-                        encuadreZoomMax={17.5}
+                        // Aire alrededor de la parcela para ver dónde cae.
+                        // Se sigue pudiendo acercar a mano hasta el detalle
+                        // del trazado: lo que cambia es dónde ABRE.
+                        encuadreMargen={0.45}
+                        encuadrePadding={24}
+                        encuadreZoomMax={19}
                         // Atado a la parcela: se puede mirar de cerca y
                         // asomarse al borde, no pasear por el estado. Esta
                         // vista existe para mirar ESTA parcela.
@@ -387,10 +399,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         // una parcela ya dimensionada enseñaba el mapa
                         // pelado hasta volver a calcular.
                         trazadoRiego={crudoVisto?.trazado ?? parcela.trazado ?? null}
-                        // Los rótulos van SOLO aquí, no en la miniatura: son
-                        // marcadores HTML y `toDataURL` no los capturaría.
-                        // Este mapa no se captura, así que puede llevarlos.
-                        rotularEquipo
+                        // Qué piezas hay, para enseñarlas DEBAJO del mapa.
+                        // El mapa ya no las escribe encima de sí mismo.
+                        onResumenEquipo={setResumenEquipo}
                         onReady={() => setMapaListo(true)}
                         style={{ position: 'absolute', inset: 0 }}
                     />
@@ -414,25 +425,36 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                             <IonNote>Cargando el terreno…</IonNote>
                         </div>
                     )}
-                    {/* Lo que el trazado enseña, dicho con palabras: el
-                        dibujo se lee de un vistazo pero no dice cuántos
-                        turnos de riego son, y eso cambia la faena diaria. */}
-                    {resultadoCrudo?.trazado?.emisores?.resumen && (
-                        <div style={{
-                            position: 'absolute', left: 8, bottom: 8,
-                            background: 'rgba(0,0,0,.62)', color: '#fff',
-                            padding: '6px 10px', borderRadius: 8,
-                            fontSize: 12, lineHeight: 1.4,
-                        }}>
-                            {(() => {
-                                const r = resultadoCrudo.trazado.emisores.resumen;
-                                return `${r.piezas} ${r.metodo === 'goteo'
-                                    ? 'líneas de cinta' : 'aspersores'} · `
-                                    + `${r.sectores} sector${r.sectores === 1 ? '' : 'es'}`;
-                            })()}
-                        </div>
-                    )}
                 </div>
+
+                {/* ── Lo que hay en el mapa, DEBAJO del mapa ─────────────
+                    Esto vivía encima del terreno: una tarjeta anclada al
+                    equipo y un recuadro negro en la esquina. Las dos cosas
+                    tapaban justamente lo que se quiere mirar, y se pidió
+                    dos veces sacarlas.
+
+                    Aquí la información es la misma y no estorba a nadie.
+                    Cada chip es una pieza; el número de piezas iguales va
+                    en el propio chip ("Panel solar x2"). */}
+                {(resumenEquipo || resumenEmisores) && (
+                    <div className="modal-parcela__chips">
+                        {resumenEmisores && (
+                            <span className="chip-mapa chip-mapa--dato">
+                                {resumenEmisores}
+                            </span>
+                        )}
+                        {resumenEquipo?.piezas.map((p) => (
+                            <span key={p.tipo} className="chip-mapa" title={p.etiqueta ?? undefined}>
+                                {p.n > 1 ? `${p.nombre} x${p.n}` : p.nombre}
+                            </span>
+                        ))}
+                        {resumenEquipo?.supuesto && (
+                            <span className="chip-mapa chip-mapa--aviso">
+                                Posición supuesta: muévela si no es ahí
+                            </span>
+                        )}
+                    </div>
+                )}
 
                 {/* Parcela */}
                 <IonList inset>

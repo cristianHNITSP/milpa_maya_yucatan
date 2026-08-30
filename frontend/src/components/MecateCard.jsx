@@ -17,6 +17,7 @@ import {
     IonRow,
     IonCol,
     IonItem,
+    IonCheckbox,
     useIonActionSheet,
     useIonAlert,
     useIonRouter,
@@ -54,6 +55,23 @@ const mapaEnEspera = {
 };
 const mapStyle = { position: 'absolute', inset: 0 };
 const badgeWrap = { position: 'absolute', top: 8, right: 8 };
+// Casilla de selección masiva (ver MiParcelasPage.jsx), en la ESQUINA
+// CONTRARIA al folio: los dos son metadatos superpuestos a la miniatura y
+// compartir esquina los amontonaría. El fondo oscuro es el mismo truco que ya
+// usa `IonBadge color="dark"` de al lado para leerse sobre un mapa de
+// cualquier color — alfa, no `backdrop-filter` (§1.8): esto vive ENCIMA del
+// mapa y no se mueve con él, así que no hay nada que recalcular al desplazar.
+const checkboxWrap = {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    display: 'grid',
+    placeItems: 'center',
+    width: 28,
+    height: 28,
+    borderRadius: '50%',
+    background: 'rgba(0, 0, 0, 0.55)',
+};
 const chipsWrap = {
     position: 'absolute',
     left: 4,
@@ -82,7 +100,13 @@ const solidChip = (color) => ({
 // El IonIcon no hereda el --color del chip: se lo pasamos explícito.
 const chipIcon = (color) => ({ color: `var(--ion-color-${color}-contrast)` });
 
-const MecateCard = ({ parcela }) => {
+const MecateCard = ({
+    parcela,
+    // Selección masiva (ver MiParcelasPage.jsx): con `seleccionActiva` la
+    // tarjeta enseña su casilla sobre la miniatura, en vez de otra fila de
+    // botones que solo haría falta en este modo.
+    seleccionActiva = false, seleccionada = false, onAlternarSeleccion,
+}) => {
     const [detalleAbierto, setDetalleAbierto] = useState(false);
     const [presentActionSheet] = useIonActionSheet();
     const [presentAlert] = useIonAlert();
@@ -229,9 +253,29 @@ const MecateCard = ({ parcela }) => {
         });
 
     return (
-        <IonCard style={{ marginBottom: 22 }}>
+        <IonCard
+            style={{
+                marginBottom: 22,
+                // Filo tintado cuando está marcada — mismo criterio que el
+                // resto de la app (§1 del sistema de diseño: el color vive en
+                // el elemento, no en una franja aparte). `outline` y no
+                // `border`: no desplaza nada del contenido de dentro.
+                ...(seleccionActiva && seleccionada
+                    ? { outline: '2px solid var(--ion-color-primary)', outlineOffset: -1 }
+                    : {}),
+            }}
+        >
             {/* Ubicación de la parcela (mini-mapa) */}
             <div style={mapWrap} ref={refMapa}>
+                {seleccionActiva && (
+                    <div style={checkboxWrap}>
+                        <IonCheckbox
+                            checked={seleccionada}
+                            onIonChange={onAlternarSeleccion}
+                            aria-label={`Seleccionar ${parcela.nombre}`}
+                        />
+                    </div>
+                )}
                 {miniatura ? (
                     <img
                         src={miniatura}

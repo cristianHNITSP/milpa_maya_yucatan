@@ -1,12 +1,16 @@
 import { useState, useEffect } from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import {
-    IonGrid, IonRow, IonCol, IonFab, IonFabButton, IonIcon,
+    IonGrid, IonRow, IonCol, IonFab, IonFabButton, IonIcon, IonCheckbox,
     IonList, IonListHeader, IonLabel, IonItem, IonNote, IonButton, IonButtons,
     useIonAlert,} from '@ionic/react';
-import { addOutline, eyeOffOutline, eyeOutline, refreshOutline, trashOutline } from 'ionicons/icons';
+import {
+    addOutline, checkmarkDoneOutline, closeOutline, eyeOffOutline, eyeOutline,
+    refreshOutline, trashOutline,
+} from 'ionicons/icons';
 import { useIonRouter } from '@ionic/react';
 import AppLayout from '../components/AppLayout';
+import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
 import FabricaMiniaturas from '../components/FabricaMiniaturas';
 import {
     ESTADO, consultarPermiso, ubicacionActual,
@@ -15,13 +19,15 @@ import Mecates from '../components/Mecates';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
+import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
+import { ejecutarMasivo, avisarResultadoMasivo } from '../utils/accionMasiva';
 import '../components/Mecates.css';
 import { SkeletonCard, SkeletonList } from '../components/LoadingSkeletons';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
-    recargarParcelasTrazadas, pedirModoDibujo,
+    recargarParcelasTrazadas, pedirModoDibujo, borrarParcelaTrazada,
     obtenerParcelasEliminadas, restaurarParcelaTrazada, eliminarParcelaTrazadaPermanente,
 } from '../utils/parcelasGuardadas';
 
@@ -89,6 +95,33 @@ const MiParcelaPage = () => {
     // es la misma lista con el filtro invertido.
     const paginaEliminadas = usePaginaLocal(eliminadas);
     const [cargando, setCargando] = useState(parcelasTrazadasCargando);
+
+    // ── Selección masiva de la papelera ─────────────────────────────────────
+    // Marcar varias y borrarlas de una vez, en vez de una por una. Se vacía
+    // sola al cambiar de página de la papelera (ver useSeleccionMasiva).
+    const selElim = useSeleccionMasiva(paginaEliminadas.meta.pagina);
+
+    const eliminarPermanenteMasivo = () =>
+        presentAlert({
+            header: `Eliminar ${selElim.cantidad} parcela${selElim.cantidad === 1 ? '' : 's'} permanentemente`,
+            message: 'Esto las borra para siempre. No se puede deshacer.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar para siempre',
+                    role: 'destructive',
+                    handler: async () => {
+                        const ids = [...selElim.seleccion];
+                        const resultado = await ejecutarMasivo(
+                            ids, (id) => eliminarParcelaTrazadaPermanente(id.split('-')[1]),
+                        );
+                        setEliminadas((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+                        selElim.limpiar();
+                        avisarResultadoMasivo(resultado, 'eliminadas permanentemente');
+                    },
+                },
+            ],
+        });
     useEffect(() => onCambioParcelasTrazadas((lista, cargandoLista) => {
         setTodas(lista);
         setCargando(cargandoLista);
@@ -128,6 +161,36 @@ const MiParcelaPage = () => {
         event?.detail?.complete?.();
     };
 
+    // ── Selección masiva de la lista activa (soft delete) ───────────────────
+    // "Seleccionar" muestra una casilla en cada tarjeta (ver MecateCard.jsx);
+    // marcar una o más ofrece la barra de abajo. Borrar aquí es la baja
+    // REVERSIBLE — las parcelas pasan a "Eliminadas", igual que borrar una
+    // sola desde su propia tarjeta.
+    const [modoSeleccion, setModoSeleccion] = useState(false);
+    const selActivas = useSeleccionMasiva(paginaParcelas.meta.pagina);
+    const salirDeSeleccion = () => { setModoSeleccion(false); selActivas.limpiar(); };
+
+    const eliminarActivasMasivo = () =>
+        presentAlert({
+            header: `Eliminar ${selActivas.cantidad} parcela${selActivas.cantidad === 1 ? '' : 's'}`,
+            message: 'Pasarán a "Parcelas eliminadas". Se pueden restaurar después.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar',
+                    role: 'destructive',
+                    handler: async () => {
+                        const ids = [...selActivas.seleccion];
+                        const resultado = await ejecutarMasivo(
+                            ids, (id) => borrarParcelaTrazada(id.split('-')[1]),
+                        );
+                        salirDeSeleccion();
+                        avisarResultadoMasivo(resultado, 'eliminadas');
+                    },
+                },
+            ],
+        });
+
     // El invitado ve la pantalla con el bloqueo dentro, no una redirección: así
     // entiende qué hay aquí y por qué le conviene una cuenta. Sin pull-to-
     // refresh ni barra de carga — no hay nada que recargar.
@@ -152,7 +215,7 @@ const MiParcelaPage = () => {
                que no se tiene. Va por prop y no dentro de `children` porque
                `slot="fixed"` solo funciona en hijos directos de ion-content —
                dentro del div de columnas quedaba pegado a la primera tarjeta. */
-            fab={!esInvitado && !verEliminadas && (
+            fab={!esInvitado && !verEliminadas && !modoSeleccion && (
                 <IonFab vertical="bottom" horizontal="end" slot="fixed">
                     <IonFabButton onClick={nuevaParcela} aria-label="Marcar una parcela nueva en el mapa">
                         <IonIcon icon={addOutline} />
@@ -177,10 +240,19 @@ const MiParcelaPage = () => {
                 cuando el permiso ya está dado. */}
 
             {/* Botón "Eliminadas": misma idea que AdminResumenPage.jsx — vista
-                propia, aparte de la lista principal. */}
+                propia, aparte de la lista principal. "Seleccionar" entra en el
+                modo de casillas de la lista activa para borrar varias a la
+                vez — no aplica dentro de la papelera, que ya lleva su propia
+                casilla por fila. */}
             <IonList inset>
                 <IonItem lines="none">
                     <IonButtons slot="end" style={{ marginLeft: 'auto' }}>
+                        {!verEliminadas && todas.length > 0 && (
+                            <IonButton onClick={() => (modoSeleccion ? salirDeSeleccion() : setModoSeleccion(true))}>
+                                <IonIcon slot="start" icon={modoSeleccion ? closeOutline : checkmarkDoneOutline} />
+                                {modoSeleccion ? 'Cancelar' : 'Seleccionar'}
+                            </IonButton>
+                        )}
                         <IonButton onClick={() => setVerEliminadas((v) => !v)}>
                             <IonIcon slot="start" icon={verEliminadas ? eyeOutline : eyeOffOutline} />
                             {verEliminadas ? 'Ver mis parcelas' : 'Parcelas eliminadas'}
@@ -196,6 +268,12 @@ const MiParcelaPage = () => {
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Parcelas eliminadas</IonLabel>
+                            {paginaEliminadas.items.length > 0 && (
+                                <IonButton onClick={() => selElim.alternarTodos(paginaEliminadas.items.map((p) => p.id))}>
+                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                    {selElim.cantidad === paginaEliminadas.items.length ? 'Ninguna' : 'Todas'}
+                                </IonButton>
+                            )}
                         </IonListHeader>
                         {eliminadas.length === 0 && (
                             <IonItem lines="none">
@@ -204,6 +282,12 @@ const MiParcelaPage = () => {
                         )}
                         {paginaEliminadas.items.map((p, i) => (
                             <IonItem key={p.id} lines={i === paginaEliminadas.items.length - 1 ? 'none' : 'full'}>
+                                <IonCheckbox
+                                    slot="start"
+                                    checked={selElim.estaMarcado(p.id)}
+                                    onIonChange={() => selElim.alternar(p.id)}
+                                    aria-label={`Seleccionar ${p.nombre}`}
+                                />
                                 <IonLabel>
                                     <h3 style={{ fontWeight: 600 }}>{p.nombre}</h3>
                                     <IonNote>{p.cultivo}</IonNote>
@@ -224,6 +308,17 @@ const MiParcelaPage = () => {
                             meta={paginaEliminadas.meta}
                             onPagina={paginaEliminadas.irAPagina}
                             etiqueta="parcelas eliminadas"
+                        />
+                        <BarraSeleccionMasiva
+                            cantidad={selElim.cantidad}
+                            onCancelar={selElim.limpiar}
+                            acciones={[{
+                                clave: 'permanente',
+                                etiqueta: `Eliminar para siempre (${selElim.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarPermanenteMasivo,
+                            }]}
                         />
                     </IonList>
                 )
@@ -255,11 +350,27 @@ const MiParcelaPage = () => {
                                 necesita enteras para dibujarlas y los
                                 indicadores se calculan sobre el total. Lo que
                                 se trocea es la vista. */}
-                            <Mecates parcelas={paginaParcelas.items} />
+                            <Mecates
+                                parcelas={paginaParcelas.items}
+                                seleccionActiva={modoSeleccion}
+                                estaSeleccionada={selActivas.estaMarcado}
+                                onAlternarSeleccion={selActivas.alternar}
+                            />
                             <Paginador
                                 meta={paginaParcelas.meta}
                                 onPagina={paginaParcelas.irAPagina}
                                 etiqueta="parcelas"
+                            />
+                            <BarraSeleccionMasiva
+                                cantidad={selActivas.cantidad}
+                                onCancelar={salirDeSeleccion}
+                                acciones={[{
+                                    clave: 'eliminar',
+                                    etiqueta: `Eliminar (${selActivas.cantidad})`,
+                                    icono: trashOutline,
+                                    color: 'danger',
+                                    onClick: eliminarActivasMasivo,
+                                }]}
                             />
                         </>
                     )}

@@ -1192,15 +1192,19 @@ const MapView = ({
     // `dibujoSoloArea` para el porqué de no dibujar las esquinas.
     encuadrarA = null,
     // Rótulos de las piezas del equipo (bomba, paneles, controlador…) sobre
-    // el mapa. `true` para ponerlos.
+    // el mapa. Recibe `{piezas: [{tipo, n, nombre, etiqueta}], supuesto}`
+    // o `null` cuando no hay equipo que enseñar.
     //
-    // Estos SÍ son marcadores HTML, a diferencia de las insignias de los
-    // mecates. La diferencia no es capricho: la MINIATURA se captura con
-    // `toDataURL`, que lee el lienzo, y ahí el HTML no sale — pero el mapa
-    // del detalle no se captura, así que puede llevar rótulos de verdad,
-    // con su tipografía y su pastilla, como los del pintor. Ese era el
-    // límite real, y solo aplicaba a un lado.
-    rotularEquipo = false,
+    // Es un CALLBACK y no una bandera de "escribe los nombres" porque el
+    // mapa ya no escribe nada encima de sí mismo: hacerlo tapaba justo la
+    // esquina donde va el equipo. Quien monta el mapa decide dónde poner
+    // esa lista —en el detalle son chips debajo—, que es una decisión de
+    // pantalla y no del mapa.
+    onResumenEquipo = null,
+    // Cuánto aire dejar alrededor del polígono al encuadrar, como fracción
+    // de su propio tamaño: 0.4 = un 40 % más de caja por cada lado. Ver la
+    // nota en el efecto de encuadre.
+    encuadreMargen = 0,
     // Insignias flotando sobre cada mecate: qué se siembra y con qué se
     // riega. GeoJSON de puntos con
     // `properties: {color, metodo, sinUsar}` — el icono se hornea de eso.
@@ -1388,6 +1392,9 @@ const MapView = ({
     // punto común, el último en correr pisaba al otro.
     const denueConDatosRef = useRef(false);
     const capaArbolesRef = useRef(null);
+    // Lo último que se mandó aplastar, para poder reaplicarlo si la capa de
+    // árboles se monta después. Ver `agregarCapaArboles`.
+    const anilloAplastarRef = useRef(null);
     const capaTrazadoRef = useRef(null);
 
     // ── Lluvia — deliberadamente aparte de los árboles de arriba ────────────
@@ -1615,6 +1622,14 @@ const MapView = ({
             // efecto de más abajo decide cuándo tiene árboles y cuándo no.
             capaArbolesRef.current = new CapaArboles3D();
             map.addLayer(capaArbolesRef.current);
+            // El anillo a aplastar puede haberse decidido ANTES de que la
+            // capa exista —en el detalle de la parcela el polígono llega
+            // con el primer render y la capa solo cuando carga el estilo—,
+            // y entonces la orden se perdía y los árboles se quedaban de
+            // pie encima de la parcela. Se reaplica al montarla.
+            if (anilloAplastarRef.current) {
+                capaArbolesRef.current.aplastarDentroDe(anilloAplastarRef.current);
+            }
         };
 
         const agregarCapaLluvia3D = () => {
@@ -3176,15 +3191,6 @@ const MapView = ({
                     // Se apoya SOBRE la línea en vez de partirla por la
                     // mitad.
                     'icon-anchor': 'bottom',
-                    // ELEVADO sobre el relieve.
-                    //
-                    // Sin esto MapLibre coloca el símbolo a cota CERO y el
-                    // terreno 3D se lo traga: en una loma la pieza queda
-                    // enterrada y solo asoma en los llanos, que es lo que
-                    // se veía —aspersores que aparecían y desaparecían
-                    // según por dónde cayeran—. `symbol-z-elevate` lo sube
-                    // a la altura del suelo bajo su punto.
-                    'symbol-z-elevate': true,
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
             });
@@ -3218,15 +3224,6 @@ const MapView = ({
                     'icon-pitch-alignment': 'viewport',
                     'icon-rotation-alignment': 'viewport',
                     'icon-anchor': 'bottom',
-                    // ELEVADO sobre el relieve.
-                    //
-                    // Sin esto MapLibre coloca el símbolo a cota CERO y el
-                    // terreno 3D se lo traga: en una loma la pieza queda
-                    // enterrada y solo asoma en los llanos, que es lo que
-                    // se veía —aspersores que aparecían y desaparecían
-                    // según por dónde cayeran—. `symbol-z-elevate` lo sube
-                    // a la altura del suelo bajo su punto.
-                    'symbol-z-elevate': true,
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
             });
@@ -3246,15 +3243,6 @@ const MapView = ({
                     'icon-pitch-alignment': 'viewport',
                     'icon-rotation-alignment': 'viewport',
                     'icon-anchor': 'bottom',
-                    // ELEVADO sobre el relieve.
-                    //
-                    // Sin esto MapLibre coloca el símbolo a cota CERO y el
-                    // terreno 3D se lo traga: en una loma la pieza queda
-                    // enterrada y solo asoma en los llanos, que es lo que
-                    // se veía —aspersores que aparecían y desaparecían
-                    // según por dónde cayeran—. `symbol-z-elevate` lo sube
-                    // a la altura del suelo bajo su punto.
-                    'symbol-z-elevate': true,
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
             });
@@ -3271,35 +3259,15 @@ const MapView = ({
                     'icon-pitch-alignment': 'viewport',
                     'icon-rotation-alignment': 'viewport',
                     'icon-anchor': 'bottom',
-                    // Ver la nota de `symbol-z-elevate` en las capas de
-                    // emisores: sin esto el equipo se hunde en el terreno.
-                    'symbol-z-elevate': true,
                     // El equipo NO se oculta al chocar: es una pieza sola de
                     // cada tipo y esconderla dejaría el sistema incompleto en
                     // pantalla sin que nada lo dijera.
                     'icon-allow-overlap': true,
-                    // El nombre de la pieza, SOLO si nadie va a ponerlo por
-                    // encima con un rótulo HTML (`rotularEquipo`). Si no, se
-                    // vería dos veces.
-                    ...(rotularEquipo ? {} : {
-                        'text-field': ['get', 'etiqueta'],
-                        // `text-font` EXPLÍCITO. Sin él MapLibre usa su
-                        // fontstack por omisión —"Open Sans Regular,Arial
-                        // Unicode MS Regular"— que este servidor de glifos
-                        // NO sirve: devolvía 404 y, como los pide rango por
-                        // rango, eran TREINTA peticiones fallidas de ~400 ms
-                        // cada una antes de poder dibujar. Ese era el
-                        // "carga muy lento" del mapa de Mis Parcelas, y por
-                        // eso el mapa principal no lo tenía: esta capa solo
-                        // existe cuando hay trazado de riego.
-                        //
-                        // Las otras cuatro capas de texto del archivo ya lo
-                        // declaran; a esta se le olvidó.
-                        'text-font': ['Noto Sans Regular'],
-                        'text-size': 10,
-                        'text-offset': [0, 1.4],
-                        'text-optional': true,
-                    }),
+                    // SIN texto. El nombre de cada pieza se dice fuera
+                    // del mapa (ver `onResumenEquipo`): encima del
+                    // terreno tapaba justo lo que hay que mirar. De
+                    // paso desaparecen los glifos, que eran treinta
+                    // peticiones 404 antes de poder dibujar.
                 },
                 paint: {
                     'text-color': '#171A19',
@@ -3325,7 +3293,7 @@ const MapView = ({
         // y una capa `symbol` sin su imagen no dibuja NADA ni se queja. Los
         // sprites se registran por estilo y solo se retiran al desmontar,
         // que es lo que hace el efecto de abajo.
-    }, [trazadoRiego, rotularEquipo]);
+    }, [trazadoRiego]);
 
     // Los sprites viven mientras viva el mapa. Ver la nota de arriba.
     useEffect(() => () => {
@@ -3521,94 +3489,51 @@ const MapView = ({
         return quitar;
     }, [etiquetasCeldas]);
 
-    // ── Rótulos de las piezas del equipo ───────────────────────────────────
+    // ── Qué piezas hay y dónde — pero FUERA del mapa ───────────────────────
     //
-    // El sprite dice DÓNDE va cada cosa; el rótulo, QUÉ es. Sin él, mirar
-    // el mapa dimensionado es ver cuatro figuritas junto a una esquina sin
-    // saber cuál es la bomba y cuál el controlador.
+    // Esto era una tarjeta HTML anclada al equipo, encima del terreno. Y
+    // estorbaba: tapaba justo la esquina donde va el equipo, que es lo que
+    // se quiere mirar. Se reportó dos veces.
     //
-    // Mismo recurso que los rótulos de vértice del pintor (`maplibregl
-    // .Marker` con un elemento propio) y por la misma razón: es texto que
-    // tiene que leerse siempre igual de grande, esté el mapa como esté, y
-    // eso una capa `symbol` no lo da.
-    const rotulosEquipoRef = useRef([]);
+    // El mapa ya no escribe nada encima de sí mismo. Calcula el resumen y
+    // lo ENTREGA al consumidor (`onResumenEquipo`), que lo enseña donde no
+    // molesta —en el detalle de la parcela, como chips debajo del mapa—.
+    // El mapa sabe qué piezas hay; dónde ponerlas en la pantalla es
+    // decisión de quien lo monta, no suya.
     useEffect(() => {
-        const map = mapRef.current;
-        const quitar = () => {
-            for (const m of rotulosEquipoRef.current) m.remove();
-            rotulosEquipoRef.current = [];
-        };
-        if (!map || !rotularEquipo) { quitar(); return quitar; }
+        const avisar = onResumenEquipo;
+        if (!avisar) return;
 
         const piezas = trazadoRiego?.equipo?.features ?? [];
-        // Solo las piezas del EQUIPO, no los emisores: hay ochenta cintas y
-        // un rótulo por cada una sería una mancha de texto.
+        // Solo el EQUIPO: hay ochenta cintas y no son piezas que comprar
+        // una a una.
         const conNombre = piezas.filter(
             (f) => f?.properties?.tipo && f.properties.tipo !== 'cinta'
                 && f.properties.tipo !== 'aspersor');
+        if (conNombre.length === 0) { avisar(null); return; }
 
-        quitar();
-
-        // ── UN rótulo para todo el equipo, no uno por pieza ─────────────
-        //
-        // Las cuatro o cinco piezas van casi en el mismo punto —la bomba en
-        // el pozo y el resto a un par de metros— así que un rótulo por
-        // pieza daba una columna de pastillas apiladas que tapaba media
-        // parcela y en la que solo se leía la de arriba. Separarlas más
-        // solo alejaba el problema.
-        //
-        // Una sola tarjeta con la lista dice lo mismo, ocupa un tercio y no
-        // hay que perseguir cuál va con cuál: todas están AHÍ, que es
-        // justamente lo que el mapa tiene que comunicar.
         const ORDEN = ['bomba', 'controlador', 'panel', 'estructura'];
         const ordenadas = [...conNombre].sort(
             (a, b) => ORDEN.indexOf(a.properties.tipo) - ORDEN.indexOf(b.properties.tipo));
 
-        // Se agrupan por tipo: dos paneles no son dos renglones, son
+        // Agrupadas por tipo: dos paneles no son dos renglones, son
         // "Paneles solares x2".
         const porTipo = new Map();
         for (const f of ordenadas) {
             const t = f.properties.tipo;
             const previo = porTipo.get(t);
             if (previo) previo.n += 1;
-            else porTipo.set(t, { n: 1, props: f.properties });
+            else porTipo.set(t, { n: 1, etiqueta: f.properties.etiqueta ?? null });
         }
 
-        const ancla = ordenadas[0];
-        const el = document.createElement('div');
-        el.className = 'mapa__rotulo-equipo';
-
-        const titulo = document.createElement('strong');
-        titulo.textContent = 'Aquí va el equipo';
-        el.appendChild(titulo);
-
-        for (const [tipo, { n, props }] of porTipo) {
-            const linea = document.createElement('span');
-            const nombre = NOMBRE_PIEZA[tipo] ?? tipo;
-            linea.textContent = n > 1 ? `${nombre} x${n}` : nombre;
-            if (props.etiqueta) linea.title = props.etiqueta;
-            el.appendChild(linea);
-        }
-
-        // Que la posición es una PROPUESTA se dice UNA vez, no cinco.
-        if (ancla?.properties?.origen_punto === 'supuesto') {
-            const nota = document.createElement('em');
-            nota.textContent = 'posición supuesta, muévela si no es aquí';
-            el.appendChild(nota);
-        }
-
-        rotulosEquipoRef.current = [
-            new maplibregl.Marker({
-                element: el,
-                anchor: 'bottom',
-                offset: [0, -18],
-                opacityWhenCovered: '1',
-                pitchAlignment: 'viewport',
-            }).setLngLat(ancla.geometry.coordinates).addTo(map),
-        ];
-
-        return quitar;
-    }, [rotularEquipo, trazadoRiego]);
+        avisar({
+            piezas: [...porTipo].map(([tipo, { n, etiqueta }]) => ({
+                tipo, n, etiqueta, nombre: NOMBRE_PIEZA[tipo] ?? tipo,
+            })),
+            // Que la posición es una PROPUESTA se dice UNA vez.
+            supuesto: ordenadas[0]?.properties?.origen_punto === 'supuesto',
+        });
+    }, [trazadoRiego, onResumenEquipo]);
 
     // ── Encuadrar a un polígono ────────────────────────────────────────────
     //
@@ -3626,7 +3551,7 @@ const MapView = ({
         // nuevo en cada render del consumidor, y sin esto el efecto volvería
         // a encuadrar en cada uno — el usuario no podría mover el mapa
         // porque la cámara se le devolvería sola.
-        const firma = JSON.stringify(encuadrarA);
+        const firma = `${JSON.stringify(encuadrarA)}|${encuadreMargen}`;
         if (encuadradoRef.current === firma) return undefined;
         const encuadrar = () => {
             if (encuadradoRef.current === firma) return;
@@ -3635,8 +3560,29 @@ const MapView = ({
             const lngs = encuadrarA.map((v) => v[0]);
             const lats = encuadrarA.map((v) => v[1]);
             if (!lngs.every(Number.isFinite) || !lats.every(Number.isFinite)) return;
-            const caja2 = [[Math.min(...lngs), Math.min(...lats)],
-                           [Math.max(...lngs), Math.max(...lats)]];
+            let caja2 = [[Math.min(...lngs), Math.min(...lats)],
+                         [Math.max(...lngs), Math.max(...lats)]];
+
+            // AIRE alrededor de la parcela, en proporción a la parcela.
+            //
+            // El encuadre se apretaba contra el trazo y la parcela llenaba
+            // el cuadro de borde a borde, sin nada que dijera dónde cae:
+            // ni el camino de al lado, ni el lindero, ni por dónde se
+            // entra. Se reportó en la miniatura y en el detalle.
+            //
+            // Es un margen RELATIVO y no un tope de zoom ni más píxeles de
+            // padding, porque esos dos dependen del tamaño del recuadro y
+            // de lo grande que sea la parcela: un tope bueno para 0.12 ha
+            // deja una de 10 ha fuera de cuadro, y un padding bueno para el
+            // detalle se come la miniatura entera. Un porcentaje de la
+            // propia caja da el mismo aire en los dos sitios y con
+            // cualquier parcela.
+            if (encuadreMargen > 0) {
+                const anchoLng = (caja2[1][0] - caja2[0][0]) * encuadreMargen;
+                const altoLat = (caja2[1][1] - caja2[0][1]) * encuadreMargen;
+                caja2 = [[caja2[0][0] - anchoLng, caja2[0][1] - altoLat],
+                         [caja2[1][0] + anchoLng, caja2[1][1] + altoLat]];
+            }
             map.fitBounds(caja2, {
                 padding: encuadrePadding, duration: 0, maxZoom: encuadreZoomMax,
             });
@@ -3694,12 +3640,23 @@ const MapView = ({
     //
     // Solo con el trazo CERRADO: mientras se colocan los vértices no hay
     // parcela todavía, y aplastar por adelantado sería adivinar.
+    //
+    // Y en TODA vista de una parcela cerrada, no solo mientras se dibuja.
+    // Esto llevaba `&& enDibujo`, y era la causa de que el riego no se
+    // viera: en el detalle y en la miniatura los árboles seguían de pie
+    // encima de la parcela y se tragaban los aspersores, las mangueras y el
+    // equipo entero. El mismo estorbo que ya se había resuelto para el
+    // pintor, en las dos pantallas donde no se había aplicado.
+    //
+    // Además es lo cierto: una parcela de milpa está desmontada. Poner
+    // selva encima de la superficie sembrada era el dibujo equivocado, no
+    // solo uno incómodo.
     useEffect(() => {
-        const capa = capaArbolesRef.current;
-        if (!capa?.aplastarDentroDe) return;
         const cerrado = dibujoCerrado && Array.isArray(dibujo) && dibujo.length >= 3;
-        capa.aplastarDentroDe(cerrado && enDibujo ? dibujo : null);
-    }, [dibujo, dibujoCerrado, enDibujo]);
+        const anillo = cerrado ? dibujo : null;
+        anilloAplastarRef.current = anillo;
+        capaArbolesRef.current?.aplastarDentroDe?.(anillo);
+    }, [dibujo, dibujoCerrado]);
 
     // ── Remedir SIEMPRE que el contenedor cambie de tamaño ──────────────────
     //
