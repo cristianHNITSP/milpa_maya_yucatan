@@ -64,7 +64,7 @@ import { SkeletonKpis, SkeletonList } from '../components/LoadingSkeletons';
 import { apiFetch } from '../utils/apiCliente';
 import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
-    recargarParcelasTrazadas,
+    recargarParcelasTrazadas, pedirAbrirDetalle,
 } from '../utils/parcelasGuardadas';
 import {
     eliminarProyecto, obtenerProyectosEliminados, restaurarProyecto, eliminarProyectoPermanente,
@@ -373,6 +373,30 @@ const MiResumenPage = () => {
     // zona" es afirmar algo que nadie ha dicho.
     const climaDelPerfil = perfil?.municipio_id ?? null;
     const parcelaDelClima = climaDelPerfil ? null : parcelas[0] ?? null;
+    // Abre la parcela de un proyecto en su detalle, que es donde vive la
+    // propuesta completa. La petición se deja en un módulo y la consume la
+    // tarjeta que corresponde al montarse (utils/parcelasGuardadas.js).
+    const abrirProyecto = (parcela) => {
+        if (!parcela?.id) return;
+        pedirAbrirDetalle(parcela.id);
+        router.push('/Parcelas', 'forward');
+    };
+
+    // Desde la LISTA de proyectos: el proyecto trae su `parcela_id`, que es
+    // lo que necesita la pantalla de destino. Si no lo trae, se busca la
+    // parcela por el proyecto, y si tampoco, se avisa en vez de navegar a
+    // una pantalla donde no va a pasar nada.
+    const abrirProyectoPorId = (proyecto) => {
+        const idParcela = proyecto?.parcela_id
+            ?? parcelas.find((x) => x.propuesta?.proyectoId === proyecto?.id)?.id;
+        if (!idParcela) {
+            avisoError('Este proyecto no tiene parcela asociada.');
+            return;
+        }
+        pedirAbrirDetalle(String(idParcela).split('-').pop());
+        router.push('/Parcelas', 'forward');
+    };
+
     const municipioIdClima = climaDelPerfil ?? parcelaDelClima?.municipio_id ?? null;
     const [clima, setClima] = useState(null);
     const [cargandoClima, setCargandoClima] = useState(true);
@@ -813,6 +837,24 @@ const MiResumenPage = () => {
                                         : 'Parcela'}
                                 </IonNote>
                             </IonLabel>
+                            {/* AL proyecto, no solo hablar de él.
+                                Esta pestaña enseñaba el dimensionamiento
+                                —déficit, CDT, potencia, paneles— y no
+                                llevaba a ninguna parte: para ver la
+                                propuesta entera había que ir a Mis
+                                Parcelas, encontrar la parcela entre las
+                                demás y abrirla a mano. */}
+                            {parcelaDelUltimo && (
+                                <IonButton
+                                    slot="end"
+                                    size="small"
+                                    fill="clear"
+                                    onClick={() => abrirProyecto(parcelaDelUltimo)}
+                                >
+                                    Ver el dimensionamiento
+                                    <IonIcon slot="end" icon={chevronForwardOutline} />
+                                </IonButton>
+                            )}
                         </IonItem>
                         <IonGrid className="ion-padding-horizontal">
                             <IonRow>
@@ -1095,10 +1137,38 @@ const MiResumenPage = () => {
                                             aria-label={`Seleccionar ${p.nombre_proyecto}`}
                                         />
                                         <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
-                                        <IonLabel>
+                                        {/* El nombre LLEVA al proyecto. Es lo
+                                            que se toca por instinto, y hasta
+                                            ahora no hacía nada: para ver el
+                                            dimensionamiento había que ir a Mis
+                                            Parcelas y buscar la parcela a mano.
+                                            El botón de al lado hace lo mismo
+                                            para quien no adivine que el
+                                            renglón es pulsable. */}
+                                        <IonLabel
+                                            className="mr-proyecto-abrir"
+                                            role="button"
+                                            tabIndex={0}
+                                            onClick={() => abrirProyectoPorId(p)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                    e.preventDefault();
+                                                    abrirProyectoPorId(p);
+                                                }
+                                            }}
+                                        >
                                             <h3>{p.nombre_proyecto}</h3>
                                             <IonNote>{relativo(p.created_at)}</IonNote>
                                         </IonLabel>
+                                        <IonButton
+                                            slot="end"
+                                            fill="clear"
+                                            className="mr-accion-icono mr-accion-icono--neutral"
+                                            onClick={() => abrirProyectoPorId(p)}
+                                            aria-label={`Ver el dimensionamiento de ${p.nombre_proyecto}`}
+                                        >
+                                            <IonIcon slot="icon-only" icon={chevronForwardOutline} />
+                                        </IonButton>
                                         <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
                                             <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
                                         </IonChip>

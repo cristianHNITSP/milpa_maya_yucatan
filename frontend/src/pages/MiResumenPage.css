@@ -82,3 +82,24 @@
         align-items: start;
     }
 }
+
+/* El nombre de un proyecto LLEVA a su dimensionamiento.
+ *
+ * Es lo que se toca por instinto en un renglón, y hasta ahora no hacía nada:
+ * para ver la propuesta había que ir a Mis Parcelas y buscar la parcela entre
+ * las demás. El cursor y el subrayado al pasar por encima son lo que dice que
+ * se puede pulsar; el foco visible, lo que lo dice a quien va con teclado. */
+.mr-proyecto-abrir {
+    cursor: pointer;
+}
+
+.mr-proyecto-abrir:hover h3 {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.mr-proyecto-abrir:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: 2px;
+    border-radius: var(--radius-sm, 4px);
+}

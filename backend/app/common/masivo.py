@@ -23,11 +23,28 @@ from app import db
 class ErrorFila(Exception):
     """Una fila del lote no se pudo procesar. `mensaje` es el mismo texto
     que el endpoint por-id devolvería en `error`, y `status` su código
-    HTTP — los dos se reutilizan tal cual cuando esa fila se pide sola."""
+    HTTP — los dos se reutilizan tal cual cuando esa fila se pide sola.
 
-    def __init__(self, mensaje: str, status: int = 400):
+    ── `bloqueado_por`: a QUÉ está ligado ──────────────────────────────────
+
+    Un "no se puede eliminar porque tiene algo asociado" que no dice QUÉ deja
+    al usuario buscándolo a mano por la aplicación. El caso real: purgar una
+    parcela con un proyecto dimensionado guardado contestaba "elimina ese
+    proyecto primero" sin decir cuál era ni dónde estaba.
+
+    Cuando el bloqueo lo causa otro registro, se manda con él:
+
+        {"tipo": "proyecto", "id": 12, "nombre": "Milpa chica",
+         "ruta": "/miresumen"}
+
+    `ruta` es adónde va el botón de "Ver". La decide el backend porque es
+    quien sabe qué registro bloquea; la pantalla solo la sigue.
+    """
+
+    def __init__(self, mensaje: str, status: int = 400, bloqueado_por=None):
         super().__init__(mensaje)
         self.status = status
+        self.bloqueado_por = bloqueado_por
 
 
 def ids_del_cuerpo():
@@ -65,6 +82,12 @@ def ejecutar_masivo(ids: list[int], accion) -> dict:
                 accion(item_id)
             ok.append(item_id)
         except ErrorFila as exc:
-            fallidos.append({"id": item_id, "error": str(exc)})
+            fallo = {"id": item_id, "error": str(exc)}
+            # Solo si lo hay: una lista de fallos donde la mitad de las filas
+            # llevan la clave en nulo se lee peor que una donde solo la
+            # llevan las que sí tienen adónde ir.
+            if getattr(exc, "bloqueado_por", None):
+                fallo["bloqueado_por"] = exc.bloqueado_por
+            fallidos.append(fallo)
     db.session.commit()
     return {"ok": ok, "fallidos": fallidos}

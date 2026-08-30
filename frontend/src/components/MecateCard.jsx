@@ -37,6 +37,7 @@ import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
 import { miniaturaDe, firmaDeParcela } from '../utils/miniaturasParcela';
 import { colorDeCultivoId } from '../utils/cultivos';
 import MecateDetalleModal from './MecateDetalleModal';
+import { consumirAbrirDetalle } from '../utils/parcelasGuardadas';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
 import {
@@ -107,7 +108,13 @@ const MecateCard = ({
     // botones que solo haría falta en este modo.
     seleccionActiva = false, seleccionada = false, onAlternarSeleccion,
 }) => {
-    const [detalleAbierto, setDetalleAbierto] = useState(false);
+    // Se abre sola si alguien lo pidió antes de navegar aquí — el botón de
+    // "Ver el dimensionamiento" de Mi Resumen. `useState` con función: se lee
+    // UNA vez al montar, y la petición se gasta al leerla, así que solo la
+    // tarjeta que corresponde se abre y solo esta vez.
+    const [detalleAbierto, setDetalleAbierto] = useState(
+        () => consumirAbrirDetalle(String(parcela.id).split('-').pop()),
+    );
     const [presentActionSheet] = useIonActionSheet();
     const [presentAlert] = useIonAlert();
     const router = useIonRouter();

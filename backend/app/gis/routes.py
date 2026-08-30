@@ -809,7 +809,13 @@ def eliminar_parcela(parcela_id: int):
             parcela_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Parcela eliminada"}), 200
 
@@ -858,7 +864,13 @@ def restaurar_parcela(parcela_id: int):
             parcela_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"parcela": db.session.get(Parcela, parcela_id).to_dict()}), 200
 
@@ -899,11 +911,23 @@ def _purgar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None
         raise ErrorFila("Primero hay que eliminar la parcela (soft delete) antes de purgarla", 400)
 
     from app.calculos.models import ProyectoDimensionamiento
-    if ProyectoDimensionamiento.query.filter_by(parcela_id=parcela.id).first():
+    proyecto = ProyectoDimensionamiento.query.filter_by(
+        parcela_id=parcela.id).first()
+    if proyecto:
+        # CUÁL es el proyecto, no solo que hay uno. Decir "elimina ese
+        # proyecto primero" sin nombrarlo deja al usuario buscándolo por la
+        # aplicación; con esto la pantalla puede ofrecerle ir directo.
         raise ErrorFila(
-            "No se puede purgar: tiene un proyecto de dimensionamiento guardado. "
-            "Elimina ese proyecto primero o deja la parcela solo con baja (soft delete).",
+            f"«{parcela.nombre}» no se puede borrar del todo: su proyecto "
+            f"«{proyecto.nombre_proyecto or proyecto.id}» todavía existe. "
+            "Borra el proyecto primero, o deja la parcela solo eliminada.",
             409,
+            bloqueado_por={
+                "tipo": "proyecto",
+                "id": proyecto.id,
+                "nombre": proyecto.nombre_proyecto or f"Proyecto {proyecto.id}",
+                "ruta": "/miresumen",
+            },
         )
 
     log_accion(
@@ -921,7 +945,13 @@ def eliminar_parcela_permanente(parcela_id: int):
             parcela_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Parcela eliminada permanentemente"}), 200
 

@@ -281,7 +281,13 @@ def eliminar(reporte_id: int):
     try:
         _dar_de_baja_reporte(reporte_id)
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Reporte eliminado. Se puede restaurar."}), 200
 
@@ -326,7 +332,13 @@ def restaurar(reporte_id: int):
     try:
         aviso = _restaurar_reporte(reporte_id)
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     reporte = db.session.get(Reporte, reporte_id)
     payload = {"reporte": reporte.to_dict()}
@@ -372,11 +384,23 @@ def _borrar_archivos(rutas: list) -> None:
     existe. Al revés, lo peor que pasa es un archivo huérfano, que no rompe
     nada."""
     for archivo_url in rutas:
-        ruta = Path(archivo_url)
+        # `archivo_url` es NULO en un reporte que falló o que se quedó
+        # generando: la fila se crea al encolar y el archivo solo existe si
+        # la generación llegó al final. `Path(None)` lanza `TypeError`, y
+        # lanzaba FUERA del try y DESPUÉS del commit — así que las filas se
+        # borraban de verdad y la petición contestaba 500. El usuario veía
+        # un error en una operación que había salido bien, y al recargar los
+        # reportes ya no estaban.
+        if not archivo_url:
+            continue
         try:
-            ruta.unlink(missing_ok=True)
-        except OSError as exc:
-            current_app.logger.warning("No se pudo borrar %s: %s", ruta, exc)
+            Path(archivo_url).unlink(missing_ok=True)
+        except (OSError, TypeError, ValueError) as exc:
+            # Una ruta ilegible tampoco puede tumbar el borrado: la fila ya
+            # no está y lo peor que queda es un archivo huérfano, que no
+            # rompe nada (ver la nota de arriba).
+            current_app.logger.warning(
+                "No se pudo borrar el archivo %r: %s", archivo_url, exc)
 
 
 @reportes_bp.delete("/<int:reporte_id>/permanente")
@@ -392,7 +416,13 @@ def eliminar_permanente(reporte_id: int):
     try:
         _purgar_reporte(reporte_id, rutas)
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     _borrar_archivos(rutas)
     return jsonify({"message": "Reporte borrado para siempre"}), 200
