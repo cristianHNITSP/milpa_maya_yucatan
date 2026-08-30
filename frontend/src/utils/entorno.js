@@ -52,7 +52,22 @@ const DEFINICION = {
     },
     TESELAS_RELIEVE: {
         env: 'VITE_TESELAS_RELIEVE',
-        defecto: 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium',
+        // Por el PROXY, no directo al bucket.
+        //
+        // `elevation-tiles-prod.s3.amazonaws.com` responde 200 pero no manda
+        // `Access-Control-Allow-Origin` —comprobado con y sin cabecera
+        // `Origin`—, y `relieveHybrid.js` lee estas teselas con `fetch` para
+        // mezclarlas, que sí exige CORS. Apuntando ahí directamente el
+        // navegador bloquea cada una, el modelo de elevación no llega nunca y
+        // el mapa se queda en "Cargando terreno… 0%" sin poder tocarlo.
+        //
+        // El defecto es la ruta del proxy y no la URL de verdad porque los
+        // `.env` están en `.gitignore`: quien clona el repositorio no recibe
+        // ninguno, así que lo que valga por omisión es lo único que va a
+        // tener. El destino real lo pone `VITE_RELIEVE_TARGET` en
+        // vite.config.js, y cambiar de proveedor sigue siendo cambiar una
+        // variable.
+        defecto: '/teselas/relieve',
     },
     GLIFOS: {
         env: 'VITE_GLIFOS',
