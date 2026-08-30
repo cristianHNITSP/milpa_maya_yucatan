@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
 import { AMBITOS, leerAccion, TONO_CHIP } from './data/auditoria.data';
 import { obtenerAuditoria } from '../utils/panelDatos';
 import { avisoOk, avisoError } from '../utils/avisos';
@@ -271,16 +272,6 @@ const rolColor = Object.fromEntries(
 // margen de 16px de las listas inset y no deben moverse con la escala.
 const kpiValue = { fontSize: '1.375rem', fontWeight: 700, lineHeight: 1.1, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' };
 const kpiLabel = { fontSize: '0.75rem' };
-// IonCol trae su propio padding responsivo (cambia por breakpoint vía
-// --ion-grid-column-padding-*). Fijamos un valor en px inline, que gana por
-// especificidad sobre esas variables y queda igual en cualquier dispositivo.
-const kpiColStyle = { padding: 6, margin: 0, '--ion-grid-column-padding': '6px' };
-// El borde de la card (grid padding 10px + col padding 6px = 16px) debe
-// coincidir con el margen de 16px de las listas inset (ion-list[inset] en
-// index.css), para que ambas cajas blancas queden alineadas al mismo borde.
-// paddingTop/Bottom en 0: el vertical del grid también es responsivo por
-// defecto (--ion-grid-padding-*) y no lo necesitamos aquí.
-const kpiGridStyle = { paddingTop: 0, paddingBottom: 0, paddingLeft: 10, paddingRight: 10 };
 
 // `value` en null/undefined = no hay dato. Se dice con palabras y SIN unidad:
 // "Sin dato mm/año" es medio dato y medio hueco, y se lee como si el valor

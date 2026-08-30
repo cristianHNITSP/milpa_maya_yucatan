@@ -27,9 +27,27 @@ ion-content::part(scroll)::-webkit-scrollbar {
    usan las secciones con ion-padding-horizontal (p. ej. los grids de KPIs).
    Forzamos el mismo margen en todos los dispositivos para que ambos bordes
    coincidan siempre. */
-ion-list[inset] {
-  margin-left: 16px !important;
-  margin-right: 16px !important;
+/* ── TODO A RAS: un solo criterio de margen lateral ──────────────────────────
+   Aquí había 16px forzados para que las listas cuadraran con el sangrado del
+   grid de KPIs y del segmento (§5.3/§5.4 del sistema de diseño). Se decidió lo
+   contrario: nada lleva margen lateral y todo va de borde a borde, igual en el
+   teléfono y en el monitor.
+
+   Y esta regla nunca llegó a aplicarse: usa `ion-list[inset]`, y Ionic React no
+   refleja la prop `inset` como atributo —el elemento sale con la clase y sin
+   él—. Lo mismo le pasaba a material.css §3, que pide justo lo contrario
+   (ancho completo). Las dos se contradecían y ninguna de las dos corría, así
+   que la contradicción no se veía: mandaba el valor por defecto de Ionic, que
+   cambia según la plataforma. De ahí el margen que aparecía y desaparecía sin
+   que nada del CSS lo explicara.
+
+   El sangrado se quita también del grid de KPIs y del toolbar del segmento
+   —los "mosaicos" y las "metatabs"—, que eran los únicos que seguían metidos y
+   por eso desalineaban con el cuerpo. */
+ion-list[inset],
+ion-list.list-inset.list-inset {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
 }
 
 /* Ionic le agrega la clase .toolbar-segment automáticamente a todo IonToolbar
@@ -65,8 +83,11 @@ ion-toolbar.toolbar-segment ion-segment {
    El padding del contenido va 4px más adentro (20px) para que los botones no
    toquen el borde redondeado. */
 html.ios ion-toolbar.toolbar-segment {
-  --padding-start: 20px;
-  --padding-end: 20px;
+  /* A ras, como el resto. El sangrado de 20px existía para que los botones no
+     tocaran la esquina redondeada de la tarjeta flotante; sin tarjeta, sin
+     esquina y sin sangrado. */
+  --padding-start: 0;
+  --padding-end: 0;
   /* Color del pill del botón seleccionado. ion-segment-button en modo
      .in-toolbar NO lee --indicator-color/--color-checked "a secas" (tienen su
      propio default local que gana sobre lo heredado): hay que usar estos
@@ -78,10 +99,13 @@ html.ios ion-toolbar.toolbar-segment {
   --ion-toolbar-segment-color-checked: var(--text-strong);
 }
 
+/* El fondo del toolbar va de borde a borde. Era una tarjeta flotante achicada
+   16px por lado —el mismo truco en iOS y en Material, para que el segmento
+   cuadrara con las listas—, y ahora lo que cuadra es no meter nada. */
 html.ios ion-toolbar.toolbar-segment::part(background) {
-  left: 16px;
-  right: 16px;
-  border-radius: var(--radius-lg);
+  left: 0;
+  right: 0;
+  border-radius: 0;
 }
 
 /* El resto de reglas .md de este bloque (fondo, radio, subrayado, color del

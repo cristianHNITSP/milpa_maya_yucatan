@@ -11,6 +11,7 @@ import {
     IonNote,
     IonSkeletonText,
 } from '@ionic/react';
+import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
 
 // Placeholders nativos de Ionic (IonSkeletonText) que imitan la forma del
 // contenido real mientras se "carga" (mock: simula latencia de red).
@@ -123,14 +124,6 @@ export const SkeletonCard = () => (
     </IonCard>
 );
 
-// IonCol trae su propio padding responsivo (cambia por breakpoint vía
-// --ion-grid-column-padding-*). Fijamos un valor en px inline, igual al de
-// las tarjetas KPI reales, para que no salte al pasar de skeleton a contenido.
-const kpiColStyle = { padding: 6, margin: 0, '--ion-grid-column-padding': '6px' };
-// El borde de la card (grid padding 10px + col padding 6px = 16px) debe
-// coincidir con el margen de 16px de las listas inset (ion-list[inset] en
-// index.css), para que ambas cajas blancas queden alineadas al mismo borde.
-const kpiGridStyle = { paddingTop: 0, paddingBottom: 0, paddingLeft: 10, paddingRight: 10 };
 
 // Grid de tarjetas KPI con esqueleto (mismo layout que KpiCard).
 export const SkeletonKpis = ({ count = 4, size = '6' }) => (

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
 import { avisoOk, avisoError } from '../utils/avisos';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
@@ -123,16 +124,6 @@ function relativo(iso) {
 // margen de 16px de las listas inset y no deben moverse con la escala.
 const kpiValue = { fontSize: '1.5rem', fontWeight: 700, lineHeight: 1.1, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' };
 const kpiLabel = { fontSize: '0.75rem' };
-// IonCol trae su propio padding responsivo (cambia por breakpoint vía
-// --ion-grid-column-padding-*). Fijamos un valor en px inline, que gana por
-// especificidad sobre esas variables y queda igual en cualquier dispositivo.
-const kpiColStyle = { padding: 6, margin: 0, '--ion-grid-column-padding': '6px' };
-// El borde de la card (grid padding 10px + col padding 6px = 16px) debe
-// coincidir con el margen de 16px de las listas inset (ion-list[inset] en
-// index.css), para que ambas cajas blancas queden alineadas al mismo borde.
-// paddingTop/Bottom en 0: el vertical del grid también es responsivo por
-// defecto (--ion-grid-padding-*) y no lo necesitamos aquí.
-const kpiGridStyle = { paddingTop: 0, paddingBottom: 0, paddingLeft: 10, paddingRight: 10 };
 
 const KpiCard = ({ icon, color, value, unit, label }) => (
     <IonCard className="ion-no-margin" style={{ height: '100%' }}>
