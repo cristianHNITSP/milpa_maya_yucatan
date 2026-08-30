@@ -527,5 +527,21 @@ def estadisticas():
     meses = max(1, min(36, meses))
 
     datos = resumen_panel.obtener(meses)
-    datos_auditoria = _auditoria(request.args.get("ambito", "todo"), _pagina_pedida())
-    return jsonify({**datos, **datos_auditoria}), 200
+
+    # ── La auditoría solo si se PIDE ────────────────────────────────────
+    #
+    # Iba siempre, y no es barata: son varios `count(*)` sobre la tabla de
+    # auditoría, uno por ámbito, más la página de filas. Se pagaban en cada
+    # carga del panel aunque quien mira esté en Resumen y no llegue a abrir
+    # la pestaña — que es lo normal.
+    #
+    # La pantalla ya la pide aparte al entrar a esa pestaña (`GET
+    # /panel/auditoria`), así que aquí solo hace falta para quien la quiera
+    # todo de una vez. Se conserva bajo bandera y no se quita del todo
+    # porque el endpoint es público para otros consumidores.
+    if request.args.get("con_auditoria") == "1":
+        datos_auditoria = _auditoria(
+            request.args.get("ambito", "todo"), _pagina_pedida())
+        return jsonify({**datos, **datos_auditoria}), 200
+
+    return jsonify(datos), 200

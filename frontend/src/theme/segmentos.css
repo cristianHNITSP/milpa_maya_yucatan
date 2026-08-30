@@ -1,0 +1,35 @@
+/* El contenido entra por el lado del que viene.
+ *
+ * Ver utils/direccionSegmento.js: un segmento es una fila, y de qué lado
+ * llega lo nuevo dice si avanzaste o retrocediste. Sin esto todas las
+ * pestañas se sienten igual de lejos entre sí.
+ *
+ * Solo se mueve en horizontal y poco: es un cambio de pestaña, no un cambio
+ * de pantalla, y un desplazamiento largo se lee como que te fuiste a otro
+ * sitio. */
+.seg-entra-der,
+.seg-entra-izq {
+    animation: seg-entra var(--lq-dur-in, 0.28s) var(--lq-in, cubic-bezier(0.2, 0, 0, 1)) both;
+}
+
+.seg-entra-der { --seg-desde: 2.5%; }
+.seg-entra-izq { --seg-desde: -2.5%; }
+
+@keyframes seg-entra {
+    from {
+        opacity: 0;
+        transform: translate3d(var(--seg-desde), 0, 0);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+/* Quien pidió menos movimiento ve el cambio, no el viaje. */
+@media (prefers-reduced-motion: reduce) {
+    .seg-entra-der,
+    .seg-entra-izq {
+        animation: none;
+    }
+}

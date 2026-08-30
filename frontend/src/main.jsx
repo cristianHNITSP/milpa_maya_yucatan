@@ -33,6 +33,7 @@ import '@ionic/react/css/palettes/high-contrast-dark.class.css'
    sustituye la paleta por defecto por la de CICY. */
 import './theme/variables.css'
 import './theme/liquid-glass.css'
+import './theme/segmentos.css'
 import './theme/info-patterns.css'
 
 import './index.css'
