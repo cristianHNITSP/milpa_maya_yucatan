@@ -24,6 +24,7 @@ import MapPage          from '../pages/MapPage';
 import MiResumenPage    from '../pages/MiResumenPage';
 import PacelasPage      from '../pages/MiParcelasPage';
 import AdminResumenPage from '../pages/AdminResumenPage';
+import NotificacionesPage from '../pages/NotificacionesPage';
 import ProfilePage      from '../pages/ProfilePage';
 
 // Cada tab con su icono relleno (activo) y outline (inactivo).
@@ -178,6 +179,10 @@ const MainTabs = () => {
                             propio RequiereCuenta, pero el componente sí llegaba a
                             correr). Aquí ni siquiera se monta para quien no puede
                             administrar — redirige antes. */}
+                        {/* Todas las notificaciones, paginadas. El panel de la campana
+                            enseña solo las recientes y trae aquí. Sin pestaña propia:
+                            no es un sitio al que se va, es a donde lleva el aviso. */}
+                        <Route path="/notificaciones" render={() => <NotificacionesPage />} exact />
                         <Route path="/admin"     render={() => (puedeAdministrar ? <AdminResumenPage /> : <Redirect to="/map" />)} exact />
                         <Route path="/perfil"    render={() => <ProfilePage />}      exact />
                         {/* DENTRO de este mismo IonRouterOutlet a propósito,

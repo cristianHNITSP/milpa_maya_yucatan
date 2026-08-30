@@ -12,7 +12,9 @@ import {
 import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
 import { IonIcon } from '@ionic/react';
 import { alertCircleOutline } from 'ionicons/icons';
-import { webglDisponible, marcarSinWebgl, MOTIVO_SIN_MAPA } from '../utils/webglDisponible';
+import {
+    webglDisponible, webglSoloBasico, marcarSinWebgl, MOTIVO_SIN_MAPA,
+} from '../utils/webglDisponible';
 import './MapViewSinWebgl.css';
 import { edificiosUrl, callesUrl, aguaUrl, humedalUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
 import { registrarProtocoloHibrido, HYBRID_DEM_TILES } from '../utils/relieveHybrid';
@@ -1547,13 +1549,20 @@ const MapView = ({
             // MapLibre GL v5 va anidado en canvasContextAttributes, no como
             // opción de nivel superior (ahí se ignora silenciosamente).
             canvasContextAttributes: {
-                antialias: true,
+                // Sin suavizado cuando el navegador solo concede el contexto
+                // básico. Pedir el bueno ahí es que no te den ninguno: un
+                // mapa con los bordes dentados se usa, uno que no existe no.
+                antialias: !webglSoloBasico(),
                 // Leer el lienzo con `toDataURL` exige que el navegador NO
                 // deseche el buffer tras pintar. Cuesta rendimiento, así que
                 // solo lo pide quien de verdad va a capturar: la fábrica de
                 // miniaturas (utils/miniaturasParcela.js). El mapa normal
                 // sigue igual.
-                preserveDrawingBuffer: capturable,
+                // Y sin conservar el buffer: es lo más caro de la lista y en
+                // un renderizador por software se nota. Se pierden las
+                // miniaturas de las tarjetas, que ya no se podrían capturar
+                // de todos modos con esta configuración.
+                preserveDrawingBuffer: capturable && !webglSoloBasico(),
             },
             // Sin el control de atribución de MapLibre: lo sustituye el botón
             // de Créditos de MapPage (components/CreditosMapaModal.jsx). El

@@ -83,6 +83,40 @@
     }
 }
 
+/* ── Barras de selección masiva, apiladas y centradas ─────────────────────
+   Reportado con captura: la barra se abría encajada dentro de una sola
+   columna (angosta, descentrada, superpuesta a la fila de abajo) en vez de
+   ocupar el ancho de la pantalla. Pasaba porque vivía DENTRO del `<div>` de
+   su propia columna (necesario para que esa columna siguiera siendo un solo
+   hijo de la grid de `.mr-reportes-columnas` — ver el comentario de esa
+   clase): la barra heredaba el ancho de la columna, no el de la página.
+
+   Aquí las barras de Proyectos y Documentos —que, a diferencia del resto de
+   la app, SÍ pueden estar activas las dos a la vez, una junto a la otra en
+   pantalla— viven en un envoltorio hermano de la grid, no dentro de ninguna
+   columna. Al ser un `<div>` normal hereda `column-span: all` de la regla
+   genérica de `desktop-nav.css`, así que ocupa el ancho completo igual que
+   la propia grid.
+
+   Y es EL ENVOLTORIO el que se pega abajo, no cada barra por su cuenta: dos
+   `position: sticky; bottom: 0` sueltos se resuelven cada uno contra el
+   mismo borde del scroll y acaban superpuestos en el mismo sitio en vez de
+   apilarse. Con el `position: sticky` aquí y las barras en flujo normal
+   dentro (columna, con separación), se apilan solas y solo el conjunto
+   flota. */
+.mr-selecciones-flotantes {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.mr-selecciones-flotantes .barra-seleccion {
+    position: static;
+}
+
 /* El nombre de un proyecto LLEVA a su dimensionamiento.
  *
  * Es lo que se toca por instinto en un renglón, y hasta ahora no hacía nada:

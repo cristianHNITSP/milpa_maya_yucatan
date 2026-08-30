@@ -39,15 +39,18 @@ import { useIonRouter } from '@ionic/react';
  * responde.
  */
 // Dónde tiene sentido pedir la ubicación: solo donde CAMBIA lo que se ve.
-//   · Mis Parcelas — desde ahí se traza una parcela nueva.
-//   · Mi Resumen   — la pestaña de clima es la de tu zona.
-//   · Mi perfil    — ahí vive el campo de municipio.
-// En el mapa NO: ahí hay un modal propio que interrumpe, porque la ubicación
-// decide lo primero que ves (UbicacionInicialModal.jsx). Y en Administración
-// tampoco: no cambia nada de lo que se muestra, y un permiso pedido sin un para
-// qué visible es la forma más rápida de que alguien diga que no — un "no" que
-// en el navegador queda pegado al sitio y ya solo se deshace desde los ajustes.
-const RUTAS_CON_AVISO = ['/parcelas', '/miresumen', '/perfil'];
+//   · Mis Parcelas   — desde ahí se traza una parcela nueva.
+//   · Mi Resumen     — la pestaña de clima es la de tu zona.
+//   · Mi perfil      — ahí vive el campo de municipio.
+//   · Administración — el técnico también tiene municipio, y también le abre
+//     el mapa cerca de casa. Estaba fuera con el argumento de que "no cambia
+//     nada de lo que se muestra"; y sí cambia, porque quien administra usa la
+//     misma aplicación para lo demás. Dejarlo fuera solo conseguía que a un
+//     técnico no se le ofreciera nunca.
+//
+// En el MAPA no: ahí está el control de ubicación del propio mapa, que hace
+// lo mismo mejor —enseña dónde estás y sigue tu posición— y no interrumpe.
+const RUTAS_CON_AVISO = ['/parcelas', '/miresumen', '/perfil', '/admin'];
 
 // ── SIN marcas guardadas ────────────────────────────────────────────────────
 //

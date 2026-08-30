@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { limpiarClavesRetiradas } from './utils/limpiezaLocal';
+import LimiteDeError from './components/LimiteDeError';
 import { createRoot } from 'react-dom/client'
 import { IonApp, setupIonicReact } from '@ionic/react'
 
@@ -119,6 +120,15 @@ limpiarClavesRetiradas();
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
+    {/* ── El último recurso, en la RAÍZ ────────────────────────────────────
+        Los límites de error que hay están dentro de cada página, así que
+        cubren lo que pasa DESPUÉS de arrancar. Lo que falle antes —un
+        proveedor, el router, el propio arranque— no lo recoge nadie: React
+        desmonta el árbol entero y queda una pantalla en blanco, sin un
+        mensaje, sin un botón, sin nada que copiar para reportarlo. Y en el
+        teléfono se manifiesta como "hay que refrescar dos veces para entrar".
+        Esto no evita el fallo: evita que el fallo sea mudo. */}
+    <LimiteDeError donde="la aplicación">
     <IonApp>
       <PlatformProvider>
         <ThemeProvider>
@@ -148,5 +158,6 @@ createRoot(document.getElementById('root')).render(
         </ThemeProvider>
       </PlatformProvider>
     </IonApp>
+    </LimiteDeError>
   </StrictMode>,
 )

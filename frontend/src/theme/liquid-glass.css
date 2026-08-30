@@ -56,10 +56,49 @@
 
 /* ── lq-stagger · los hijos entran escalonados ───────────────────────────────
    Hasta 12 hijos; a partir de ahí entran con el último retardo (no se acumula
-   un retardo absurdo en listas largas). */
-.lq-stagger > * {
-  animation: lq-enter var(--lq-dur-in) var(--lq-in) both;
+   un retardo absurdo en listas largas).
+
+   El desenfoque va UNA sola vez, en el CONTENEDOR — no uno por hijo. Antes
+   cada `.lq-stagger > *` corría su propio `lq-enter`, que incluye
+   `filter: blur()`, y `filter` obliga al navegador a promover ese elemento a
+   su propia capa compuesta y rasterizarla aparte. Con una lista larga
+   (Preferencias, Notificaciones: 15-20 filas) eso son 15-20 capas grandes
+   desenfocándose EN PARALELO durante la entrada — se sentía pesado, y se
+   reportó así. El desenfoque de todo el bloque como una sola capa cuesta lo
+   mismo que desenfocar UN elemento; los hijos solo escalan y aparecen
+   (opacity + transform, que el compositor mueve sin volver a pintar nada),
+   que es barato incluso escalonado fila por fila. */
+.lq-stagger {
+  animation: lq-stagger-blur var(--lq-dur-in) var(--lq-in) both;
 }
+
+@keyframes lq-stagger-blur {
+  from {
+    filter: blur(var(--fx-blur, 6px));
+  }
+  to {
+    filter: blur(0);
+  }
+}
+
+.lq-stagger > * {
+  animation: lq-stagger-item var(--lq-dur-in) var(--lq-in) both;
+}
+
+@keyframes lq-stagger-item {
+  0% {
+    opacity: 0;
+    transform: scale(0.97); /* solo escala: nada se desplaza */
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.006); /* respira */
+  }
+  100% {
+    transform: scale(1); /* asienta */
+  }
+}
+
 .lq-stagger > *:nth-child(1)  { animation-delay: 0ms; }
 .lq-stagger > *:nth-child(2)  { animation-delay: 45ms; }
 .lq-stagger > *:nth-child(3)  { animation-delay: 90ms; }
@@ -182,6 +221,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lq-enter,
+  .lq-stagger,
   .lq-stagger > *,
   .lq-pop,
   .lq-sheet,
@@ -195,6 +235,7 @@
 }
 
 .ax-reduce-motion .lq-enter,
+.ax-reduce-motion .lq-stagger,
 .ax-reduce-motion .lq-stagger > *,
 .ax-reduce-motion .lq-pop,
 .ax-reduce-motion .lq-sheet,
