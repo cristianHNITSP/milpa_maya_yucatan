@@ -4129,13 +4129,23 @@ const MapView = ({
         // eso, la parcela es un terreno más y su vegetación es parte de lo
         // que hay que ver — quien mira la miniatura está reconociendo SU
         // pedazo de monte, y el monte tiene árboles.
-        const hayQueDespejar = Boolean(
+        //
+        // Y la MINIATURA (`capturable`) no despeja NUNCA, tenga trazado o no.
+        //
+        // Es un retrato del terreno, no un plano de trabajo: para estudiar el
+        // riego está el detalle, que se abre justo desde ella. Con la regla
+        // anterior salían árboles o no según si la parcela estaba
+        // dimensionada, y desde fuera eso no se lee como un criterio sino
+        // como un fallo — "a veces sucede que sí salen, quizá es un bug".
+        // Cuando una regla hay que explicarla para que no parezca avería, la
+        // regla está de más.
+        const hayQueDespejar = !capturable && Boolean(
             enDibujo || trazadoRiego || celdasPintadas?.features?.length,
         );
         const anillo = cerrado && hayQueDespejar ? dibujo : null;
         anilloAplastarRef.current = anillo;
         capaArbolesRef.current?.aplastarDentroDe?.(anillo);
-    }, [dibujo, dibujoCerrado, enDibujo, trazadoRiego, celdasPintadas]);
+    }, [dibujo, dibujoCerrado, enDibujo, trazadoRiego, celdasPintadas, capturable]);
 
     // ── Remedir SIEMPRE que el contenedor cambie de tamaño ──────────────────
     //
