@@ -72,7 +72,14 @@ const YUCATAN_BOUNDS = [[-90.9, 19.2], [-87.0, 22.1]]; // [[W,S],[E,N]] con marg
 // alcance ese ámbito, y `mapaRef` acababa marcado como «valor pasado a un hook»
 // que luego no se puede modificar — con lo que `handleReady` dejaba de compilar
 // limpio. Aquí no captura nada.
-function debePreguntarUbicacion(vistaGuardada) {
+function debePreguntarUbicacion(vistaGuardada, yaTieneMunicipio) {
+    // Si ya sabemos dónde estás, no hay nada que preguntar. Es lo que
+    // faltaba: la pregunta dependía solo de una marca guardada, así que a
+    // quien ya tenía su municipio puesto se le seguía interrumpiendo con un
+    // modal para pedirle un dato que ya había dado.
+    if (yaTieneMunicipio) return false;
+    // Y si ya estuviste aquí, el mapa abre donde lo dejaste: preguntar
+    // dónde estás no cambia nada de lo que vas a ver.
     if (vistaGuardada) return false;
     try {
         return !localStorage.getItem('simdes:ubicacion-preguntada');
@@ -88,7 +95,14 @@ const MapPage = () => {
     // pantalla que no puede abrir. Se sigue el mismo criterio que con
     // Administración — no se carga lo que no se puede usar, en vez de
     // enseñarlo y bloquearlo después.
-    const { esInvitado } = useAuth();
+    const { esInvitado, perfil } = useAuth();
+    // El centro del municipio del perfil, si lo hay. Lo manda el backend en
+    // `municipio_centro` ([lng, lat] del centroide): el nombre por sí solo no
+    // sirve para mover una cámara.
+    const centroDelPerfil = Array.isArray(perfil?.municipio_centro)
+        && perfil.municipio_centro.length === 2
+        ? perfil.municipio_centro
+        : null;
     const [presentActionSheet] = useIonActionSheet();
     const [readout, setReadout] = useState(null);
     // Ciudad 3D por defecto (pedido explícito). A la vista general de todo
@@ -408,7 +422,9 @@ const MapPage = () => {
     // La respuesta se guarda para no volver a interrumpir. Es lo contrario del
     // aviso de las otras pantallas, que sí reaparece a la semana: aquel es una
     // tarjeta que se ignora sin coste, y este tapa la pantalla.
-    const [preguntarUbicacion, setPreguntarUbicacion] = useState(debePreguntarUbicacion(vistaGuardada));
+    const [preguntarUbicacion, setPreguntarUbicacion] = useState(
+        () => debePreguntarUbicacion(vistaGuardada, Boolean(perfil?.municipio_id)),
+    );
     // Adónde hay que volar en cuanto el mapa esté listo. Hace falta porque el
     // modal sale al MONTAR la pantalla, antes de que MapLibre haya terminado de
     // construirse: si respondes rápido —y se responde rápido, es un botón—
@@ -785,8 +801,22 @@ const MapPage = () => {
                 }}
             />
             <MapView
-                center={vistaGuardada?.center ?? YUCATAN_CENTER}
-                zoom={vistaGuardada?.zoom ?? 8}
+                // Dónde abre el mapa, de lo más exacto a lo más general:
+                //
+                //   1. donde lo dejaste la última vez;
+                //   2. tu MUNICIPIO del perfil, si lo tienes puesto;
+                //   3. Yucatán entero.
+                //
+                // El paso 2 no existía: el perfil guardaba el municipio y el
+                // mapa lo ignoraba, así que quien ya había dicho dónde vive
+                // seguía abriendo sobre el estado y buscando su terreno entre
+                // 106 municipios. Guardar un dato y no usarlo es pedirlo dos
+                // veces.
+                //
+                // Y con la ubicación concedida, el modal vuela al punto
+                // exacto por encima de esto — más fino todavía.
+                center={vistaGuardada?.center ?? centroDelPerfil ?? YUCATAN_CENTER}
+                zoom={vistaGuardada?.zoom ?? (centroDelPerfil ? 11 : 8)}
                 minZoom={7}
                 pitch={vistaGuardada?.pitch ?? 55}
                 bearing={vistaGuardada?.bearing ?? -18}

@@ -1,0 +1,84 @@
+/* Mi Resumen — Reportes (proyectos calculados + documentos generados).
+
+   ── Botones de icono con más peso ────────────────────────────────────────
+   Reportado: "no parece un botón, se ve muy pequeño y sin hover". Un
+   `IonButton fill="clear" slot="icon-only"` de por sí no pinta ningún fondo
+   hasta que se pulsa (el ripple de Material, o nada en iOS) — para una
+   acción que aparece SUELTA al final de una fila, sin nada más al lado que
+   diga "esto se toca", hace falta la pista de hover/foco que el resto de la
+   fila (que sí es `button` con su propio estado "activated") ya tiene.
+
+   El aro circular en :hover/:focus-visible es la misma idea que ya usan los
+   chips y medallones de la app (§1.2: el color vive en el elemento) — no es
+   decoración nueva, es la señal de que ESO es interactivo. */
+.mr-accion-icono {
+    --border-radius: 50%;
+    --padding-start: 10px;
+    --padding-end: 10px;
+    --padding-top: 10px;
+    --padding-bottom: 10px;
+    margin: 0;
+}
+
+.mr-accion-icono::part(native) {
+    transition: background-color 0.15s ease;
+}
+
+.mr-accion-icono--danger:hover::part(native),
+.mr-accion-icono--danger:focus-visible::part(native) {
+    background: color-mix(in srgb, var(--ion-color-danger) 14%, transparent);
+}
+
+.mr-accion-icono--neutral:hover::part(native),
+.mr-accion-icono--neutral:focus-visible::part(native) {
+    background: var(--tint-primary, color-mix(in srgb, var(--ion-color-primary) 12%, transparent));
+}
+
+/* ── "Generando…" es un estado, no solo un icono distinto ────────────────
+   Antes el botón solo cambiaba de glifo (descarga → reloj de arena) sin
+   ningún movimiento: se leía como un icono roto, no como "está trabajando".
+   El giro es la señal de carga que ya usa el resto de la app (spinner de
+   IonSpinner) — aquí en el propio glifo del botón, sin ocupar más sitio. */
+.mr-generando {
+    animation: mr-generando-giro 1.1s linear infinite;
+}
+
+@keyframes mr-generando-giro {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mr-generando { animation: none; }
+}
+
+.ax-reduce-motion .mr-generando {
+    animation: none;
+}
+
+/* ── Proyectos y Documentos, alineados arriba ─────────────────────────────
+   `.pagina-columnas` reparte con `columns: 2` (multi-columna estilo
+   mampostería, pensada para listas de alto distinto que fluyen una detrás
+   de otra — ver desktop-nav.css). Aquí son dos listas HERMANAS que se leen
+   como un par —"lo que calculé" / "lo que descargo"— y ese reparto por
+   altura las despega: cuál queda arriba de cuál depende de cuánto mida cada
+   una, no de que sean pareja. Se reportó justo así, con una más alta que la
+   otra.
+
+   Este envoltorio pasa a CSS Grid de dos columnas iguales y con
+   `align-items: start`, así que ambas arrancan en la misma fila sin
+   importar cuánto mida cada una — y al ser un solo `div` (ni IonList ni
+   IonCard) ya hereda `column-span: all` de la regla genérica de
+   `desktop-nav.css`, sin tocar esa hoja para nada. En móvil no hay
+   `columns` que abrir, así que el grid de una sola columna no cambia nada. */
+.mr-reportes-columnas {
+    display: grid;
+    gap: 0;
+}
+
+@media (min-width: 62rem) and (min-height: 32rem) {
+    .mr-reportes-columnas {
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+        align-items: start;
+    }
+}

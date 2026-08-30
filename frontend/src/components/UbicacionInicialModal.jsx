@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { IonModal, IonButton, IonIcon, IonSpinner } from '@ionic/react';
 import { locateOutline, mapOutline } from 'ionicons/icons';
-import { ESTADO, pedirPermiso, ubicacionActual } from '../utils/permisoUbicacion';
-import { apiFetch } from '../utils/apiCliente';
+import { ubicarYGuardarMunicipio, mensajeDeUbicacion } from '../utils/ubicarUsuario';
+import { useAuth } from '../context/AuthContext';
 import { avisoOk, avisoError } from '../utils/avisos';
 import './UbicacionInicialModal.css';
 
@@ -35,42 +35,24 @@ import './UbicacionInicialModal.css';
  */
 const UbicacionInicialModal = ({ abierto, onCerrar, onUbicacion }) => {
     const [pidiendo, setPidiendo] = useState(false);
+    const { actualizarPerfil } = useAuth();
 
     const aceptar = async () => {
         setPidiendo(true);
         try {
-            const permiso = await pedirPermiso();
-            if (permiso !== ESTADO.CONCEDIDO) {
-                avisoError('Sin ubicación. El mapa se abre en el estado; puedes buscar tu terreno.');
-                onCerrar();
-                return;
-            }
-            const punto = await ubicacionActual();
-            if (!punto) {
-                avisoError('No se pudo leer tu ubicación. El mapa se abre en el estado.');
-                onCerrar();
-                return;
-            }
-            const [lng, lat] = punto;
-
-            // Municipio y perfil: si algo de esto falla, no se interrumpe el
-            // viaje al punto (ver la cabecera).
-            try {
-                const { municipio } = await apiFetch(`/api/gis/municipio-en?lat=${lat}&lng=${lng}`);
-                if (municipio?.nombre) {
-                    await apiFetch('/api/auth/me', {
-                        method: 'PATCH',
-                        body: JSON.stringify({ municipio: municipio.nombre }),
-                    });
-                    avisoOk(`Listo, estás en ${municipio.nombre}.`);
-                } else {
-                    avisoOk('Ubicación activada.');
-                }
-            } catch {
-                avisoOk('Ubicación activada.');
-            }
-
-            onUbicacion([lng, lat]);
+            // El MISMO trabajo que la tarjeta de las otras pantallas: permiso,
+            // posición, municipio y guardado. Estaba escrito dos veces y las
+            // dos copias hacían cosas distintas — ver utils/ubicarUsuario.js.
+            const r = await ubicarYGuardarMunicipio();
+            const m = mensajeDeUbicacion(r);
+            (m.ok ? avisoOk : avisoError)(
+                m.ok ? m.texto : `${m.texto} El mapa abre donde puedas buscarla.`,
+            );
+            if (r.perfil) actualizarPerfil(r.perfil);
+            // Aquí SÍ se vuela al punto, a diferencia de la tarjeta: en esta
+            // pantalla la ubicación decide lo primero que ves, y es lo que se
+            // pidió al pulsar.
+            if (r.punto) onUbicacion(r.punto);
             onCerrar();
         } finally {
             setPidiendo(false);
@@ -92,15 +74,16 @@ const UbicacionInicialModal = ({ abierto, onCerrar, onUbicacion }) => {
                 <span className="ubic-inicial__ic">
                     <IonIcon icon={mapOutline} aria-hidden="true" />
                 </span>
-                <h2 className="ubic-inicial__titulo">¿Dónde está tu parcela?</h2>
+                <h2 className="ubic-inicial__titulo">¿En qué municipio estás?</h2>
                 <p className="ubic-inicial__texto">
-                    Con tu ubicación el mapa abre donde estás, en vez de sobre
-                    Yucatán entero. También rellena tu municipio en el perfil,
-                    que es lo que usamos para el resumen del clima de tu zona.
+                    Con tu ubicación el mapa abre cerca de ti, en vez de sobre
+                    Yucatán entero con 106 municipios que buscar a mano.
+                    También llena tu municipio en el perfil, que es la zona de
+                    la que te enseñamos los datos climatológicos.
                 </p>
                 <p className="ubic-inicial__nota">
-                    Cada propuesta de riego usa el clima de su propia parcela,
-                    no el de tu municipio.
+                    Es dónde estás tú, no dónde está tu parcela: cada propuesta
+                    de riego usa el clima de su propio terreno.
                 </p>
                 <div className="ubic-inicial__acciones">
                     <IonButton expand="block" disabled={pidiendo} onClick={aceptar}>

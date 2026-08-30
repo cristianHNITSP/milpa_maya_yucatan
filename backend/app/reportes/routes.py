@@ -25,6 +25,7 @@ from app.calculos.models import ProyectoDimensionamiento
 from app.common.audit import log_accion
 from app.common.decorators import NIVEL_INVESTIGADOR
 from app.common.paginacion import paginar
+from app.common.masivo import ErrorFila, ejecutar_masivo, ids_del_cuerpo
 from app.reportes.models import Reporte
 
 reportes_bp = Blueprint("reportes", __name__)
@@ -257,22 +258,42 @@ def _reporte_propio(reporte_id: int):
     return None
 
 
+def _dar_de_baja_reporte(reporte_id: int) -> None:
+    """Baja reversible. El ARCHIVO no se toca: si se restaura, tiene que
+    seguir descargándose. Aparte del endpoint por-id para que el borrado
+    MASIVO (ver `eliminar_varios`) corra esta misma regla fila por fila."""
+    reporte = _reporte_propio(reporte_id)
+    if reporte is None:
+        raise ErrorFila("Reporte no encontrado", 404)
+    if reporte.deleted_at is not None:
+        raise ErrorFila("El reporte ya estaba eliminado", 400)
+
+    reporte.deleted_at = datetime.now(timezone.utc)
+    log_accion("REPORTE_BAJA", "reportes.reporte", str(reporte_id),
+               datos_antes=reporte.to_dict())
+
+
 @reportes_bp.delete("/<int:reporte_id>")
 @jwt_required()
 def eliminar(reporte_id: int):
     """Baja reversible. El ARCHIVO no se toca: si se restaura, tiene que
     seguir descargándose."""
-    reporte = _reporte_propio(reporte_id)
-    if reporte is None:
-        return jsonify({"error": "Reporte no encontrado"}), 404
-    if reporte.deleted_at is not None:
-        return jsonify({"error": "El reporte ya estaba eliminado"}), 400
-
-    reporte.deleted_at = datetime.now(timezone.utc)
-    log_accion("REPORTE_BAJA", "reportes.reporte", str(reporte_id),
-               datos_antes=reporte.to_dict())
+    try:
+        _dar_de_baja_reporte(reporte_id)
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Reporte eliminado. Se puede restaurar."}), 200
+
+
+@reportes_bp.post("/eliminar-varios")
+@jwt_required()
+def eliminar_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    resultado = ejecutar_masivo(ids, _dar_de_baja_reporte)
+    return jsonify(resultado), 200
 
 
 @reportes_bp.post("/<int:reporte_id>/restaurar")
@@ -302,6 +323,40 @@ def restaurar(reporte_id: int):
     return jsonify({"reporte": reporte.to_dict()}), 200
 
 
+def _purgar_reporte(reporte_id: int, rutas_a_borrar: list) -> None:
+    """Marca la fila para borrar y apunta su archivo en `rutas_a_borrar` —
+    el archivo de verdad se borra en el endpoint, DESPUÉS del `commit()`
+    (ver el porqué más abajo). Aparte del endpoint por-id por el mismo
+    motivo que `_dar_de_baja_reporte`: el borrado MASIVO reutiliza esta
+    función fila por fila, y junta todas las rutas para borrarlas todas
+    juntas cuando el lote entero ya quedó confirmado en la base."""
+    reporte = _reporte_propio(reporte_id)
+    if reporte is None:
+        raise ErrorFila("Reporte no encontrado", 404)
+    if reporte.deleted_at is None:
+        raise ErrorFila(
+            "Primero hay que eliminar el reporte; después se puede borrar para siempre.", 400,
+        )
+
+    log_accion("REPORTE_BAJA_PERMANENTE", "reportes.reporte", str(reporte_id),
+               datos_antes=reporte.to_dict())
+    rutas_a_borrar.append(reporte.archivo_url)
+    db.session.delete(reporte)
+
+
+def _borrar_archivos(rutas: list) -> None:
+    """El archivo se borra DESPUÉS del commit: si se borrara antes y la
+    transacción fallara, quedaría una fila apuntando a un archivo que ya no
+    existe. Al revés, lo peor que pasa es un archivo huérfano, que no rompe
+    nada."""
+    for archivo_url in rutas:
+        ruta = Path(archivo_url)
+        try:
+            ruta.unlink(missing_ok=True)
+        except OSError as exc:
+            current_app.logger.warning("No se pudo borrar %s: %s", ruta, exc)
+
+
 @reportes_bp.delete("/<int:reporte_id>/permanente")
 @jwt_required()
 def eliminar_permanente(reporte_id: int):
@@ -311,25 +366,23 @@ def eliminar_permanente(reporte_id: int):
     guardar para siempre un documento que alguien pidió eliminar, ocupando
     espacio que nada referencia.
     """
-    reporte = _reporte_propio(reporte_id)
-    if reporte is None:
-        return jsonify({"error": "Reporte no encontrado"}), 404
-    if reporte.deleted_at is None:
-        return jsonify({
-            "error": "Primero hay que eliminar el reporte; después se puede borrar para siempre.",
-        }), 400
-
-    log_accion("REPORTE_BAJA_PERMANENTE", "reportes.reporte", str(reporte_id),
-               datos_antes=reporte.to_dict())
-    ruta = Path(reporte.archivo_url)
-    db.session.delete(reporte)
-    db.session.commit()
-    # El archivo se borra DESPUÉS del commit: si se borrara antes y la
-    # transacción fallara, quedaría una fila apuntando a un archivo que ya
-    # no existe. Al revés, lo peor que pasa es un archivo huérfano, que no
-    # rompe nada.
+    rutas: list = []
     try:
-        ruta.unlink(missing_ok=True)
-    except OSError as exc:
-        current_app.logger.warning("No se pudo borrar %s: %s", ruta, exc)
+        _purgar_reporte(reporte_id, rutas)
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
+    db.session.commit()
+    _borrar_archivos(rutas)
     return jsonify({"message": "Reporte borrado para siempre"}), 200
+
+
+@reportes_bp.post("/eliminar-varios/permanente")
+@jwt_required()
+def eliminar_varios_permanente():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    rutas: list = []
+    resultado = ejecutar_masivo(ids, lambda i: _purgar_reporte(i, rutas))
+    _borrar_archivos(rutas)
+    return jsonify(resultado), 200

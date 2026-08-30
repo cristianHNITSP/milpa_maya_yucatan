@@ -57,57 +57,40 @@
 }
 
 /* Los dos botones, en una fila que se parte sola en pantalla estrecha. En el
-   teléfono se veían pegados al borde y a distinta altura porque cada `ion-button`
-   traía su margen suelto. */
-.aviso-ubicacion__acciones {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem;
-    /* Aire ARRIBA y ABAJO. Los botones quedaban pegados al párrafo de encima y
-       a la nota de debajo: se leía todo como un bloque, sin separar lo que se
-       cuenta de lo que se puede hacer. */
-    margin: 0.85rem 0 0;
-}
+   teléfono se veían pegados al borde y a distinta altura porque cada
+   `ion-button` traía su margen suelto.
 
+   ── Lo que había aquí y por qué estaba mal ────────────────────────────────
+   Este bloque aplanaba TODOS los botones a texto plano —fondo transparente,
+   sin radio, sin sombra— y con `!important` en cada línea, incluido el
+   principal. El resultado era un "Usar mi ubicación" que no se leía como
+   pulsable: se reportó como "botones sin diseño que no son nada Ionic".
+
+   Y sobraba: `IonButton` ya distingue la acción principal de la secundaria
+   con `fill`. La regla correcta es no pelearse con el componente — el
+   sólido se queda sólido y el `fill="clear"` ya viene sin fondo de fábrica.
+   Aquí solo se ajusta el espaciado, que es lo que el componente no sabe.
+
+   (Además el selector estaba DUPLICADO, con dos juegos de `gap` y `margin`
+   distintos; mandaba el segundo por orden de cascada, no por decisión.) */
 .aviso-ubicacion__acciones {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem 0.5rem;
-    margin: 0.7rem 0 0;
+    /* Aire ARRIBA: los botones quedaban pegados al párrafo de encima y se
+       leía todo como un bloque, sin separar lo que se cuenta de lo que se
+       puede hacer. */
+    margin: 0.85rem 0 0;
 }
 
 .aviso-ubicacion__acciones ion-button {
+    /* Solo el margen. Lo demás lo pone Ionic y el tema. */
     margin: 0;
-    --background: transparent;
-    --background-hover: transparent;
-    --background-activated: transparent;
-    --background-focused: transparent;
-    --color: var(--ion-color-primary);
-    --color-hover: var(--ion-color-primary);
-    --color-activated: var(--ion-color-primary);
-    --color-focused: var(--ion-color-primary);
-    --box-shadow: none;
-    --border-radius: 0;
-    --padding-start: 0.5rem;
-    --padding-end: 0.5rem;
-    box-shadow: none;
-}
-
-.aviso-ubicacion__acciones ion-button::part(native),
-.aviso-ubicacion__acciones ion-button:hover::part(native),
-.aviso-ubicacion__acciones ion-button:focus-visible::part(native),
-.aviso-ubicacion__acciones ion-button:active::part(native),
-.aviso-ubicacion__acciones ion-button:hover,
-.aviso-ubicacion__acciones ion-button:focus-visible,
-.aviso-ubicacion__acciones ion-button:active {
-    background: transparent !important;
-    color: var(--ion-color-primary) !important;
-    box-shadow: none !important;
-    transform: none !important;
-    filter: none !important;
-    border-radius: 0 !important;
+    --border-radius: var(--radius-md);
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 600;
 }
 
 /* Nota al pie: icono y texto alineados por arriba. Antes era un `IonItem`, que

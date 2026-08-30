@@ -38,6 +38,7 @@ from app.calculos.queries import obtener_clima_municipio, obtener_profundidad_po
 from app.catalogo.models import Bomba, Controlador, PanelSolar
 from app.common.decorators import NIVEL_ADMIN, investigador_required
 from app.common.maintenance import check_maintenance
+from app.common.masivo import ErrorFila, ejecutar_masivo, ids_del_cuerpo
 from app.gis.models import Municipio
 from app.parcelas.models import Parcela
 
@@ -1101,26 +1102,48 @@ def listar_proyectos():
     return jsonify({"proyectos": proyectos, "meta": meta}), 200
 
 
-@calculos_bp.delete("/proyectos/<int:proyecto_id>")
-@jwt_required()
-def eliminar_proyecto(proyecto_id: int):
-    """Soft delete de un proyecto — mismo patrón que Parcela/Usuario/Catálogo."""
-    identity = int(get_jwt_identity())
-    claims = get_jwt()
-
+def _dar_de_baja_proyecto(proyecto_id: int, *, actor_id: int, actor_nivel: int) -> None:
+    """Soft delete de un proyecto — mismo patrón que Parcela/Usuario/
+    Catálogo. Aparte del endpoint por-id para que el borrado MASIVO (ver
+    `eliminar_proyectos_varios`) reutilice esta misma regla fila por fila."""
     proyecto = db.session.get(ProyectoDimensionamiento, proyecto_id)
     if not proyecto or proyecto.deleted_at is not None:
-        return jsonify({"error": "Proyecto no encontrado"}), 404
-    if proyecto.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
-        return jsonify({"error": "Sin permisos"}), 403
+        raise ErrorFila("Proyecto no encontrado", 404)
+    if proyecto.usuario_id != actor_id and actor_nivel < NIVEL_ADMIN:
+        raise ErrorFila("Sin permisos", 403)
 
     proyecto.deleted_at = datetime.now(timezone.utc)
     log_accion(
         accion="PROYECTO_BAJA", tabla_afectada="calculos.proyecto_dimensionamiento",
-        registro_id=proyecto.id, usuario_id=identity,
+        registro_id=proyecto.id, usuario_id=actor_id,
     )
+
+
+@calculos_bp.delete("/proyectos/<int:proyecto_id>")
+@jwt_required()
+def eliminar_proyecto(proyecto_id: int):
+    try:
+        _dar_de_baja_proyecto(
+            proyecto_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Proyecto eliminado"}), 200
+
+
+@calculos_bp.post("/proyectos/eliminar-varios")
+@jwt_required()
+def eliminar_proyectos_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    actor_nivel = get_jwt().get("nivel", 0)
+    resultado = ejecutar_masivo(
+        ids, lambda i: _dar_de_baja_proyecto(i, actor_id=actor_id, actor_nivel=actor_nivel),
+    )
+    return jsonify(resultado), 200
 
 
 @calculos_bp.post("/proyectos/<int:proyecto_id>/restaurar")
@@ -1146,9 +1169,7 @@ def restaurar_proyecto(proyecto_id: int):
     return jsonify({"proyecto": proyecto.to_dict()}), 200
 
 
-@calculos_bp.delete("/proyectos/<int:proyecto_id>/permanente")
-@jwt_required()
-def eliminar_proyecto_permanente(proyecto_id: int):
+def _purgar_proyecto(proyecto_id: int, *, actor_id: int, actor_nivel: int) -> None:
     """Hard delete real — exige que ya esté soft-eliminado.
     `reportes.reporte` referencia con ON DELETE NO ACTION (verificado en
     vivo): si hay un reporte generado de este proyecto, se avisa con 409.
@@ -1156,33 +1177,59 @@ def eliminar_proyecto_permanente(proyecto_id: int):
     (`ProyectoDimensionamiento.resultados`) con columna NOT NULL — mismo
     caso que usuario_rol/sesion en auth/routes.py: se borra en bloque
     antes, fuera de la relación, para no toparse con el intento del ORM
-    de poner proyecto_id=NULL antes de dejar cascadear a la BD."""
-    identity = int(get_jwt_identity())
-    claims = get_jwt()
+    de poner proyecto_id=NULL antes de dejar cascadear a la BD.
 
+    Aparte del endpoint por-id por el mismo motivo que
+    `_dar_de_baja_proyecto`: el borrado MASIVO reutiliza esta función."""
     proyecto = db.session.get(ProyectoDimensionamiento, proyecto_id)
     if not proyecto:
-        return jsonify({"error": "Proyecto no encontrado"}), 404
-    if proyecto.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
-        return jsonify({"error": "Sin permisos"}), 403
+        raise ErrorFila("Proyecto no encontrado", 404)
+    if proyecto.usuario_id != actor_id and actor_nivel < NIVEL_ADMIN:
+        raise ErrorFila("Sin permisos", 403)
     if proyecto.deleted_at is None:
-        return jsonify({"error": "Primero hay que eliminar el proyecto (soft delete) antes de purgarlo"}), 400
+        raise ErrorFila("Primero hay que eliminar el proyecto (soft delete) antes de purgarlo", 400)
 
     from app.reportes.models import Reporte
     if Reporte.query.filter_by(proyecto_id=proyecto.id).first():
-        return jsonify({
-            "error": "No se puede purgar: tiene un reporte generado. "
-                     "Elimina ese reporte primero o deja el proyecto solo con baja (soft delete)."
-        }), 409
+        raise ErrorFila(
+            "No se puede purgar: tiene un reporte generado. "
+            "Elimina ese reporte primero o deja el proyecto solo con baja (soft delete).",
+            409,
+        )
 
     log_accion(
         accion="PROYECTO_BAJA_PERMANENTE", tabla_afectada="calculos.proyecto_dimensionamiento",
-        registro_id=proyecto.id, usuario_id=identity, datos_antes=proyecto.to_dict(),
+        registro_id=proyecto.id, usuario_id=actor_id, datos_antes=proyecto.to_dict(),
     )
     ResultadoCalculo.query.filter_by(proyecto_id=proyecto.id).delete()
     db.session.delete(proyecto)
+
+
+@calculos_bp.delete("/proyectos/<int:proyecto_id>/permanente")
+@jwt_required()
+def eliminar_proyecto_permanente(proyecto_id: int):
+    try:
+        _purgar_proyecto(
+            proyecto_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Proyecto eliminado permanentemente"}), 200
+
+
+@calculos_bp.post("/proyectos/eliminar-varios/permanente")
+@jwt_required()
+def eliminar_proyectos_permanente_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    actor_nivel = get_jwt().get("nivel", 0)
+    resultado = ejecutar_masivo(
+        ids, lambda i: _purgar_proyecto(i, actor_id=actor_id, actor_nivel=actor_nivel),
+    )
+    return jsonify(resultado), 200
 
 
 @calculos_bp.get("/proyectos/<int:proyecto_id>")

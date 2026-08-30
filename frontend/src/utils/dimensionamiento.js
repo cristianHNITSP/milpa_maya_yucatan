@@ -195,6 +195,22 @@ export function eliminarProyectoPermanente(proyectoId) {
     return apiFetch(`/api/calculos/proyectos/${proyectoId}/permanente`, { method: 'DELETE' });
 }
 
+/** Igual que `eliminarProyecto`, pero VARIOS de una vez — una sola
+ * petición, no una por proyecto marcado (ver `utils/accionMasiva.js`). */
+export function eliminarProyectosVarios(ids) {
+    return apiFetch('/api/calculos/proyectos/eliminar-varios', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+    });
+}
+
+export function eliminarProyectosPermanenteVarios(ids) {
+    return apiFetch('/api/calculos/proyectos/eliminar-varios/permanente', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+    });
+}
+
 /** HSP y precipitación promedio del año simulado — mismos campos que antes
  * vivían sueltos en el mock de la parcela, aquí derivados del desglose
  * mensual real que ya trae el resultado. */

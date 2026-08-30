@@ -33,10 +33,25 @@ export function restaurarReporte(reporteId) {
   return apiFetch(`/api/reportes/${reporteId}/restaurar`, { method: 'POST' });
 }
 
+// Igual que `eliminarReporte`, pero VARIOS de una vez — una sola petición.
+export function eliminarReportesVarios(ids) {
+  return apiFetch('/api/reportes/eliminar-varios', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
+}
+
 // Irreversible: borra la fila Y el PDF del servidor. El backend exige que
 // ya esté dado de baja.
 export function eliminarReportePermanente(reporteId) {
   return apiFetch(`/api/reportes/${reporteId}/permanente`, { method: 'DELETE' });
+}
+
+export function eliminarReportesPermanenteVarios(ids) {
+  return apiFetch('/api/reportes/eliminar-varios/permanente', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
 }
 
 /**
