@@ -376,9 +376,14 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
     #
     # No tienen por qué caer dentro del terreno: el equipo se planta junto
     # al pozo, y el pozo está donde está.
-    SEPARACION_CONTROLADOR_M = 3.0
-    SEPARACION_ARREGLO_M = 8.0
-    HUECO_ENTRE_MODULOS_M = 0.4
+    # Las distancias son GENEROSAS a propósito, y siguen siendo las de una
+    # instalación real: el arreglo va a diez o quince metros del pozo. Con
+    # 3 y 8 m las piezas seguían leyéndose como un montón, porque los
+    # sprites tienen tamaño de PANTALLA y no de terreno: a la escala a la
+    # que se mira una parcela, ocho metros son cuatro dedos.
+    SEPARACION_CONTROLADOR_M = 6.0
+    SEPARACION_ARREGLO_M = 16.0
+    HUECO_ENTRE_MODULOS_M = 1.6
 
     def al_este(metros, norte=0.0):
         return [lng0 + metros / m_lng, lat0 + norte / m_lat]

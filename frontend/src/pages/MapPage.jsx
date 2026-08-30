@@ -29,6 +29,7 @@ import { alturaDoselEn } from '../utils/dosel';
 import { lugarCercano } from '../utils/lugarCercano';
 import { esModoIOS } from '../utils/platform';
 import { useAuth } from '../context/AuthContext';
+import { consumirPuntoParaElMapa } from '../utils/ubicarUsuario';
 import { DIMENSIONES_RASTER } from '../utils/gisRasterDatos';
 import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establecerDimension as establecerRasterDimension } from '../utils/rasterCapaEstilo';
 import './MapPage.css';
@@ -99,6 +100,10 @@ const MapPage = () => {
     // El centro del municipio del perfil, si lo hay. Lo manda el backend en
     // `municipio_centro` ([lng, lat] del centroide): el nombre por sí solo no
     // sirve para mover una cámara.
+    // Un solo uso: si vienes de conceder la ubicación, el mapa abre ahí. Se
+    // lee UNA vez al montar —`useState` con función— porque leerlo en cada
+    // render lo gastaría en el primero y el resto vería `null`.
+    const [puntoPendiente] = useState(consumirPuntoParaElMapa);
     const centroDelPerfil = Array.isArray(perfil?.municipio_centro)
         && perfil.municipio_centro.length === 2
         ? perfil.municipio_centro
@@ -815,8 +820,20 @@ const MapPage = () => {
                 //
                 // Y con la ubicación concedida, el modal vuela al punto
                 // exacto por encima de esto — más fino todavía.
-                center={vistaGuardada?.center ?? centroDelPerfil ?? YUCATAN_CENTER}
-                zoom={vistaGuardada?.zoom ?? (centroDelPerfil ? 11 : 8)}
+                //   0. donde acabas de decir que estás, si vienes de
+                //      conceder la ubicación en otra pantalla — la
+                //      intención más reciente gana sobre la memoria de la
+                //      vista, que si no se quedaba con el encuadre viejo y
+                //      la ubicación recién dada no servía de nada;
+                center={puntoPendiente ?? vistaGuardada?.center
+                    ?? centroDelPerfil ?? YUCATAN_CENTER}
+                // El zoom va con lo que se está mirando: tu punto exacto
+                // pide ver el terreno (16), y un municipio entero pide
+                // verlo entero (12) — con 11 se quedaba en una escala que
+                // no era ni una cosa ni la otra.
+                zoom={vistaGuardada && !puntoPendiente
+                    ? vistaGuardada.zoom
+                    : (puntoPendiente ? 16 : (centroDelPerfil ? 12 : 8))}
                 minZoom={7}
                 pitch={vistaGuardada?.pitch ?? 55}
                 bearing={vistaGuardada?.bearing ?? -18}

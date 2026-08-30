@@ -1343,25 +1343,52 @@ def eliminar_usuarios_varios():
     return jsonify(resultado), 200
 
 
-@auth_bp.post("/admin/usuarios/<int:usuario_id>/restaurar")
-@jwt_required()
-@investigador_required
-def restaurar_usuario_admin(usuario_id: int):
+def _restaurar_usuario(usuario_id: int, *, actor_id: int, actor_nivel: int) -> None:
+    """Aparte del endpoint por-id para que el restaurado MASIVO (ver
+    `restaurar_usuarios_varios`) reutilice esta misma regla fila por fila."""
     usuario = db.session.get(Usuario, usuario_id)
     if not usuario:
-        return jsonify({"error": "Usuario no encontrado"}), 404
+        raise ErrorFila("Usuario no encontrado", 404)
     if usuario.deleted_at is None:
-        return jsonify({"error": "Este usuario no está eliminado"}), 400
-    if get_jwt().get("nivel", 0) < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
-        return jsonify({"error": "Solo un administrador puede restaurar una cuenta de administrador"}), 403
+        raise ErrorFila("Este usuario no está eliminado", 400)
+    if actor_nivel < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
+        raise ErrorFila("Solo un administrador puede restaurar una cuenta de administrador", 403)
 
     usuario.deleted_at = None
     log_accion(
         accion="ADMIN_USUARIO_RESTAURAR", tabla_afectada="auth.usuario",
-        registro_id=usuario.id, usuario_id=int(get_jwt_identity()),
+        registro_id=usuario.id, usuario_id=actor_id,
     )
+
+
+@auth_bp.post("/admin/usuarios/<int:usuario_id>/restaurar")
+@jwt_required()
+@investigador_required
+def restaurar_usuario_admin(usuario_id: int):
+    try:
+        _restaurar_usuario(
+            usuario_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
+    usuario = db.session.get(Usuario, usuario_id)
     return jsonify({"usuario": usuario.to_dict()}), 200
+
+
+@auth_bp.post("/admin/usuarios/restaurar-varios")
+@jwt_required()
+@investigador_required
+def restaurar_usuarios_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    actor_nivel = get_jwt().get("nivel", 0)
+    resultado = ejecutar_masivo(
+        ids, lambda uid: _restaurar_usuario(uid, actor_id=actor_id, actor_nivel=actor_nivel),
+    )
+    return jsonify(resultado), 200
 
 
 def _purgar_usuario(usuario_id: int, *, actor_id: int, actor_nivel: int) -> None:

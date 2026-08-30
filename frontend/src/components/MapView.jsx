@@ -1548,6 +1548,35 @@ const MapView = ({
                 map.addControl(baseCtrlRef.current, 'bottom-right');
             }
             map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+
+            // ── DÓNDE ESTOY, y un botón para ir ahí ────────────────────
+            //
+            // Era lo que faltaba: el mapa podía abrir cerca de tu municipio,
+            // pero una vez dentro no había forma de volver a tu posición ni
+            // nada que dijera dónde estás. Encuadrar bien una parcela es
+            // mucho más fácil viendo tu propio punto que a ciegas.
+            //
+            // El control de MapLibre hace las dos cosas: pinta el punto con
+            // su círculo de precisión y centra al pulsarlo. Se usa el suyo y
+            // no uno propio porque el punto tiene que moverse con la cámara
+            // en el mismo cuadro que el resto del mapa — un marcador de HTML
+            // encima va siempre un fotograma por detrás y se nota al girar.
+            //
+            // `trackUserLocation` deja el punto vivo mientras se camina, que
+            // es como se marca una parcela: andando por el lindero.
+            map.addControl(new maplibregl.GeolocateControl({
+                positionOptions: {
+                    // Sin precisión alta, igual que en utils/permisoUbicacion.js
+                    // y por lo mismo: un escritorio no tiene GPS y pedirla lo
+                    // deja esperando un arreglo que no llega.
+                    enableHighAccuracy: false,
+                    timeout: 10_000,
+                    maximumAge: 60_000,
+                },
+                trackUserLocation: true,
+                showUserLocation: true,
+                showAccuracyCircle: true,
+            }), 'bottom-right');
             if (terrain) {
                 map.addControl(
                     new maplibregl.TerrainControl({ source: 'terrain', exaggeration: TERRAIN_EXAGGERATION }),
@@ -3217,8 +3246,12 @@ const MapView = ({
                                        ['zoom'], 18, 18, 22, 288],
                     // Grandes y sin esconderse: aquí se está mirando dónde
                     // cae cada gotero.
+                    // Contenido: son MUCHOS y muy juntos —un gotero cada
+                    // 30 cm—, así que agrandarlos los convierte en una
+                    // pared. Lo que tiene que leerse es la fila, no cada
+                    // pieza.
                     'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  18, 1.0, 21, 1.8],
+                                  18, 0.7, 21, 1.15],
                     'icon-allow-overlap': true,
                     'icon-ignore-placement': true,
                     // DE PIE, no tumbadas sobre el terreno: sin esto el
@@ -3693,9 +3726,25 @@ const MapView = ({
                 caja2 = [[caja2[0][0] - anchoLng, caja2[0][1] - altoLat],
                          [caja2[1][0] + anchoLng, caja2[1][1] + altoLat]];
             }
+            // ── El encuadre se calcula EN PLANTA, no en perspectiva ────
+            //
+            // Esta era la causa real del "zoom out excesivo", y no el margen
+            // ni el tope: con el mapa inclinado —50° por omisión, y es la
+            // preferencia del usuario— `fitBounds` tiene que alejarse
+            // muchísimo para que la caja entre entera en el trapecio de la
+            // vista, porque la mitad de arriba de la pantalla queda a mucha
+            // más distancia. Una parcela de 44 m acababa como un sello en
+            // medio del monte por mucho margen que se le quitara.
+            //
+            // Se encuadra con la cámara a plomo, se lee el resultado y se
+            // devuelve la inclinación. La parcela llena el recuadro y sigue
+            // viéndose en 3D, que es lo que se quería de las dos cosas.
+            const pitchPrevio = map.getPitch();
+            if (pitchPrevio > 0) map.setPitch(0);
             map.fitBounds(caja2, {
                 padding: encuadrePadding, duration: 0, maxZoom: encuadreZoomMax,
             });
+            if (pitchPrevio > 0) map.setPitch(pitchPrevio);
 
             if (acotarAlEncuadre) {
                 // El rango se calcula DESDE el encuadre, no con números

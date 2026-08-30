@@ -26,7 +26,9 @@
 //     fotograma. La sectorización se sigue leyendo por color, que es la
 //     información; el movimiento solo la subraya.
 
-import { RIEGO_AGUA, RIEGO_HALO, RIEGO_TINTA } from '../components/graficas/paleta';
+import {
+    RIEGO_AGUA, RIEGO_HALO, RIEGO_TINTA, RIEGO_PANEL, RIEGO_METAL, RIEGO_TUBO,
+} from '../components/graficas/paleta';
 
 // Lienzo de cada sprite, en píxeles.
 //
@@ -132,32 +134,41 @@ const SUELO = LADO_BASE;
 const EJE = LADO_BASE / 2;
 
 function gota(ctx, t) {
-    // La manguera de goteo va TENDIDA en la tierra, así que el gotero está
-    // a ras de suelo y la gota cae un palmo, no medio lienzo. La línea de
-    // la capa `riego-lineas` es la manguera; esto solo marca dónde gotea.
-    const yGotero = SUELO - 12;
+    // ── Un gotero, no una bola ─────────────────────────────────────────
+    //
+    // Era un círculo macizo de tinta con su gota debajo, y repetido a lo
+    // largo de la cinta y ampliado al acercarse daba columnas de bolas
+    // oscuras: no se leía como riego, se leía como suciedad alineada.
+    //
+    // Un gotero de verdad es una pieza pequeña EN la manguera. Lo que tiene
+    // que verse es el AGUA —la gota y la mancha que moja—, que es de lo que
+    // trata el goteo; el emisor es un detalle, y se dibuja como tal.
+    const yGotero = SUELO - 11;
 
-    // El gotero: un cuerpecito sobre la manguera. Redondo y no un
-    // rectángulo — el rectángulo, repetido por toda la parcela, se leía
-    // como cuadraditos sueltos tirados por el suelo.
-    ctx.fillStyle = TINTA;
+    // La mancha mojada, primero: va debajo de todo.
+    ctx.globalAlpha = 0.30 + 0.18 * t;
+    ctx.fillStyle = RIEGO_AGUA;
     ctx.beginPath();
-    ctx.arc(EJE, yGotero, 3.5, 0, Math.PI * 2);
+    ctx.ellipse(EJE, SUELO - 3, 4.5 + 3.5 * t, 1.8, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.globalAlpha = 1;
 
-    // La gota: cae del gotero al suelo y se desvanece al llegar.
-    const y = yGotero + 2 + t * 6;
-    ctx.globalAlpha = 1 - t * 0.8;
-    ctx.fillStyle = AGUA;
-    ctx.beginPath();
-    ctx.ellipse(EJE, y, 2.6, 3.6, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // El emisor: una pastilla pequeña, del gris del resto del equipo, no
+    // una mancha negra.
+    ctx.fillStyle = RIEGO_METAL;
+    redondeado(ctx, EJE - 2.5, yGotero - 2, 5, 4, 1.5);
 
-    // La mancha mojada, que es de lo que trata el goteo: el agua no cae en
-    // un punto, moja una banda.
-    ctx.globalAlpha = 0.35 * t;
+    // La gota, que es lo que se tiene que ver.
+    const y = yGotero + 3 + t * 5;
+    ctx.globalAlpha = 1 - t * 0.55;
+    ctx.fillStyle = RIEGO_AGUA;
     ctx.beginPath();
-    ctx.ellipse(EJE, SUELO - 3, 7 * t + 3, 2.2, 0, 0, Math.PI * 2);
+    // Forma de lágrima: punta arriba, panza abajo.
+    ctx.moveTo(EJE, y - 3.4);
+    ctx.quadraticCurveTo(EJE + 2.4, y - 0.6, EJE + 2.4, y + 0.4);
+    ctx.quadraticCurveTo(EJE + 2.4, y + 3.0, EJE, y + 3.0);
+    ctx.quadraticCurveTo(EJE - 2.4, y + 3.0, EJE - 2.4, y + 0.4);
+    ctx.quadraticCurveTo(EJE - 2.4, y - 0.6, EJE, y - 3.4);
     ctx.fill();
     ctx.globalAlpha = 1;
 }
@@ -206,9 +217,17 @@ function estatico(dibujo) {
     return (ctx) => dibujo(ctx);
 }
 
-const rect = (ctx, x, y, w, h, color) => {
-    ctx.fillStyle = color;
-    ctx.fillRect(x, y, w, h);
+/** Rectángulo con esquinas redondeadas. `roundRect` no está en todos los
+ *  navegadores que hay que cubrir, así que se dibuja a mano. */
+const redondeado = (ctx, x, y, w, h, r) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+    ctx.fill();
 };
 
 const DIBUJOS = {
@@ -217,48 +236,83 @@ const DIBUJOS = {
     // Las tres piezas de abajo se apoyan en SUELO. Estaban dibujadas a
     // media altura del lienzo y, con `icon-anchor: bottom`, quedaban
     // flotando sobre el terreno.
+    // ── El equipo, con el MISMO dibujo que el diagrama del sistema ─────
+    //
+    // El agricultor ve el diagrama al explicarle cómo se compone su sistema
+    // y el mapa al mirar su parcela, en la misma sesión. Que el panel sea un
+    // rectángulo azul con sus celdas en uno y una mancha oscura en el otro
+    // le obliga a aprenderse dos códigos para la misma cosa. Estos siguen la
+    // silueta y la paleta de components/DiagramaSistema.css.
     'riego-bomba': {
         pintar: estatico((ctx) => {
-            // Cuerpo, peana y boca de salida.
-            rect(ctx, EJE - 7, SUELO - 34, 14, 26, TINTA);
-            rect(ctx, EJE - 11, SUELO - 9, 22, 7, TINTA);
-            rect(ctx, EJE - 3, SUELO - 40, 6, 6, AGUA);
+            // Sumergible: cuerpo cilíndrico vertical con su cabezal y la
+            // salida de agua arriba, como en el diagrama.
+            ctx.fillStyle = RIEGO_TINTA;
+            redondeado(ctx, EJE - 5, SUELO - 30, 10, 26, 3);
+            // Cabezal.
+            ctx.fillStyle = RIEGO_METAL;
+            redondeado(ctx, EJE - 7, SUELO - 36, 14, 7, 2);
+            // La columna de agua que sube.
+            ctx.fillStyle = RIEGO_TUBO;
+            ctx.fillRect(EJE - 2, SUELO - 44, 4, 9);
+            // Peana, para que se apoye.
+            ctx.fillStyle = RIEGO_METAL;
+            ctx.fillRect(EJE - 8, SUELO - 4, 16, 3);
         }),
     },
     'riego-controlador': {
         pintar: estatico((ctx) => {
-            // Caja sobre su poste: un controlador no va en el suelo.
-            rect(ctx, EJE - 1.5, SUELO - 16, 3, 15, TINTA);
-            rect(ctx, EJE - 11, SUELO - 34, 22, 19, TINTA);
-            rect(ctx, EJE - 7, SUELO - 30, 14, 6, AGUA);
+            // Caja sobre poste: un controlador no va en el suelo.
+            ctx.fillStyle = RIEGO_METAL;
+            ctx.fillRect(EJE - 1.5, SUELO - 18, 3, 17);
+            ctx.fillStyle = RIEGO_TINTA;
+            redondeado(ctx, EJE - 10, SUELO - 34, 20, 17, 2.5);
+            // El visor.
+            ctx.fillStyle = RIEGO_AGUA;
+            ctx.fillRect(EJE - 6, SUELO - 30, 12, 6);
         }),
     },
     'riego-panel': {
         pintar: estatico((ctx) => {
+            // Poste y tirante, como el del diagrama.
+            ctx.strokeStyle = RIEGO_METAL;
+            ctx.lineWidth = 2.5;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(EJE, SUELO - 2);
+            ctx.lineTo(EJE, SUELO - 16);
+            ctx.stroke();
+
             ctx.save();
-            // Sobre su estructura, inclinado, apoyado en el suelo.
-            ctx.translate(EJE, SUELO - 20);
-            ctx.rotate(-0.26);            // los 15° de inclinación del arreglo
-            rect(ctx, -18, -11, 36, 22, TINTA);
-            ctx.strokeStyle = AGUA;
-            ctx.lineWidth = 1.5;
-            for (let i = -12; i <= 12; i += 12) {
-                ctx.beginPath();
-                ctx.moveTo(i, -11);
-                ctx.lineTo(i, 11);
-                ctx.stroke();
+            ctx.translate(EJE, SUELO - 22);
+            ctx.rotate(-0.28);            // los ~16° de inclinación del arreglo
+            // El módulo: azul con marco claro.
+            ctx.fillStyle = RIEGO_PANEL;
+            ctx.fillRect(-17, -10, 34, 20);
+            ctx.strokeStyle = RIEGO_METAL;
+            ctx.lineWidth = 1.6;
+            ctx.strokeRect(-17, -10, 34, 20);
+            // Las celdas. Es lo que hace que se lea como un panel y no como
+            // una plancha: dos rayas y una vertical, igual que el diagrama.
+            ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+            ctx.lineWidth = 1;
+            for (const x of [-8.5, 0, 8.5]) {
+                ctx.beginPath(); ctx.moveTo(x, -10); ctx.lineTo(x, 10); ctx.stroke();
             }
+            ctx.beginPath(); ctx.moveTo(-17, 0); ctx.lineTo(17, 0); ctx.stroke();
             ctx.restore();
         }),
     },
     'riego-estructura': {
         pintar: estatico((ctx) => {
-            ctx.strokeStyle = TINTA;
-            ctx.lineWidth = 4;
+            // El caballete que sostiene el arreglo: dos patas y su travesaño.
+            ctx.strokeStyle = RIEGO_METAL;
+            ctx.lineWidth = 3.5;
+            ctx.lineCap = 'round';
             ctx.beginPath();
-            ctx.moveTo(EJE - 14, SUELO - 2); ctx.lineTo(EJE - 4, SUELO - 24);
-            ctx.moveTo(EJE + 14, SUELO - 2); ctx.lineTo(EJE + 4, SUELO - 24);
-            ctx.moveTo(EJE - 8, SUELO - 14); ctx.lineTo(EJE + 8, SUELO - 14);
+            ctx.moveTo(EJE - 13, SUELO - 2); ctx.lineTo(EJE - 4, SUELO - 24);
+            ctx.moveTo(EJE + 13, SUELO - 2); ctx.lineTo(EJE + 4, SUELO - 24);
+            ctx.moveTo(EJE - 8, SUELO - 13); ctx.lineTo(EJE + 8, SUELO - 13);
             ctx.stroke();
         }),
     },

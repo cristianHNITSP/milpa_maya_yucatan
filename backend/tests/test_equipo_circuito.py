@@ -72,6 +72,9 @@ def test_las_piezas_no_se_amontonan(app):
         # Metros aproximados entre la bomba y el arreglo.
         m_lng = 111412.84 * math.cos(math.radians(lat))
         distancia = abs(panel[0] - bomba[0]) * m_lng
-        assert distancia > 5, (
-            f"el arreglo está a {distancia:.1f} m del pozo: se amontonan"
+        assert distancia > 12, (
+            f"el arreglo está a {distancia:.1f} m del pozo: se amontonan. "
+            "Los sprites tienen tamaño de PANTALLA, no de terreno: a la "
+            "escala a la que se mira una parcela, ocho metros son cuatro "
+            "dedos y las piezas se leen como un montón."
         )

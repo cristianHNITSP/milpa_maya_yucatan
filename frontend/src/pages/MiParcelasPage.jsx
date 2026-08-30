@@ -29,7 +29,7 @@ import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
     recargarParcelasTrazadas, pedirModoDibujo, borrarParcelasTrazadas,
     obtenerParcelasEliminadas, restaurarParcelaTrazada, eliminarParcelaTrazadaPermanente,
-    eliminarParcelasTrazadasPermanente,
+    eliminarParcelasTrazadasPermanente, restaurarParcelasTrazadas,
 } from '../utils/parcelasGuardadas';
 
 const MiParcelaPage = () => {
@@ -101,6 +101,19 @@ const MiParcelaPage = () => {
     // Marcar varias y borrarlas de una vez, en vez de una por una. Se vacía
     // sola al cambiar de página de la papelera (ver useSeleccionMasiva).
     const selElim = useSeleccionMasiva(paginaEliminadas.meta.pagina);
+
+    const restaurarMasivo = async () => {
+        // El id de la tarjeta es "parcela-123"; el backend trabaja con el
+        // numérico de la fila.
+        const idsPorNumerico = new Map(
+            [...selElim.seleccion].map((id) => [Number(id.split('-')[1]), id]),
+        );
+        const resultado = await restaurarParcelasTrazadas([...idsPorNumerico.keys()]);
+        const idsOk = new Set(resultado.ok.map((n) => idsPorNumerico.get(n)));
+        setEliminadas((prev) => prev.filter((x) => !idsOk.has(x.id)));
+        selElim.limpiar();
+        avisarResultadoMasivo(resultado, 'restauradas');
+    };
 
     const eliminarPermanenteMasivo = () =>
         presentAlert({
@@ -267,6 +280,7 @@ const MiParcelaPage = () => {
                 cargandoEliminadas ? (
                     <SkeletonList title="Parcelas eliminadas" rows={2} />
                 ) : (
+                    <>
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Parcelas eliminadas</IonLabel>
@@ -283,7 +297,7 @@ const MiParcelaPage = () => {
                             </IonItem>
                         )}
                         {paginaEliminadas.items.map((p, i) => (
-                            <IonItem key={p.id} lines={i === paginaEliminadas.items.length - 1 ? 'none' : 'full'}>
+                            <IonItem key={p.id} className="lq-enter" lines={i === paginaEliminadas.items.length - 1 ? 'none' : 'full'}>
                                 <IonCheckbox
                                     slot="start"
                                     checked={selElim.estaMarcado(p.id)}
@@ -311,18 +325,41 @@ const MiParcelaPage = () => {
                             onPagina={paginaEliminadas.irAPagina}
                             etiqueta="parcelas eliminadas"
                         />
-                        <BarraSeleccionMasiva
-                            cantidad={selElim.cantidad}
-                            onCancelar={selElim.limpiar}
-                            acciones={[{
-                                clave: 'permanente',
-                                etiqueta: `Eliminar para siempre (${selElim.cantidad})`,
-                                icono: trashOutline,
-                                color: 'danger',
-                                onClick: eliminarPermanenteMasivo,
-                            }]}
-                        />
                     </IonList>
+                    {/* FUERA del IonList: `ion-list[inset]` trae `overflow:
+                        hidden` (y `contain: content` incluso sin `inset`) de
+                        fábrica en el CSS de Ionic — eso vuelve a ese IonList
+                        el contenedor de scroll más cercano para cualquier
+                        `position: sticky` de dentro, y como el propio IonList
+                        no es lo que hace scroll (es ion-content quien
+                        scrollea), la barra se quedaba clavada en su sitio
+                        sin flotar y, más grave, dejaba de reservar hueco
+                        visible según el resto del layout. Reportado tal
+                        cual: "sale para seleccionarlos pero no el botón para
+                        eliminarlos arriba, como cantidad". Mismo problema, y
+                        misma solución, en las otras tres pantallas con
+                        selección masiva (ver el comentario largo en
+                        AvisoUbicacion.css sobre `sticky` necesitando estar
+                        DENTRO del contenedor real que scrollea). */}
+                    <BarraSeleccionMasiva
+                        cantidad={selElim.cantidad}
+                        onCancelar={selElim.limpiar}
+                        acciones={[{
+                            clave: 'restaurar',
+                            etiqueta: `Restaurar (${selElim.cantidad})`,
+                            icono: refreshOutline,
+                            color: 'primary',
+                            fill: 'outline',
+                            onClick: restaurarMasivo,
+                        }, {
+                            clave: 'permanente',
+                            etiqueta: `Eliminar para siempre (${selElim.cantidad})`,
+                            icono: trashOutline,
+                            color: 'danger',
+                            onClick: eliminarPermanenteMasivo,
+                        }]}
+                    />
+                    </>
                 )
             ) : (
                 <>

@@ -157,6 +157,20 @@ def _dar_de_baja_producto(
     log_accion(accion=accion, tabla_afectada=tabla, registro_id=item.id, usuario_id=actor_id)
 
 
+def _restaurar_producto(
+    Modelo, item_id: int, *, accion: str, tabla: str, no_encontrado: str, no_eliminado: str, actor_id: int,
+) -> None:
+    """`deleted_at = None`. Un solo cuerpo para los cuatro productos,
+    compartido entre el endpoint por-id y el restaurado masivo."""
+    item = db.session.get(Modelo, item_id)
+    if not item:
+        raise ErrorFila(no_encontrado, 404)
+    if item.deleted_at is None:
+        raise ErrorFila(no_eliminado, 400)
+    item.deleted_at = None
+    log_accion(accion=accion, tabla_afectada=tabla, registro_id=item.id, usuario_id=actor_id)
+
+
 def _purgar_producto(
     Modelo, tipo_producto: str, item_id: int, *,
     accion: str, tabla: str, no_encontrado: str, falta_baja: str, actor_id: int,
@@ -285,18 +299,34 @@ def eliminar_bombas_varias():
 @jwt_required()
 @investigador_required
 def restaurar_bomba(bomba_id: int):
-    bomba = db.session.get(Bomba, bomba_id)
-    if not bomba:
-        return jsonify({"error": "Bomba no encontrada"}), 404
-    if bomba.deleted_at is None:
-        return jsonify({"error": "Esta bomba no está eliminada"}), 400
-    bomba.deleted_at = None
-    log_accion(
-        accion="CATALOGO_BOMBA_RESTAURAR", tabla_afectada="catalogo.bomba",
-        registro_id=bomba.id, usuario_id=int(get_jwt_identity()),
-    )
+    try:
+        _restaurar_producto(
+            Bomba, bomba_id,
+            accion="CATALOGO_BOMBA_RESTAURAR", tabla="catalogo.bomba",
+            no_encontrado="Bomba no encontrada", no_eliminado="Esta bomba no está eliminada",
+            actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
-    return jsonify({"bomba": bomba.to_dict()}), 200
+    return jsonify({"bomba": db.session.get(Bomba, bomba_id).to_dict()}), 200
+
+
+@catalogo_bp.post("/bombas/restaurar-varios")
+@jwt_required()
+@investigador_required
+def restaurar_bombas_varias():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _restaurar_producto(
+        Bomba, i,
+        accion="CATALOGO_BOMBA_RESTAURAR", tabla="catalogo.bomba",
+        no_encontrado="Bomba no encontrada", no_eliminado="Esta bomba no está eliminada",
+        actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 @catalogo_bp.delete("/bombas/<int:bomba_id>/permanente")
@@ -438,18 +468,34 @@ def eliminar_paneles_varios():
 @jwt_required()
 @investigador_required
 def restaurar_panel(panel_id: int):
-    panel = db.session.get(PanelSolar, panel_id)
-    if not panel:
-        return jsonify({"error": "Panel no encontrado"}), 404
-    if panel.deleted_at is None:
-        return jsonify({"error": "Este panel no está eliminado"}), 400
-    panel.deleted_at = None
-    log_accion(
-        accion="CATALOGO_PANEL_RESTAURAR", tabla_afectada="catalogo.panel_solar",
-        registro_id=panel.id, usuario_id=int(get_jwt_identity()),
-    )
+    try:
+        _restaurar_producto(
+            PanelSolar, panel_id,
+            accion="CATALOGO_PANEL_RESTAURAR", tabla="catalogo.panel_solar",
+            no_encontrado="Panel no encontrado", no_eliminado="Este panel no está eliminado",
+            actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
-    return jsonify({"panel": panel.to_dict()}), 200
+    return jsonify({"panel": db.session.get(PanelSolar, panel_id).to_dict()}), 200
+
+
+@catalogo_bp.post("/paneles/restaurar-varios")
+@jwt_required()
+@investigador_required
+def restaurar_paneles_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _restaurar_producto(
+        PanelSolar, i,
+        accion="CATALOGO_PANEL_RESTAURAR", tabla="catalogo.panel_solar",
+        no_encontrado="Panel no encontrado", no_eliminado="Este panel no está eliminado",
+        actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 @catalogo_bp.delete("/paneles/<int:panel_id>/permanente")
@@ -591,18 +637,34 @@ def eliminar_controladores_varios():
 @jwt_required()
 @investigador_required
 def restaurar_controlador(controlador_id: int):
-    ctrl = db.session.get(Controlador, controlador_id)
-    if not ctrl:
-        return jsonify({"error": "Controlador no encontrado"}), 404
-    if ctrl.deleted_at is None:
-        return jsonify({"error": "Este controlador no está eliminado"}), 400
-    ctrl.deleted_at = None
-    log_accion(
-        accion="CATALOGO_CONTROLADOR_RESTAURAR", tabla_afectada="catalogo.controlador",
-        registro_id=ctrl.id, usuario_id=int(get_jwt_identity()),
-    )
+    try:
+        _restaurar_producto(
+            Controlador, controlador_id,
+            accion="CATALOGO_CONTROLADOR_RESTAURAR", tabla="catalogo.controlador",
+            no_encontrado="Controlador no encontrado", no_eliminado="Este controlador no está eliminado",
+            actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
-    return jsonify({"controlador": ctrl.to_dict()}), 200
+    return jsonify({"controlador": db.session.get(Controlador, controlador_id).to_dict()}), 200
+
+
+@catalogo_bp.post("/controladores/restaurar-varios")
+@jwt_required()
+@investigador_required
+def restaurar_controladores_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _restaurar_producto(
+        Controlador, i,
+        accion="CATALOGO_CONTROLADOR_RESTAURAR", tabla="catalogo.controlador",
+        no_encontrado="Controlador no encontrado", no_eliminado="Este controlador no está eliminado",
+        actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 @catalogo_bp.delete("/controladores/<int:controlador_id>/permanente")
@@ -748,18 +810,34 @@ def eliminar_tuberias_varias():
 @jwt_required()
 @investigador_required
 def restaurar_tuberia(tuberia_id: int):
-    tub = db.session.get(Tuberia, tuberia_id)
-    if not tub:
-        return jsonify({"error": "Tubería no encontrada"}), 404
-    if tub.deleted_at is None:
-        return jsonify({"error": "Esta tubería no está eliminada"}), 400
-    tub.deleted_at = None
-    log_accion(
-        accion="CATALOGO_TUBERIA_RESTAURAR", tabla_afectada="catalogo.tuberia",
-        registro_id=tub.id, usuario_id=int(get_jwt_identity()),
-    )
+    try:
+        _restaurar_producto(
+            Tuberia, tuberia_id,
+            accion="CATALOGO_TUBERIA_RESTAURAR", tabla="catalogo.tuberia",
+            no_encontrado="Tubería no encontrada", no_eliminado="Esta tubería no está eliminada",
+            actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
-    return jsonify({"tuberia": tub.to_dict()}), 200
+    return jsonify({"tuberia": db.session.get(Tuberia, tuberia_id).to_dict()}), 200
+
+
+@catalogo_bp.post("/tuberias/restaurar-varios")
+@jwt_required()
+@investigador_required
+def restaurar_tuberias_varias():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _restaurar_producto(
+        Tuberia, i,
+        accion="CATALOGO_TUBERIA_RESTAURAR", tabla="catalogo.tuberia",
+        no_encontrado="Tubería no encontrada", no_eliminado="Esta tubería no está eliminada",
+        actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 @catalogo_bp.delete("/tuberias/<int:tuberia_id>/permanente")

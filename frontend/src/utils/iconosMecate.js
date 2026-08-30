@@ -124,7 +124,22 @@ export function registrarIconoMecate(map, color, situacion, onIconoListo) {
  *  una parcela colgadas en un mapa que ya enseña otra. */
 export function quitarIconosMecate(map) {
     if (!map?.listImages) return;
-    for (const id of map.listImages()) {
-        if (id.startsWith('mecate-')) map.removeImage(id);
+    // `listImages()` LANZA "Style is not done loading" si el estilo aún no
+    // ha terminado de montarse, y esto se llama desde la limpieza de un
+    // efecto — que corre justo cuando el mapa se está rehaciendo (cambio de
+    // capa base, contexto WebGL perdido y recuperado, desmontaje). El throw
+    // subía hasta React y tumbaba el MapView entero: la pantalla de "algo
+    // falló" que salía al conceder la ubicación venía de aquí.
+    //
+    // Si el estilo no está montado no hay imágenes que quitar, así que no
+    // hay nada que hacer y menos que romper.
+    if (map.isStyleLoaded && !map.isStyleLoaded()) return;
+    try {
+        for (const id of map.listImages()) {
+            if (id.startsWith('mecate-')) map.removeImage(id);
+        }
+    } catch {
+        // El estilo se fue entre la comprobación y la llamada. Las imágenes
+        // se van con él.
     }
 }

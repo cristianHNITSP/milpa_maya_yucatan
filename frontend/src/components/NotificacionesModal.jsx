@@ -202,8 +202,9 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                         )}
                                         {listo && cuando(doc?.generado_en) && (
                                             <p className="aviso__meta">
-                                                {[cuando(doc.generado_en), peso(doc.tamano_bytes), 'PDF']
-                                                    .filter(Boolean).join(' · ')}
+                                                {[cuando(doc.generado_en),
+                                                    peso(doc.tamano_bytes), 'PDF']
+                                                    .filter(Boolean).join(', ')}
                                             </p>
                                         )}
 
@@ -326,8 +327,12 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                             archivo. */}
                                         {listo && (cuandoTexto || pesoTexto) && (
                                             <p className="aviso__meta">
+                                                {/* Comas: "Hoy, 23:23, 59 KB"
+                                                    es una frase, y §3.1 pone
+                                                    la coma por delante del
+                                                    punto medio. */}
                                                 {[cuandoTexto, pesoTexto, 'PDF']
-                                                    .filter(Boolean).join(' · ')}
+                                                    .filter(Boolean).join(', ')}
                                             </p>
                                         )}
 

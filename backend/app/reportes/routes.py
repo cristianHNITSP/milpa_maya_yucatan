@@ -296,31 +296,53 @@ def eliminar_varios():
     return jsonify(resultado), 200
 
 
-@reportes_bp.post("/<int:reporte_id>/restaurar")
-@jwt_required()
-def restaurar(reporte_id: int):
+def _restaurar_reporte(reporte_id: int) -> str | None:
+    """Devuelve el texto de aviso si el archivo ya no está en el servidor,
+    o `None` si restauró limpio. Aparte del endpoint por-id para que el
+    restaurado MASIVO (ver `restaurar_varios`) reutilice esta misma regla
+    fila por fila."""
     reporte = _reporte_propio(reporte_id)
     if reporte is None:
-        return jsonify({"error": "Reporte no encontrado"}), 404
+        raise ErrorFila("Reporte no encontrado", 404)
     if reporte.deleted_at is None:
-        return jsonify({"error": "El reporte no estaba eliminado"}), 400
+        raise ErrorFila("El reporte no estaba eliminado", 400)
 
     if not Path(reporte.archivo_url).is_file():
         # Se restaura igual —la fila es historial de que ese documento
         # existió— pero se avisa, porque descargarlo va a dar 410 y sin
         # este mensaje parecería que la restauración no funcionó.
         reporte.deleted_at = None
-        db.session.commit()
-        return jsonify({
-            "reporte": reporte.to_dict(),
-            "aviso": "El registro se restauró, pero el archivo ya no está en el servidor. Vuelva a generarlo.",
-        }), 200
+        return "El registro se restauró, pero el archivo ya no está en el servidor. Vuelva a generarlo."
 
     reporte.deleted_at = None
     log_accion("REPORTE_RESTAURAR", "reportes.reporte", str(reporte_id),
                datos_despues=reporte.to_dict())
+    return None
+
+
+@reportes_bp.post("/<int:reporte_id>/restaurar")
+@jwt_required()
+def restaurar(reporte_id: int):
+    try:
+        aviso = _restaurar_reporte(reporte_id)
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
-    return jsonify({"reporte": reporte.to_dict()}), 200
+    reporte = db.session.get(Reporte, reporte_id)
+    payload = {"reporte": reporte.to_dict()}
+    if aviso:
+        payload["aviso"] = aviso
+    return jsonify(payload), 200
+
+
+@reportes_bp.post("/restaurar-varios")
+@jwt_required()
+def restaurar_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    resultado = ejecutar_masivo(ids, _restaurar_reporte)
+    return jsonify(resultado), 200
 
 
 def _purgar_reporte(reporte_id: int, rutas_a_borrar: list) -> None:

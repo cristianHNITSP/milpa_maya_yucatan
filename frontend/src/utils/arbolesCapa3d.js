@@ -601,9 +601,18 @@ export class CapaArboles3D {
         // origen (números del orden de cientos, exactos en float32) y la
         // conversión a Mercator se hace UNA vez, en la matriz de cámara, en
         // doble precisión (ver render()).
+        // SIN puntos no hay origen que calcular: `0 / 0` es NaN, y un NaN
+        // aquí llega hasta `MercatorCoordinate.fromLngLat` como
+        // "Invalid LngLat object: (NaN, NaN)" y revienta el cuadro. Pasa de
+        // verdad —al recuperarse de un contexto WebGL perdido la capa se
+        // reconstruye con la lista todavía vacía— y era uno de los errores
+        // que salían al conceder la ubicación.
+        if (!puntos.length) return;
         let sumaLng = 0, sumaLat = 0;
         for (const p of puntos) { sumaLng += p.lng; sumaLat += p.lat; }
         const lngO = sumaLng / puntos.length, latO = sumaLat / puntos.length;
+        // Y un punto con coordenada inválida envenena la media entera.
+        if (!Number.isFinite(lngO) || !Number.isFinite(latO)) return;
         const origen = MercatorCoordinate.fromLngLat({ lng: lngO, lat: latO }, 0);
         const escala = origen.meterInMercatorCoordinateUnits();
         this._origen = origen;
