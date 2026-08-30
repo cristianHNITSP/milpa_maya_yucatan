@@ -623,3 +623,23 @@ html.ios .vertice-rotulo__pie {
     font-style: normal;
     color: var(--ion-color-warning-shade, #b88400);
 }
+
+/* ── Lienzo prestado: solo los tres controles de un mini-mapa ────────────────
+ *
+ * Cuando el mapa grande presta su lienzo al pintor de parcelas, los controles
+ * viajan con él porque viven dentro de su contenedor. Ahí sobran: el buscador
+ * de lugares y las capas de datos GIS son para estudiar el territorio, y el
+ * relieve y la ubicación son ajustes del mapa grande. En el recuadro donde se
+ * marca una parcela hacen falta tres cosas — mover el ángulo, acercar y
+ * alejar, y cambiar entre foto, relieve y edificios— y las tres las dan el
+ * NavigationControl y el selector de capa base.
+ *
+ * Ocultar y no desmontar: quitar un control y volver a añadirlo pierde su
+ * estado (el seguimiento de la ubicación, el relieve encendido), y esto es
+ * reversible en el acto cuando se devuelve el lienzo. */
+.mapa--prestado .maplibregl-ctrl-geolocate,
+.mapa--prestado .maplibregl-ctrl-terrain,
+.mapa--prestado .raster-ctrl,
+.mapa--prestado .buscador-ctrl {
+    display: none;
+}

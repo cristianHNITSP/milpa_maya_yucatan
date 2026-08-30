@@ -1182,7 +1182,16 @@ const MapView = ({
     // dispara tiles nuevos sin parar y el mapa nunca llega a 'idle' de
     // verdad (el loading se quedaba pegado en 100% para siempre).
     bloqueado = false,
-    navControl = false,
+    // Qué juego de controles monta este mapa:
+    //
+    //   'completos' — el mapa grande: capa base, zoom y ángulo, ubicación,
+    //                 relieve y capas de datos.
+    //   'basicos'   — un mini-mapa: capa base, zoom y ángulo. Nada más.
+    //   'ninguno'   — sin controles (miniaturas, lienzo prestado).
+    //
+    // Era un booleano `navControl` que traía todo o nada. Ver la nota junto a
+    // los `addControl`.
+    controles = 'ninguno',
     marker = null,
     // Precipitación climatológica del sitio (mm/mes) para la lluvia
     // decorativa (utils/lluviaCapa3d.js) — null/undefined = sin dato, no
@@ -1378,6 +1387,18 @@ const MapView = ({
     // `containerRef.current` ya conectado al documento en su primera pasada).
     useLayoutEffect(() => {
         const destino = portalDestino ?? outerRef.current;
+        // Con el lienzo PRESTADO, los controles del mapa grande se reducen a
+        // los de un mini-mapa.
+        //
+        // Van dentro del contenedor del mapa, así que viajan con él: al
+        // prestarlo, el pintor heredaba el buscador, las capas de datos, el
+        // relieve y la ubicación — herramientas del mapa grande que en un
+        // recuadro donde se reparte UNA parcela no pintan nada. Y no se
+        // pueden quitar y volver a poner sin rehacer su estado, así que se
+        // ocultan con una clase en el contenedor: es reversible y no toca el
+        // ciclo de vida de ningún control.
+        anclaRef.current.classList.toggle('mapa--prestado', Boolean(portalDestino));
+
         if (destino && anclaRef.current.parentElement !== destino) {
             destino.appendChild(anclaRef.current);
         }
@@ -1623,7 +1644,22 @@ const MapView = ({
                 .forEach((h) => h.disable());
         }
 
-        if (navControl) {
+        // ── Qué controles monta cada mapa ──────────────────────────────
+        //
+        // `navControl` los traía TODOS o ninguno, y eso está mal en los
+        // mini-mapas: el buscador de lugares y las capas de datos GIS son
+        // herramientas del mapa grande —donde se busca un sitio y se estudia
+        // el territorio—, no del recuadro donde se mira UNA parcela que ya
+        // está encuadrada. Se reportó: "en el hub del mapa de ver detalles
+        // hay más herramientas como el buscador o las capas, lo cual no tiene
+        // sentido porque eso pertenece al mapa".
+        //
+        // En un mini-mapa hacen falta tres cosas y solo tres: mover el
+        // ángulo, acercar y alejar, y cambiar entre foto, relieve y edificios.
+        // Las tres primeras son un `NavigationControl`; la última, el
+        // selector de capa base.
+        const juegoCompleto = controles === 'completos';
+        if (controles !== 'ninguno') {
             if (onBaseLayerChangeRef.current) {
                 baseCtrlRef.current = new BaseLayerControl(
                     () => baseLayerRef.current,
@@ -1648,6 +1684,7 @@ const MapView = ({
             //
             // `trackUserLocation` deja el punto vivo mientras se camina, que
             // es como se marca una parcela: andando por el lindero.
+            if (juegoCompleto) {
             map.addControl(new maplibregl.GeolocateControl({
                 positionOptions: {
                     // Sin precisión alta, igual que en utils/permisoUbicacion.js
@@ -1673,6 +1710,7 @@ const MapView = ({
             // ya aparecía por encima de él) — así este queda el más visible
             // de la columna, tal como se pidió.
             map.addControl(new RasterCapaControl(() => onAbrirCapasRef.current?.()), 'bottom-right');
+            }
             // El buscador se agrega ÚLTIMO de todos: es la acción nueva y la
             // que más se va a usar de entrada, así que queda arriba del todo
             // de la columna — mismo razonamiento que el comentario de arriba.
@@ -3564,6 +3602,78 @@ const MapView = ({
         const handlers = [map.dragPan, map.scrollZoom, map.dragRotate, map.touchZoomRotate, map.doubleClickZoom, map.keyboard];
         handlers.forEach((h) => (bloqueado ? h.disable() : h.enable()));
     }, [bloqueado, interactive]);
+
+    // ── Inclinar y girar con MAYÚSCULAS y arrastrar ────────────────────────
+    //
+    // MapLibre trae dos formas: el botón derecho, y Ctrl con el izquierdo.
+    // Las dos son incómodas en un portátil — el botón derecho de un panel
+    // táctil pide un gesto de dos dedos que además abre menús, y Ctrl con
+    // arrastre es una postura de dos manos. Y este mapa va INCLINADO: mirar
+    // el terreno desde otro ángulo no es un extra, es lo que deja ver el
+    // relieve de la parcela.
+    //
+    // Se implementa a mano y no reutilizando `dragRotate` porque ese solo
+    // atiende al botón derecho y a Ctrl —comprobado en el código de
+    // MapLibre—, y a Mayúsculas le tiene asignado el zoom por recuadro. No
+    // hay forma de reasignarlo desde fuera, así que se mueve la cámara
+    // directamente: horizontal gira, vertical inclina.
+    //
+    // El zoom por recuadro se apaga mientras dura el gesto para que no
+    // dibuje su rectángulo encima, y se repone al soltar.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !interactive) return undefined;
+
+        // Grados por píxel arrastrado. Bajos a propósito: es un ajuste fino
+        // de la vista, no un volantazo.
+        const GIRO = 0.35;
+        const INCLINACION = 0.4;
+
+        let ultimo = null;
+
+        const alPulsar = (e) => {
+            if (bloqueado || !e.originalEvent?.shiftKey) return;
+            ultimo = e.point;
+            map.boxZoom.disable();
+            map.dragPan.disable();
+            // Que el gesto no llegue también al pincel de mecates.
+            e.preventDefault?.();
+        };
+
+        const alMover = (e) => {
+            if (!ultimo) return;
+            const dx = e.point.x - ultimo.x;
+            const dy = e.point.y - ultimo.y;
+            ultimo = e.point;
+            map.setBearing(map.getBearing() - dx * GIRO);
+            // Acotado al rango que admite MapLibre: pasarse deja la cámara
+            // bajo el horizonte y el terreno se ve del revés.
+            const pitch = map.getPitch() + dy * INCLINACION;
+            map.setPitch(Math.max(0, Math.min(85, pitch)));
+        };
+
+        const alSoltar = () => {
+            if (!ultimo) return;
+            ultimo = null;
+            map.boxZoom.enable();
+            if (!bloqueado) map.dragPan.enable();
+        };
+
+        map.on('mousedown', alPulsar);
+        map.on('mousemove', alMover);
+        map.on('mouseup', alSoltar);
+        // Soltar fuera del lienzo cuenta como soltar: si no, la cámara se
+        // quedaba pegada al ratón después de salirse.
+        window.addEventListener('mouseup', alSoltar);
+
+        return () => {
+            map.off('mousedown', alPulsar);
+            map.off('mousemove', alMover);
+            map.off('mouseup', alSoltar);
+            window.removeEventListener('mouseup', alSoltar);
+            alSoltar();
+        };
+    }, [interactive, bloqueado]);
 
     // El tema (claro/oscuro) se alterna con la clase .ion-palette-dark en <html>
     // (ThemeContext). Los colores del mapa ya se leyeron de los tokens al
