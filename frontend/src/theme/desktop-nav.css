@@ -282,3 +282,16 @@ html.armazon-ancho .desktop-rail__bottom {
         column-span: all;
     }
 }
+
+/* ── Lo que solo tiene sentido en pantalla estrecha ──────────────────────────
+   Controles que en escritorio viven en el panel del buscador —el filtro de
+   eliminados, el modo de selección— y en el teléfono no tienen dónde ir,
+   porque ahí el buscador se abre desde la barra de navegación y no hay panel.
+
+   Se ocultan por ANCHO DE ARMAZÓN y no por `min-width` a secas: es la misma
+   condición que decide si hay encabezado de escritorio, así que los dos no
+   pueden desincronizarse y dejar la pantalla sin ninguno de los dos accesos
+   —o con los dos a la vez, que era lo que pasaba. */
+html.armazon-ancho .solo-estrecho {
+    display: none;
+}

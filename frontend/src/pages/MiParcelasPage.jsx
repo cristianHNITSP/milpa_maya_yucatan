@@ -1,4 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
+import { normalizarBusqueda } from '../utils/normalizarBusqueda';
+import ListaVacia from '../components/ListaVacia';
 import { avisoOk, avisoError } from '../utils/avisos';
 import {
     IonGrid, IonRow, IonCol, IonFab, IonFabButton, IonIcon, IonCheckbox,
@@ -99,7 +101,27 @@ const MiParcelaPage = () => {
     // la que mezclarlas (pages/data/mecates.data.js quedó solo para los
     // colores de estadoProyecto que sigue leyendo MecateCard.jsx).
     const [todas, setTodas] = useState(obtenerParcelasTrazadas);
-    const paginaParcelas = usePaginaLocal(todas);
+
+    // ── El buscador de escritorio, filtrando de verdad ──────────────────
+    //
+    // Por NOMBRE, MUNICIPIO y CULTIVO, que son las tres formas en que alguien
+    // se refiere a una parcela suya: "la de Progreso", "la del frijol", "la
+    // Chingatumadesas". Buscar solo por nombre obligaría a recordar cómo se
+    // llamó cada una.
+    //
+    // Sin acentos y sin mayúsculas: nadie escribe "Maíz" con tilde en un
+    // buscador, y que "maiz" no encuentre nada se lee como que no hay.
+    const [filtro, setFiltro] = useState('');
+    const parcelasFiltradas = useMemo(() => {
+        const q = normalizarBusqueda(filtro);
+        if (!q) return todas;
+        return todas.filter((p) => normalizarBusqueda(
+            [p.nombre, p.municipio, p.cultivo,
+             ...(p.reparto ?? []).map((c) => c.nombre)].join(' '),
+        ).includes(q));
+    }, [todas, filtro]);
+
+    const paginaParcelas = usePaginaLocal(parcelasFiltradas);
     // La lista de "Eliminadas" pasa de diez en diez igual que la normal:
     // es la misma lista con el filtro invertido.
     const paginaEliminadas = usePaginaLocal(eliminadas);
@@ -238,6 +260,35 @@ const MiParcelaPage = () => {
             title="Mis Parcelas"
             onRefresh={handleRefresh}
             loading={cargando}
+            busqueda={{
+                valor: filtro,
+                onCambio: setFiltro,
+                placeholder: 'Buscar por nombre, municipio o cultivo',
+                resultados: parcelasFiltradas.length,
+            }}
+            // Las herramientas son las de ESTA pantalla, y las que ya existían
+            // sueltas por encima de la lista: se juntan con el buscador, que
+            // es donde se busca y se filtra.
+            herramientas={esInvitado ? [] : [
+                {
+                    texto: verEliminadas ? 'Ver activas' : 'Eliminadas',
+                    icono: verEliminadas ? eyeOutline : eyeOffOutline,
+                    activo: verEliminadas,
+                    ayuda: 'Parcelas que diste de baja',
+                    onClick: () => setVerEliminadas((v) => !v),
+                },
+                {
+                    texto: 'Seleccionar',
+                    icono: checkmarkDoneOutline,
+                    activo: modoSeleccion,
+                    ayuda: 'Elegir varias parcelas para actuar sobre todas',
+                    // `salirDeSeleccion` y no solo apagar la bandera: al salir
+                    // hay que soltar además lo que estuviera marcado, o al
+                    // volver a entrar aparecen casillas ya puestas de la vez
+                    // anterior.
+                    onClick: () => (modoSeleccion ? salirDeSeleccion() : setModoSeleccion(true)),
+                },
+            ]}
             /* Trazar una parcela nueva. Lleva al Mapa, que es donde ocurre; el
                botón vive aquí porque es aquí donde se echa en falta una parcela
                que no se tiene. Va por prop y no dentro de `children` porque
@@ -272,7 +323,12 @@ const MiParcelaPage = () => {
                 modo de casillas de la lista activa para borrar varias a la
                 vez — no aplica dentro de la papelera, que ya lleva su propia
                 casilla por fila. */}
-            <IonList inset>
+            {/* En ESCRITORIO estos dos viven en el panel del buscador, junto
+                al campo: es donde se busca y se filtra, y tenerlos aquí
+                además los duplicaba. En el teléfono no hay panel —el
+                buscador se abre desde la barra de navegación— así que aquí
+                siguen siendo la única forma de llegar a ellos. */}
+            <IonList inset className="solo-estrecho">
                 <IonItem lines="none">
                     <IonButtons slot="end" style={{ marginLeft: 'auto' }}>
                         {!verEliminadas && todas.length > 0 && (
@@ -305,9 +361,7 @@ const MiParcelaPage = () => {
                             )}
                         </IonListHeader>
                         {eliminadas.length === 0 && (
-                            <IonItem lines="none">
-                                <IonNote>No hay parcelas eliminadas.</IonNote>
-                            </IonItem>
+                            <ListaVacia>No hay parcelas eliminadas.</ListaVacia>
                         )}
                         {paginaEliminadas.items.map((p, i) => (
                             <IonItem key={p.id} className="lq-enter" lines={i === paginaEliminadas.items.length - 1 ? 'none' : 'full'}>
