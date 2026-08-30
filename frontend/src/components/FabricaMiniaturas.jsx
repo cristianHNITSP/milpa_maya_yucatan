@@ -243,11 +243,12 @@ const FabricaMiniaturas = () => {
                 // Más aire que el del mapa normal: la miniatura es un
                 // recuadro de 160 px y con el encuadre justo la parcela toca
                 // los bordes, que se lee como si estuviera recortada.
-                encuadrePadding={40}
-                // Igual que en el detalle: la miniatura entraba tan
-                // cerca que la parcela salía cortada por los bordes y sin
-                // nada alrededor que dijera dónde está.
-                encuadreZoomMax={16.5}
+                encuadreMargen={0.35}
+                encuadrePadding={16}
+                // El aire lo pone `encuadreMargen`, que es relativo a la
+                // parcela; esto es solo el tope para que una parcela
+                // diminuta no acabe mirando tejas.
+                encuadreZoomMax={18}
                 trazadoRiego={parcela?.trazado ?? null}
                 // La instancia puede cambiar: en desarrollo React monta,
                 // desmonta y vuelve a montar, y el primer mapa llega a

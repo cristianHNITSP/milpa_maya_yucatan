@@ -20,6 +20,7 @@ import {
     IonButton,
     IonButtons,
     IonAlert,
+    IonCheckbox,
     useIonActionSheet,
     IonToolbar,
     IonSegment,
@@ -49,14 +50,18 @@ import {
     eyeOutline,
     eyeOffOutline,
     storefrontOutline,
+    checkmarkDoneOutline,
 } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
+import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import { SkeletonKpis, SkeletonList } from '../components/LoadingSkeletons';
 import { apiFetch } from '../utils/apiCliente';
 import { useEstadisticasPanel } from '../utils/panelDatos';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
+import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
+import { ejecutarMasivo, avisarResultadoMasivo } from '../utils/accionMasiva';
 import { BarrasCategoria, Dona, Tendencia, Dispersion, EsqueletoGrafica } from '../components/graficas/Graficas';
 import { ROLES, ROLES_ASIGNABLES } from './data/perfil.data';
 import EditarUsuarioPanel from '../components/EditarUsuarioPanel';
@@ -573,6 +578,57 @@ const AdminResumenPage = () => {
             ],
         });
 
+    // ── Selección masiva de usuarios ─────────────────────────────────────────
+    // Misma idea en las dos listas: marcar varias filas con casilla, decir
+    // cuántas van marcadas y confirmar antes de tocar nada. Se vacía sola al
+    // cambiar de página o de vista (activos ⇄ eliminados).
+    const selUsuarios = useSeleccionMasiva(`${verEliminadosUsuarios}-${paginaUsuarios}`);
+    const selUsuariosElim = useSeleccionMasiva(`${verEliminadosUsuarios}-${paginaUsuariosElim.meta.pagina}`);
+
+    const eliminarUsuariosMasivo = () =>
+        presentAlert({
+            header: `Eliminar ${selUsuarios.cantidad} usuario${selUsuarios.cantidad === 1 ? '' : 's'}`,
+            message: 'Pasarán a "Eliminados". Se pueden restaurar después.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar',
+                    role: 'destructive',
+                    handler: async () => {
+                        const ids = [...selUsuarios.seleccion];
+                        const resultado = await ejecutarMasivo(
+                            ids, (id) => apiFetch(`/api/auth/admin/usuarios/${id}`, { method: 'DELETE' }),
+                        );
+                        setUsuarios((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+                        selUsuarios.limpiar();
+                        avisarResultadoMasivo(resultado, 'eliminados');
+                    },
+                },
+            ],
+        });
+
+    const eliminarUsuariosPermanenteMasivo = () =>
+        presentAlert({
+            header: `Eliminar ${selUsuariosElim.cantidad} usuario${selUsuariosElim.cantidad === 1 ? '' : 's'} permanentemente`,
+            message: 'Esto los borra para siempre. No se puede deshacer.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar para siempre',
+                    role: 'destructive',
+                    handler: async () => {
+                        const ids = [...selUsuariosElim.seleccion];
+                        const resultado = await ejecutarMasivo(
+                            ids, (id) => apiFetch(`/api/auth/admin/usuarios/${id}/permanente`, { method: 'DELETE' }),
+                        );
+                        setUsuariosElim((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+                        selUsuariosElim.limpiar();
+                        avisarResultadoMasivo(resultado, 'eliminados permanentemente');
+                    },
+                },
+            ],
+        });
+
     // Catálogo: mismo ciclo (listar/crear/editar/eliminar/restaurar/
     // permanente) para los 3 recursos, parametrizado por `recursoActivo`
     // — ver utils/catalogoAdmin.js.
@@ -672,11 +728,72 @@ const AdminResumenPage = () => {
             ],
         });
 
+    // ── Selección masiva del catálogo ────────────────────────────────────────
+    // Una sola selección por recurso+vista: cambiar de píldora (bombas ⇄
+    // paneles…), de página o de vista (activos ⇄ eliminados) la vacía, para no
+    // arrastrar marcado algo que ya no se ve en esta lista.
+    const selCatalogo = useSeleccionMasiva(`${recursoActivo}-${verEliminadosCatalogo}-${paginaCatalogo}`);
+
+    const eliminarCatalogoMasivo = () =>
+        presentAlert({
+            header: `Eliminar ${selCatalogo.cantidad} elemento${selCatalogo.cantidad === 1 ? '' : 's'}`,
+            message: esAgronomico
+                ? 'Pasarán a "Eliminados": dejan de ofrecerse al trazar una parcela. Las que ya lo usan lo conservan. Se puede restaurar.'
+                : 'Pasarán a "Eliminados" y dejarán de sugerirse en el dimensionador.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar',
+                    role: 'destructive',
+                    handler: async () => {
+                        const ids = [...selCatalogo.seleccion];
+                        const resultado = await ejecutarMasivo(
+                            ids, (id) => eliminarItemCatalogo(recursoActivo, id),
+                        );
+                        setCatalogoItems((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+                        selCatalogo.limpiar();
+                        avisarResultadoMasivo(resultado, 'eliminados');
+                    },
+                },
+            ],
+        });
+
+    const eliminarCatalogoPermanenteMasivo = () =>
+        presentAlert({
+            header: `Eliminar ${selCatalogo.cantidad} elemento${selCatalogo.cantidad === 1 ? '' : 's'} permanentemente`,
+            message: esAgronomico
+                ? 'Esto los borra para siempre. No se puede deshacer, y solo funciona con los que ninguna parcela use.'
+                : 'Esto los borra para siempre. No se puede deshacer.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar para siempre',
+                    role: 'destructive',
+                    handler: async () => {
+                        const ids = [...selCatalogo.seleccion];
+                        const resultado = await ejecutarMasivo(
+                            ids, (id) => eliminarItemCatalogoPermanente(recursoActivo, id),
+                        );
+                        setCatalogoItems((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+                        selCatalogo.limpiar();
+                        avisarResultadoMasivo(resultado, 'eliminados permanentemente');
+                    },
+                },
+            ],
+        });
+
     // Del servidor, contados sobre TODA la consulta —con los mismos filtros
     // que la lista— y no sobre el arreglo que acaba de llegar: con la lista
     // paginada de diez en diez, `usuarios.filter(...).length` contestaba
     // "cuántos activos hay en esta página", que no es lo que dice la píldora.
     const { total: totalUsuarios, activos, inactivos } = conteosUsuarios;
+
+    // Solo entran a la selección masiva las filas que también aceptan la
+    // fila individual: nunca la propia cuenta, y para un técnico nunca una
+    // de admin (ver el mismo criterio unas líneas más abajo, en el `.map`).
+    const usuariosSeleccionables = usuarios
+        .filter((u) => u.id !== perfil?.id && (esAdminReal || u.rol !== 'admin'))
+        .map((u) => u.id);
 
     /**
      * Menú de acciones de una fila. Es el único punto de entrada de la fila:
@@ -1026,6 +1143,12 @@ const AdminResumenPage = () => {
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Usuarios eliminados</IonLabel>
+                            {paginaUsuariosElim.items.length > 0 && (
+                                <IonButton onClick={() => selUsuariosElim.alternarTodos(paginaUsuariosElim.items.map((u) => u.id))}>
+                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                    {selUsuariosElim.cantidad === paginaUsuariosElim.items.length ? 'Ninguno' : 'Todos'}
+                                </IonButton>
+                            )}
                             <IonButton onClick={() => setVerEliminadosUsuarios(false)}>
                                 <IonIcon slot="start" icon={eyeOutline} />
                                 Ver activos
@@ -1038,6 +1161,12 @@ const AdminResumenPage = () => {
                         )}
                         {paginaUsuariosElim.items.map((u, i) => (
                             <IonItem key={u.id} lines={i === paginaUsuariosElim.items.length - 1 ? 'none' : 'full'}>
+                                <IonCheckbox
+                                    slot="start"
+                                    checked={selUsuariosElim.estaMarcado(u.id)}
+                                    onIonChange={() => selUsuariosElim.alternar(u.id)}
+                                    aria-label={`Seleccionar a ${u.nombre}`}
+                                />
                                 <IonLabel>
                                     <h3 style={{ fontWeight: 600 }}>{u.nombre}</h3>
                                     <IonNote>{u.email}</IonNote>
@@ -1059,6 +1188,17 @@ const AdminResumenPage = () => {
                             onPagina={paginaUsuariosElim.irAPagina}
                             etiqueta="usuarios eliminados"
                         />
+                        <BarraSeleccionMasiva
+                            cantidad={selUsuariosElim.cantidad}
+                            onCancelar={selUsuariosElim.limpiar}
+                            acciones={[{
+                                clave: 'permanente',
+                                etiqueta: `Eliminar para siempre (${selUsuariosElim.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarUsuariosPermanenteMasivo,
+                            }]}
+                        />
                     </IonList>
                 )
             )}
@@ -1070,6 +1210,12 @@ const AdminResumenPage = () => {
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Usuarios</IonLabel>
+                            {usuariosSeleccionables.length > 0 && (
+                                <IonButton onClick={() => selUsuarios.alternarTodos(usuariosSeleccionables)}>
+                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                    {selUsuarios.cantidad === usuariosSeleccionables.length ? 'Ninguno' : 'Todos'}
+                                </IonButton>
+                            )}
                             <IonButton onClick={() => setVerEliminadosUsuarios(true)}>
                                 <IonIcon slot="start" icon={eyeOffOutline} />
                                 Eliminados
@@ -1121,6 +1267,18 @@ const AdminResumenPage = () => {
                                         alternarUsuario(u.id);
                                     }}
                                 >
+                                    {!esUnoMismo && !fueraDeAlcance && (
+                                        <IonCheckbox
+                                            slot="start"
+                                            checked={selUsuarios.estaMarcado(u.id)}
+                                            onIonChange={(e) => {
+                                                e.stopPropagation();
+                                                selUsuarios.alternar(u.id);
+                                            }}
+                                            onClick={(e) => e.stopPropagation()}
+                                            aria-label={`Seleccionar a ${u.nombre}`}
+                                        />
+                                    )}
                                     <IonLabel>
                                         <h3 style={{ fontWeight: 600 }}>
                                             {u.nombre}{esUnoMismo && <IonNote> (tú)</IonNote>}
@@ -1205,6 +1363,17 @@ const AdminResumenPage = () => {
                             onPagina={setPaginaUsuarios}
                             etiqueta="usuarios"
                         />
+                        <BarraSeleccionMasiva
+                            cantidad={selUsuarios.cantidad}
+                            onCancelar={selUsuarios.limpiar}
+                            acciones={[{
+                                clave: 'eliminar',
+                                etiqueta: `Eliminar (${selUsuarios.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarUsuariosMasivo,
+                            }]}
+                        />
                     </IonList>
                 )
             )}
@@ -1265,6 +1434,12 @@ const AdminResumenPage = () => {
                                     desactivarlos los saca del selector sin
                                     moverlos de sitio, y eso vive en el panel de
                                     cada uno. */}
+                                {catalogoItems.length > 0 && (
+                                    <IonButton onClick={() => selCatalogo.alternarTodos(catalogoItems.map((it) => it.id))}>
+                                        <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                        {selCatalogo.cantidad === catalogoItems.length ? 'Ninguno' : 'Todos'}
+                                    </IonButton>
+                                )}
                                 {tieneCicloDeBaja(recursoActivo) && (
                                     <IonButton onClick={() => { setVerEliminadosCatalogo((v) => !v); setPaginaCatalogo(1); }}>
                                         <IonIcon slot="start" icon={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} />
@@ -1296,6 +1471,13 @@ const AdminResumenPage = () => {
                                         alternarItemCatalogo(item.id);
                                     }}
                                 >
+                                    <IonCheckbox
+                                        slot="start"
+                                        checked={selCatalogo.estaMarcado(item.id)}
+                                        onIonChange={(e) => { e.stopPropagation(); selCatalogo.alternar(item.id); }}
+                                        onClick={(e) => e.stopPropagation()}
+                                        aria-label={`Seleccionar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
+                                    />
                                     <IonLabel>
                                         <h3 style={{ fontWeight: 600 }}>
                                             {RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}
@@ -1414,6 +1596,23 @@ const AdminResumenPage = () => {
                                 meta={metaCatalogo}
                                 onPagina={setPaginaCatalogo}
                                 etiqueta={RECURSOS_CATALOGO[recursoActivo].titulo.toLowerCase()}
+                            />
+                            <BarraSeleccionMasiva
+                                cantidad={selCatalogo.cantidad}
+                                onCancelar={selCatalogo.limpiar}
+                                acciones={verEliminadosCatalogo ? [{
+                                    clave: 'permanente',
+                                    etiqueta: `Eliminar para siempre (${selCatalogo.cantidad})`,
+                                    icono: trashOutline,
+                                    color: 'danger',
+                                    onClick: eliminarCatalogoPermanenteMasivo,
+                                }] : [{
+                                    clave: 'eliminar',
+                                    etiqueta: `Eliminar (${selCatalogo.cantidad})`,
+                                    icono: trashOutline,
+                                    color: 'danger',
+                                    onClick: eliminarCatalogoMasivo,
+                                }]}
                             />
                         </IonList>
                     )}

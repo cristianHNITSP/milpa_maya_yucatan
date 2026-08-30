@@ -34,3 +34,45 @@
     position: relative;
     height: clamp(260px, 46vh, 520px);
 }
+
+/* Los chips de lo que hay en el mapa.
+ *
+ * Van DEBAJO del mapa, no encima. Encima eran una tarjeta anclada al
+ * equipo y un recuadro negro en la esquina, y las dos tapaban justo la
+ * parte del terreno que se quiere mirar.
+ *
+ * Fila que envuelve: en un teléfono estrecho pasan a dos renglones en vez
+ * de recortarse o empujar el ancho de la pantalla. */
+.modal-parcela__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px 4px;
+}
+
+.chip-mapa {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    background: var(--id-toque);
+    border: 1px solid var(--id-filo);
+    color: var(--ion-text-color);
+}
+
+/* El de la cuenta de piezas y turnos: es un DATO, y se separa de los
+ * nombres de las piezas por peso, no por un color más. */
+.chip-mapa--dato {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+/* La posición del equipo es una propuesta, no una medida. Se dice con el
+ * color de aviso del sistema, que ya significa eso en el resto de la app. */
+.chip-mapa--aviso {
+    background: transparent;
+    border-color: var(--ion-color-warning);
+    color: var(--ion-color-warning-shade, var(--ion-color-warning));
+}

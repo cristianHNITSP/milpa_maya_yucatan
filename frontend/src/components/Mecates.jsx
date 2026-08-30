@@ -5,7 +5,13 @@ import './Mecates.css';
 
 // Lista de parcelas. Entra escalonada (lq-stagger: cada card se enfoca con un
 // pequeño retardo, sin translate — §11). Estado vacío con el patrón .empty (§9).
-const Mecates = ({ parcelas = [], onCrear }) => {
+const Mecates = ({
+    parcelas = [], onCrear,
+    // Selección masiva (ver MiParcelasPage.jsx): con `seleccionActiva` cada
+    // tarjeta enseña su casilla. Pasan de largo hasta MecateCard, que es
+    // quien de verdad la dibuja.
+    seleccionActiva = false, estaSeleccionada, onAlternarSeleccion,
+}) => {
     if (parcelas.length === 0) {
         return (
             <div className="empty lq-enter">
@@ -35,7 +41,12 @@ const Mecates = ({ parcelas = [], onCrear }) => {
             <IonRow className="lq-stagger">
                 {parcelas.map((p) => (
                     <IonCol key={p.id} size="12" sizeMd="6" sizeLg="4">
-                        <MecateCard parcela={p} />
+                        <MecateCard
+                            parcela={p}
+                            seleccionActiva={seleccionActiva}
+                            seleccionada={estaSeleccionada?.(p.id) ?? false}
+                            onAlternarSeleccion={() => onAlternarSeleccion?.(p.id)}
+                        />
                     </IonCol>
                 ))}
             </IonRow>
