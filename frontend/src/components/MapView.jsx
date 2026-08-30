@@ -1245,6 +1245,14 @@ const MapView = ({
     // Quien lo monta necesita saberlo para no quedarse esperando un `onReady`
     // que no va a llegar.
     onSinMapa = null,
+    // El mapa sigue VIVO pero deja de trabajar: no anima, no remuestrea y no
+    // pide teselas nuevas. Para un mapa que está fuera de la vista —el del
+    // detalle con el modal cerrado— y al que se quiere volver al instante.
+    //
+    // Destruirlo y volver a crearlo cuesta el estilo entero, el terreno, el
+    // dosel y las teselas otra vez; dejarlo animando cuesta GPU por algo que
+    // nadie mira. En pausa no cuesta ninguna de las dos cosas.
+    enPausa = false,
     // Cuánto aire dejar alrededor del polígono al encuadrar, como fracción
     // de su propio tamaño: 0.4 = un 40 % más de caja por cada lado. Ver la
     // nota en el efecto de encuadre.
@@ -1485,6 +1493,12 @@ const MapView = ({
     // la creación del mapa puede fallar igual cuando otro se llevó el último
     // contexto disponible.
     const [sinWebgl, setSinWebgl] = useState(() => !webglDisponible());
+
+    // La pausa se lee desde manejadores que viven fuera de React (eventos de
+    // MapLibre, temporizadores), así que hace falta el valor de AHORA y no el
+    // que hubiera cuando se registraron.
+    const enPausaRef = useRef(enPausa);
+    useEffect(() => { enPausaRef.current = enPausa; }, [enPausa]);
 
     // Se le DICE a quien monta el mapa. Sin esto, la pantalla del mapa se
     // quedaba esperando su `onReady` para siempre, y su velo de "Cargando
@@ -2162,6 +2176,12 @@ const MapView = ({
         let intentosElevacion = 0;
 
         const remuestrear = async (esReintento = false) => {
+            // En pausa no se remuestrea. Es lo más caro que hace este mapa
+            // —recorre los trozos de vegetación, los pasa por el trabajador
+            // y rehace las instancias— y no tiene sentido pagarlo por una
+            // vista que nadie está mirando. Al despertar se remuestrea con
+            // la cámara que haya entonces, que es la que importa.
+            if (enPausaRef.current) return;
             const capa = capaArbolesRef.current;
             if (!capa) {
                 // Sin capa de árboles NO hay vegetación que esperar, y hay
@@ -3664,7 +3684,8 @@ const MapView = ({
         // puro.
         let vivo = true;
         let latido = 0;
-        const quieto = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const quieto = enPausa
+            || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         if (!quieto) {
             const tic = () => {
                 if (!vivo || !mapaVivo(map)) return;
@@ -3693,7 +3714,21 @@ const MapView = ({
             cancelAnimationFrame(latido);
             if (mapaVivo(map)) sinCapas();
         };
-    }, [trazadoRiego]);
+    }, [trazadoRiego, enPausa]);
+
+    // ── Al despertar, ponerse al día ───────────────────────────────────────
+    //
+    // Mientras estuvo en pausa no se remuestreó la vegetación ni se repintó,
+    // así que lo que hay en pantalla es de la última vez. Un `resize` basta:
+    // el contenedor pudo cambiar de tamaño mientras no se veía, y remedirlo
+    // dispara el repintado y el remuestreo por el camino normal.
+    useEffect(() => {
+        if (enPausa) return;
+        const map = mapRef.current;
+        if (!mapaVivo(map)) return;
+        map.resize();
+        map.triggerRepaint();
+    }, [enPausa]);
 
     // Los sprites viven mientras viva el mapa. Ver la nota de arriba.
     useEffect(() => () => {

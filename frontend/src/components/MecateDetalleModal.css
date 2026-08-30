@@ -13,6 +13,26 @@
     --border-radius: 0;
 }
 
+/* Y en escritorio TAMBIÉN a pantalla completa.
+ *
+ * Ionic define `:host { --width: 600px; --height: 600px }` dentro de una media
+ * query a partir de 768 px, en su propio shadow DOM. Eso convierte el detalle
+ * en una tarjeta de 600×600 flotando en medio de un monitor, con el mapa
+ * encogido y espacio muerto alrededor — se reportó como "está muy centro
+ * centro, debe estar en el top, hay un espacio raro".
+ *
+ * Se repite la misma media query para que no quede duda de cuál gana: aquí
+ * hay dos declaraciones para el mismo par de propiedades y la que decide es
+ * la de la consulta más específica, no la de arriba. */
+@media only screen and (min-width: 768px) and (min-height: 600px) {
+    .modal-parcela {
+        --width: 100%;
+        --height: 100%;
+        --max-width: 100%;
+        --max-height: 100%;
+    }
+}
+
 /* El número de la parcela, junto al nombre en el encabezado.
  *
  * Estaba encima del mapa y tapaba terreno justo en la esquina donde caen
@@ -30,9 +50,14 @@
 
 /* El mapa ocupa la mitad alta de la pantalla, con un mínimo para que en un
  * teléfono apaisado no se quede en una franja. */
+/* El mapa manda en la pantalla: es lo que se viene a ver.
+ *
+ * Con el tope de 520 px, en un monitor quedaba una franja de mapa arriba y
+ * medio hueco debajo. Sin tope, crece con la ventana y la lista de datos
+ * queda a continuación, donde se llega bajando. */
 .modal-parcela__mapa {
     position: relative;
-    height: clamp(260px, 46vh, 520px);
+    height: clamp(260px, 52vh, 720px);
 }
 
 /* Los chips de lo que hay en el mapa.

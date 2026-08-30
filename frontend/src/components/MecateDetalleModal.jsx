@@ -339,6 +339,21 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
             isOpen={isOpen}
             onDidDismiss={onDidDismiss}
             className="modal-parcela"
+            // ── El mapa se queda vivo entre aperturas ──────────────────
+            //
+            // Sin esto, Ionic desmonta el contenido al cerrar y el mapa se
+            // crea DESDE CERO cada vez que se abre el detalle: el estilo, el
+            // terreno, el dosel y todas las teselas otra vez. Son varios
+            // segundos por apertura para volver a ver exactamente lo mismo,
+            // y se notaba — "la instancia muere a cada rato y eso retrasa".
+            //
+            // Manteniéndolo montado, la segunda apertura es instantánea. Y
+            // para que no cueste nada mientras tanto, el mapa entra en PAUSA
+            // al cerrarse (ver `enPausa` más abajo): sigue ahí, con su
+            // terreno cargado, sin animar ni remuestrear. Es lo que se pidió
+            // — "que quede en segundo plano consumiendo lo mínimo para
+            // abrirse rápido".
+            keepContentsMounted
         >
             <IonHeader>
                 <IonToolbar>
@@ -434,6 +449,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         // El mapa ya no las escribe encima de sí mismo.
                         onResumenEquipo={setResumenEquipo}
                         onReady={() => setMapaListo(true)}
+                        // Con el detalle cerrado el mapa sigue montado pero
+                        // no trabaja. Ver `keepContentsMounted` arriba.
+                        enPausa={!isOpen}
                         style={{ position: 'absolute', inset: 0 }}
                     />
 
