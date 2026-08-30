@@ -134,6 +134,9 @@ const MapPage = () => {
     // El terreno (DEM) está listo cuando el mapa quedó 'idle' tras cargar los
     // tiles visibles; hasta entonces mostramos un loading y bloqueamos clics.
     const [terrainReady, setTerrainReady] = useState(false);
+    // El motivo por el que este navegador no puede dibujar mapas, si es el
+    // caso. Lo dice MapView (`onSinMapa`).
+    const [sinMapa, setSinMapa] = useState(null);
     // Negocios DENUE/INEGI en vuelo (MapView.jsx::pedirDenue) — un
     // cache-miss en el backend puede tardar hasta 6s (ver denue.py). Sin
     // ninguna señal, ese tiempo se siente como que la app se congeló; con
@@ -910,6 +913,7 @@ const MapPage = () => {
                 dibujoInvalido={trazadoInvalido || trazadoEnorme}
                 dibujoCerrable={vertices.length >= 3 && !trazadoInvalido && !trazadoEnorme}
                 onReady={handleReady}
+                onSinMapa={setSinMapa}
                 onClick={handleClick}
                 onCargandoDenue={setCargandoDenue}
                 style={{ position: 'absolute', inset: 0 }}
@@ -1108,7 +1112,13 @@ const MapPage = () => {
                     <span>Buscando negocios cercanos…</span>
                 </div>
             )}
-            {!terrainReady && (
+            {/* El velo de carga NO se pone si el mapa no puede existir.
+                Sin WebGL no hay terreno que cargar, así que `terrainReady`
+                no llegaba nunca y este velo se quedaba para siempre —gris,
+                con un 0 % clavado— tapando el aviso de MapView que explica
+                justamente eso. La pantalla decía "espera" ante algo que no
+                iba a pasar. */}
+            {!terrainReady && !sinMapa && (
                 <div className="map-loading-overlay">
                     <div className="map-loading-card">
                         {/* El indicador de actividad de iOS es el de rayitas
