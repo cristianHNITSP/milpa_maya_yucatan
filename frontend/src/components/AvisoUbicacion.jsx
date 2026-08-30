@@ -6,6 +6,8 @@ import { locateOutline, closeOutline, informationCircleOutline } from 'ionicons/
 import usePermisoUbicacion from '../hooks/usePermisoUbicacion';
 import { instruccionesParaActivar, ESTADO, esNativo } from '../utils/permisoUbicacion';
 import { avisoOk, avisoError } from '../utils/avisos';
+import { ubicarYGuardarMunicipio, mensajeDeUbicacion } from '../utils/ubicarUsuario';
+import { useAuth } from '../context/AuthContext';
 import './AvisoUbicacion.css';
 import { useLocation } from 'react-router-dom';
 
@@ -66,7 +68,10 @@ function estaPospuesto() {
 
 const AvisoUbicacion = () => {
     const { pathname } = useLocation();
-    const { estado, pidiendo, pedir, revisar } = usePermisoUbicacion();
+    const { estado, pidiendo, revisar } = usePermisoUbicacion();
+    // Para que el municipio recién guardado se vea sin recargar: el perfil
+    // está en contexto y otras pantallas lo leen.
+    const { actualizarPerfil } = useAuth();
     const [oculto, setOculto] = useState(estaPospuesto);
     // Fase de salida: la tarjeta sigue montada mientras se encoge, y solo
     // entonces se desmonta. Sin esto no hay nada que animar — desaparecer del
@@ -182,26 +187,36 @@ const AvisoUbicacion = () => {
         <div className={envoltorio}>
             <div className="aviso-ubicacion__banner lq-enter">
                 <div className="aviso-ubicacion__content">
-                    <p className="aviso-ubicacion__titulo">¿Dónde está tu parcela?</p>
+                    {/* El titular preguntaba por la PARCELA, y no es eso:
+                        esto sirve para saber en qué municipio estás TÚ. La
+                        parcela ya dice dónde está en cuanto se traza, y su
+                        clima sale de su propio terreno. */}
+                    <p className="aviso-ubicacion__titulo">¿En qué municipio estás?</p>
                     <p className="aviso-ubicacion__cuerpo">
-                        Con tu ubicación el mapa se centra donde estás y no tienes que
-                        buscar tu terreno desde el estado entero. Solo se usa aquí, en
-                        tu dispositivo.
+                        Con tu ubicación llenamos tu municipio y el mapa abre cerca de
+                        ti, en vez de sobre Yucatán entero. También es la zona de la que
+                        te enseñamos los datos climatológicos.
                     </p>
                     <div className="aviso-ubicacion__acciones">
                         <IonButton
                             size="small"
                             disabled={pidiendo}
                             onClick={async () => {
-                                const r = await pedir();
-                                if (r === ESTADO.CONCEDIDO) {
-                                    avisoOk('Ubicación activada');
-                                } else if (r === ESTADO.DENEGADO) {
-                                    avisoOk('Sin ubicación. Abajo te digo cómo activarla.');
-                                } else if (r === ESTADO.SIN_SENAL) {
-                                    avisoError('No se pudo tomar tu ubicación. Prueba '
-                                        + 'a cielo abierto o inténtalo otra vez.');
-                                }
+                                // El MISMO trabajo que hace el modal del mapa:
+                                // permiso, posición, municipio y guardado en el
+                                // perfil. Antes esto solo pedía el permiso, así
+                                // que conceder la ubicación desde aquí dejaba el
+                                // municipio tan vacío como estaba.
+                                const r = await ubicarYGuardarMunicipio();
+                                revisar();
+                                const m = mensajeDeUbicacion(r);
+                                (m.ok ? avisoOk : avisoError)(m.texto);
+                                // Y NO se navega a ninguna parte. Quien pulsa
+                                // esto está mirando otra cosa; sacarlo de su
+                                // pantalla es cobrarle un viaje que no pidió.
+                                // Al mapa se va cuando se quiere ir al mapa, y
+                                // entonces ya abre donde toca.
+                                if (r.perfil) actualizarPerfil(r.perfil);
                             }}
                         >
                             {pidiendo

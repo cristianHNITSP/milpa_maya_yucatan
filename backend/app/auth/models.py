@@ -169,6 +169,26 @@ class Usuario(db.Model):
     roles = db.relationship("UsuarioRol", foreign_keys="UsuarioRol.usuario_id", back_populates="usuario")
     sesiones = db.relationship("Sesion", back_populates="usuario")
 
+    def _municipio_centro(self):
+        """[lng, lat] del municipio del perfil, o `None`.
+
+        Se lee del `centroide` que ya trae la tabla de municipios. No es el
+        centro exacto de la mancha urbana —es el centroide del polígono— pero
+        para abrir el mapa cerca de casa sobra: la diferencia son unos
+        kilómetros sobre un municipio, no sobre un estado.
+        """
+        muni = self.municipio
+        if muni is None or muni.centroide is None:
+            return None
+        try:
+            from geoalchemy2.shape import to_shape
+            punto = to_shape(muni.centroide)
+            return [float(punto.x), float(punto.y)]
+        except Exception:  # noqa: BLE001
+            # Un centroide ilegible no puede tumbar el perfil entero: el mapa
+            # se abre en el estado, que es lo que hacía siempre.
+            return None
+
     def to_dict(self) -> dict:
         # Determinar rol y nivel actual para la UI
         from datetime import datetime, timezone
@@ -198,6 +218,13 @@ class Usuario(db.Model):
             "organizacion": self.organizacion,
             "municipio_id": self.municipio_id,
             "municipio": self.municipio.nomgeo if self.municipio else None,
+            # DÓNDE cae ese municipio, en [lng, lat].
+            #
+            # Sin esto el mapa no podía usar el municipio del perfil para
+            # nada: sabía el nombre pero no el punto, así que abría sobre
+            # Yucatán entero aunque el usuario tuviera su municipio puesto,
+            # y había que buscar el terreno entre 106.
+            "municipio_centro": self._municipio_centro(),
             "avatar_url": self.avatar_url,
             "idioma": self.idioma,
             "zona_horaria": self.zona_horaria,

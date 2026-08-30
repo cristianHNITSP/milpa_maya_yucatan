@@ -3,6 +3,9 @@ import { avisoOk, avisoError } from '../utils/avisos';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
+import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
+import { avisarResultadoMasivo } from '../utils/accionMasiva';
+import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
 import {
     IonAvatar,
     IonCard,
@@ -18,6 +21,7 @@ import {
     IonListHeader,
     IonItem,
     IonChip,
+    IonCheckbox,
     IonProgressBar,
     IonSkeletonText,
     IonToolbar,
@@ -43,6 +47,8 @@ import {
     gridOutline,
     alertCircleOutline,
     checkmarkCircleOutline,
+    checkmarkDoneOutline,
+    informationCircleOutline,
     trashOutline,
     downloadOutline,
     hourglassOutline,
@@ -62,14 +68,17 @@ import {
 } from '../utils/parcelasGuardadas';
 import {
     eliminarProyecto, obtenerProyectosEliminados, restaurarProyecto, eliminarProyectoPermanente,
+    eliminarProyectosVarios, eliminarProyectosPermanenteVarios,
 } from '../utils/dimensionamiento';
 import {
     solicitarReporte, listarReportes, descargarReporte,
     eliminarReporte, restaurarReporte, eliminarReportePermanente,
+    eliminarReportesVarios, eliminarReportesPermanenteVarios,
 } from '../utils/reportes';
 import { iniciarHub, suscribir } from '../utils/hubSocket';
 import { ROLES } from './data/perfil.data';
 import { estadoProyectoColor } from './data/mecates.data';
+import './MiResumenPage.css';
 
 // El estilo del toolbar de segmentos vive en CSS, no aquí: cambia según el modo
 // (iOS = tarjeta flotante con pill; Material = barra a ancho completo con
@@ -245,16 +254,31 @@ const MiResumenPage = () => {
             ],
         });
 
-    const restaurarProyectoAccion = async (p) => {
-        try {
-            await restaurarProyecto(p.id);
-            setProyectosElim((prev) => prev.filter((x) => x.id !== p.id));
-            cargarProyectos();
-            avisoOk('Proyecto restaurado.');
-        } catch (err) {
-            avisoError(err, 'No se pudo restaurar.');
-        }
-    };
+    // También pide confirmación: "Restaurar" no es tan inocuo como parece
+    // aquí —el proyecto vuelve a contar en los indicadores de arriba y en el
+    // límite de proyectos guardados— y un toque de más en una fila de
+    // papelera no debería moverlo de sitio sin preguntar.
+    const restaurarProyectoAccion = (p) =>
+        presentAlert({
+            header: 'Restaurar proyecto',
+            message: `"${p.nombre_proyecto}" volverá a la lista de proyectos calculados.`,
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Restaurar',
+                    handler: async () => {
+                        try {
+                            await restaurarProyecto(p.id);
+                            setProyectosElim((prev) => prev.filter((x) => x.id !== p.id));
+                            cargarProyectos();
+                            avisoOk('Proyecto restaurado.');
+                        } catch (err) {
+                            avisoError(err, 'No se pudo restaurar.');
+                        }
+                    },
+                },
+            ],
+        });
 
     const eliminarProyectoPermanenteAccion = (p) =>
         presentAlert({
@@ -278,6 +302,51 @@ const MiResumenPage = () => {
             ],
         });
 
+    // ── Selección masiva de proyectos ────────────────────────────────────────
+    // Se vacía sola al cambiar de página o de vista (calculados ⇄ eliminados).
+    const selProyectos = useSeleccionMasiva(paginaProyectos.meta.pagina);
+    const selProyectosElim = useSeleccionMasiva(paginaProyectosElim.meta.pagina);
+
+    const eliminarProyectosMasivo = () =>
+        presentAlert({
+            header: `Eliminar ${selProyectos.cantidad} proyecto${selProyectos.cantidad === 1 ? '' : 's'}`,
+            message: 'Pasarán a "Eliminados". Se pueden restaurar después.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar',
+                    role: 'destructive',
+                    handler: async () => {
+                        const ids = [...selProyectos.seleccion];
+                        const resultado = await eliminarProyectosVarios(ids);
+                        setProyectos((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+                        selProyectos.limpiar();
+                        avisarResultadoMasivo(resultado, 'eliminados');
+                    },
+                },
+            ],
+        });
+
+    const eliminarProyectosPermanenteMasivo = () =>
+        presentAlert({
+            header: `Eliminar ${selProyectosElim.cantidad} proyecto${selProyectosElim.cantidad === 1 ? '' : 's'} permanentemente`,
+            message: 'Esto los borra para siempre. No se puede deshacer.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar para siempre',
+                    role: 'destructive',
+                    handler: async () => {
+                        const ids = [...selProyectosElim.seleccion];
+                        const resultado = await eliminarProyectosPermanenteVarios(ids);
+                        setProyectosElim((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+                        selProyectosElim.limpiar();
+                        avisarResultadoMasivo(resultado, 'eliminados permanentemente');
+                    },
+                },
+            ],
+        });
+
     // Clima del municipio — el del perfil si lo tiene; si no, el de su
     // primera parcela (varios usuarios de prueba tienen parcelas pero no
     // llenaron el municipio en Mi Perfil).
@@ -285,7 +354,17 @@ const MiResumenPage = () => {
     // vacío que solo describe el hueco lo deja a él buscando la pantalla.
     const router = useIonRouter();
 
-    const municipioIdClima = perfil?.municipio_id ?? parcelas[0]?.municipio_id ?? null;
+    // De dónde salen los datos climatológicos, y HAY QUE DECIRLO.
+    //
+    // Se caía al municipio de la primera parcela cuando el perfil no tenía
+    // uno, y luego se rotulaba "Clima de Progreso" a secas. Alguien sin
+    // municipio en su perfil leía que está en Progreso, que es donde tiene
+    // una parcela, no donde vive. El dato es el correcto —para dimensionar
+    // esa parcela es justo el que hace falta— pero presentarlo como "tu
+    // zona" es afirmar algo que nadie ha dicho.
+    const climaDelPerfil = perfil?.municipio_id ?? null;
+    const parcelaDelClima = climaDelPerfil ? null : parcelas[0] ?? null;
+    const municipioIdClima = climaDelPerfil ?? parcelaDelClima?.municipio_id ?? null;
     const [clima, setClima] = useState(null);
     const [cargandoClima, setCargandoClima] = useState(true);
     // Sin `setCargandoClima(true)` al principio a propósito (mismo patrón que
@@ -412,21 +491,34 @@ const MiResumenPage = () => {
         ],
     }), [presentAlert, cargarDocumentos, cargarDocumentosElim, documentosElim]);
 
-    const restaurarDocumento = useCallback(async (doc) => {
-        try {
-            const r = await restaurarReporte(doc.id);
-            cargarDocumentos();
-            await cargarDocumentosElim();
-            // El backend avisa cuando la fila se restauró pero el PDF ya no
-            // está en el servidor (volumen recreado, por ejemplo). Decirlo
-            // aquí evita que el usuario lo dé por bueno y luego se encuentre
-            // un error al descargar.
-            if (r?.aviso) avisoError(new Error(r.aviso), r.aviso);
-            else avisoOk('Documento restaurado.');
-        } catch (err) {
-            avisoError(err, 'No se pudo restaurar el documento.');
-        }
-    }, [cargarDocumentos, cargarDocumentosElim]);
+    // Igual que con los proyectos: se pregunta antes. Restaurar no es un
+    // simple deshacer aquí — el documento vuelve a la lista principal y a
+    // contarse como "ya generado" para ese proyecto.
+    const restaurarDocumento = useCallback((doc) => presentAlert({
+        header: 'Restaurar documento',
+        message: `"${doc.proyecto || doc.titulo}" volverá a la lista de documentos generados.`,
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            {
+                text: 'Restaurar',
+                handler: async () => {
+                    try {
+                        const r = await restaurarReporte(doc.id);
+                        cargarDocumentos();
+                        await cargarDocumentosElim();
+                        // El backend avisa cuando la fila se restauró pero el
+                        // PDF ya no está en el servidor (volumen recreado, por
+                        // ejemplo). Decirlo aquí evita que el usuario lo dé por
+                        // bueno y luego se encuentre un error al descargar.
+                        if (r?.aviso) avisoError(new Error(r.aviso), r.aviso);
+                        else avisoOk('Documento restaurado.');
+                    } catch (err) {
+                        avisoError(err, 'No se pudo restaurar el documento.');
+                    }
+                },
+            },
+        ],
+    }), [presentAlert, cargarDocumentos, cargarDocumentosElim]);
 
     const borrarDocumentoParaSiempre = useCallback((doc) => presentAlert({
         header: 'Borrar para siempre',
@@ -448,6 +540,51 @@ const MiResumenPage = () => {
             },
         ],
     }), [presentAlert, cargarDocumentosElim]);
+
+    // ── Selección masiva de documentos ───────────────────────────────────────
+    const selDocumentos = useSeleccionMasiva(paginaDocumentos.meta.pagina);
+    const selDocumentosElim = useSeleccionMasiva(paginaDocumentosElim.meta.pagina);
+
+    const eliminarDocumentosMasivo = () =>
+        presentAlert({
+            header: `Eliminar ${selDocumentos.cantidad} documento${selDocumentos.cantidad === 1 ? '' : 's'}`,
+            message: 'Pasarán a "Eliminados". El archivo no se borra: se puede restaurar y seguir descargando.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Eliminar',
+                    role: 'destructive',
+                    handler: async () => {
+                        const ids = [...selDocumentos.seleccion];
+                        const resultado = await eliminarReportesVarios(ids);
+                        cargarDocumentos();
+                        if (documentosElim) await cargarDocumentosElim();
+                        selDocumentos.limpiar();
+                        avisarResultadoMasivo(resultado, 'eliminados');
+                    },
+                },
+            ],
+        });
+
+    const eliminarDocumentosPermanenteMasivo = () =>
+        presentAlert({
+            header: `Borrar ${selDocumentosElim.cantidad} documento${selDocumentosElim.cantidad === 1 ? '' : 's'} para siempre`,
+            message: 'Se borra el registro Y el archivo PDF del servidor. No se puede deshacer.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Borrar para siempre',
+                    role: 'destructive',
+                    handler: async () => {
+                        const ids = [...selDocumentosElim.seleccion];
+                        const resultado = await eliminarReportesPermanenteVarios(ids);
+                        await cargarDocumentosElim();
+                        selDocumentosElim.limpiar();
+                        avisarResultadoMasivo(resultado, 'eliminados permanentemente');
+                    },
+                },
+            ],
+        });
 
     // SIN `cargandoClima`. El clima se pide solo al abrir su segmento, así
     // que su bandera se queda en `true` mientras nadie lo abre — y metida
@@ -726,23 +863,42 @@ const MiResumenPage = () => {
             {segmento === 'clima' && (
                 <>
                 {cargandoClima ? (
-                    <SkeletonList title="Clima de tu municipio" rows={4} />
+                    <SkeletonList title="Datos climatológicos" rows={4} />
                 ) : clima ? (
                     <IonList inset>
                         <IonListHeader>
-                            <IonLabel>Clima de {clima.municipio ?? 'tu municipio'}</IonLabel>
+                            <IonLabel>
+                                Datos climatológicos
+                                {clima.municipio ? ` de ${clima.municipio}` : ''}
+                            </IonLabel>
                         </IonListHeader>
+                        {/* De DÓNDE son estos datos. Sin esta línea, quien no
+                            tiene municipio en su perfil leía el nombre del
+                            municipio de su parcela como si fuera el suyo. */}
+                        <IonItem lines="full">
+                            <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
+                            <IonLabel className="ion-text-wrap">
+                                <IonNote>
+                                    {parcelaDelClima
+                                        ? `Promedios históricos de donde está tu parcela `
+                                          + `${parcelaDelClima.nombre ?? ''}`.trim()
+                                          + '. Pon tu municipio en Mi perfil para ver el de tu zona.'
+                                        : 'Promedios históricos del municipio de tu perfil. '
+                                          + 'Cada propuesta usa el clima de su propia parcela.'}
+                                </IonNote>
+                            </IonLabel>
+                        </IonItem>
                         <IonGrid>
                             <IonRow>
                                 <DatoProyecto
                                     icon={sunnyOutline} color="warning" label="HSP"
                                     value={clima.hsp} unit="h"
-                                    sinDato="Sin datos de irradiación para tu municipio"
+                                    sinDato="Sin datos de irradiación para esta zona"
                                 />
                                 <DatoProyecto
                                     icon={waterOutline} color="primary" label="ET0"
                                     value={clima.et0_mm_dia} unit="mm/día"
-                                    sinDato="Sin datos de evapotranspiración para tu municipio"
+                                    sinDato="Sin datos de evapotranspiración para esta zona"
                                 />
                                 <DatoProyecto
                                     icon={rainyOutline} color="primary" label="Precipitación"
@@ -792,6 +948,12 @@ const MiResumenPage = () => {
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Proyectos eliminados</IonLabel>
+                            {paginaProyectosElim.items.length > 0 && (
+                                <IonButton onClick={() => selProyectosElim.alternarTodos(paginaProyectosElim.items.map((p) => p.id))}>
+                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                    {selProyectosElim.cantidad === paginaProyectosElim.items.length ? 'Ninguno' : 'Todos'}
+                                </IonButton>
+                            )}
                             <IonButton onClick={() => setVerEliminadosProyectos(false)}>
                                 <IonIcon slot="start" icon={eyeOutline} />
                                 Ver proyectos
@@ -803,7 +965,13 @@ const MiResumenPage = () => {
                             </IonItem>
                         )}
                         {paginaProyectosElim.items.map((p, i) => (
-                            <IonItem key={p.id} lines={i === paginaProyectosElim.items.length - 1 ? 'none' : 'full'}>
+                            <IonItem key={p.id} className="lq-enter" lines={i === paginaProyectosElim.items.length - 1 ? 'none' : 'full'}>
+                                <IonCheckbox
+                                    slot="start"
+                                    checked={selProyectosElim.estaMarcado(p.id)}
+                                    onIonChange={() => selProyectosElim.alternar(p.id)}
+                                    aria-label={`Seleccionar ${p.nombre_proyecto}`}
+                                />
                                 <IonLabel>
                                     <h3 style={{ fontWeight: 600 }}>{p.nombre_proyecto}</h3>
                                     <IonNote>{relativo(p.created_at)}</IonNote>
@@ -825,6 +993,17 @@ const MiResumenPage = () => {
                             onPagina={paginaProyectosElim.irAPagina}
                             etiqueta="proyectos eliminados"
                         />
+                        <BarraSeleccionMasiva
+                            cantidad={selProyectosElim.cantidad}
+                            onCancelar={selProyectosElim.limpiar}
+                            acciones={[{
+                                clave: 'permanente',
+                                etiqueta: `Eliminar para siempre (${selProyectosElim.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarProyectosPermanenteMasivo,
+                            }]}
+                        />
                     </IonList>
                 )
             )}
@@ -832,178 +1011,270 @@ const MiResumenPage = () => {
             {segmento === 'reportes' && !verEliminadosProyectos && (
                 cargando ? (
                     <SkeletonList title="Proyectos calculados" rows={3} />
-                ) : proyectos.length === 0 ? (
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Proyectos calculados</IonLabel>
-                            <IonButton onClick={() => setVerEliminadosProyectos(true)}>
-                                <IonIcon slot="start" icon={eyeOffOutline} />
-                                Eliminados
-                            </IonButton>
-                        </IonListHeader>
-                        <IonItem lines="none">
-                            <IonIcon slot="start" icon={documentTextOutline} color="medium" />
-                            <IonLabel className="ion-text-wrap">Aún no tienes proyectos calculados.</IonLabel>
-                        </IonItem>
-                    </IonList>
                 ) : (
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Proyectos calculados</IonLabel>
-                            <IonButton onClick={() => setVerEliminadosProyectos(true)}>
-                                <IonIcon slot="start" icon={eyeOffOutline} />
-                                Eliminados
-                            </IonButton>
-                        </IonListHeader>
-                        {paginaProyectos.items.map((p, i) => (
-                            <IonItem key={p.id} lines={i === proyectos.length - 1 ? 'none' : 'full'}>
-                                <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
-                                <IonLabel>
-                                    <h3>{p.nombre_proyecto}</h3>
-                                    <IonNote>{relativo(p.created_at)}</IonNote>
-                                </IonLabel>
-                                <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
-                                    <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
-                                </IonChip>
-                                <IonButton
-                                    slot="end"
-                                    fill="clear"
-                                    onClick={() => generarDocumento(p)}
-                                    disabled={generando === p.id}
-                                    aria-label={`Generar documento de ${p.nombre_proyecto}`}
-                                >
-                                    {/* El botón se desactiva mientras dura la
-                                        generación: sin eso, dos toques seguidos
-                                        encolan dos tareas y salen dos PDF
-                                        idénticos con distinta marca de tiempo. */}
-                                    <IonIcon slot="icon-only" icon={generando === p.id ? hourglassOutline : downloadOutline} />
-                                </IonButton>
-                                <IonButton
-                                    slot="end"
-                                    fill="clear"
-                                    color="danger"
-                                    onClick={() => eliminarProyectoAccion(p)}
-                                    aria-label={`Eliminar ${p.nombre_proyecto}`}
-                                >
-                                    <IonIcon slot="icon-only" icon={trashOutline} />
-                                </IonButton>
-                            </IonItem>
-                        ))}
-                        <Paginador
-                            meta={paginaProyectos.meta}
-                            onPagina={paginaProyectos.irAPagina}
-                            etiqueta="proyectos"
-                        />
-                    </IonList>
-                )
-            )}
-
-            {/* Documentos generados: los PDF que el agricultor se lleva. Van
-                aparte de la lista de proyectos porque son cosas distintas —
-                un proyecto es el cálculo; el documento es el archivo, y de un
-                mismo proyecto puede haber varios (se regenera cuando cambian
-                los precios del catálogo). */}
-            {segmento === 'reportes' && !verEliminadosProyectos && (
-                <IonList inset>
-                    <IonListHeader>
-                        <IonLabel>Documentos generados</IonLabel>
-                        <IonButton onClick={() => (documentosElim
-                            ? setDocumentosElim(null)
-                            : cargarDocumentosElim())}>
-                            <IonIcon slot="start" icon={documentosElim ? eyeOutline : eyeOffOutline} />
-                            {documentosElim ? 'Ocultar' : 'Eliminados'}
-                        </IonButton>
-                    </IonListHeader>
-                    {documentos.length === 0 ? (
-                        <IonItem lines="none">
-                            <IonIcon slot="start" icon={documentTextOutline} color="medium" />
-                            <IonLabel className="ion-text-wrap">
-                                <h3>Todavía no has generado ninguno</h3>
-                                <IonNote>
-                                    Usa el botón de descarga en un proyecto calculado para
-                                    crear su propuesta en PDF.
-                                </IonNote>
-                            </IonLabel>
-                        </IonItem>
-                    ) : paginaDocumentos.items.map((d, i) => (
-                        <IonItem
-                            key={d.id}
-                            button
-                            detail={false}
-                            onClick={() => descargarDocumento(d)}
-                            lines={i === documentos.length - 1 ? 'none' : 'full'}
-                        >
-                            <IonIcon slot="start" icon={documentTextOutline} color="primary" />
-                            <IonLabel className="ion-text-wrap">
-                                <h3>{d.proyecto || d.titulo}</h3>
-                                <IonNote>
-                                    {relativo(d.created_at)}, {Math.round((d.tamano_bytes || 0) / 1024)} KB
-                                </IonNote>
-                            </IonLabel>
-                            <IonIcon slot="end" icon={downloadOutline} color="medium" />
-                            {/* stopPropagation: la fila entera descarga al
-                                pulsarla, así que sin esto eliminar dispararía
-                                también la descarga del documento. */}
-                            <IonButton
-                                slot="end"
-                                fill="clear"
-                                color="danger"
-                                onClick={(ev) => { ev.stopPropagation(); eliminarDocumento(d); }}
-                                aria-label={`Eliminar documento de ${d.proyecto || d.titulo}`}
-                            >
-                                <IonIcon slot="icon-only" icon={trashOutline} />
-                            </IonButton>
-                        </IonItem>
-                    ))}
-                    <Paginador
-                        meta={paginaDocumentos.meta}
-                        onPagina={paginaDocumentos.irAPagina}
-                        etiqueta="documentos"
-                    />
-
-                    {documentosElim && (
-                        <>
-                            {/* IonItemDivider y no un IonItem con una nota:
-                                un item se lee como una fila más de la lista
-                                —parecía contenido saliéndose de la tarjeta— y
-                                esto es un corte de sección. Es el componente
-                                que Ionic tiene justo para eso. */}
-                            <IonItemDivider>
-                                <IonLabel>Eliminados ({documentosElim.length})</IonLabel>
-                            </IonItemDivider>
-                            {documentosElim.length === 0 && (
+                    <div className="mr-reportes-columnas">
+                        {proyectos.length === 0 ? (
+                            <IonList inset>
+                                <IonListHeader>
+                                    <IonLabel>Proyectos calculados</IonLabel>
+                                    <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                        <IonIcon slot="start" icon={eyeOffOutline} />
+                                        Eliminados
+                                    </IonButton>
+                                </IonListHeader>
                                 <IonItem lines="none">
-                                    <IonLabel color="medium">Ninguno. Nada que recuperar.</IonLabel>
-                                </IonItem>
-                            )}
-                            {paginaDocumentosElim.items.map((d, i) => (
-                                <IonItem key={`elim-${d.id}`}
-                                         lines={i === paginaDocumentosElim.items.length - 1 ? 'none' : 'full'}>
                                     <IonIcon slot="start" icon={documentTextOutline} color="medium" />
-                                    <IonLabel className="ion-text-wrap">
-                                        <h3>{d.proyecto || d.titulo}</h3>
-                                        <IonNote>{relativo(d.created_at)}</IonNote>
-                                    </IonLabel>
-                                    <IonButtons slot="end">
-                                        <IonButton onClick={() => restaurarDocumento(d)}>
-                                            <IonIcon slot="start" icon={refreshOutline} />
-                                            Restaurar
+                                    <IonLabel className="ion-text-wrap">Aún no tienes proyectos calculados.</IonLabel>
+                                </IonItem>
+                            </IonList>
+                        ) : (
+                            <IonList inset>
+                                <IonListHeader>
+                                    <IonLabel>Proyectos calculados</IonLabel>
+                                    {paginaProyectos.items.length > 0 && (
+                                        <IonButton onClick={() => selProyectos.alternarTodos(paginaProyectos.items.map((p) => p.id))}>
+                                            <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                            {selProyectos.cantidad === paginaProyectos.items.length ? 'Ninguno' : 'Todos'}
                                         </IonButton>
-                                        <IonButton color="danger"
-                                                   onClick={() => borrarDocumentoParaSiempre(d)}>
+                                    )}
+                                    <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                        <IonIcon slot="start" icon={eyeOffOutline} />
+                                        Eliminados
+                                    </IonButton>
+                                </IonListHeader>
+                                {paginaProyectos.items.map((p, i) => (
+                                    <IonItem key={p.id} className="lq-enter" lines={i === proyectos.length - 1 ? 'none' : 'full'}>
+                                        <IonCheckbox
+                                            slot="start"
+                                            checked={selProyectos.estaMarcado(p.id)}
+                                            onIonChange={() => selProyectos.alternar(p.id)}
+                                            aria-label={`Seleccionar ${p.nombre_proyecto}`}
+                                        />
+                                        <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
+                                        <IonLabel>
+                                            <h3>{p.nombre_proyecto}</h3>
+                                            <IonNote>{relativo(p.created_at)}</IonNote>
+                                        </IonLabel>
+                                        <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
+                                            <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
+                                        </IonChip>
+                                        <IonButton
+                                            slot="end"
+                                            fill="clear"
+                                            className="mr-accion-icono mr-accion-icono--neutral"
+                                            onClick={() => generarDocumento(p)}
+                                            disabled={generando === p.id}
+                                            aria-label={generando === p.id
+                                                ? `Generando el documento de ${p.nombre_proyecto}`
+                                                : `Generar documento de ${p.nombre_proyecto}`}
+                                        >
+                                            {/* El botón se desactiva mientras dura la
+                                                generación: sin eso, dos toques seguidos
+                                                encolan dos tareas y salen dos PDF
+                                                idénticos con distinta marca de tiempo.
+                                                El reloj de arena GIRA (.mr-generando):
+                                                un glifo distinto y quieto se leía como
+                                                un icono roto, no como "está trabajando". */}
+                                            <IonIcon
+                                                slot="icon-only"
+                                                icon={generando === p.id ? hourglassOutline : downloadOutline}
+                                                className={generando === p.id ? 'mr-generando' : undefined}
+                                            />
+                                        </IonButton>
+                                        <IonButton
+                                            slot="end"
+                                            fill="clear"
+                                            color="danger"
+                                            className="mr-accion-icono mr-accion-icono--danger"
+                                            onClick={() => eliminarProyectoAccion(p)}
+                                            aria-label={`Eliminar ${p.nombre_proyecto}`}
+                                        >
                                             <IonIcon slot="icon-only" icon={trashOutline} />
                                         </IonButton>
-                                    </IonButtons>
+                                    </IonItem>
+                                ))}
+                                <Paginador
+                                    meta={paginaProyectos.meta}
+                                    onPagina={paginaProyectos.irAPagina}
+                                    etiqueta="proyectos"
+                                />
+                                <BarraSeleccionMasiva
+                                    cantidad={selProyectos.cantidad}
+                                    onCancelar={selProyectos.limpiar}
+                                    acciones={[{
+                                        clave: 'eliminar',
+                                        etiqueta: `Eliminar (${selProyectos.cantidad})`,
+                                        icono: trashOutline,
+                                        color: 'danger',
+                                        onClick: eliminarProyectosMasivo,
+                                    }]}
+                                />
+                            </IonList>
+                        )}
+
+                        {/* Documentos generados: los PDF que el agricultor se lleva.
+                            Van aparte de la lista de proyectos porque son cosas
+                            distintas — un proyecto es el cálculo; el documento es
+                            el archivo, y de un mismo proyecto puede haber varios
+                            (se regenera cuando cambian los precios del catálogo). */}
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Documentos generados</IonLabel>
+                                {!documentosElim && paginaDocumentos.items.length > 0 && (
+                                    <IonButton onClick={() => selDocumentos.alternarTodos(paginaDocumentos.items.map((d) => d.id))}>
+                                        <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                        {selDocumentos.cantidad === paginaDocumentos.items.length ? 'Ninguno' : 'Todos'}
+                                    </IonButton>
+                                )}
+                                <IonButton onClick={() => (documentosElim
+                                    ? setDocumentosElim(null)
+                                    : cargarDocumentosElim())}>
+                                    <IonIcon slot="start" icon={documentosElim ? eyeOutline : eyeOffOutline} />
+                                    {documentosElim ? 'Ocultar' : 'Eliminados'}
+                                </IonButton>
+                            </IonListHeader>
+                            {documentos.length === 0 ? (
+                                <IonItem lines="none">
+                                    <IonIcon slot="start" icon={documentTextOutline} color="medium" />
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>Todavía no has generado ninguno</h3>
+                                        <IonNote>
+                                            Usa el botón de descarga en un proyecto calculado para
+                                            crear su propuesta en PDF.
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            ) : paginaDocumentos.items.map((d, i) => (
+                                <IonItem
+                                    key={d.id}
+                                    className="lq-enter"
+                                    button
+                                    detail={false}
+                                    onClick={() => descargarDocumento(d)}
+                                    lines={i === documentos.length - 1 ? 'none' : 'full'}
+                                >
+                                    <IonCheckbox
+                                        slot="start"
+                                        checked={selDocumentos.estaMarcado(d.id)}
+                                        onIonChange={(e) => { e.stopPropagation(); selDocumentos.alternar(d.id); }}
+                                        onClick={(e) => e.stopPropagation()}
+                                        aria-label={`Seleccionar documento de ${d.proyecto || d.titulo}`}
+                                    />
+                                    <IonIcon slot="start" icon={documentTextOutline} color="primary" />
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>{d.proyecto || d.titulo}</h3>
+                                        <IonNote>
+                                            {relativo(d.created_at)}, {Math.round((d.tamano_bytes || 0) / 1024)} KB
+                                        </IonNote>
+                                    </IonLabel>
+                                    <IonIcon slot="end" icon={downloadOutline} color="medium" />
+                                    {/* stopPropagation: la fila entera descarga al
+                                        pulsarla, así que sin esto eliminar dispararía
+                                        también la descarga del documento. */}
+                                    <IonButton
+                                        slot="end"
+                                        fill="clear"
+                                        color="danger"
+                                        className="mr-accion-icono mr-accion-icono--danger"
+                                        onClick={(ev) => { ev.stopPropagation(); eliminarDocumento(d); }}
+                                        aria-label={`Eliminar documento de ${d.proyecto || d.titulo}`}
+                                    >
+                                        <IonIcon slot="icon-only" icon={trashOutline} />
+                                    </IonButton>
                                 </IonItem>
                             ))}
                             <Paginador
-                                meta={paginaDocumentosElim.meta}
-                                onPagina={paginaDocumentosElim.irAPagina}
-                                etiqueta="documentos eliminados"
+                                meta={paginaDocumentos.meta}
+                                onPagina={paginaDocumentos.irAPagina}
+                                etiqueta="documentos"
                             />
-                        </>
-                    )}
-                </IonList>
+                            {!documentosElim && (
+                                <BarraSeleccionMasiva
+                                    cantidad={selDocumentos.cantidad}
+                                    onCancelar={selDocumentos.limpiar}
+                                    acciones={[{
+                                        clave: 'eliminar',
+                                        etiqueta: `Eliminar (${selDocumentos.cantidad})`,
+                                        icono: trashOutline,
+                                        color: 'danger',
+                                        onClick: eliminarDocumentosMasivo,
+                                    }]}
+                                />
+                            )}
+
+                            {documentosElim && (
+                                <>
+                                    {/* IonItemDivider y no un IonItem con una nota:
+                                        un item se lee como una fila más de la lista
+                                        —parecía contenido saliéndose de la tarjeta— y
+                                        esto es un corte de sección. Es el componente
+                                        que Ionic tiene justo para eso. */}
+                                    <IonItemDivider>
+                                        <IonLabel>Eliminados ({documentosElim.length})</IonLabel>
+                                        {paginaDocumentosElim.items.length > 0 && (
+                                            <IonButton
+                                                slot="end"
+                                                fill="clear"
+                                                onClick={() => selDocumentosElim.alternarTodos(paginaDocumentosElim.items.map((d) => d.id))}
+                                            >
+                                                <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                                {selDocumentosElim.cantidad === paginaDocumentosElim.items.length ? 'Ninguno' : 'Todos'}
+                                            </IonButton>
+                                        )}
+                                    </IonItemDivider>
+                                    {documentosElim.length === 0 && (
+                                        <IonItem lines="none">
+                                            <IonLabel color="medium">Ninguno. Nada que recuperar.</IonLabel>
+                                        </IonItem>
+                                    )}
+                                    {paginaDocumentosElim.items.map((d, i) => (
+                                        <IonItem key={`elim-${d.id}`}
+                                                 className="lq-enter"
+                                                 lines={i === paginaDocumentosElim.items.length - 1 ? 'none' : 'full'}>
+                                            <IonCheckbox
+                                                slot="start"
+                                                checked={selDocumentosElim.estaMarcado(d.id)}
+                                                onIonChange={() => selDocumentosElim.alternar(d.id)}
+                                                aria-label={`Seleccionar documento de ${d.proyecto || d.titulo}`}
+                                            />
+                                            <IonIcon slot="start" icon={documentTextOutline} color="medium" />
+                                            <IonLabel className="ion-text-wrap">
+                                                <h3>{d.proyecto || d.titulo}</h3>
+                                                <IonNote>{relativo(d.created_at)}</IonNote>
+                                            </IonLabel>
+                                            <IonButtons slot="end">
+                                                <IonButton onClick={() => restaurarDocumento(d)}>
+                                                    <IonIcon slot="start" icon={refreshOutline} />
+                                                    Restaurar
+                                                </IonButton>
+                                                <IonButton color="danger"
+                                                           onClick={() => borrarDocumentoParaSiempre(d)}>
+                                                    <IonIcon slot="icon-only" icon={trashOutline} />
+                                                </IonButton>
+                                            </IonButtons>
+                                        </IonItem>
+                                    ))}
+                                    <Paginador
+                                        meta={paginaDocumentosElim.meta}
+                                        onPagina={paginaDocumentosElim.irAPagina}
+                                        etiqueta="documentos eliminados"
+                                    />
+                                    <BarraSeleccionMasiva
+                                        cantidad={selDocumentosElim.cantidad}
+                                        onCancelar={selDocumentosElim.limpiar}
+                                        acciones={[{
+                                            clave: 'permanente',
+                                            etiqueta: `Borrar para siempre (${selDocumentosElim.cantidad})`,
+                                            icono: trashOutline,
+                                            color: 'danger',
+                                            onClick: eliminarDocumentosPermanenteMasivo,
+                                        }]}
+                                    />
+                                </>
+                            )}
+                        </IonList>
+                    </div>
+                )
             )}
 
             {/* Alertas: vista operativa (solo técnico/admin) — parcelas trazadas
