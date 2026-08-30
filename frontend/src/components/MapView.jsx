@@ -2299,15 +2299,41 @@ const MapView = ({
         // de cámara.
         const alCambiarTerreno = () => remuestrear();
 
+        // ── Y cuando de verdad LLEGA la elevación ──────────────────────
+        //
+        // Los reintentos de arriba van por reloj: cinco vueltas de 1.2 s y se
+        // deja de insistir. Con eso, un terreno que tarda más de seis
+        // segundos —renderizado por software, teselas lentas, una ráfaga de
+        // peticiones— llegaba cuando ya nadie lo esperaba, y la vista se
+        // quedaba PELADA hasta que el usuario movía la cámara. Se reportó
+        // así: "si no hago zoom o me muevo se queda pelón".
+        //
+        // Esto no adivina cuándo: escucha a que la fuente de terreno
+        // termine de cargar algo y remuestrea entonces. Dirigido por lo que
+        // pasa, no por un temporizador que puede quedarse corto.
+        //
+        // Con rebote, porque llegan muchas teselas seguidas y cada una
+        // dispara su evento: sin él, un encuadre nuevo lanzaría veinte
+        // remuestreos completos.
+        let reboteTerreno = null;
+        const alLlegarDatos = (e) => {
+            if (e.sourceId !== 'terrain' || !e.isSourceLoaded) return;
+            clearTimeout(reboteTerreno);
+            reboteTerreno = setTimeout(() => { if (!cancelado) remuestrear(); }, 250);
+        };
+
         remuestrear();
         map.on('moveend', alMoveend);
         map.on('terrain', alCambiarTerreno);
+        map.on('sourcedata', alLlegarDatos);
         return () => {
             cancelado = true;
             clearTimeout(reintento);
             clearTimeout(rebote);
+            clearTimeout(reboteTerreno);
             map.off('moveend', alMoveend);
             map.off('terrain', alCambiarTerreno);
+            map.off('sourcedata', alLlegarDatos);
         };
     }, [modo3D, mostrarDosel]);
 

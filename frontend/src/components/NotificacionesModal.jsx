@@ -275,35 +275,6 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                 />
                             ))}
                         </div>
-                        {/* ── Y el resto, en su propia pantalla ──────────
-                            Este panel es para lo RECIENTE: se abre desde la
-                            campana, de pasada, para ver si hay algo nuevo.
-                            Con todo el historial dentro se convertía en una
-                            lista interminable dentro de una hoja, que es el
-                            peor sitio para buscar algo.
-
-                            Lo demás vive en /notificaciones, que es una
-                            pantalla de verdad y pagina de diez en diez.
-
-                            SIEMPRE visible, no solo al pasar del tope: este
-                            botón es el ÚNICO camino a /notificaciones (no
-                            hay pestaña ni enlace en ninguna otra parte), así
-                            que con cuatro documentos o menos la pantalla no
-                            existía para el usuario. Un acceso que aparece y
-                            desaparece según cuántas filas haya no se aprende
-                            nunca. */}
-                        <IonButton
-                            expand="block"
-                            fill="clear"
-                            className="avisos__ver-todas"
-                            onClick={() => {
-                                onDidDismiss();
-                                router.push('/notificaciones', 'forward');
-                            }}
-                        >
-                            Ver todas las notificaciones
-                            <IonIcon slot="end" icon={chevronForwardOutline} />
-                        </IonButton>
                     </>
                 )}
 
@@ -332,6 +303,36 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                         </IonNote>
                     </div>
                 )}
+
+                {/* ── El historial, en su propia pantalla ─────────────────
+                    Este panel es para lo RECIENTE: se abre desde la campana,
+                    de pasada, para ver si hay algo nuevo. Con todo dentro se
+                    convertía en una lista interminable metida en una hoja,
+                    que es el peor sitio para buscar algo. Lo demás vive en
+                    /notificaciones, que es una pantalla de verdad y pagina
+                    de diez en diez.
+
+                    Va SUELTO al final del panel, no dentro de la sección de
+                    Reportes ni condicionado a cuántos haya. Es la salida DEL
+                    PANEL —lleva a Notificaciones, no a los reportes—, y
+                    colgarlo de `reportes.length` lo hacía desaparecer justo
+                    cuando más falta hace: sin reportes a la vista, este botón
+                    es el único camino que existe a esa pantalla (no hay
+                    pestaña ni enlace en ninguna otra parte). Un acceso que
+                    aparece y desaparece según cuántas filas haya no se
+                    aprende nunca. */}
+                <IonButton
+                    expand="block"
+                    fill="clear"
+                    className="avisos__ver-todas"
+                    onClick={() => {
+                        onDidDismiss();
+                        router.push('/notificaciones', 'forward');
+                    }}
+                >
+                    Ver todas las notificaciones
+                    <IonIcon slot="end" icon={chevronForwardOutline} />
+                </IonButton>
             </IonContent>
         </IonModal>
     );
