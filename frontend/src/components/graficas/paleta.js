@@ -80,3 +80,22 @@ export function colorEstado(estado, oscuro = false) {
   if (!par) return oscuro ? COLOR_RESTO_OSCURO : COLOR_RESTO_CLARO;
   return oscuro ? par.oscuro : par.claro;
 }
+
+// ── El riego sobre el mapa ──────────────────────────────────────────────────
+// Los sectores de riego son una serie categórica más ("estos se riegan
+// juntos"), así que salen de la MISMA paleta validada y no de una lista de
+// hexadecimales escrita a mano en MapView, que es lo que había. Se exporta
+// con su propio nombre porque el consumidor es un mapa y no una gráfica: al
+// leerlo así queda claro que cambiar la paleta cambia también el mapa.
+//
+// El fondo aquí no es una superficie de interfaz sino una FOTO aérea, donde
+// ningún color aguanta solo. El contraste lo pone el halo claro que llevan
+// las líneas y los sprites (`spritesRiego.js`), no la saturación del tono.
+export const COLORES_SECTOR = PALETA_CLARA;
+
+// Halo y tinta de los sprites del riego. Tokens y no literales sueltos: son
+// los mismos dos valores en el canvas de los sprites y en el borde de las
+// líneas, y tenían que moverse juntos.
+export const RIEGO_HALO = '#FFFFFF';
+export const RIEGO_AGUA = '#0094A4';   // el turquesa de la paleta
+export const RIEGO_TINTA = '#243330';

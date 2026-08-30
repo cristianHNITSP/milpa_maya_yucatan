@@ -141,20 +141,40 @@ const RiegoMedidoPanel = ({ parcela, onGuardado }) => {
                             </IonNote>
                         </IonLabel>
                     </IonItem>
-                    <IonRadioGroup
-                        value={textura}
-                        onIonChange={(e) => setTextura(e.detail.value)}
-                    >
-                        {texturas.map((t) => (
-                            <IonItem key={t.id}>
-                                <IonRadio slot="start" value={t.id} />
-                                <IonLabel className="ion-text-wrap">
-                                    <h3>{t.nombre}</h3>
-                                    <IonNote>{t.como_se_reconoce}</IonNote>
-                                </IonLabel>
-                            </IonItem>
-                        ))}
-                    </IonRadioGroup>
+                    {/* El grupo NO se monta hasta tener la lista.
+                        `ion-radio-group` reparte su `value` entre los
+                        radios que existen EN ESE MOMENTO, y las texturas
+                        llegan del catálogo por red: montándolo vacío, los
+                        radios aparecían después y ninguno quedaba marcado.
+                        El síntoma era que el suelo ya elegido —la 753 lo
+                        tiene guardado— salía en blanco cada vez que se
+                        abría la pantalla, y había que volver a elegirlo.
+
+                        La `key` incluye la textura guardada para que el
+                        grupo también se rehaga si el dato llega DESPUÉS que
+                        la lista, que es el mismo caso al revés. */}
+                    {texturas.length === 0 ? (
+                        <IonItem lines="none">
+                            <IonSpinner name="dots" slot="start" />
+                            <IonNote>Cargando los tipos de suelo…</IonNote>
+                        </IonItem>
+                    ) : (
+                        <IonRadioGroup
+                            key={`suelo-${texturas.length}-${textura ?? 'sin'}`}
+                            value={textura}
+                            onIonChange={(e) => setTextura(e.detail.value)}
+                        >
+                            {texturas.map((t) => (
+                                <IonItem key={t.id}>
+                                    <IonRadio slot="start" value={t.id} />
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>{t.nombre}</h3>
+                                        <IonNote>{t.como_se_reconoce}</IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            ))}
+                        </IonRadioGroup>
+                    )}
 
                     {/* Lo que se va a usar, dicho con todas sus letras: es una
                         estimación, y de dónde sale cada mitad. */}
@@ -163,10 +183,20 @@ const RiegoMedidoPanel = ({ parcela, onGuardado }) => {
                             <IonIcon slot="start" icon={checkmarkCircleOutline} color="success" />
                             <IonLabel className="ion-text-wrap">
                                 <p>
+                                    {/* Nunca un guion como "sin dato": §3.1
+                                        del sistema de diseño lo prohíbe. Si
+                                        falta la cifra se dice que falta. */}
                                     Con eso el cálculo usa mangueras cada{' '}
-                                    <strong>{sepSugerida ?? '—'} m</strong> y una
-                                    franja mojada de{' '}
-                                    <strong>{anchoSugerido ?? '—'} m</strong>
+                                    <strong>
+                                        {sepSugerida != null
+                                            ? `${sepSugerida} m`
+                                            : 'la separación de tu cultivo'}
+                                    </strong> y una franja mojada de{' '}
+                                    <strong>
+                                        {anchoSugerido != null
+                                            ? `${anchoSugerido} m`
+                                            : 'la que dé tu tipo de suelo'}
+                                    </strong>
                                     {fw != null && <> — se riega el <strong>{Math.round(fw * 100)} %</strong> de la superficie</>}.
                                 </p>
                                 <IonNote>

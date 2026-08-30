@@ -9,6 +9,7 @@ import { fuentePmtilesLocal, fuentePmtilesCombo, fuentePmtilesRemota, registrarP
 import {
     registrarSpritesRiego, quitarSpritesRiego,
 } from '../utils/spritesRiego';
+import { COLORES_SECTOR, RIEGO_HALO } from './graficas/paleta';
 import { edificiosUrl, callesUrl, aguaUrl, humedalUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
 import { registrarProtocoloHibrido, HYBRID_DEM_TILES } from '../utils/relieveHybrid';
 import { registrarProtocoloDoselColor, doselColorTiles } from '../utils/dosel';
@@ -3077,7 +3078,8 @@ const MapView = ({
         const map = mapRef.current;
         if (!map) return;
 
-        const IDS = ['riego-lineas', 'riego-gotas', 'riego-emisores', 'riego-equipo'];
+        const IDS = ['riego-lineas-halo', 'riego-lineas', 'riego-gotas', 'riego-emisores-lejos',
+                     'riego-emisores', 'riego-equipo'];
         const quitar = () => {
             // El mapa puede haberse ido ya (contexto WebGL perdido, desmontaje):
             // tocarle capas entonces lanza y tumba el componente. Ver `mapaVivo`.
@@ -3108,15 +3110,32 @@ const MapView = ({
             refrescar('riego-equipo-src', equipo);
             if (yaEstaba) { map.triggerRepaint(); return; }
 
-            // Un color por sector, ciclando. No es una paleta de datos: es
-            // "estos van juntos", y con seis o siete sectores lo único que
-            // importa es que dos vecinos no coincidan.
+            // Un color por sector, ciclando: "estos van juntos". Los tonos
+            // salen de la paleta validada del proyecto y no de una lista
+            // escrita aquí a mano — es una serie categórica como cualquier
+            // otra, y tenerla en dos sitios garantizaba que se separaran.
             const COLOR_SECTOR = [
-                'match', ['%', ['get', 'sector'], 6],
-                0, '#0E5E63', 1, '#B8791C', 2, '#4FA8D8',
-                3, '#7A9E3F', 4, '#A4361F', '#6E7877',
+                'match', ['%', ['get', 'sector'], COLORES_SECTOR.length],
+                ...COLORES_SECTOR.flatMap((c, i) => [i, c]).slice(0, -2),
+                COLORES_SECTOR[COLORES_SECTOR.length - 1],
             ];
 
+            // El HALO de las mangueras, debajo de ellas. Misma razón que el
+            // de los sprites: sobre foto aérea una línea de color se pierde
+            // en cuanto pasa por encima de un tono parecido, y las de goteo
+            // pasan por toda la parcela. Una línea clara más ancha por
+            // debajo las despega del suelo sea cual sea el suelo.
+            map.addLayer({
+                id: 'riego-lineas-halo', type: 'line', source: 'riego-trazado',
+                filter: ['==', ['geometry-type'], 'LineString'],
+                paint: {
+                    'line-color': RIEGO_HALO,
+                    'line-width': ['interpolate', ['linear'], ['zoom'],
+                                   14, 3.0, 18, 5.4],
+                    'line-opacity': 0.55,
+                    'line-blur': 0.5,
+                },
+            });
             map.addLayer({
                 id: 'riego-lineas', type: 'line', source: 'riego-trazado',
                 filter: ['==', ['geometry-type'], 'LineString'],
@@ -3157,6 +3176,15 @@ const MapView = ({
                     // Se apoya SOBRE la línea en vez de partirla por la
                     // mitad.
                     'icon-anchor': 'bottom',
+                    // ELEVADO sobre el relieve.
+                    //
+                    // Sin esto MapLibre coloca el símbolo a cota CERO y el
+                    // terreno 3D se lo traga: en una loma la pieza queda
+                    // enterrada y solo asoma en los llanos, que es lo que
+                    // se veía —aspersores que aparecían y desaparecían
+                    // según por dónde cayeran—. `symbol-z-elevate` lo sube
+                    // a la altura del suelo bajo su punto.
+                    'symbol-z-elevate': true,
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
             });
@@ -3190,6 +3218,15 @@ const MapView = ({
                     'icon-pitch-alignment': 'viewport',
                     'icon-rotation-alignment': 'viewport',
                     'icon-anchor': 'bottom',
+                    // ELEVADO sobre el relieve.
+                    //
+                    // Sin esto MapLibre coloca el símbolo a cota CERO y el
+                    // terreno 3D se lo traga: en una loma la pieza queda
+                    // enterrada y solo asoma en los llanos, que es lo que
+                    // se veía —aspersores que aparecían y desaparecían
+                    // según por dónde cayeran—. `symbol-z-elevate` lo sube
+                    // a la altura del suelo bajo su punto.
+                    'symbol-z-elevate': true,
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
             });
@@ -3209,6 +3246,15 @@ const MapView = ({
                     'icon-pitch-alignment': 'viewport',
                     'icon-rotation-alignment': 'viewport',
                     'icon-anchor': 'bottom',
+                    // ELEVADO sobre el relieve.
+                    //
+                    // Sin esto MapLibre coloca el símbolo a cota CERO y el
+                    // terreno 3D se lo traga: en una loma la pieza queda
+                    // enterrada y solo asoma en los llanos, que es lo que
+                    // se veía —aspersores que aparecían y desaparecían
+                    // según por dónde cayeran—. `symbol-z-elevate` lo sube
+                    // a la altura del suelo bajo su punto.
+                    'symbol-z-elevate': true,
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
             });
@@ -3225,6 +3271,9 @@ const MapView = ({
                     'icon-pitch-alignment': 'viewport',
                     'icon-rotation-alignment': 'viewport',
                     'icon-anchor': 'bottom',
+                    // Ver la nota de `symbol-z-elevate` en las capas de
+                    // emisores: sin esto el equipo se hunde en el terreno.
+                    'symbol-z-elevate': true,
                     // El equipo NO se oculta al chocar: es una pieza sola de
                     // cada tipo y esconderla dejaría el sistema incompleto en
                     // pantalla sin que nada lo dijera.
@@ -3262,11 +3311,27 @@ const MapView = ({
         };
 
         cuandoEstiloUsable(map, pintar);
-        return () => {
-            if (!mapaVivo(map)) return;
-            quitarSpritesRiego(map);
-        };
+        // SIN limpieza de sprites aquí. La había, y era la causa de que la
+        // bomba y los paneles no salieran:
+        //
+        //   1. este efecto depende de `trazadoRiego`, que cambia en cuanto
+        //      llega la propuesta;
+        //   2. React corre la limpieza del render anterior ANTES del efecto
+        //      nuevo, así que las imágenes se borraban;
+        //   3. `pintar` no las repone en el acto — va dentro de
+        //      `cuandoEstiloUsable`, que espera al estilo.
+        //
+        // Entre 2 y 3 quedaban las capas apuntando a imágenes inexistentes,
+        // y una capa `symbol` sin su imagen no dibuja NADA ni se queja. Los
+        // sprites se registran por estilo y solo se retiran al desmontar,
+        // que es lo que hace el efecto de abajo.
     }, [trazadoRiego, rotularEquipo]);
+
+    // Los sprites viven mientras viva el mapa. Ver la nota de arriba.
+    useEffect(() => () => {
+        const map = mapRef.current;
+        if (mapaVivo(map)) quitarSpritesRiego(map);
+    }, []);
 
     // Ver comentario junto a la prop `bloqueado`: apaga los manejadores de
     // interacción (no el mapa completo — sigue pudiendo hacer zoom con los

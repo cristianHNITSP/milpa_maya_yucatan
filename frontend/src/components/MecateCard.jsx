@@ -442,6 +442,11 @@ const MecateCard = ({ parcela }) => {
                 parcela={parcela}
                 isOpen={detalleAbierto}
                 onDidDismiss={() => setDetalleAbierto(false)}
+                // El MISMO editar del menú de tres puntos, confirmación
+                // incluida. Estando dentro del detalle —que es donde se ve
+                // lo que hay que cambiar— había que cerrar, buscar la
+                // tarjeta y abrir el menú para llegar a él.
+                onEditar={() => { setDetalleAbierto(false); editar(); }}
             />
         </IonCard>
     );

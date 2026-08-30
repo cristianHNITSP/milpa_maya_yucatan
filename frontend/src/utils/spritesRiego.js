@@ -26,6 +26,8 @@
 //     fotograma. La sectorización se sigue leyendo por color, que es la
 //     información; el movimiento solo la subraya.
 
+import { RIEGO_AGUA, RIEGO_HALO, RIEGO_TINTA } from '../components/graficas/paleta';
+
 // Lienzo de cada sprite, en píxeles.
 //
 // Eran 48, y con `icon-size` subido para que las piezas se distingan (hasta
@@ -72,6 +74,21 @@ function spriteAnimado(mapa, id, pintar, { duracionMs = 1200 } = {}) {
             // alguien va a olvidar en el séptimo.
             ctx.save();
             ctx.scale(TAM / LADO_BASE, TAM / LADO_BASE);
+            // HALO antes del dibujo. El fondo de este mapa es una foto
+            // aérea: verde, ocre y sombra, todo a la vez y distinto en cada
+            // parcela. Ningún tono aguanta ahí por sí solo —de ahí el
+            // "las mangueras y aspersores no se ven"—, así que el contraste
+            // lo pone un contorno claro y no un color más saturado, que es
+            // además lo que pide el sistema de diseño (mate, nunca
+            // saturado directo).
+            //
+            // Tres pasadas: la sombra de canvas es suave y una sola deja un
+            // halo que se pierde al reducir el icono. La cuarta pasada va
+            // sin sombra para que el dibujo quede nítido encima de su halo.
+            ctx.shadowColor = RIEGO_HALO;
+            ctx.shadowBlur = 4;
+            for (let i = 0; i < 3; i += 1) pintar(ctx, t);
+            ctx.shadowBlur = 0;
             pintar(ctx, t);
             ctx.restore();
             this.data = ctx.getImageData(0, 0, TAM, TAM).data;
@@ -84,13 +101,23 @@ function spriteAnimado(mapa, id, pintar, { duracionMs = 1200 } = {}) {
 }
 
 // ── Los dibujos ─────────────────────────────────────────────────────────────
+//
+// TODAS las coordenadas de aquí abajo van en el lienzo de LADO_BASE (48), no
+// en el de TAM. `render()` escala el contexto antes de llamarlas, así que un
+// `TAM / 2` aquí valdría el doble de lo que debe y el dibujo se saldría por
+// abajo y por la derecha — que es exactamente lo que pasó al agrandar el
+// raster: las gotas se convirtieron en barras azules cortadas y los emisores
+// en cuadraditos sueltos por el suelo.
+//
 // Silueta sólida y no línea de un píxel: al tamaño real de un sprite sobre el
 // mapa un trazo delgado se difumina en un borrón sin forma (la misma lección
 // de poiIconos.js). Se dibujan en gris azulado neutro y el COLOR de sector lo
 // pone la capa con `icon-color`, para no hornear una paleta en el pixel.
 
-const TINTA = '#0E5E63';
-const AGUA = '#4FA8D8';
+// Los colores NO viven aquí: son los de la paleta validada del proyecto, la
+// misma que pinta los sectores en el mapa (`components/graficas/paleta.js`).
+const TINTA = RIEGO_TINTA;
+const AGUA = RIEGO_AGUA;
 
 function gota(ctx, t) {
     // Cae y se desvanece: el ciclo entero es una gota, no una lluvia.
@@ -98,17 +125,17 @@ function gota(ctx, t) {
     ctx.globalAlpha = 1 - t * 0.85;
     ctx.fillStyle = AGUA;
     ctx.beginPath();
-    ctx.ellipse(TAM / 2, y, 4, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(LADO_BASE / 2, y, 4, 6, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
     // El emisor, fijo arriba.
     ctx.fillStyle = TINTA;
-    ctx.fillRect(TAM / 2 - 7, 8, 14, 6);
+    ctx.fillRect(LADO_BASE / 2 - 7, 8, 14, 6);
 }
 
 function abanico(ctx, t) {
     // Barre de lado a lado, como un aspersor de impacto de verdad.
-    const centro = TAM / 2;
+    const centro = LADO_BASE / 2;
     const ang = -Math.PI / 2 + Math.sin(t * Math.PI * 2) * 1.1;
     ctx.strokeStyle = AGUA;
     ctx.lineWidth = 3;
@@ -152,7 +179,7 @@ const DIBUJOS = {
     'riego-panel': {
         pintar: estatico((ctx) => {
             ctx.save();
-            ctx.translate(TAM / 2, TAM / 2);
+            ctx.translate(LADO_BASE / 2, LADO_BASE / 2);
             ctx.rotate(-0.26);            // los 15° de inclinación del arreglo
             rect(ctx, -18, -11, 36, 22, TINTA);
             ctx.strokeStyle = AGUA;
