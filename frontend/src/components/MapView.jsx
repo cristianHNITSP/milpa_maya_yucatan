@@ -1118,6 +1118,11 @@ const NOMBRE_PIEZA = {
     controlador: 'Controlador',
     panel: 'Panel solar',
     estructura: 'Estructura',
+    cinta: 'Gotero',
+    aspersor: 'Aspersor',
+    cable_cc: 'Cable de los paneles al controlador',
+    cable_bomba: 'Cable del controlador a la bomba',
+    tuberia: 'Tubería: el agua al terreno',
 };
 
 const cuandoEstiloUsable = (map, fn) => {
@@ -3245,6 +3250,7 @@ const MapView = ({
         if (!map) return;
 
         const IDS = ['riego-lineas-halo', 'riego-lineas',
+                     'riego-zona-equipo', 'riego-zona-equipo-filo',
                      'riego-cableado-halo', 'riego-cableado', 'riego-tuberia',
                      'riego-gotas-lejos', 'riego-gotas', 'riego-emisores-lejos',
                      'riego-emisores', 'riego-equipo'];
@@ -3341,10 +3347,12 @@ const MapView = ({
                 filter: ['==', ['geometry-type'], 'LineString'],
                 layout: {
                     'icon-image': 'riego-cinta',
-                    // UNA por línea, en su centro.
+                    // UNA por línea, en su centro, y GRANDE: es la única
+                    // marca que dice "esta tira se riega por goteo", así que
+                    // tiene que verse. A 0.7 quedaba como una mota.
                     'symbol-placement': 'line-center',
                     'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  14, 0.7, 18, 1.1],
+                                  14, 1.1, 18, 1.7],
                     'icon-allow-overlap': false,
                     'icon-padding': 12,
                     'icon-pitch-alignment': 'viewport',
@@ -3364,16 +3372,28 @@ const MapView = ({
                     // entre goteros, a cada zoom. Los pasos salen de que
                     // el tamaño de un píxel se DUPLICA por cada nivel de
                     // zoom: basta con dar dos y dejar que interpole.
-                    'symbol-spacing': ['interpolate', ['exponential', 2],
-                                       ['zoom'], 18, 18, 22, 288],
+                    // La distancia REAL entre goteros, pero nunca por
+                    // debajo de lo que se puede mirar.
+                    //
+                    // Un gotero va cada 30 cm, y a z18 eso son 18 px: los
+                    // iconos se pisaban unos con otros y la tira se leía
+                    // como una mancha. Con el suelo de 34 px, de lejos cada
+                    // marca representa VARIOS goteros —van agrupados, que es
+                    // lo que se pidió— y al acercarse la escala real supera
+                    // ese suelo y cada marca vuelve a ser un gotero, en su
+                    // sitio exacto. La geometría no se toca: lo que cambia
+                    // es cada cuántos se dibuja uno.
+                    'symbol-spacing': ['max',
+                                       ['interpolate', ['exponential', 2],
+                                        ['zoom'], 18, 18, 22, 288],
+                                       34],
                     // Grandes y sin esconderse: aquí se está mirando dónde
                     // cae cada gotero.
-                    // Contenido: son MUCHOS y muy juntos —un gotero cada
-                    // 30 cm—, así que agrandarlos los convierte en una
-                    // pared. Lo que tiene que leerse es la fila, no cada
-                    // pieza.
+                    // Ya no hace falta contenerlos: con el suelo de
+                    // separación de arriba no se amontonan, así que pueden
+                    // tener el tamaño con el que de verdad se ven.
                     'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  18, 0.7, 21, 1.15],
+                                  18, 1.0, 21, 1.7],
                     'icon-allow-overlap': true,
                     'icon-ignore-placement': true,
                     // DE PIE, no tumbadas sobre el terreno: sin esto el
@@ -3449,6 +3469,36 @@ const MapView = ({
             // calculos/trazado.py::sprites_equipo): dibujarlas aquí sería
             // repetir el reparto de las piezas y que las dos copias se
             // separaran con el primer cambio.
+            // ── La ZONA del equipo, debajo de todo ─────────────────────
+            //
+            // Un recinto que envuelve la bomba, el controlador y los
+            // paneles. En el mapa, la instalación queda junto a los mecates
+            // y no había nada que dijera cuál es cuál: se pidió que la
+            // distinción fuera evidente para el agricultor, y en un plano de
+            // verdad esa distinción se dibuja.
+            //
+            // Discontinuo y sin relleno fuerte: marca un área reservada, no
+            // una superficie de cultivo — que es justo lo contrario de lo
+            // que dicen los rellenos de los mecates.
+            map.addLayer({
+                id: 'riego-zona-equipo', type: 'fill', source: 'riego-equipo-src',
+                filter: ['==', ['get', 'tipo'], 'zona_equipo'],
+                paint: {
+                    'fill-color': RIEGO_TINTA,
+                    'fill-opacity': 0.14,
+                },
+            });
+            map.addLayer({
+                id: 'riego-zona-equipo-filo', type: 'line', source: 'riego-equipo-src',
+                filter: ['==', ['get', 'tipo'], 'zona_equipo'],
+                paint: {
+                    'line-color': RIEGO_TINTA,
+                    'line-width': 1.6,
+                    'line-dasharray': [3, 2.5],
+                    'line-opacity': 0.75,
+                },
+            });
+
             // El halo va DEBAJO: un trazo oscuro sobre la foto del terreno se
             // pierde, y con el filo claro se lee sobre cualquier fondo. Es el
             // mismo recurso que usan las líneas de riego.
@@ -3529,7 +3579,71 @@ const MapView = ({
             map.triggerRepaint();
         };
 
-        cuandoEstiloUsable(map, pintar);
+        // ── Qué es esto: al pasar por encima y al tocar ────────────────
+        //
+        // Los sprites dicen dónde va cada pieza y qué forma tiene, pero no
+        // cómo se llama. Con la leyenda debajo ya se puede deducir; poder
+        // preguntárselo a una pieza concreta es más directo, sobre todo con
+        // varias juntas en la esquina del equipo.
+        //
+        // Se pone en un `Popup` de MapLibre y no en un `title` del HTML
+        // porque el mapa es un LIENZO: no hay un elemento por sprite al que
+        // colgarle nada.
+        //
+        // Y con soporte táctil, que es donde más falta hace: en un teléfono
+        // no hay "pasar por encima", así que el toque sirve de pregunta. Se
+        // usa `click` en vez de `touchstart` para no disparar el globo
+        // mientras se arrastra el mapa.
+        const CAPAS_PIEZA = ['riego-equipo', 'riego-emisores',
+                             'riego-emisores-lejos', 'riego-gotas',
+                             'riego-gotas-lejos', 'riego-tuberia',
+                             'riego-cableado'];
+        const globo = new maplibregl.Popup({
+            closeButton: false,
+            closeOnClick: false,
+            offset: 14,
+            className: 'globo-pieza',
+        });
+
+        const nombrar = (e) => {
+            const f = e.features?.[0];
+            if (!f) return;
+            const tipo = f.properties?.tipo;
+            const nombre = NOMBRE_PIEZA[tipo] ?? tipo;
+            if (!nombre) return;
+            // El modelo concreto cuando lo hay: "Bomba · Shakti 1 HP" dice
+            // más que "Bomba" a quien va a comprarla.
+            const etiqueta = f.properties?.etiqueta;
+            const texto = etiqueta && etiqueta !== nombre
+                ? `${nombre} · ${etiqueta}` : nombre;
+            globo.setLngLat(e.lngLat).setText(texto).addTo(map);
+            map.getCanvas().style.cursor = 'pointer';
+        };
+        const soltar = () => {
+            globo.remove();
+            map.getCanvas().style.cursor = '';
+        };
+
+        const conCapas = () => {
+            for (const capa of CAPAS_PIEZA) {
+                if (!map.getLayer(capa)) continue;
+                map.on('mouseenter', capa, nombrar);
+                map.on('mousemove', capa, nombrar);
+                map.on('mouseleave', capa, soltar);
+                map.on('click', capa, nombrar);
+            }
+        };
+        const sinCapas = () => {
+            for (const capa of CAPAS_PIEZA) {
+                map.off('mouseenter', capa, nombrar);
+                map.off('mousemove', capa, nombrar);
+                map.off('mouseleave', capa, soltar);
+                map.off('click', capa, nombrar);
+            }
+            soltar();
+        };
+
+        cuandoEstiloUsable(map, () => { pintar(); conCapas(); });
 
         // ── Que la animación NO se pare ────────────────────────────────
         //
@@ -3574,7 +3688,11 @@ const MapView = ({
         // y una capa `symbol` sin su imagen no dibuja NADA ni se queja. Los
         // sprites se registran por estilo y solo se retiran al desmontar,
         // que es lo que hace el efecto de abajo.
-        return () => { vivo = false; cancelAnimationFrame(latido); };
+        return () => {
+            vivo = false;
+            cancelAnimationFrame(latido);
+            if (mapaVivo(map)) sinCapas();
+        };
     }, [trazadoRiego]);
 
     // Los sprites viven mientras viva el mapa. Ver la nota de arriba.
