@@ -3752,81 +3752,20 @@ const MapView = ({
         // miniatura y no un mapa.
         if (!interactive) return;
 
+        // `dragRotate` entra en la lista, y con eso basta para mover el
+        // ángulo: MapLibre lo asigna al BOTÓN DERECHO —"clicking and dragging
+        // the cursor while holding the right mouse button or ctrl key", su
+        // propia documentación—, que es el reparto de siempre: el izquierdo
+        // desplaza el mapa, el derecho lo gira e inclina.
+        //
+        // Hubo aquí un gesto propio con Mayúsculas, escrito creyendo que el
+        // botón derecho no bastaba. Sí basta, así que sobra: un atajo de más
+        // para algo que ya se puede hacer solo estorba, porque hay que
+        // aprenderlo y porque es una pieza más que mantener.
         const handlers = [map.dragPan, map.scrollZoom, map.dragRotate, map.touchZoomRotate, map.doubleClickZoom, map.keyboard];
         handlers.forEach((h) => (bloqueado ? h.disable() : h.enable()));
     }, [bloqueado, interactive]);
 
-    // ── Inclinar y girar con MAYÚSCULAS y arrastrar ────────────────────────
-    //
-    // MapLibre trae dos formas: el botón derecho, y Ctrl con el izquierdo.
-    // Las dos son incómodas en un portátil — el botón derecho de un panel
-    // táctil pide un gesto de dos dedos que además abre menús, y Ctrl con
-    // arrastre es una postura de dos manos. Y este mapa va INCLINADO: mirar
-    // el terreno desde otro ángulo no es un extra, es lo que deja ver el
-    // relieve de la parcela.
-    //
-    // Se implementa a mano y no reutilizando `dragRotate` porque ese solo
-    // atiende al botón derecho y a Ctrl —comprobado en el código de
-    // MapLibre—, y a Mayúsculas le tiene asignado el zoom por recuadro. No
-    // hay forma de reasignarlo desde fuera, así que se mueve la cámara
-    // directamente: horizontal gira, vertical inclina.
-    //
-    // El zoom por recuadro se apaga mientras dura el gesto para que no
-    // dibuje su rectángulo encima, y se repone al soltar.
-    useEffect(() => {
-        const map = mapRef.current;
-        if (!map || !interactive) return undefined;
-
-        // Grados por píxel arrastrado. Bajos a propósito: es un ajuste fino
-        // de la vista, no un volantazo.
-        const GIRO = 0.35;
-        const INCLINACION = 0.4;
-
-        let ultimo = null;
-
-        const alPulsar = (e) => {
-            if (bloqueado || !e.originalEvent?.shiftKey) return;
-            ultimo = e.point;
-            map.boxZoom.disable();
-            map.dragPan.disable();
-            // Que el gesto no llegue también al pincel de mecates.
-            e.preventDefault?.();
-        };
-
-        const alMover = (e) => {
-            if (!ultimo) return;
-            const dx = e.point.x - ultimo.x;
-            const dy = e.point.y - ultimo.y;
-            ultimo = e.point;
-            map.setBearing(map.getBearing() - dx * GIRO);
-            // Acotado al rango que admite MapLibre: pasarse deja la cámara
-            // bajo el horizonte y el terreno se ve del revés.
-            const pitch = map.getPitch() + dy * INCLINACION;
-            map.setPitch(Math.max(0, Math.min(85, pitch)));
-        };
-
-        const alSoltar = () => {
-            if (!ultimo) return;
-            ultimo = null;
-            map.boxZoom.enable();
-            if (!bloqueado) map.dragPan.enable();
-        };
-
-        map.on('mousedown', alPulsar);
-        map.on('mousemove', alMover);
-        map.on('mouseup', alSoltar);
-        // Soltar fuera del lienzo cuenta como soltar: si no, la cámara se
-        // quedaba pegada al ratón después de salirse.
-        window.addEventListener('mouseup', alSoltar);
-
-        return () => {
-            map.off('mousedown', alPulsar);
-            map.off('mousemove', alMover);
-            map.off('mouseup', alSoltar);
-            window.removeEventListener('mouseup', alSoltar);
-            alSoltar();
-        };
-    }, [interactive, bloqueado]);
 
     // El tema (claro/oscuro) se alterna con la clase .ion-palette-dark en <html>
     // (ThemeContext). Los colores del mapa ya se leyeron de los tokens al
