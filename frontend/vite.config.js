@@ -44,6 +44,29 @@ export default defineConfig({
     // es el caso que antes no había forma de hacer funcionar (allí
     // `localhost:5000` es el propio teléfono, no esta máquina).
     proxy: {
+      // ── Las teselas de elevación, por aquí ──────────────────────────────
+      //
+      // `elevation-tiles-prod.s3.amazonaws.com` responde 200 pero NO manda
+      // `Access-Control-Allow-Origin` —comprobado con y sin cabecera
+      // `Origin`—, y `relieveHybrid.js` las lee con `fetch` para mezclarlas,
+      // que sí exige CORS. Resultado: el navegador bloquea cada tesela, el
+      // modelo de elevación no llega nunca y el mapa se queda en "Cargando
+      // terreno… 0%" con el pan y el zoom desactivados, porque no se
+      // desbloquea hasta que el terreno responde.
+      //
+      // Reenviándolas por Vite, el navegador solo habla con su propio origen
+      // y la cuestión desaparece. Es el mismo remedio que ya se usa con
+      // `/api` y por el mismo motivo.
+      //
+      // El destino sale del entorno como todo lo demás: `VITE_TESELAS_RELIEVE`
+      // apunta a esta ruta y `VITE_RELIEVE_TARGET` dice de dónde traerlas de
+      // verdad, para poder cambiar de proveedor sin tocar código.
+      '/teselas/relieve': {
+        target: process.env.VITE_RELIEVE_TARGET
+          || 'https://elevation-tiles-prod.s3.amazonaws.com',
+        changeOrigin: true,
+        rewrite: (ruta) => ruta.replace(/^\/teselas\/relieve/, '/terrarium'),
+      },
       '/api': {
         target: process.env.VITE_API_TARGET || 'http://localhost:5000',
         changeOrigin: true,
