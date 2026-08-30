@@ -17,7 +17,7 @@ import {
     IonSegment,
     IonSegmentButton,
     IonChip,
-    IonBadge,
+
     IonToggle,
     IonSpinner,
     useIonAlert,
@@ -42,6 +42,7 @@ import {
     alertCircleOutline,
     checkmarkCircleOutline,
     trashOutline,
+    createOutline,
     openOutline,
     callOutline,
 } from 'ionicons/icons';
@@ -52,6 +53,7 @@ import QueEsEsto from './QueEsEsto';
 import { colorDeCultivoId } from '../utils/cultivos';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
 import { etiquetasDeMecates } from '../utils/etiquetasMecates';
+import './MecateDetalleModal.css';
 import { pausarFabrica, reanudarFabrica } from '../utils/miniaturasParcela';
 import { preferenciasMapa, onCambioPreferenciasMapa } from '../utils/preferenciasMapa';
 import { leerVista } from '../utils/vistaMapa';
@@ -112,7 +114,7 @@ const EXPLICACION_ESCENARIO = {
         + 'paneles limpios. Sale más barato, y deja menos margen.',
 };
 
-const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
+const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     const [presentAlert] = useIonAlert();
     // Preferencia GLOBAL (utils/lluviaEstilo.js) — este interruptor prende o
     // apaga la lluvia en TODOS los mini-mapas 3D de la app a la vez (el de
@@ -288,12 +290,32 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
             ],
         });
 
+    // El identificador corto de la parcela, el que se usa al hablar con
+    // soporte. Vive en el ENCABEZADO y no encima del mapa: ahí tapaba el
+    // terreno y competía con los controles.
+    const numeroCorto = String(parcela.id).split('-')[1] ?? parcela.id;
+
     return (
-        <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
+        // A PANTALLA COMPLETA. Con el alto por omisión de Ion el mapa cabía
+        // en 280 px y la ficha quedaba en un canuto con scroll: esta vista
+        // es la de mirar la parcela entera, no un aviso.
+        <IonModal
+            isOpen={isOpen}
+            onDidDismiss={onDidDismiss}
+            className="modal-parcela"
+        >
             <IonHeader>
                 <IonToolbar>
-                    <IonTitle>{parcela.nombre}</IonTitle>
+                    <IonTitle>
+                        {parcela.nombre}
+                        <span className="modal-parcela__numero">#{numeroCorto}</span>
+                    </IonTitle>
                     <IonButtons slot="end">
+                        {onEditar && (
+                            <IonButton onClick={onEditar} aria-label="Editar la parcela">
+                                <IonIcon slot="icon-only" icon={createOutline} />
+                            </IonButton>
+                        )}
                         <IonButton color="danger" onClick={eliminarParcela} aria-label="Eliminar parcela">
                             <IonIcon slot="icon-only" icon={trashOutline} />
                         </IonButton>
@@ -321,7 +343,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                     mirar el trazado de cerca, y `encuadreZoomMax` impide
                     alejarse hasta perder la parcela entre las vecinas —el
                     mismo criterio que ya usa PintorMecates. */}
-                <div style={{ position: 'relative', height: 280 }}>
+                <div className="modal-parcela__mapa">
                     <MapView
                         center={parcela.coords}
                         zoom={17}
@@ -341,8 +363,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                         // cámara si se gira sin querer.
                         navControl
                         encuadrarA={vertices}
-                        encuadrePadding={48}
-                        encuadreZoomMax={19}
+                        // MENOS cerca. Con 19 la parcela llenaba el cuadro
+                        // de borde a borde y no se veía dónde cae: el
+                        // camino de al lado, el lindero, por dónde se
+                        // entra. Se sigue pudiendo acercar a mano hasta el
+                        // detalle del trazado; lo que cambia es dónde
+                        // ABRE.
+                        encuadrePadding={72}
+                        encuadreZoomMax={17.5}
                         // Atado a la parcela: se puede mirar de cerca y
                         // asomarse al borde, no pasear por el estado. Esta
                         // vista existe para mirar ESTA parcela.
@@ -386,9 +414,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss }) => {
                             <IonNote>Cargando el terreno…</IonNote>
                         </div>
                     )}
-                    <div style={{ position: 'absolute', top: 8, right: 8 }}>
-                        <IonBadge color="dark">#{parcela.id.split('-')[1]}</IonBadge>
-                    </div>
                     {/* Lo que el trazado enseña, dicho con palabras: el
                         dibujo se lee de un vistazo pero no dice cuántos
                         turnos de riego son, y eso cambia la faena diaria. */}
