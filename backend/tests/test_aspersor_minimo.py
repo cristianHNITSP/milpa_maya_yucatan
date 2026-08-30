@@ -47,3 +47,34 @@ def test_el_aspersor_de_respaldo_cae_DENTRO_del_mecate():
     puntos = _puntos_de_aspersor(ele, 40.0, LAT)
     assert len(puntos) == 1
     assert ele.contains(puntos[0])
+
+
+def test_cada_pieza_suelta_lleva_SU_aspersor():
+    """Dos mecates del mismo cultivo en esquinas opuestas son DOS piezas.
+
+    La superficie que llega aquí es la unión de las celdas de un cultivo, y
+    esa unión puede tener trozos inconexos. Con un solo punto de respaldo para
+    todo el conjunto, una de las piezas se quedaba sin aspersor y el otro caía
+    en la que tocara — que desde fuera se ve como un aspersor puesto en un
+    sitio cualquiera. Es lo que pasa en la parcela de prueba, que tiene celdas
+    de 5 x 5 m sueltas.
+    """
+    lejos = Polygon([
+        (60 / M_LNG, 60 / M_LAT), (65 / M_LNG, 60 / M_LAT),
+        (65 / M_LNG, 65 / M_LAT), (60 / M_LNG, 65 / M_LAT),
+    ])
+    # `.union` y no `unary_union`: hace lo mismo y no pasa por la ruta de
+    # numpy que en esta versión de shapely no acepta una lista de geometrías.
+    dos = _cuadrado(5).union(lejos)
+    assert dos.geom_type == "MultiPolygon", "las dos piezas deben quedar sueltas"
+
+    puntos = _puntos_de_aspersor(dos, 12.0, LAT)
+    assert len(puntos) == 2
+    for pieza in dos.geoms:
+        assert any(pieza.contains(p) for p in puntos), "cada pieza, su aspersor"
+
+
+def test_una_pieza_con_rejilla_no_gana_aspersores_de_mas():
+    """Lo que ya tiene los suyos se deja en paz."""
+    puntos = _puntos_de_aspersor(_cuadrado(60), 12.0, LAT)
+    assert len(puntos) == 25

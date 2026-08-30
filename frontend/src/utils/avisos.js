@@ -137,6 +137,10 @@ export async function avisoOk(mensaje, accion = null) {
         duration: accion ? DURACION_OK * 2 : DURACION_OK,
         position: 'top',
         color: 'success',
+        // Deslizar hacia arriba lo quita antes de que termine el tiempo —
+        // gesto táctil nativo de Ionic (móvil, tableta y escritorio con
+        // pantalla táctil), sin necesitar un botón cuando no hay `accion`.
+        swipeGesture: 'vertical',
         buttons: accion
             ? [{ text: accion.texto, role: 'info', handler: accion.onClick }]
             : undefined,
@@ -166,6 +170,7 @@ export async function avisoError(
         duration: accion ? DURACION_ERROR * 2 : DURACION_ERROR,
         position: 'top',
         color: 'danger',
+        swipeGesture: 'vertical',
         buttons: [
             ...(accion
                 ? [{ text: accion.texto, role: 'info', handler: accion.onClick }]
@@ -182,6 +187,7 @@ export async function avisoInfo(mensaje) {
         message: mensaje,
         duration: DURACION_OK,
         position: 'top',
+        swipeGesture: 'vertical',
     });
     await t.present();
 }

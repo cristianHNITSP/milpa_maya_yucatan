@@ -83,59 +83,41 @@
     }
 }
 
-/* ── Barras de selección masiva, apiladas y centradas ─────────────────────
-   Reportado con captura: la barra se abría encajada dentro de una sola
-   columna (angosta, descentrada, superpuesta a la fila de abajo) en vez de
-   ocupar el ancho de la pantalla. Pasaba porque vivía DENTRO del `<div>` de
-   su propia columna (necesario para que esa columna siguiera siendo un solo
-   hijo de la grid de `.mr-reportes-columnas` — ver el comentario de esa
-   clase): la barra heredaba el ancho de la columna, no el de la página.
+/* ── Barra(s) de selección masiva, de verdad flotantes ────────────────────
+   Antes vivía DENTRO del contenido con `position: sticky; bottom: 0`, que
+   solo se pega al hacer scroll: con una lista corta (1 proyecto, 1
+   documento) el contenedor no llega a la altura de la pantalla y la barra
+   se queda pegada al final de la lista, con un hueco vacío hasta el borde
+   real de abajo — reportado con captura, dos veces. Ponerle `min-height:
+   100%` al contenedor tampoco lo arregló: ese % no resuelve de forma fiable
+   contra un hijo proyectado dentro del shadow DOM de `ion-content`.
 
-   Aquí las barras de Proyectos y Documentos —que, a diferencia del resto de
-   la app, SÍ pueden estar activas las dos a la vez, una junto a la otra en
-   pantalla— viven en un envoltorio hermano de la grid, no dentro de ninguna
-   columna. Al ser un `<div>` normal hereda `column-span: all` de la regla
-   genérica de `desktop-nav.css`, así que ocupa el ancho completo igual que
-   la propia grid.
+   Ahora es hijo DIRECTO de `ion-content` con `slot="fixed"` (por el prop
+   `fab` de AppLayout — ver MiResumenPage.jsx, `barraFlotante`), el mismo
+   mecanismo que ya usa el FAB de MiParcelasPage.jsx: Ionic la posiciona con
+   `position: absolute` contra el propio `ion-content`, así que queda
+   pegada a su fondo real sin importar cuánto mida el contenido, y sin
+   invadir el raíl de escritorio —que es un hermano de flujo de
+   `ion-content`, no algo que este `absolute` pueda tapar.
 
-   Y es EL ENVOLTORIO el que se pega abajo, no cada barra por su cuenta: dos
-   `position: sticky; bottom: 0` sueltos se resuelven cada uno contra el
-   mismo borde del scroll y acaban superpuestos en el mismo sitio en vez de
-   apilarse. Con el `position: sticky` aquí y las barras en flujo normal
-   dentro (columna, con separación), se apilan solas y solo el conjunto
-   flota. */
+   Proyectos y Documentos —que, a diferencia del resto de la app, SÍ pueden
+   estar seleccionados los dos a la vez, uno junto al otro en pantalla— se
+   apilan dentro de este mismo envoltorio en vez de flotar cada uno por su
+   cuenta. */
 .mr-selecciones-flotantes {
-    position: sticky;
-    bottom: 0;
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: calc(0.75rem + var(--ion-safe-area-bottom, 0px));
     z-index: 10;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
-    /* Empuja el envoltorio hasta el fondo del contenedor de abajo cuando
-       sobra alto (ver `.pagina-columnas:has(.mr-selecciones-flotantes)`).
-       Sin flujo que desbordar el `position: sticky` de arriba no tiene
-       margen para pegarse a ningún sitio y se queda quieto donde cae en el
-       flujo normal — justo detrás de la lista, con un hueco vacío hasta el
-       borde real de la pantalla debajo (reportado con captura: lista de 1
-       proyecto / 1 documento). `margin-top: auto` solo actúa cuando el
-       padre es flex Y sobra espacio; con contenido largo que sí desborda,
-       no tiene efecto y el sticky se comporta como siempre. */
-    margin-top: auto;
 }
 
 .mr-selecciones-flotantes .barra-seleccion {
     position: static;
-}
-
-/* El padre necesita ser flex-column y llegar al fondo real de la pantalla
-   para que el `margin-top: auto` de arriba tenga adónde empujar. Se activa
-   solo cuando esta página mete una barra flotante — así no toca el resto de
-   pantallas que también usan `.pagina-columnas` para su maquetado a varias
-   columnas (Mi Perfil, Administración). */
-.pagina-columnas:has(.mr-selecciones-flotantes) {
-    display: flex;
-    flex-direction: column;
-    min-height: 100%;
+    margin: 0;
 }
 
 /* El nombre de un proyecto LLEVA a su dimensionamiento.

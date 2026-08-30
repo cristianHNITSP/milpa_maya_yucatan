@@ -1257,6 +1257,9 @@ const MapView = ({
     // de su propio tamaño: 0.4 = un 40 % más de caja por cada lado. Ver la
     // nota en el efecto de encuadre.
     encuadreMargen = 0,
+    // Se llama cuando la cámara ya está sobre `encuadrarA`. Lo usa quien
+    // captura el lienzo: antes de esto, lo que se ve no es la parcela.
+    onEncuadrado = null,
     // Insignias flotando sobre cada mecate: qué se siembra y con qué se
     // riega. GeoJSON de puntos con
     // `properties: {color, metodo, sinUsar}` — el icono se hornea de eso.
@@ -3321,6 +3324,11 @@ const MapView = ({
             // debajo las despega del suelo sea cual sea el suelo.
             map.addLayer({
                 id: 'riego-lineas-halo', type: 'line', source: 'riego-trazado',
+                // Desde z18, igual que los goteros de cerca. La vista lejana
+                // enseña UNA gota por tira y nada más: con las cintas
+                // dibujadas debajo se veía un rayado que se comía la única
+                // marca que ahí importa. Dos vistas, cada una con lo suyo.
+                minzoom: 18,
                 filter: ['==', ['geometry-type'], 'LineString'],
                 paint: {
                     'line-color': RIEGO_HALO,
@@ -3332,9 +3340,21 @@ const MapView = ({
             });
             map.addLayer({
                 id: 'riego-lineas', type: 'line', source: 'riego-trazado',
+                // Desde z18, igual que los goteros de cerca. La vista lejana
+                // enseña UNA gota por tira y nada más: con las cintas
+                // dibujadas debajo se veía un rayado que se comía la única
+                // marca que ahí importa. Dos vistas, cada una con lo suyo.
+                minzoom: 18,
                 filter: ['==', ['geometry-type'], 'LineString'],
                 paint: {
-                    'line-color': COLOR_SECTOR,
+                    // El azul del agua, no el color del sector.
+                    //
+                    // Iban del color de su turno de riego, y con eso una
+                    // manguera podía salir naranja, morada o verde: nada en
+                    // el mapa decía "esto es una conducción de agua". El
+                    // sector se sigue leyendo en los goteros, que son los
+                    // que se cuentan por turno.
+                    'line-color': RIEGO_AGUA,
                     // Más gruesa al acercarse: a 1.5 fijo, una parcela con
                     // 54 cintas se veía como un rayado gris sin forma.
                     'line-width': ['interpolate', ['linear'], ['zoom'],
@@ -4093,6 +4113,12 @@ const MapView = ({
                 ]);
             }
             encuadradoRef.current = firma;
+            // Y se avisa. La fábrica de miniaturas lo necesita: sin saber que
+            // la cámara YA está sobre la parcela, capturaba la vista de
+            // arranque —el mapa entero desde lejos— porque el resto de
+            // señales que esperaba ('idle', vegetación) se cumplen igual
+            // antes de encuadrar.
+            onEncuadrado?.();
         };
         // Con el estilo montado, no antes: `fitBounds` mueve la cámara y
         // eso emite 'moveend'/'zoomend', que es de donde salían las
@@ -4107,7 +4133,7 @@ const MapView = ({
         }) : null;
         if (caja && ro) ro.observe(caja);
         return () => ro?.disconnect();
-    }, [encuadrarA, encuadrePadding, encuadreZoomMax, encuadreMargen, acotarAlEncuadre]);
+    }, [encuadrarA, encuadrePadding, encuadreZoomMax, encuadreMargen, acotarAlEncuadre, onEncuadrado]);
 
     // ── Los árboles se apartan de lo que se está marcando ───────────────────
     //

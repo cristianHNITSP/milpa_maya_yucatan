@@ -740,6 +740,97 @@ const MiResumenPage = () => {
     const mostrarRol = perfil && perfil.rol !== 'agricultor';
     const rol = perfil ? (ROLES[perfil.rol] ?? { label: perfil.rol, tono: 'medium' }) : null;
 
+    // ── Barra(s) de selección masiva, flotantes de verdad ────────────────
+    //
+    // Van por el prop `fab` de AppLayout —hijo DIRECTO de `ion-content`,
+    // fuera de `.pagina-columnas`— porque `slot="fixed"` es lo único que
+    // Ionic reconoce ahí (mismo motivo que el FAB de MiParcelasPage.jsx).
+    // Antes vivían dentro del contenido con `position: sticky`, que solo se
+    // pega al hacer scroll: con una lista corta (1 proyecto, 1 documento) se
+    // quedaba pegada al final de la lista con un hueco vacío hasta el borde
+    // real de la pantalla debajo — reportado con captura. `slot="fixed"` la
+    // ancla al fondo de `ion-content` sin depender de cuánto mida el
+    // contenido.
+    //
+    // Proyectos y Documentos pueden estar seleccionados los dos a la vez
+    // —selecciones independientes que se ven una junto a la otra, a
+    // diferencia del resto de la app donde solo hay una lista— así que se
+    // apilan dentro de un mismo envoltorio (`mr-selecciones-flotantes`) en
+    // vez de que cada una flote por su cuenta.
+    const barraFlotante = segmento === 'reportes' && (
+        verEliminadosProyectos ? (
+            !cargandoProyectosElim && (
+                <BarraSeleccionMasiva
+                    cantidad={selProyectosElim.cantidad}
+                    onCancelar={selProyectosElim.limpiar}
+                    acciones={[{
+                        clave: 'restaurar',
+                        etiqueta: `Restaurar (${selProyectosElim.cantidad})`,
+                        icono: refreshOutline,
+                        color: 'primary',
+                        fill: 'outline',
+                        onClick: restaurarProyectosMasivo,
+                    }, {
+                        clave: 'permanente',
+                        etiqueta: `Eliminar para siempre (${selProyectosElim.cantidad})`,
+                        icono: trashOutline,
+                        color: 'danger',
+                        onClick: eliminarProyectosPermanenteMasivo,
+                    }]}
+                />
+            )
+        ) : (
+            !cargando && (
+                <>
+                    <BarraSeleccionMasiva
+                        cantidad={selProyectos.cantidad}
+                        onCancelar={selProyectos.limpiar}
+                        acciones={[{
+                            clave: 'eliminar',
+                            etiqueta: `Eliminar (${selProyectos.cantidad})`,
+                            icono: trashOutline,
+                            color: 'danger',
+                            onClick: eliminarProyectosMasivo,
+                        }]}
+                    />
+                    {!documentosElim && (
+                        <BarraSeleccionMasiva
+                            cantidad={selDocumentos.cantidad}
+                            onCancelar={selDocumentos.limpiar}
+                            acciones={[{
+                                clave: 'eliminar',
+                                etiqueta: `Eliminar (${selDocumentos.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarDocumentosMasivo,
+                            }]}
+                        />
+                    )}
+                    {documentosElim && (
+                        <BarraSeleccionMasiva
+                            cantidad={selDocumentosElim.cantidad}
+                            onCancelar={selDocumentosElim.limpiar}
+                            acciones={[{
+                                clave: 'restaurar',
+                                etiqueta: `Restaurar (${selDocumentosElim.cantidad})`,
+                                icono: refreshOutline,
+                                color: 'primary',
+                                fill: 'outline',
+                                onClick: restaurarDocumentosMasivo,
+                            }, {
+                                clave: 'permanente',
+                                etiqueta: `Borrar para siempre (${selDocumentosElim.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarDocumentosPermanenteMasivo,
+                            }]}
+                        />
+                    )}
+                </>
+            )
+        )
+    );
+
     // Sin cuenta no hay resumen: todo lo de esta pantalla (parcelas, proyectos,
     // clima de TU municipio) cuelga de un usuario. Ver ui/RequiereCuenta.
     if (esInvitado) {
@@ -754,7 +845,16 @@ const MiResumenPage = () => {
     }
 
     return (
-        <AppLayout title="Mi Resumen" onRefresh={handleRefresh} loading={cargando}>
+        <AppLayout
+            title="Mi Resumen"
+            onRefresh={handleRefresh}
+            loading={cargando}
+            fab={barraFlotante && (
+                <div className="mr-selecciones-flotantes" slot="fixed">
+                    {barraFlotante}
+                </div>
+            )}
+        >
             {/* Saludo con rol y municipio. Igual que el resto de la página, se
                 gatea con `cargando`: sin esto el avatar/nombre aparecían de
                 golpe mientras las secciones de abajo seguían en skeleton. */}
@@ -1119,43 +1219,12 @@ const MiResumenPage = () => {
                                 etiqueta="proyectos eliminados"
                             />
                         </IonList>
-                        {/* FUERA del IonList: `ion-list` de Ionic trae `contain`/
-                            `overflow: hidden` de fábrica, que vuelve al propio
-                            IonList el contenedor de scroll más cercano y rompe
-                            el `position: sticky` de la barra — se queda clavada
-                            en su sitio en vez de flotar, y encima deja de
-                            reservarle hueco al resto. Reportado tal cual: "sale
-                            para seleccionarlos pero no el botón para eliminarlos
-                            arriba, con la cantidad". Mismo arreglo en las otras
-                            pantallas con selección masiva.
-
-                            Envuelta en `mr-selecciones-flotantes` aunque aquí
-                            solo haya una barra: es lo que activa en
-                            MiResumenPage.css el `min-height` que la empuja al
-                            fondo real de la pantalla cuando la lista de
-                            eliminados es corta (si no, el sticky se queda
-                            pegado al final de la lista con un hueco vacío
-                            debajo — visto con lista de 1). */}
-                        <div className="mr-selecciones-flotantes">
-                            <BarraSeleccionMasiva
-                                cantidad={selProyectosElim.cantidad}
-                                onCancelar={selProyectosElim.limpiar}
-                                acciones={[{
-                                    clave: 'restaurar',
-                                    etiqueta: `Restaurar (${selProyectosElim.cantidad})`,
-                                    icono: refreshOutline,
-                                    color: 'primary',
-                                    fill: 'outline',
-                                    onClick: restaurarProyectosMasivo,
-                                }, {
-                                    clave: 'permanente',
-                                    etiqueta: `Eliminar para siempre (${selProyectosElim.cantidad})`,
-                                    icono: trashOutline,
-                                    color: 'danger',
-                                    onClick: eliminarProyectosPermanenteMasivo,
-                                }]}
-                            />
-                        </div>
+                        {/* La barra ya NO va aquí — ver `barraFlotante` y el
+                            prop `fab` de AppLayout. Con la lista de
+                            eliminados corta (1 elemento) el `position:
+                            sticky` de antes se quedaba pegada al final de la
+                            lista en vez de al fondo real de la pantalla,
+                            igual que la de Proyectos/Documentos de abajo. */}
                         </>
                     )
                 )}
@@ -1431,67 +1500,21 @@ const MiResumenPage = () => {
                             </IonList>
                             </div>
                         </div>
-                        {/* Las barras van FUERA de las columnas, las dos —
-                            no solo del IonList (ver MiParcelasPage.jsx),
-                            también del `<div>` de cada columna: dentro de
-                            una columna de escritorio la barra queda a media
-                            anchura y descentrada, justo lo que se reportó
-                            ("se abre en una columna", con captura). Puede
-                            haber DOS activas a la vez — proyectos y
-                            documentos son selecciones independientes que se
-                            ven una junto a la otra, a diferencia del resto de
-                            la app donde solo hay una lista a la vez — así que
-                            se apilan dentro de un mismo envoltorio pegado
-                            abajo (`mr-selecciones-flotantes`) en vez de que
-                            cada una intente pegarse sola: dos `position:
-                            sticky; bottom: 0` sueltos se superpondrían en el
-                            mismo sitio en vez de apilarse. */}
-                        <div className="mr-selecciones-flotantes">
-                            <BarraSeleccionMasiva
-                                cantidad={selProyectos.cantidad}
-                                onCancelar={selProyectos.limpiar}
-                                acciones={[{
-                                    clave: 'eliminar',
-                                    etiqueta: `Eliminar (${selProyectos.cantidad})`,
-                                    icono: trashOutline,
-                                    color: 'danger',
-                                    onClick: eliminarProyectosMasivo,
-                                }]}
-                            />
-                            {!documentosElim && (
-                                <BarraSeleccionMasiva
-                                    cantidad={selDocumentos.cantidad}
-                                    onCancelar={selDocumentos.limpiar}
-                                    acciones={[{
-                                        clave: 'eliminar',
-                                        etiqueta: `Eliminar (${selDocumentos.cantidad})`,
-                                        icono: trashOutline,
-                                        color: 'danger',
-                                        onClick: eliminarDocumentosMasivo,
-                                    }]}
-                                />
-                            )}
-                            {documentosElim && (
-                                <BarraSeleccionMasiva
-                                    cantidad={selDocumentosElim.cantidad}
-                                    onCancelar={selDocumentosElim.limpiar}
-                                    acciones={[{
-                                        clave: 'restaurar',
-                                        etiqueta: `Restaurar (${selDocumentosElim.cantidad})`,
-                                        icono: refreshOutline,
-                                        color: 'primary',
-                                        fill: 'outline',
-                                        onClick: restaurarDocumentosMasivo,
-                                    }, {
-                                        clave: 'permanente',
-                                        etiqueta: `Borrar para siempre (${selDocumentosElim.cantidad})`,
-                                        icono: trashOutline,
-                                        color: 'danger',
-                                        onClick: eliminarDocumentosPermanenteMasivo,
-                                    }]}
-                                />
-                            )}
-                        </div>
+                        {/* La barra ya NO va aquí: con poco contenido (1
+                            proyecto, 1 documento) el `position: sticky` no
+                            tiene alto que desbordar y se queda pegada al
+                            final de la lista, con un hueco vacío hasta el
+                            borde real de la pantalla debajo — reportado con
+                            captura, dos veces (min-height:100% en
+                            `.pagina-columnas` tampoco lo arregló: el % no
+                            resuelve de forma fiable contra un hijo
+                            proyectado dentro del shadow DOM de ion-content).
+                            Ahora vive en `barraFlotante` (ver más abajo en
+                            este archivo) y se pasa por el prop `fab` de
+                            AppLayout: Ionic la posiciona con `slot="fixed"`
+                            pegada al fondo REAL de `ion-content` sin
+                            depender de cuánto mida el contenido — el mismo
+                            mecanismo que ya usa el FAB de MiParcelasPage.jsx. */}
                         </>
                     )
                 )}

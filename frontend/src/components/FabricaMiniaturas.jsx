@@ -91,7 +91,11 @@ const FabricaMiniaturas = () => {
     // ¿La vegetación de la vista actual ya está sembrada? Se reinicia con
     // cada encargo: la del encargo anterior no dice nada del nuevo.
     const vegetacionRef = useRef(false);
-    // La captura que quedó esperando a la vegetación.
+    // Si la cámara ya está sobre ESTA parcela. Se pone a falso en cada
+    // encargo, como la vegetación: lo que valía para la parcela anterior no
+    // vale para la siguiente.
+    const encuadradoRef = useRef(false);
+    // La captura que quedó esperando.
     const pendienteRef = useRef(null);
 
     const tomarSiguiente = useCallback(() => {
@@ -100,6 +104,7 @@ const FabricaMiniaturas = () => {
         if (!siguiente) return;
         ocupadoRef.current = true;
         vegetacionRef.current = false;
+        encuadradoRef.current = false;
         pendienteRef.current = null;
         setEncargo(siguiente);
     }, []);
@@ -132,7 +137,15 @@ const FabricaMiniaturas = () => {
             // justo para el caso de que algo no llegue nunca: si también se
             // aplazara, la espera no tendría techo y volveríamos a la
             // tarjeta en gris para siempre.
-            if (!forzar && !vegetacionRef.current) {
+            // Ni antes de que la cámara esté sobre la parcela.
+            //
+            // Es una espera aparte de la vegetación y por un motivo distinto:
+            // 'idle' y el dosel se cumplen igual estando el mapa donde nació,
+            // así que sin esto se fotografiaba la vista de arranque —la
+            // parcela como un punto en medio de la costa— y esa foto se
+            // guardaba en el caché como buena. Se reportó como "a veces no
+            // carga bien la coordenada y se ve hipermegalejos".
+            if (!forzar && !(vegetacionRef.current && encuadradoRef.current)) {
                 pendienteRef.current = capturar;
                 return;
             }
@@ -288,6 +301,10 @@ const FabricaMiniaturas = () => {
                 // ÚLTIMA, y se intenta tomar encargo por si la cola ya
                 // tenía alguno esperando a que hubiera mapa.
                 onReady={(map) => { setMapa(map); tomarSiguiente(); }}
+                onEncuadrado={() => {
+                    encuadradoRef.current = true;
+                    pendienteRef.current?.();
+                }}
                 onVegetacionLista={() => {
                     vegetacionRef.current = true;
                     // Si la captura ya había llegado y se aplazó por falta de

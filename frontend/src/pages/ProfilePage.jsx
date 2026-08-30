@@ -208,6 +208,7 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
                 duration: 2800,
                 position: 'top',
                 color: 'success',
+                swipeGesture: 'vertical',
             });
             cerrar();
         } catch (err) {
@@ -480,6 +481,7 @@ const ProfilePage = () => {
                 duration: 2600,
                 position: 'top',
                 color: 'danger',
+                swipeGesture: 'vertical',
             });
             return;
         }
@@ -498,6 +500,7 @@ const ProfilePage = () => {
                 duration: 2400,
                 position: 'top',
                 color: 'success',
+                swipeGesture: 'vertical',
             });
         } catch (err) {
             presentToast({
@@ -509,6 +512,7 @@ const ProfilePage = () => {
                 duration: 3000,
                 position: 'top',
                 color: 'danger',
+                swipeGesture: 'vertical',
             });
         } finally {
             setGuardando(false);
@@ -580,11 +584,11 @@ const ProfilePage = () => {
         const archivo = e.target.files?.[0];
         if (!archivo) return;
         if (!archivo.type.startsWith('image/')) {
-            presentToast({ message: 'Elige un archivo de imagen.', duration: 2400, position: 'top', color: 'danger' });
+            presentToast({ message: 'Elige un archivo de imagen.', duration: 2400, position: 'top', color: 'danger', swipeGesture: 'vertical' });
             return;
         }
         if (archivo.size > 4 * 1024 * 1024) {
-            presentToast({ message: 'La imagen no debe pasar de 4 MB.', duration: 2600, position: 'top', color: 'danger' });
+            presentToast({ message: 'La imagen no debe pasar de 4 MB.', duration: 2600, position: 'top', color: 'danger', swipeGesture: 'vertical' });
             return;
         }
         const lector = new FileReader();
@@ -609,7 +613,7 @@ const ProfilePage = () => {
                             setSesiones((s) => s.filter((x) => x.id !== ses.id));
                             avisoOk('Sesión cerrada.');
                         } catch {
-                            presentToast({ message: 'No se pudo cerrar la sesión.', duration: 2400, position: 'top', color: 'danger' });
+                            presentToast({ message: 'No se pudo cerrar la sesión.', duration: 2400, position: 'top', color: 'danger', swipeGesture: 'vertical' });
                         }
                     },
                 },
@@ -636,7 +640,7 @@ const ProfilePage = () => {
                             setSesiones((s) => s.filter((x) => x.actual));
                             avisoOk('Se cerraron las demás sesiones.');
                         } catch {
-                            presentToast({ message: 'No se pudieron cerrar las demás sesiones.', duration: 2400, position: 'top', color: 'danger' });
+                            presentToast({ message: 'No se pudieron cerrar las demás sesiones.', duration: 2400, position: 'top', color: 'danger', swipeGesture: 'vertical' });
                         }
                     },
                 },
