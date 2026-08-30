@@ -61,7 +61,7 @@ import { apiFetch } from '../utils/apiCliente';
 import { useEstadisticasPanel } from '../utils/panelDatos';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
-import { ejecutarMasivo, avisarResultadoMasivo } from '../utils/accionMasiva';
+import { avisarResultadoMasivo } from '../utils/accionMasiva';
 import { BarrasCategoria, Dona, Tendencia, Dispersion, EsqueletoGrafica } from '../components/graficas/Graficas';
 import { ROLES, ROLES_ASIGNABLES } from './data/perfil.data';
 import EditarUsuarioPanel from '../components/EditarUsuarioPanel';
@@ -75,8 +75,10 @@ import {
     crearItemCatalogo,
     actualizarItemCatalogo,
     eliminarItemCatalogo,
+    eliminarVariosCatalogo,
     restaurarItemCatalogo,
     eliminarItemCatalogoPermanente,
+    eliminarVariosCatalogoPermanente,
     tieneCicloDeBaja,
     sePuedeDesactivar,
     sePuedeCrear,
@@ -596,9 +598,10 @@ const AdminResumenPage = () => {
                     role: 'destructive',
                     handler: async () => {
                         const ids = [...selUsuarios.seleccion];
-                        const resultado = await ejecutarMasivo(
-                            ids, (id) => apiFetch(`/api/auth/admin/usuarios/${id}`, { method: 'DELETE' }),
-                        );
+                        const resultado = await apiFetch('/api/auth/admin/usuarios/eliminar-varios', {
+                            method: 'POST',
+                            body: JSON.stringify({ ids }),
+                        });
                         setUsuarios((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
                         selUsuarios.limpiar();
                         avisarResultadoMasivo(resultado, 'eliminados');
@@ -618,9 +621,10 @@ const AdminResumenPage = () => {
                     role: 'destructive',
                     handler: async () => {
                         const ids = [...selUsuariosElim.seleccion];
-                        const resultado = await ejecutarMasivo(
-                            ids, (id) => apiFetch(`/api/auth/admin/usuarios/${id}/permanente`, { method: 'DELETE' }),
-                        );
+                        const resultado = await apiFetch('/api/auth/admin/usuarios/eliminar-varios/permanente', {
+                            method: 'POST',
+                            body: JSON.stringify({ ids }),
+                        });
                         setUsuariosElim((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
                         selUsuariosElim.limpiar();
                         avisarResultadoMasivo(resultado, 'eliminados permanentemente');
@@ -747,9 +751,7 @@ const AdminResumenPage = () => {
                     role: 'destructive',
                     handler: async () => {
                         const ids = [...selCatalogo.seleccion];
-                        const resultado = await ejecutarMasivo(
-                            ids, (id) => eliminarItemCatalogo(recursoActivo, id),
-                        );
+                        const resultado = await eliminarVariosCatalogo(recursoActivo, ids);
                         setCatalogoItems((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
                         selCatalogo.limpiar();
                         avisarResultadoMasivo(resultado, 'eliminados');
@@ -771,9 +773,7 @@ const AdminResumenPage = () => {
                     role: 'destructive',
                     handler: async () => {
                         const ids = [...selCatalogo.seleccion];
-                        const resultado = await ejecutarMasivo(
-                            ids, (id) => eliminarItemCatalogoPermanente(recursoActivo, id),
-                        );
+                        const resultado = await eliminarVariosCatalogoPermanente(recursoActivo, ids);
                         setCatalogoItems((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
                         selCatalogo.limpiar();
                         avisarResultadoMasivo(resultado, 'eliminados permanentemente');

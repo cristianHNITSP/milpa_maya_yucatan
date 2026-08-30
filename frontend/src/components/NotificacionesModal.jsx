@@ -23,6 +23,7 @@ import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
 import { useAvisosReportes } from '../hooks/useAvisosReportes';
 import { pedirRegistro } from '../utils/accesoInicial';
 import { descargarReporte } from '../utils/reportes';
+import { cuando, peso } from '../utils/formatoAviso';
 import { useAuth } from '../context/AuthContext';
 import { saludoPorHora } from '../utils/saludo';
 import './NotificacionesModal.css';
@@ -152,20 +153,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                 return (
                                     <article
                                         key={p.proyecto_id}
-                                        className="aviso"
-                                        role="button"
-                                        tabIndex={0}
-                                        onClick={() => {
-                                            if (listo) descargarReporte(doc.id, doc.titulo);
-                                            else { onDidDismiss(); router.push('/mis-parcelas'); }
-                                        }}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter' || e.key === ' ') {
-                                                e.preventDefault();
-                                                if (listo) descargarReporte(doc.id, doc.titulo);
-                                                else { onDidDismiss(); router.push('/mis-parcelas'); }
-                                            }
-                                        }}
+                                        className="aviso aviso--doc"
                                     >
                                         <div className="aviso__cab">
                                             <span className="aviso__ic">
@@ -179,37 +167,76 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                         <p className="aviso__titulo">
                                             {p.nombre || `Parcela ${p.parcela_id}`} ha sido dimensionada
                                         </p>
-                                        {/* El estado del documento, en la misma tarjeta: guardar
-                                            es instantáneo y el PDF tarda, así que sin esto el
-                                            aviso aparecería y no se sabría si esperar. */}
+                                        <p className="aviso__de">
+                                            {p.nombre || 'Parcela'}
+                                            {p.parcela_id != null && (
+                                                <span className="aviso__num">#{p.parcela_id}</span>
+                                            )}
+                                        </p>
                                         <p className="aviso__cuerpo">
                                             {p.num_paneles != null && `${p.num_paneles} paneles`}
                                             {p.costo_total_mxn != null
                                                 && ` · $${p.costo_total_mxn.toLocaleString('es-MX', { maximumFractionDigits: 0 })}`}
-                                            {'. '}
-                                            {listo && 'El documento ya está listo, toca para descargarlo.'}
-                                            {/* Qué está haciendo, no solo que está haciendo
-                                                algo. Un "generando…" que no cambia en veinte
-                                                segundos se lee como colgado; "eligiendo bomba,
-                                                paneles y controlador" se lee como que avanza. */}
-                                            {!listo && !fallo && (doc?.paso
-                                                ? `${doc.paso}…`
-                                                : 'Generando el documento…')}
-                                            {fallo && 'El documento no se pudo generar. Se puede volver a pedir.'}
                                         </p>
-                                        {/* La barra solo mientras se genera: al terminar
-                                            estorba, y en un fallo mentiría. */}
-                                        {!listo && !fallo && doc?.progreso != null && (
-                                            <IonProgressBar
-                                                value={Math.min(1, doc.progreso / 100)}
-                                                style={{ marginTop: 6 }}
-                                            />
+
+                                        {/* Qué está haciendo, no solo que está
+                                            haciendo algo, y por dónde va. */}
+                                        {!listo && !fallo && (
+                                            <>
+                                                <p className="aviso__cuerpo">
+                                                    {doc?.paso ? `${doc.paso}…` : 'Generando el documento…'}
+                                                    <span className="aviso__pct">
+                                                        {doc?.progreso ?? 0} %
+                                                    </span>
+                                                </p>
+                                                <IonProgressBar
+                                                    className="aviso__barra"
+                                                    value={Math.min(1, (doc?.progreso ?? 0) / 100)}
+                                                />
+                                            </>
                                         )}
-                                        <IonIcon
-                                            className="aviso__flecha"
-                                            icon={listo ? downloadOutline : chevronForwardOutline}
-                                            aria-hidden="true"
-                                        />
+                                        {fallo && (
+                                            <p className="aviso__cuerpo">
+                                                El documento no se pudo generar. Se puede volver a pedir.
+                                            </p>
+                                        )}
+                                        {listo && cuando(doc?.generado_en) && (
+                                            <p className="aviso__meta">
+                                                {[cuando(doc.generado_en), peso(doc.tamano_bytes), 'PDF']
+                                                    .filter(Boolean).join(' · ')}
+                                            </p>
+                                        )}
+
+                                        {/* Dos acciones distintas y dos
+                                            botones: bajarse el documento no
+                                            es lo mismo que ir a la parcela, y
+                                            antes las dos eran "tocar la
+                                            tarjeta" según el estado. */}
+                                        <div className="aviso__acciones">
+                                            {listo && (
+                                                <IonButton
+                                                    className="aviso__accion"
+                                                    size="small"
+                                                    fill="solid"
+                                                    onClick={() => descargarReporte(doc.id, doc.titulo)}
+                                                >
+                                                    <IonIcon slot="start" icon={downloadOutline} />
+                                                    Descargar
+                                                </IonButton>
+                                            )}
+                                            <IonButton
+                                                className="aviso__accion"
+                                                size="small"
+                                                fill="clear"
+                                                onClick={() => {
+                                                    onDidDismiss();
+                                                    router.push('/mis-parcelas');
+                                                }}
+                                            >
+                                                Ver la parcela
+                                                <IonIcon slot="end" icon={chevronForwardOutline} />
+                                            </IonButton>
+                                        </div>
                                     </article>
                                 );
                             })}
@@ -221,36 +248,111 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                     <>
                         <p className="avisos__etiqueta">Reportes</p>
                         <div className="avisos__lista lq-stagger">
-                            {reportes.map((a) => (
-                                <article
-                                    key={a.id}
-                                    className={`aviso${a.leido ? ' aviso--leido' : ''}`}
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={() => descargarReporte(a.id, a.titulo)}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter' || e.key === ' ') {
-                                            e.preventDefault();
-                                            descargarReporte(a.id, a.titulo);
-                                        }
-                                    }}
-                                >
-                                    <div className="aviso__cab">
-                                        <span className="aviso__ic">
-                                            <IonIcon icon={documentTextOutline} aria-hidden="true" />
-                                        </span>
-                                        <span className="aviso__app">
-                                            SIMDES<span className="aviso__categoria">Reportes</span>
-                                        </span>
-                                        {!a.leido && <span className="aviso__nuevo">Nuevo</span>}
-                                    </div>
-                                    <p className="aviso__titulo">Tu propuesta está lista</p>
-                                    <p className="aviso__cuerpo">
-                                        {a.titulo || `Reporte ${a.id}`}. Toca para descargarla.
-                                    </p>
-                                    <IonIcon className="aviso__flecha" icon={downloadOutline} aria-hidden="true" />
-                                </article>
-                            ))}
+                            {reportes.map((a) => {
+                                const listo = a.estado === 'listo';
+                                const fallo = a.estado === 'error';
+                                const cuandoTexto = cuando(a.generado_en ?? a.created_at);
+                                const pesoTexto = peso(a.tamano_bytes);
+                                // De qué parcela es. Sin esto el aviso decía
+                                // "Tu propuesta está lista" y nada más: con
+                                // varias parcelas no había forma de saber de
+                                // cuál era el documento que se iba a bajar.
+                                const deQuien = a.parcela_nombre
+                                    ?? a.proyecto
+                                    ?? (a.parcela_id ? `Parcela ${a.parcela_id}` : null);
+                                return (
+                                    <article
+                                        key={a.id}
+                                        className={`aviso aviso--doc${a.leido ? ' aviso--leido' : ''}`}
+                                    >
+                                        <div className="aviso__cab">
+                                            <span className="aviso__ic">
+                                                <IonIcon icon={documentTextOutline} aria-hidden="true" />
+                                            </span>
+                                            <span className="aviso__app">
+                                                SIMDES<span className="aviso__categoria">Reportes</span>
+                                            </span>
+                                            {!a.leido && <span className="aviso__nuevo">Nuevo</span>}
+                                        </div>
+
+                                        <p className="aviso__titulo">
+                                            {listo && 'Tu propuesta está lista'}
+                                            {!listo && !fallo && 'Preparando tu propuesta'}
+                                            {fallo && 'No se pudo generar la propuesta'}
+                                        </p>
+
+                                        {/* A QUÉ parcela pertenece, con su
+                                            número. El nombre lo reconoce el
+                                            agricultor; el número es el que
+                                            sirve para pedir ayuda. */}
+                                        {deQuien && (
+                                            <p className="aviso__de">
+                                                {deQuien}
+                                                {a.parcela_id != null && (
+                                                    <span className="aviso__num">
+                                                        #{a.parcela_id}
+                                                    </span>
+                                                )}
+                                            </p>
+                                        )}
+
+                                        {/* Mientras se genera: por dónde va y
+                                            cuánto lleva. Un "generando…" que
+                                            no cambia en veinte segundos se
+                                            lee como colgado. */}
+                                        {!listo && !fallo && (
+                                            <>
+                                                <p className="aviso__cuerpo">
+                                                    {a.paso ? `${a.paso}…` : 'Generando el documento…'}
+                                                    <span className="aviso__pct">
+                                                        {a.progreso ?? 0} %
+                                                    </span>
+                                                </p>
+                                                <IonProgressBar
+                                                    className="aviso__barra"
+                                                    value={Math.min(1, (a.progreso ?? 0) / 100)}
+                                                />
+                                            </>
+                                        )}
+
+                                        {fallo && (
+                                            <p className="aviso__cuerpo">
+                                                Se puede volver a pedir desde la parcela.
+                                            </p>
+                                        )}
+
+                                        {/* Cuándo quedó listo y cuánto pesa:
+                                            lo que se mira antes de bajar un
+                                            archivo. */}
+                                        {listo && (cuandoTexto || pesoTexto) && (
+                                            <p className="aviso__meta">
+                                                {[cuandoTexto, pesoTexto, 'PDF']
+                                                    .filter(Boolean).join(' · ')}
+                                            </p>
+                                        )}
+
+                                        {/* Un BOTÓN, no la tarjeta entera.
+                                            Antes se descargaba tocando en
+                                            cualquier parte del aviso, con una
+                                            flechita en la esquina como única
+                                            pista: no se veía que fuera
+                                            pulsable, y quien quería solo
+                                            leerlo se bajaba un PDF sin
+                                            querer. */}
+                                        {listo && (
+                                            <IonButton
+                                                className="aviso__accion"
+                                                size="small"
+                                                fill="solid"
+                                                onClick={() => descargarReporte(a.id, a.titulo)}
+                                            >
+                                                <IonIcon slot="start" icon={downloadOutline} />
+                                                Descargar
+                                            </IonButton>
+                                        )}
+                                    </article>
+                                );
+                            })}
                         </div>
                     </>
                 )}

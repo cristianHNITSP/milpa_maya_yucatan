@@ -20,15 +20,16 @@ import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
-import { ejecutarMasivo, avisarResultadoMasivo } from '../utils/accionMasiva';
+import { avisarResultadoMasivo } from '../utils/accionMasiva';
 import '../components/Mecates.css';
 import { SkeletonCard, SkeletonList } from '../components/LoadingSkeletons';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
-    recargarParcelasTrazadas, pedirModoDibujo, borrarParcelaTrazada,
+    recargarParcelasTrazadas, pedirModoDibujo, borrarParcelasTrazadas,
     obtenerParcelasEliminadas, restaurarParcelaTrazada, eliminarParcelaTrazadaPermanente,
+    eliminarParcelasTrazadasPermanente,
 } from '../utils/parcelasGuardadas';
 
 const MiParcelaPage = () => {
@@ -111,11 +112,14 @@ const MiParcelaPage = () => {
                     text: 'Eliminar para siempre',
                     role: 'destructive',
                     handler: async () => {
-                        const ids = [...selElim.seleccion];
-                        const resultado = await ejecutarMasivo(
-                            ids, (id) => eliminarParcelaTrazadaPermanente(id.split('-')[1]),
+                        // El id de la tarjeta es "parcela-123"; el backend
+                        // trabaja con el numérico de la fila.
+                        const idsPorNumerico = new Map(
+                            [...selElim.seleccion].map((id) => [Number(id.split('-')[1]), id]),
                         );
-                        setEliminadas((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+                        const resultado = await eliminarParcelasTrazadasPermanente([...idsPorNumerico.keys()]);
+                        const idsOk = new Set(resultado.ok.map((n) => idsPorNumerico.get(n)));
+                        setEliminadas((prev) => prev.filter((x) => !idsOk.has(x.id)));
                         selElim.limpiar();
                         avisarResultadoMasivo(resultado, 'eliminadas permanentemente');
                     },
@@ -180,10 +184,8 @@ const MiParcelaPage = () => {
                     text: 'Eliminar',
                     role: 'destructive',
                     handler: async () => {
-                        const ids = [...selActivas.seleccion];
-                        const resultado = await ejecutarMasivo(
-                            ids, (id) => borrarParcelaTrazada(id.split('-')[1]),
-                        );
+                        const idsNumericos = [...selActivas.seleccion].map((id) => Number(id.split('-')[1]));
+                        const resultado = await borrarParcelasTrazadas(idsNumericos);
                         salirDeSeleccion();
                         avisarResultadoMasivo(resultado, 'eliminadas');
                     },

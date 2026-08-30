@@ -103,12 +103,31 @@ export async function eliminarItemCatalogo(recurso, id) {
     return apiFetch(`${rutaDe(recurso)}/${recurso}/${id}`, { method: 'DELETE' });
 }
 
+// Baja de VARIOS de una vez — una sola petición, no una por fila. El
+// backend corre la misma regla de `eliminarItemCatalogo` fila por fila (ver
+// `_dar_de_baja_producto`/`_a_papelera` en el backend) y devuelve qué salió
+// bien y qué no: un id que no existe o una referencia que lo bloquea no
+// tumba a los demás. Ver `utils/accionMasiva.js::avisarResultadoMasivo`.
+export async function eliminarVariosCatalogo(recurso, ids) {
+    return apiFetch(`${rutaDe(recurso)}/${recurso}/eliminar-varios`, {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+    });
+}
+
 export async function restaurarItemCatalogo(recurso, id) {
     return apiFetch(`${rutaDe(recurso)}/${recurso}/${id}/restaurar`, { method: 'POST' });
 }
 
 export async function eliminarItemCatalogoPermanente(recurso, id) {
     return apiFetch(`${rutaDe(recurso)}/${recurso}/${id}/permanente`, { method: 'DELETE' });
+}
+
+export async function eliminarVariosCatalogoPermanente(recurso, ids) {
+    return apiFetch(`${rutaDe(recurso)}/${recurso}/eliminar-varios/permanente`, {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+    });
 }
 
 // ── Enlaces de compra (varios por producto) ────────────────────────────────

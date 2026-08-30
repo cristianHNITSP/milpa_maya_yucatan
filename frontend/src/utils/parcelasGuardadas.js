@@ -127,6 +127,20 @@ export async function borrarParcelaTrazada(id) {
     await recargarParcelasTrazadas();
 }
 
+/** Igual que `borrarParcelaTrazada`, pero VARIAS a la vez en una sola
+ * petición — para la selección masiva de MiParcelasPage.jsx. El backend
+ * corre la misma regla fila por fila (ver `_dar_de_baja_parcela` en
+ * app/gis/routes.py) y devuelve qué salió bien y qué no, en vez de que el
+ * cliente llame al endpoint por-id una vez por parcela marcada. */
+export async function borrarParcelasTrazadas(ids) {
+    const resultado = await apiFetch('/api/gis/parcelas/eliminar-varios', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+    });
+    await recargarParcelasTrazadas();
+    return resultado;
+}
+
 /** Lista de parcelas eliminadas (misma consulta que la normal, invertida) —
  * para la vista "Parcelas eliminadas" de MiParcelasPage.jsx. No pasa por
  * `normalizar()`/el estado pub-sub de arriba: es una vista aparte, no la
@@ -143,6 +157,14 @@ export async function restaurarParcelaTrazada(id) {
 
 export async function eliminarParcelaTrazadaPermanente(id) {
     await apiFetch(`/api/gis/parcelas/${id}/permanente`, { method: 'DELETE' });
+}
+
+/** Igual que `eliminarParcelaTrazadaPermanente`, pero VARIAS de una vez. */
+export async function eliminarParcelasTrazadasPermanente(ids) {
+    return apiFetch('/api/gis/parcelas/eliminar-varios/permanente', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+    });
 }
 
 // ── Petición de trazado desde otra pestaña ──────────────────────────────────
