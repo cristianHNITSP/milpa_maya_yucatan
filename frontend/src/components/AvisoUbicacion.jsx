@@ -134,7 +134,7 @@ const AvisoUbicacion = () => {
     const reintentar = pedirUbicacion;
     // Para que el municipio recién guardado se vea sin recargar: el perfil
     // está en contexto y otras pantallas lo leen.
-    const { actualizarPerfil } = useAuth();
+    const { actualizarPerfil, perfil } = useAuth();
     const [oculto, setOculto] = useState(estaPospuesto);
     // Fase de salida: la tarjeta sigue montada mientras se encoge, y solo
     // entonces se desmonta. Sin esto no hay nada que animar — desaparecer del
@@ -156,10 +156,23 @@ const AvisoUbicacion = () => {
     // ('/Parcelas') y escribirlas dos veces con distinta caja es un fallo que
     // no avisa, solo deja de aparecer.
     const enRuta = RUTAS_CON_AVISO.includes(pathname.toLowerCase());
-    // Con el permiso dado la tarjeta sobra... salvo que no haya llegado a
+    // ── Cuando ya no hay nada que pedir ────────────────────────────────
+    //
+    // Esta tarjeta existe para llenar el MUNICIPIO. Si ya está puesto, no
+    // tiene nada que ofrecer, y da igual cómo se puso: detectándolo con la
+    // ubicación, eligiéndolo a mano en Mi perfil o viniendo ya en la cuenta.
+    // Seguía saliendo porque solo miraba el permiso —que puede estar sin
+    // conceder aunque el municipio esté relleno— y quedaba pidiendo un dato
+    // que el usuario ve escrito dos dedos más abajo.
+    const yaHayMunicipio = Boolean(perfil?.municipio_id);
+
+    // Y con el permiso dado tampoco hace falta... salvo que no haya llegado a
     // haber posición. Ver `sinSenal`.
     const cumplido = estado === ESTADO.CONCEDIDO && !sinSenal;
-    if (!enRuta || estado === null || cumplido || oculto) return null;
+
+    if (!enRuta || estado === null || yaHayMunicipio || cumplido || oculto) {
+        return null;
+    }
 
     const envoltorio = `aviso-ubicacion${saliendo ? ' aviso-ubicacion--saliendo' : ''}`;
 
