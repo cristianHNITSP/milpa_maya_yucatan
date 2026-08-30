@@ -1260,6 +1260,16 @@ const MapView = ({
     // Se llama cuando la cámara ya está sobre `encuadrarA`. Lo usa quien
     // captura el lienzo: antes de esto, lo que se ve no es la parcela.
     onEncuadrado = null,
+    // Fuerza a reencuadrar aunque el polígono sea el mismo.
+    //
+    // El encuadre se salta cuando la firma no ha cambiado, y eso es lo
+    // correcto en un mapa que el usuario mueve: si no, la cámara se le
+    // volvería sola a su sitio. Pero la fábrica de miniaturas REUTILIZA una
+    // instancia para todos los encargos, así que capturar dos veces la misma
+    // parcela daba la misma firma, el encuadre se saltaba y la segunda foto
+    // salía con la cámara donde hubiera quedado — a kilómetros de la
+    // parcela. Cambiando esta clave por encargo, cada captura encuadra.
+    encuadreClave = '',
     // Insignias flotando sobre cada mecate: qué se siembra y con qué se
     // riega. GeoJSON de puntos con
     // `properties: {color, metodo, sinUsar}` — el icono se hornea de eso.
@@ -4037,7 +4047,7 @@ const MapView = ({
         // nuevo en cada render del consumidor, y sin esto el efecto volvería
         // a encuadrar en cada uno — el usuario no podría mover el mapa
         // porque la cámara se le devolvería sola.
-        const firma = `${JSON.stringify(encuadrarA)}|${encuadreMargen}`;
+        const firma = `${JSON.stringify(encuadrarA)}|${encuadreMargen}|${encuadreClave}`;
         if (encuadradoRef.current === firma) return undefined;
         const encuadrar = () => {
             if (encuadradoRef.current === firma) return;
@@ -4133,7 +4143,8 @@ const MapView = ({
         }) : null;
         if (caja && ro) ro.observe(caja);
         return () => ro?.disconnect();
-    }, [encuadrarA, encuadrePadding, encuadreZoomMax, encuadreMargen, acotarAlEncuadre, onEncuadrado]);
+    }, [encuadrarA, encuadrePadding, encuadreZoomMax, encuadreMargen,
+        encuadreClave, acotarAlEncuadre, onEncuadrado]);
 
     // ── Los árboles se apartan de lo que se está marcando ───────────────────
     //

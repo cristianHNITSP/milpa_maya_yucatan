@@ -127,8 +127,16 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
             // Hoja arrastrable, igual que el resto de paneles de la app. Aquí no
             // hay nada que perder al cerrar —solo se lee—, así que sin `canDismiss`
             // ni confirmación: se baja y ya.
-            breakpoints={[0, 1]}
-            initialBreakpoint={1}
+            //
+            // ── Nunca a pantalla completa ───────────────────────────────
+            // El tope era `1`, o sea el 100% del alto: la hoja tapaba la
+            // pantalla entera y dejaba de leerse como una bandeja que se
+            // asoma sobre lo que estabas haciendo — parecía otra pantalla,
+            // y encima sin forma de ver qué había debajo. Se corta en 0.9:
+            // sigue cabiendo todo y siempre queda el fondo asomando, que es
+            // lo que dice "esto se baja y vuelves a lo tuyo".
+            breakpoints={[0, 0.9]}
+            initialBreakpoint={0.9}
             handle
         >
             <IonHeader>
@@ -275,21 +283,27 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                             peor sitio para buscar algo.
 
                             Lo demás vive en /notificaciones, que es una
-                            pantalla de verdad y pagina de diez en diez. */}
-                        {reportes.length > TOPE_PANEL && (
-                            <IonButton
-                                expand="block"
-                                fill="clear"
-                                className="avisos__ver-todas"
-                                onClick={() => {
-                                    onDidDismiss();
-                                    router.push('/notificaciones', 'forward');
-                                }}
-                            >
-                                Ver todas las notificaciones
-                                <IonIcon slot="end" icon={chevronForwardOutline} />
-                            </IonButton>
-                        )}
+                            pantalla de verdad y pagina de diez en diez.
+
+                            SIEMPRE visible, no solo al pasar del tope: este
+                            botón es el ÚNICO camino a /notificaciones (no
+                            hay pestaña ni enlace en ninguna otra parte), así
+                            que con cuatro documentos o menos la pantalla no
+                            existía para el usuario. Un acceso que aparece y
+                            desaparece según cuántas filas haya no se aprende
+                            nunca. */}
+                        <IonButton
+                            expand="block"
+                            fill="clear"
+                            className="avisos__ver-todas"
+                            onClick={() => {
+                                onDidDismiss();
+                                router.push('/notificaciones', 'forward');
+                            }}
+                        >
+                            Ver todas las notificaciones
+                            <IonIcon slot="end" icon={chevronForwardOutline} />
+                        </IonButton>
                     </>
                 )}
 

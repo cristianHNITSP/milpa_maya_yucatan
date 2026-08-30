@@ -479,11 +479,50 @@ const MiResumenPage = () => {
         });
     }, [esInvitado, visible, segmento, cargarDocumentos]);
 
+    // Descargar sabiendo solo el id: es lo que devuelve el backend cuando el
+    // documento ya existía, sin la fila entera de la lista.
+    const descargarDocumentoPorId = useCallback(async (id, nombre) => {
+        try {
+            await descargarReporte(id, `${nombre || 'propuesta'}.pdf`);
+        } catch (err) {
+            avisoError(err, 'No se pudo descargar el documento.');
+        }
+    }, []);
+
     const generarDocumento = useCallback(async (proyecto) => {
         setGenerando(proyecto.id);
         try {
-            await solicitarReporte(proyecto.id);
-            avisoOk('Generando el documento. Te avisamos al terminar.');
+            const r = await solicitarReporte(proyecto.id);
+
+            // ── Puede que no se haya encolado NADA ──────────────────────
+            //
+            // Si el proyecto ya tiene documento, el backend devuelve ESE en
+            // vez de generar otro (200 `reutilizado`, ver utils/reportes.js).
+            // Antes eso no se miraba: se anunciaba "Generando…" igual, se
+            // dejaba el botón deshabilitado y se esperaba un REPORTE_LISTO
+            // que no iba a llegar nunca porque no había tarea ninguna. El
+            // botón se quedaba muerto un minuto y medio sin decir por qué —
+            // reportado como "se queda colgado, falla en silencio".
+            //
+            // Ya está hecho no es un error: es la respuesta a lo que se
+            // pidió. Se dice, se suelta el botón y se ofrece bajarlo, que
+            // es lo que se venía a hacer.
+            if (r?.reutilizado && r?.estado === 'listo') {
+                setGenerando(null);
+                recargarAvisosReportes();
+                cargarDocumentos();
+                avisoOk('Ese documento ya está listo.', {
+                    texto: 'Descargar',
+                    onClick: () => descargarDocumentoPorId(r.reporte_id, proyecto.nombre_proyecto),
+                });
+                return;
+            }
+
+            avisoOk(r?.reutilizado
+                // Ya se estaba generando (otra pestaña, otro dispositivo, o
+                // un doble toque): se sigue esperando el mismo, no hay dos.
+                ? 'Ese documento ya se está generando. Te avisamos al terminar.'
+                : 'Generando el documento. Te avisamos al terminar.');
             // ── El aviso, YA ────────────────────────────────────────────
             //
             // El documento aparece en la campana en cuanto se encola, en
@@ -514,15 +553,12 @@ const MiResumenPage = () => {
             setGenerando(null);
             avisoError(err, 'No se pudo pedir el documento.');
         }
-    }, [cargarDocumentos]);
+    }, [cargarDocumentos, descargarDocumentoPorId]);
 
-    const descargarDocumento = useCallback(async (doc) => {
-        try {
-            await descargarReporte(doc.id, `${doc.titulo || 'propuesta'}.pdf`);
-        } catch (err) {
-            avisoError(err, 'No se pudo descargar el documento.');
-        }
-    }, []);
+    const descargarDocumento = useCallback(
+        (doc) => descargarDocumentoPorId(doc.id, doc.titulo),
+        [descargarDocumentoPorId],
+    );
 
     const cargarDocumentosElim = useCallback(async () => {
         try {

@@ -7,6 +7,8 @@ import { useAuth } from '../context/AuthContext';
 import TabPill from './TabPill';
 import NotificacionesModal from './NotificacionesModal';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
+import { useAvisosReportes } from '../hooks/useAvisosReportes';
+import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
 import { esModoIOS } from '../utils/platform';
 import { rutaInicioPorRol } from '../pages/data/perfil.data';
 
@@ -58,7 +60,7 @@ const RailItem = ({ href, label, on, off, activo }) => (
     </IonButton>
 );
 
-const DesktopRail = ({ pathname, tabs, onAvisos, pasosPendientes }) => {
+const DesktopRail = ({ pathname, tabs, onAvisos, pendientes }) => {
     // Perfil va abajo (junto a Preferencias); el resto arriba. `tabs` es
     // SIEMPRE `tabsVisibles` (calculado en MainTabs, ya filtrado por
     // `soloAdmin`) — nunca la lista `TABS` cruda: antes este rail la leía
@@ -85,12 +87,12 @@ const DesktopRail = ({ pathname, tabs, onAvisos, pasosPendientes }) => {
                     className="rail-item"
                     fill="clear"
                     title="Avisos"
-                    aria-label={`Avisos${pasosPendientes.length ? `, ${pasosPendientes.length} pendientes` : ''}`}
+                    aria-label={`Avisos${pendientes ? `, ${pendientes} sin leer` : ''}`}
                     onClick={onAvisos}
                 >
                     <span style={{ position: 'relative', display: 'inline-flex' }}>
                         <IonIcon slot="icon-only" icon={notificationsOutline} />
-                        {pasosPendientes.length > 0 && (
+                        {pendientes > 0 && (
                             <IonBadge
                                 color="danger"
                                 style={{
@@ -100,7 +102,7 @@ const DesktopRail = ({ pathname, tabs, onAvisos, pasosPendientes }) => {
                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                                 }}
                             >
-                                {pasosPendientes.length}
+                                {pendientes}
                             </IonBadge>
                         )}
                     </span>
@@ -144,7 +146,19 @@ const MainTabs = () => {
     // del raíl para que su fondo cubra la pantalla entera y no solo la columna
     // de 72 px.
     const [avisosAbierto, setAvisosAbierto] = useState(false);
+    // ── La campana del raíl cuenta LO MISMO que la de la barra móvil ─────
+    //
+    // Aquí solo se contaban los "primeros pasos", así que en escritorio
+    // —donde no hay barra superior y este raíl es el único acceso a los
+    // avisos— pedir un documento no encendía nada: ni al encolarse ni al
+    // quedar listo. Reportado tal cual: "no sale nada en el badge".
+    // Las tres fuentes son las de AppHeader.jsx, y por el mismo motivo van
+    // sumadas: quien mira la campana ve "cosas nuevas", no cosas nuevas de
+    // tres clases.
     const { pasos: pasosPendientes } = usePrimerosPasos();
+    const { sinLeer: reportesSinLeer } = useAvisosReportes();
+    const { sinVer: proyectosSinVer } = useAvisosProyectos();
+    const pendientes = pasosPendientes.length + reportesSinLeer + proyectosSinVer;
 
     // Índice de la pestaña activa para la pastilla deslizante. -1 (ruta
     // desconocida) se trata como 0 para no dejarla sin sitio donde posarse.
@@ -163,7 +177,7 @@ const MainTabs = () => {
                 pathname={pathname}
                 tabs={tabsVisibles}
                 onAvisos={() => setAvisosAbierto(true)}
-                pasosPendientes={pasosPendientes}
+                pendientes={pendientes}
             />
 
             <div className="tabs-shell__main">
