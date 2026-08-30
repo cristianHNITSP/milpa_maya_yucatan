@@ -107,6 +107,11 @@ const ResumenAgronomico = ({ recurso, item }) => {
             item.ciclo_dias ? `ciclo ${item.ciclo_dias} días` : null,
             item.profundidad_raiz_m ? `raíz ${item.profundidad_raiz_m} m` : null,
         ]
+        : recurso === 'parametros'
+        ? [
+            `${item.valor}${item.unidad ? ` ${item.unidad}` : ''}`,
+            item.fuente || 'sin fuente registrada',
+        ]
         : [
             item.aprovechamiento != null
                 ? `aprovecha ${Math.round(item.aprovechamiento * 100)}%`
@@ -396,6 +401,12 @@ const AdminResumenPage = () => {
     // distingue por el mismo criterio que usa utils/catalogoAdmin.js, para no
     // mantener dos listas.
     const esAgronomico = sePuedeDesactivar(recursoActivo);
+    // Parámetros es distinto incluso de cultivos/métodos: no tiene
+    // papelera (nunca `tieneCicloDeBaja`), así que "Eliminar" aquí no es
+    // reversible — es el único borrado directo de los cinco. Se distingue
+    // aparte de `esAgronomico` para que el mensaje de confirmación no
+    // prometa un "Eliminados" al que este recurso nunca manda nada.
+    const esParametro = recursoActivo === 'parametros';
     const [catalogoItems, setCatalogoItems] = useState([]);
     const [cargandoCatalogo, setCargandoCatalogo] = useState(true);
     const [verEliminadosCatalogo, setVerEliminadosCatalogo] = useState(false);
@@ -1487,7 +1498,7 @@ const AdminResumenPage = () => {
                                             eligiendo la más barata y si alguna trae
                                             descuento. Sin esto la tabla enseñaba un
                                             precio sin decir de dónde salía. */}
-                                        {esAgronomico ? (
+                                        {esAgronomico || esParametro ? (
                                             <ResumenAgronomico recurso={recursoActivo} item={item} />
                                         ) : (
                                             <ResumenPrecios item={item} />
@@ -1509,12 +1520,16 @@ const AdminResumenPage = () => {
                                                 Eliminar
                                             </IonButton>
                                         </IonButtons>
-                                    ) : esAgronomico ? (
+                                    ) : esAgronomico || esParametro ? (
                                         // Sin "Tiendas" — no tienen enlaces de
-                                        // compra — pero sí papelera. El paso previo,
-                                        // desactivarlo para que nadie más lo elija,
-                                        // es el interruptor `activo` del formulario:
-                                        // se toca abriendo el renglón.
+                                        // compra. Cultivo/método además tienen
+                                        // papelera: el paso previo, desactivarlo
+                                        // para que nadie más lo elija, es el
+                                        // interruptor `activo` del formulario, que
+                                        // se toca abriendo el renglón. Parámetros
+                                        // no tiene ni ese paso ni papelera —el botón
+                                        // de aquí ya es el borrado final, ver
+                                        // `eliminarCatalogoItem`.
                                         <IonButton
                                             slot="end"
                                             fill="clear"
@@ -1627,7 +1642,10 @@ const AdminResumenPage = () => {
                         key={`alta-${recursoActivo}-${altaCatalogoAbierta ? 'abierto' : 'cerrado'}`}
                         abierto={altaCatalogoAbierta}
                         titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
-                        campos={RECURSOS_CATALOGO[recursoActivo].campos}
+                        // Solo el alta de Parámetros pide más campos que su
+                        // edición (clave/escenario/unidad, la identidad que
+                        // nace aquí) — ver catalogoCampos.data.js.
+                        campos={RECURSOS_CATALOGO[recursoActivo].camposAlta ?? RECURSOS_CATALOGO[recursoActivo].campos}
                         item={null}
                         onGuardar={(datos) => guardarItemCatalogo(datos, null)}
                         onCerrar={() => setAltaCatalogoAbierta(false)}

@@ -298,6 +298,16 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     // terreno y competía con los controles.
     const numeroCorto = String(parcela.id).split('-')[1] ?? parcela.id;
 
+    // ¿Hay una propuesta VIGENTE hecha con estos datos? Entonces los datos que
+    // entraron en ella están asentados. Con la propuesta obsoleta —o sin
+    // propuesta— no hay nada que proteger: lo que toca es cambiarlos.
+    //
+    // `resultadoCrudo` cuenta también: un cálculo recién hecho en esta misma
+    // pantalla es tan vigente como uno guardado.
+    const ajustesAsentados = Boolean(
+        (parcela.propuesta && !parcela.propuesta.obsoleta) || resultadoCrudo,
+    );
+
     // Cuántas piezas de riego y cuántos turnos. El dibujo se lee de un
     // vistazo pero no dice cuántos turnos son, y eso cambia la faena
     // diaria.
@@ -380,9 +390,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         // Aire alrededor de la parcela para ver dónde cae.
                         // Se sigue pudiendo acercar a mano hasta el detalle
                         // del trazado: lo que cambia es dónde ABRE.
-                        encuadreMargen={0.45}
+                        // Aire suficiente para ver dónde cae la parcela,
+                        // sin que se pierda. El tope va alto a propósito:
+                        // manda el margen, que es relativo al terreno, y no
+                        // un número de zoom que sirve para una parcela y no
+                        // para otra.
+                        encuadreMargen={0.3}
                         encuadrePadding={24}
-                        encuadreZoomMax={19}
+                        encuadreZoomMax={20}
                         // Atado a la parcela: se puede mirar de cerca y
                         // asomarse al borde, no pasear por el estado. Esta
                         // vista existe para mirar ESTA parcela.
@@ -448,9 +463,17 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                 {p.n > 1 ? `${p.nombre} x${p.n}` : p.nombre}
                             </span>
                         ))}
+                        {/* "Posición supuesta" no lo entendía nadie, y con
+                            razón: no dice QUÉ está supuesto ni por qué.
+                            Lo que pasa es que nadie ha marcado dónde está
+                            el pozo, así que el equipo se dibuja en la
+                            esquina más a mano — que es donde suele ir,
+                            pero es una suposición nuestra, no un dato del
+                            terreno. */}
                         {resumenEquipo?.supuesto && (
                             <span className="chip-mapa chip-mapa--aviso">
-                                Posición supuesta: muévela si no es ahí
+                                No sabemos dónde está tu pozo: el equipo se
+                                dibuja en la esquina más cercana al centro
                             </span>
                         )}
                     </div>
@@ -533,6 +556,15 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                     en vez de como una entrada suya. */}
                 <RiegoMedidoPanel
                     parcela={parcela}
+                    // ASENTADO cuando ya hay una propuesta vigente: este dato
+                    // entró en ese cálculo, y dejarlo suelto permitía cambiarlo
+                    // por descuido y quedarse con una propuesta que ya no
+                    // correspondía a lo que enseña la pantalla. Se abre a
+                    // propósito, con su confirmación.
+                    //
+                    // Una propuesta OBSOLETA no bloquea: ya no vale, y lo que
+                    // toca justamente es tocar los datos y volver a calcular.
+                    asentado={ajustesAsentados}
                     // Medir cambia el cálculo, así que la propuesta que
                     // había en pantalla deja de valer: se descarta en vez
                     // de dejarla ahí contradiciendo a las medidas nuevas.
@@ -546,6 +578,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                     del propio reparto que manda el backend. */}
                 <MetodoPorCultivoPanel
                     parcela={parcela}
+                    asentado={ajustesAsentados}
                     avisos={resultadoCrudo?.agronomia?.avisos_metodo
                         ?? avisosDelReparto(parcela)}
                     onGuardado={() => { setResultadoCrudo(null); setGuardado(false); }}

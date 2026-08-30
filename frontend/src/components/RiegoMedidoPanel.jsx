@@ -11,6 +11,7 @@ import { avisoOk, avisoError } from '../utils/avisos';
 import { actualizarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { texturasSuelo } from '../utils/texturasSuelo';
 import { cultivoPorId } from '../utils/cultivos';
+import AjusteAsentado from './AjusteAsentado';
 
 /**
  * Cuánta superficie moja el goteo — SIN pedir que se mida lo que no existe.
@@ -50,7 +51,10 @@ function fraccionMojada(separacion, ancho) {
     return Math.min(Math.max(a / s, 0.2), 1);
 }
 
-const RiegoMedidoPanel = ({ parcela, onGuardado }) => {
+const RiegoMedidoPanel = ({ parcela, onGuardado, asentado = false }) => {
+    // Abierto a la fuerza: el ajuste está asentado pero el usuario ha pedido
+    // cambiarlo y lo ha confirmado. Ver components/AjusteAsentado.jsx.
+    const [abierto, setAbierto] = useState(false);
     const [separacion, setSeparacion] = useState('');
     const [ancho, setAncho] = useState('');
     const [textura, setTextura] = useState(null);
@@ -112,12 +116,42 @@ const RiegoMedidoPanel = ({ parcela, onGuardado }) => {
         }
     };
 
+    const bloqueado = asentado && !abierto;
+
+    // Lo que el usuario decidió, dicho como lo decidió. NO es lo mismo haber
+    // elegido un tipo de suelo —una estimación nuestra a partir de su
+    // respuesta— que haberlo MEDIDO con cinta: el segundo es su dato y manda
+    // sobre el nuestro, y la pantalla tiene que distinguirlos o el número
+    // parece salir del mismo sitio en los dos casos.
+    const resumenElegido = midiendo
+        ? (
+            <h3>
+                Lo mediste tú: mangueras cada{' '}
+                <strong>{separacion || '?'} m</strong> y franja de{' '}
+                <strong>{ancho || '?'} m</strong>
+            </h3>
+        )
+        : (
+            <h3>
+                Tu tierra es{' '}
+                <strong>
+                    {texturas.find((t) => t.id === textura)?.nombre ?? 'sin elegir'}
+                </strong>
+                {fw != null && <> — se riega el <strong>{Math.round(fw * 100)} %</strong></>}
+            </h3>
+        );
+
     return (
         <IonList inset>
             <IonListHeader>
                 <IonLabel>Cuánto moja el goteo</IonLabel>
             </IonListHeader>
 
+            {bloqueado && (
+                <AjusteAsentado resumen={resumenElegido} onAbrir={() => setAbierto(true)} />
+            )}
+
+            {!bloqueado && (
             <IonItem lines="none">
                 <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
                 <IonLabel className="ion-text-wrap">
@@ -129,8 +163,9 @@ const RiegoMedidoPanel = ({ parcela, onGuardado }) => {
                     </IonNote>
                 </IonLabel>
             </IonItem>
+            )}
 
-            {!midiendo ? (
+            {bloqueado ? null : !midiendo ? (
                 <>
                     <IonItem lines="none">
                         <IonLabel className="ion-text-wrap">
@@ -263,15 +298,17 @@ const RiegoMedidoPanel = ({ parcela, onGuardado }) => {
                 </>
             )}
 
-            <IonItem lines="none">
-                <IonButton
-                    slot="end" size="small"
-                    disabled={guardando || (!midiendo && textura == null)}
-                    onClick={guardar}
-                >
-                    {guardando ? <IonSpinner name="dots" /> : 'Guardar'}
-                </IonButton>
-            </IonItem>
+            {!bloqueado && (
+                <IonItem lines="none">
+                    <IonButton
+                        slot="end" size="small"
+                        disabled={guardando || (!midiendo && textura == null)}
+                        onClick={guardar}
+                    >
+                        {guardando ? <IonSpinner name="dots" /> : 'Guardar'}
+                    </IonButton>
+                </IonItem>
+            )}
         </IonList>
     );
 };

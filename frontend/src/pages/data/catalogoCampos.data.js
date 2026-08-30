@@ -209,13 +209,36 @@ const CAMPOS_METODO_RIEGO = [
     { clave: 'activo', label: 'Se ofrece al trazar una parcela', tipo: 'toggle' },
 ];
 
-// Un parámetro de ingeniería no se crea ni se borra desde la pantalla: su
-// clave es la que busca el motor, y renombrarla lo dejaría cayendo al
-// respaldo en silencio. Se edita el VALOR y de dónde salió, que es lo que
-// hay que poder discutir.
+// Editar un parámetro NO toca su identidad: `clave` y `escenario` son las
+// que busca el motor (ver backend/app/calculos/parametros.py::cargar), y
+// renombrarlas desde aquí lo dejaría cayendo al respaldo en silencio. Por
+// eso el formulario de EDICIÓN solo pide lo que sí se discute: el valor y
+// de dónde sale.
 const CAMPOS_PARAMETRO = [
     { clave: 'valor', label: 'Valor', tipo: 'numero', requerido: true },
     { clave: 'fuente', label: 'De dónde sale este número', tipo: 'texto' },
+    { clave: 'descripcion', label: 'Descripción', tipo: 'textarea' },
+];
+
+// El de ALTA es el único momento en que la identidad (clave/escenario) Y la
+// unidad nacen, así que es la única vez que se piden — la unidad decide
+// qué rango se valida (una "fracción" va de 0 a 1) y cambiarla después de
+// escrito el valor cambiaría el sentido de ese número sin tocarlo.
+// `escenario` es un desplegable cerrado a los dos que el motor conoce —
+// mismo motivo que la API responde 400 a cualquier otro
+// (backend/app/calculos/routes.py::crear_parametro): un texto libre podría
+// crear una fila que `cargar()` nunca va a consultar.
+const CAMPOS_PARAMETRO_ALTA = [
+    { clave: 'clave', label: 'Clave', tipo: 'texto', requerido: true },
+    {
+        clave: 'escenario', label: 'Escenario', tipo: 'select', requerido: true,
+        opciones: [
+            { valor: 'neutro', label: 'Neutro (el prudente, el que usa la app)' },
+            { valor: 'estudio', label: 'Estudio (los supuestos del informe de Valladolid)' },
+        ],
+    },
+    { clave: 'unidad', label: 'Unidad (p. ej. "fracción", "m")', tipo: 'texto' },
+    ...CAMPOS_PARAMETRO,
 ];
 
 // recurso -> config completa, para que AdminResumenPage.jsx no tenga que
@@ -256,6 +279,9 @@ export const RECURSOS_CATALOGO = {
         ambito: 'agronomia',
         titulo: 'Parámetros del cálculo',
         campos: CAMPOS_PARAMETRO,
+        // Solo aquí: el panel de ALTA pide clave/escenario/unidad además de
+        // lo que ya pide editar — ver el comentario de CAMPOS_PARAMETRO_ALTA.
+        camposAlta: CAMPOS_PARAMETRO_ALTA,
         tituloItem: (p) => `${p.clave} · ${p.escenario}`,
     },
 };

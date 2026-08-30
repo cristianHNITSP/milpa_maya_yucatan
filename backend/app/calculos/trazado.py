@@ -264,6 +264,27 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
     }
 
 
+def _punto_de_entrada(parcela, lng: float, lat: float):
+    """Por dónde entra el agua al terreno desde el equipo.
+
+    El punto del BORDE de la parcela más cercano a la bomba: es por donde
+    se metería la tubería de verdad, y es lo que hace que la línea del
+    mapa se lea como una conducción y no como una recta cualquiera
+    apuntando al centro.
+    """
+    from sqlalchemy import text
+    fila = db.session.execute(text(
+        "SELECT ST_X(p), ST_Y(p) FROM ("
+        "  SELECT ST_ClosestPoint("
+        "           ST_Boundary(geom::geometry),"
+        "           ST_SetSRID(ST_MakePoint(:x, :y), 4326)) AS p"
+        "    FROM parcelas.parcela WHERE id = :i) q"),
+        {"i": parcela.id, "x": lng, "y": lat}).first()
+    if not fila or fila[0] is None:
+        return None
+    return [float(fila[0]), float(fila[1])]
+
+
 def _esquina_para_el_equipo(parcela):
     """El vértice más cercano al centroide del trazo, o `None`.
 
@@ -339,46 +360,119 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
 
     _, m_lng = metros_por_grado(lat0)
 
+    # ── Cómo se reparte el equipo sobre el terreno ──────────────────────
+    #
+    # Antes iba todo apelotonado —bomba en el pozo, controlador a 1.5 m y
+    # los paneles a 3.5 m, pegados uno a otro— y en el mapa se leía como
+    # una sola mancha. Estas distancias son las de una instalación de
+    # verdad:
+    #
+    #   · el arreglo se separa del pozo para que la caseta y el brocal no
+    #     le den sombra, y para poder trabajar alrededor;
+    #   · entre módulo y módulo va un hueco para las bridas del riel, no
+    #     se montan a hueso;
+    #   · el controlador va entre los dos, que es donde llega el cable de
+    #     los paneles y de donde sale el de la bomba.
+    #
+    # No tienen por qué caer dentro del terreno: el equipo se planta junto
+    # al pozo, y el pozo está donde está.
+    SEPARACION_CONTROLADOR_M = 3.0
+    SEPARACION_ARREGLO_M = 8.0
+    HUECO_ENTRE_MODULOS_M = 0.4
+
+    def al_este(metros, norte=0.0):
+        return [lng0 + metros / m_lng, lat0 + norte / m_lat]
+
+    _, m_lat = metros_por_grado(lat0)          # para el desplazamiento N-S
+    m_lat = m_lat if m_lat else 111_320.0
+
+    bomba = [lng0, lat0]
+    ctrl_xy = al_este(SEPARACION_CONTROLADOR_M)
+
     features = [
         {"type": "Feature",
-         "geometry": {"type": "Point", "coordinates": [lng0, lat0]},
+         "geometry": {"type": "Point", "coordinates": bomba},
          "properties": {"tipo": "bomba",
                         "etiqueta": (seleccion.get("bomba") or {}).get("modelo")}},
     ]
 
-    # Un metro y medio al este: lo justo para que los dos sprites no se
-    # tapen a la escala a la que se ven, sin inventar una distancia real.
-    def al_este(metros):
-        return [lng0 + metros / m_lng, lat0]
-
     ctrl = seleccion.get("controlador") or {}
     features.append({
         "type": "Feature",
-        "geometry": {"type": "Point", "coordinates": al_este(1.5)},
+        "geometry": {"type": "Point", "coordinates": ctrl_xy},
         "properties": {"tipo": "controlador", "etiqueta": ctrl.get("modelo")},
     })
 
+    # Los módulos, en fila y con su hueco. `num_paneles` es lo que dice el
+    # dimensionamiento: si son dos, se dibujan DOS — no uno que represente
+    # al conjunto.
     ancho_m = float((panel or {}).get("ancho_mm") or 1100) / 1000.0
-    for i in range(int(num_paneles or 0)):
+    paso_m = ancho_m + HUECO_ENTRE_MODULOS_M
+    n = int(num_paneles or 0)
+    # Centrada en el eje: con dos módulos, uno a cada lado del centro del
+    # arreglo, en vez de crecer siempre hacia un lado.
+    x0 = SEPARACION_ARREGLO_M - (n - 1) * paso_m / 2 if n else SEPARACION_ARREGLO_M
+    paneles_xy = [al_este(x0 + i * paso_m) for i in range(n)]
+
+    for i, xy in enumerate(paneles_xy):
         features.append({
             "type": "Feature",
-            "geometry": {"type": "Point",
-                         "coordinates": al_este(3.5 + i * ancho_m)},
+            "geometry": {"type": "Point", "coordinates": xy},
             "properties": {
                 "tipo": "panel",
+                # Cuál de cuántos: "Panel 1 de 2" se entiende sin contar.
+                "indice": i + 1,
+                "de": n,
                 "etiqueta": f"{(panel or {}).get('marca', '')} "
                             f"{(panel or {}).get('potencia_w', '')} W".strip(),
             },
         })
 
-    if num_paneles:
+    if n:
         features.append({
             "type": "Feature",
             "geometry": {"type": "Point",
-                         "coordinates": al_este(3.5 + (num_paneles - 1) * ancho_m / 2)},
+                         "coordinates": al_este(SEPARACION_ARREGLO_M)},
             "properties": {"tipo": "estructura",
                            "etiqueta": (seleccion.get("estructura") or {})
                            .get("perfil", {}).get("modelo")},
+        })
+
+    # ── El circuito, dibujado ───────────────────────────────────────────
+    #
+    # Las piezas sueltas no dicen que estén conectadas, y un sistema de
+    # bombeo solar ES una cadena: los módulos alimentan al controlador, el
+    # controlador manda a la bomba, y la bomba empuja el agua al terreno.
+    # Sin las líneas había cuatro dibujos junto a una esquina y nada que
+    # dijera cómo se relacionan.
+    #
+    # Se manda como geometría y no como un adorno del cliente porque las
+    # posiciones las decide este módulo: dibujarlas allí sería repetir
+    # aquí el reparto de arriba y que las dos copias se separaran.
+    for xy in paneles_xy:
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "LineString", "coordinates": [xy, ctrl_xy]},
+            "properties": {"tipo": "cable_cc",
+                           "etiqueta": "Cable de los paneles al controlador"},
+        })
+    if n:
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "LineString", "coordinates": [ctrl_xy, bomba]},
+            "properties": {"tipo": "cable_bomba",
+                           "etiqueta": "Cable del controlador a la bomba"},
+        })
+
+    # Y la tubería de la bomba al terreno: el punto del polígono más
+    # cercano al equipo, que es por donde entraría de verdad.
+    entrada = _punto_de_entrada(parcela, lng0, lat0)
+    if entrada is not None:
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "LineString", "coordinates": [bomba, entrada]},
+            "properties": {"tipo": "tuberia",
+                           "etiqueta": "Tubería de la bomba a la parcela"},
         })
 
     # `origen` en CADA pieza: la pantalla necesita saber si puede fiarse
