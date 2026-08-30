@@ -110,6 +110,27 @@ def _puntos_de_aspersor(superficie, marco_m: float, lat: float) -> list:
                 puntos.append(p)
             x += paso_x
         y += paso_y
+
+    # ── Una superficie más chica que el marco ───────────────────────────
+    #
+    # Si el mecate mide menos que la separación entre aspersores, ningún
+    # punto de la rejilla cae dentro y la lista sale VACÍA: ese trozo se
+    # quedaba sin ningún aspersor dibujado y, lo que es peor, sin regar en
+    # el cálculo. Se reportó viendo el mapa: "en mecates muy pequeños no se
+    # genera un aspersor".
+    #
+    # Y es al revés de lo que parece: una superficie pequeña no necesita
+    # menos de un aspersor, necesita UNO. El marco es la separación a la que
+    # se ponen cuando hay sitio para varios, no un mínimo de terreno.
+    #
+    # Se pone en el punto interior más representativo y no en el centroide a
+    # secas: en una parcela en forma de L el centroide cae FUERA, y ahí el
+    # aspersor regaría al vecino.
+    if not puntos and not superficie.is_empty:
+        try:
+            puntos.append(superficie.representative_point())
+        except Exception:                      # geometría degenerada
+            pass
     return puntos
 
 
@@ -406,11 +427,19 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
     SEPARACION_ARREGLO_M = 16.0
     HUECO_ENTRE_MODULOS_M = 1.6
 
-    def afuera(metros, norte=0.0):
-        return [lng0 + metros / m_lng, lat0 + norte / m_lat]
+    # ── Y HACIA FUERA del terreno, no "al este" ─────────────────────────
+    #
+    # Iba siempre al este, y el este puede caer dentro de la parcela: el
+    # equipo acababa plantado encima de los mecates, con los aspersores
+    # chocando con la bomba. Siguiendo la dirección que va del centroide al
+    # punto del equipo se sale del terreno por definición, sea cual sea la
+    # forma de la parcela.
+    m_lat_eq, _ = metros_por_grado(lat0)
+    m_lat_eq = m_lat_eq or 111_320.0
+    ux, uy = _direccion_hacia_fuera(parcela, lng0, lat0)
 
-    _, m_lat = metros_por_grado(lat0)          # para el desplazamiento N-S
-    m_lat = m_lat if m_lat else 111_320.0
+    def afuera(metros):
+        return [lng0 + ux * metros / m_lng, lat0 + uy * metros / m_lat_eq]
 
     bomba = [lng0, lat0]
     ctrl_xy = afuera(SEPARACION_CONTROLADOR_M)
@@ -499,6 +528,35 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
             "geometry": {"type": "LineString", "coordinates": [bomba, entrada]},
             "properties": {"tipo": "tuberia",
                            "etiqueta": "Tubería de la bomba a la parcela"},
+        })
+
+    # ── La ZONA del equipo ──────────────────────────────────────────────
+    #
+    # Un recinto que envuelve las piezas. No es adorno: en el mapa, la bomba
+    # y los paneles quedan junto a los mecates y no había nada que dijera
+    # "esto es la instalación y aquello es lo sembrado". Se pidió que la
+    # distinción fuera evidente para el agricultor, y en un plano de verdad
+    # esa distinción se dibuja: el área de equipos tiene su recinto.
+    #
+    # Es la envolvente de las piezas con un margen holgado, que además da la
+    # medida de cuánto sitio hay que dejar libre.
+    puntos_equipo = [f["geometry"]["coordinates"] for f in features
+                     if f["geometry"]["type"] == "Point"]
+    if len(puntos_equipo) >= 2:
+        MARGEN_M = 2.5
+        mx = MARGEN_M / m_lng
+        my = MARGEN_M / m_lat_eq
+        xs = [p[0] for p in puntos_equipo]
+        ys = [p[1] for p in puntos_equipo]
+        x0, x1 = min(xs) - mx, max(xs) + mx
+        y0, y1 = min(ys) - my, max(ys) + my
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "Polygon", "coordinates": [[
+                [x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0],
+            ]]},
+            "properties": {"tipo": "zona_equipo",
+                           "etiqueta": "Zona del equipo"},
         })
 
     # `origen` en CADA pieza: la pantalla necesita saber si puede fiarse

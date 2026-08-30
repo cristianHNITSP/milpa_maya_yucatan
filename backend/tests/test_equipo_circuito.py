@@ -69,9 +69,17 @@ def test_las_piezas_no_se_amontonan(app):
                   if f["geometry"]["type"] == "Point"}
         bomba, panel = puntos["bomba"], puntos["panel"]
         lat = bomba[1]
-        # Metros aproximados entre la bomba y el arreglo.
+        # La distancia REAL, no solo la horizontal.
+        #
+        # Medía `abs(dx)` porque el equipo se desplegaba siempre al este. Ya
+        # no: se aleja en la dirección que sale del terreno, que depende de
+        # la forma de la parcela, así que un arreglo colocado al norte daba
+        # una componente horizontal casi nula y el test fallaba estando todo
+        # bien colocado.
         m_lng = 111412.84 * math.cos(math.radians(lat))
-        distancia = abs(panel[0] - bomba[0]) * m_lng
+        m_lat = 111132.92
+        distancia = math.hypot((panel[0] - bomba[0]) * m_lng,
+                               (panel[1] - bomba[1]) * m_lat)
         assert distancia > 12, (
             f"el arreglo está a {distancia:.1f} m del pozo: se amontonan. "
             "Los sprites tienen tamaño de PANTALLA, no de terreno: a la "

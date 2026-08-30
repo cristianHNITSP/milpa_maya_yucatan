@@ -66,6 +66,19 @@ const LeyendaRiego = ({ hayGoteo, hayAspersion, hayEquipo }) => {
                     <li>
                         <span className="leyenda-riego__marca" aria-hidden="true">
                             <svg viewBox="0 0 24 12">
+                                <rect
+                                    x="1.5" y="1.5" width="21" height="9"
+                                    fill={RIEGO_TINTA} fillOpacity="0.14"
+                                    stroke={RIEGO_TINTA} strokeWidth="1.4"
+                                    strokeDasharray="3 2.5" strokeOpacity="0.75"
+                                />
+                            </svg>
+                        </span>
+                        Zona del equipo: dejar libre
+                    </li>
+                    <li>
+                        <span className="leyenda-riego__marca" aria-hidden="true">
+                            <svg viewBox="0 0 24 12">
                                 {/* Discontinua, como en el mapa: es corriente,
                                     no agua. Una va en zanja y la otra por
                                     bandeja. */}
