@@ -282,7 +282,7 @@ const MapPage = () => {
                 setParcelaEnEdicion(parcela);
                 presentToast({
                     message: `Vuelve a marcar las esquinas de ${parcela.nombre}.`,
-                    duration: 3400, position: 'bottom',
+                    duration: 3400, position: 'top',
                 });
                 return;
             }
@@ -356,7 +356,7 @@ const MapPage = () => {
                             ? `Trazo actualizado. ${perdidos} mecate${perdidos === 1 ? '' : 's'} `
                               + 'quedaron fuera y hay que volver a dimensionar.'
                             : 'Trazo actualizado. Hay que volver a dimensionar.',
-                        duration: 4200, position: 'bottom', color: 'warning',
+                        duration: 4200, position: 'top', color: 'warning',
                     });
                 }
             } else {
@@ -368,7 +368,7 @@ const MapPage = () => {
                     ? `${datos.nombre} actualizada`
                     : `${datos.nombre} guardada en Mis Parcelas`,
                 duration: 2600,
-                position: 'bottom',
+                position: 'top',
                 color: 'success',
             });
         } catch (err) {
@@ -377,7 +377,7 @@ const MapPage = () => {
             presentToast({
                 message: err?.data?.error || 'No se pudo guardar la parcela. Intenta de nuevo.',
                 duration: 3200,
-                position: 'bottom',
+                position: 'top',
                 color: 'danger',
             });
         }
@@ -718,13 +718,13 @@ const MapPage = () => {
         const texto = lineas.join('\n');
         try {
             await navigator.clipboard.writeText(texto);
-            presentToast({ message: 'Datos del punto copiados', duration: 1800, position: 'bottom', color: 'success' });
+            presentToast({ message: 'Datos del punto copiados', duration: 1800, position: 'top', color: 'success' });
         } catch {
             // Clipboard API puede fallar por permisos (sobre todo en iOS
             // fuera de un gesto directo del usuario, o en http sin TLS) —
             // se avisa en vez de fallar en silencio, el usuario puede
             // copiarlos a mano de los chips.
-            presentToast({ message: 'No se pudo copiar. Anota los datos de los chips.', duration: 2600, position: 'bottom', color: 'warning' });
+            presentToast({ message: 'No se pudo copiar. Anota los datos de los chips.', duration: 2600, position: 'top', color: 'warning' });
         }
     };
 

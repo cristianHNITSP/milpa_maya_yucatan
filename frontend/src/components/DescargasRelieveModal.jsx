@@ -110,7 +110,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
             }
             avisoOk(`${m.nombre} disponible sin conexión.`);
         } catch {
-            presentToast({ message: `No se pudo descargar ${m.nombre}. Revisa tu conexión.`, duration: 2500, color: 'danger' });
+            presentToast({ message: `No se pudo descargar ${m.nombre}. Revisa tu conexión.`, duration: 2500, position: 'top', color: 'danger' });
         } finally {
             setEnProgreso((p) => {
                 const resto = { ...p };
@@ -135,6 +135,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
             presentToast({
                 message: `Ya tienes ${MAX_MUNICIPIOS_ACTIVOS} municipios activos. Desmarca uno antes de agregar otro.`,
                 duration: 2500,
+                position: 'top',
                 color: 'warning',
             });
         }
@@ -147,7 +148,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
             await refrescarCapas();
             avisoOk('Capas de datos disponibles sin conexión.');
         } catch {
-            presentToast({ message: 'No se pudieron descargar las capas de datos. Revisa tu conexión.', duration: 2500, color: 'danger' });
+            presentToast({ message: 'No se pudieron descargar las capas de datos. Revisa tu conexión.', duration: 2500, position: 'top', color: 'danger' });
         } finally {
             setCapasProgreso(null);
         }

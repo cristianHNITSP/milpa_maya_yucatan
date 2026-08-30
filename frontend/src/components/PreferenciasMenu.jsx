@@ -126,7 +126,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                         presentToast({
                             message: 'Ajustes de accesibilidad restablecidos.',
                             duration: 2200,
-                            position: 'bottom',
+                            position: 'top',
                             color: 'success',
                         });
                     },

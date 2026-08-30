@@ -135,7 +135,7 @@ export async function avisoOk(mensaje, accion = null) {
     const t = await toastController.create({
         message: mensaje,
         duration: accion ? DURACION_OK * 2 : DURACION_OK,
-        position: 'bottom',
+        position: 'top',
         color: 'success',
         buttons: accion
             ? [{ text: accion.texto, role: 'info', handler: accion.onClick }]
@@ -164,7 +164,7 @@ export async function avisoError(
     const t = await toastController.create({
         message: mensajeDeError(err, respaldo),
         duration: accion ? DURACION_ERROR * 2 : DURACION_ERROR,
-        position: 'bottom',
+        position: 'top',
         color: 'danger',
         buttons: [
             ...(accion
@@ -181,7 +181,7 @@ export async function avisoInfo(mensaje) {
     const t = await toastController.create({
         message: mensaje,
         duration: DURACION_OK,
-        position: 'bottom',
+        position: 'top',
     });
     await t.present();
 }
