@@ -78,3 +78,25 @@ def test_una_pieza_con_rejilla_no_gana_aspersores_de_mas():
     """Lo que ya tiene los suyos se deja en paz."""
     puntos = _puntos_de_aspersor(_cuadrado(60), 12.0, LAT)
     assert len(puntos) == 25
+
+
+def test_la_cobertura_alcanza_para_toda_la_pieza():
+    """Los aspersores que salen tienen que CUBRIR la superficie.
+
+    El marco es la distancia a la que dos aspersores se solapan, no el área
+    que riega cada uno por su cuenta. Contando hacia abajo salía un aspersor
+    para una pieza de 15 x 15 m: uno solo en el centro deja las esquinas a
+    10.6 m, más lejos de lo que alcanza, y ahí no llega el agua.
+    """
+    import math
+
+    MARCO = 12.0
+    for lado in (5, 15, 25, 60):
+        pieza = _cuadrado(lado)
+        puntos = _puntos_de_aspersor(pieza, MARCO, LAT)
+        esperado = max(1, math.ceil(lado / MARCO)) ** 2
+        assert len(puntos) == esperado, f"{lado} m de lado"
+        # Y la cobertura cierra: nunca menos superficie regada que terreno.
+        assert len(puntos) * MARCO * MARCO >= lado * lado
+        for p in puntos:
+            assert pieza.contains(p), "ninguno fuera del terreno"

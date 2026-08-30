@@ -9,6 +9,7 @@ import { SkeletonList } from '../components/LoadingSkeletons';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { apiFetch } from '../utils/apiCliente';
 import { avisoError } from '../utils/avisos';
+import { suscribir, iniciarHub, RECONECTADO } from '../utils/hubSocket';
 import { useAuth } from '../context/AuthContext';
 import '../components/NotificacionesModal.css';
 
@@ -60,6 +61,41 @@ const NotificacionesPage = () => {
         cargar(pagina, () => vivo);
         return () => { vivo = false; };
     }, [pagina, cargar, esInvitado]);
+
+    // ── Y que se entere de lo que pasa MIENTRAS está abierta ─────────────
+    //
+    // Esta pantalla solo pedía la página al montarse: un documento que se
+    // ponía a generar aquí se quedaba clavado en "Generando el documento…
+    // 0 %" para siempre, aunque el backend lo hubiera terminado dos segundos
+    // después (comprobado en los logs del worker: la tarea acaba en ~2 s y
+    // publica su progreso y su REPORTE_LISTO puntualmente). No era el
+    // documento el que no avanzaba, era la pantalla la que no miraba.
+    //
+    // El panel de la campana ya escuchaba estos dos eventos (hooks/
+    // useAvisosReportes.js); aquí faltaba, y es donde manda "Volver a
+    // generar" — o sea justo donde hay algo en marcha que mirar.
+    //
+    // El progreso se aplica DEL EVENTO, sin volver a pedir la lista: son
+    // ocho avisos por documento y el porcentaje ya viene dentro. El
+    // REPORTE_LISTO sí recarga: ahí cambian el estado, el tamaño y la fecha,
+    // y el documento pasa a ser descargable.
+    useEffect(() => {
+        if (esInvitado) return undefined;
+        iniciarHub();
+        const soltarProgreso = suscribir('REPORTE_PROGRESO', (ev) => {
+            if (!ev?.reporte_id) return;
+            setDatos((p) => (p ? {
+                ...p,
+                reportes: p.reportes.map((r) => (r.id === ev.reporte_id
+                    ? { ...r, progreso: ev.progreso, paso: ev.paso, estado: 'generando' }
+                    : r)),
+            } : p));
+        });
+        const soltarListo = suscribir('REPORTE_LISTO', () => cargar(pagina));
+        // Al reconectar, lo que se haya perdido durante el corte.
+        const soltarRe = suscribir(RECONECTADO, () => cargar(pagina));
+        return () => { soltarProgreso?.(); soltarListo?.(); soltarRe?.(); };
+    }, [esInvitado, cargar, pagina]);
 
     if (esInvitado) {
         return (

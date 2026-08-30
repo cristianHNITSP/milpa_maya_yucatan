@@ -93,59 +93,79 @@ def _lineas_de_cinta(superficie, separacion_m: float, lat: float) -> list:
 
 
 def _puntos_de_aspersor(superficie, marco_m: float, lat: float) -> list:
-    """Aspersores en marco cuadrado, solo los que caen dentro."""
+    """Aspersores en marco cuadrado, pieza por pieza.
+
+    ── Por qué cada PIEZA por separado ─────────────────────────────────
+
+    La superficie que llega aquí es la unión de los mecates de un cultivo, y
+    puede tener trozos inconexos: dos mecates del mismo cultivo en esquinas
+    opuestas son un multipolígono con dos partes.
+
+    La rejilla se anclaba al rectángulo que envuelve TODO el conjunto, así
+    que en cada pieza caía donde tocara — pegada a un borde en una, ninguno
+    en la otra— y con un mecate chico no caía ninguno. Desde fuera eso se ve
+    como aspersores puestos en sitios cualesquiera, que es como se reportó.
+
+    Anclando la rejilla al CENTRO de cada pieza, el reparto sale simétrico
+    dentro de cada una y toda pieza regable recibe al menos uno — que es lo
+    que pasa en el campo: los aspersores se reparten por la zona que riegan,
+    no siguiendo una cuadrícula que viene de otro sitio.
+
+    ── Cuántos salen ───────────────────────────────────────────────────
+
+    Los que caben a `marco_m` de separación, que es la distancia a la que se
+    solapan sus alcances. Una pieza más pequeña que el marco lleva UNO: el
+    marco es la separación cuando hay sitio para varios, no un mínimo de
+    terreno por debajo del cual no se riega.
+    """
     m_lat, m_lng = metros_por_grado(lat)
     paso_y, paso_x = marco_m / m_lat, marco_m / m_lng
-    minx, miny, maxx, maxy = superficie.bounds
     if paso_x <= 0 or paso_y <= 0:
         return []
 
     puntos = []
-    y = miny + paso_y / 2.0
-    while y < maxy:
-        x = minx + paso_x / 2.0
-        while x < maxx:
-            p = Point(x, y)
-            if superficie.contains(p):
-                puntos.append(p)
-            x += paso_x
-        y += paso_y
-
-    # ── Una superficie más chica que el marco ───────────────────────────
-    #
-    # Si el mecate mide menos que la separación entre aspersores, ningún
-    # punto de la rejilla cae dentro y la lista sale VACÍA: ese trozo se
-    # quedaba sin ningún aspersor dibujado y, lo que es peor, sin regar en
-    # el cálculo. Se reportó viendo el mapa: "en mecates muy pequeños no se
-    # genera un aspersor".
-    #
-    # Y es al revés de lo que parece: una superficie pequeña no necesita
-    # menos de un aspersor, necesita UNO. El marco es la separación a la que
-    # se ponen cuando hay sitio para varios, no un mínimo de terreno.
-    #
-    # Se pone en el punto interior más representativo y no en el centroide a
-    # secas: en una parcela en forma de L el centroide cae FUERA, y ahí el
-    # aspersor regaría al vecino.
-    # Y PIEZA POR PIEZA, no una para todo el conjunto.
-    #
-    # `superficie` es la UNIÓN de las celdas de un cultivo, y esa unión puede
-    # tener trozos inconexos: dos mecates del mismo cultivo en esquinas
-    # opuestas son un multipolígono con dos partes. Un solo punto de respaldo
-    # dejaba una de ellas sin aspersor y colocaba el otro en la que tocara —
-    # que desde fuera se ve como un aspersor puesto en un sitio cualquiera.
-    #
-    # Se recorren las partes y se atiende solo a las que quedaron vacías: una
-    # pieza grande ya tiene los suyos de la rejilla y no necesita nada.
     partes = getattr(superficie, "geoms", None) or [superficie]
     for parte in partes:
         if parte.is_empty:
             continue
-        if any(parte.contains(p) for p in puntos):
-            continue
-        try:
-            puntos.append(parte.representative_point())
-        except Exception:                      # geometría degenerada
-            pass
+        minx, miny, maxx, maxy = parte.bounds
+        ancho, alto = maxx - minx, maxy - miny
+
+        # ── Cuántos hacen falta para CUBRIR la pieza ────────────────────
+        #
+        # Redondeando hacia arriba, no hacia abajo. El marco es la distancia
+        # a la que dos aspersores se solapan: si un lado mide 15 m y el
+        # marco es 12, uno solo en el centro deja las esquinas a 10.6 m —
+        # más lejos de lo que alcanza— y ahí no llega el agua. Hacen falta
+        # dos filas, aunque la segunda quede holgada.
+        #
+        # Contando hacia abajo salía UN aspersor para 225 m² cuando su
+        # cobertura son 144: la cuenta no cerraba y el mecate se regaba a
+        # medias. Se reportó preguntando justamente eso, cuántos dan.
+        nx = max(1, math.ceil(ancho / paso_x))
+        ny = max(1, math.ceil(alto / paso_y))
+
+        # Repartidos por igual dentro de la pieza, con medio hueco en los
+        # bordes: así el primero y el último riegan su franja entera en vez
+        # de quedarse la mitad del alcance fuera del terreno.
+        de_la_pieza = []
+        for j in range(ny):
+            for i in range(nx):
+                p = Point(minx + ancho * (i + 0.5) / nx,
+                          miny + alto * (j + 0.5) / ny)
+                if parte.contains(p):
+                    de_la_pieza.append(p)
+
+        # Una pieza más chica que el marco no da ningún punto de rejilla
+        # —ni siquiera el del centro, si el centro cae en un entrante— y
+        # aun así hay que regarla.
+        if not de_la_pieza:
+            try:
+                de_la_pieza.append(parte.representative_point())
+            except Exception:              # geometría degenerada
+                continue
+        puntos.extend(de_la_pieza)
+
     return puntos
 
 

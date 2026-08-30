@@ -489,10 +489,21 @@ const MiResumenPage = () => {
         }
     }, []);
 
-    const generarDocumento = useCallback(async (proyecto) => {
+    /**
+     * Pide el documento de un proyecto.
+     *
+     * `forzar` es la diferencia entre "quiero mi documento" y "quiero uno
+     * NUEVO": sin él, el backend devuelve el que ya hay sin encolar nada
+     * (ver `solicitar` en backend/app/reportes/routes.py).
+     *
+     * Devuelve `{ yaEstaba }` para que quien llame decida qué contar; el
+     * aviso de "ya está listo" no se da aquí porque su texto y su acción
+     * dependen de si el usuario pidió generar o REgenerar.
+     */
+    const pedirDocumento = useCallback(async (proyecto, forzar) => {
         setGenerando(proyecto.id);
         try {
-            const r = await solicitarReporte(proyecto.id);
+            const r = await solicitarReporte(proyecto.id, { forzar });
 
             // ── Puede que no se haya encolado NADA ──────────────────────
             //
@@ -504,18 +515,12 @@ const MiResumenPage = () => {
             // botón se quedaba muerto un minuto y medio sin decir por qué —
             // reportado como "se queda colgado, falla en silencio".
             //
-            // Ya está hecho no es un error: es la respuesta a lo que se
-            // pidió. Se dice, se suelta el botón y se ofrece bajarlo, que
-            // es lo que se venía a hacer.
+            // Con `forzar` esto no ocurre: siempre hay tarea.
             if (r?.reutilizado && r?.estado === 'listo') {
                 setGenerando(null);
                 recargarAvisosReportes();
                 cargarDocumentos();
-                avisoOk('Ese documento ya está listo.', {
-                    texto: 'Descargar',
-                    onClick: () => descargarDocumentoPorId(r.reporte_id, proyecto.nombre_proyecto),
-                });
-                return;
+                return { yaEstaba: true };
             }
 
             avisoOk(r?.reutilizado
@@ -549,11 +554,47 @@ const MiResumenPage = () => {
                 recargarAvisosReportes();
                 cargarDocumentos();
             }, ESPERA_MAXIMA_DOCUMENTO_MS);
+            return { yaEstaba: false };
         } catch (err) {
             setGenerando(null);
             avisoError(err, 'No se pudo pedir el documento.');
+            return { error: true };
         }
-    }, [cargarDocumentos, descargarDocumentoPorId]);
+    }, [cargarDocumentos]);
+
+    // Rehacerlo pase lo que pase. Ver el porqué en `generarDocumento`.
+    const regenerarDocumento = useCallback(
+        (proyecto) => pedirDocumento(proyecto, true),
+        [pedirDocumento],
+    );
+
+    const generarDocumento = useCallback(async (proyecto) => {
+        const res = await pedirDocumento(proyecto, false);
+        if (!res?.yaEstaba) return;
+
+        // ── Ya estaba hecho: se dice, con la salida para rehacerlo ──────
+        //
+        // RE-DIMENSIONAR no necesita este botón: `guardar_proyecto`
+        // (backend/app/calculos/routes.py) manda los documentos viejos a la
+        // papelera y encola el nuevo él solo, así que tras un recálculo el
+        // PDF se rehace sin que nadie pulse nada.
+        //
+        // Lo que NO invalida nada es un cambio de PRECIOS del catálogo: el
+        // proyecto sigue igual, el documento sigue "listo", y el PDF se
+        // queda con las cifras viejas. Comprobado — ningún módulo de
+        // catálogo toca `Reporte`. Para ese caso hace falta poder forzarlo,
+        // y el sitio donde se busca es este botón.
+        //
+        // Se OFRECE en vez de hacerlo a secas: rehacerlo cuesta unos
+        // segundos de worker y un PDF más en disco para, casi siempre,
+        // obtener el mismo archivo. Quien sabe que los precios cambiaron lo
+        // pide; quien solo quería su documento lo baja con el botón de
+        // descarga que ya tiene al lado en esa misma fila.
+        avisoOk('Ese documento ya está listo.', {
+            texto: 'Volver a generar',
+            onClick: () => regenerarDocumento(proyecto),
+        });
+    }, [pedirDocumento, regenerarDocumento]);
 
     const descargarDocumento = useCallback(
         (doc) => descargarDocumentoPorId(doc.id, doc.titulo),

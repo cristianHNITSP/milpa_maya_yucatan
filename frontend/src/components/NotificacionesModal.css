@@ -60,11 +60,20 @@
     color: var(--text-muted);
 }
 
+/* El `gap` separa las tarjetas ENTRE SÍ; el margen vertical las separa de lo
+   que hay fuera de la lista. Faltaba el segundo (`margin: 0 1rem`, cero arriba
+   y abajo), y se nota en los dos sitios que comparten esta hoja: en
+   /notificaciones la tarjeta quedaba pegada al encabezado "Documentos" por
+   arriba y al paginador por abajo, sin aire que dijera dónde empieza y acaba
+   la lista.
+
+   En el panel no cambia nada: el margen de arriba COLAPSA con el de
+   `.avisos__etiqueta`, que ya reservaba ese mismo medio rem. */
 .avisos__lista {
     display: flex;
     flex-direction: column;
     gap: 0.6rem;
-    margin: 0 1rem;
+    margin: 0.5rem 1rem 1rem;
 }
 
 .avisos__nota {
@@ -191,36 +200,25 @@ html.md .aviso__ic {
     border-radius: 50%;
 }
 
-/* ── Escritorio ──────────────────────────────────────────────────────────────
-   Ancho legible y centrado: a lo ancho de una ventana grande, una columna de
-   tarjetas estiradas de borde a borde deja el texto en tiras de una línea.
+/* ── Escritorio: la tarjeta LLENA su contenedor ──────────────────────────────
+   Aquí hubo un tope de 544 px centrado, con la idea de no dejar el texto en
+   tiras de una línea a lo ancho de una ventana grande. La intención era buena
+   y el sitio, equivocado: limitaba las TARJETAS, no el espacio que se les da.
 
-   ── El tope va en PÍXELES, no en rem ────────────────────────────────────────
-   La escala de texto de accesibilidad cambia el `font-size` de la raíz
-   (AccessibilityContext.jsx), así que TODO `rem` se mueve con ella. Con
-   `34rem`, bajar el texto al 80% encogía esta columna de 544 a 435 px y subirlo
-   al 140% la estiraba a 762: el contenido se recolocaba y aparecían márgenes
-   distintos cada vez que alguien tocaba el tamaño de letra. Reportado tal cual:
-   "se empieza a centrar o generar márgenes cuando cambio el tamaño de la
-   fuente".
+   Eso se ve roto en los dos lugares que comparten esta hoja, y se reportó con
+   captura de ambos:
 
-   Y es un tope de MAQUETA, no de lectura: dice cuánto puede ensancharse una
-   columna dentro de la ventana, que es algo del espacio disponible y no del
-   texto. Los píxeles no se mueven. (Si algún día hiciera falta un tope de
-   MEDIDA DE LECTURA —tantos caracteres por línea— la unidad sería `ch`, que sí
-   debe seguir al texto. No es el caso aquí.)
+     · En /notificaciones la tarjeta vive dentro de un `ion-list[inset]` que
+       ocupa el ancho de la página. Con el tope, el encabezado "Documentos"
+       quedaba pegado al borde izquierdo y la tarjeta flotando en el centro,
+       sin alinearse con nada — no se leía como una lista.
+     · En el panel de la campana, que es una hoja a todo lo ancho, la tarjeta
+       quedaba como una columna estrecha perdida en medio de un vacío.
 
-   El corte del media query sí puede quedarse en `rem`: comprobado que las
-   media queries NO siguen el `font-size` de la raíz, se evalúan contra el
-   tamaño inicial del navegador. */
-@media (min-width: 62rem) {
-    .avisos__lista,
-    .avisos__etiqueta,
-    .avisos__nota {
-        max-width: 544px;
-        margin-inline: auto;
-    }
-}
+   Una tarjeta llena lo que se le da; quien decide cuánto es eso es el
+   CONTENEDOR. Si algún día molesta la medida de lectura en una ventana muy
+   ancha, lo que hay que estrechar es el panel (`--width` en `.avisos`) o la
+   columna de la página, no la tarjeta dentro de ellos. */
 
 /* ── Aviso YA LEÍDO ──────────────────────────────────────────────────────────
    No desaparece: un reporte leído se sigue pudiendo descargar, y borrarlo del
