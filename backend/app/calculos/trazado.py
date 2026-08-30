@@ -126,9 +126,24 @@ def _puntos_de_aspersor(superficie, marco_m: float, lat: float) -> list:
     # Se pone en el punto interior más representativo y no en el centroide a
     # secas: en una parcela en forma de L el centroide cae FUERA, y ahí el
     # aspersor regaría al vecino.
-    if not puntos and not superficie.is_empty:
+    # Y PIEZA POR PIEZA, no una para todo el conjunto.
+    #
+    # `superficie` es la UNIÓN de las celdas de un cultivo, y esa unión puede
+    # tener trozos inconexos: dos mecates del mismo cultivo en esquinas
+    # opuestas son un multipolígono con dos partes. Un solo punto de respaldo
+    # dejaba una de ellas sin aspersor y colocaba el otro en la que tocara —
+    # que desde fuera se ve como un aspersor puesto en un sitio cualquiera.
+    #
+    # Se recorren las partes y se atiende solo a las que quedaron vacías: una
+    # pieza grande ya tiene los suyos de la rejilla y no necesita nada.
+    partes = getattr(superficie, "geoms", None) or [superficie]
+    for parte in partes:
+        if parte.is_empty:
+            continue
+        if any(parte.contains(p) for p in puntos):
+            continue
         try:
-            puntos.append(superficie.representative_point())
+            puntos.append(parte.representative_point())
         except Exception:                      # geometría degenerada
             pass
     return puntos

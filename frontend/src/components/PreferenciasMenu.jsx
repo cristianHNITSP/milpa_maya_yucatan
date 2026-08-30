@@ -128,6 +128,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                             duration: 2200,
                             position: 'top',
                             color: 'success',
+                            swipeGesture: 'vertical',
                         });
                     },
                 },
