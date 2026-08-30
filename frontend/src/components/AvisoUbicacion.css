@@ -229,3 +229,20 @@
         transition: none;
     }
 }
+
+/* ── Variante de fallo ───────────────────────────────────────────────────────
+   La usa `LimiteDeError`: una parte de la pantalla no se pudo mostrar.
+
+   Se distingue por un filo de color y por el icono del pie, NO por un fondo
+   rojo entero: lo que ha fallado es una parte, no la aplicación, y pintar la
+   banda de rojo le da a un panel caído el peso de una catástrofe. §1.2 —el
+   color vive en la marca, no en la superficie. */
+.aviso-ubicacion--fallo .aviso-ubicacion__banner {
+    box-shadow:
+        inset 0 -0.5px 0 0 color-mix(in srgb, var(--text-strong) 12%, transparent),
+        inset 3px 0 0 0 var(--ion-color-danger);
+}
+
+.aviso-ubicacion--fallo .aviso-ubicacion__pie ion-icon {
+    color: var(--ion-color-danger);
+}

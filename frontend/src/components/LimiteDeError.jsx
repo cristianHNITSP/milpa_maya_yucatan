@@ -1,8 +1,6 @@
 import { Component } from 'react';
-import {
-    IonCard, IonCardContent, IonButton, IonIcon, IonLabel, IonNote,
-} from '@ionic/react';
 import { alertCircleOutline, refreshOutline } from 'ionicons/icons';
+import BannerAviso from './BannerAviso';
 
 /**
  * Frena un fallo de render para que no se lleve la aplicación entera.
@@ -67,27 +65,32 @@ class LimiteDeError extends Component {
             return this.props.respaldo(error, this.reintentar);
         }
 
+        // ── Una BANDA arriba, no una tarjeta en medio ───────────────────
+        //
+        // Era una tarjeta roja plantada donde estuviera el fallo: empujaba
+        // el contenido hacia abajo y se llevaba la atención como si fuera lo
+        // importante de la pantalla. Y sale más de lo que debería —un mapa
+        // sin WebGL, una sección que no carga—, así que acababa siendo lo
+        // primero que se ve.
+        //
+        // El aviso de que falta una parte va donde van los avisos de esta
+        // aplicación: arriba, en la misma banda que el resto. Mismo
+        // componente, no una copia (components/BannerAviso.jsx).
         return (
-            <IonCard>
-                <IonCardContent>
-                    <IonLabel className="ion-text-wrap">
-                        <p>
-                            <IonIcon icon={alertCircleOutline} color="danger" />{' '}
-                            <strong>Algo falló al mostrar esta parte.</strong>
-                        </p>
-                        <IonNote>
-                            {/* El mensaje técnico, no escondido: quien reporta
-                                el fallo puede copiarlo, y sin él soporte
-                                empieza a ciegas. */}
-                            {error?.message || 'Sin detalle.'}
-                        </IonNote>
-                    </IonLabel>
-                    <IonButton size="small" fill="outline" onClick={this.reintentar}>
-                        <IonIcon slot="start" icon={refreshOutline} />
-                        Reintentar
-                    </IonButton>
-                </IonCardContent>
-            </IonCard>
+            <BannerAviso
+                tono="fallo"
+                titulo={`No se pudo mostrar ${this.props.donde || 'esta parte'}.`}
+                cuerpo="El resto de la pantalla sigue funcionando."
+                acciones={[{
+                    texto: 'Reintentar',
+                    icono: refreshOutline,
+                    onClick: this.reintentar,
+                }]}
+                // El mensaje técnico, no escondido: quien reporta el fallo
+                // puede copiarlo, y sin él soporte empieza a ciegas.
+                pie={error?.message || 'Sin detalle.'}
+                iconoPie={alertCircleOutline}
+            />
         );
     }
 }

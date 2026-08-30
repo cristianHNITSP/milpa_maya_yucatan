@@ -44,6 +44,8 @@ import {
     personAddOutline,
     statsChartOutline,
     cubeOutline,
+    gitMergeOutline,
+    optionsOutline,
     addOutline,
     trashOutline,
     refreshOutline,
@@ -66,6 +68,8 @@ import { BarrasCategoria, Dona, Tendencia, Dispersion, EsqueletoGrafica } from '
 import { ROLES, ROLES_ASIGNABLES } from './data/perfil.data';
 import EditarUsuarioPanel from '../components/EditarUsuarioPanel';
 import { RECURSOS_CATALOGO, recursosDe, primerRecursoDe } from './data/catalogoCampos.data';
+import { retrasoEntrada } from '../utils/entradaEscalonada';
+import { useDireccionSegmento } from '../utils/direccionSegmento';
 import CatalogoItemPanel from '../components/CatalogoItemPanel';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
@@ -85,15 +89,30 @@ import {
     sePuedeCrear,
 } from '../utils/catalogoAdmin';
 
+// Un icono POR RECURSO. Faltaban dos —`tuberias` y `parametros`—, y un
+// `<IonIcon icon={undefined}>` no falla ni avisa: deja un hueco donde
+// tendría que haber un icono, que es lo que se veía en las pestañas del
+// catálogo.
 const ICONO_RECURSO_CATALOGO = {
     bombas: hardwareChipOutline,
     paneles: gridOutline,
     controladores: buildOutline,
-    // Los dos catálogos AGRONÓMICOS: no son equipo, son los parámetros del
+    // La conducción: es por donde va el agua, no un equipo que se enciende.
+    tuberias: gitMergeOutline,
+    // Los catálogos AGRONÓMICOS: no son equipo, son los parámetros del
     // cálculo (Kc, aprovechamiento, presión). De ahí la hoja y la gota.
     cultivos: leafOutline,
     'metodos-riego': waterOutline,
+    // Las constantes del cálculo.
+    parametros: optionsOutline,
 };
+
+/** El icono de un recurso, con uno de reserva.
+ *
+ *  Que un recurso nuevo salga sin icono es un despiste normal —se añade en un
+ *  archivo y el icono está en otro—, y el resultado era un hueco mudo. Con
+ *  reserva, lo peor que pasa es un icono genérico. */
+const iconoRecurso = (clave) => ICONO_RECURSO_CATALOGO[clave] ?? cubeOutline;
 
 const pesosMxn = (n) => `$${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 0 })}`;
 
@@ -424,9 +443,15 @@ const AdminResumenPage = () => {
     // grande, así que la primera pintada no espera a una segunda petición.
     const [auditoriaPag, setAuditoriaPag] = useState(/** @type {object|null} */(null));
 
-    // Lo que se pinta en Auditoría: la página pedida aparte si ya llegó, y
-    // mientras tanto la que vino con la vista grande.
-    const audit = auditoriaPag || panel;
+    // Lo que se pinta en Auditoría: la página que se pide al entrar a la
+    // pestaña.
+    //
+    // Ya NO se cae a la vista grande. El panel traía la auditoría siempre, y
+    // no es barata —varios `count(*)` por ámbito más la página de filas—:
+    // se pagaba en cada carga aunque quien mira esté en Resumen y no llegue
+    // a abrir la pestaña. Ahora el panel no la manda y esto la pide cuando
+    // hace falta, que es lo que significa cargar en diferido.
+    const audit = auditoriaPag || {};
     const filasAuditoria = audit.auditoria || [];
     const conteosAuditoria = audit.auditoria_conteos || {};
     const porPaginaAuditoria = audit.auditoria_por_pagina || 10;
@@ -437,8 +462,13 @@ const AdminResumenPage = () => {
     // setState síncrono dentro del efecto, que es justo lo que dispara renders
     // en cascada; derivado no hace falta ningún estado más y no puede
     // desincronizarse de la petición.
-    const cargandoAuditoria = !!auditoriaPag
-        && (audit.auditoria_ambito !== ambitoAuditoria || audit.auditoria_pagina !== paginaAuditoria);
+    // Sin página todavía TAMBIÉN es cargando. Antes empezaba en `false`
+    // porque siempre había datos del panel de los que tirar; ahora el primer
+    // momento es "no ha llegado nada", y sin esto se vería una lista vacía
+    // —"no hay movimientos"— en lugar del esqueleto.
+    const cargandoAuditoria = !auditoriaPag
+        || audit.auditoria_ambito !== ambitoAuditoria
+        || audit.auditoria_pagina !== paginaAuditoria;
 
     // Pide la página cuando cambia el ámbito, la página o al entrar a la
     // pestaña. `vivo` corta la respuesta que llega tarde: cambiar de ámbito dos
@@ -496,6 +526,11 @@ const AdminResumenPage = () => {
             ]
             : []),
     ], [puedeAdministrar]);
+
+    // De qué lado entra el contenido al cambiar de pestaña. El orden sale de
+    // los propios SEGMENTOS para que no puedan discrepar de lo que se ve.
+    const ordenSegmentos = useMemo(() => SEGMENTOS.map((x) => x.value), [SEGMENTOS]);
+    const claseEntrada = useDireccionSegmento(segmento, ordenSegmentos);
 
     // No pone `cargandoUsuarios` en `true` aquí: el estado ya arranca en
     // `true` (useState de arriba) para la carga inicial. Recargas
@@ -1063,6 +1098,17 @@ const AdminResumenPage = () => {
                 CONTENIDO, el de los segmentos— se leía como si estuviera
                 cargando el segmento en vez de la pantalla. */}
 
+            {/* ── El contenido entra por el lado del que viene ─────────
+                Un segmento es una FILA: las pestañas están unas a la
+                izquierda y otras a la derecha, y eso es información. Con
+                todas entrando igual se perdía — no se sabía si habías
+                avanzado o retrocedido, y dos pestañas contiguas se sentían
+                tan lejos como la primera y la última.
+
+                La `key` es el segmento a propósito: cambiarla remonta el
+                bloque, que es lo que hace que la animación vuelva a
+                dispararse en cada cambio. Ver utils/direccionSegmento.js. */}
+            <div key={segmento} className={claseEntrada}>
             {/* Operación: proyectos, cultivos, municipios, catálogo (técnico + admin) */}
             {segmento === 'operacion' && (
                 cargando ? (
@@ -1076,7 +1122,7 @@ const AdminResumenPage = () => {
                         <EsqueletoGrafica tipo="barras" titulo="Parcelas por cultivo" filas={4} />
                         <EsqueletoGrafica tipo="barras" titulo="Parcelas por municipio" filas={4} />
                         <EsqueletoGrafica tipo="dispersion" titulo="Superficie contra potencia propuesta" />
-                        <SkeletonList title="Catálogo de componentes" rows={3} />
+                        <SkeletonList title="Catálogo de componentes" rows={3} icono chip />
                     </>
                 ) : (
                     <>
@@ -1170,7 +1216,17 @@ const AdminResumenPage = () => {
 
             {segmento === 'usuarios' && puedeAdministrar && verEliminadosUsuarios && (
                 cargandoUsuariosElim ? (
-                    <SkeletonList title="Usuarios eliminados" rows={2} />
+                    // Las piezas que va a tener de verdad: casilla para
+                    // seleccionar, chip de estado y los botones de restaurar
+                    // y borrar. Sin ellas la pantalla daba un salto al cargar
+                    // y aparecían controles de la nada.
+                    <SkeletonList
+                        title="Usuarios eliminados"
+                        rows={2}
+                        seleccionable
+                        chip
+                        acciones={2}
+                    />
                 ) : (
                     <>
                     <IonList inset>
@@ -1192,8 +1248,10 @@ const AdminResumenPage = () => {
                                 <IonNote>No hay usuarios eliminados.</IonNote>
                             </IonItem>
                         )}
+                        {/* De uno en uno, como el resto de listas de la
+                            aplicación. Ver utils/entradaEscalonada.js. */}
                         {paginaUsuariosElim.items.map((u, i) => (
-                            <IonItem key={u.id} className="lq-enter" lines={i === paginaUsuariosElim.items.length - 1 ? 'none' : 'full'}>
+                            <IonItem key={u.id} className="lq-enter" style={retrasoEntrada(i)} lines={i === paginaUsuariosElim.items.length - 1 ? 'none' : 'full'}>
                                 <IonCheckbox
                                     slot="start"
                                     checked={selUsuariosElim.estaMarcado(u.id)}
@@ -1250,7 +1308,7 @@ const AdminResumenPage = () => {
 
             {segmento === 'usuarios' && puedeAdministrar && !verEliminadosUsuarios && (
                 cargandoUsuarios ? (
-                    <SkeletonList title="Usuarios" rows={4} />
+                    <SkeletonList title="Usuarios" rows={4} icono chip acciones={2} />
                 ) : (
                     <>
                     <IonList inset>
@@ -1297,6 +1355,8 @@ const AdminResumenPage = () => {
                             return (
                                 <Fragment key={u.id}>
                                 <IonItem
+                                    className="lq-enter"
+                                    style={retrasoEntrada(i)}
                                     lines={i === usuarios.length - 1 ? 'none' : 'full'}
                                     // Pulsar la fila abre la edición — salvo en
                                     // las dos que el servidor va a rechazar de
@@ -1463,7 +1523,7 @@ const AdminResumenPage = () => {
                                     if (!tieneCicloDeBaja(clave)) setVerEliminadosCatalogo(false);
                                 }}
                             >
-                                <IonIcon icon={ICONO_RECURSO_CATALOGO[clave]} aria-hidden="true" />
+                                <IonIcon icon={iconoRecurso(clave)} aria-hidden="true" />
                                 {titulo}
                                 {catalogo?.[clave] != null && (
                                     <span className="pildora__cuenta mono">{catalogo[clave]}</span>
@@ -1473,7 +1533,14 @@ const AdminResumenPage = () => {
                     </div>
 
                     {cargandoCatalogo ? (
-                        <SkeletonList title={RECURSOS_CATALOGO[recursoActivo].titulo} rows={4} />
+                        <SkeletonList
+                            title={RECURSOS_CATALOGO[recursoActivo].titulo}
+                            rows={4}
+                            seleccionable
+                            icono
+                            chip
+                            acciones={1}
+                        />
                     ) : (
                         <IonList inset>
                             <IonListHeader>
@@ -1513,6 +1580,7 @@ const AdminResumenPage = () => {
                                 <Fragment key={item.id}>
                                 <IonItem
                                     className="lq-enter"
+                                    style={retrasoEntrada(i)}
                                     lines={i === catalogoItems.length - 1 ? 'none' : 'full'}
                                     button={!verEliminadosCatalogo}
                                     detail={false}
@@ -1706,7 +1774,7 @@ const AdminResumenPage = () => {
             {/* Auditoría reciente (solo admin) */}
             {segmento === 'auditoria' && puedeAdministrar && (
                 cargando ? (
-                    <SkeletonList title="Auditoría reciente" rows={6} />
+                    <SkeletonList title="Auditoría reciente" rows={6} icono chip />
                 ) : (
                     <>
                     {/* Píldoras de ÁMBITO. Mismo componente que ya divide los
@@ -1768,7 +1836,12 @@ const AdminResumenPage = () => {
                             return visibles.map((a, i) => {
                                 const leido = leerAccion(a.accion);
                                 return (
-                                <IonItem key={`${a.created_at}-${i}`} lines={i === visibles.length - 1 ? 'none' : 'full'}>
+                                <IonItem
+                                    key={`${a.created_at}-${i}`}
+                                    className="lq-enter"
+                                    style={retrasoEntrada(i)}
+                                    lines={i === visibles.length - 1 ? 'none' : 'full'}
+                                >
                                     {/* El icono dice QUÉ clase de movimiento fue
                                         (creó, editó, borró) en vez de un reloj
                                         igual en las 44: el reloj ya lo dice la
@@ -1846,6 +1919,7 @@ const AdminResumenPage = () => {
                     </>
                 )
             )}
+            </div>
 
             <IonAlert
                 isOpen={mostrarAlta}
