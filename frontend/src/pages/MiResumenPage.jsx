@@ -1084,6 +1084,7 @@ const MiResumenPage = () => {
                     cargando ? (
                         <SkeletonList title="Proyectos calculados" rows={3} />
                     ) : (
+                        <>
                         <div className="mr-reportes-columnas">
                             {/* Cada columna es un DIV propio, no un fragmento: la
                                 barra de selección tiene que salir del `IonList`
@@ -1207,20 +1208,6 @@ const MiResumenPage = () => {
                                         etiqueta="proyectos"
                                     />
                                 </IonList>
-                                {/* FUERA del IonList: ver el comentario largo
-                                    sobre `position: sticky` en
-                                    MiParcelasPage.jsx. */}
-                                <BarraSeleccionMasiva
-                                    cantidad={selProyectos.cantidad}
-                                    onCancelar={selProyectos.limpiar}
-                                    acciones={[{
-                                        clave: 'eliminar',
-                                        etiqueta: `Eliminar (${selProyectos.cantidad})`,
-                                        icono: trashOutline,
-                                        color: 'danger',
-                                        onClick: eliminarProyectosMasivo,
-                                    }]}
-                                />
                                 </>
                             )}
                             </div>
@@ -1362,11 +1349,35 @@ const MiResumenPage = () => {
                                     </>
                                 )}
                             </IonList>
-                            {/* FUERA del IonList: ver el comentario largo sobre
-                                `position: sticky` en MiParcelasPage.jsx. Solo una
-                                de las dos barras vive montada a la vez —
-                                "Eliminados" reemplaza la vista entera, no la
-                                suma— así que nunca compiten por el mismo hueco. */}
+                            </div>
+                        </div>
+                        {/* Las barras van FUERA de las columnas, las dos —
+                            no solo del IonList (ver MiParcelasPage.jsx),
+                            también del `<div>` de cada columna: dentro de
+                            una columna de escritorio la barra queda a media
+                            anchura y descentrada, justo lo que se reportó
+                            ("se abre en una columna", con captura). Puede
+                            haber DOS activas a la vez — proyectos y
+                            documentos son selecciones independientes que se
+                            ven una junto a la otra, a diferencia del resto de
+                            la app donde solo hay una lista a la vez — así que
+                            se apilan dentro de un mismo envoltorio pegado
+                            abajo (`mr-selecciones-flotantes`) en vez de que
+                            cada una intente pegarse sola: dos `position:
+                            sticky; bottom: 0` sueltos se superpondrían en el
+                            mismo sitio en vez de apilarse. */}
+                        <div className="mr-selecciones-flotantes">
+                            <BarraSeleccionMasiva
+                                cantidad={selProyectos.cantidad}
+                                onCancelar={selProyectos.limpiar}
+                                acciones={[{
+                                    clave: 'eliminar',
+                                    etiqueta: `Eliminar (${selProyectos.cantidad})`,
+                                    icono: trashOutline,
+                                    color: 'danger',
+                                    onClick: eliminarProyectosMasivo,
+                                }]}
+                            />
                             {!documentosElim && (
                                 <BarraSeleccionMasiva
                                     cantidad={selDocumentos.cantidad}
@@ -1400,8 +1411,8 @@ const MiResumenPage = () => {
                                     }]}
                                 />
                             )}
-                            </div>
                         </div>
+                        </>
                     )
                 )}
 

@@ -40,13 +40,44 @@ const ATRIBUTOS = {
     premultipliedAlpha: true,
 };
 
+// Lo mínimo con lo que MapLibre todavía puede dibujar. Sin antialias, sin
+// pedir la GPU rápida y sin buffer conservado.
+//
+// Es el segundo intento: hay navegadores que niegan el contexto "bueno" y
+// conceden este —un renderizador por software—, y un mapa lento se puede
+// usar mientras que uno inexistente no. Perdemos el suavizado de los bordes
+// del terreno y la captura de miniaturas; el mapa se ve y se toca.
+const ATRIBUTOS_MINIMOS = {
+    antialias: false,
+    powerPreference: 'default',
+    failIfMajorPerformanceCaveat: false,
+};
+
+/** El primer contexto que este navegador conceda, o `null`. */
+function pedirContexto(atributos) {
+    const c = document.createElement('canvas');
+    return c.getContext('webgl2', atributos)
+        || c.getContext('webgl', atributos)
+        || c.getContext('experimental-webgl', atributos);
+}
+
+// Si hizo falta bajar a los atributos mínimos. Lo consulta MapView para pedir
+// su lienzo igual de modesto: no sirve de nada saber que solo hay contexto
+// básico si luego se pide el bueno.
+let soloBasico = false;
+export const webglSoloBasico = () => soloBasico;
+
 export function webglDisponible() {
     if (cache !== null) return cache;
     try {
-        const c = document.createElement('canvas');
-        const gl = c.getContext('webgl2', ATRIBUTOS)
-            || c.getContext('webgl', ATRIBUTOS)
-            || c.getContext('experimental-webgl', ATRIBUTOS);
+        let gl = pedirContexto(ATRIBUTOS);
+        if (!gl) {
+            // Segundo intento, a lo pobre. Es lo que salva a un navegador con
+            // la aceleración por hardware apagada que aun así ofrece
+            // renderizado por software.
+            gl = pedirContexto(ATRIBUTOS_MINIMOS);
+            soloBasico = Boolean(gl);
+        }
         cache = Boolean(gl);
         // NO se llama a `WEBGL_lose_context.loseContext()`.
         //

@@ -336,3 +336,15 @@ html.md .aviso__ic {
 .aviso__acciones .aviso__accion {
     margin-top: 0;
 }
+
+/* "Ver todas las notificaciones", al final del panel.
+ *
+ * El panel enseña solo lo reciente; el historial vive en /notificaciones. Va
+ * al final y en `clear`: es una salida, no la acción principal de la hoja. */
+.avisos__ver-todas {
+    margin-top: 0.5rem;
+    --border-radius: var(--radius-md);
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 600;
+}
