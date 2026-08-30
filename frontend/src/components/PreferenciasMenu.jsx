@@ -26,6 +26,7 @@ import {
     useIonToast,
 } from '@ionic/react';
 import { menuController } from '@ionic/core/components';
+import { AVISO_DESCARTABLE } from '../utils/avisos';
 import {
     language,
     notifications,
@@ -128,7 +129,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                             duration: 2200,
                             position: 'top',
                             color: 'success',
-                            swipeGesture: 'vertical',
+                            ...AVISO_DESCARTABLE,
                         });
                     },
                 },

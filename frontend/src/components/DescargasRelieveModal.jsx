@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { avisoOk } from '../utils/avisos';
+import { avisoOk, AVISO_DESCARTABLE } from '../utils/avisos';
 import {
     IonModal,
     IonHeader,
@@ -110,7 +110,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
             }
             avisoOk(`${m.nombre} disponible sin conexión.`);
         } catch {
-            presentToast({ message: `No se pudo descargar ${m.nombre}. Revisa tu conexión.`, duration: 2500, position: 'top', color: 'danger', swipeGesture: 'vertical' });
+            presentToast({ message: `No se pudo descargar ${m.nombre}. Revisa tu conexión.`, duration: 2500, position: 'top', color: 'danger', ...AVISO_DESCARTABLE });
         } finally {
             setEnProgreso((p) => {
                 const resto = { ...p };
@@ -137,7 +137,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                 duration: 2500,
                 position: 'top',
                 color: 'warning',
-                swipeGesture: 'vertical',
+                ...AVISO_DESCARTABLE,
             });
         }
     };
@@ -149,7 +149,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
             await refrescarCapas();
             avisoOk('Capas de datos disponibles sin conexión.');
         } catch {
-            presentToast({ message: 'No se pudieron descargar las capas de datos. Revisa tu conexión.', duration: 2500, position: 'top', color: 'danger', swipeGesture: 'vertical' });
+            presentToast({ message: 'No se pudieron descargar las capas de datos. Revisa tu conexión.', duration: 2500, position: 'top', color: 'danger', ...AVISO_DESCARTABLE });
         } finally {
             setCapasProgreso(null);
         }
