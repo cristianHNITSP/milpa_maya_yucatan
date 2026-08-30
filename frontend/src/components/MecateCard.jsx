@@ -34,6 +34,7 @@ import {
     trashOutline,
 } from 'ionicons/icons';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
+import useFirmaVista from '../hooks/useFirmaVista';
 import { miniaturaDe, firmaDeParcela } from '../utils/miniaturasParcela';
 import { colorDeCultivoId } from '../utils/cultivos';
 import MecateDetalleModal from './MecateDetalleModal';
@@ -233,6 +234,11 @@ const MecateCard = ({
     // Distinguirlos importa: un esqueleto animado sobre algo que ya falló
     // dice "espera un poco más" para siempre.
     const [miniatura, setMiniatura] = useState(undefined);
+    // La configuración del mapa entra en la firma (ver miniaturasParcela), y
+    // esto es lo que hace que la tarjeta se entere de que cambió: sin la
+    // suscripción no volvía a renderizar, así que ni siquiera recalculaba la
+    // firma y la vista previa se quedaba con la configuración anterior.
+    useFirmaVista();
     const firma = firmaDeParcela(parcela);
 
     // Lo que de verdad hay en la parcela, del reparto que manda el backend.

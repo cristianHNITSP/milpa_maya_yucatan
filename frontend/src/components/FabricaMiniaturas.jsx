@@ -49,6 +49,18 @@ const FUERA_DE_PANTALLA = {
 const MS_MAXIMO = 9000;
 
 
+// El centro de un polígono, para nacer ya encima de él. La media de los
+// vértices basta: no hace falta el centroide exacto para elegir dónde abre
+// una cámara que se va a reencuadrar en el mismo segundo.
+const centroDe = (vertices) => {
+    if (!Array.isArray(vertices) || vertices.length === 0) return undefined;
+    const n = vertices.length;
+    const suma = vertices.reduce(
+        (a, v) => [a[0] + v[0], a[1] + v[1]], [0, 0],
+    );
+    return [suma[0] / n, suma[1] / n];
+};
+
 const FabricaMiniaturas = () => {
     // Cómo tiene el usuario configurado SU mapa. Se sigue, no se inventa.
     const [prefs, setPrefs] = useState(preferenciasMapa);
@@ -233,6 +245,19 @@ const FabricaMiniaturas = () => {
                 pitch={vista?.pitch ?? 50}
                 bearing={vista?.bearing ?? -20}
                 interactive={false}
+                // ── Arrancar YA sobre la parcela ─────────────────────────
+                //
+                // Sin centro inicial el mapa nace donde nazca —el centro por
+                // omisión, el estado entero— y solo se acerca cuando
+                // `encuadrarA` consigue medir el contenedor y volar. Eso son
+                // unos segundos mirando un paisaje que no es el de la
+                // parcela, y se veía: "se queda hipermega lejos y luego se
+                // acomoda".
+                //
+                // Dándole el centro de los vértices nace ya encima; el
+                // encuadre solo ajusta el zoom fino, que no da salto.
+                center={centroDe(vertices)}
+                zoom={16}
                 encuadrarA={vertices}
                 dibujo={vertices}
                 dibujoCerrado
