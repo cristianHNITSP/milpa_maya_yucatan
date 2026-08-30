@@ -20,7 +20,9 @@
 // abriendo sobre el estado. Un mismo botón tiene que hacer lo mismo se pulse
 // donde se pulse.
 
-import { ESTADO, pedirPermiso, ubicacionActual } from './permisoUbicacion';
+import {
+    ESTADO, pedirPermiso, ubicacionActual, consultarPermiso,
+} from './permisoUbicacion';
 import { apiFetch } from './apiCliente';
 
 /**
@@ -110,31 +112,79 @@ export function mensajeDeUbicacion({ estado, municipio }) {
 // guardado de la última visita, así que el mapa te devolvía a donde estabas
 // mirando antes y la ubicación que acababas de dar no servía de nada.
 //
-// Una bandera de un solo uso, como la de "editar esta parcela"
-// (parcelasGuardadas.js::consumirCentroDibujo): la intención más reciente del
-// usuario gana sobre la memoria de la vista, y se gasta al usarla para que no
-// te secuestre el mapa en las visitas siguientes.
+// ── Un DISPARADOR, no un temporizador ───────────────────────────────────────
+//
+// La primera versión caducaba a la media hora, para que una nota vieja no te
+// secuestrara el mapa al cabo de los días. Y estaba mal planteado: media hora
+// es un número inventado, y el problema real no era la antigüedad de la nota
+// sino la de las COORDENADAS. Unas coordenadas envejecen —a los dos días ya
+// no dices dónde estás—; una intención, no: "quiero que el mapa me lleve a mi
+// ubicación" sigue queriendo decir lo mismo dentro de un mes.
+//
+// Así que lo que se guarda es la intención, y el punto se vuelve a leer en el
+// momento de usarla (`ubicacionSiYaHayPermiso`). El punto guardado se queda
+// solo como respaldo para no dejar el mapa esperando mientras llega la
+// lectura nueva. Sin caducidad y sin reloj: se pone al conceder la ubicación
+// y se gasta al entrar al mapa, que son los dos únicos momentos que
+// importan.
 const CLAVE_IR_A = 'simdes:ir-a-mi-ubicacion';
 
 export function recordarPuntoParaElMapa(punto) {
-    if (!Array.isArray(punto) || punto.length !== 2) return;
     try {
-        localStorage.setItem(CLAVE_IR_A, JSON.stringify({ punto, en: Date.now() }));
+        localStorage.setItem(CLAVE_IR_A, JSON.stringify({
+            // El respaldo, para tener algo que enseñar sin esperar. Puede
+            // faltar: la intención vale igual.
+            punto: Array.isArray(punto) && punto.length === 2 ? punto : null,
+        }));
     } catch { /* modo privado: el mapa abrirá donde suele */ }
 }
 
-/** El punto pendiente, o `null`. Se BORRA al leerlo. */
+/**
+ * ¿Hay que llevar al usuario a su ubicación? Se BORRA al leerlo: un solo uso.
+ *
+ * Devuelve `{ respaldo }` cuando la hay —con el punto de cuando se concedió,
+ * que puede ser `null`— o `null` cuando no hay nada pendiente.
+ */
 export function consumirPuntoParaElMapa() {
     try {
         const crudo = localStorage.getItem(CLAVE_IR_A);
         if (!crudo) return null;
         localStorage.removeItem(CLAVE_IR_A);
-        const { punto, en } = JSON.parse(crudo);
-        // Caduca: una ubicación de hace media hora ya no es "donde estoy",
-        // y llevarte ahí al abrir el mapa la semana que viene sería peor
-        // que no hacer nada.
-        if (!Number.isFinite(en) || Date.now() - en > 30 * 60_000) return null;
-        return Array.isArray(punto) && punto.length === 2 ? punto : null;
+        const { punto } = JSON.parse(crudo);
+        return { respaldo: Array.isArray(punto) && punto.length === 2 ? punto : null };
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Dónde estoy, SIN preguntar nada — solo si el permiso ya estaba dado.
+ *
+ * ── Por qué hace falta ──────────────────────────────────────────────────
+ *
+ * La nota de "llévame ahí" y el encuadre de la última visita viven los dos en
+ * el navegador, y el navegador se limpia: modo privado, borrar datos del
+ * sitio, otro dispositivo, o simplemente que la nota caducó. Sin esto, en
+ * cuanto pasaba cualquiera de esas cosas el mapa volvía a abrir sobre el
+ * municipio del perfil —o sobre Yucatán entero— aunque el usuario tuviera la
+ * ubicación concedida desde hacía meses.
+ *
+ * Y el permiso NO vive en `localStorage`: lo guarda el navegador o el
+ * sistema. Así que sigue ahí cuando todo lo demás se ha ido, y se puede
+ * volver a preguntar dónde estamos sin pedirle nada a nadie. Con eso el ciclo
+ * se recompone solo: se lee la posición, se deja la nota otra vez, y a partir
+ * de ahí todo funciona como si nunca se hubiera borrado.
+ *
+ * `consultarPermiso` no dispara el diálogo del sistema —esa es toda la
+ * gracia—, así que esto nunca interrumpe: o el permiso ya estaba dado y se
+ * usa, o no lo estaba y se devuelve `null` sin que el usuario se entere.
+ *
+ * Devuelve `[lng, lat]` o `null`.
+ */
+export async function ubicacionSiYaHayPermiso() {
+    try {
+        if (await consultarPermiso() !== ESTADO.CONCEDIDO) return null;
+        return await ubicacionActual();
     } catch {
         return null;
     }

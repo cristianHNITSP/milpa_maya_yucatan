@@ -73,7 +73,7 @@ import {
 import {
     solicitarReporte, listarReportes, descargarReporte,
     eliminarReporte, restaurarReporte, eliminarReportePermanente,
-    eliminarReportesVarios, eliminarReportesPermanenteVarios,
+    eliminarReportesVarios, eliminarReportesPermanenteVarios, restaurarReportesVarios,
 } from '../utils/reportes';
 import { iniciarHub, suscribir } from '../utils/hubSocket';
 import { ROLES } from './data/perfil.data';
@@ -575,6 +575,15 @@ const MiResumenPage = () => {
             ],
         });
 
+    const restaurarDocumentosMasivo = async () => {
+        const ids = [...selDocumentosElim.seleccion];
+        const resultado = await restaurarReportesVarios(ids);
+        cargarDocumentos();
+        await cargarDocumentosElim();
+        selDocumentosElim.limpiar();
+        avisarResultadoMasivo(resultado, 'restaurados');
+    };
+
     const eliminarDocumentosPermanenteMasivo = () =>
         presentAlert({
             header: `Borrar ${selDocumentosElim.cantidad} documento${selDocumentosElim.cantidad === 1 ? '' : 's'} para siempre`,
@@ -1040,6 +1049,13 @@ const MiResumenPage = () => {
                     <SkeletonList title="Proyectos calculados" rows={3} />
                 ) : (
                     <div className="mr-reportes-columnas">
+                        {/* Cada columna es un DIV propio, no un fragmento: la
+                            barra de selección tiene que salir del `IonList`
+                            (ver el porqué unas líneas más abajo) sin dejar de
+                            ser UN SOLO hijo de la grid de dos columnas — un
+                            fragmento aquí metería la barra como un tercer
+                            elemento de la grid y rompería el reparto 1-2. */}
+                        <div>
                         {proyectos.length === 0 ? (
                             <IonList inset>
                                 <IonListHeader>
@@ -1055,6 +1071,7 @@ const MiResumenPage = () => {
                                 </IonItem>
                             </IonList>
                         ) : (
+                            <>
                             <IonList inset>
                                 <IonListHeader>
                                     <IonLabel>Proyectos calculados</IonLabel>
@@ -1125,25 +1142,31 @@ const MiResumenPage = () => {
                                     onPagina={paginaProyectos.irAPagina}
                                     etiqueta="proyectos"
                                 />
-                                <BarraSeleccionMasiva
-                                    cantidad={selProyectos.cantidad}
-                                    onCancelar={selProyectos.limpiar}
-                                    acciones={[{
-                                        clave: 'eliminar',
-                                        etiqueta: `Eliminar (${selProyectos.cantidad})`,
-                                        icono: trashOutline,
-                                        color: 'danger',
-                                        onClick: eliminarProyectosMasivo,
-                                    }]}
-                                />
                             </IonList>
+                            {/* FUERA del IonList: ver el comentario largo
+                                sobre `position: sticky` en
+                                MiParcelasPage.jsx. */}
+                            <BarraSeleccionMasiva
+                                cantidad={selProyectos.cantidad}
+                                onCancelar={selProyectos.limpiar}
+                                acciones={[{
+                                    clave: 'eliminar',
+                                    etiqueta: `Eliminar (${selProyectos.cantidad})`,
+                                    icono: trashOutline,
+                                    color: 'danger',
+                                    onClick: eliminarProyectosMasivo,
+                                }]}
+                            />
+                            </>
                         )}
+                        </div>
 
                         {/* Documentos generados: los PDF que el agricultor se lleva.
                             Van aparte de la lista de proyectos porque son cosas
                             distintas — un proyecto es el cálculo; el documento es
                             el archivo, y de un mismo proyecto puede haber varios
                             (se regenera cuando cambian los precios del catálogo). */}
+                        <div>
                         <IonList inset>
                             <IonListHeader>
                                 <IonLabel>Documentos generados</IonLabel>
@@ -1215,20 +1238,6 @@ const MiResumenPage = () => {
                                 onPagina={paginaDocumentos.irAPagina}
                                 etiqueta="documentos"
                             />
-                            {!documentosElim && (
-                                <BarraSeleccionMasiva
-                                    cantidad={selDocumentos.cantidad}
-                                    onCancelar={selDocumentos.limpiar}
-                                    acciones={[{
-                                        clave: 'eliminar',
-                                        etiqueta: `Eliminar (${selDocumentos.cantidad})`,
-                                        icono: trashOutline,
-                                        color: 'danger',
-                                        onClick: eliminarDocumentosMasivo,
-                                    }]}
-                                />
-                            )}
-
                             {documentosElim && (
                                 <>
                                     {/* IonItemDivider y no un IonItem con una nota:
@@ -1286,20 +1295,48 @@ const MiResumenPage = () => {
                                         onPagina={paginaDocumentosElim.irAPagina}
                                         etiqueta="documentos eliminados"
                                     />
-                                    <BarraSeleccionMasiva
-                                        cantidad={selDocumentosElim.cantidad}
-                                        onCancelar={selDocumentosElim.limpiar}
-                                        acciones={[{
-                                            clave: 'permanente',
-                                            etiqueta: `Borrar para siempre (${selDocumentosElim.cantidad})`,
-                                            icono: trashOutline,
-                                            color: 'danger',
-                                            onClick: eliminarDocumentosPermanenteMasivo,
-                                        }]}
-                                    />
                                 </>
                             )}
                         </IonList>
+                        {/* FUERA del IonList: ver el comentario largo sobre
+                            `position: sticky` en MiParcelasPage.jsx. Solo una
+                            de las dos barras vive montada a la vez —
+                            "Eliminados" reemplaza la vista entera, no la
+                            suma— así que nunca compiten por el mismo hueco. */}
+                        {!documentosElim && (
+                            <BarraSeleccionMasiva
+                                cantidad={selDocumentos.cantidad}
+                                onCancelar={selDocumentos.limpiar}
+                                acciones={[{
+                                    clave: 'eliminar',
+                                    etiqueta: `Eliminar (${selDocumentos.cantidad})`,
+                                    icono: trashOutline,
+                                    color: 'danger',
+                                    onClick: eliminarDocumentosMasivo,
+                                }]}
+                            />
+                        )}
+                        {documentosElim && (
+                            <BarraSeleccionMasiva
+                                cantidad={selDocumentosElim.cantidad}
+                                onCancelar={selDocumentosElim.limpiar}
+                                acciones={[{
+                                    clave: 'restaurar',
+                                    etiqueta: `Restaurar (${selDocumentosElim.cantidad})`,
+                                    icono: refreshOutline,
+                                    color: 'primary',
+                                    fill: 'outline',
+                                    onClick: restaurarDocumentosMasivo,
+                                }, {
+                                    clave: 'permanente',
+                                    etiqueta: `Borrar para siempre (${selDocumentosElim.cantidad})`,
+                                    icono: trashOutline,
+                                    color: 'danger',
+                                    onClick: eliminarDocumentosPermanenteMasivo,
+                                }]}
+                            />
+                        )}
+                        </div>
                     </div>
                 )
             )}

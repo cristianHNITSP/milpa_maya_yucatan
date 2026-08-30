@@ -29,7 +29,9 @@ import { alturaDoselEn } from '../utils/dosel';
 import { lugarCercano } from '../utils/lugarCercano';
 import { esModoIOS } from '../utils/platform';
 import { useAuth } from '../context/AuthContext';
-import { consumirPuntoParaElMapa } from '../utils/ubicarUsuario';
+import {
+    consumirPuntoParaElMapa, ubicacionSiYaHayPermiso,
+} from '../utils/ubicarUsuario';
 import { DIMENSIONES_RASTER } from '../utils/gisRasterDatos';
 import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establecerDimension as establecerRasterDimension } from '../utils/rasterCapaEstilo';
 import './MapPage.css';
@@ -103,7 +105,8 @@ const MapPage = () => {
     // Un solo uso: si vienes de conceder la ubicación, el mapa abre ahí. Se
     // lee UNA vez al montar —`useState` con función— porque leerlo en cada
     // render lo gastaría en el primero y el resto vería `null`.
-    const [puntoPendiente] = useState(consumirPuntoParaElMapa);
+    const [irAMiUbicacion] = useState(consumirPuntoParaElMapa);
+    const puntoPendiente = irAMiUbicacion?.respaldo ?? null;
     const centroDelPerfil = Array.isArray(perfil?.municipio_centro)
         && perfil.municipio_centro.length === 2
         ? perfil.municipio_centro
@@ -436,6 +439,47 @@ const MapPage = () => {
     // `mapaRef.current` todavía es null y el vuelo se perdía en silencio.
     // Medido: el municipio se guardaba bien y el mapa se quedaba en Yucatán.
     const centroPendienteRef = useRef(null);
+
+    // ── Releer dónde estamos, sin preguntar ────────────────────────────────
+    //
+    // Dos casos, y los dos acaban aquí:
+    //
+    //   · vienes de conceder la ubicación en otra pantalla (hay intención
+    //     pendiente): el respaldo ya centró el mapa para no hacerte esperar,
+    //     y esto lo corrige con la posición de AHORA — que puede no ser la de
+    //     cuando la concediste;
+    //   · no hay nada guardado —navegador limpio, modo privado, otro
+    //     dispositivo— pero el permiso sigue dado. El permiso NO vive en
+    //     `localStorage`: lo guarda el navegador o el sistema, así que sigue
+    //     ahí cuando todo lo demás se ha ido. Sin esto, borrar los datos del
+    //     sitio te devolvía a abrir sobre el municipio o sobre Yucatán entero
+    //     aunque llevaras meses con la ubicación concedida.
+    //
+    // En los dos, el ciclo se recompone solo: se lee la posición y se vuelve
+    // a dejar la nota. Y nunca interrumpe — `ubicacionSiYaHayPermiso` no
+    // dispara el diálogo del sistema: o el permiso estaba dado y se usa, o no
+    // y no pasa nada.
+    //
+    // Solo con la vista SIN guardar: si ya estuviste aquí, el mapa abre donde
+    // lo dejaste y moverte de sitio sería quitarte lo que estabas mirando.
+    const releerHechoRef = useRef(false);
+    useEffect(() => {
+        if (releerHechoRef.current) return;
+        if (vistaGuardada && !irAMiUbicacion) return;
+        releerHechoRef.current = true;
+
+        let vivo = true;
+        ubicacionSiYaHayPermiso().then((punto) => {
+            if (!vivo || !punto) return;
+            const map = mapaRef.current;
+            if (map) map.flyTo({ center: punto, zoom: 16, duration: 900 });
+            // Y si el mapa todavía no está listo, se deja anotado: el
+            // manejador de `onReady` lo consume (mismo camino que el modal).
+            else centroPendienteRef.current = punto;
+        });
+        return () => { vivo = false; };
+    }, [vistaGuardada, irAMiUbicacion]);
+
     // Función normal y no `useCallback`: no necesita identidad estable —el
     // modal que la recibe no está memoizado— y envolverla hacía que el
     // analizador considerara `mapaRef` capturado por un hook, con lo que
