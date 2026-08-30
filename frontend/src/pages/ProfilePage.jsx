@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { avisoOk, avisoError } from '../utils/avisos';
+import { avisoOk, avisoError, AVISO_DESCARTABLE } from '../utils/avisos';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
 import {
@@ -208,7 +208,7 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
                 duration: 2800,
                 position: 'top',
                 color: 'success',
-                swipeGesture: 'vertical',
+                ...AVISO_DESCARTABLE,
             });
             cerrar();
         } catch (err) {
@@ -481,7 +481,7 @@ const ProfilePage = () => {
                 duration: 2600,
                 position: 'top',
                 color: 'danger',
-                swipeGesture: 'vertical',
+                ...AVISO_DESCARTABLE,
             });
             return;
         }
@@ -500,7 +500,7 @@ const ProfilePage = () => {
                 duration: 2400,
                 position: 'top',
                 color: 'success',
-                swipeGesture: 'vertical',
+                ...AVISO_DESCARTABLE,
             });
         } catch (err) {
             presentToast({
@@ -512,7 +512,7 @@ const ProfilePage = () => {
                 duration: 3000,
                 position: 'top',
                 color: 'danger',
-                swipeGesture: 'vertical',
+                ...AVISO_DESCARTABLE,
             });
         } finally {
             setGuardando(false);
@@ -584,11 +584,11 @@ const ProfilePage = () => {
         const archivo = e.target.files?.[0];
         if (!archivo) return;
         if (!archivo.type.startsWith('image/')) {
-            presentToast({ message: 'Elige un archivo de imagen.', duration: 2400, position: 'top', color: 'danger', swipeGesture: 'vertical' });
+            presentToast({ message: 'Elige un archivo de imagen.', duration: 2400, position: 'top', color: 'danger', ...AVISO_DESCARTABLE });
             return;
         }
         if (archivo.size > 4 * 1024 * 1024) {
-            presentToast({ message: 'La imagen no debe pasar de 4 MB.', duration: 2600, position: 'top', color: 'danger', swipeGesture: 'vertical' });
+            presentToast({ message: 'La imagen no debe pasar de 4 MB.', duration: 2600, position: 'top', color: 'danger', ...AVISO_DESCARTABLE });
             return;
         }
         const lector = new FileReader();
@@ -613,7 +613,7 @@ const ProfilePage = () => {
                             setSesiones((s) => s.filter((x) => x.id !== ses.id));
                             avisoOk('Sesión cerrada.');
                         } catch {
-                            presentToast({ message: 'No se pudo cerrar la sesión.', duration: 2400, position: 'top', color: 'danger', swipeGesture: 'vertical' });
+                            presentToast({ message: 'No se pudo cerrar la sesión.', duration: 2400, position: 'top', color: 'danger', ...AVISO_DESCARTABLE });
                         }
                     },
                 },
@@ -640,7 +640,7 @@ const ProfilePage = () => {
                             setSesiones((s) => s.filter((x) => x.actual));
                             avisoOk('Se cerraron las demás sesiones.');
                         } catch {
-                            presentToast({ message: 'No se pudieron cerrar las demás sesiones.', duration: 2400, position: 'top', color: 'danger', swipeGesture: 'vertical' });
+                            presentToast({ message: 'No se pudieron cerrar las demás sesiones.', duration: 2400, position: 'top', color: 'danger', ...AVISO_DESCARTABLE });
                         }
                     },
                 },

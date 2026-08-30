@@ -46,6 +46,39 @@ const DURACION_OK = 2000;
 const DURACION_ERROR = 3200; // más tiempo: hay algo que leer y decidir
 
 /**
+ * Cómo se quita un aviso, en un solo sitio.
+ *
+ * ── Las dos formas, y por qué hacen falta LAS DOS ───────────────────────
+ * `swipeGesture: 'vertical'` deja descartarlo deslizando (hacia arriba, que
+ * es donde salen: `position: 'top'`). Es el gesto nativo de Ionic y es lo
+ * que se espera en un teléfono o una tableta.
+ *
+ * Pero un gesto no se VE. No hay nada en el aviso que diga que se puede
+ * deslizar, y con un ratón directamente no existe: se reportó tal cual —
+ * "no veo el quitar ni el deslizar". Así que además va el botón, que es la
+ * única de las dos que se puede descubrir mirando.
+ *
+ * `role: 'cancel'` es lo que hace que Ionic lo cierre sin más: no hay que
+ * darle un `handler`.
+ */
+const CERRAR = { text: 'Cerrar', role: 'cancel' };
+
+/**
+ * Lo que hay que esparcir en CUALQUIER toast de la app para que se pueda
+ * quitar a mano. Se exporta porque hay pantallas que llaman a
+ * `useIonToast()` por su cuenta (el hook no se puede usar desde aquí, ver
+ * la nota de arriba sobre por qué esto no es un hook) y no tienen por qué
+ * volver a decidir cómo se cierra un aviso.
+ *
+ * Ojo al esparcirlo en un toast que YA trae `buttons`: sobrescribe la
+ * lista. En ese caso hay que añadir `CERRAR` a mano al final de la suya.
+ */
+export const AVISO_DESCARTABLE = {
+    swipeGesture: 'vertical',
+    buttons: [CERRAR],
+};
+
+/**
  * Traduce el fallo a una frase que dice QUÉ hacer.
  *
  * `respaldo` es lo que se dice cuando el código no aporta nada por sí solo
@@ -137,13 +170,15 @@ export async function avisoOk(mensaje, accion = null) {
         duration: accion ? DURACION_OK * 2 : DURACION_OK,
         position: 'top',
         color: 'success',
-        // Deslizar hacia arriba lo quita antes de que termine el tiempo —
-        // gesto táctil nativo de Ionic (móvil, tableta y escritorio con
-        // pantalla táctil), sin necesitar un botón cuando no hay `accion`.
         swipeGesture: 'vertical',
-        buttons: accion
-            ? [{ text: accion.texto, role: 'info', handler: accion.onClick }]
-            : undefined,
+        // "Cerrar" SIEMPRE, lleve acción o no: es lo único que se ve. El
+        // gesto de deslizar va aparte y no se descubre solo.
+        buttons: [
+            ...(accion
+                ? [{ text: accion.texto, role: 'info', handler: accion.onClick }]
+                : []),
+            CERRAR,
+        ],
     });
     await t.present();
 }
@@ -175,7 +210,7 @@ export async function avisoError(
             ...(accion
                 ? [{ text: accion.texto, role: 'info', handler: accion.onClick }]
                 : []),
-            { text: 'Cerrar', role: 'cancel' },
+            CERRAR,
         ],
     });
     await t.present();
@@ -187,7 +222,7 @@ export async function avisoInfo(mensaje) {
         message: mensaje,
         duration: DURACION_OK,
         position: 'top',
-        swipeGesture: 'vertical',
+        ...AVISO_DESCARTABLE,
     });
     await t.present();
 }

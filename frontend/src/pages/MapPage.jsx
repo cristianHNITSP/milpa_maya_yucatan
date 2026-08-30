@@ -4,6 +4,7 @@ import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutl
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
+import { AVISO_DESCARTABLE } from '../utils/avisos';
 import { BASE_LAYERS } from '../components/mapBaseLayers';
 import {
     obtenerEstiloDosel, establecerEstiloDosel, esModoArboles3D, ESTILO_SIN_ARBOLES,
@@ -290,7 +291,7 @@ const MapPage = () => {
                 setParcelaEnEdicion(parcela);
                 presentToast({
                     message: `Vuelve a marcar las esquinas de ${parcela.nombre}.`,
-                    duration: 3400, position: 'top', swipeGesture: 'vertical',
+                    duration: 3400, position: 'top', ...AVISO_DESCARTABLE,
                 });
                 return;
             }
@@ -364,7 +365,7 @@ const MapPage = () => {
                             ? `Trazo actualizado. ${perdidos} mecate${perdidos === 1 ? '' : 's'} `
                               + 'quedaron fuera y hay que volver a dimensionar.'
                             : 'Trazo actualizado. Hay que volver a dimensionar.',
-                        duration: 4200, position: 'top', color: 'warning', swipeGesture: 'vertical',
+                        duration: 4200, position: 'top', color: 'warning', ...AVISO_DESCARTABLE,
                     });
                 }
                 salirDeDibujo();
@@ -373,7 +374,7 @@ const MapPage = () => {
                     duration: 2600,
                     position: 'top',
                     color: 'success',
-                    swipeGesture: 'vertical',
+                    ...AVISO_DESCARTABLE,
                 });
             } else {
                 const creada = await guardarParcelaTrazada(datos);
@@ -396,17 +397,24 @@ const MapPage = () => {
                     duration: idCreada ? 6000 : 2600,
                     position: 'top',
                     color: 'success',
+                    // Este trae acción propia, así que el "Cerrar" se añade
+                    // a SU lista en vez de esparcir `AVISO_DESCARTABLE`,
+                    // que sobrescribiría `buttons` y se llevaría por
+                    // delante el botón de Dimensionar.
                     swipeGesture: 'vertical',
-                    buttons: idCreada
-                        ? [{
-                            text: 'Dimensionar',
-                            role: 'info',
-                            handler: () => {
-                                pedirAbrirDetalle(idCreada);
-                                router.push('/Parcelas', 'forward');
-                            },
-                        }]
-                        : undefined,
+                    buttons: [
+                        ...(idCreada
+                            ? [{
+                                text: 'Dimensionar',
+                                role: 'info',
+                                handler: () => {
+                                    pedirAbrirDetalle(idCreada);
+                                    router.push('/Parcelas', 'forward');
+                                },
+                            }]
+                            : []),
+                        { text: 'Cerrar', role: 'cancel' },
+                    ],
                 });
             }
         } catch (err) {
@@ -417,7 +425,7 @@ const MapPage = () => {
                 duration: 3200,
                 position: 'top',
                 color: 'danger',
-                swipeGesture: 'vertical',
+                ...AVISO_DESCARTABLE,
             });
         }
     };
@@ -757,13 +765,13 @@ const MapPage = () => {
         const texto = lineas.join('\n');
         try {
             await navigator.clipboard.writeText(texto);
-            presentToast({ message: 'Datos del punto copiados', duration: 1800, position: 'top', color: 'success', swipeGesture: 'vertical' });
+            presentToast({ message: 'Datos del punto copiados', duration: 1800, position: 'top', color: 'success', ...AVISO_DESCARTABLE });
         } catch {
             // Clipboard API puede fallar por permisos (sobre todo en iOS
             // fuera de un gesto directo del usuario, o en http sin TLS) —
             // se avisa en vez de fallar en silencio, el usuario puede
             // copiarlos a mano de los chips.
-            presentToast({ message: 'No se pudo copiar. Anota los datos de los chips.', duration: 2600, position: 'top', color: 'warning', swipeGesture: 'vertical' });
+            presentToast({ message: 'No se pudo copiar. Anota los datos de los chips.', duration: 2600, position: 'top', color: 'warning', ...AVISO_DESCARTABLE });
         }
     };
 

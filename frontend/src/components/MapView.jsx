@@ -4074,11 +4074,20 @@ const MapView = ({
         // a encuadrar en cada uno — el usuario no podría mover el mapa
         // porque la cámara se le devolvería sola.
         const firma = `${JSON.stringify(encuadrarA)}|${encuadreMargen}|${encuadreClave}`;
-        if (encuadradoRef.current === firma) return undefined;
+        if (encuadradoRef.current === firma) {
+            // TEMP: por qué una miniatura sale desde lejos. Quitar cuando
+            // quede confirmado el diagnóstico.
+            console.log('[perf][encuadre] SE SALTA, misma firma');
+            return undefined;
+        }
         const encuadrar = () => {
             if (encuadradoRef.current === firma) return;
             const caja = map.getContainer();
-            if (!caja || caja.clientWidth <= 0 || caja.clientHeight <= 0) return;
+            if (!caja || caja.clientWidth <= 0 || caja.clientHeight <= 0) {
+                console.log('[perf][encuadre] contenedor sin medida',
+                            caja?.clientWidth, 'x', caja?.clientHeight);
+                return;
+            }
             const lngs = encuadrarA.map((v) => v[0]);
             const lats = encuadrarA.map((v) => v[1]);
             if (!lngs.every(Number.isFinite) || !lats.every(Number.isFinite)) return;
@@ -4148,6 +4157,11 @@ const MapView = ({
                     [caja2[1][0] + margenLng * 2, caja2[1][1] + margenLat * 2],
                 ]);
             }
+            // TEMP: el zoom con el que queda. Quitar con el log de arriba.
+            console.log('[perf][encuadre] hecho ->  zoom',
+                        map.getZoom().toFixed(2),
+                        '| caja', `${caja.clientWidth}x${caja.clientHeight}`,
+                        '| tope', encuadreZoomMax);
             encuadradoRef.current = firma;
             // Y se avisa. La fábrica de miniaturas lo necesita: sin saber que
             // la cámara YA está sobre la parcela, capturaba la vista de
