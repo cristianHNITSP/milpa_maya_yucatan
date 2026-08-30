@@ -17,13 +17,36 @@
 // caro, y algunos navegadores limitan cuántos puede haber vivos a la vez.
 let cache = null;
 
+// Los MISMOS atributos que pide MapLibre al crear su lienzo (ver
+// `canvasContextAttributes` en MapView.jsx), y no un contexto a secas.
+//
+// Es la diferencia entre detectarlo al entrar y detectarlo tarde: con la
+// aceleración por hardware apagada, `getContext('webgl2')` sin atributos SÍ
+// devuelve un contexto —por software— mientras que el que pide MapLibre
+// falla. Así que la comprobación decía "hay WebGL", el mapa se intentaba
+// igual y reventaba, y solo entonces se degradaba. Reportado: "no detecta el
+// error enseguida, debo forzar el reinicio para que salga el aviso".
+//
+// `failIfMajorPerformanceCaveat` en false a propósito, igual que MapLibre: un
+// renderizador por software es LENTO, pero funciona, y vale más un mapa lento
+// que ningún mapa.
+const ATRIBUTOS = {
+    antialias: true,
+    powerPreference: 'high-performance',
+    failIfMajorPerformanceCaveat: false,
+    alpha: true,
+    depth: true,
+    stencil: true,
+    premultipliedAlpha: true,
+};
+
 export function webglDisponible() {
     if (cache !== null) return cache;
     try {
         const c = document.createElement('canvas');
-        const gl = c.getContext('webgl2')
-            || c.getContext('webgl')
-            || c.getContext('experimental-webgl');
+        const gl = c.getContext('webgl2', ATRIBUTOS)
+            || c.getContext('webgl', ATRIBUTOS)
+            || c.getContext('experimental-webgl', ATRIBUTOS);
         cache = Boolean(gl);
         // NO se llama a `WEBGL_lose_context.loseContext()`.
         //
@@ -43,6 +66,20 @@ export function webglDisponible() {
         cache = false;
     }
     return cache;
+}
+
+/**
+ * "Lo intenté y no se pudo": la respuesta pasa a ser NO para toda la página.
+ *
+ * La comprobación de arriba se hace sobre un canvas suelto y la creación de
+ * verdad puede fallar igualmente —el proceso de GPU se cayó, otro mapa se
+ * llevó el último contexto—. Cuando eso pasa, no tiene sentido que la
+ * siguiente miniatura vuelva a intentarlo y falle otra vez: se apunta el
+ * resultado real y todos los demás mapas degradan a la primera, sin repetir
+ * el intento que ya se sabe perdido.
+ */
+export function marcarSinWebgl() {
+    cache = false;
 }
 
 /** Qué decirle a alguien que no puede ver mapas, y qué puede hacer. */

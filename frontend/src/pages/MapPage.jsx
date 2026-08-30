@@ -37,7 +37,6 @@ import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establec
 import './MapPage.css';
 import { leerVista, guardarVista } from '../utils/vistaMapa';
 import { preferenciasMapa, guardarPreferenciaMapa } from '../utils/preferenciasMapa';
-import UbicacionInicialModal from '../components/UbicacionInicialModal';
 
 // Avisos de punto inválido: icono grande + texto corto sin jerga técnica
 // (nada de "elevación ≤ 0 m") — pensado para alfabetización baja, el icono
@@ -64,33 +63,7 @@ export const NOMBRE_PARCELA_POR_DEFECTO = 'Parcela sin nombre';
 
 // MapLibre usa orden [lng, lat]. Centro y límites del estado de Yucatán.
 const YUCATAN_CENTER = [-89.624, 20.967];
-const YUCATAN_BOUNDS = [[-90.9, 19.2], [-87.0, 22.1]]; // [[W,S],[E,N]] con margen
-
-// ¿Toca preguntar dónde está el usuario? Solo la primera vez y solo si no hay
-// un encuadre guardado: si ya estuviste aquí, el mapa abre donde lo dejaste y
-// la pregunta no aporta nada.
-//
-// A nivel de MÓDULO y no como inicializador perezoso de `useState`: una función
-// pasada a un hook hace que el analizador considere capturado todo lo que
-// alcance ese ámbito, y `mapaRef` acababa marcado como «valor pasado a un hook»
-// que luego no se puede modificar — con lo que `handleReady` dejaba de compilar
-// limpio. Aquí no captura nada.
-function debePreguntarUbicacion(vistaGuardada, yaTieneMunicipio) {
-    // Si ya sabemos dónde estás, no hay nada que preguntar. Es lo que
-    // faltaba: la pregunta dependía solo de una marca guardada, así que a
-    // quien ya tenía su municipio puesto se le seguía interrumpiendo con un
-    // modal para pedirle un dato que ya había dado.
-    if (yaTieneMunicipio) return false;
-    // Y si ya estuviste aquí, el mapa abre donde lo dejaste: preguntar
-    // dónde estás no cambia nada de lo que vas a ver.
-    if (vistaGuardada) return false;
-    try {
-        return !localStorage.getItem('simdes:ubicacion-preguntada');
-    } catch {
-        return false;
-    }
-}
-
+const YUCATAN_BOUNDS = [[-90.9, 19.2], [-87.0, 22.1]]; 
 const MapPage = () => {
     const [presentToast] = useIonToast();
     // El invitado no puede marcar parcelas: Mis Parcelas está detrás de
@@ -433,9 +406,6 @@ const MapPage = () => {
     // La respuesta se guarda para no volver a interrumpir. Es lo contrario del
     // aviso de las otras pantallas, que sí reaparece a la semana: aquel es una
     // tarjeta que se ignora sin coste, y este tapa la pantalla.
-    const [preguntarUbicacion, setPreguntarUbicacion] = useState(
-        () => debePreguntarUbicacion(vistaGuardada, Boolean(perfil?.municipio_id)),
-    );
     // Adónde hay que volar en cuanto el mapa esté listo. Hace falta porque el
     // modal sale al MONTAR la pantalla, antes de que MapLibre haya terminado de
     // construirse: si respondes rápido —y se responde rápido, es un botón—
@@ -487,12 +457,6 @@ const MapPage = () => {
     // modal que la recibe no está memoizado— y envolverla hacía que el
     // analizador considerara `mapaRef` capturado por un hook, con lo que
     // `handleReady` pasaba a estar «modificando un valor pasado a un hook».
-    const cerrarPreguntaUbicacion = () => {
-        try {
-            localStorage.setItem('simdes:ubicacion-preguntada', '1');
-        } catch { /* modo privado: al menos no insiste en esta sesión */ }
-        setPreguntarUbicacion(false);
-    };
     // Ídem, pero en ESTADO — hace falta para poder pasarla como prop a
     // NuevaParcelaModal/PintorMecates.jsx: leer `mapaRef.current` dentro del
     // JSX no dispara ningún re-render cuando el mapa queda listo (el mismo
@@ -836,22 +800,25 @@ const MapPage = () => {
 
     return (
         <AppLayout title="Mapa" scrollY={false} pageHead={false} onSearch={() => setBuscadorAbierto(true)}>
-            <UbicacionInicialModal
-                abierto={preguntarUbicacion}
-                onCerrar={cerrarPreguntaUbicacion}
-                // `flyTo` y no recargar el mapa con otro centro: el mapa ya está
-                // montado con su terreno cargado, y volar hasta el punto enseña
-                // el recorrido — así se entiende que te llevó a TU ubicación y
-                // no que se abrió otra cosa.
-                onUbicacion={([lng, lat]) => {
-                    if (mapaRef.current) {
-                        mapaRef.current.flyTo({ center: [lng, lat], zoom: 14, essential: true });
-                    } else {
-                        // Todavía no hay mapa: se apunta y lo recoge handleReady.
-                        centroPendienteRef.current = [lng, lat];
-                    }
-                }}
-            />
+            {/* ── El modal de entrada, retirado ──────────────────────
+                Interrumpía al entrar al mapa para pedir la ubicación, y
+                salía UNA vez en la vida: la respuesta se guardaba en el
+                navegador y no volvía a aparecer nunca. Así que era a la vez
+                lo más intrusivo de la aplicación y lo menos fiable — quien
+                le diera a "prefiero buscarla" se quedaba sin ese camino
+                para siempre, sin nada que lo dijera.
+
+                Los tres caminos que quedan son mejores y están siempre:
+
+                  · el control de ubicación del propio mapa, que además
+                    enseña dónde estás con su círculo de precisión y sigue
+                    tu posición mientras caminas por el lindero;
+                  · la tarjeta de Mis Parcelas, Mi Resumen y Mi perfil, que
+                    se retira sola en cuanto hay municipio y vuelve si se
+                    borra;
+                  · el botón del campo de municipio en Mi perfil.
+
+                Ninguno interrumpe y ninguno se gasta. */}
             <MapView
                 // Dónde abre el mapa, de lo más exacto a lo más general:
                 //
