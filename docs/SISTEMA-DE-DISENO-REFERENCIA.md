@@ -358,10 +358,24 @@ junto al resto, con variante clara y oscura. Reglas:
 - **El punto** (`.`). Es la primera opción: donde había un guion largo,
   normalmente hay dos frases que se leen mejor separadas. "Sin tiendas
   registradas. Nadie puede saber dónde conseguirlo."
-- **El punto medio** (`·`), para unir datos cortos del mismo rango cuando
-  partirlos en frases sería peor: nombres de fuente ("Irradiación Solar ·
-  NASA POWER"), o varios mensajes de validación en una línea. No para separar
-  ideas dentro de una frase; para eso está el punto.
+- **La coma** (`,`), para lo que se cuelga de una frase: "en Aquatienda, hasta
+  el 1 de septiembre", "Hoy, 12 KB", "Milpa chica, Ticul". Es lo que sustituye
+  a casi todos los puntos medios que hubo que quitar.
+- **El punto medio** (`·`) queda como **último recurso**, y en la práctica casi
+  nunca hace falta. Se usó de más y hubo que barrerlo entero: 24 sitios en el
+  frontend y 48 filas en la base. Antes de escribirlo, prueba estas tres, en
+  este orden:
+    1. **Tipografía.** Peso, caja, color y espacio separan sin ningún carácter.
+       "SIMDES · Primeros pasos" pasó a ser el nombre en versalitas con peso y
+       la categoría detrás en redonda y más clara: se lee mejor y no hay nada
+       que interpretar.
+    2. **Puntuación con significado.** Dos puntos para título y asunto
+       ("Propuesta: Milpa chica"), paréntesis para la procedencia
+       ("Irradiación Solar (NASA POWER)"), flecha para una relación o un antes
+       y después ("10.41 ha → 37.41 kWp", `$8,999 → $6,026`).
+    3. **Comas**, si sigue siendo una frase.
+  Si después de eso todavía hace falta, es que de verdad son datos sueltos del
+  mismo rango puestos en fila, y ahí sí.
 
 El guion largo se prohíbe y estos dos no por una razón concreta: `—` no está en
 el teclado de nadie, obliga a leer una pausa que el punto ya marca, y como
@@ -535,9 +549,15 @@ queda el toolbar y el segmento, sin estilos:
 La clase `.toolbar-segment` la añade **Ionic sola** a todo `IonToolbar` con un
 `IonSegment` dentro.
 
+> **Actualizado:** el sangrado de 16px se quitó. Ver §5.4 — todo va a ras, y
+> el segmento no es una excepción: metido 16px mientras el cuerpo va de borde a
+> borde, se lee como una columna más y no como la barra que manda sobre la
+> página. La tabla de abajo describe lo que había; lo que queda de ella es el
+> indicador de activo (píldora en iOS, subrayado en Material), que no cambia.
+
 | | iOS | Material 3 |
 |---|---|---|
-| Forma | tarjeta flotante, 16px de sangrado, radio `lg` | tarjeta flotante, 16px de sangrado, **sin radio** |
+| Forma | ~~tarjeta flotante, 16px de sangrado~~ a ras, radio `lg` | ~~tarjeta flotante, 16px de sangrado~~ a ras, **sin radio** |
 | Activo | **píldora** blanca detrás del botón | **subrayado** de 3px en color de marca |
 | Feedback al pulsar | cambio de fondo | **ripple** + el subrayado se desliza |
 
@@ -708,21 +728,40 @@ tiene el mismo problema de padding responsivo por breakpoint que `ion-col`; el
 (Reglas → elemento → estilos heredados) en vez de adivinar por CSS teórico:
 así se encontraron todas las causas raíz de arriba.
 
-### 5.4 Margen lateral de listas inset (global, `index.css`)
+### 5.4 Margen lateral: **TODO A RAS** (global, `index.css`)
+
+Nada lleva margen ni relleno lateral. Listas, rejilla de indicadores y toolbar
+del segmento van de borde a borde, **igual en el teléfono y en el monitor**.
 
 ```css
-/* Ionic fija el margen horizontal de las listas "inset" según la plataforma
-   (iOS/MD dan valores distintos por defecto). Forzado a 16px en todos los
-   dispositivos para que coincida con el borde del grid de KPIs (ver §5.3). */
-ion-list[inset] {
-  margin-left: 16px !important;
-  margin-right: 16px !important;
+ion-list[inset],
+ion-list.list-inset.list-inset {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
 }
 ```
 
-Vive en `src/index.css` (regla global, no por componente). Si se quita, todas
-las listas inset de la app vuelven a tener el margen inconsistente por
-plataforma que originó el bug de alineación de §5.3.
+**Por qué cambió.** Antes esto forzaba 16px para cuadrar con el sangrado del
+grid de KPIs y del segmento. Convivía con `material.css` §3, que pide lo
+contrario —lista a ancho completo—, y las dos se contradecían sin que nadie lo
+notara: **ninguna de las dos se aplicaba nunca**. Las dos usaban
+`ion-list[inset]`, y Ionic React no refleja la prop `inset` como atributo (el
+elemento sale con `class="list-inset"` y sin `inset=""`). Mandaba el valor por
+defecto de Ionic, que cambia por plataforma, y de ahí un margen que aparecía y
+desaparecía sin que nada del CSS lo explicara.
+
+Al arreglar el selector hubo que elegir entre las dos, y se eligió **a ras**:
+es un criterio único, se ve igual en todos los anchos, y no obliga a que tres
+componentes distintos se pongan de acuerdo en un número.
+
+**Al escribir un selector para listas inset, usar SIEMPRE
+`.list-inset.list-inset`** (la clase repetida sube la especificidad para ganarle
+al radio que Ionic define en `.list-ios.list-inset`). El selector de atributo se
+deja al lado por si una versión futura sí lo refleja, pero hoy no casa con nada.
+
+**Los valores de la rejilla de indicadores viven en `utils/rejillaKpis.js`**, no
+copiados en cada pantalla: estaban por triplicado —Mi Resumen, Administración y
+los esqueletos— y un ajuste llegaba a dos sitios y al tercero no.
 
 ### 5.5 Listas (`IonList` / `IonItem`)
 
