@@ -378,6 +378,18 @@ def restaurar_cultivo(cultivo_id: int):
                       "CULTIVO_RESTAURAR", "parcelas.cultivo")
 
 
+@parcelas_bp.post("/cultivos/restaurar-varios")
+@jwt_required()
+@investigador_required
+def restaurar_cultivos_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    resultado = _ejecutar_papelera_masivo(ids, lambda i: _restaurar(
+        Cultivo, i, "cultivo", "CULTIVO_RESTAURAR", "parcelas.cultivo"))
+    return jsonify(resultado), 200
+
+
 @parcelas_bp.delete("/cultivos/<int:cultivo_id>/permanente")
 @jwt_required()
 @investigador_required
@@ -432,6 +444,18 @@ def restaurar_metodo_riego(metodo_id: int):
     """Lo saca de la papelera, desactivado."""
     return _restaurar(MetodoRiego, metodo_id, "metodo_riego",
                       "METODO_RIEGO_RESTAURAR", "parcelas.metodo_riego")
+
+
+@parcelas_bp.post("/metodos-riego/restaurar-varios")
+@jwt_required()
+@investigador_required
+def restaurar_metodos_riego_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    resultado = _ejecutar_papelera_masivo(ids, lambda i: _restaurar(
+        MetodoRiego, i, "metodo_riego", "METODO_RIEGO_RESTAURAR", "parcelas.metodo_riego"))
+    return jsonify(resultado), 200
 
 
 @parcelas_bp.delete("/metodos-riego/<int:metodo_id>/permanente")

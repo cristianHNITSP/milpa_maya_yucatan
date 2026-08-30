@@ -155,6 +155,16 @@ export async function restaurarParcelaTrazada(id) {
     await recargarParcelasTrazadas();
 }
 
+/** Igual que `restaurarParcelaTrazada`, pero VARIAS a la vez. */
+export async function restaurarParcelasTrazadas(ids) {
+    const resultado = await apiFetch('/api/gis/parcelas/restaurar-varios', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+    });
+    await recargarParcelasTrazadas();
+    return resultado;
+}
+
 export async function eliminarParcelaTrazadaPermanente(id) {
     await apiFetch(`/api/gis/parcelas/${id}/permanente`, { method: 'DELETE' });
 }

@@ -89,10 +89,53 @@ export function mensajeDeUbicacion({ estado, municipio }) {
         };
     }
     if (estado === ESTADO.SIN_SENAL) {
+        // El permiso SÍ quedó dado: decir solo "no se pudo" era media
+        // verdad, y por eso parecía que el aviso se contradecía —salía el
+        // error y acto seguido el municipio aparecía relleno—.
         return {
             ok: false,
-            texto: 'No se pudo leer tu ubicación. Prueba a cielo abierto.',
+            texto: 'Permiso concedido, pero todavía no hay señal. Se usará en '
+                + 'cuanto la haya; a cielo abierto llega antes.',
         };
     }
     return { ok: false, texto: 'Este dispositivo no da ubicación.' };
+}
+
+
+// ── "Llévame ahí cuando entre al mapa" ──────────────────────────────────────
+//
+// Conceder la ubicación desde Mis Parcelas o desde el perfil no debe sacarte
+// de esa pantalla —eso ya se corrigió—, pero cuando DESPUÉS vas al mapa, lo
+// que esperas es que abra donde estás. Y no lo hacía: ganaba el encuadre
+// guardado de la última visita, así que el mapa te devolvía a donde estabas
+// mirando antes y la ubicación que acababas de dar no servía de nada.
+//
+// Una bandera de un solo uso, como la de "editar esta parcela"
+// (parcelasGuardadas.js::consumirCentroDibujo): la intención más reciente del
+// usuario gana sobre la memoria de la vista, y se gasta al usarla para que no
+// te secuestre el mapa en las visitas siguientes.
+const CLAVE_IR_A = 'simdes:ir-a-mi-ubicacion';
+
+export function recordarPuntoParaElMapa(punto) {
+    if (!Array.isArray(punto) || punto.length !== 2) return;
+    try {
+        localStorage.setItem(CLAVE_IR_A, JSON.stringify({ punto, en: Date.now() }));
+    } catch { /* modo privado: el mapa abrirá donde suele */ }
+}
+
+/** El punto pendiente, o `null`. Se BORRA al leerlo. */
+export function consumirPuntoParaElMapa() {
+    try {
+        const crudo = localStorage.getItem(CLAVE_IR_A);
+        if (!crudo) return null;
+        localStorage.removeItem(CLAVE_IR_A);
+        const { punto, en } = JSON.parse(crudo);
+        // Caduca: una ubicación de hace media hora ya no es "donde estoy",
+        // y llevarte ahí al abrir el mapa la semana que viene sería peor
+        // que no hacer nada.
+        if (!Number.isFinite(en) || Date.now() - en > 30 * 60_000) return null;
+        return Array.isArray(punto) && punto.length === 2 ? punto : null;
+    } catch {
+        return null;
+    }
 }

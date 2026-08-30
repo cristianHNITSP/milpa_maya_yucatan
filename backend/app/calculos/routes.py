@@ -1253,27 +1253,49 @@ def eliminar_proyectos_varios():
     return jsonify(resultado), 200
 
 
-@calculos_bp.post("/proyectos/<int:proyecto_id>/restaurar")
-@jwt_required()
-def restaurar_proyecto(proyecto_id: int):
-    identity = int(get_jwt_identity())
-    claims = get_jwt()
-
+def _restaurar_proyecto(proyecto_id: int, *, actor_id: int, actor_nivel: int) -> None:
+    """Aparte del endpoint por-id para que el restaurado MASIVO (ver
+    `restaurar_proyectos_varios`) reutilice esta misma regla fila por fila."""
     proyecto = db.session.get(ProyectoDimensionamiento, proyecto_id)
     if not proyecto:
-        return jsonify({"error": "Proyecto no encontrado"}), 404
-    if proyecto.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
-        return jsonify({"error": "Sin permisos"}), 403
+        raise ErrorFila("Proyecto no encontrado", 404)
+    if proyecto.usuario_id != actor_id and actor_nivel < NIVEL_ADMIN:
+        raise ErrorFila("Sin permisos", 403)
     if proyecto.deleted_at is None:
-        return jsonify({"error": "Este proyecto no está eliminado"}), 400
+        raise ErrorFila("Este proyecto no está eliminado", 400)
 
     proyecto.deleted_at = None
     log_accion(
         accion="PROYECTO_RESTAURAR", tabla_afectada="calculos.proyecto_dimensionamiento",
-        registro_id=proyecto.id, usuario_id=identity,
+        registro_id=proyecto.id, usuario_id=actor_id,
     )
+
+
+@calculos_bp.post("/proyectos/<int:proyecto_id>/restaurar")
+@jwt_required()
+def restaurar_proyecto(proyecto_id: int):
+    try:
+        _restaurar_proyecto(
+            proyecto_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
-    return jsonify({"proyecto": proyecto.to_dict()}), 200
+    return jsonify({"proyecto": db.session.get(ProyectoDimensionamiento, proyecto_id).to_dict()}), 200
+
+
+@calculos_bp.post("/proyectos/restaurar-varios")
+@jwt_required()
+def restaurar_proyectos_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    actor_nivel = get_jwt().get("nivel", 0)
+    resultado = ejecutar_masivo(
+        ids, lambda i: _restaurar_proyecto(i, actor_id=actor_id, actor_nivel=actor_nivel),
+    )
+    return jsonify(resultado), 200
 
 
 def _purgar_proyecto(proyecto_id: int, *, actor_id: int, actor_nivel: int) -> None:

@@ -68,7 +68,7 @@ import {
 } from '../utils/parcelasGuardadas';
 import {
     eliminarProyecto, obtenerProyectosEliminados, restaurarProyecto, eliminarProyectoPermanente,
-    eliminarProyectosVarios, eliminarProyectosPermanenteVarios,
+    eliminarProyectosVarios, eliminarProyectosPermanenteVarios, restaurarProyectosVarios,
 } from '../utils/dimensionamiento';
 import {
     solicitarReporte, listarReportes, descargarReporte,
@@ -326,6 +326,15 @@ const MiResumenPage = () => {
                 },
             ],
         });
+
+    const restaurarProyectosMasivo = async () => {
+        const ids = [...selProyectosElim.seleccion];
+        const resultado = await restaurarProyectosVarios(ids);
+        setProyectosElim((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+        cargarProyectos();
+        selProyectosElim.limpiar();
+        avisarResultadoMasivo(resultado, 'restaurados');
+    };
 
     const eliminarProyectosPermanenteMasivo = () =>
         presentAlert({
@@ -945,6 +954,7 @@ const MiResumenPage = () => {
                 cargandoProyectosElim ? (
                     <SkeletonList title="Proyectos eliminados" rows={2} />
                 ) : (
+                    <>
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Proyectos eliminados</IonLabel>
@@ -993,18 +1003,35 @@ const MiResumenPage = () => {
                             onPagina={paginaProyectosElim.irAPagina}
                             etiqueta="proyectos eliminados"
                         />
-                        <BarraSeleccionMasiva
-                            cantidad={selProyectosElim.cantidad}
-                            onCancelar={selProyectosElim.limpiar}
-                            acciones={[{
-                                clave: 'permanente',
-                                etiqueta: `Eliminar para siempre (${selProyectosElim.cantidad})`,
-                                icono: trashOutline,
-                                color: 'danger',
-                                onClick: eliminarProyectosPermanenteMasivo,
-                            }]}
-                        />
                     </IonList>
+                    {/* FUERA del IonList: `ion-list` de Ionic trae `contain`/
+                        `overflow: hidden` de fábrica, que vuelve al propio
+                        IonList el contenedor de scroll más cercano y rompe
+                        el `position: sticky` de la barra — se queda clavada
+                        en su sitio en vez de flotar, y encima deja de
+                        reservarle hueco al resto. Reportado tal cual: "sale
+                        para seleccionarlos pero no el botón para eliminarlos
+                        arriba, con la cantidad". Mismo arreglo en las otras
+                        pantallas con selección masiva. */}
+                    <BarraSeleccionMasiva
+                        cantidad={selProyectosElim.cantidad}
+                        onCancelar={selProyectosElim.limpiar}
+                        acciones={[{
+                            clave: 'restaurar',
+                            etiqueta: `Restaurar (${selProyectosElim.cantidad})`,
+                            icono: refreshOutline,
+                            color: 'primary',
+                            fill: 'outline',
+                            onClick: restaurarProyectosMasivo,
+                        }, {
+                            clave: 'permanente',
+                            etiqueta: `Eliminar para siempre (${selProyectosElim.cantidad})`,
+                            icono: trashOutline,
+                            color: 'danger',
+                            onClick: eliminarProyectosPermanenteMasivo,
+                        }]}
+                    />
+                    </>
                 )
             )}
 

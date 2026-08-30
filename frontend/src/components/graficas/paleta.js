@@ -97,5 +97,14 @@ export const COLORES_SECTOR = PALETA_CLARA;
 // los mismos dos valores en el canvas de los sprites y en el borde de las
 // líneas, y tenían que moverse juntos.
 export const RIEGO_HALO = '#FFFFFF';
-export const RIEGO_AGUA = '#0094A4';   // el turquesa de la paleta
-export const RIEGO_TINTA = '#243330';
+export const RIEGO_AGUA = '#3D9BD6';   // el mismo azul del diagrama
+export const RIEGO_TINTA = '#4A4A4A';  // el gris metal del diagrama
+
+// Los sprites del equipo se pintan con la MISMA paleta que el diagrama del
+// sistema (components/DiagramaSistema.css y el del reporte): el agricultor
+// ve las dos cosas en la misma sesión —el diagrama al explicarle cómo se
+// compone y el mapa al mirar su parcela— y que el panel sea azul acero en
+// uno y negro en el otro le obliga a aprenderse dos códigos para lo mismo.
+export const RIEGO_PANEL = '#3D6B8F';   // el azul del módulo
+export const RIEGO_METAL = '#7A7E77';   // postes, rieles y estructura
+export const RIEGO_TUBO = '#5AA9DD';    // la conducción

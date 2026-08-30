@@ -832,27 +832,49 @@ def eliminar_parcelas_varias():
     return jsonify(resultado), 200
 
 
-@gis_bp.post("/parcelas/<int:parcela_id>/restaurar")
-@jwt_required()
-def restaurar_parcela(parcela_id: int):
-    claims = get_jwt()
-    identity = int(get_jwt_identity())
-
+def _restaurar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None:
+    """Aparte del endpoint por-id para que el restaurado MASIVO (ver
+    `restaurar_parcelas_varias`) reutilice esta misma regla fila por fila."""
     parcela = db.session.get(Parcela, parcela_id)
     if not parcela:
-        return jsonify({"error": "Parcela no encontrada"}), 404
-    if parcela.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
-        return jsonify({"error": "Sin permisos para restaurar esta parcela"}), 403
+        raise ErrorFila("Parcela no encontrada", 404)
+    if parcela.usuario_id != actor_id and actor_nivel < NIVEL_ADMIN:
+        raise ErrorFila("Sin permisos para restaurar esta parcela", 403)
     if parcela.deleted_at is None:
-        return jsonify({"error": "Esta parcela no está eliminada"}), 400
+        raise ErrorFila("Esta parcela no está eliminada", 400)
 
     parcela.deleted_at = None
     log_accion(
         accion="PARCELA_RESTAURAR", tabla_afectada="parcelas.parcela",
-        registro_id=parcela.id, usuario_id=identity,
+        registro_id=parcela.id, usuario_id=actor_id,
     )
+
+
+@gis_bp.post("/parcelas/<int:parcela_id>/restaurar")
+@jwt_required()
+def restaurar_parcela(parcela_id: int):
+    try:
+        _restaurar_parcela(
+            parcela_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
-    return jsonify({"parcela": parcela.to_dict()}), 200
+    return jsonify({"parcela": db.session.get(Parcela, parcela_id).to_dict()}), 200
+
+
+@gis_bp.post("/parcelas/restaurar-varios")
+@jwt_required()
+def restaurar_parcelas_varias():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    actor_nivel = get_jwt().get("nivel", 0)
+    resultado = ejecutar_masivo(
+        ids, lambda pid: _restaurar_parcela(pid, actor_id=actor_id, actor_nivel=actor_nivel),
+    )
+    return jsonify(resultado), 200
 
 
 def _purgar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None:

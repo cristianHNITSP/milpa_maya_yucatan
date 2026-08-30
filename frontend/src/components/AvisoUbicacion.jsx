@@ -6,7 +6,9 @@ import { locateOutline, closeOutline, informationCircleOutline } from 'ionicons/
 import usePermisoUbicacion from '../hooks/usePermisoUbicacion';
 import { instruccionesParaActivar, ESTADO, esNativo } from '../utils/permisoUbicacion';
 import { avisoOk, avisoError } from '../utils/avisos';
-import { ubicarYGuardarMunicipio, mensajeDeUbicacion } from '../utils/ubicarUsuario';
+import {
+    ubicarYGuardarMunicipio, mensajeDeUbicacion, recordarPuntoParaElMapa,
+} from '../utils/ubicarUsuario';
 import { useAuth } from '../context/AuthContext';
 import './AvisoUbicacion.css';
 import { useLocation } from 'react-router-dom';
@@ -68,7 +70,15 @@ function estaPospuesto() {
 
 const AvisoUbicacion = () => {
     const { pathname } = useLocation();
-    const { estado, pidiendo, revisar } = usePermisoUbicacion();
+    const { estado, revisar } = usePermisoUbicacion();
+    // El "estoy en ello" es de ESTE botón, no del hook.
+    //
+    // Venía de `usePermisoUbicacion`, y desde que el botón llama a
+    // `ubicarYGuardarMunicipio` —que pide permiso, posición Y municipio— ya
+    // no pasa por el hook: la bandera se quedaba siempre en falso y el
+    // botón no daba ninguna señal de estar trabajando. Se pulsaba, no pasaba
+    // nada visible durante varios segundos, y luego aparecía el aviso.
+    const [trabajando, setTrabajando] = useState(false);
     // Para que el municipio recién guardado se vea sin recargar: el perfil
     // está en contexto y otras pantallas lo leen.
     const { actualizarPerfil } = useAuth();
@@ -200,26 +210,42 @@ const AvisoUbicacion = () => {
                     <div className="aviso-ubicacion__acciones">
                         <IonButton
                             size="small"
-                            disabled={pidiendo}
+                            disabled={trabajando}
                             onClick={async () => {
                                 // El MISMO trabajo que hace el modal del mapa:
                                 // permiso, posición, municipio y guardado en el
                                 // perfil. Antes esto solo pedía el permiso, así
                                 // que conceder la ubicación desde aquí dejaba el
                                 // municipio tan vacío como estaba.
-                                const r = await ubicarYGuardarMunicipio();
-                                revisar();
+                                setTrabajando(true);
+                                let r;
+                                try {
+                                    r = await ubicarYGuardarMunicipio();
+                                } finally {
+                                    setTrabajando(false);
+                                }
                                 const m = mensajeDeUbicacion(r);
                                 (m.ok ? avisoOk : avisoError)(m.texto);
+                                // `revisar` DESPUÉS del aviso: releer el
+                                // permiso cambia el estado del hook y
+                                // repinta la tarjeta, y hacerlo antes
+                                // dejaba el mensaje del resultado peleando
+                                // con la tarjeta nueva — se veía "no se
+                                // pudo" y acto seguido que sí.
+                                revisar();
                                 // Y NO se navega a ninguna parte. Quien pulsa
                                 // esto está mirando otra cosa; sacarlo de su
                                 // pantalla es cobrarle un viaje que no pidió.
                                 // Al mapa se va cuando se quiere ir al mapa, y
                                 // entonces ya abre donde toca.
                                 if (r.perfil) actualizarPerfil(r.perfil);
+                                // Para que el mapa abra AHÍ la próxima vez
+                                // que se entre, en vez de en el encuadre de
+                                // la visita anterior.
+                                if (r.punto) recordarPuntoParaElMapa(r.punto);
                             }}
                         >
-                            {pidiendo
+                            {trabajando
                                 ? <IonSpinner name="dots" />
                                 : <><IonIcon slot="start" icon={locateOutline} />Usar mi ubicación</>}
                         </IonButton>

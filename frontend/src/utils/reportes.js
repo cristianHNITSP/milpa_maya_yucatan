@@ -33,6 +33,13 @@ export function restaurarReporte(reporteId) {
   return apiFetch(`/api/reportes/${reporteId}/restaurar`, { method: 'POST' });
 }
 
+export function restaurarReportesVarios(ids) {
+  return apiFetch('/api/reportes/restaurar-varios', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
+}
+
 // Igual que `eliminarReporte`, pero VARIOS de una vez — una sola petición.
 export function eliminarReportesVarios(ids) {
   return apiFetch('/api/reportes/eliminar-varios', {

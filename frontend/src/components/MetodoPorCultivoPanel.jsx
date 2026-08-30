@@ -155,7 +155,7 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado, asentado = fa
             .map((c) => `${c.nombre}: `
                 + nombreMetodo(porCultivo[String(c.cultivo_id)] ?? metodoParcelaId)
                     .toLowerCase())
-            .join(' · ')
+            .join('. ')
         : `Todo por ${nombreMetodoParcela}`;
 
     return (

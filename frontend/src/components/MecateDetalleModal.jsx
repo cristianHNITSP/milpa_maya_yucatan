@@ -315,7 +315,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
         const r = resultadoCrudo?.trazado?.emisores?.resumen;
         if (!r) return null;
         const que = r.metodo === 'goteo' ? 'líneas de cinta' : 'aspersores';
-        return `${r.piezas} ${que} · ${r.sectores} `
+        // Coma y no punto medio: es una frase corta, y §3.1 deja el punto
+        // medio para datos sueltos del mismo rango puestos en fila.
+        return `${r.piezas} ${que}, en ${r.sectores} `
             + `sector${r.sectores === 1 ? '' : 'es'}`;
     })();
 
@@ -508,7 +510,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                 </IonLabel>
                                 <IonNote slot="end">
                                     {c.area_ha != null ? `${c.area_ha.toFixed(3)} ha` : ''}
-                                    {c.metodo_riego ? ` · ${c.metodo_riego}` : ''}
+                                    {/* Coma: "0.080 ha, aspersión" es una
+                                        frase. §3.1. */}
+                                    {c.metodo_riego ? `, ${c.metodo_riego}` : ''}
                                 </IonNote>
                             </IonItem>
                         ))
@@ -852,7 +856,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                 <IonNote className="ion-text-wrap">
                                     Todos estos cubren lo que tu parcela necesita.
                                     La propuesta usa <strong>el más barato que
-                                    cumple</strong> — va marcado. Los demás son
+                                    cumple</strong>, y va marcado. Los demás son
                                     alternativas: su precio NO es el de tu
                                     sistema, es lo que costaría cambiarlo por ese.
                                 </IonNote>
@@ -890,7 +894,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                                     <span style={{ flex: 1, minWidth: 0 }}>
                                                         {x.marca} {x.modelo}
                                                         {elegido && (
-                                                            <IonNote> · el de tu propuesta</IonNote>
+                                                            <IonNote>, el de tu propuesta</IonNote>
                                                         )}
                                                     </span>
                                                     {x.precio_referencia_mxn != null && (

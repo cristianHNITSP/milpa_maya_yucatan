@@ -77,6 +77,7 @@ import {
     eliminarItemCatalogo,
     eliminarVariosCatalogo,
     restaurarItemCatalogo,
+    restaurarVariosCatalogo,
     eliminarItemCatalogoPermanente,
     eliminarVariosCatalogoPermanente,
     tieneCicloDeBaja,
@@ -621,6 +622,18 @@ const AdminResumenPage = () => {
             ],
         });
 
+    const restaurarUsuariosMasivo = async () => {
+        const ids = [...selUsuariosElim.seleccion];
+        const resultado = await apiFetch('/api/auth/admin/usuarios/restaurar-varios', {
+            method: 'POST',
+            body: JSON.stringify({ ids }),
+        });
+        setUsuariosElim((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+        cargarUsuarios();
+        selUsuariosElim.limpiar();
+        avisarResultadoMasivo(resultado, 'restaurados');
+    };
+
     const eliminarUsuariosPermanenteMasivo = () =>
         presentAlert({
             header: `Eliminar ${selUsuariosElim.cantidad} usuario${selUsuariosElim.cantidad === 1 ? '' : 's'} permanentemente`,
@@ -770,6 +783,14 @@ const AdminResumenPage = () => {
                 },
             ],
         });
+
+    const restaurarCatalogoMasivo = async () => {
+        const ids = [...selCatalogo.seleccion];
+        const resultado = await restaurarVariosCatalogo(recursoActivo, ids);
+        setCatalogoItems((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+        selCatalogo.limpiar();
+        avisarResultadoMasivo(resultado, 'restaurados');
+    };
 
     const eliminarCatalogoPermanenteMasivo = () =>
         presentAlert({
@@ -1151,6 +1172,7 @@ const AdminResumenPage = () => {
                 cargandoUsuariosElim ? (
                     <SkeletonList title="Usuarios eliminados" rows={2} />
                 ) : (
+                    <>
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Usuarios eliminados</IonLabel>
@@ -1171,7 +1193,7 @@ const AdminResumenPage = () => {
                             </IonItem>
                         )}
                         {paginaUsuariosElim.items.map((u, i) => (
-                            <IonItem key={u.id} lines={i === paginaUsuariosElim.items.length - 1 ? 'none' : 'full'}>
+                            <IonItem key={u.id} className="lq-enter" lines={i === paginaUsuariosElim.items.length - 1 ? 'none' : 'full'}>
                                 <IonCheckbox
                                     slot="start"
                                     checked={selUsuariosElim.estaMarcado(u.id)}
@@ -1199,18 +1221,30 @@ const AdminResumenPage = () => {
                             onPagina={paginaUsuariosElim.irAPagina}
                             etiqueta="usuarios eliminados"
                         />
-                        <BarraSeleccionMasiva
-                            cantidad={selUsuariosElim.cantidad}
-                            onCancelar={selUsuariosElim.limpiar}
-                            acciones={[{
-                                clave: 'permanente',
-                                etiqueta: `Eliminar para siempre (${selUsuariosElim.cantidad})`,
-                                icono: trashOutline,
-                                color: 'danger',
-                                onClick: eliminarUsuariosPermanenteMasivo,
-                            }]}
-                        />
                     </IonList>
+                    {/* FUERA del IonList: `ion-list` clipa (`contain`/
+                        `overflow: hidden` de fábrica de Ionic) y rompe el
+                        `position: sticky` de dentro — ver el comentario
+                        largo en MiParcelasPage.jsx. */}
+                    <BarraSeleccionMasiva
+                        cantidad={selUsuariosElim.cantidad}
+                        onCancelar={selUsuariosElim.limpiar}
+                        acciones={[{
+                            clave: 'restaurar',
+                            etiqueta: `Restaurar (${selUsuariosElim.cantidad})`,
+                            icono: refreshOutline,
+                            color: 'primary',
+                            fill: 'outline',
+                            onClick: restaurarUsuariosMasivo,
+                        }, {
+                            clave: 'permanente',
+                            etiqueta: `Eliminar para siempre (${selUsuariosElim.cantidad})`,
+                            icono: trashOutline,
+                            color: 'danger',
+                            onClick: eliminarUsuariosPermanenteMasivo,
+                        }]}
+                    />
+                    </>
                 )
             )}
 
@@ -1218,6 +1252,7 @@ const AdminResumenPage = () => {
                 cargandoUsuarios ? (
                     <SkeletonList title="Usuarios" rows={4} />
                 ) : (
+                    <>
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Usuarios</IonLabel>
@@ -1374,18 +1409,21 @@ const AdminResumenPage = () => {
                             onPagina={setPaginaUsuarios}
                             etiqueta="usuarios"
                         />
-                        <BarraSeleccionMasiva
-                            cantidad={selUsuarios.cantidad}
-                            onCancelar={selUsuarios.limpiar}
-                            acciones={[{
-                                clave: 'eliminar',
-                                etiqueta: `Eliminar (${selUsuarios.cantidad})`,
-                                icono: trashOutline,
-                                color: 'danger',
-                                onClick: eliminarUsuariosMasivo,
-                            }]}
-                        />
                     </IonList>
+                    {/* FUERA del IonList: ver el comentario largo sobre
+                        `position: sticky` en MiParcelasPage.jsx. */}
+                    <BarraSeleccionMasiva
+                        cantidad={selUsuarios.cantidad}
+                        onCancelar={selUsuarios.limpiar}
+                        acciones={[{
+                            clave: 'eliminar',
+                            etiqueta: `Eliminar (${selUsuarios.cantidad})`,
+                            icono: trashOutline,
+                            color: 'danger',
+                            onClick: eliminarUsuariosMasivo,
+                        }]}
+                    />
+                    </>
                 )
             )}
 
@@ -1474,6 +1512,7 @@ const AdminResumenPage = () => {
                             {catalogoItems.map((item, i) => (
                                 <Fragment key={item.id}>
                                 <IonItem
+                                    className="lq-enter"
                                     lines={i === catalogoItems.length - 1 ? 'none' : 'full'}
                                     button={!verEliminadosCatalogo}
                                     detail={false}
@@ -1612,24 +1651,35 @@ const AdminResumenPage = () => {
                                 onPagina={setPaginaCatalogo}
                                 etiqueta={RECURSOS_CATALOGO[recursoActivo].titulo.toLowerCase()}
                             />
-                            <BarraSeleccionMasiva
-                                cantidad={selCatalogo.cantidad}
-                                onCancelar={selCatalogo.limpiar}
-                                acciones={verEliminadosCatalogo ? [{
-                                    clave: 'permanente',
-                                    etiqueta: `Eliminar para siempre (${selCatalogo.cantidad})`,
-                                    icono: trashOutline,
-                                    color: 'danger',
-                                    onClick: eliminarCatalogoPermanenteMasivo,
-                                }] : [{
-                                    clave: 'eliminar',
-                                    etiqueta: `Eliminar (${selCatalogo.cantidad})`,
-                                    icono: trashOutline,
-                                    color: 'danger',
-                                    onClick: eliminarCatalogoMasivo,
-                                }]}
-                            />
                         </IonList>
+                    )}
+                    {/* FUERA del IonList: ver el comentario largo sobre
+                        `position: sticky` en MiParcelasPage.jsx. */}
+                    {!cargandoCatalogo && (
+                        <BarraSeleccionMasiva
+                            cantidad={selCatalogo.cantidad}
+                            onCancelar={selCatalogo.limpiar}
+                            acciones={verEliminadosCatalogo ? [{
+                                clave: 'restaurar',
+                                etiqueta: `Restaurar (${selCatalogo.cantidad})`,
+                                icono: refreshOutline,
+                                color: 'primary',
+                                fill: 'outline',
+                                onClick: restaurarCatalogoMasivo,
+                            }, {
+                                clave: 'permanente',
+                                etiqueta: `Eliminar para siempre (${selCatalogo.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarCatalogoPermanenteMasivo,
+                            }] : [{
+                                clave: 'eliminar',
+                                etiqueta: `Eliminar (${selCatalogo.cantidad})`,
+                                icono: trashOutline,
+                                color: 'danger',
+                                onClick: eliminarCatalogoMasivo,
+                            }]}
+                        />
                     )}
 
                     {/* Panel de ALTA. El de edición va dentro de la lista,

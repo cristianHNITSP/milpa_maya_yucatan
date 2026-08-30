@@ -76,3 +76,29 @@
     border-color: var(--ion-color-warning);
     color: var(--ion-color-warning-shade, var(--ion-color-warning));
 }
+
+/* El mapa, A RAS del encabezado y de los lados.
+ *
+ * Quedaba una franja de fondo arriba y a la izquierda: el hueco que dejó el
+ * número de parcela al mudarse al encabezado, más el relleno propio del
+ * contenido. Un mapa con marco parece un recorte pegado; a ras se lee como
+ * lo que es, la vista de tu terreno. */
+.modal-parcela ion-content {
+    --padding-top: 0;
+    --padding-start: 0;
+    --padding-end: 0;
+    --padding-bottom: 0;
+}
+
+.modal-parcela__mapa {
+    margin: 0;
+    /* Los controles del mapa quedan dentro; el mapa, de borde a borde. */
+    width: 100%;
+}
+
+/* El encabezado no proyecta la línea de sombra sobre el mapa: sobre una foto
+ * aérea se ve como una banda gris y no como una separación. */
+.modal-parcela ion-header::after,
+.modal-parcela ion-toolbar {
+    --border-width: 0;
+}

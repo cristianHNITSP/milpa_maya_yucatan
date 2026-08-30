@@ -137,7 +137,10 @@ const RiegoMedidoPanel = ({ parcela, onGuardado, asentado = false }) => {
                 <strong>
                     {texturas.find((t) => t.id === textura)?.nombre ?? 'sin elegir'}
                 </strong>
-                {fw != null && <> — se riega el <strong>{Math.round(fw * 100)} %</strong></>}
+                {/* Punto, no guion largo: §3.1. Son dos frases. */}
+                {fw != null && (
+                    <>. Se riega el <strong>{Math.round(fw * 100)} %</strong></>
+                )}
             </h3>
         );
 
@@ -232,7 +235,11 @@ const RiegoMedidoPanel = ({ parcela, onGuardado, asentado = false }) => {
                                             ? `${anchoSugerido} m`
                                             : 'la que dé tu tipo de suelo'}
                                     </strong>
-                                    {fw != null && <> — se riega el <strong>{Math.round(fw * 100)} %</strong> de la superficie</>}.
+                                    {fw != null && (
+                                        <>. Se riega el{' '}
+                                            <strong>{Math.round(fw * 100)} %</strong>{' '}
+                                            de la superficie</>
+                                    )}.
                                 </p>
                                 <IonNote>
                                     {dominante?.marco_siembra_nota

@@ -191,6 +191,13 @@ export function restaurarProyecto(proyectoId) {
     return apiFetch(`/api/calculos/proyectos/${proyectoId}/restaurar`, { method: 'POST' });
 }
 
+export function restaurarProyectosVarios(ids) {
+    return apiFetch('/api/calculos/proyectos/restaurar-varios', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+    });
+}
+
 export function eliminarProyectoPermanente(proyectoId) {
     return apiFetch(`/api/calculos/proyectos/${proyectoId}/permanente`, { method: 'DELETE' });
 }

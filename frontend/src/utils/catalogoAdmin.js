@@ -123,6 +123,13 @@ export async function restaurarItemCatalogo(recurso, id) {
     return apiFetch(`${rutaDe(recurso)}/${recurso}/${id}/restaurar`, { method: 'POST' });
 }
 
+export async function restaurarVariosCatalogo(recurso, ids) {
+    return apiFetch(`${rutaDe(recurso)}/${recurso}/restaurar-varios`, {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+    });
+}
+
 export async function eliminarItemCatalogoPermanente(recurso, id) {
     return apiFetch(`${rutaDe(recurso)}/${recurso}/${id}/permanente`, { method: 'DELETE' });
 }
