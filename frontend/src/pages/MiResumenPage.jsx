@@ -1127,25 +1127,35 @@ const MiResumenPage = () => {
                             reservarle hueco al resto. Reportado tal cual: "sale
                             para seleccionarlos pero no el botón para eliminarlos
                             arriba, con la cantidad". Mismo arreglo en las otras
-                            pantallas con selección masiva. */}
-                        <BarraSeleccionMasiva
-                            cantidad={selProyectosElim.cantidad}
-                            onCancelar={selProyectosElim.limpiar}
-                            acciones={[{
-                                clave: 'restaurar',
-                                etiqueta: `Restaurar (${selProyectosElim.cantidad})`,
-                                icono: refreshOutline,
-                                color: 'primary',
-                                fill: 'outline',
-                                onClick: restaurarProyectosMasivo,
-                            }, {
-                                clave: 'permanente',
-                                etiqueta: `Eliminar para siempre (${selProyectosElim.cantidad})`,
-                                icono: trashOutline,
-                                color: 'danger',
-                                onClick: eliminarProyectosPermanenteMasivo,
-                            }]}
-                        />
+                            pantallas con selección masiva.
+
+                            Envuelta en `mr-selecciones-flotantes` aunque aquí
+                            solo haya una barra: es lo que activa en
+                            MiResumenPage.css el `min-height` que la empuja al
+                            fondo real de la pantalla cuando la lista de
+                            eliminados es corta (si no, el sticky se queda
+                            pegado al final de la lista con un hueco vacío
+                            debajo — visto con lista de 1). */}
+                        <div className="mr-selecciones-flotantes">
+                            <BarraSeleccionMasiva
+                                cantidad={selProyectosElim.cantidad}
+                                onCancelar={selProyectosElim.limpiar}
+                                acciones={[{
+                                    clave: 'restaurar',
+                                    etiqueta: `Restaurar (${selProyectosElim.cantidad})`,
+                                    icono: refreshOutline,
+                                    color: 'primary',
+                                    fill: 'outline',
+                                    onClick: restaurarProyectosMasivo,
+                                }, {
+                                    clave: 'permanente',
+                                    etiqueta: `Eliminar para siempre (${selProyectosElim.cantidad})`,
+                                    icono: trashOutline,
+                                    color: 'danger',
+                                    onClick: eliminarProyectosPermanenteMasivo,
+                                }]}
+                            />
+                        </div>
                         </>
                     )
                 )}

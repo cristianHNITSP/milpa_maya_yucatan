@@ -3403,10 +3403,30 @@ const MapView = ({
                     // ese suelo y cada marca vuelve a ser un gotero, en su
                     // sitio exacto. La geometría no se toca: lo que cambia
                     // es cada cuántos se dibuja uno.
-                    'symbol-spacing': ['max',
-                                       ['interpolate', ['exponential', 2],
-                                        ['zoom'], 18, 18, 22, 288],
-                                       34],
+                    // El suelo va en las PARADAS, no envolviendo la
+                    // expresión con un `max`.
+                    //
+                    // Estaba escrito como `['max', ['interpolate', …
+                    // ['zoom'] …], 34]`, y MapLibre lo rechaza: "zoom
+                    // expression may only be used as input to a top-level
+                    // step or interpolate expression". Al rechazarlo,
+                    // `addLayer` LANZA y esta capa no llega a existir — o
+                    // sea que los goteros de cerca no se dibujaban en
+                    // absoluto. `vite build` no lo ve: la validación es del
+                    // motor, en ejecución.
+                    //
+                    // Los valores son los mismos: la separación real entre
+                    // goteros duplicándose por nivel (18 px a z18, 288 a
+                    // z22) con un mínimo de 34 px, que es lo que hace que de
+                    // lejos cada marca represente varios y de cerca vuelva a
+                    // ser uno por gotero. Aquí ese mínimo ya está aplicado
+                    // parada por parada.
+                    'symbol-spacing': ['interpolate', ['linear'], ['zoom'],
+                                       18, 34,     // 18 px reales -> el suelo
+                                       19, 36,     // desde aquí manda lo real
+                                       20, 72,
+                                       21, 144,
+                                       22, 288],
                     // Grandes y sin esconderse: aquí se está mirando dónde
                     // cae cada gotero.
                     // Ya no hace falta contenerlos: con el suelo de

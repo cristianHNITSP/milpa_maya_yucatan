@@ -111,10 +111,31 @@
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+    /* Empuja el envoltorio hasta el fondo del contenedor de abajo cuando
+       sobra alto (ver `.pagina-columnas:has(.mr-selecciones-flotantes)`).
+       Sin flujo que desbordar el `position: sticky` de arriba no tiene
+       margen para pegarse a ningún sitio y se queda quieto donde cae en el
+       flujo normal — justo detrás de la lista, con un hueco vacío hasta el
+       borde real de la pantalla debajo (reportado con captura: lista de 1
+       proyecto / 1 documento). `margin-top: auto` solo actúa cuando el
+       padre es flex Y sobra espacio; con contenido largo que sí desborda,
+       no tiene efecto y el sticky se comporta como siempre. */
+    margin-top: auto;
 }
 
 .mr-selecciones-flotantes .barra-seleccion {
     position: static;
+}
+
+/* El padre necesita ser flex-column y llegar al fondo real de la pantalla
+   para que el `margin-top: auto` de arriba tenga adónde empujar. Se activa
+   solo cuando esta página mete una barra flotante — así no toca el resto de
+   pantallas que también usan `.pagina-columnas` para su maquetado a varias
+   columnas (Mi Perfil, Administración). */
+.pagina-columnas:has(.mr-selecciones-flotantes) {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
 }
 
 /* El nombre de un proyecto LLEVA a su dimensionamiento.
