@@ -73,7 +73,29 @@ export function useAvisosProyectos() {
             // El progreso del documento, mientras se genera. Sin esto la
             // barra solo se movería al terminar, que es cuando ya no sirve:
             // lo que hace llevadera una espera es verla avanzar.
-            suscribir('REPORTE_PROGRESO', refrescar),
+            //
+            // Se aplica el dato DEL EVENTO, sin volver a preguntar: el aviso
+            // ya trae el porcentaje y el paso. Recargando la lista entera
+            // eran ocho peticiones por documento para pintar una barra cuyo
+            // valor venía en el mensaje.
+            suscribir('REPORTE_PROGRESO', (ev) => {
+                if (!ev?.proyecto_id) { refrescar(); return; }
+                setDatos((p) => ({
+                    ...p,
+                    proyectos: p.proyectos.map((x) => (x.proyecto_id === ev.proyecto_id
+                        ? {
+                            ...x,
+                            documento: {
+                                ...(x.documento ?? {}),
+                                id: ev.reporte_id ?? x.documento?.id,
+                                estado: 'generando',
+                                progreso: ev.progreso,
+                                paso: ev.paso,
+                            },
+                        }
+                        : x)),
+                }));
+            }),
             suscribir(RECONECTADO, refrescar),
         ];
         suscritos.add(refrescar);

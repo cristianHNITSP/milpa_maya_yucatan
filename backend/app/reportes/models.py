@@ -49,6 +49,11 @@ class Reporte(db.Model):
                          server_default="0")
     paso = db.Column(db.String(80), nullable=True)
     tamano_bytes = db.Column(db.Integer, nullable=True)
+    # Cuándo QUEDÓ LISTO, que no es cuándo se pidió (`created_at`). Entre
+    # una cosa y la otra hay medio minuto de cálculo, y en la lista de
+    # avisos lo que se busca es "el de esta tarde", no el de cuándo le di
+    # al botón. Nulo mientras se genera y en los que fallaron.
+    generado_en = db.Column(db.DateTime(timezone=True), nullable=True)
     hash_archivo = db.Column(db.String(64), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -98,6 +103,17 @@ class Reporte(db.Model):
             "error_mensaje": self.error_mensaje,
             "tamano_bytes": self.tamano_bytes,
             "created_at": self.created_at.isoformat(),
+            "generado_en": (self.generado_en.isoformat()
+                            if self.generado_en else None),
+            # De qué parcela es este documento. Sin esto el aviso decía
+            # "Tu propuesta está lista" y ya: con varias parcelas no había
+            # forma de saber de cuál, ni desde la campana ni desde la
+            # lista de reportes.
+            "parcela_id": (self.proyecto.parcela_id
+                           if self.proyecto else None),
+            "parcela_nombre": (
+                self.proyecto.parcela.nombre
+                if self.proyecto and self.proyecto.parcela else None),
             "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
         }
 

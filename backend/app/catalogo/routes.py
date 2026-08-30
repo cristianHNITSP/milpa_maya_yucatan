@@ -37,6 +37,7 @@ from app.catalogo.schemas import (
 )
 from app.common.audit import log_accion
 from app.common.decorators import investigador_required
+from app.common.masivo import ErrorFila, ejecutar_masivo, ids_del_cuerpo
 from app.common.paginacion import paginar
 
 catalogo_bp = Blueprint("catalogo", __name__)
@@ -138,6 +139,49 @@ def _sincronizar_precio(tipo_producto: str, producto):
         producto.precio_mxn = min(precios)
 
 
+def _dar_de_baja_producto(
+    Modelo, tipo_producto: str, item_id: int, *,
+    accion: str, tabla: str, no_encontrado: str, actor_id: int,
+) -> None:
+    """Soft delete de una fila de catálogo (bomba/panel/controlador/
+    tubería): archiva la versión actual antes de tocar nada y marca
+    `deleted_at`. Las cuatro comparten esta MISMA regla letra por letra, así
+    que vive en un solo sitio y no en cuatro copias — la usan tanto el
+    endpoint por-id de cada producto como su borrado MASIVO (ver
+    `common/masivo.py`)."""
+    item = db.session.get(Modelo, item_id)
+    if not item or item.deleted_at is not None:
+        raise ErrorFila(no_encontrado, 404)
+    guardar_version(tipo_producto, item, motivo="baja", usuario_id=actor_id)
+    item.deleted_at = datetime.now(timezone.utc)
+    log_accion(accion=accion, tabla_afectada=tabla, registro_id=item.id, usuario_id=actor_id)
+
+
+def _purgar_producto(
+    Modelo, tipo_producto: str, item_id: int, *,
+    accion: str, tabla: str, no_encontrado: str, falta_baja: str, actor_id: int,
+) -> None:
+    """Hard delete real de una fila de catálogo — exige que ya esté
+    soft-eliminada. Mismo motivo que `_dar_de_baja_producto`: un solo
+    cuerpo para los cuatro productos, compartido entre el endpoint por-id y
+    el borrado masivo."""
+    item = db.session.get(Modelo, item_id)
+    if not item:
+        raise ErrorFila(no_encontrado, 404)
+    if item.deleted_at is None:
+        raise ErrorFila(falta_baja, 400)
+    log_accion(
+        accion=accion, tabla_afectada=tabla, registro_id=item.id, usuario_id=actor_id,
+        datos_antes=item.to_dict(),
+    )
+    # Los enlaces de compra son hijos del producto y NO tienen FK real (la
+    # llave es polimórfica), así que Postgres no los borra en cascada: se
+    # limpian aquí o quedan huérfanos apuntando a un id que ya no existe —
+    # y ese id se puede reusar en un alta futura.
+    EnlaceProducto.query.filter_by(tipo_producto=tipo_producto, producto_id=item.id).delete()
+    db.session.delete(item)
+
+
 # ─────────────────────────────────────────────────────────────
 # Bombas
 # ─────────────────────────────────────────────────────────────
@@ -209,20 +253,32 @@ def editar_bomba(bomba_id: int):
 @jwt_required()
 @investigador_required
 def eliminar_bomba(bomba_id: int):
-    bomba = db.session.get(Bomba, bomba_id)
-    if not bomba or bomba.deleted_at is not None:
-        return jsonify({"error": "Bomba no encontrada"}), 404
-    # La baja también archiva: si después se borra en definitivo, la última
-    # versión sigue siendo consultable.
-    guardar_version("bomba", bomba, motivo="baja",
-                    usuario_id=int(get_jwt_identity()))
-    bomba.deleted_at = datetime.now(timezone.utc)
-    log_accion(
-        accion="CATALOGO_BOMBA_BAJA", tabla_afectada="catalogo.bomba",
-        registro_id=bomba.id, usuario_id=int(get_jwt_identity()),
-    )
+    try:
+        _dar_de_baja_producto(
+            Bomba, "bomba", bomba_id,
+            accion="CATALOGO_BOMBA_BAJA", tabla="catalogo.bomba",
+            no_encontrado="Bomba no encontrada", actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Bomba eliminada"}), 200
+
+
+@catalogo_bp.post("/bombas/eliminar-varios")
+@jwt_required()
+@investigador_required
+def eliminar_bombas_varias():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _dar_de_baja_producto(
+        Bomba, "bomba", i,
+        accion="CATALOGO_BOMBA_BAJA", tabla="catalogo.bomba",
+        no_encontrado="Bomba no encontrada", actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 @catalogo_bp.post("/bombas/<int:bomba_id>/restaurar")
@@ -247,24 +303,36 @@ def restaurar_bomba(bomba_id: int):
 @jwt_required()
 @investigador_required
 def eliminar_bomba_permanente(bomba_id: int):
-    bomba = db.session.get(Bomba, bomba_id)
-    if not bomba:
-        return jsonify({"error": "Bomba no encontrada"}), 404
-    if bomba.deleted_at is None:
-        return jsonify({"error": "Primero hay que eliminarla (soft delete) antes de purgarla"}), 400
-    log_accion(
-        accion="CATALOGO_BOMBA_BAJA_PERMANENTE", tabla_afectada="catalogo.bomba",
-        registro_id=bomba.id, usuario_id=int(get_jwt_identity()),
-        datos_antes=bomba.to_dict(),
-    )
-    # Los enlaces de compra son hijos del producto y NO tienen FK real
-    # (la llave es polimórfica), así que Postgres no los borra en
-    # cascada: se limpian aquí o quedan huérfanos apuntando a un id
-    # que ya no existe — y ese id se puede reusar en un alta futura.
-    EnlaceProducto.query.filter_by(tipo_producto="bomba", producto_id=bomba.id).delete()
-    db.session.delete(bomba)
+    try:
+        _purgar_producto(
+            Bomba, "bomba", bomba_id,
+            accion="CATALOGO_BOMBA_BAJA_PERMANENTE", tabla="catalogo.bomba",
+            no_encontrado="Bomba no encontrada",
+            falta_baja="Primero hay que eliminarla (soft delete) antes de purgarla",
+            actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Bomba eliminada permanentemente"}), 200
+
+
+@catalogo_bp.post("/bombas/eliminar-varios/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_bombas_permanente_varias():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _purgar_producto(
+        Bomba, "bomba", i,
+        accion="CATALOGO_BOMBA_BAJA_PERMANENTE", tabla="catalogo.bomba",
+        no_encontrado="Bomba no encontrada",
+        falta_baja="Primero hay que eliminarla (soft delete) antes de purgarla",
+        actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 # ─────────────────────────────────────────────────────────────
@@ -338,20 +406,32 @@ def editar_panel(panel_id: int):
 @jwt_required()
 @investigador_required
 def eliminar_panel(panel_id: int):
-    panel = db.session.get(PanelSolar, panel_id)
-    if not panel or panel.deleted_at is not None:
-        return jsonify({"error": "Panel no encontrado"}), 404
-    # La baja también archiva: si después se borra en definitivo, la última
-    # versión sigue siendo consultable.
-    guardar_version("panel_solar", panel, motivo="baja",
-                    usuario_id=int(get_jwt_identity()))
-    panel.deleted_at = datetime.now(timezone.utc)
-    log_accion(
-        accion="CATALOGO_PANEL_BAJA", tabla_afectada="catalogo.panel_solar",
-        registro_id=panel.id, usuario_id=int(get_jwt_identity()),
-    )
+    try:
+        _dar_de_baja_producto(
+            PanelSolar, "panel_solar", panel_id,
+            accion="CATALOGO_PANEL_BAJA", tabla="catalogo.panel_solar",
+            no_encontrado="Panel no encontrado", actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Panel eliminado"}), 200
+
+
+@catalogo_bp.post("/paneles/eliminar-varios")
+@jwt_required()
+@investigador_required
+def eliminar_paneles_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _dar_de_baja_producto(
+        PanelSolar, "panel_solar", i,
+        accion="CATALOGO_PANEL_BAJA", tabla="catalogo.panel_solar",
+        no_encontrado="Panel no encontrado", actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 @catalogo_bp.post("/paneles/<int:panel_id>/restaurar")
@@ -376,24 +456,36 @@ def restaurar_panel(panel_id: int):
 @jwt_required()
 @investigador_required
 def eliminar_panel_permanente(panel_id: int):
-    panel = db.session.get(PanelSolar, panel_id)
-    if not panel:
-        return jsonify({"error": "Panel no encontrado"}), 404
-    if panel.deleted_at is None:
-        return jsonify({"error": "Primero hay que eliminarlo (soft delete) antes de purgarlo"}), 400
-    log_accion(
-        accion="CATALOGO_PANEL_BAJA_PERMANENTE", tabla_afectada="catalogo.panel_solar",
-        registro_id=panel.id, usuario_id=int(get_jwt_identity()),
-        datos_antes=panel.to_dict(),
-    )
-    # Los enlaces de compra son hijos del producto y NO tienen FK real
-    # (la llave es polimórfica), así que Postgres no los borra en
-    # cascada: se limpian aquí o quedan huérfanos apuntando a un id
-    # que ya no existe — y ese id se puede reusar en un alta futura.
-    EnlaceProducto.query.filter_by(tipo_producto="panel_solar", producto_id=panel.id).delete()
-    db.session.delete(panel)
+    try:
+        _purgar_producto(
+            PanelSolar, "panel_solar", panel_id,
+            accion="CATALOGO_PANEL_BAJA_PERMANENTE", tabla="catalogo.panel_solar",
+            no_encontrado="Panel no encontrado",
+            falta_baja="Primero hay que eliminarlo (soft delete) antes de purgarlo",
+            actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Panel eliminado permanentemente"}), 200
+
+
+@catalogo_bp.post("/paneles/eliminar-varios/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_paneles_permanente_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _purgar_producto(
+        PanelSolar, "panel_solar", i,
+        accion="CATALOGO_PANEL_BAJA_PERMANENTE", tabla="catalogo.panel_solar",
+        no_encontrado="Panel no encontrado",
+        falta_baja="Primero hay que eliminarlo (soft delete) antes de purgarlo",
+        actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 # ─────────────────────────────────────────────────────────────
@@ -467,20 +559,32 @@ def editar_controlador(controlador_id: int):
 @jwt_required()
 @investigador_required
 def eliminar_controlador(controlador_id: int):
-    ctrl = db.session.get(Controlador, controlador_id)
-    if not ctrl or ctrl.deleted_at is not None:
-        return jsonify({"error": "Controlador no encontrado"}), 404
-    # La baja también archiva: si después se borra en definitivo, la última
-    # versión sigue siendo consultable.
-    guardar_version("controlador", ctrl, motivo="baja",
-                    usuario_id=int(get_jwt_identity()))
-    ctrl.deleted_at = datetime.now(timezone.utc)
-    log_accion(
-        accion="CATALOGO_CONTROLADOR_BAJA", tabla_afectada="catalogo.controlador",
-        registro_id=ctrl.id, usuario_id=int(get_jwt_identity()),
-    )
+    try:
+        _dar_de_baja_producto(
+            Controlador, "controlador", controlador_id,
+            accion="CATALOGO_CONTROLADOR_BAJA", tabla="catalogo.controlador",
+            no_encontrado="Controlador no encontrado", actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Controlador eliminado"}), 200
+
+
+@catalogo_bp.post("/controladores/eliminar-varios")
+@jwt_required()
+@investigador_required
+def eliminar_controladores_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _dar_de_baja_producto(
+        Controlador, "controlador", i,
+        accion="CATALOGO_CONTROLADOR_BAJA", tabla="catalogo.controlador",
+        no_encontrado="Controlador no encontrado", actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 @catalogo_bp.post("/controladores/<int:controlador_id>/restaurar")
@@ -505,24 +609,36 @@ def restaurar_controlador(controlador_id: int):
 @jwt_required()
 @investigador_required
 def eliminar_controlador_permanente(controlador_id: int):
-    ctrl = db.session.get(Controlador, controlador_id)
-    if not ctrl:
-        return jsonify({"error": "Controlador no encontrado"}), 404
-    if ctrl.deleted_at is None:
-        return jsonify({"error": "Primero hay que eliminarlo (soft delete) antes de purgarlo"}), 400
-    log_accion(
-        accion="CATALOGO_CONTROLADOR_BAJA_PERMANENTE", tabla_afectada="catalogo.controlador",
-        registro_id=ctrl.id, usuario_id=int(get_jwt_identity()),
-        datos_antes=ctrl.to_dict(),
-    )
-    # Los enlaces de compra son hijos del producto y NO tienen FK real
-    # (la llave es polimórfica), así que Postgres no los borra en
-    # cascada: se limpian aquí o quedan huérfanos apuntando a un id
-    # que ya no existe — y ese id se puede reusar en un alta futura.
-    EnlaceProducto.query.filter_by(tipo_producto="controlador", producto_id=ctrl.id).delete()
-    db.session.delete(ctrl)
+    try:
+        _purgar_producto(
+            Controlador, "controlador", controlador_id,
+            accion="CATALOGO_CONTROLADOR_BAJA_PERMANENTE", tabla="catalogo.controlador",
+            no_encontrado="Controlador no encontrado",
+            falta_baja="Primero hay que eliminarlo (soft delete) antes de purgarlo",
+            actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Controlador eliminado permanentemente"}), 200
+
+
+@catalogo_bp.post("/controladores/eliminar-varios/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_controladores_permanente_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _purgar_producto(
+        Controlador, "controlador", i,
+        accion="CATALOGO_CONTROLADOR_BAJA_PERMANENTE", tabla="catalogo.controlador",
+        no_encontrado="Controlador no encontrado",
+        falta_baja="Primero hay que eliminarlo (soft delete) antes de purgarlo",
+        actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 # ─────────────────────────────────────────────────────────────
@@ -600,18 +716,32 @@ def editar_tuberia(tuberia_id: int):
 @jwt_required()
 @investigador_required
 def eliminar_tuberia(tuberia_id: int):
-    tub = db.session.get(Tuberia, tuberia_id)
-    if not tub or tub.deleted_at is not None:
-        return jsonify({"error": "Tubería no encontrada"}), 404
-    guardar_version("tuberia", tub, motivo="baja",
-                    usuario_id=int(get_jwt_identity()))
-    tub.deleted_at = datetime.now(timezone.utc)
-    log_accion(
-        accion="CATALOGO_TUBERIA_BAJA", tabla_afectada="catalogo.tuberia",
-        registro_id=tub.id, usuario_id=int(get_jwt_identity()),
-    )
+    try:
+        _dar_de_baja_producto(
+            Tuberia, "tuberia", tuberia_id,
+            accion="CATALOGO_TUBERIA_BAJA", tabla="catalogo.tuberia",
+            no_encontrado="Tubería no encontrada", actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Tubería eliminada"}), 200
+
+
+@catalogo_bp.post("/tuberias/eliminar-varios")
+@jwt_required()
+@investigador_required
+def eliminar_tuberias_varias():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _dar_de_baja_producto(
+        Tuberia, "tuberia", i,
+        accion="CATALOGO_TUBERIA_BAJA", tabla="catalogo.tuberia",
+        no_encontrado="Tubería no encontrada", actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 @catalogo_bp.post("/tuberias/<int:tuberia_id>/restaurar")
@@ -636,22 +766,36 @@ def restaurar_tuberia(tuberia_id: int):
 @jwt_required()
 @investigador_required
 def purgar_tuberia(tuberia_id: int):
-    tub = db.session.get(Tuberia, tuberia_id)
-    if not tub:
-        return jsonify({"error": "Tubería no encontrada"}), 404
-    if tub.deleted_at is None:
-        return jsonify({"error": "Primero hay que eliminarla (soft delete) antes de purgarla"}), 400
-    log_accion(
-        accion="CATALOGO_TUBERIA_BAJA_PERMANENTE", tabla_afectada="catalogo.tuberia",
-        registro_id=tub.id, usuario_id=int(get_jwt_identity()),
-        datos_antes=tub.to_dict(),
-    )
-    # Igual que en los otros productos: la llave de los enlaces es
-    # polimórfica y Postgres no los borra en cascada.
-    EnlaceProducto.query.filter_by(tipo_producto="tuberia", producto_id=tub.id).delete()
-    db.session.delete(tub)
+    try:
+        _purgar_producto(
+            Tuberia, "tuberia", tuberia_id,
+            accion="CATALOGO_TUBERIA_BAJA_PERMANENTE", tabla="catalogo.tuberia",
+            no_encontrado="Tubería no encontrada",
+            falta_baja="Primero hay que eliminarla (soft delete) antes de purgarla",
+            actor_id=int(get_jwt_identity()),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Tubería eliminada permanentemente"}), 200
+
+
+@catalogo_bp.post("/tuberias/eliminar-varios/permanente")
+@jwt_required()
+@investigador_required
+def purgar_tuberias_varias():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _purgar_producto(
+        Tuberia, "tuberia", i,
+        accion="CATALOGO_TUBERIA_BAJA_PERMANENTE", tabla="catalogo.tuberia",
+        no_encontrado="Tubería no encontrada",
+        falta_baja="Primero hay que eliminarla (soft delete) antes de purgarla",
+        actor_id=actor_id,
+    ))
+    return jsonify(resultado), 200
 
 
 # ─────────────────────────────────────────────────────────────

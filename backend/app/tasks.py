@@ -1584,6 +1584,7 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
         reporte.tamano_bytes = len(contenido)
         reporte.hash_archivo = sha
         reporte.estado = "listo"
+        reporte.generado_en = datetime.now(timezone.utc)
         # 100 y el paso en blanco: un "generando el documento…" que se queda
         # colgado al 90 se lee como que algo falló.
         reporte.progreso = 100

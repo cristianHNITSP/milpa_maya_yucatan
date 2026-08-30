@@ -39,6 +39,7 @@ from app.common.paginacion import paginar
 from app.common.decorators import admin_required, NIVEL_ADMIN
 from app.common.maintenance import check_maintenance
 from app.common.error_handlers import safe_500
+from app.common.masivo import ErrorFila, ejecutar_masivo, ids_del_cuerpo
 from app.gis.schemas import validar_geometry
 
 gis_bp = Blueprint("gis", __name__)
@@ -760,6 +761,23 @@ def actualizar_parcela(parcela_id: int):
     return jsonify(salida), 200
 
 
+def _dar_de_baja_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None:
+    """El soft delete de una parcela. Aparte del endpoint por-id para que el
+    borrado MASIVO (ver `eliminar_parcelas_varias`) corra esta misma regla
+    fila por fila, sin reescribirla."""
+    parcela = db.session.get(Parcela, parcela_id)
+    if not parcela or parcela.deleted_at is not None:
+        raise ErrorFila("Parcela no encontrada", 404)
+    if parcela.usuario_id != actor_id and actor_nivel < NIVEL_ADMIN:
+        raise ErrorFila("Sin permisos para eliminar esta parcela", 403)
+
+    parcela.deleted_at = datetime.now(timezone.utc)
+    log_accion(
+        accion="PARCELA_BAJA", tabla_afectada="parcelas.parcela",
+        registro_id=parcela.id, usuario_id=actor_id,
+    )
+
+
 @gis_bp.delete("/parcelas/<int:parcela_id>")
 @jwt_required()
 def eliminar_parcela(parcela_id: int):
@@ -786,23 +804,32 @@ def eliminar_parcela(parcela_id: int):
         '404':
           description: Parcela no encontrada
     """
-    claims = get_jwt()
-    identity = int(get_jwt_identity())
-
-    parcela = db.session.get(Parcela, parcela_id)
-    if not parcela or parcela.deleted_at is not None:
-        return jsonify({"error": "Parcela no encontrada"}), 404
-
-    if parcela.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
-        return jsonify({"error": "Sin permisos para eliminar esta parcela"}), 403
-
-    parcela.deleted_at = datetime.now(timezone.utc)
-    log_accion(
-        accion="PARCELA_BAJA", tabla_afectada="parcelas.parcela",
-        registro_id=parcela.id, usuario_id=identity,
-    )
+    try:
+        _dar_de_baja_parcela(
+            parcela_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Parcela eliminada"}), 200
+
+
+@gis_bp.post("/parcelas/eliminar-varios")
+@jwt_required()
+def eliminar_parcelas_varias():
+    """Soft delete de varias parcelas de una vez — mismo permiso que una
+    sola (dueño o admin), corrido fila por fila en su propio SAVEPOINT
+    (ver `common/masivo.py`) para que una que no sea tuya no tumbe al resto
+    del lote."""
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    actor_nivel = get_jwt().get("nivel", 0)
+    resultado = ejecutar_masivo(
+        ids, lambda pid: _dar_de_baja_parcela(pid, actor_id=actor_id, actor_nivel=actor_nivel),
+    )
+    return jsonify(resultado), 200
 
 
 @gis_bp.post("/parcelas/<int:parcela_id>/restaurar")
@@ -828,9 +855,7 @@ def restaurar_parcela(parcela_id: int):
     return jsonify({"parcela": parcela.to_dict()}), 200
 
 
-@gis_bp.delete("/parcelas/<int:parcela_id>/permanente")
-@jwt_required()
-def eliminar_parcela_permanente(parcela_id: int):
+def _purgar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None:
     """Hard delete real — exige que ya esté soft-eliminada.
     `proyecto_dimensionamiento` referencia con ON DELETE NO ACTION
     (verificado en vivo contra la BD, no asumido): si esta parcela tiene
@@ -839,32 +864,58 @@ def eliminar_parcela_permanente(parcela_id: int):
     `parcela_celda` sí es CASCADE real y sin relación ORM declarada en
     Parcela, así que ese borrado lo resuelve la propia base de datos
     limpio, sin el rodeo que hizo falta para usuario_rol/sesion en
-    auth/routes.py."""
-    claims = get_jwt()
-    identity = int(get_jwt_identity())
+    auth/routes.py.
 
+    Aparte del endpoint por-id por el mismo motivo que `_dar_de_baja_parcela`:
+    el borrado MASIVO reutiliza esta función letra por letra."""
     parcela = db.session.get(Parcela, parcela_id)
     if not parcela:
-        return jsonify({"error": "Parcela no encontrada"}), 404
-    if parcela.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
-        return jsonify({"error": "Sin permisos para eliminar esta parcela"}), 403
+        raise ErrorFila("Parcela no encontrada", 404)
+    if parcela.usuario_id != actor_id and actor_nivel < NIVEL_ADMIN:
+        raise ErrorFila("Sin permisos para eliminar esta parcela", 403)
     if parcela.deleted_at is None:
-        return jsonify({"error": "Primero hay que eliminar la parcela (soft delete) antes de purgarla"}), 400
+        raise ErrorFila("Primero hay que eliminar la parcela (soft delete) antes de purgarla", 400)
 
     from app.calculos.models import ProyectoDimensionamiento
     if ProyectoDimensionamiento.query.filter_by(parcela_id=parcela.id).first():
-        return jsonify({
-            "error": "No se puede purgar: tiene un proyecto de dimensionamiento guardado. "
-                     "Elimina ese proyecto primero o deja la parcela solo con baja (soft delete)."
-        }), 409
+        raise ErrorFila(
+            "No se puede purgar: tiene un proyecto de dimensionamiento guardado. "
+            "Elimina ese proyecto primero o deja la parcela solo con baja (soft delete).",
+            409,
+        )
 
     log_accion(
         accion="PARCELA_BAJA_PERMANENTE", tabla_afectada="parcelas.parcela",
-        registro_id=parcela.id, usuario_id=identity, datos_antes=parcela.to_dict(),
+        registro_id=parcela.id, usuario_id=actor_id, datos_antes=parcela.to_dict(),
     )
     db.session.delete(parcela)
+
+
+@gis_bp.delete("/parcelas/<int:parcela_id>/permanente")
+@jwt_required()
+def eliminar_parcela_permanente(parcela_id: int):
+    try:
+        _purgar_parcela(
+            parcela_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Parcela eliminada permanentemente"}), 200
+
+
+@gis_bp.post("/parcelas/eliminar-varios/permanente")
+@jwt_required()
+def eliminar_parcelas_permanente_varias():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    actor_nivel = get_jwt().get("nivel", 0)
+    resultado = ejecutar_masivo(
+        ids, lambda pid: _purgar_parcela(pid, actor_id=actor_id, actor_nivel=actor_nivel),
+    )
+    return jsonify(resultado), 200
 
 
 # ---------------------------------------------------------------------------

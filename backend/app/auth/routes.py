@@ -34,6 +34,7 @@ from app.common.eventos import DESTINO_TODOS, publicar
 from app.auth.geoip import ubicacion_de_ip
 from app.common.paginacion import paginar
 from app.common.decorators import admin_required, investigador_required, NIVEL_ADMIN
+from app.common.masivo import ErrorFila, ejecutar_masivo, ids_del_cuerpo
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -1288,28 +1289,58 @@ def editar_usuario_admin(usuario_id: int):
     return jsonify({"usuario": usuario.to_dict()}), 200
 
 
-@auth_bp.delete("/admin/usuarios/<int:usuario_id>")
-@jwt_required()
-@investigador_required
-def eliminar_usuario_admin(usuario_id: int):
-    """Soft delete de una cuenta — mismas protecciones que
-    togglear_activo_admin: nadie se elimina a sí mismo, un técnico no
-    toca cuentas de admin."""
+def _dar_de_baja_usuario(usuario_id: int, *, actor_id: int, actor_nivel: int) -> None:
+    """El soft delete de una cuenta — mismas protecciones que
+    togglear_activo_admin: nadie se elimina a sí mismo, un técnico no toca
+    cuentas de admin. Vive aparte del endpoint por-id para que el borrado
+    MASIVO (ver `eliminar_usuarios_varios`) corra exactamente esta misma
+    regla fila por fila, en vez de reescribirla."""
     usuario = db.session.get(Usuario, usuario_id)
     if not usuario or usuario.deleted_at is not None:
-        return jsonify({"error": "Usuario no encontrado"}), 404
-    if usuario.id == int(get_jwt_identity()):
-        return jsonify({"error": "No puedes eliminar tu propia cuenta"}), 400
-    if get_jwt().get("nivel", 0) < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
-        return jsonify({"error": "Solo un administrador puede eliminar una cuenta de administrador"}), 403
+        raise ErrorFila("Usuario no encontrado", 404)
+    if usuario.id == actor_id:
+        raise ErrorFila("No puedes eliminar tu propia cuenta", 400)
+    if actor_nivel < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
+        raise ErrorFila("Solo un administrador puede eliminar una cuenta de administrador", 403)
 
     usuario.deleted_at = datetime.now(timezone.utc)
     log_accion(
         accion="ADMIN_USUARIO_BAJA", tabla_afectada="auth.usuario",
-        registro_id=usuario.id, usuario_id=int(get_jwt_identity()),
+        registro_id=usuario.id, usuario_id=actor_id,
     )
+
+
+@auth_bp.delete("/admin/usuarios/<int:usuario_id>")
+@jwt_required()
+@investigador_required
+def eliminar_usuario_admin(usuario_id: int):
+    try:
+        _dar_de_baja_usuario(
+            usuario_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Usuario eliminado"}), 200
+
+
+@auth_bp.post("/admin/usuarios/eliminar-varios")
+@jwt_required()
+@investigador_required
+def eliminar_usuarios_varios():
+    """Soft delete de varias cuentas de una vez. Cada id corre
+    `_dar_de_baja_usuario` en su propio SAVEPOINT (ver
+    `common/masivo.py`): el que ya no exista o sea la propia cuenta no
+    tumba a los demás, solo se cuenta aparte."""
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    actor_nivel = get_jwt().get("nivel", 0)
+    resultado = ejecutar_masivo(
+        ids, lambda uid: _dar_de_baja_usuario(uid, actor_id=actor_id, actor_nivel=actor_nivel),
+    )
+    return jsonify(resultado), 200
 
 
 @auth_bp.post("/admin/usuarios/<int:usuario_id>/restaurar")
@@ -1333,23 +1364,23 @@ def restaurar_usuario_admin(usuario_id: int):
     return jsonify({"usuario": usuario.to_dict()}), 200
 
 
-@auth_bp.delete("/admin/usuarios/<int:usuario_id>/permanente")
-@jwt_required()
-@investigador_required
-def eliminar_usuario_permanente(usuario_id: int):
+def _purgar_usuario(usuario_id: int, *, actor_id: int, actor_nivel: int) -> None:
     """Hard delete real — exige que ya esté soft-eliminado. A diferencia
     del catálogo, aquí SÍ hay tablas con `ondelete` en modo NO ACTION
     (parcela, proyecto_dimensionamiento, reporte — verificado en vivo
     contra la BD real, no asumido): si el usuario tiene algo ahí, Postgres
     rechazaría el DELETE con un IntegrityError crudo — se anticipa con un
-    409 claro en vez de dejarlo reventar como 500."""
+    409 claro en vez de dejarlo reventar como 500.
+
+    Aparte del endpoint por-id por el mismo motivo que `_dar_de_baja_usuario`:
+    el borrado MASIVO reutiliza esta función letra por letra."""
     usuario = db.session.get(Usuario, usuario_id)
     if not usuario:
-        return jsonify({"error": "Usuario no encontrado"}), 404
+        raise ErrorFila("Usuario no encontrado", 404)
     if usuario.deleted_at is None:
-        return jsonify({"error": "Primero hay que eliminar la cuenta (soft delete) antes de purgarla"}), 400
-    if get_jwt().get("nivel", 0) < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
-        return jsonify({"error": "Solo un administrador puede purgar una cuenta de administrador"}), 403
+        raise ErrorFila("Primero hay que eliminar la cuenta (soft delete) antes de purgarla", 400)
+    if actor_nivel < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
+        raise ErrorFila("Solo un administrador puede purgar una cuenta de administrador", 403)
 
     from app.parcelas.models import Parcela
     from app.calculos.models import ProyectoDimensionamiento
@@ -1362,14 +1393,15 @@ def eliminar_usuario_permanente(usuario_id: int):
     if Reporte.query.filter_by(usuario_id=usuario.id).first():
         bloqueos.append("tiene reportes generados")
     if bloqueos:
-        return jsonify({
-            "error": "No se puede purgar: " + "; ".join(bloqueos)
-            + ". Elimina primero esos registros o deja la cuenta solo con baja (soft delete)."
-        }), 409
+        raise ErrorFila(
+            "No se puede purgar: " + "; ".join(bloqueos)
+            + ". Elimina primero esos registros o deja la cuenta solo con baja (soft delete).",
+            409,
+        )
 
     log_accion(
         accion="ADMIN_USUARIO_BAJA_PERMANENTE", tabla_afectada="auth.usuario",
-        registro_id=usuario.id, usuario_id=int(get_jwt_identity()),
+        registro_id=usuario.id, usuario_id=actor_id,
         datos_antes=usuario.to_dict(),
     )
     # Borrado en bloque de usuario_rol/sesion ANTES del delete del usuario
@@ -1383,8 +1415,35 @@ def eliminar_usuario_permanente(usuario_id: int):
     UsuarioRol.query.filter_by(usuario_id=usuario.id).delete()
     Sesion.query.filter_by(usuario_id=usuario.id).delete()
     db.session.delete(usuario)
+
+
+@auth_bp.delete("/admin/usuarios/<int:usuario_id>/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_usuario_permanente(usuario_id: int):
+    try:
+        _purgar_usuario(
+            usuario_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+        )
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
     db.session.commit()
     return jsonify({"message": "Usuario eliminado permanentemente"}), 200
+
+
+@auth_bp.post("/admin/usuarios/eliminar-varios/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_usuarios_permanente_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    actor_nivel = get_jwt().get("nivel", 0)
+    resultado = ejecutar_masivo(
+        ids, lambda uid: _purgar_usuario(uid, actor_id=actor_id, actor_nivel=actor_nivel),
+    )
+    return jsonify(resultado), 200
 
 
 @auth_bp.patch("/admin/usuarios/<int:usuario_id>/activo")

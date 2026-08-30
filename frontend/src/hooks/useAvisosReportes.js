@@ -88,11 +88,42 @@ export function useAvisosReportes() {
         // Tres momentos, y cada uno tapa el hueco del anterior: al montar (lo
         // que pasó mientras no estabas), con el aviso en vivo (lo que pasa
         // ahora) y al reconectar el socket (lo que pasó durante el corte).
-        const soltarAviso = suscribir('REPORTE_LISTO', refrescar);
+        const soltarAviso = suscribir('REPORTE_LISTO', () => {
+            refrescar();
+            // El listado también: un documento que pasa a listo cambia de
+            // "preparando" a descargable, y el que lo esté mirando tiene que
+            // verlo cambiar sin cerrar y volver a abrir.
+            cargarLista();
+        });
+
+        // ── El progreso, en vivo y SIN volver a preguntar ────────────────
+        //
+        // El servidor ya publicaba `REPORTE_PROGRESO` con el porcentaje y el
+        // paso dentro del propio evento; este hook solo escuchaba
+        // `REPORTE_LISTO`, así que la lista de documentos se quedaba clavada
+        // en lo que hubiera al abrir el panel y la barra no se movía.
+        //
+        // Se aplica el dato DEL EVENTO en vez de recargar la lista: son ocho
+        // avisos por documento, y ocho peticiones para pintar una barra que
+        // ya viene rellena en el mensaje es trabajo de más — el servidor
+        // manda el estado y el cliente lo refleja.
+        const soltarProgreso = suscribir('REPORTE_PROGRESO', (ev) => {
+            if (!ev?.reporte_id) return;
+            setDatos((p) => ({
+                ...p,
+                reportes: p.reportes.map((r) => (r.id === ev.reporte_id
+                    ? { ...r, progreso: ev.progreso, paso: ev.paso, estado: 'generando' }
+                    : r)),
+            }));
+        });
+
         const soltarRe = suscribir(RECONECTADO, refrescar);
         suscritos.add(refrescar);
-        return () => { soltarAviso?.(); soltarRe?.(); suscritos.delete(refrescar); };
-    }, [hayCuenta, refrescar]);
+        return () => {
+            soltarAviso?.(); soltarProgreso?.(); soltarRe?.();
+            suscritos.delete(refrescar);
+        };
+    }, [hayCuenta, refrescar, cargarLista]);
 
     return { sinLeer: datos.sinLeer, reportes: datos.reportes, cargarLista, marcarLeidos };
 }

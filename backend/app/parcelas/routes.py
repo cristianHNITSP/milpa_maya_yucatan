@@ -14,6 +14,7 @@ from app.common.audit import log_accion
 from app.common.paginacion import paginar
 from app.common.decorators import investigador_required
 from app.common.error_handlers import safe_500
+from app.common.masivo import ids_del_cuerpo
 
 _cultivo_create = CultivoCreateSchema()
 _cultivo_update = CultivoUpdateSchema()
@@ -124,6 +125,32 @@ def _permanente(modelo, registro_id, accion, tabla, sustantivo):
     db.session.delete(registro)
     db.session.commit()
     return jsonify({"eliminado": True, "id": registro_id}), 200
+
+
+def _ejecutar_papelera_masivo(ids: list[int], fn) -> dict:
+    """Corre `fn(id)` —una de `_a_papelera`/`_permanente`, ya aplicadas a
+    un modelo con `functools.partial` o un lambda— una vez por id.
+
+    Las dos ya hacen su propio `commit()` por fila, así que aquí solo se
+    junta el resultado: un id con 404/409 no aborta a los demás, se cuenta
+    aparte. `db.session.rollback()` en el `except` es por higiene ante una
+    excepción de verdad (no un 4xx esperado, que no deja nada a medio
+    escribir) — sin él, la sesión quedaría sucia para el siguiente id del
+    lote."""
+    ok: list[int] = []
+    fallidos: list[dict] = []
+    for item_id in ids:
+        try:
+            respuesta, status = fn(item_id)
+        except Exception:
+            db.session.rollback()
+            fallidos.append({"id": item_id, "error": "No se pudo procesar."})
+            continue
+        if status < 400:
+            ok.append(item_id)
+        else:
+            fallidos.append({"id": item_id, "error": (respuesta.get_json() or {}).get("error", "No se pudo.")})
+    return {"ok": ok, "fallidos": fallidos}
 
 
 # ---------------------------------------------------------------------------
@@ -360,6 +387,33 @@ def eliminar_cultivo_permanente(cultivo_id: int):
                        "CULTIVO_ELIMINAR_PERMANENTE", "parcelas.cultivo", "cultivo")
 
 
+@parcelas_bp.post("/cultivos/eliminar-varios")
+@jwt_required()
+@investigador_required
+def eliminar_cultivos_varios():
+    """A la papelera, varios de una vez — mismo `_a_papelera` de siempre."""
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    resultado = _ejecutar_papelera_masivo(ids, lambda i: _a_papelera(
+        Cultivo, i, "cultivo", "CULTIVO_ELIMINAR", "parcelas.cultivo"))
+    return jsonify(resultado), 200
+
+
+@parcelas_bp.post("/cultivos/eliminar-varios/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_cultivos_permanente_varios():
+    """Borrado definitivo de varios. Solo los que ya estén en la papelera
+    y nada los use — los demás se cuentan como fallidos, no tumban al resto."""
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    resultado = _ejecutar_papelera_masivo(ids, lambda i: _permanente(
+        Cultivo, i, "CULTIVO_ELIMINAR_PERMANENTE", "parcelas.cultivo", "cultivo"))
+    return jsonify(resultado), 200
+
+
 # ── Métodos de riego ───────────────────────────────────────────────────────
 
 @parcelas_bp.delete("/metodos-riego/<int:metodo_id>")
@@ -387,3 +441,27 @@ def eliminar_metodo_riego_permanente(metodo_id: int):
     """Borrado definitivo. Solo desde la papelera y si nada lo usa."""
     return _permanente(MetodoRiego, metodo_id, "METODO_RIEGO_ELIMINAR_PERMANENTE",
                        "parcelas.metodo_riego", "método")
+
+
+@parcelas_bp.post("/metodos-riego/eliminar-varios")
+@jwt_required()
+@investigador_required
+def eliminar_metodos_riego_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    resultado = _ejecutar_papelera_masivo(ids, lambda i: _a_papelera(
+        MetodoRiego, i, "metodo_riego", "METODO_RIEGO_ELIMINAR", "parcelas.metodo_riego"))
+    return jsonify(resultado), 200
+
+
+@parcelas_bp.post("/metodos-riego/eliminar-varios/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_metodos_riego_permanente_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    resultado = _ejecutar_papelera_masivo(ids, lambda i: _permanente(
+        MetodoRiego, i, "METODO_RIEGO_ELIMINAR_PERMANENTE", "parcelas.metodo_riego", "método"))
+    return jsonify(resultado), 200

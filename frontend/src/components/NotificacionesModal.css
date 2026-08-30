@@ -262,3 +262,77 @@ html.md .aviso__ic {
     outline: none;
     box-shadow: 0 0 0 2px var(--ion-color-primary);
 }
+
+/* ── El aviso de un documento ────────────────────────────────────────────────
+   Antes toda la tarjeta era el botón: se descargaba tocando en cualquier
+   parte, con una flechita en la esquina como única pista. No se leía como
+   pulsable —se reportó "no parece interactual"— y quien solo quería leerlo
+   se bajaba un PDF sin querer. Ahora la tarjeta se lee y los botones se
+   pulsan, que es lo que cada cosa parece. */
+.aviso--doc {
+    /* Sin el hueco para la flecha: ya no hay flecha. */
+    padding-right: 0.85rem;
+    cursor: default;
+}
+
+/* De qué parcela es el documento. Va debajo del titular porque el titular
+   dice QUÉ pasó y esto dice A QUIÉN — leerlo en ese orden es lo natural. */
+.aviso__de {
+    margin: 0.2rem 0 0;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+/* El número de parcela: el que sirve para pedir ayuda. Se distingue por
+   peso y color, sin caja ni símbolos de adorno (§3.1). */
+.aviso__num {
+    margin-inline-start: 0.4rem;
+    font-weight: 400;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* El porcentaje, al final de la línea del paso: el paso dice qué se está
+   haciendo y esto cuánto falta. */
+.aviso__pct {
+    float: right;
+    font-weight: 600;
+    color: var(--text-strong);
+    font-variant-numeric: tabular-nums;
+}
+
+.aviso__barra {
+    margin-top: 0.45rem;
+    border-radius: 999px;
+    --background: var(--border-light);
+}
+
+/* Cuándo quedó listo, cuánto pesa y de qué tipo es: lo que se mira antes de
+   bajarse un archivo. */
+.aviso__meta {
+    margin: 0.35rem 0 0;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.aviso__acciones {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    margin-top: 0.55rem;
+}
+
+.aviso__accion {
+    margin: 0.55rem 0 0;
+    --border-radius: var(--radius-md);
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 600;
+}
+
+.aviso__acciones .aviso__accion {
+    margin-top: 0;
+}
