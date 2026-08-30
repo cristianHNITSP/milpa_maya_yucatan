@@ -209,44 +209,23 @@ html.armazon-ancho .desktop-rail__bottom {
         column-gap: 1rem;
     }
 
-    /* ── El aire del centro es el mismo que el de los lados ──────────────
-       Cada lista lleva su margen lateral, y en multicolumna esos márgenes se
-       SUMAN al hueco entre columnas: 16 de la izquierda + 16 del gap + 16 de
-       la derecha son 48 px en el centro contra 16 en los bordes. Se veía
-       —"las dos columnas no tienen el mismo padding"— y no es una impresión:
-       son tres veces más.
+    /* ── Los bordes, a ras. El hueco, el del gap ─────────────────────────
+       Las listas ya no llevan margen lateral en ninguna parte —Material las
+       pone a ancho completo, ver material.css §3—, así que aquí no hay nada
+       que compensar: los bordes de la página quedan a ras como en el móvil y
+       el único hueco es el que separa las dos columnas.
 
-       El hueco lo pone el `column-gap`, que para eso está. Los márgenes
-       laterales se quitan SOLO aquí dentro: en una columna sola son los que
-       separan la lista del borde de la pantalla y ahí siguen haciendo falta.
+       Esto pasó por dos intentos fallidos que conviene no repetir. Primero se
+       dejaron los márgenes de los hijos: en multicolumna se SUMAN al gap, y
+       el centro salía a 48 px contra 16 en los bordes. Después se les quitó
+       el margen y se le puso relleno al contenedor: entonces el centro
+       quedaba bien pero las columnas ya no tocaban los bordes, y en el móvil
+       seguía habiendo margen — dos criterios distintos para la misma
+       pantalla según el ancho.
 
-       `.list-inset` además del atributo: Ionic React no refleja `inset` como
-       atributo —el elemento sale con la clase y sin él—, así que un selector
-       de atributo no casa con nada. Es el mismo motivo que está escrito en
-       identidad.css, y por lo que las reglas de material.css que solo usan
-       `[inset]` llevan sin aplicarse desde que se escribieron. */
-    .pagina-columnas:has(> ion-list:nth-of-type(3)),
-    .pagina-columnas:has(> ion-card:nth-of-type(3)) {
-        /* El aire de los BORDES lo pone el contenedor, no los hijos.
-           Es la otra mitad de lo mismo: quitando el margen lateral de las
-           listas se arregla el centro, pero la primera columna queda pegada
-           al borde izquierdo y la segunda al derecho — se reportó justo así,
-           "no hay padding en la segunda columna".
-
-           Y no hay forma de distinguir el margen "de dentro" del "de fuera"
-           en los hijos: en multicolumna el contenido FLUYE, así que una misma
-           lista puede acabar en la columna izquierda o en la derecha según lo
-           que haya encima. El único que sabe dónde están los bordes de verdad
-           es el contenedor. */
-        padding-inline: 16px;
-    }
-
-    .pagina-columnas > ion-list,
-    .pagina-columnas > ion-list.list-inset,
-    .pagina-columnas > ion-list[inset],
-    .pagina-columnas > ion-card {
-        margin-inline: 0;
-    }
+       Lo que no se puede hacer es distinguir el margen "de dentro" del "de
+       fuera" en los hijos: el contenido FLUYE, así que la misma lista cae en
+       la izquierda o en la derecha según lo que tenga encima. */
 
     /* Nada se parte entre columnas. */
     .pagina-columnas > * {
@@ -267,29 +246,6 @@ html.armazon-ancho .desktop-rail__bottom {
     .pagina-columnas > .filtro-pildoras,
     .pagina-columnas > .col-completa {
         column-span: all;
-    }
-
-    /* Y SALEN del relleno lateral que se le puso al contenedor para igualar
-       los bordes de las columnas. Estas piezas iban de lado a lado de la
-       pantalla y tienen que seguir yendo: la barra de segmentos metida 16 px
-       se lee como otra columna más, no como la barra que manda sobre la
-       página.
-
-       Con el MISMO `:has` que pone el relleno, no a secas: en una pantalla
-       que no se parte en dos no hay relleno del que salir, y un margen
-       negativo suelto la sacaría fuera del ancho y dejaría la página con
-       barra horizontal. */
-    .pagina-columnas:has(> ion-list:nth-of-type(3)) > ion-toolbar,
-    .pagina-columnas:has(> ion-list:nth-of-type(3)) > ion-grid,
-    .pagina-columnas:has(> ion-list:nth-of-type(3)) > .desktop-page-head,
-    .pagina-columnas:has(> ion-list:nth-of-type(3)) > .filtro-pildoras,
-    .pagina-columnas:has(> ion-list:nth-of-type(3)) > .col-completa,
-    .pagina-columnas:has(> ion-card:nth-of-type(3)) > ion-toolbar,
-    .pagina-columnas:has(> ion-card:nth-of-type(3)) > ion-grid,
-    .pagina-columnas:has(> ion-card:nth-of-type(3)) > .desktop-page-head,
-    .pagina-columnas:has(> ion-card:nth-of-type(3)) > .filtro-pildoras,
-    .pagina-columnas:has(> ion-card:nth-of-type(3)) > .col-completa {
-        margin-inline: -16px;
     }
 
     /* Y todo lo que NO es un grupo de datos. Un estado vacío, un aviso, una nota
