@@ -119,8 +119,12 @@ const MecateCard = ({
     // con la petición dentro, el detalle se abría y se cerraba solo un
     // instante después.
     const [abiertaPorMi, setAbiertaPorMi] = useState(false);
+    // Si esta tarjeta llegó a abrir su detalle alguna vez. Ver la guarda del
+    // modal, más abajo.
+    const [yaSeAbrio, setYaSeAbrio] = useState(false);
     const detalleAbierto = abiertaPorMi || abrirDetalle;
     const setDetalleAbierto = (v) => {
+        if (v) setYaSeAbrio(true);
         setAbiertaPorMi(v);
         // Y se avisa arriba para que la petición no vuelva a abrirla en el
         // siguiente render.
@@ -505,6 +509,19 @@ const MecateCard = ({
                 )}
             </IonCardContent>
 
+            {/* ── El detalle no existe hasta que se abre POR PRIMERA VEZ ──
+                El modal mantiene su contenido montado entre aperturas para
+                que el mapa no se rehaga cada vez (ver `keepContentsMounted`
+                en MecateDetalleModal). Eso es justo lo que hace falta… y a la
+                vez la razón de esta guarda: este componente se renderiza en
+                CADA tarjeta de la lista, así que sin ella veinte parcelas
+                serían veinte mapas vivos y veinte contextos de dibujo, que es
+                más de los que un navegador concede.
+
+                Montándolo solo desde la primera apertura, vive el de la
+                parcela que se ha mirado — que es la que se va a volver a
+                mirar. */}
+            {(detalleAbierto || yaSeAbrio) && (
             <MecateDetalleModal
                 parcela={parcela}
                 isOpen={detalleAbierto}
@@ -515,6 +532,7 @@ const MecateCard = ({
                 // tarjeta y abrir el menú para llegar a él.
                 onEditar={() => { setDetalleAbierto(false); editar(); }}
             />
+            )}
         </IonCard>
     );
 };
