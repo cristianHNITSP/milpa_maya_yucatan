@@ -33,6 +33,8 @@
  */
 
 import { webglDisponible } from './webglDisponible';
+import { preferenciasMapa } from './preferenciasMapa';
+import { obtenerEstiloDosel } from './doselEstilo';
 
 // ── Caché ───────────────────────────────────────────────────────────────
 // Por FIRMA, no por id: si cambia el reparto de mecates o el trazado del
@@ -48,11 +50,26 @@ export function firmaDeParcela(parcela) {
         ? Object.entries(parcela.celdas)
             .map(([k, v]) => `${k}:${v?.cultivo_id ?? v}`).sort().join(',')
         : '';
+    // ── La CONFIGURACIÓN del mapa forma parte de la firma ────────────────
+    //
+    // Faltaba, y por eso la vista previa no seguía al mapa principal: al
+    // cambiar de capa base o apagar el relieve, la firma seguía siendo la
+    // misma, el caché devolvía la imagen vieja y la tarjeta se quedaba
+    // enseñando la configuración anterior. El detalle sí cambiaba porque ese
+    // dibuja en vivo, sin caché — de ahí que uno obedeciera y el otro no.
+    //
+    // Con la configuración dentro, cambiarla es una miniatura distinta: se
+    // vuelve a capturar sola, sin que nadie tenga que acordarse de vaciar
+    // nada.
+    const prefs = preferenciasMapa();
+    const vista = [prefs.baseLayer, prefs.relieve ? 'r' : '-',
+                   obtenerEstiloDosel()].join(';');
     return [
         parcela?.id,
         JSON.stringify(parcela?.vertices ?? null),
         celdas,
         parcela?.trazado ? 'T' : '-',
+        vista,
     ].join('|');
 }
 

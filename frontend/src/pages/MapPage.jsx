@@ -17,7 +17,8 @@ import TrazadoPanel from '../components/TrazadoPanel';
 import '../components/TrazadoPanel.css';
 import NuevaParcelaModal from '../components/NuevaParcelaModal';
 import { seCruza, areaPoligonoM2, mecatesDe, MAX_MECATES_PARCELA } from '../utils/mecates';
-import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar } from '../utils/parcelasGuardadas';
+import { useIonRouter } from '@ionic/react';
+import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, pedirAbrirDetalle } from '../utils/parcelasGuardadas';
 import { pointInFeature } from '../utils/geo';
 import yucatanFrontera from './data/yucatan-frontera.json';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -106,6 +107,8 @@ const MapPage = () => {
     }, [baseLayer]);
     // El terreno (DEM) está listo cuando el mapa quedó 'idle' tras cargar los
     // tiles visibles; hasta entonces mostramos un loading y bloqueamos clics.
+    // Para llevar a dimensionar desde el aviso de "parcela guardada".
+    const router = useIonRouter();
     const [terrainReady, setTerrainReady] = useState(false);
     // El motivo por el que este navegador no puede dibujar mapas, si es el
     // caso. Lo dice MapView (`onSinMapa`).
@@ -359,18 +362,46 @@ const MapPage = () => {
                         duration: 4200, position: 'top', color: 'warning',
                     });
                 }
+                salirDeDibujo();
+                presentToast({
+                    message: `${datos.nombre} actualizada`,
+                    duration: 2600,
+                    position: 'top',
+                    color: 'success',
+                });
             } else {
-                await guardarParcelaTrazada(datos);
+                const creada = await guardarParcelaTrazada(datos);
+                salirDeDibujo();
+                // ── Y AHORA, ¿qué? ───────────────────────────────────────
+                //
+                // Marcar la parcela es la mitad del trabajo: sirve para
+                // dimensionarla, que es a lo que se viene. El aviso decía
+                // "guardada en Mis Parcelas" y ahí terminaba, dejando al
+                // usuario que encontrara solo el camino — ir a otra
+                // pestaña, buscar su parcela entre las demás y abrirla.
+                //
+                // Con el botón, el paso siguiente está donde acaba el
+                // anterior. Dura más porque hay algo que decidir, no solo
+                // que leer, y se puede ignorar: quien quiera marcar tres
+                // parcelas seguidas sigue donde está.
+                const idCreada = creada?.parcela?.id ?? creada?.id ?? null;
+                presentToast({
+                    message: `${datos.nombre} guardada en Mis Parcelas`,
+                    duration: idCreada ? 6000 : 2600,
+                    position: 'top',
+                    color: 'success',
+                    buttons: idCreada
+                        ? [{
+                            text: 'Dimensionar',
+                            role: 'info',
+                            handler: () => {
+                                pedirAbrirDetalle(idCreada);
+                                router.push('/Parcelas', 'forward');
+                            },
+                        }]
+                        : undefined,
+                });
             }
-            salirDeDibujo();
-            presentToast({
-                message: editando
-                    ? `${datos.nombre} actualizada`
-                    : `${datos.nombre} guardada en Mis Parcelas`,
-                duration: 2600,
-                position: 'top',
-                color: 'success',
-            });
         } catch (err) {
             // No se sale del modo dibujo: el usuario sigue viendo su
             // trazado y el formulario, y puede reintentar sin perder nada.
