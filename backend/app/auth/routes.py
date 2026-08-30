@@ -1319,7 +1319,13 @@ def eliminar_usuario_admin(usuario_id: int):
             usuario_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Usuario eliminado"}), 200
 
@@ -1370,7 +1376,13 @@ def restaurar_usuario_admin(usuario_id: int):
             usuario_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     usuario = db.session.get(Usuario, usuario_id)
     return jsonify({"usuario": usuario.to_dict()}), 200
@@ -1453,7 +1465,13 @@ def eliminar_usuario_permanente(usuario_id: int):
             usuario_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Usuario eliminado permanentemente"}), 200
 

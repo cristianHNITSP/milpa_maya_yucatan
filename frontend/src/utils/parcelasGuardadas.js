@@ -259,3 +259,38 @@ export function consumirModoEdicion() {
     parcelaAEditar = null;
     return parcela;
 }
+
+// ── "Ábreme el detalle de ESTA parcela al llegar" ───────────────────────────
+//
+// Mismo mecanismo que `pedirModoEdicion`: una petición de un solo uso que la
+// pantalla de destino consume al montarse. En módulo y no en la URL porque no
+// es un sitio al que se pueda volver con el botón de atrás — es una acción,
+// no una página.
+//
+// Lo pide Mi Resumen: la pestaña de Proyecto enseña el dimensionamiento pero
+// no llevaba a él, así que había que ir a Mis Parcelas, encontrar la parcela
+// entre las demás y abrirla a mano para ver lo que se estaba mirando.
+let detalleAAbrir = null;
+
+/** `parcelaId` es el numérico del backend, no el `PRC-` de la pantalla. */
+export const pedirAbrirDetalle = (parcelaId) => {
+    detalleAAbrir = Number(parcelaId) || null;
+};
+
+/**
+ * ¿Le toca a ESTA parcela abrirse? Se gasta solo si coincide.
+ *
+ * Recibe el id en vez de devolverlo, y no es un detalle: la lista monta una
+ * tarjeta por parcela, así que un "dame el id pendiente" lo consumiría la
+ * PRIMERA que se monte —casi nunca la que se pidió— y la petición se perdía
+ * sin que se abriera nada.
+ *
+ * Se borra al acertar para que la tarjeta no vuelva a abrirse sola en cada
+ * visita a Mis Parcelas.
+ */
+export const consumirAbrirDetalle = (parcelaId) => {
+    const id = Number(parcelaId);
+    if (!detalleAAbrir || detalleAAbrir !== id) return false;
+    detalleAAbrir = null;
+    return true;
+};

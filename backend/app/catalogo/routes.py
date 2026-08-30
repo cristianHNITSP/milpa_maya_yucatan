@@ -274,7 +274,13 @@ def eliminar_bomba(bomba_id: int):
             no_encontrado="Bomba no encontrada", actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Bomba eliminada"}), 200
 
@@ -307,7 +313,13 @@ def restaurar_bomba(bomba_id: int):
             actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"bomba": db.session.get(Bomba, bomba_id).to_dict()}), 200
 
@@ -342,7 +354,13 @@ def eliminar_bomba_permanente(bomba_id: int):
             actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Bomba eliminada permanentemente"}), 200
 
@@ -443,7 +461,13 @@ def eliminar_panel(panel_id: int):
             no_encontrado="Panel no encontrado", actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Panel eliminado"}), 200
 
@@ -476,7 +500,13 @@ def restaurar_panel(panel_id: int):
             actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"panel": db.session.get(PanelSolar, panel_id).to_dict()}), 200
 
@@ -511,7 +541,13 @@ def eliminar_panel_permanente(panel_id: int):
             actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Panel eliminado permanentemente"}), 200
 
@@ -612,7 +648,13 @@ def eliminar_controlador(controlador_id: int):
             no_encontrado="Controlador no encontrado", actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Controlador eliminado"}), 200
 
@@ -645,7 +687,13 @@ def restaurar_controlador(controlador_id: int):
             actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"controlador": db.session.get(Controlador, controlador_id).to_dict()}), 200
 
@@ -680,7 +728,13 @@ def eliminar_controlador_permanente(controlador_id: int):
             actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Controlador eliminado permanentemente"}), 200
 
@@ -785,7 +839,13 @@ def eliminar_tuberia(tuberia_id: int):
             no_encontrado="Tubería no encontrada", actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Tubería eliminada"}), 200
 
@@ -818,7 +878,13 @@ def restaurar_tuberia(tuberia_id: int):
             actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"tuberia": db.session.get(Tuberia, tuberia_id).to_dict()}), 200
 
@@ -853,7 +919,13 @@ def purgar_tuberia(tuberia_id: int):
             actor_id=int(get_jwt_identity()),
         )
     except ErrorFila as exc:
-        return jsonify({"error": str(exc)}), exc.status
+        # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
+        # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
+        # se borraron veinte. Ver common/masivo.py::ErrorFila.
+        cuerpo = {"error": str(exc)}
+        if getattr(exc, "bloqueado_por", None):
+            cuerpo["bloqueado_por"] = exc.bloqueado_por
+        return jsonify(cuerpo), exc.status
     db.session.commit()
     return jsonify({"message": "Tubería eliminada permanentemente"}), 200
 

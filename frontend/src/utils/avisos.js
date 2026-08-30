@@ -147,14 +147,31 @@ export async function avisoOk(mensaje, accion = null) {
 /**
  * Salió mal. `respaldo` es la frase de la pantalla para los códigos que no
  * dicen nada por sí solos ("No se pudo eliminar el enlace.").
+ *
+ * `accion` = `{ texto, onClick }`, igual que en `avisoOk`. Existe para los
+ * errores que se pueden RESOLVER yendo a algún sitio: el caso que lo pidió
+ * es "no puedes borrar esta parcela porque su proyecto todavía existe", que
+ * sin un botón deja al usuario buscando ese proyecto a mano por la
+ * aplicación. Decirle qué le bloquea y no llevarle es media ayuda.
+ *
+ * Con acción el aviso dura el doble: hay algo que decidir, no solo que leer.
  */
-export async function avisoError(err, respaldo = 'No se pudo completar la acción.') {
+export async function avisoError(
+    err,
+    respaldo = 'No se pudo completar la acción.',
+    accion = null,
+) {
     const t = await toastController.create({
         message: mensajeDeError(err, respaldo),
-        duration: DURACION_ERROR,
+        duration: accion ? DURACION_ERROR * 2 : DURACION_ERROR,
         position: 'bottom',
         color: 'danger',
-        buttons: [{ text: 'Cerrar', role: 'cancel' }],
+        buttons: [
+            ...(accion
+                ? [{ text: accion.texto, role: 'info', handler: accion.onClick }]
+                : []),
+            { text: 'Cerrar', role: 'cancel' },
+        ],
     });
     await t.present();
 }

@@ -35,6 +35,14 @@ import {
 const MiParcelaPage = () => {
     const { esInvitado } = useAuth();
     const router = useIonRouter();
+
+    // Adónde ir cuando algo no se puede borrar porque otra cosa lo retiene.
+    // El backend manda la ruta junto con el bloqueo (`bloqueado_por`): es
+    // quien sabe qué registro estorba, así que es quien dice dónde se ve.
+    const irABloqueo = (bloqueo) => {
+        if (!bloqueo?.ruta) return;
+        router.push(bloqueo.ruta, 'forward');
+    };
     const [presentAlert] = useIonAlert();
     const visible = usePantallaVisible();
 
@@ -134,7 +142,12 @@ const MiParcelaPage = () => {
                         const idsOk = new Set(resultado.ok.map((n) => idsPorNumerico.get(n)));
                         setEliminadas((prev) => prev.filter((x) => !idsOk.has(x.id)));
                         selElim.limpiar();
-                        avisarResultadoMasivo(resultado, 'eliminadas permanentemente');
+                        // Con el botón que lleva a lo que bloquea: purgar una
+                        // parcela con proyecto guardado falla, y el backend
+                        // dice cuál es (ver common/masivo.py::ErrorFila).
+                        avisarResultadoMasivo(
+                            resultado, 'eliminadas permanentemente', irABloqueo,
+                        );
                     },
                 },
             ],
@@ -200,7 +213,7 @@ const MiParcelaPage = () => {
                         const idsNumericos = [...selActivas.seleccion].map((id) => Number(id.split('-')[1]));
                         const resultado = await borrarParcelasTrazadas(idsNumericos);
                         salirDeSeleccion();
-                        avisarResultadoMasivo(resultado, 'eliminadas');
+                        avisarResultadoMasivo(resultado, 'eliminadas', irABloqueo);
                     },
                 },
             ],
