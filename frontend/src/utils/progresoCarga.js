@@ -34,6 +34,27 @@ export function onProgresoCarga(cb) {
     return () => oyentes.delete(cb);
 }
 
+/**
+ * Empieza una carga nueva: los totales vuelven a cero.
+ *
+ * Lo llama la pantalla del mapa al montarse, y hace falta porque el reinicio
+ * automático de abajo no basta. Ese espera a que una tanda TERMINE —que todo
+ * lo pedido se haya resuelto—, y en un mapa vivo eso casi nunca pasa: los
+ * árboles remuestrean, la cámara se mueve, siempre hay alguna tesela en
+ * vuelo. Así que al salir del mapa y volver, los totales seguían donde
+ * estaban y los megas subían sin parar: 35, 37, 38, 39… Se reportó como "sale
+ * descarga y empieza a crecer infinitamente".
+ *
+ * Con un reinicio explícito, "esta carga" es la que empieza cuando el usuario
+ * entra al mapa, que es lo que la tarjeta dice estar midiendo.
+ */
+export function reiniciarProgreso() {
+    progreso.solicitados = 0;
+    progreso.resueltos = 0;
+    progreso.bytes = 0;
+    notificar();
+}
+
 export function registrarSolicitud() {
     if (tandaTerminada()) {
         progreso.solicitados = 0;

@@ -25,7 +25,7 @@ import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useBreakpoint } from '../hooks/useBreakpoint';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
 import { reactivarDescargasLocales, obtenerMunicipiosActivos } from '../utils/relieveOffline';
-import { onProgresoCarga } from '../utils/progresoCarga';
+import { onProgresoCarga, reiniciarProgreso } from '../utils/progresoCarga';
 import { alturaDoselEn } from '../utils/dosel';
 import { lugarCercano } from '../utils/lugarCercano';
 import { esModoIOS } from '../utils/platform';
@@ -109,6 +109,11 @@ const MapPage = () => {
     // tiles visibles; hasta entonces mostramos un loading y bloqueamos clics.
     // Para llevar a dimensionar desde el aviso de "parcela guardada".
     const router = useIonRouter();
+
+    // Cada visita al mapa es una carga NUEVA. Sin esto los totales de la
+    // tarjeta de progreso seguían sumando sobre la visita anterior — ver
+    // utils/progresoCarga.js.
+    useEffect(() => { reiniciarProgreso(); }, []);
     const [terrainReady, setTerrainReady] = useState(false);
     // El motivo por el que este navegador no puede dibujar mapas, si es el
     // caso. Lo dice MapView (`onSinMapa`).
@@ -897,7 +902,7 @@ const MapPage = () => {
                 // por la consulta real en cuanto esté conectada.
                 precipitacionMm={150}
                 bloqueado={!terrainReady}
-                navControl
+                controles="completos"
                 baseLayer={baseLayer}
                 onBaseLayerChange={setBaseLayer}
                 onAbrirCapas={abrirCapasDatos}

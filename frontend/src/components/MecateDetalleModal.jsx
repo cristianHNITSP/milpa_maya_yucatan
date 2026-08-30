@@ -397,7 +397,11 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         // sin ellos, en un ratón sin rueda o con el dedo
                         // torpe no hay forma de acercarse ni de enderezar la
                         // cámara si se gira sin querer.
-                        navControl
+                        // Solo lo que hace falta en un recuadro que ya
+                        // enseña UNA parcela encuadrada: ángulo, zoom y
+                        // capa base. El buscador de lugares y las capas de
+                        // datos son del mapa grande.
+                        controles="basicos"
                         encuadrarA={vertices}
                         // Aire alrededor de la parcela para ver dónde cae.
                         // Se sigue pudiendo acercar a mano hasta el detalle
