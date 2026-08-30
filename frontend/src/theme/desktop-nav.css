@@ -209,6 +209,29 @@ html.armazon-ancho .desktop-rail__bottom {
         column-gap: 1rem;
     }
 
+    /* ── El aire del centro es el mismo que el de los lados ──────────────
+       Cada lista lleva su margen lateral, y en multicolumna esos márgenes se
+       SUMAN al hueco entre columnas: 16 de la izquierda + 16 del gap + 16 de
+       la derecha son 48 px en el centro contra 16 en los bordes. Se veía
+       —"las dos columnas no tienen el mismo padding"— y no es una impresión:
+       son tres veces más.
+
+       El hueco lo pone el `column-gap`, que para eso está. Los márgenes
+       laterales se quitan SOLO aquí dentro: en una columna sola son los que
+       separan la lista del borde de la pantalla y ahí siguen haciendo falta.
+
+       `.list-inset` además del atributo: Ionic React no refleja `inset` como
+       atributo —el elemento sale con la clase y sin él—, así que un selector
+       de atributo no casa con nada. Es el mismo motivo que está escrito en
+       identidad.css, y por lo que las reglas de material.css que solo usan
+       `[inset]` llevan sin aplicarse desde que se escribieron. */
+    .pagina-columnas > ion-list,
+    .pagina-columnas > ion-list.list-inset,
+    .pagina-columnas > ion-list[inset],
+    .pagina-columnas > ion-card {
+        margin-inline: 0;
+    }
+
     /* Nada se parte entre columnas. */
     .pagina-columnas > * {
         break-inside: avoid;

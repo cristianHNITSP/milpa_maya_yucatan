@@ -359,7 +359,7 @@ const AdminResumenPage = () => {
     const { datos: estadisticas, cargando, recargar } = useEstadisticasPanel(12, visible);
     const panel = estadisticas || VACIO;
     const { kpis, proyectos_por_estado: proyectosPorEstado, por_cultivo: porCultivo,
-            por_municipio: porMunicipio, tendencias } = panel;
+            por_municipio: porMunicipio, por_rol: porRol, tendencias } = panel;
     const catalogo = kpis.catalogo || VACIO.kpis.catalogo;
     const dispersion = panel.dispersion_area_potencia || VACIO.dispersion_area_potencia;
 
@@ -1029,7 +1029,17 @@ const AdminResumenPage = () => {
     }
 
     return (
-        <AppLayout title="Administración" onRefresh={handleRefresh} loading={cargando}>
+        <AppLayout
+            title="Administración"
+            onRefresh={handleRefresh}
+            loading={cargando}
+            // El contenido entra por el lado del que viene. Va en el
+            // contenedor de columnas y no en un `<div>` propio: uno
+            // intermedio esconde las listas del selector que reparte la
+            // pantalla en dos columnas. Ver components/AppLayout.jsx.
+            claseContenido={claseEntrada}
+            claveContenido={segmento}
+        >
             {/* KPIs de plataforma */}
             {cargando ? (
                 <SkeletonKpis count={puedeAdministrar ? 9 : 7} size="4" />
@@ -1098,17 +1108,6 @@ const AdminResumenPage = () => {
                 CONTENIDO, el de los segmentos— se leía como si estuviera
                 cargando el segmento en vez de la pantalla. */}
 
-            {/* ── El contenido entra por el lado del que viene ─────────
-                Un segmento es una FILA: las pestañas están unas a la
-                izquierda y otras a la derecha, y eso es información. Con
-                todas entrando igual se perdía — no se sabía si habías
-                avanzado o retrocedido, y dos pestañas contiguas se sentían
-                tan lejos como la primera y la última.
-
-                La `key` es el segmento a propósito: cambiarla remonta el
-                bloque, que es lo que hace que la animación vuelva a
-                dispararse en cada cambio. Ver utils/direccionSegmento.js. */}
-            <div key={segmento} className={claseEntrada}>
             {/* Operación: proyectos, cultivos, municipios, catálogo (técnico + admin) */}
             {segmento === 'operacion' && (
                 cargando ? (
@@ -1308,9 +1307,34 @@ const AdminResumenPage = () => {
 
             {segmento === 'usuarios' && puedeAdministrar && !verEliminadosUsuarios && (
                 cargandoUsuarios ? (
-                    <SkeletonList title="Usuarios" rows={4} icono chip acciones={2} />
+                    <>
+                        {/* La dona va primero, así que su hueco también. */}
+                        <EsqueletoGrafica tipo="dona" titulo="Usuarios por rol" />
+                        <SkeletonList title="Usuarios" rows={4} icono chip acciones={2} />
+                    </>
                 ) : (
                     <>
+                    {/* CUÁNTOS Y DE QUÉ CLASE, antes de la lista.
+                        La pestaña abría directamente con la lista, y una
+                        lista no dice de un vistazo cuánta gente hay ni de
+                        qué tipo — hay que contarla, y con varias páginas ni
+                        eso. El dato ya venía del servidor (`por_rol`) y no
+                        se estaba pintando: sabíamos el reparto y no lo
+                        enseñábamos. */}
+                    {porRol.length > 0 && (
+                        <IonList inset>
+                            <Dona
+                                datos={porRol}
+                                claveEtiqueta="rol"
+                                titulo="Usuarios por rol"
+                                // Un rol no es un estado: se colorea por
+                                // posición con la paleta categórica.
+                                color="serie"
+                                unidad="persona"
+                                unidadPlural="personas"
+                            />
+                        </IonList>
+                    )}
                     <IonList inset>
                         <IonListHeader>
                             <IonLabel>Usuarios</IonLabel>
@@ -1919,7 +1943,6 @@ const AdminResumenPage = () => {
                     </>
                 )
             )}
-            </div>
 
             <IonAlert
                 isOpen={mostrarAlta}

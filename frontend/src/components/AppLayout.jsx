@@ -39,6 +39,12 @@ const AppLayout = ({
     // flujo normal —pegado al contenido y desplazándose con él— en vez de
     // quedarse fijo en la esquina. Mismo motivo que el refresher.
     fab = null,
+    // Clase y clave del contenedor de columnas. Las usa una pantalla con
+    // pestañas para animar la entrada del contenido sin meter un `<div>`
+    // intermedio, que rompería el reparto en columnas. Ver el comentario de
+    // abajo.
+    claseContenido = '',
+    claveContenido = undefined,
     scrollY = true,
     fullscreen = false,
     search = true,
@@ -145,7 +151,23 @@ const AppLayout = ({
                 las pestañas en pie. Sin él, React desmonta el árbol entero
                 y la pantalla se queda en blanco — que es lo que pasaba. */}
             <LimiteDeError donde={`página: ${title ?? 'sin título'}`}>
-                <div className="pagina-columnas">
+                {/* `claveContenido` y `claseContenido` van AQUÍ, en el
+                    contenedor de columnas, y no en un envoltorio de la
+                    página.
+
+                    Es una diferencia que importa: el reparto en dos columnas
+                    se decide con `:has(> ion-list:nth-of-type(3))`
+                    (theme/desktop-nav.css), que cuenta listas HIJAS
+                    DIRECTAS. Un `<div>` intermedio para animar la entrada
+                    las esconde del selector y la pantalla se cae a una sola
+                    columna — pasó, y se notó en Administración.
+
+                    La clave remonta el bloque para que la animación vuelva a
+                    dispararse en cada cambio de pestaña. */}
+                <div
+                    key={claveContenido}
+                    className={`pagina-columnas${claseContenido ? ` ${claseContenido}` : ''}`}
+                >
                     {children}
                 </div>
             </LimiteDeError>
