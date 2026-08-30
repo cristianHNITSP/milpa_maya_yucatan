@@ -35,11 +35,17 @@
 
    No sube más porque el propio mensaje dice "ya puedes ver el mapa": el mapa
    tiene que seguir reconociéndose debajo, no quedar tapado. Ese es el techo. */
-.map-loading-overlay::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.38);
+/* SIN velo oscuro sobre el mapa.
+ *
+ * Lo había, y contradecía al propio texto de la tarjeta: "ya puedes ver el
+ * mapa". No se podía — quedaba detrás de una cortina al 38 % mientras
+ * terminaba de cargar el terreno, que es lo que más tarda. Con el relieve
+ * lento se convertía en minutos de pantalla apagada delante de un mapa que
+ * ya estaba dibujado y con el que ya se podía trabajar.
+ *
+ * La tarjeta sola basta para decir que algo sigue en marcha. Lo que impide
+ * tocar el mapa antes de tiempo es `bloqueado`, no una cortina. */
+.map-loading-overlay {
     pointer-events: none;
 }
 
