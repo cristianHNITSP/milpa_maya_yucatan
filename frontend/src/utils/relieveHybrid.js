@@ -39,9 +39,33 @@ function encodeMapbox(elevation) {
     return [Math.floor(valor / 65536) % 256, Math.floor(valor / 256) % 256, valor % 256];
 }
 
+// Un reintento, y solo uno.
+//
+// El proveedor devuelve 502 de vez en cuando —comprobado: dieciséis teselas
+// simultáneas dan 200, y aun así en el registro del navegador aparecían
+// varias con 502— y una tesela de relieve perdida deja un escalón en el
+// terreno que no se recupera hasta que se vuelve a pasar por ahí.
+//
+// Con espera: repetir en el mismo instante contra un servidor que acaba de
+// cortar la conexión es pedirle el mismo corte. Y uno solo: si falla dos
+// veces seguidas, insistir más solo alarga la carga del mapa, y el respaldo
+// es seguir sin esa tesela.
+const REINTENTO_MS = 400;
+
+async function pedirTesela(url) {
+    const res = await fetch(url);
+    if (res.ok) return res;
+    // 5xx es del servidor y puede ser pasajero; un 404 es que esa tesela no
+    // existe y volver a pedirla da exactamente lo mismo.
+    if (res.status < 500) return null;
+    await new Promise((r) => { setTimeout(r, REINTENTO_MS); });
+    const otra = await fetch(url);
+    return otra.ok ? otra : null;
+}
+
 async function terrariumComoMapbox(z, x, y) {
-    const res = await fetch(TERRARIUM_URL(z, x, y));
-    if (!res.ok) return null;
+    const res = await pedirTesela(TERRARIUM_URL(z, x, y));
+    if (!res) return null;
     const bitmap = await createImageBitmap(await res.blob());
     const lienzo = new OffscreenCanvas(bitmap.width, bitmap.height);
     const ctx = lienzo.getContext('2d');

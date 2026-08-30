@@ -199,7 +199,10 @@ const terrainSource = (offlineClaves) => ({
         ? { url: fuentePmtilesLocal(offlineClaves[0]) }
         : offlineClaves?.length > 1
           ? { tiles: [fuentePmtilesCombo(offlineClaves)], minzoom: 6, maxzoom: 13 }
-          : { tiles: HYBRID_DEM_TILES, minzoom: 0, maxzoom: 15 }),
+          // `minzoom: 10` por el mismo motivo que RANGO_DOSEL, y aquí era
+          // peor todavía: con 0 se pedían teselas de relieve desde el mundo
+          // entero. Ver la nota larga junto a RANGO_DOSEL.
+          : { tiles: HYBRID_DEM_TILES, minzoom: 10, maxzoom: 15 }),
     encoding: 'mapbox',
     tileSize: 256,
 });
@@ -215,7 +218,24 @@ const terrainSource = (offlineClaves) => ({
 // hay más detalle medido que dar) pero evalúa las facetas con la coordenada
 // de píxel del tile FINO que sí pide MapLibre — eso es lo que gana textura
 // al acercarse. Con maxzoom 13 aquí, MapLibre nunca pediría esos tiles.
-const RANGO_DOSEL = { minzoom: 6, maxzoom: 15 };
+// ── Desde z10, no desde z6 ──────────────────────────────────────────────────
+//
+// Yucatán es PLANO: la cota máxima del estado ronda los 200 m en la sierrita
+// de Ticul, y casi todo el territorio está por debajo de 30. Entre z6 y z9 una
+// tesela cubre de 600 a 80 km, así que ese desnivel no se aprecia en absoluto
+// — pero se pedían y se procesaban decenas de teselas de relieve y de dosel
+// para no enseñar nada.
+//
+// Costaba de verdad: al abrir el mapa alejado eran ~40 teselas de dosel por
+// el trabajador (con su descompresión y su realce) más las de relieve, y esas
+// últimas son las que devolvían 502 del proveedor. Con el mapa esperando al
+// terreno para desbloquearse, eso son minutos de "Cargando terreno…" para
+// dibujar un relieve que no se ve.
+//
+// Desde z10 (una tesela ~38 km) es cuando el modelado empieza a notarse, y es
+// también el zoom al que se trabaja de verdad: una parcela se marca entre z16
+// y z19.
+const RANGO_DOSEL = { minzoom: 10, maxzoom: 15 };
 
 // Capas de la base "ciudad 3D" — se prenden/apagan juntas al alternar
 // BASE_LAYERS (ver el useEffect([baseLayer]) más abajo).
