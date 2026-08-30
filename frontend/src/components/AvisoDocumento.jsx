@@ -148,7 +148,14 @@ const AvisoDocumento = ({ a, onRegenerado }) => {
                         onClick={async () => {
                             setOcupado('generando');
                             try {
-                                await solicitarReporte(a.proyecto_id);
+                                // `forzar`: sin esto el backend veía que ya
+                                // había un documento vivo y devolvía ESE
+                                // mismo sin encolar nada (200 `reutilizado`),
+                                // así que el botón decía "Se está generando
+                                // de nuevo" y no se generaba nada. Que es
+                                // justo lo contrario de lo que promete —
+                                // "volver a generar" ES rehacerlo.
+                                await solicitarReporte(a.proyecto_id, { forzar: true });
                                 avisoOk('Se está generando de nuevo.');
                                 onRegenerado?.();
                             } catch (e) {

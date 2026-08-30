@@ -88,6 +88,15 @@ const FabricaMiniaturas = () => {
     const [mapa, setMapa] = useState(null);
     const ocupadoRef = useRef(false);
     const [encargo, setEncargo] = useState(null);
+    // Cuántos encargos van. Sirve de clave de encuadre: la firma de la
+    // parcela NO vale para eso, porque es la misma cada vez que se recaptura
+    // la misma parcela — y entonces el encuadre se saltaba y la foto salía
+    // con la cámara donde hubiera quedado. Ver `encuadreClave` en MapView.
+    //
+    // ESTADO y no ref: tiene que llegar al render para que MapView lo vea.
+    // Un ref cambia sin avisar a nadie, así que la prop se quedaría con el
+    // valor del render anterior — justo el fallo que se quiere evitar.
+    const [nEncargo, setNEncargo] = useState(0);
     // ¿La vegetación de la vista actual ya está sembrada? Se reinicia con
     // cada encargo: la del encargo anterior no dice nada del nuevo.
     const vegetacionRef = useRef(false);
@@ -106,6 +115,7 @@ const FabricaMiniaturas = () => {
         vegetacionRef.current = false;
         encuadradoRef.current = false;
         pendienteRef.current = null;
+        setNEncargo((n) => n + 1);
         setEncargo(siguiente);
     }, []);
 
@@ -271,6 +281,10 @@ const FabricaMiniaturas = () => {
                 // encuadre solo ajusta el zoom fino, que no da salto.
                 center={centroDe(vertices)}
                 zoom={16}
+                // Cada encargo reencuadra, aunque sea la misma parcela: la
+                // instancia se reutiliza y sin esto la segunda captura salía
+                // con la cámara donde hubiera quedado. Ver `encuadreClave`.
+                encuadreClave={`${encargo?.firma ?? ''}#${nEncargo}`}
                 encuadrarA={vertices}
                 dibujo={vertices}
                 dibujoCerrado

@@ -4,12 +4,28 @@ import { apiFetch } from './apiCliente';
 
 const API_BASE = ENTORNO.API_BASE;
 
-/** Encola la generación. Devuelve enseguida: el PDF tarda unos segundos y
- *  el aviso de que está listo llega por el hub (REPORTE_LISTO). */
-export function solicitarReporte(proyectoId, tipo = 'propuesta') {
+/**
+ * Encola la generación. Devuelve enseguida: el PDF tarda unos segundos y
+ * el aviso de que está listo llega por el hub (REPORTE_LISTO).
+ *
+ * ── OJO: no siempre encola ──────────────────────────────────────────────
+ * Si el proyecto YA tiene un documento vivo (listo o generándose), el
+ * backend NO lanza otra tarea: responde 200 con `reutilizado: true` y el
+ * estado del que ya hay (ver `solicitar` en backend/app/reportes/routes.py
+ * — un documento es el retrato de un dimensionamiento, rehacerlo sin que el
+ * proyecto cambie da el mismo PDF).
+ *
+ * Quien llame TIENE que mirar `reutilizado`: dar por hecho que siempre se
+ * encoló deja al usuario esperando un REPORTE_LISTO que nunca va a llegar,
+ * con el botón deshabilitado y sin nada que lo explique.
+ *
+ * `forzar` es lo que sí rehace el PDF pase lo que pase — es lo que quiere
+ * decir "Volver a generar".
+ */
+export function solicitarReporte(proyectoId, { tipo = 'propuesta', forzar = false } = {}) {
   return apiFetch(`/api/reportes/proyectos/${proyectoId}`, {
     method: 'POST',
-    body: JSON.stringify({ tipo }),
+    body: JSON.stringify({ tipo, forzar }),
   });
 }
 
