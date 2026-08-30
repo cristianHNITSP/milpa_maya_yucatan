@@ -16,7 +16,7 @@
 import { useMemo, useState } from 'react';
 import { IonSkeletonText } from '@ionic/react';
 import { useTheme } from '../../context/ThemeContext';
-import { colorSerie, colorEstado } from './paleta';
+import { colorSerie, colorEstado, PALETA_CLARA, PALETA_OSCURA } from './paleta';
 import { useTooltip } from './useTooltip';
 import { Tooltip } from './Tooltip';
 import './Graficas.css';
@@ -171,7 +171,32 @@ export function BarrasCategoria({ datos, claveEtiqueta, titulo, sufijo = '' }) {
  * porque un pastel únicamente funciona cuando las partes suman un todo —
  * "parcelas por municipio" NO es eso y por eso va en barras.
  */
-export function Dona({ datos, titulo }) {
+export function Dona({
+  datos,
+  titulo,
+  claveEtiqueta = 'estado',
+  // Cómo se colorea cada porción.
+  //
+  // `'estado'` usa el color que ya significa algo en la aplicación (un
+  // proyecto calculado es verde, uno obsoleto es ámbar). `'serie'` reparte
+  // la paleta categórica por POSICIÓN, que es lo que hace falta cuando las
+  // porciones no son estados: `colorEstado` devuelve el mismo gris para todo
+  // lo que no reconoce, y los tres roles salían idénticos — una dona de un
+  // solo color no dice nada.
+  color = 'estado',
+  // Cómo se llama lo que se cuenta. Decía "proyectos" siempre, porque era la
+  // única dona que había: en la de usuarios por rol el globo informativo
+  // habría dicho "3 proyectos" señalando a tres agricultores.
+  unidad = 'proyecto',
+  unidadPlural = 'proyectos',
+}) {
+  // De qué campo sale el nombre de cada porción.
+  //
+  // Estaba clavado en `d.estado` porque la única dona era la de proyectos.
+  // Con un dato igual de repartido pero con otra clave —los usuarios por
+  // rol— no se podía reutilizar: se habría copiado el componente entero
+  // para cambiar una palabra. El valor por omisión mantiene intactas las
+  // llamadas que ya había.
   const { dark } = useTheme();
   const { lectura, cajaRef, mostrar, ocultar } = useTooltip();
   const total = useMemo(
@@ -201,9 +226,14 @@ export function Dona({ datos, titulo }) {
   // encontraría el contador donde lo dejó el anterior y los segmentos
   // saldrían corridos. La lista tiene 4 estados: el coste de rehacer la
   // suma en cada uno es irrelevante.
+  const paleta = dark ? PALETA_OSCURA : PALETA_CLARA;
+  const colorDe = (etiqueta, i) => (color === 'serie'
+    ? paleta[i % paleta.length]
+    : colorEstado(etiqueta, dark));
+
   const fracciones = datos.map((d) => d.cantidad / total);
   const segmentos = datos.map((d, i) => ({
-    estado: d.estado,
+    estado: d[claveEtiqueta],
     cantidad: d.cantidad,
     fraccion: fracciones[i],
     // El hueco se descuenta del trazo, no se añade: sumándolo, la última
@@ -217,20 +247,20 @@ export function Dona({ datos, titulo }) {
       <h3>{titulo}</h3>
       <div className="dona-fila" ref={cajaRef}>
         <svg viewBox="0 0 140 140" className="dona" role="img"
-             aria-label={`${titulo}: ${datos.map((d) => `${d.estado} ${d.cantidad}`).join(', ')}`}>
-          {segmentos.map((s) => {
+             aria-label={`${titulo}: ${datos.map((d) => `${d[claveEtiqueta]} ${d.cantidad}`).join(', ')}`}>
+          {segmentos.map((s, i) => {
             const abrir = (ev) => mostrar(ev, {
-              valor: `${fmt(s.cantidad)} ${s.cantidad === 1 ? 'proyecto' : 'proyectos'}`,
+              valor: `${fmt(s.cantidad)} ${s.cantidad === 1 ? unidad : unidadPlural}`,
               serie: s.estado,
               detalle: `${fmt(s.fraccion * 100, 0)}% del total`,
-              color: colorEstado(s.estado, dark),
+              color: colorDe(s.estado, i),
             });
             return (
             <circle
               key={s.estado}
               cx="70" cy="70" r={R}
               fill="none"
-              stroke={colorEstado(s.estado, dark)}
+              stroke={colorDe(s.estado, i)}
               strokeWidth={GROSOR}
               // El blanco de lectura es MÁS ANCHO que la porción pintada: 12px
               // de anillo son difíciles de acertar con el dedo. `pointer-events`
@@ -504,14 +534,48 @@ export function Dispersion({ puntos, regresion, titulo, ejeX, ejeY, total, agreg
         ))}
         <line x1={M.i} x2={W - M.d} y1={H - M.inf} y2={H - M.inf} className="eje" />
         <line x1={M.i} x2={M.i} y1={M.s} y2={H - M.inf} className="eje" />
-        {regresion && (
-          <line
-            x1={px(0)} y1={py(Math.max(0, regresion.interseccion))}
-            x2={px(maxX)} y2={py(Math.max(0, regresion.pendiente * maxX + regresion.interseccion))}
-            className={debil ? 'recta recta-debil' : 'recta'}
-            stroke={color}
-          />
-        )}
+        {regresion && (() => {
+          // ── La recta se RECORTA al área, no se sale de ella ────────────
+          //
+          // Se dibujaba siempre de x=0 a x=maxX, y cuando en ese extremo la
+          // recta pasa del tope del eje Y, `py()` devuelve un valor negativo
+          // y la línea sale disparada por encima del recuadro, cruzando el
+          // título y lo que haya al lado. Se veía en "Superficie contra
+          // potencia propuesta".
+          //
+          // Se corta donde la recta cruza el borde, no se aplasta: recortar
+          // conserva la PENDIENTE, que es lo que la gráfica está diciendo.
+          // Aplastarla al tope la dejaría mintiendo.
+          const { pendiente: m, interseccion: b } = regresion;
+          const y = (x) => m * x + b;
+
+          // El tramo de X en el que la recta cae DENTRO del eje Y, cortado
+          // además por el ancho del propio eje X. Se resuelve como un
+          // intervalo y no corte a corte: emparejar cada cruce con el borde
+          // que le toca a mano es justo donde se cuela el error.
+          let x0 = 0;
+          let x1 = maxX;
+          if (m === 0) {
+            // Horizontal: o se ve entera o no se ve.
+            if (b < 0 || b > maxY) return null;
+          } else {
+            const xa = (0 - b) / m;        // donde cruza el suelo
+            const xb = (maxY - b) / m;     // donde cruza el techo
+            x0 = Math.max(0, Math.min(xa, xb));
+            x1 = Math.min(maxX, Math.max(xa, xb));
+          }
+
+          // Fuera de rango de punta a punta: no hay recta que enseñar.
+          if (x1 <= x0) return null;
+          return (
+            <line
+              x1={px(x0)} y1={py(y(x0))}
+              x2={px(x1)} y2={py(y(x1))}
+              className={debil ? 'recta recta-debil' : 'recta'}
+              stroke={color}
+            />
+          );
+        })()}
         {puntos.map((p) => {
           // La lectura ES una relación: tanta superficie da tanta potencia.
           // Con la flecha se lee de corrido y en el orden de los ejes; con el
