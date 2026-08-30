@@ -4115,10 +4115,27 @@ const MapView = ({
     // solo uno incómodo.
     useEffect(() => {
         const cerrado = dibujoCerrado && Array.isArray(dibujo) && dibujo.length >= 3;
-        const anillo = cerrado ? dibujo : null;
+
+        // ── Solo cuando hay ALGO DEBAJO que mirar ──────────────────────────
+        //
+        // Se aplastaba en toda parcela cerrada, y eso dejaba peladas las
+        // vistas donde la parcela llena el recuadro: en la miniatura de una
+        // tarjeta casi todo lo que se ve ES la parcela, así que salía un
+        // claro liso en medio del monte. Se reportó como "los árboles en
+        // ocasiones no se renderizan, como en la vista previa de la parcela".
+        //
+        // Los árboles estorban cuando tapan algo: el reparto de mecates que
+        // se está pintando, o el trazado de riego con su equipo. Sin nada de
+        // eso, la parcela es un terreno más y su vegetación es parte de lo
+        // que hay que ver — quien mira la miniatura está reconociendo SU
+        // pedazo de monte, y el monte tiene árboles.
+        const hayQueDespejar = Boolean(
+            enDibujo || trazadoRiego || celdasPintadas?.features?.length,
+        );
+        const anillo = cerrado && hayQueDespejar ? dibujo : null;
         anilloAplastarRef.current = anillo;
         capaArbolesRef.current?.aplastarDentroDe?.(anillo);
-    }, [dibujo, dibujoCerrado]);
+    }, [dibujo, dibujoCerrado, enDibujo, trazadoRiego, celdasPintadas]);
 
     // ── Remedir SIEMPRE que el contenedor cambie de tamaño ──────────────────
     //
