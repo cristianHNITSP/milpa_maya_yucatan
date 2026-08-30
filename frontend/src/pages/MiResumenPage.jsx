@@ -7,6 +7,7 @@ import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
 import { avisarResultadoMasivo } from '../utils/accionMasiva';
 import PanelDeSegmento from '../components/PanelDeSegmento';
+import ListaVacia from '../components/ListaVacia';
 import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
 import {
     IonAvatar,
@@ -784,13 +785,12 @@ const MiResumenPage = () => {
 
                             {totalParcelas === 0 ? (
                                 <IonList inset>
-                                    <IonItem lines="none">
-                                        <IonIcon slot="start" icon={leafOutline} color="medium" />
-                                        <IonLabel className="ion-text-wrap">
-                                            Todavía no tienes parcelas
-                                            <IonNote> traza una desde Mis Parcelas para ver tu resumen aquí.</IonNote>
-                                        </IonLabel>
-                                    </IonItem>
+                                    <ListaVacia
+                                        icono={leafOutline}
+                                        detalle="Traza una desde Mis Parcelas para ver tu resumen aquí."
+                                    >
+                                        Todavía no tienes parcelas.
+                                    </ListaVacia>
                                 </IonList>
                             ) : (
                                 <IonList inset>
@@ -898,25 +898,17 @@ const MiResumenPage = () => {
                             <IonListHeader>
                                 <IonLabel>Último proyecto calculado</IonLabel>
                             </IonListHeader>
-                            <IonItem lines="none">
-                                <IonIcon slot="start" icon={flashOutline} color="medium" />
-                                <IonLabel className="ion-text-wrap">
-                                    Aún no calculas ningún proyecto
-                                    <IonNote> abre una parcela en Mis Parcelas y dimensiónala.</IonNote>
-                                </IonLabel>
-                                {/* El estado vacío LLEVA a donde se resuelve. Decir
-                                    qué falta sin decir dónde arreglarlo deja al
-                                    usuario buscando la pantalla por su cuenta. */}
-                                <IonButton
-                                    slot="end"
-                                    fill="clear"
-                                    size="small"
-                                    onClick={() => router.push('/Parcelas', 'forward')}
-                                >
-                                    Ir a Mis Parcelas
-                                    <IonIcon slot="end" icon={chevronForwardOutline} />
-                                </IonButton>
-                            </IonItem>
+                            <ListaVacia
+                                icono={flashOutline}
+                                detalle="Abre una parcela en Mis Parcelas y dimensiónala."
+                                accion={{
+                                    texto: 'Ir a Mis Parcelas',
+                                    icono: chevronForwardOutline,
+                                    onClick: () => router.push('/Parcelas', 'forward'),
+                                }}
+                            >
+                                Aún no calculas ningún proyecto.
+                            </ListaVacia>
                         </IonList>
                     )
                 )}

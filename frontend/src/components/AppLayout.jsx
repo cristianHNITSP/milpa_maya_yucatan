@@ -1,11 +1,14 @@
-import { IonContent, IonPage, IonSearchbar, IonRefresher, IonRefresherContent, IonHeader, IonToolbar, IonTitle } from '@ionic/react';
+import { IonContent, IonPage, IonRefresher, IonRefresherContent, IonHeader, IonToolbar, IonTitle } from '@ionic/react';
+import PanelDeBusqueda from './PanelDeBusqueda';
 import AppHeader from './AppHeader';
 import AvisoUbicacion from './AvisoUbicacion';
 import LimiteDeError from './LimiteDeError';
 import RefreshButton from './ui/RefreshButton';
 
 // scrollY / fullscreen: pasan a IonContent.
-// search: muestra un IonSearchbar en el encabezado de escritorio (por defecto sí).
+// search: permite el buscador del encabezado de escritorio. Por sí sola no
+// dibuja nada — hace falta `busqueda`, que es lo que dice QUÉ filtra. Antes
+// esta bandera pintaba un campo sin manejador: se escribía y no pasaba nada.
 // pageHead: encabezado de página (título + búsqueda) en escritorio. Las páginas
 // a pantalla completa (p. ej. el mapa) lo desactivan con pageHead={false}.
 // loading: barra de progreso indeterminada en la barra de NAVEGACIÓN (ver
@@ -42,6 +45,12 @@ const AppLayout = ({
     scrollY = true,
     fullscreen = false,
     search = true,
+    // Qué filtra el buscador de escritorio: `{ valor, onCambio, placeholder,
+    // resultados }`. Sin esto no se dibuja — ver la nota de abajo.
+    busqueda = null,
+    // Botones del panel que acompaña al buscador: `[{ texto, icono, onClick,
+    // activo }]`. Son de la PANTALLA, así que los pone la pantalla.
+    herramientas = [],
     pageHead = true,
     largeTitle = pageHead,
     loading = false,
@@ -107,7 +116,24 @@ const AppLayout = ({
             {pageHead && (
                 <div className="desktop-page-head">
                     <h1>{title}</h1>
-                    {search && <IonSearchbar placeholder="Buscar" />}
+                    {/* ── El buscador, y que BUSQUE ──────────────────────
+                        Era un `IonSearchbar` sin `value` ni manejador: se
+                        escribía en él y no pasaba nada. Un campo que no hace
+                        lo que dice es peor que no tenerlo, porque el usuario
+                        prueba, no funciona, y deja de fiarse del resto.
+
+                        Ahora solo aparece si la pantalla dice qué filtrar
+                        (`busqueda`), y lo hace de verdad. La bandera `search`
+                        se conserva para poder apagarlo aun teniéndolo. */}
+                    {search && busqueda && (
+                        <PanelDeBusqueda
+                            valor={busqueda.valor}
+                            onCambio={busqueda.onCambio}
+                            placeholder={busqueda.placeholder}
+                            resultados={busqueda.resultados}
+                            herramientas={herramientas}
+                        />
+                    )}
                     {/* Refrescar en escritorio.
                         El pull-to-refresh de arriba es un GESTO: existe en el
                         teléfono y no existe con un ratón. Así que en escritorio

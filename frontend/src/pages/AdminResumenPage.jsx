@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import ListaVacia from '../components/ListaVacia';
 import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
 import { AMBITOS, leerAccion, TONO_CHIP } from './data/auditoria.data';
 import { obtenerAuditoria } from '../utils/panelDatos';
@@ -1227,9 +1228,7 @@ const AdminResumenPage = () => {
                                 </IonButton>
                             </IonListHeader>
                             {usuariosElim.length === 0 && (
-                                <IonItem lines="none">
-                                    <IonNote>No hay usuarios eliminados.</IonNote>
-                                </IonItem>
+                                <ListaVacia>No hay usuarios eliminados.</ListaVacia>
                             )}
                             {/* De uno en uno, como el resto de listas de la
                                 aplicación. Ver utils/entradaEscalonada.js. */}
