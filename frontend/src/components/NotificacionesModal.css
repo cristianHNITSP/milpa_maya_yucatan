@@ -348,3 +348,21 @@ html.md .aviso__ic {
     letter-spacing: 0;
     font-weight: 600;
 }
+
+/* Las dos acciones de un documento: descargar y volver a pedirlo.
+ *
+ * En fila y con hueco, no pegadas: son cosas distintas —una trae lo que ya
+ * hay, la otra rehace el trabajo— y pulsarlas por error no cuesta lo mismo.
+ * Envuelven en pantalla estrecha en vez de recortarse. */
+.aviso__acciones {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+/* El margen lo pone ahora el contenedor. */
+.aviso__accion {
+    margin: 0;
+}

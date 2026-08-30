@@ -11,6 +11,8 @@ const Mecates = ({
     // tarjeta enseña su casilla. Pasan de largo hasta MecateCard, que es
     // quien de verdad la dibuja.
     seleccionActiva = false, estaSeleccionada, onAlternarSeleccion,
+    idAAbrir = null,
+    onDetalleCerrado,
 }) => {
     if (parcelas.length === 0) {
         return (
@@ -43,6 +45,12 @@ const Mecates = ({
                     <IonCol key={p.id} size="12" sizeMd="6" sizeLg="4">
                         <MecateCard
                             parcela={p}
+                            // Abierta de entrada si se pidió esta. Ver
+                            // MiParcelasPage: la petición vive en la página
+                            // porque la lista se recarga y remonta esto.
+                            abrirDetalle={idAAbrir != null
+                                && String(p.id).split('-').pop() === String(idAAbrir)}
+                            onDetalleCerrado={onDetalleCerrado}
                             seleccionActiva={seleccionActiva}
                             seleccionada={estaSeleccionada?.(p.id) ?? false}
                             onAlternarSeleccion={() => onAlternarSeleccion?.(p.id)}
