@@ -37,7 +37,6 @@ import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
 import { miniaturaDe, firmaDeParcela } from '../utils/miniaturasParcela';
 import { colorDeCultivoId } from '../utils/cultivos';
 import MecateDetalleModal from './MecateDetalleModal';
-import { consumirAbrirDetalle } from '../utils/parcelasGuardadas';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
 import {
@@ -107,14 +106,25 @@ const MecateCard = ({
     // tarjeta enseña su casilla sobre la miniatura, en vez de otra fila de
     // botones que solo haría falta en este modo.
     seleccionActiva = false, seleccionada = false, onAlternarSeleccion,
+    // Abrir el detalle de entrada: lo decide la página, no la tarjeta.
+    abrirDetalle = false,
+    onDetalleCerrado,
 }) => {
-    // Se abre sola si alguien lo pidió antes de navegar aquí — el botón de
-    // "Ver el dimensionamiento" de Mi Resumen. `useState` con función: se lee
-    // UNA vez al montar, y la petición se gasta al leerla, así que solo la
-    // tarjeta que corresponde se abre y solo esta vez.
-    const [detalleAbierto, setDetalleAbierto] = useState(
-        () => consumirAbrirDetalle(String(parcela.id).split('-').pop()),
-    );
+    // Abierta por el usuario, o porque se pidió desde otra pantalla.
+    //
+    // La petición NO se lee aquí: la resuelve MiParcelasPage y llega por
+    // `abrirDetalle`. La lista se recarga nada más montar la pantalla, así
+    // que esta tarjeta se vuelve a crear y cualquier estado suyo se pierde —
+    // con la petición dentro, el detalle se abría y se cerraba solo un
+    // instante después.
+    const [abiertaPorMi, setAbiertaPorMi] = useState(false);
+    const detalleAbierto = abiertaPorMi || abrirDetalle;
+    const setDetalleAbierto = (v) => {
+        setAbiertaPorMi(v);
+        // Y se avisa arriba para que la petición no vuelva a abrirla en el
+        // siguiente render.
+        if (!v) onDetalleCerrado?.();
+    };
     const [presentActionSheet] = useIonActionSheet();
     const [presentAlert] = useIonAlert();
     const router = useIonRouter();

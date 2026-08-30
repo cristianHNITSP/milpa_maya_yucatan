@@ -1,7 +1,9 @@
-import { IonIcon, IonButton, IonProgressBar } from '@ionic/react';
-import { documentTextOutline, downloadOutline } from 'ionicons/icons';
+import { useState } from 'react';
+import { IonIcon, IonButton, IonProgressBar, IonSpinner } from '@ionic/react';
+import { documentTextOutline, downloadOutline, refreshOutline } from 'ionicons/icons';
 import { cuando, peso } from '../utils/formatoAviso';
-import { descargarReporte } from '../utils/reportes';
+import { descargarReporte, solicitarReporte } from '../utils/reportes';
+import { avisoOk, avisoError } from '../utils/avisos';
 
 /**
  * Un documento en la lista de avisos.
@@ -11,7 +13,12 @@ import { descargarReporte } from '../utils/reportes';
  * pantalla completa, con todos paginados— y una tarjeta copiada en dos
  * lugares es una tarjeta que acaba viéndose distinta en cada uno.
  */
-const AvisoDocumento = ({ a }) => {
+const AvisoDocumento = ({ a, onRegenerado }) => {
+    // Cuál de las dos acciones está en marcha, para desactivar las dos y
+    // enseñar el giro en la que se pulsó. Dos toques seguidos en "volver a
+    // generar" encolan dos tareas y salen dos documentos iguales.
+    const [ocupado, setOcupado] = useState(null);
+
     const listo = a.estado === 'listo';
     const fallo = a.estado === 'error';
     const cuandoTexto = cuando(a.generado_en ?? a.created_at);
@@ -82,21 +89,72 @@ const AvisoDocumento = ({ a }) => {
                 </p>
             )}
 
-            {/* Un BOTÓN, no la tarjeta entera. Antes se descargaba tocando en
-                cualquier parte del aviso, con una flechita en la esquina como
-                única pista: no se veía que fuera pulsable, y quien quería solo
-                leerlo se bajaba un PDF sin querer. */}
-            {listo && (
-                <IonButton
-                    className="aviso__accion"
-                    size="small"
-                    fill="solid"
-                    onClick={() => descargarReporte(a.id, a.titulo)}
-                >
-                    <IonIcon slot="start" icon={downloadOutline} />
-                    Descargar
-                </IonButton>
-            )}
+            {/* ── Dos acciones, y ninguna muda ─────────────────────────
+                Un BOTÓN y no la tarjeta entera: antes se descargaba tocando
+                en cualquier parte del aviso, con una flechita en la esquina
+                como única pista.
+
+                Y con su error a la vista. `descargarReporte` LANZA cuando el
+                archivo ya no está —un documento borrado, un servidor
+                reiniciado—, el `onClick` no lo recogía, y una promesa
+                rechazada sin manejar no se ve por ningún sitio: el botón se
+                quedaba pulsado sin hacer nada. Se reportó como "congelado", y
+                era eso.
+
+                "Volver a generar" existe porque el documento se puede perder
+                aunque el proyecto siga: descargar y volver a pedirlo son dos
+                cosas distintas y merecen dos botones. */}
+            <div className="aviso__acciones">
+                {listo && (
+                    <IonButton
+                        className="aviso__accion"
+                        size="small"
+                        fill="solid"
+                        disabled={ocupado}
+                        onClick={async () => {
+                            setOcupado('descargando');
+                            try {
+                                await descargarReporte(a.id, a.titulo);
+                            } catch (e) {
+                                avisoError(e, 'No se pudo descargar el documento.');
+                            } finally {
+                                setOcupado(null);
+                            }
+                        }}
+                    >
+                        {ocupado === 'descargando'
+                            ? <IonSpinner name="dots" />
+                            : <><IonIcon slot="start" icon={downloadOutline} />Descargar</>}
+                    </IonButton>
+                )}
+
+                {/* También cuando falló: si no se pudo generar, lo que hace
+                    falta es justamente volver a intentarlo. */}
+                {(listo || fallo) && a.proyecto_id != null && (
+                    <IonButton
+                        className="aviso__accion"
+                        size="small"
+                        fill="clear"
+                        disabled={ocupado}
+                        onClick={async () => {
+                            setOcupado('generando');
+                            try {
+                                await solicitarReporte(a.proyecto_id);
+                                avisoOk('Se está generando de nuevo.');
+                                onRegenerado?.();
+                            } catch (e) {
+                                avisoError(e, 'No se pudo volver a pedir el documento.');
+                            } finally {
+                                setOcupado(null);
+                            }
+                        }}
+                    >
+                        {ocupado === 'generando'
+                            ? <IonSpinner name="dots" />
+                            : <><IonIcon slot="start" icon={refreshOutline} />Volver a generar</>}
+                    </IonButton>
+                )}
+            </div>
         </article>
     );
 };

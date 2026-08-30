@@ -279,19 +279,33 @@ export function Dona({
             );
           })}
           <text x="70" y="66" className="dona-total">{fmt(total)}</text>
-          <text x="70" y="82" className="dona-rotulo">proyectos</text>
+          {/* Lo que se cuenta, no "proyectos" siempre. En la dona de
+              usuarios por rol decía "5 proyectos" habiendo cinco USUARIOS —
+              el número correcto con la palabra equivocada, que es peor que no
+              poner nada. */}
+          <text x="70" y="82" className="dona-rotulo">
+            {total === 1 ? unidad : unidadPlural}
+          </text>
         </svg>
         <ul className="leyenda">
-          {datos.map((d) => {
+          {/* `claveEtiqueta` y `colorDe`, NO `d.estado` ni `colorEstado`.
+              Estaban puestos en duro, y en cualquier dona que no sea de
+              estados —usuarios por rol— eso da `undefined`: la leyenda salía
+              con el texto VACÍO y los tres puntos del mismo gris, que es el
+              color con el que `colorEstado` responde a lo que no reconoce.
+              El arco sí se pintaba bien, porque ese sí usaba `colorDe`. */}
+          {datos.map((d, i) => {
+            const etiqueta = d[claveEtiqueta];
+            const tono = colorDe(etiqueta, i);
             const abrir = (ev) => mostrar(ev, {
-              valor: `${fmt(d.cantidad)} ${d.cantidad === 1 ? 'proyecto' : 'proyectos'}`,
-              serie: d.estado,
+              valor: `${fmt(d.cantidad)} ${d.cantidad === 1 ? unidad : unidadPlural}`,
+              serie: etiqueta,
               detalle: `${fmt((d.cantidad / total) * 100, 0)}% del total`,
-              color: colorEstado(d.estado, dark),
+              color: tono,
             });
             return (
             <li
-              key={d.estado}
+              key={etiqueta}
               tabIndex={0}
               onPointerDown={abrir}
               onPointerEnter={abrir}
@@ -300,8 +314,8 @@ export function Dona({
               onFocus={abrir}
               onBlur={ocultar}
             >
-              <span className="punto" style={{ background: colorEstado(d.estado, dark) }} />
-              <span className="leyenda-texto">{d.estado}</span>
+              <span className="punto" style={{ background: tono }} />
+              <span className="leyenda-texto">{etiqueta}</span>
               <span className="leyenda-valor">
                 {fmt(d.cantidad)} ({fmt((d.cantidad / total) * 100, 0)}%)
               </span>

@@ -100,7 +100,13 @@ const NotificacionesPage = () => {
                         </ListaVacia>
                     ) : (
                         <div className="avisos__lista lq-stagger">
-                            {lista.map((a) => <AvisoDocumento key={a.id} a={a} />)}
+                            {lista.map((a) => (
+                                <AvisoDocumento
+                                    key={a.id}
+                                    a={a}
+                                    onRegenerado={() => cargar(pagina)}
+                                />
+                            ))}
                         </div>
                     )}
 

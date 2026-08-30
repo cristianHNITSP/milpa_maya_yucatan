@@ -255,7 +255,16 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                         <p className="avisos__etiqueta">Reportes</p>
                         <div className="avisos__lista lq-stagger">
                             {reportes.slice(0, TOPE_PANEL).map((a) => (
-                                <AvisoDocumento key={a.id} a={a} />
+                                <AvisoDocumento
+                                    key={a.id}
+                                    a={a}
+                                    // Al volver a pedirlo aparece un aviso
+                                    // NUEVO, en estado "generando". Sin
+                                    // recargar aquí, la lista seguía
+                                    // enseñando el viejo y parecía que no
+                                    // había pasado nada.
+                                    onRegenerado={cargarLista}
+                                />
                             ))}
                         </div>
                         {/* ── Y el resto, en su propia pantalla ──────────

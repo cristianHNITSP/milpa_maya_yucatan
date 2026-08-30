@@ -278,19 +278,16 @@ export const pedirAbrirDetalle = (parcelaId) => {
 };
 
 /**
- * ¿Le toca a ESTA parcela abrirse? Se gasta solo si coincide.
+ * El id pendiente de abrir, o `null`. Se BORRA al leerlo: un solo uso.
  *
- * Recibe el id en vez de devolverlo, y no es un detalle: la lista monta una
- * tarjeta por parcela, así que un "dame el id pendiente" lo consumiría la
- * PRIMERA que se monte —casi nunca la que se pidió— y la petición se perdía
- * sin que se abriera nada.
- *
- * Se borra al acertar para que la tarjeta no vuelva a abrirse sola en cada
- * visita a Mis Parcelas.
+ * Lo lee la PÁGINA, no cada tarjeta. Recibía el id y contestaba sí o no,
+ * porque lo consultaba cada tarjeta al montarse; y ahí estaba el problema:
+ * la lista se recarga nada más entrar, las tarjetas se vuelven a crear, y
+ * con la petición ya gastada el detalle se cerraba solo. Resolviéndolo una
+ * vez en la página, el dato sobrevive a esas recargas.
  */
-export const consumirAbrirDetalle = (parcelaId) => {
-    const id = Number(parcelaId);
-    if (!detalleAAbrir || detalleAAbrir !== id) return false;
+export const consumirAbrirDetalle = () => {
+    const id = detalleAAbrir;
     detalleAAbrir = null;
-    return true;
+    return id;
 };

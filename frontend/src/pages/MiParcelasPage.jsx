@@ -23,6 +23,7 @@ import { usePaginaLocal } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
 import { avisarResultadoMasivo } from '../utils/accionMasiva';
+import { consumirAbrirDetalle } from '../utils/parcelasGuardadas';
 import '../components/Mecates.css';
 import { SkeletonCard, SkeletonList } from '../components/LoadingSkeletons';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
@@ -37,6 +38,19 @@ import {
 const MiParcelaPage = () => {
     const { esInvitado } = useAuth();
     const router = useIonRouter();
+
+    // ── Qué parcela hay que abrir al llegar ────────────────────────────────
+    //
+    // La petición la deja Mi Resumen (`pedirAbrirDetalle`) antes de navegar.
+    // Vive AQUÍ y no en cada tarjeta, y no es un detalle de dónde ponerlo:
+    // la lista se recarga nada más montar la pantalla, así que las tarjetas
+    // se vuelven a crear y cualquier estado suyo se pierde. Con la petición
+    // dentro de la tarjeta el detalle se abría y se cerraba solo un instante
+    // después — reportado tal cual.
+    //
+    // Se lee una vez al montar (`useState` con función) y se gasta al leerla,
+    // así que solo se abre esta vez y no en cada visita.
+    const [idAAbrir, setIdAAbrir] = useState(consumirAbrirDetalle);
 
     // Adónde ir cuando algo no se puede borrar porque otra cosa lo retiene.
     // El backend manda la ruta junto con el bloqueo (`bloqueado_por`): es
@@ -458,6 +472,8 @@ const MiParcelaPage = () => {
                                 se trocea es la vista. */}
                             <Mecates
                                 parcelas={paginaParcelas.items}
+                                idAAbrir={idAAbrir}
+                                onDetalleCerrado={() => setIdAAbrir(null)}
                                 seleccionActiva={modoSeleccion}
                                 estaSeleccionada={selActivas.estaMarcado}
                                 onAlternarSeleccion={selActivas.alternar}
