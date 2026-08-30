@@ -19,6 +19,7 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, request, send_file
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
+from sqlalchemy import text
 
 from app import db
 from app.calculos.models import ProyectoDimensionamiento
@@ -159,9 +160,38 @@ def listar():
     # partir del documento 201 dejaban de existir para la interfaz, sin que
     # nada lo dijera. Ahora se pagina como el resto.
     filas, meta = paginar(consulta.order_by(Reporte.created_at.desc()))
+
+    # ── Qué versión es cada documento ───────────────────────────────────
+    #
+    # Un proyecto puede tener varios documentos: cada vez que se vuelve a
+    # generar sale uno nuevo. Sin un número, la lista enseña tres entradas
+    # iguales —mismo título, misma parcela— y no hay forma de saber cuál es
+    # la última ni de referirse a una en concreto.
+    #
+    # Se calcula con una ventana y no contando en Python: la lista está
+    # PAGINADA, así que en la página dos no están los documentos anteriores
+    # y cualquier cuenta local saldría mal.
+    #
+    # Por fecha ascendente: el primero que se generó es la v1.
+    versiones = {}
+    ids = [r.id for r in filas]
+    if ids:
+        proyectos = {r.proyecto_id for r in filas if r.proyecto_id}
+        if proyectos:
+            orden = db.session.execute(text("""
+                SELECT id, ROW_NUMBER() OVER (
+                           PARTITION BY proyecto_id ORDER BY created_at
+                       ) AS version
+                  FROM reportes.reporte
+                 WHERE proyecto_id = ANY(:proyectos)
+                   AND deleted_at IS NULL
+            """), {"proyectos": list(proyectos)}).fetchall()
+            versiones = {fila[0]: int(fila[1]) for fila in orden}
+
     salida = []
     for r in filas:
         d = r.to_dict()
+        d["version"] = versiones.get(r.id)
         # `archivo_url` es una ruta del sistema de archivos del contenedor:
         # se quita de la respuesta y se sustituye por el endpoint. Devolverla
         # tal cual filtraría la estructura interna del servidor sin darle

@@ -52,6 +52,19 @@ const MiParcelaPage = () => {
     // así que solo se abre esta vez y no en cada visita.
     const [idAAbrir, setIdAAbrir] = useState(consumirAbrirDetalle);
 
+    // ── Abrir cuando la lista ESTÉ, no antes ───────────────────────────────
+    //
+    // Al llegar desde otra pantalla, aquí todavía no hay parcelas: se están
+    // pidiendo. Abrir el detalle en ese momento es abrirlo sobre una lista
+    // vacía —el modal aparece, la lista llega, todo se repinta— y eso es el
+    // parpadeo que se veía al pulsar "Ver el dimensionamiento".
+    //
+    // Se espera a que la carga termine y solo entonces se deja pasar. Si al
+    // terminar esa parcela no está —se borró, o está en otra página de la
+    // lista— la petición se descarta en vez de quedarse esperando para
+    // siempre.
+    const [listoParaAbrir, setListoParaAbrir] = useState(false);
+
     // Adónde ir cuando algo no se puede borrar porque otra cosa lo retiene.
     // El backend manda la ruta junto con el bloqueo (`bloqueado_por`): es
     // quien sabe qué registro estorba, así que es quien dice dónde se ve.
@@ -188,10 +201,29 @@ const MiParcelaPage = () => {
                 },
             ],
         });
+
     useEffect(() => onCambioParcelasTrazadas((lista, cargandoLista) => {
         setTodas(lista);
         setCargando(cargandoLista);
     }), []);
+
+    // Ver `listoParaAbrir`: en cuanto la lista deja de cargar, se abre.
+    //
+    // El `setState` va tras comprobar el estado real de la carga, no en
+    // cascada: solo cambia cuando `cargando` pasa de cierto a falso, que
+    // ocurre una vez por visita.
+    useEffect(() => {
+        if (!idAAbrir || cargando) return;
+        const existe = todas.some(
+            (p) => String(p.id).split('-').pop() === String(idAAbrir),
+        );
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        if (existe) setListoParaAbrir(true);
+        // Y si no está —se borró, o quedó fuera de la página— se descarta en
+        // vez de esperar para siempre.
+        else setIdAAbrir(null);
+    }, [idAAbrir, cargando, todas]);
+
     // Solo cuando esta pestaña está a la vista. Ionic mantiene montadas las
     // páginas de las otras pestañas, así que sin esto la lista se pedía
     // estando en el mapa (ver utils/cargaPerezosa.js).
@@ -472,8 +504,11 @@ const MiParcelaPage = () => {
                                 se trocea es la vista. */}
                             <Mecates
                                 parcelas={paginaParcelas.items}
-                                idAAbrir={idAAbrir}
-                                onDetalleCerrado={() => setIdAAbrir(null)}
+                                idAAbrir={listoParaAbrir ? idAAbrir : null}
+                                onDetalleCerrado={() => {
+                                    setIdAAbrir(null);
+                                    setListoParaAbrir(false);
+                                }}
                                 seleccionActiva={modoSeleccion}
                                 estaSeleccionada={selActivas.estaMarcado}
                                 onAlternarSeleccion={selActivas.alternar}

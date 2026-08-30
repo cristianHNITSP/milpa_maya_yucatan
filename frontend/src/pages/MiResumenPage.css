@@ -137,3 +137,32 @@
     outline-offset: 2px;
     border-radius: var(--radius-sm, 4px);
 }
+
+/* La insignia de una pestaña con pendientes.
+ *
+ * Sobre el icono y no junto al texto: en una barra de cinco pestañas no hay
+ * sitio para ensanchar una sola, y la esquina superior derecha del icono es
+ * donde se busca un contador — es lo que hacen la campana de avisos y las
+ * pestañas del sistema. */
+.seg-icono {
+    position: relative;
+    display: inline-flex;
+}
+
+.seg-insignia {
+    position: absolute;
+    top: -4px;
+    inset-inline-start: 100%;
+    transform: translateX(-40%);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--ion-color-danger);
+    color: var(--ion-color-danger-contrast, #fff);
+    font-size: 0.65rem;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}

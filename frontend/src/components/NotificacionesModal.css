@@ -366,3 +366,20 @@ html.md .aviso__ic {
 .aviso__accion {
     margin: 0;
 }
+
+/* La versión de un documento: "v2", "v3".
+ *
+ * Solo aparece a partir de la segunda, así que su trabajo es distinguir
+ * entradas que de otro modo serían idénticas. Discreta y a la derecha del
+ * título: es una marca, no un dato que se busque. */
+.aviso__version {
+    float: right;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--id-toque);
+    border: 1px solid var(--id-filo);
+    font-size: 0.7rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary, var(--ion-color-medium));
+}
