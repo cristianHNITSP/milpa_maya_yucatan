@@ -1205,6 +1205,10 @@ const MapView = ({
     // esa lista —en el detalle son chips debajo—, que es una decisión de
     // pantalla y no del mapa.
     onResumenEquipo = null,
+    // Se llama con el motivo cuando este navegador NO puede dibujar mapas.
+    // Quien lo monta necesita saberlo para no quedarse esperando un `onReady`
+    // que no va a llegar.
+    onSinMapa = null,
     // Cuánto aire dejar alrededor del polígono al encuadrar, como fracción
     // de su propio tamaño: 0.4 = un 40 % más de caja por cada lado. Ver la
     // nota en el efecto de encuadre.
@@ -1433,6 +1437,14 @@ const MapView = ({
     // la creación del mapa puede fallar igual cuando otro se llevó el último
     // contexto disponible.
     const [sinWebgl, setSinWebgl] = useState(() => !webglDisponible());
+
+    // Se le DICE a quien monta el mapa. Sin esto, la pantalla del mapa se
+    // quedaba esperando su `onReady` para siempre, y su velo de "Cargando
+    // terreno…" tapaba justamente el aviso que explica lo que pasa: gris
+    // eterno con un 0 % que no avanzaba nunca y ninguna pista de por qué.
+    useEffect(() => {
+        if (sinWebgl) onSinMapa?.(MOTIVO_SIN_MAPA);
+    }, [sinWebgl, onSinMapa]);
     useEffect(() => onCambioLluviaActiva(setLluviaActiva), []);
 
     // Qué SISTEMA de lluvia dibujar cuando está activa — ver
