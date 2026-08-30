@@ -206,7 +206,7 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
             presentToast({
                 message: 'Contraseña actualizada. Tus demás sesiones se cerraron.',
                 duration: 2800,
-                position: 'bottom',
+                position: 'top',
                 color: 'success',
             });
             cerrar();
@@ -478,7 +478,7 @@ const ProfilePage = () => {
             presentToast({
                 message: 'Revisa los campos marcados antes de guardar.',
                 duration: 2600,
-                position: 'bottom',
+                position: 'top',
                 color: 'danger',
             });
             return;
@@ -496,7 +496,7 @@ const ProfilePage = () => {
             presentToast({
                 message: 'Perfil actualizado.',
                 duration: 2400,
-                position: 'bottom',
+                position: 'top',
                 color: 'success',
             });
         } catch (err) {
@@ -507,7 +507,7 @@ const ProfilePage = () => {
                         ? (err.data?.error ?? 'Ese usuario o correo ya está en uso.')
                         : 'No se pudo guardar. Intenta de nuevo.',
                 duration: 3000,
-                position: 'bottom',
+                position: 'top',
                 color: 'danger',
             });
         } finally {
@@ -580,11 +580,11 @@ const ProfilePage = () => {
         const archivo = e.target.files?.[0];
         if (!archivo) return;
         if (!archivo.type.startsWith('image/')) {
-            presentToast({ message: 'Elige un archivo de imagen.', duration: 2400, color: 'danger' });
+            presentToast({ message: 'Elige un archivo de imagen.', duration: 2400, position: 'top', color: 'danger' });
             return;
         }
         if (archivo.size > 4 * 1024 * 1024) {
-            presentToast({ message: 'La imagen no debe pasar de 4 MB.', duration: 2600, color: 'danger' });
+            presentToast({ message: 'La imagen no debe pasar de 4 MB.', duration: 2600, position: 'top', color: 'danger' });
             return;
         }
         const lector = new FileReader();
@@ -609,7 +609,7 @@ const ProfilePage = () => {
                             setSesiones((s) => s.filter((x) => x.id !== ses.id));
                             avisoOk('Sesión cerrada.');
                         } catch {
-                            presentToast({ message: 'No se pudo cerrar la sesión.', duration: 2400, color: 'danger' });
+                            presentToast({ message: 'No se pudo cerrar la sesión.', duration: 2400, position: 'top', color: 'danger' });
                         }
                     },
                 },
@@ -636,7 +636,7 @@ const ProfilePage = () => {
                             setSesiones((s) => s.filter((x) => x.actual));
                             avisoOk('Se cerraron las demás sesiones.');
                         } catch {
-                            presentToast({ message: 'No se pudieron cerrar las demás sesiones.', duration: 2400, color: 'danger' });
+                            presentToast({ message: 'No se pudieron cerrar las demás sesiones.', duration: 2400, position: 'top', color: 'danger' });
                         }
                     },
                 },
