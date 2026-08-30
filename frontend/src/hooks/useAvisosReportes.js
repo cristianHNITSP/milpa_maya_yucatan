@@ -36,6 +36,22 @@ import { useAuth } from '../context/AuthContext';
 const suscritos = new Set();
 const avisarATodos = () => suscritos.forEach((cb) => cb());
 
+// ── "Vuelve a mirar si hay avisos" ──────────────────────────────────────────
+//
+// El hook vive en cada componente que lo usa —la campana está en una pantalla
+// y el botón de generar en otra—, así que pedir un documento no hacía que la
+// campana se enterara: su conteo seguía como estaba hasta el siguiente
+// refresco. Con esto, quien provoca el cambio avisa y todas las instancias
+// vuelven a preguntar.
+//
+// Un aviso y no un estado compartido: lo que hay que compartir no es el dato
+// —cada instancia ya sabe pedirlo— sino el MOMENTO de volver a pedirlo.
+const oyentesRefresco = new Set();
+
+export function recargarAvisosReportes() {
+    oyentesRefresco.forEach((cb) => cb());
+}
+
 export function useAvisosReportes() {
     const { sesion } = useAuth();
     // Un INVITADO no tiene reportes: no tiene cuenta a la que pertenezcan.
@@ -56,6 +72,13 @@ export function useAvisosReportes() {
             .then(({ sin_leer: n }) => setDatos((p) => ({ ...p, sinLeer: n ?? 0 })))
             .catch(() => { /* sin conteo, la campana simplemente no marca */ });
     }, [hayCuenta]);
+
+    // Cuando alguien pide un documento en otra pantalla.
+    useEffect(() => {
+        if (!hayCuenta) return undefined;
+        oyentesRefresco.add(refrescar);
+        return () => oyentesRefresco.delete(refrescar);
+    }, [hayCuenta, refrescar]);
 
     /** La lista completa. Se pide al abrir el panel, no antes. */
     const cargarLista = useCallback(async () => {

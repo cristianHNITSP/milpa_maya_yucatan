@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
 import { avisoOk, avisoError } from '../utils/avisos';
 import Paginador from '../components/Paginador';
@@ -6,6 +6,14 @@ import { usePaginaLocal } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
 import { avisarResultadoMasivo } from '../utils/accionMasiva';
+import { recargarAvisosReportes } from '../hooks/useAvisosReportes';
+
+// Cuánto se espera a que el documento termine antes de soltar el botón.
+//
+// Lo normal es que el hub avise mucho antes (un PDF tarda segundos). Esto es
+// el respaldo para cuando el hub no está —sesión caducada, sin red, servicio
+// caído—: sin él, el botón se quedaba deshabilitado para siempre.
+const ESPERA_MAXIMA_DOCUMENTO_MS = 90_000;
 import PanelDeSegmento from '../components/PanelDeSegmento';
 import ListaVacia from '../components/ListaVacia';
 import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
@@ -181,6 +189,9 @@ const MiResumenPage = () => {
     // regenera cuando cambian los precios del catálogo).
     const [documentos, setDocumentos] = useState([]);
     const [generando, setGenerando] = useState(null);
+    // El techo de espera del documento. Ver `generarDocumento`.
+    const relojGenerandoRef = useRef(null);
+    useEffect(() => () => clearTimeout(relojGenerandoRef.current), []);
     // Documentos dados de baja. `null` = el panel está cerrado y no se ha
     // pedido nada; se carga solo al abrirlo.
     const [documentosElim, setDocumentosElim] = useState(null);
@@ -390,6 +401,22 @@ const MiResumenPage = () => {
         router.push('/Parcelas', 'forward');
     };
 
+    // ── Qué hay pendiente de verdad ─────────────────────────────────────
+    //
+    // "Alertas" enseñaba solo las parcelas sin dimensionar. Un proyecto en
+    // BORRADOR es igual de pendiente —está empezado y no cuenta para nada
+    // hasta que se calcula— y no aparecía por ninguna parte: había que
+    // buscarlo en la lista de proyectos y darse cuenta por el color de su
+    // etiqueta.
+    const proyectosBorrador = proyectos.filter(
+        (p) => p.estado_proyecto === 'borrador',
+    );
+
+    // Lo que se cuenta en la insignia de la pestaña. Sin número, "Alertas"
+    // no dice si hay algo que mirar: había que entrar para descubrir que no
+    // había nada.
+    const totalAlertas = parcelasSinDimensionar.length + proyectosBorrador.length;
+
     const municipioIdClima = climaDelPerfil ?? parcelaDelClima?.municipio_id ?? null;
     const [clima, setClima] = useState(null);
     const [cargandoClima, setCargandoClima] = useState(true);
@@ -461,6 +488,7 @@ const MiResumenPage = () => {
         // el hub avisa SOLO a quien lo pidió. Sin esto habría que refrescar
         // a mano para ver aparecer el documento, o peor, poner un sondeo.
         return suscribir('REPORTE_LISTO', () => {
+            clearTimeout(relojGenerandoRef.current);
             setGenerando(null);
             cargarDocumentos();
             avisoOk('Tu documento está listo.');
@@ -472,11 +500,37 @@ const MiResumenPage = () => {
         try {
             await solicitarReporte(proyecto.id);
             avisoOk('Generando el documento. Te avisamos al terminar.');
+            // ── El aviso, YA ────────────────────────────────────────────
+            //
+            // El documento aparece en la campana en cuanto se encola, en
+            // estado "generando" y con su barra. Sin esto no había ni
+            // rastro hasta que terminara: se pedía el documento y no pasaba
+            // nada visible en ninguna parte.
+            recargarAvisosReportes();
+            cargarDocumentos();
+
+            // ── Y un techo, por si el aviso de fin no llega ─────────────
+            //
+            // Lo normal es que lo limpie el hub al recibir REPORTE_LISTO.
+            // Pero el hub puede no estar —sesión caducada, sin red, el
+            // servicio caído— y entonces este botón se quedaba
+            // DESHABILITADO para siempre: "sigue sin servir al presionarlo".
+            // Un botón que espera un evento que quizá no llegue tiene que
+            // saber rendirse.
+            //
+            // Al vencer se recarga: si el documento acabó, aparece; y si no,
+            // el botón vuelve a estar disponible para reintentar.
+            if (relojGenerandoRef.current) clearTimeout(relojGenerandoRef.current);
+            relojGenerandoRef.current = setTimeout(() => {
+                setGenerando(null);
+                recargarAvisosReportes();
+                cargarDocumentos();
+            }, ESPERA_MAXIMA_DOCUMENTO_MS);
         } catch (err) {
             setGenerando(null);
             avisoError(err, 'No se pudo pedir el documento.');
         }
-    }, []);
+    }, [cargarDocumentos]);
 
     const descargarDocumento = useCallback(async (doc) => {
         try {
@@ -667,7 +721,14 @@ const MiResumenPage = () => {
         { value: 'proyecto', label: 'Proyecto', icon: flashOutline },
         { value: 'clima', label: 'Clima', icon: sunnyOutline },
         { value: 'reportes', label: 'Reportes', icon: documentTextOutline },
-        ...(puedeAdministrar ? [{ value: 'alertas', label: 'Alertas', icon: alertCircleOutline }] : []),
+        ...(puedeAdministrar
+            ? [{
+                value: 'alertas',
+                label: 'Alertas',
+                icon: alertCircleOutline,
+                insignia: totalAlertas,
+            }]
+            : []),
     ];
 
     // El orden sale de los propios SEGMENTOS para que no puedan discrepar de
@@ -738,7 +799,16 @@ const MiResumenPage = () => {
                 >
                     {SEGMENTOS.map((s) => (
                         <IonSegmentButton key={s.value} value={s.value}>
-                            <IonIcon icon={s.icon} />
+                            {/* La insignia va sobre el icono, no al lado del
+                                texto: en una barra de cinco pestañas no hay
+                                sitio para ensanchar una, y arriba a la
+                                derecha es donde se busca un contador. */}
+                            <span className="seg-icono">
+                                <IonIcon icon={s.icon} />
+                                {s.insignia > 0 && (
+                                    <span className="seg-insignia">{s.insignia}</span>
+                                )}
+                            </span>
                             <IonLabel>{s.label}</IonLabel>
                         </IonSegmentButton>
                     ))}
@@ -1452,6 +1522,47 @@ const MiResumenPage = () => {
                             />
                         </IonList>
                     )
+                )}
+
+                {/* ── Y los proyectos EMPEZADOS y sin calcular ────────────
+                    Un borrador está tan pendiente como una parcela sin
+                    dimensionar: existe, ocupa sitio y no sirve para nada
+                    hasta que se calcula. No salía en ninguna parte — había
+                    que buscarlo en la lista de proyectos y fijarse en el
+                    color de su etiqueta. */}
+                {segmento === 'alertas' && puedeAdministrar && !cargando
+                    && proyectosBorrador.length > 0 && (
+                    <IonList inset>
+                        <IonListHeader>
+                            <IonLabel>Proyectos en borrador</IonLabel>
+                        </IonListHeader>
+                        {proyectosBorrador.map((p, i) => (
+                            <IonItem
+                                key={p.id}
+                                lines={i === proyectosBorrador.length - 1 ? 'none' : 'full'}
+                            >
+                                <IonIcon slot="start" icon={documentTextOutline} color="warning" />
+                                <IonLabel className="ion-text-wrap">
+                                    <h3>{p.nombre_proyecto}</h3>
+                                    <IonNote>
+                                        Empezado y sin calcular. Se termina desde
+                                        la parcela.
+                                    </IonNote>
+                                </IonLabel>
+                                {/* Al sitio donde se resuelve, que es la
+                                    parcela: aquí solo se avisa. */}
+                                <IonButton
+                                    slot="end"
+                                    size="small"
+                                    fill="clear"
+                                    onClick={() => abrirProyectoPorId(p)}
+                                    aria-label={`Abrir ${p.nombre_proyecto}`}
+                                >
+                                    <IonIcon slot="icon-only" icon={chevronForwardOutline} />
+                                </IonButton>
+                            </IonItem>
+                        ))}
+                    </IonList>
                 )}
             </PanelDeSegmento>
         </AppLayout>

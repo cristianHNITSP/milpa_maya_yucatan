@@ -48,6 +48,15 @@ const AvisoDocumento = ({ a, onRegenerado }) => {
                 {fallo && 'No se pudo generar la propuesta'}
             </p>
 
+            {/* Qué versión es. Un proyecto puede tener varios documentos
+                —uno por cada vez que se vuelve a generar— y sin número la
+                lista enseña entradas idénticas: mismo título, misma parcela,
+                y ninguna forma de saber cuál es la última. Solo a partir de
+                la segunda: poner "v1" en el único que hay es ruido. */}
+            {a.version > 1 && (
+                <span className="aviso__version">v{a.version}</span>
+            )}
+
             {/* A QUÉ parcela pertenece, con su número. El nombre lo reconoce
                 el agricultor; el número es el que sirve para pedir ayuda. */}
             {deQuien && (
