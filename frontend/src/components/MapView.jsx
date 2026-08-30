@@ -10,6 +10,10 @@ import {
     registrarSpritesRiego, quitarSpritesRiego,
 } from '../utils/spritesRiego';
 import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
+import { IonIcon } from '@ionic/react';
+import { alertCircleOutline } from 'ionicons/icons';
+import { webglDisponible, MOTIVO_SIN_MAPA } from '../utils/webglDisponible';
+import './MapViewSinWebgl.css';
 import { edificiosUrl, callesUrl, aguaUrl, humedalUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
 import { registrarProtocoloHibrido, HYBRID_DEM_TILES } from '../utils/relieveHybrid';
 import { registrarProtocoloDoselColor, doselColorTiles } from '../utils/dosel';
@@ -1420,6 +1424,15 @@ const MapView = ({
     // `interactive`/`terrain` (a diferencia de rasterCapa, aquí SÍ se quiere
     // que llegue a los mini-mapas de las tarjetas).
     const [lluviaActiva, setLluviaActiva] = useState(obtenerLluviaActiva);
+    // Este navegador no puede dibujar mapas. Ver utils/webglDisponible.js.
+    //
+    // Se resuelve YA, en el estado inicial: si hay WebGL o no es una
+    // propiedad del navegador, no cambia mientras la página está abierta, y
+    // saberlo antes del primer render evita montar un lienzo que no va a
+    // servir para nada. Sigue siendo un estado —y no una constante— porque
+    // la creación del mapa puede fallar igual cuando otro se llevó el último
+    // contexto disponible.
+    const [sinWebgl, setSinWebgl] = useState(() => !webglDisponible());
     useEffect(() => onCambioLluviaActiva(setLluviaActiva), []);
 
     // Qué SISTEMA de lluvia dibujar cuando está activa — ver
@@ -1477,7 +1490,31 @@ const MapView = ({
         );
         console.log(`[perf][montaje] buildStyle=${(performance.now() - tPerfBuildStyle0).toFixed(1)}ms`);
 
-        const map = new maplibregl.Map({
+        // SIN WebGL no hay mapa que crear, y sobre todo no hay que
+        // intentarlo: `new maplibregl.Map(...)` lanza, y al lanzar durante el
+        // montaje de un componente el error sube a React y se lleva la
+        // pantalla entera —en bucle, porque el límite de error reintenta y
+        // vuelve a fallar—. Ver utils/webglDisponible.js.
+        if (sinWebgl) return undefined;
+
+        let map;
+        try {
+            map = crearMapa();
+        } catch (e) {
+            // El contexto puede fallar aunque la comprobación dijera que sí:
+            // otro mapa se llevó el último disponible, el controlador se cayó.
+            // Se degrada igual que arriba en vez de tumbar la pantalla.
+            console.warn('[mapa] no se pudo crear:', e);
+            // Marcar el fallo es justo para lo que sirve el estado, y aquí no
+            // hay cascada: pasa una vez, en la rama de error, y lo único que
+            // provoca es pintar el aviso en lugar del lienzo.
+            // eslint-disable-next-line react-hooks/set-state-in-effect
+            setSinWebgl(true);
+            return undefined;
+        }
+
+        function crearMapa() {
+        return new maplibregl.Map({
             container: containerRef.current,
             style: estiloInicial,
             center,
@@ -1515,6 +1552,8 @@ const MapView = ({
             // fuente al estilo de arriba, agrega ahí su crédito.
             attributionControl: false,
         });
+        }
+
         mapRef.current = map;
         // TEMP PERF
         console.log(`[perf][montaje] new maplibregl.Map=${(performance.now() - tPerfMontaje).toFixed(1)}ms`);
@@ -3784,7 +3823,7 @@ const MapView = ({
         }) : null;
         if (caja && ro) ro.observe(caja);
         return () => ro?.disconnect();
-    }, [encuadrarA, encuadrePadding, encuadreZoomMax, acotarAlEncuadre]);
+    }, [encuadrarA, encuadrePadding, encuadreZoomMax, encuadreMargen, acotarAlEncuadre]);
 
     // ── Los árboles se apartan de lo que se está marcando ───────────────────
     //
@@ -3871,6 +3910,24 @@ const MapView = ({
     // destino CAMBIANTE a `createPortal` (lo que había antes) rompía esto
     // igual que alternar portal/no-portal.
     const lienzo = <div ref={containerRef} style={ESTILO_LIENZO} />;
+
+    // ── Sin WebGL: se dice, no se rompe ────────────────────────────────────
+    //
+    // Antes esto tumbaba la pantalla entera y en bucle. Un mapa que no se
+    // puede dibujar es una función menos, no una aplicación rota: las
+    // parcelas se siguen viendo, con sus datos y su propuesta, y aquí se
+    // explica qué pasa y cómo arreglarlo.
+    if (sinWebgl) {
+        return (
+            <div ref={outerRef} style={style}>
+                <div className="mapa-sin-webgl">
+                    <IonIcon icon={alertCircleOutline} aria-hidden="true" />
+                    <p>{MOTIVO_SIN_MAPA}</p>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <div ref={outerRef} style={style}>
             {createPortal(lienzo, anclaRef.current)}
