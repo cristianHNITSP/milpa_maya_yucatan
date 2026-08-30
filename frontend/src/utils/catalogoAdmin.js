@@ -43,9 +43,12 @@ const RECURSOS = {
     tuberias: { base: '/api/catalogo', campo: 'tuberias', ciclo: true, activo: false, versiones: true },
     cultivos: { base: '/api/parcelas', campo: 'cultivos', ciclo: true, activo: true, versiones: false },
     'metodos-riego': { base: '/api/parcelas', campo: 'metodos_riego', ciclo: true, activo: true, versiones: false },
-    // Los parámetros de ingeniería no se crean, no se borran y no se
-    // desactivan: la clave es la que busca el motor y las filas las estrena
-    // una migración junto al código que las lee. Solo se edita el valor.
+    // Los parámetros de ingeniería SÍ tienen alta y baja (ver
+    // backend/app/calculos/routes.py::crear_parametro/eliminar_parametro),
+    // pero sin papelera: no hay `deleted_at` en la tabla. `ciclo: false` es
+    // literal — no hay vista de "Eliminados" a la que ir, porque el borrado
+    // ya es el final. Ni `activo` (no se retira sin eliminar) ni `versiones`
+    // (no hay enlaces de compra que archivar).
     parametros: { base: '/api/calculos', campo: 'parametros', ciclo: false, activo: false, versiones: false },
 };
 
@@ -53,9 +56,10 @@ const RECURSOS = {
  *  ofrecer un botón que el backend va a rechazar. */
 export const tieneCicloDeBaja = (recurso) => Boolean(RECURSOS[recurso]?.ciclo);
 
-/** ¿Se pueden crear filas nuevas desde la pantalla? Los parámetros no:
- *  cada uno lo estrena una migración con el código que lo consume. */
-export const sePuedeCrear = (recurso) => recurso !== 'parametros';
+/** ¿Se pueden crear filas nuevas desde la pantalla? Los cinco recursos ya
+ *  pueden — parámetros incluido, para escenarios/claves que la migración
+ *  todavía no sembró. */
+export const sePuedeCrear = () => true;
 
 /** ¿Se puede retirar sin eliminar? Solo los catálogos agronómicos. */
 export const sePuedeDesactivar = (recurso) => Boolean(RECURSOS[recurso]?.activo);

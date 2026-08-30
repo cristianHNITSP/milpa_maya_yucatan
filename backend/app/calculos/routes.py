@@ -33,7 +33,7 @@ from app.auth.models import Usuario
 from app.calculos.brain import dimensionar_proyecto
 from app.calculos.models import ProyectoDimensionamiento, ResultadoCalculo
 from app.calculos.contraste import contrastar
-from app.calculos.modelos_parametro import ParametroIngenieria
+from app.calculos.modelos_parametro import ESCENARIOS, ParametroIngenieria
 from app.calculos.queries import obtener_clima_municipio, obtener_profundidad_pozo
 from app.catalogo.models import Bomba, Controlador, PanelSolar
 from app.common.decorators import NIVEL_ADMIN, investigador_required
@@ -901,6 +901,64 @@ def listar_parametros():
         return safe_500("listar_parametros")
 
 
+@calculos_bp.post("/parametros")
+@jwt_required()
+@investigador_required
+def crear_parametro():
+    """Alta de un parámetro nuevo — para un escenario que todavía no tiene
+    esa clave sembrada (una migración vieja, o un parámetro adicional que
+    se quiera exponer al cálculo sin esperar a la siguiente).
+
+    `clave` y `escenario` SÍ se fijan aquí, a diferencia de PATCH —editar—,
+    donde son la identidad de la fila y no se tocan (ver el porqué en ese
+    endpoint): crear es precisamente el momento en que esa identidad nace.
+
+    `escenario` queda limitado a los dos que el motor conoce (`ESCENARIOS`):
+    `calculos/parametros.py::cargar` solo consulta esos dos, así que crear
+    uno con cualquier otro nombre sería una fila muerta con apariencia de
+    dato real — nadie la leería nunca, y tampoco daría error al guardarla.
+    """
+    datos = request.get_json(silent=True) or {}
+    clave = (datos.get("clave") or "").strip()
+    escenario = (datos.get("escenario") or "").strip()
+    if not clave:
+        return jsonify({"error": "Falta la clave"}), 400
+    if escenario not in ESCENARIOS:
+        return jsonify({"error": f"El escenario tiene que ser uno de: {', '.join(ESCENARIOS)}"}), 400
+    try:
+        valor = float(datos.get("valor"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "El valor tiene que ser un número"}), 400
+
+    if ParametroIngenieria.query.filter_by(clave=clave, escenario=escenario).first():
+        return jsonify({
+            "error": f"Ya existe '{clave}' para el escenario '{escenario}'. Edítalo en vez de crear otro.",
+        }), 409
+
+    unidad = (datos.get("unidad") or "").strip()[:20] or None
+    # Misma validación que ya aplica PATCH: una fracción fuera de 0–1
+    # produce una propuesta sin sentido, y en silencio.
+    if unidad == "fracción" and not (0.0 <= valor <= 1.0):
+        return jsonify({"error": "Una fracción va entre 0 y 1"}), 400
+    if unidad == "m" and not (0.0 <= valor <= 500.0):
+        return jsonify({"error": "Una carga en metros va entre 0 y 500"}), 400
+
+    parametro = ParametroIngenieria(
+        clave=clave, escenario=escenario, valor=valor, unidad=unidad,
+        fuente=(datos.get("fuente") or "").strip()[:200] or None,
+        descripcion=(datos.get("descripcion") or "").strip() or None,
+    )
+    db.session.add(parametro)
+    db.session.flush()
+    log_accion(
+        accion="PARAMETRO_CREAR", tabla_afectada="calculos.parametro",
+        registro_id=parametro.id, usuario_id=int(get_jwt_identity()),
+        datos_despues=parametro.to_dict(),
+    )
+    db.session.commit()
+    return jsonify({"parametro": parametro.to_dict()}), 201
+
+
 @calculos_bp.patch("/parametros/<int:parametro_id>")
 @jwt_required()
 @investigador_required
@@ -937,6 +995,9 @@ def editar_parametro(parametro_id: int):
     if "fuente" in datos:
         parametro.fuente = (datos["fuente"] or "").strip()[:200] or None
 
+    if "descripcion" in datos:
+        parametro.descripcion = (datos["descripcion"] or "").strip() or None
+
     log_accion(
         accion="PARAMETRO_EDITAR", tabla_afectada="calculos.parametro",
         registro_id=parametro.id, usuario_id=int(get_jwt_identity()),
@@ -944,6 +1005,52 @@ def editar_parametro(parametro_id: int):
     )
     db.session.commit()
     return jsonify({"parametro": parametro.to_dict()}), 200
+
+
+def _eliminar_parametro(parametro_id: int, *, actor_id: int) -> None:
+    """Borrado directo, sin papelera: esta tabla no tiene `deleted_at` — no
+    hace falta uno. Si la clave borrada es de las que el motor SÍ lee,
+    `calculos/parametros.py::cargar` cae sola al valor de respaldo (el
+    mismo que siembra la migración) en cuanto la fila desaparece; si es una
+    clave que nadie consume, el borrado no cambia nada del cálculo. Es la
+    misma razón por la que esta tabla nunca necesitó restaurar/permanente
+    como el resto del catálogo: el respaldo YA es la red de seguridad.
+
+    Aparte del endpoint por-id para que el borrado MASIVO (ver
+    `eliminar_parametros_varios`) reutilice esta misma función."""
+    parametro = db.session.get(ParametroIngenieria, parametro_id)
+    if parametro is None:
+        raise ErrorFila("Parámetro no encontrado", 404)
+
+    log_accion(
+        accion="PARAMETRO_ELIMINAR", tabla_afectada="calculos.parametro",
+        registro_id=parametro.id, usuario_id=actor_id, datos_antes=parametro.to_dict(),
+    )
+    db.session.delete(parametro)
+
+
+@calculos_bp.delete("/parametros/<int:parametro_id>")
+@jwt_required()
+@investigador_required
+def eliminar_parametro(parametro_id: int):
+    try:
+        _eliminar_parametro(parametro_id, actor_id=int(get_jwt_identity()))
+    except ErrorFila as exc:
+        return jsonify({"error": str(exc)}), exc.status
+    db.session.commit()
+    return jsonify({"message": "Parámetro eliminado"}), 200
+
+
+@calculos_bp.post("/parametros/eliminar-varios")
+@jwt_required()
+@investigador_required
+def eliminar_parametros_varios():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Falta la lista de ids"}), 400
+    actor_id = int(get_jwt_identity())
+    resultado = ejecutar_masivo(ids, lambda i: _eliminar_parametro(i, actor_id=actor_id))
+    return jsonify(resultado), 200
 
 
 @calculos_bp.get("/contraste-et0")

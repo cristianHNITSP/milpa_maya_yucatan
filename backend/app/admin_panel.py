@@ -50,6 +50,7 @@ from wtforms.validators import Optional as WtfOptional
 from flask_wtf import CSRFProtect
 
 from app import db
+from app.calculos.modelos_parametro import ESCENARIOS
 from app.common.decorators import NIVEL_ADMIN
 
 
@@ -714,28 +715,65 @@ class ParametroAdminView(_AccesoMixin, ModelView):
 
     Aquí se toca el resultado del dimensionamiento de todo el sistema, así
     que la pantalla enseña de dónde salió cada valor y a qué escenario
-    pertenece. `clave` y `escenario` NO se editan: son la identidad de la
-    fila, y renombrar una clave dejaría al motor buscando algo que ya no
-    existe y cayendo al respaldo sin avisar. Por eso tampoco se crean ni se
-    borran filas desde aquí — un parámetro nuevo lo estrena una migración,
-    junto al código que lo lee.
+    pertenece.
 
-    La API equivalente es GET/PATCH /api/calculos/parametros, que además
-    valida los rangos; esta vista es el respaldo de siempre.
+    CRUD completo, con la misma regla que ya aplica
+    POST/DELETE /api/calculos/parametros:
+
+      · Crear pide `clave` y `escenario` — ESE es el único momento en que
+        esa identidad nace. `escenario` es un desplegable cerrado a los dos
+        que el motor conoce (`ESCENARIOS`, ver
+        `calculos/modelos_parametro.py`): cualquier otro texto no lo
+        consultaría nunca `calculos/parametros.py::cargar`, y crear uno así
+        sería una fila muerta con apariencia de dato real.
+      · Editar NO deja tocar `clave` ni `escenario` (`form_edit_rules`):
+        son la identidad de la fila, y renombrar una desde aquí dejaría al
+        motor buscando algo que ya no existe y cayendo al respaldo sin
+        avisar.
+      · Borrar no necesita papelera ni permanente: esta tabla no tiene
+        `deleted_at`. Si la clave borrada es de las que el motor SÍ lee, el
+        respaldo de `cargar()` la cubre sola en cuanto la fila desaparece
+        —la misma red de seguridad que ya usa GET /api/calculos/parametros
+        cuando la migración todavía no sembró algo—; si es una clave que
+        nadie consume, el borrado no cambia nada del cálculo.
+
+    La API equivalente es GET/POST/PATCH/DELETE /api/calculos/parametros,
+    que además valida los rangos (una fracción entre 0 y 1, una carga en
+    metros entre 0 y 500); esta vista es el respaldo de siempre.
     """
-    can_create = False
-    can_delete = False
+    can_create = True
+    can_delete = True
     column_list = ["clave", "escenario", "valor", "unidad", "fuente", "actualizado_en"]
     column_searchable_list = ["clave", "fuente"]
     column_filters = ["escenario", "clave"]
     column_default_sort = [("clave", False), ("escenario", False)]
-    form_columns = ["valor", "fuente", "descripcion"]
+    # Reglas DISTINTAS para crear y editar — no un solo `form_columns`—
+    # porque son las únicas dos que no coinciden: `clave`/`escenario` se
+    # fijan al nacer la fila y ya no se tocan.
+    form_create_rules = ["clave", "escenario", "valor", "unidad", "fuente", "descripcion"]
+    form_edit_rules = ["valor", "fuente", "descripcion"]
+    # Desplegable cerrado, no una caja de texto libre — mismo motivo que la
+    # validación de la API (`escenario not in ESCENARIOS` → 400).
+    form_choices = {"escenario": [(e, e) for e in ESCENARIOS]}
     column_descriptions = {
         "escenario": "neutro = el prudente, el que usa la app. "
                      "estudio = los supuestos del informe de Valladolid.",
         "fuente": "De dónde sale el número. No es adorno: es lo que permite "
                   "discutirlo.",
     }
+
+    def on_model_change(self, form, model, is_created):
+        # Mismo 409 que ya da la API: (clave, escenario) es la identidad de
+        # la fila, y sin este guard Flask-Admin dejaría crear dos filas
+        # para el mismo par — `cargar()` se quedaría con la que la consulta
+        # de SQLAlchemy devolviera primero, sin avisar de que hay otra.
+        if is_created:
+            from app.calculos.modelos_parametro import ParametroIngenieria as _Parametro
+            if _Parametro.query.filter_by(clave=model.clave, escenario=model.escenario).first():
+                from wtforms.validators import ValidationError
+                raise ValidationError(
+                    f"Ya existe '{model.clave}' para el escenario '{model.escenario}'.")
+        return super().on_model_change(form, model, is_created)
 
 
 def init_admin_panel(app):

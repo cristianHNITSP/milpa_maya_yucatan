@@ -1,0 +1,77 @@
+"""El equipo del mapa es un CIRCUITO, no cuatro figuras sueltas.
+
+Un sistema de bombeo solar es una cadena: los módulos alimentan al
+controlador, el controlador manda a la bomba y la bomba empuja el agua al
+terreno. En el mapa se veía como un montón junto a una esquina —piezas
+amontonadas a metro y medio y sin nada que dijera cómo se relacionan—, así
+que lo que se fija aquí es que salgan TODAS las piezas, separadas, y sus
+conexiones.
+"""
+from app.calculos.trazado import sprites_equipo
+from app.parcelas.models import Parcela
+
+SELECCION = {"bomba": {"modelo": "B"}, "controlador": {"modelo": "C"}}
+PANEL = {"ancho_mm": 1100, "marca": "M", "potencia_w": 550}
+
+
+def _tipos(fc):
+    from collections import Counter
+    return Counter(f["properties"]["tipo"] for f in fc["features"])
+
+
+def _parcela(app):
+    with app.app_context():
+        return Parcela.query.filter(Parcela.deleted_at.is_(None)).first()
+
+
+def test_dos_paneles_se_dibujan_dos(app):
+    """Si el cálculo pide dos módulos, se ven dos.
+
+    Uno solo representando al conjunto deja al agricultor sin saber cuántos
+    tiene que comprar ni cuánto sitio necesita.
+    """
+    with app.app_context():
+        p = Parcela.query.filter(Parcela.deleted_at.is_(None)).first()
+        if p is None:
+            return
+        fc = sprites_equipo(p, SELECCION, 2, PANEL)
+        assert fc is not None
+        assert _tipos(fc)["panel"] == 2
+
+
+def test_el_circuito_esta_completo(app):
+    """Cada módulo al controlador, el controlador a la bomba, la bomba al terreno."""
+    with app.app_context():
+        p = Parcela.query.filter(Parcela.deleted_at.is_(None)).first()
+        if p is None:
+            return
+        t = _tipos(sprites_equipo(p, SELECCION, 2, PANEL))
+        assert t["cable_cc"] == 2, "un cable por módulo hasta el controlador"
+        assert t["cable_bomba"] == 1
+        assert t["tuberia"] == 1, "sin esto, la bomba no va conectada a nada"
+
+
+def test_las_piezas_no_se_amontonan(app):
+    """Separadas de verdad sobre el terreno, no a metro y medio.
+
+    Iban tan juntas que en el mapa se leían como una sola mancha. Estas
+    distancias son las de una instalación real: el arreglo se aparta del pozo
+    para que no le den sombra el brocal y la caseta.
+    """
+    import math
+    with app.app_context():
+        p = Parcela.query.filter(Parcela.deleted_at.is_(None)).first()
+        if p is None:
+            return
+        fc = sprites_equipo(p, SELECCION, 2, PANEL)
+        puntos = {f["properties"]["tipo"]: f["geometry"]["coordinates"]
+                  for f in fc["features"]
+                  if f["geometry"]["type"] == "Point"}
+        bomba, panel = puntos["bomba"], puntos["panel"]
+        lat = bomba[1]
+        # Metros aproximados entre la bomba y el arreglo.
+        m_lng = 111412.84 * math.cos(math.radians(lat))
+        distancia = abs(panel[0] - bomba[0]) * m_lng
+        assert distancia > 5, (
+            f"el arreglo está a {distancia:.1f} m del pozo: se amontonan"
+        )

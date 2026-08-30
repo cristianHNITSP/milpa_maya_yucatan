@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
     IonList, IonListHeader, IonLabel, IonItem, IonNote, IonIcon,
-    IonButton, IonSpinner, IonSelect, IonSelectOption, IonText, IonBadge,
+    IonButton, IonSpinner, IonSelect, IonSelectOption,
 } from '@ionic/react';
 import { waterOutline, bulbOutline, checkmarkCircleOutline } from 'ionicons/icons';
 import { avisoOk, avisoError } from '../utils/avisos';
+import AjusteAsentado from './AjusteAsentado';
 import { actualizarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 
@@ -47,7 +48,9 @@ import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
  * Sin sugerencia en el catálogo (NULL) no se dice nada: inventar una
  * recomendación agronómica sería peor que callar.
  */
-const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado }) => {
+const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado, asentado = false }) => {
+    // Ver components/AjusteAsentado.jsx.
+    const [abierto, setAbierto] = useState(false);
     const [metodosRiego, setMetodosRiego] = useState(
         () => obtenerCatalogos().metodosRiego);
     const [porCultivo, setPorCultivo] = useState({});
@@ -143,18 +146,41 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado }) => {
         (c) => porCultivo[String(c.cultivo_id)] ?? metodoParcelaId));
     const esMixta = usados.size > 1;
 
+    const bloqueado = asentado && !abierto;
+
+    // Lo decidido, en una frase. Bloquear un campo sin decir qué valor tiene
+    // dentro solo estorba: hay que poder leerlo sin desbloquear nada.
+    const resumenElegido = esMixta
+        ? cultivos
+            .map((c) => `${c.nombre}: `
+                + nombreMetodo(porCultivo[String(c.cultivo_id)] ?? metodoParcelaId)
+                    .toLowerCase())
+            .join(' · ')
+        : `Todo por ${nombreMetodoParcela}`;
+
     return (
         <IonList inset>
             <IonListHeader>
                 <IonLabel>Riego por cultivo</IonLabel>
             </IonListHeader>
 
+            {bloqueado && (
+                <AjusteAsentado
+                    resumen={<h3>{resumenElegido}</h3>}
+                    onAbrir={() => setAbierto(true)}
+                />
+            )}
+
             <IonItem lines="none">
                 <IonLabel className="ion-text-wrap">
                     <IonNote>
-                        Cada cultivo puede regarse distinto sin dejar de ser un
-                        solo sistema: los turnos de riego no mezclan método, así
-                        que la bomba entrega la presión que toca en cada uno.
+                        Tu parcela se riega por{' '}
+                        <strong>{nombreMetodoParcela}</strong>. Aquí puedes
+                        poner otro método a un cultivo concreto —el maíz por
+                        aspersión y la calabaza por goteo, por ejemplo— sin
+                        dejar de ser un solo sistema: se riega por turnos y
+                        cada turno usa un método, así que la bomba entrega la
+                        presión que toca en cada uno.
                         {esMixta && ' Regar por turnos separados tarda más.'}
                     </IonNote>
                 </IonLabel>
@@ -184,17 +210,24 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado }) => {
                         <IonSelect
                             label={c.nombre}
                             labelPlacement="stacked"
-                            /* El valor nulo NO es "sin riego": es "el de la
-                               parcela". El placeholder tiene que decirlo o
-                               parece un campo sin llenar. */
-                            placeholder={`Como la parcela (${nombreMetodo(metodoParcelaId)})`}
+                            disabled={bloqueado}
+                            /* El valor nulo NO es "sin riego": es "el mismo
+                               que el resto de la parcela".
+
+                               Decía "Como la parcela (Goteo)", y así no se
+                               entiende: parece que "la parcela" sea una
+                               opción más y el paréntesis, una aclaración de
+                               qué es. Se dice entero — "El mismo de la
+                               parcela: goteo" — que es una frase, no una
+                               etiqueta con una nota al margen. */
+                            placeholder={`El mismo de la parcela: ${nombreMetodoParcela}`}
                             value={elegido}
                             onIonChange={(e) => setPorCultivo((p) => ({
                                 ...p, [clave]: e.detail.value,
                             }))}
                         >
                             <IonSelectOption value={null}>
-                                Como la parcela ({nombreMetodo(metodoParcelaId)})
+                                El mismo de la parcela: {nombreMetodoParcela}
                             </IonSelectOption>
                             {metodosRiego.map((m) => (
                                 <IonSelectOption key={m.id} value={m.id}>
@@ -223,16 +256,18 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado }) => {
                 </IonItem>
             )}
 
-            <IonItem lines="none">
-                <IonButton
-                    slot="end"
-                    size="small"
-                    disabled={!hayCambio || guardando}
-                    onClick={guardar}
-                >
-                    {guardando ? <IonSpinner name="dots" /> : 'Guardar'}
-                </IonButton>
-            </IonItem>
+            {!bloqueado && (
+                <IonItem lines="none">
+                    <IonButton
+                        slot="end"
+                        size="small"
+                        disabled={!hayCambio || guardando}
+                        onClick={guardar}
+                    >
+                        {guardando ? <IonSpinner name="dots" /> : 'Guardar'}
+                    </IonButton>
+                </IonItem>
+            )}
         </IonList>
     );
 };

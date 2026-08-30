@@ -9,7 +9,7 @@ import { fuentePmtilesLocal, fuentePmtilesCombo, fuentePmtilesRemota, registrarP
 import {
     registrarSpritesRiego, quitarSpritesRiego,
 } from '../utils/spritesRiego';
-import { COLORES_SECTOR, RIEGO_HALO } from './graficas/paleta';
+import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
 import { edificiosUrl, callesUrl, aguaUrl, humedalUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
 import { registrarProtocoloHibrido, HYBRID_DEM_TILES } from '../utils/relieveHybrid';
 import { registrarProtocoloDoselColor, doselColorTiles } from '../utils/dosel';
@@ -3093,7 +3093,9 @@ const MapView = ({
         const map = mapRef.current;
         if (!map) return;
 
-        const IDS = ['riego-lineas-halo', 'riego-lineas', 'riego-gotas', 'riego-emisores-lejos',
+        const IDS = ['riego-lineas-halo', 'riego-lineas',
+                     'riego-cableado', 'riego-tuberia',
+                     'riego-gotas-lejos', 'riego-gotas', 'riego-emisores-lejos',
                      'riego-emisores', 'riego-equipo'];
         const quitar = () => {
             // El mapa puede haberse ido ya (contexto WebGL perdido, desmontaje):
@@ -3163,33 +3165,67 @@ const MapView = ({
                     'line-opacity': 0.92,
                 },
             });
+            // ── Los goteros, en DOS estados ────────────────────────────
+            //
+            // Igual que los aspersores, y por lo mismo. Antes era UNA capa
+            // con las gotas repartidas cada 58 px de pantalla: de lejos
+            // salían decenas amontonadas sobre cada cinta —"superpuestos a
+            // varias capas"— y de cerca seguían a una separación de
+            // pantalla que no tiene nada que ver con dónde están los
+            // goteros de verdad.
+            //
+            //   LEJOS  hasta z18: UNA gota por cinta, en el centro de la
+            //          línea (`line-center`). Lo que se lee ahí es "esta
+            //          tira se riega por goteo", no cuántos emisores hay.
+            //   CERCA  desde z18: TODOS los goteros, a su DISTANCIA REAL.
+            //
+            // La distancia real se consigue haciendo que `symbol-spacing`
+            // —que va en píxeles— siga la escala del mapa: a cada zoom se
+            // pone los píxeles que mide sobre el terreno la separación
+            // entre goteros. Así al acercarse se separan como se separan
+            // en el campo, en vez de quedarse a un punteado fijo.
             map.addLayer({
-                id: 'riego-gotas', type: 'symbol', source: 'riego-trazado',
+                id: 'riego-gotas-lejos', type: 'symbol', source: 'riego-trazado',
+                maxzoom: 18,
                 filter: ['==', ['geometry-type'], 'LineString'],
                 layout: {
                     'icon-image': 'riego-cinta',
-                    // A lo largo de la cinta y cada 40 px de PANTALLA: así se
-                    // ven las mismas gotas de cerca y de lejos, en vez de un
-                    // borrón al alejarse.
-                    'symbol-placement': 'line',
-                    // Más separadas y más grandes. A 40 px y 0.35 eran un
-                    // punteado que no se leía como gotas: en la parcela
-                    // parecía suciedad de la foto.
-                    'symbol-spacing': 58,
+                    // UNA por línea, en su centro.
+                    'symbol-placement': 'line-center',
                     'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  14, 0.45, 18, 0.9],
+                                  14, 0.7, 18, 1.1],
                     'icon-allow-overlap': false,
-                    // DE PIE, no tumbadas sobre el terreno.
-                    //
-                    // Sin esto el sprite se plancha con el suelo y en un
-                    // mapa inclinado se ve de canto: un puñado de manchas
-                    // aplastadas que no se leen como gotas. Con la
-                    // alineación al viewport encara siempre a la cámara,
-                    // como un cartel plantado en el campo.
+                    'icon-padding': 12,
                     'icon-pitch-alignment': 'viewport',
                     'icon-rotation-alignment': 'viewport',
-                    // Se apoya SOBRE la línea en vez de partirla por la
-                    // mitad.
+                    'icon-anchor': 'bottom',
+                },
+                paint: { 'icon-color': COLOR_SECTOR },
+            });
+            map.addLayer({
+                id: 'riego-gotas', type: 'symbol', source: 'riego-trazado',
+                minzoom: 18,
+                filter: ['==', ['geometry-type'], 'LineString'],
+                layout: {
+                    'icon-image': 'riego-cinta',
+                    'symbol-placement': 'line',
+                    // Los píxeles que mide sobre el suelo la separación
+                    // entre goteros, a cada zoom. Los pasos salen de que
+                    // el tamaño de un píxel se DUPLICA por cada nivel de
+                    // zoom: basta con dar dos y dejar que interpole.
+                    'symbol-spacing': ['interpolate', ['exponential', 2],
+                                       ['zoom'], 18, 18, 22, 288],
+                    // Grandes y sin esconderse: aquí se está mirando dónde
+                    // cae cada gotero.
+                    'icon-size': ['interpolate', ['linear'], ['zoom'],
+                                  18, 1.0, 21, 1.8],
+                    'icon-allow-overlap': true,
+                    'icon-ignore-placement': true,
+                    // DE PIE, no tumbadas sobre el terreno: sin esto el
+                    // sprite se plancha con el suelo y en un mapa
+                    // inclinado se ve de canto.
+                    'icon-pitch-alignment': 'viewport',
+                    'icon-rotation-alignment': 'viewport',
                     'icon-anchor': 'bottom',
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
@@ -3246,8 +3282,51 @@ const MapView = ({
                 },
                 paint: { 'icon-color': COLOR_SECTOR },
             });
+            // ── El circuito, no cuatro dibujos sueltos ─────────────────
+            //
+            // Un sistema de bombeo solar es una cadena: los módulos
+            // alimentan al controlador, el controlador manda a la bomba y
+            // la bomba empuja el agua al terreno. Sin estas líneas había
+            // cuatro figuras junto a una esquina y nada que dijera cómo se
+            // relacionan.
+            //
+            // Las posiciones las manda el backend con la geometría (ver
+            // calculos/trazado.py::sprites_equipo): dibujarlas aquí sería
+            // repetir el reparto de las piezas y que las dos copias se
+            // separaran con el primer cambio.
+            map.addLayer({
+                id: 'riego-tuberia', type: 'line', source: 'riego-equipo-src',
+                filter: ['==', ['get', 'tipo'], 'tuberia'],
+                paint: {
+                    // El agua: más gruesa que el cable, porque es lo que
+                    // hay que enterrar y lo que se compra por metro.
+                    'line-color': RIEGO_AGUA,
+                    'line-width': ['interpolate', ['linear'], ['zoom'],
+                                   14, 2.0, 19, 5.0],
+                    'line-opacity': 0.95,
+                },
+            });
+            map.addLayer({
+                id: 'riego-cableado', type: 'line', source: 'riego-equipo-src',
+                filter: ['in', ['get', 'tipo'],
+                         ['literal', ['cable_cc', 'cable_bomba']]],
+                paint: {
+                    'line-color': RIEGO_TINTA,
+                    'line-width': ['interpolate', ['linear'], ['zoom'],
+                                   14, 1.2, 19, 2.6],
+                    // Discontinua: es corriente, no agua. Que se
+                    // distingan de un vistazo importa — una se entierra en
+                    // zanja y la otra va por bandeja.
+                    'line-dasharray': [2, 1.6],
+                    'line-opacity': 0.9,
+                },
+            });
             map.addLayer({
                 id: 'riego-equipo', type: 'symbol', source: 'riego-equipo-src',
+                // Solo las PIEZAS: las conexiones son líneas y ya las
+                // pintan las dos capas de arriba. Sin este filtro, cada
+                // cable pedía una imagen 'riego-cable_cc' que no existe.
+                filter: ['==', ['geometry-type'], 'Point'],
                 layout: {
                     'icon-image': ['concat', 'riego-', ['get', 'tipo']],
                     // El equipo es lo MÁS grande del mapa: son las piezas
@@ -3279,6 +3358,36 @@ const MapView = ({
         };
 
         cuandoEstiloUsable(map, pintar);
+
+        // ── Que la animación NO se pare ────────────────────────────────
+        //
+        // Los sprites animados devuelven `true` desde `render()`, y con eso
+        // MapLibre repinta y los vuelve a llamar: la animación se sostiene
+        // a sí misma. Pero solo llama a `render()` de una imagen que se
+        // esté USANDO en ese fotograma, y al mover la cámara o cambiar el
+        // zoom hay fotogramas en los que el emplazamiento de símbolos se
+        // rehace y ninguna la pide. Ahí se rompe la cadena: nadie devuelve
+        // `true`, nadie pide otro fotograma, y las gotas y los aspersores
+        // se quedan congelados hasta que otro evento fuerce un repintado —
+        // que es exactamente lo que se veía, "se detiene si muevo ángulo o
+        // zoom y luego vuelve".
+        //
+        // El bucle se sostiene desde fuera mientras haya riego en el mapa.
+        // Con `prefers-reduced-motion` no se arranca: ahí los sprites se
+        // quedan en su primer fotograma a propósito y repintar sería gasto
+        // puro.
+        let vivo = true;
+        let latido = 0;
+        const quieto = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (!quieto) {
+            const tic = () => {
+                if (!vivo || !mapaVivo(map)) return;
+                map.triggerRepaint();
+                latido = requestAnimationFrame(tic);
+            };
+            latido = requestAnimationFrame(tic);
+        }
+
         // SIN limpieza de sprites aquí. La había, y era la causa de que la
         // bomba y los paneles no salieran:
         //
@@ -3293,6 +3402,7 @@ const MapView = ({
         // y una capa `symbol` sin su imagen no dibuja NADA ni se queja. Los
         // sprites se registran por estilo y solo se retiran al desmontar,
         // que es lo que hace el efecto de abajo.
+        return () => { vivo = false; cancelAnimationFrame(latido); };
     }, [trazadoRiego]);
 
     // Los sprites viven mientras viva el mapa. Ver la nota de arriba.
