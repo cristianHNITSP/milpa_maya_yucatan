@@ -163,9 +163,23 @@ html.md ion-button {
     font-weight: 600;
 }
 
-/* El FAB de MD3 NO es un círculo: es un cuadrado de esquinas redondeadas. */
+/* ── El FAB, como lo trae Ionic ──────────────────────────────────────────────
+   Aquí había un `--border-radius: var(--radius-md)` para seguir a MD3, que
+   efectivamente especifica el FAB como cuadrado de esquinas redondeadas y no
+   como círculo. La intención era correcta; el número, no: `--radius-md` son
+   12 px, y 12 px sobre un botón de 56 px dan un cuadrado demasiado cerrado —
+   deja de leerse como el botón flotante de la plataforma y pasa por un botón
+   cualquiera puesto a mano. Reportado tal cual: "no parece un FAB de Ionic
+   nativo, parece uno propio".
+
+   Se quita la anulación y manda el `--border-radius: 50%` que Ionic ya trae
+   para `md`. Lo único que se conserva es la sombra, que sí es del sistema de
+   elevación de la app y no cambia la forma.
+
+   Solo afecta al FAB de Mis Parcelas: los del mapa se aplanan aparte con su
+   propio `--border-radius: 0` (`.map-fab-stack` en MapView.css), y son los
+   únicos otros de la aplicación. */
 html.md ion-fab-button {
-    --border-radius: var(--radius-md);
     --box-shadow: var(--shadow-md);
 }
 

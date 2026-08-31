@@ -412,7 +412,7 @@ const MecateCard = ({
                         <IonItem lines="none" className="ion-no-padding">
                             <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
                             <IonLabel className="ion-text-wrap">
-                                <IonText color="warning">Hay que volver a dimensionar</IonText>
+                                <IonText color="warning">Hay que volver a calcular</IonText>
                                 <IonNote> El trazo cambió después de este cálculo.</IonNote>
                             </IonLabel>
                         </IonItem>
@@ -499,7 +499,7 @@ const MecateCard = ({
                         <IonItem lines="none" className="ion-no-padding">
                             <IonIcon slot="start" icon={cashOutline} color="medium" />
                             <IonLabel className="ion-text-wrap">
-                                <IonText color="medium">Falta dimensionar</IonText>
+                                <IonText color="medium">Falta calcular</IonText>
                             </IonLabel>
                             <IonButton slot="end" fill="clear" size="small" onClick={() => setDetalleAbierto(true)}>
                                 Ver detalles

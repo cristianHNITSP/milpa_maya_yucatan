@@ -175,7 +175,21 @@
     position: relative;
     pointer-events: auto;
     width: 100%;
-    background: var(--surface-overlay);
+    /* ── Que se distinga del fondo ───────────────────────────────────────
+       Estaba en `--surface-overlay`, y ese token aquí no separaba nada:
+       `rgba(253,254,249,0.85)` compuesto sobre el fondo de página `#F7F8F2`
+       da `#FCFDF8` — cinco valores de 255 por canal, un 2 %. Sobre el papel
+       era una superficie; en pantalla era el mismo color que la página, y
+       así se reportó ("no se ve como el background, se ve igual").
+       `--surface-solid` no arreglaba nada: `#fdfef9` está a la misma
+       distancia.
+
+       `--tint-primary` es el token con el que la app SÍ tinta superficies
+       —los medallones de icono, los chips— y se despega del fondo en las dos
+       paletas (`#d9e2e0` en claro, `#1b2d32` en oscuro). En alto contraste
+       cae al fondo de página a propósito, y ahí manda la regla de más abajo,
+       que ya pone superficie sólida y borde marcado. */
+    background: var(--tint-primary);
     /* Filo del cristal en vez de un borde dibujado, mismo recurso que la barra
        de pestañas flotante y la barra de guardado del perfil.
 
@@ -187,7 +201,7 @@
        mezcla el filo se quedaba en un 12 % invisible justo en el modo que
        existe para que se vea. La geometría no cambia: sigue siendo el mismo
        filo interior de 0.5 px. */
-    box-shadow: inset 0 -0.5px 0 0 var(--border-light);
+    box-shadow: inset 0 -0.5px 0 0 var(--border);
     padding: 0.7rem 0;
 }
 

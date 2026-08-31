@@ -23,7 +23,7 @@ const AjusteAsentado = ({ resumen, onAbrir }) => {
     const abrir = () => presentAlert({
         header: 'Cambiar un dato del cálculo',
         message: 'La propuesta que tienes se hizo con el valor de ahora. Si lo '
-            + 'cambias, deja de valer y hay que volver a dimensionar.',
+            + 'cambias, deja de valer y hay que volver a calcular.',
         buttons: [
             { text: 'Dejarlo como está', role: 'cancel' },
             { text: 'Cambiarlo', handler: onAbrir },

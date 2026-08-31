@@ -363,8 +363,8 @@ const MapPage = () => {
                     presentToast({
                         message: perdidos > 0
                             ? `Trazo actualizado. ${perdidos} mecate${perdidos === 1 ? '' : 's'} `
-                              + 'quedaron fuera y hay que volver a dimensionar.'
-                            : 'Trazo actualizado. Hay que volver a dimensionar.',
+                              + 'quedaron fuera y hay que volver a calcular.'
+                            : 'Trazo actualizado. Hay que volver a calcular.',
                         duration: 4200, position: 'top', color: 'warning', ...AVISO_DESCARTABLE,
                     });
                 }
@@ -383,7 +383,7 @@ const MapPage = () => {
                     ...AVISO_DESCARTABLE,
                     buttons: [
                         ...(idEditada ? [{
-                            text: 'Dimensionar',
+                            text: 'Calcular',
                             role: 'info',
                             handler: () => {
                                 pedirAbrirDetalle(idEditada);
@@ -422,7 +422,7 @@ const MapPage = () => {
                     buttons: [
                         ...(idCreada
                             ? [{
-                                text: 'Dimensionar',
+                                text: 'Calcular',
                                 role: 'info',
                                 handler: () => {
                                     pedirAbrirDetalle(idCreada);
