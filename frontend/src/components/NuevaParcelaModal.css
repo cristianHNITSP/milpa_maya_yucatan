@@ -158,6 +158,14 @@ ion-modal.alta-parcela::part(handle):active {
     overflow: hidden;
 }
 
-.alta-parcela__lista:first-of-type {
+/* Sin margen ARRIBA solo si de verdad abre el paso.
+ *
+ * Estaba como `:first-of-type`, que es la primera lista de su padre — y eso
+ * incluía listas que van a media pantalla, detrás de otro contenido, donde el
+ * hueco superior sí hace falta. Se reportó: "no hay margen arriba en esto".
+ *
+ * `:first-child` pide que no haya NADA antes, que es lo que significa "abre
+ * el paso". */
+.alta-parcela__lista:first-child {
     margin-block-start: 0;
 }

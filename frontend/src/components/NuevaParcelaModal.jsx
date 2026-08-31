@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import {
     IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonContent,
     IonFooter, IonProgressBar,
-    IonList, IonLabel, IonItem, IonInput, IonSelect, IonSelectOption, IonSkeletonText,
+    IonList, IonLabel, IonItem, IonInput, IonSelect, IonSelectOption, IonSkeletonText, IonCheckbox,
     IonNote, IonIcon, IonSpinner, useIonAlert,
 } from '@ionic/react';
 import { resizeOutline, locationOutline, leafOutline } from 'ionicons/icons';
@@ -120,6 +120,9 @@ const NuevaParcelaModal = ({
     const [metodosRiego, setMetodosRiego] = useState(() => obtenerCatalogos().metodosRiego);
     const [cargandoCatalogos, setCargandoCatalogos] = useState(() => obtenerCatalogos().cargando);
     const [metodoRiegoId, setMetodoRiegoId] = useState(null);
+    // Si toda la parcela se riega igual. Es un ATAJO, no el punto de partida:
+    // lo normal es decidir cultivo por cultivo. Ver la casilla del paso 3.
+    const [mismoParaTodos, setMismoParaTodos] = useState(false);
     // Preselecciona "Goteo" apenas el catálogo llega (mismo default de
     // siempre) — dentro del propio callback de suscripción, no en un efecto
     // aparte reaccionando al estado ya guardado (el lint de React marca
@@ -323,11 +326,12 @@ const NuevaParcelaModal = ({
         // El método es obligatorio: de él dependen la presión, los
         // emisores y la cotización entera. En blanco, el cálculo caía al
         // de omisión sin que nadie lo hubiera decidido.
-        // Con el de toda la parcela, o con uno por cada cultivo. Exigía el
-        // primero, y por eso "opcional" no lo era: sin él no se podía
-        // avanzar aunque cada cultivo tuviera el suyo.
+        // Con el atajo de "todos igual" marcado basta el método común; sin
+        // él, cada cultivo necesita el suyo. Exigía siempre el común, y por
+        // eso "opcional" no lo era: no se podía avanzar aunque cada cultivo
+        // tuviera ya su método.
         if (paso === 3) {
-            if (metodoRiegoId != null) return true;
+            if (mismoParaTodos) return metodoRiegoId != null;
             // Los grupos vienen por NOMBRE de cultivo; el reparto se indexa
             // por id, que es lo que guarda `PasoRiegoCultivos`.
             const ids = grupos
@@ -592,37 +596,6 @@ const NuevaParcelaModal = ({
 
                         {paso === 3 && (
                             <>
-                                {/* El método de TODA la parcela: el punto de
-                                    partida del que hereda cada cultivo.
-                                    Estaba en el paso de Datos, que era tarde
-                                    y fuera de sitio — el riego es una entrada
-                                    del cálculo, no un dato administrativo
-                                    como el nombre. */}
-                                <IonList className="alta-parcela__lista">
-                                    <IonItem lines="none">
-                                        {(cargandoCatalogos || metodosRiego.length === 0) ? (
-                                            <IonLabel>
-                                                <IonSkeletonText animated style={{ width: '18%', height: 11, marginBottom: 8 }} />
-                                                <IonSkeletonText animated style={{ width: '55%', height: 17 }} />
-                                            </IonLabel>
-                                        ) : (
-                                            <IonSelect
-                                                label="Riego de toda la parcela (opcional)"
-                                                labelPlacement="stacked"
-                                                placeholder="Solo si todo se riega igual"
-                                                value={metodoRiegoId}
-                                                onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
-                                            >
-                                                {/* La lista sale ENTERA de la base: si
-                                                    mañana se da de alta un método nuevo
-                                                    desde el panel, aparece sin tocar código. */}
-                                                {metodosRiego.map((m) => (
-                                                    <IonSelectOption key={m.id} value={m.id}>{m.nombre}</IonSelectOption>
-                                                ))}
-                                            </IonSelect>
-                                        )}
-                                    </IonItem>
-                                </IonList>
 
                                 {/* SIEMPRE, no solo con método de parcela
                                     elegido.
@@ -637,13 +610,76 @@ const NuevaParcelaModal = ({
                                     repartir". El backend ya lo admite sin él
                                     (metodo_riego_id es opcional en
                                     gis/routes.py). */}
-                                <PasoRiegoCultivos
+                                {/* El reparto por cultivo se oculta con el
+                                    atajo marcado: si todo se riega igual, no
+                                    hay nada que repartir, y dejarlo a la
+                                    vista invita a tocar algo que no va a
+                                    contar. */}
+                                {!mismoParaTodos && <PasoRiegoCultivos
                                     grupos={grupos}
                                     metodoParcelaId={metodoRiegoId}
                                     porCultivo={riegoPorCultivo}
                                     onCambio={(cultivoId, metodo) => setRiegoPorCultivo(
                                         (p) => ({ ...p, [cultivoId]: metodo }))}
-                                />
+                                />}
+
+                                {/* ── El atajo: todo igual ────────────────
+                                    Va DEBAJO del reparto y detrás de una
+                                    casilla, no encima y siempre abierto.
+
+                                    Arriba se leía como el primer paso —"elige
+                                    el riego de la parcela y luego afina"— y
+                                    no lo es: lo normal es decidir cultivo por
+                                    cultivo, y poner el mismo a todos es el
+                                    atajo para cuando da igual. La casilla lo
+                                    dice con todas sus letras en vez de
+                                    dejarlo a la interpretación de un
+                                    "(opcional)" en la etiqueta. */}
+                                <IonList className="alta-parcela__lista">
+                                    <IonItem lines={mismoParaTodos ? 'full' : 'none'}>
+                                        <IonCheckbox
+                                            checked={mismoParaTodos}
+                                            onIonChange={(e) => {
+                                                const marcado = e.detail.checked;
+                                                setMismoParaTodos(marcado);
+                                                // Al desmarcarlo se suelta el
+                                                // método común: si se quedara
+                                                // puesto seguiría mandando por
+                                                // detrás sobre los cultivos
+                                                // que no tienen el suyo.
+                                                if (!marcado) setMetodoRiegoId(null);
+                                            }}
+                                        >
+                                            Regar todos los cultivos igual
+                                        </IonCheckbox>
+                                    </IonItem>
+
+                                    {mismoParaTodos && (
+                                        <IonItem lines="none">
+                                            {(cargandoCatalogos || metodosRiego.length === 0) ? (
+                                                <IonLabel>
+                                                    <IonSkeletonText animated style={{ width: '18%', height: 11, marginBottom: 8 }} />
+                                                    <IonSkeletonText animated style={{ width: '55%', height: 17 }} />
+                                                </IonLabel>
+                                            ) : (
+                                                <IonSelect
+                                                    label="Con qué se riega todo"
+                                                    labelPlacement="stacked"
+                                                    placeholder="Elige el método"
+                                                    value={metodoRiegoId}
+                                                    onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
+                                                >
+                                                    {/* La lista sale ENTERA de la base: si
+                                                        mañana se da de alta un método nuevo
+                                                        desde el panel, aparece sin tocar código. */}
+                                                    {metodosRiego.map((m) => (
+                                                        <IonSelectOption key={m.id} value={m.id}>{m.nombre}</IonSelectOption>
+                                                    ))}
+                                                </IonSelect>
+                                            )}
+                                        </IonItem>
+                                    )}
+                                </IonList>
                             </>
                         )}
                     </div>
