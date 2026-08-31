@@ -184,12 +184,18 @@
        `--surface-solid` no arreglaba nada: `#fdfef9` está a la misma
        distancia.
 
-       `--tint-primary` es el token con el que la app SÍ tinta superficies
-       —los medallones de icono, los chips— y se despega del fondo en las dos
-       paletas (`#d9e2e0` en claro, `#1b2d32` en oscuro). En alto contraste
-       cae al fondo de página a propósito, y ahí manda la regla de más abajo,
-       que ya pone superficie sólida y borde marcado. */
-    background: var(--tint-primary);
+       `--tint-warning` es un token de superficie tintada del sistema, así que
+       no se inventa ningún color, y se despega del fondo en las dos paletas
+       (`#e9e5d5` en claro, `#2f3124` en oscuro; la paleta `deep` tiene el
+       suyo). Se eligió el CÁLIDO sobre `--tint-primary`: este aviso pide algo
+       —tu ubicación—, y el gris-verdoso frío del tinte primario quedaba
+       apagado contra el fondo y además competía con el azul del propio botón
+       "Usar mi ubicación", que es lo que sí debe destacar.
+
+       En alto contraste el token cae al fondo de página a propósito, y ahí
+       manda la regla de más abajo, que ya pone superficie sólida y borde
+       marcado. */
+    background: var(--tint-warning);
     /* Filo del cristal en vez de un borde dibujado, mismo recurso que la barra
        de pestañas flotante y la barra de guardado del perfil.
 
