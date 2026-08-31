@@ -60,13 +60,22 @@ def _pedir(url: str, token: str | None = None, datos: bytes | None = None) -> tu
         cabeceras["Content-Type"] = "application/x-www-form-urlencoded"
     req = urllib.request.Request(url, data=datos, headers=cabeceras)
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        # Las tres llamadas a `_pedir` construyen `url` sobre el literal fijo
+        # `API = "https://api.mercadolibre.com"`; lo único dinámico (item_id,
+        # la búsqueda) va DESPUÉS de ese prefijo —como segmento de ruta o
+        # como query ya escapada con `urllib.parse.quote`— nunca puede
+        # sustituir el esquema ni el dominio.
+        with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310
             return json.loads(resp.read().decode()), None
     except urllib.error.HTTPError as e:
         cuerpo = ""
         try:
             cuerpo = e.read().decode()[:200]
-        except Exception:
+        # best-effort: si ni siquiera se puede leer el cuerpo del error
+        # (conexión ya cerrada, lo que sea), se sigue con `cuerpo` vacío. Es
+        # un adorno del mensaje de log, no algo de lo que dependa el
+        # resultado — `error` ya se devuelve igual dos líneas más abajo.
+        except Exception:  # nosec B110
             pass
         return None, f"HTTP {e.code} de Mercado Libre: {cuerpo}"
     except Exception as e:  # red, timeout, JSON inválido

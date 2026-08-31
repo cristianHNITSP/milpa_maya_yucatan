@@ -317,7 +317,14 @@ def _auditoria(ambito, pagina):
     conteos = {}
     for clave in AMBITOS_AUDITORIA:
         cond, params = _condicion_ambito(clave)
-        fila = _filas("SELECT count(*) AS n FROM audit.auditoria a WHERE TRUE" + cond, **params)
+        # `cond` no interpola valores: es SINTAXIS SQL fija ("AND (a.accion
+        # LIKE :amb0 OR ...)") que sale de _condicion_ambito(), que arma solo
+        # placeholders sobre un diccionario cerrado (AMBITOS_AUDITORIA);
+        # `clave` únicamente elige una LLAVE de ahí, nunca se mete en la
+        # cadena. Los valores de verdad van parametrizados en `params`, vía
+        # `text(sql)` + bind params (ver _filas). Nada de lo que llega de la
+        # query string acaba dentro del SQL como texto.
+        fila = _filas("SELECT count(*) AS n FROM audit.auditoria a WHERE TRUE" + cond, **params)  # nosec B608
         conteos[clave] = fila[0]["n"] if fila else 0
     total = _filas("SELECT count(*) AS n FROM audit.auditoria a")
     conteos["todo"] = total[0]["n"] if total else 0

@@ -103,12 +103,15 @@ def obtener_bytes(url: str) -> tuple[bytes | None, str | None]:
 
 
 def _descargar(url: str, binario: bool):
-    user_agent = random.choice(_USER_AGENTS)
+    # `random` aquí es etiqueta de navegador y pausa entre peticiones, nunca
+    # algo que necesite ser impredecible de verdad (token, contraseña,
+    # nonce). Ninguno de los dos usos —este y el de abajo— es criptográfico.
+    user_agent = random.choice(_USER_AGENTS)  # nosec B311
 
     if not _permitido_por_robots(url, user_agent):
         return None, "robots.txt de la tienda prohíbe consultar esta URL"
 
-    time.sleep(random.uniform(_DELAY_MIN_S, _DELAY_MAX_S))
+    time.sleep(random.uniform(_DELAY_MIN_S, _DELAY_MAX_S))  # nosec B311
 
     headers = {
         "User-Agent": user_agent,

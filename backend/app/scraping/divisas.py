@@ -47,7 +47,11 @@ def a_pesos(monto: float, moneda: str) -> tuple[float | None, float | None, date
             FUENTE.format(base=moneda),
             headers={"User-Agent": "SIMDES-milpa-maya-yucatan/1.0"},
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        # `FUENTE` es un literal fijo ("https://open.er-api.com/v6/latest/
+        # {base}"): solo el ÚLTIMO segmento de ruta viene de fuera (`moneda`),
+        # así que el esquema y el dominio nunca pueden cambiar — no hay forma
+        # de que esto termine pidiendo file:// ni otra cosa.
+        with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310
             data = json.loads(resp.read().decode())
     except Exception:
         # Sin tipo de cambio NO se adivina: se devuelve None y quien llame
