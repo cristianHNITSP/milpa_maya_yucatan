@@ -927,6 +927,12 @@ const PintorMecates = ({
 
         const configurar = () => {
             if (cancelado) return;
+            // Una sola vez DE VERDAD. `configurado` solo se consultaba desde
+            // el ResizeObserver, no aquí: si el observador se adelantaba a
+            // los dos cuadros de margen, la pasada del `requestAnimationFrame`
+            // volvía a entrar y se encuadraba —y ahora también se añadiría el
+            // control de zoom— por segunda vez.
+            if (configurado) return;
             // ── Nada de encuadrar sobre una caja de tamaño cero ──────────
             //
             // Al EDITAR se llega desde Mis Parcelas con `router.push('/map')`
@@ -1052,17 +1058,33 @@ const PintorMecates = ({
             // compás es propio del control (sus propios manejadores sobre
             // el botón) y NO pasa por dragRotate/touchZoomRotate — no
             // compite con el pincel porque el botón vive fuera del lienzo.
-            // NO se añade otro NavigationControl.
+            // ── Y VUELVE, arriba a la izquierda ────────────────────────
             //
-            // El lienzo es PRESTADO del mapa principal, y ese mapa ya trae
-            // el suyo (MapView.jsx, esquina inferior derecha). Añadir uno
-            // aquí dejaba DOS hubs de zoom y rotación a la vez, uno arriba
-            // y otro abajo, sobre el mismo mapa — reportado con captura.
+            // Estuvo quitado, y con razón a medias: el lienzo es PRESTADO del
+            // mapa principal, que trae el suyo abajo a la derecha, y con los
+            // dos se veían DOS hubs sobre el mismo mapa. Pero quitarlo se
+            // cruzó con la regla de PintorMecates.css que oculta las esquinas
+            // del mapa grande —incluida la inferior derecha, donde está el
+            // que iba a servir de sustituto—, y entre las dos dejaron el
+            // mini-mapa SIN NINGUNA forma de acercar, alejar ni inclinar:
+            // solo quedaba el botón de capa base. Cada cambio era correcto
+            // por su lado; juntos, no.
             //
-            // Se conserva la variable y su limpieza por si algún día el
-            // pintor vuelve a tener lienzo propio; hoy queda en null y el
-            // `removeControl` de la limpieza no hace nada.
-            controlNav = null;
+            // Ahora hay uno solo y está aquí, en la misma esquina que el
+            // botón de capa base: un único hub con las cuatro cosas que un
+            // mini-mapa necesita. El del mapa grande se oculta mientras el
+            // lienzo está prestado (MapView.css, `.mapa--prestado`).
+            //
+            // `visualizePitch: true`: con `false` el compás SOLO reinicia el
+            // ángulo (un clic, vuelve al norte) y no había ninguna otra
+            // manera de INCLINAR la cámara en un mapa tan chico, donde el
+            // gesto de dos dedos es difícil de acertar (reportado: "no puedo
+            // mover el ángulo... moverme en los grados necesarios"). Con
+            // `true` el compás se puede ARRASTRAR para inclinar y girar a
+            // mano — y sus manejadores viven en el botón, fuera del lienzo,
+            // así que no compiten con el pincel.
+            controlNav = new maplibregl.NavigationControl({ visualizePitch: true });
+            mapa.addControl(controlNav, 'top-left');
 
             // `once('idle')`: 'load' solo dice que el ESTILO está listo, no
             // que las teselas de la foto ya llegaron — se veía la parcela a
@@ -1178,7 +1200,7 @@ const PintorMecates = ({
                     entrar aquí (MapPage.jsx la restaura al salir). */}
                 <button
                     type="button"
-                    className="pintor__control"
+                    className="pintor__control pintor__control--capa"
                     aria-pressed={baseLayerActual === BASE_LAYERS.SATELITE}
                     aria-label={baseLayerActual === BASE_LAYERS.CIUDAD3D ? 'Ver foto satelital' : 'Ver edificios 3D'}
                     onClick={() => onCambiarBaseLayer?.(

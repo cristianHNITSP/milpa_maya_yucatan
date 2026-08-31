@@ -614,14 +614,44 @@ html.ios .pintor__control--expandir {
    este panel añade en la esquina superior derecha, se veían DOS juegos de
    botones apilados (reportado con captura desde el teléfono).
 
-   Se ocultan las esquinas que pertenecen al mapa grande y se deja solo la
-   superior derecha, que es donde este panel pone lo suyo. No se quitan los
-   controles de verdad: siguen registrados en el mapa y vuelven a verse al
-   devolver el lienzo. */
+   Se ocultan las esquinas INFERIORES, que son las del mapa grande. La
+   superior izquierda NO: ahí es donde este panel pone su propio control de
+   zoom y compás, junto al botón de capa base. Ocultarla también —como se
+   hacía— dejaba el mini-mapa sin ninguna forma de acercar, alejar ni
+   inclinar en cuanto el panel dejó de añadir el suyo. Lo que pudiera
+   heredarse ahí del mapa grande (el buscador) ya se oculta por lo que ES,
+   no por dónde está: ver `.mapa--prestado` en MapView.css.
+
+   No se quitan los controles de verdad: siguen registrados en el mapa y
+   vuelven a verse al devolver el lienzo. */
 .pintor__mapa .maplibregl-ctrl-bottom-right,
-.pintor__mapa .maplibregl-ctrl-bottom-left,
-.pintor__mapa .maplibregl-ctrl-top-left {
+.pintor__mapa .maplibregl-ctrl-bottom-left {
     display: none;
+}
+
+/* ── Un solo hub, no dos botones sueltos ─────────────────────────────────────
+   El botón de capa base es HTML de este panel y el zoom/compás es un control
+   de MapLibre: dos cosas distintas que ocupan la MISMA esquina. Sin esto se
+   pisaban literalmente (los dos anclados arriba a la izquierda), y aun
+   separándolos seguirían leyéndose como dos hubs si no midieran igual.
+
+   Las medidas son las de MapLibre (29 px de lado, 4 px de radio, 10 px de
+   margen) porque es el que manda: su control no se puede remaquetar sin
+   pelearse con su hoja de estilos, y el botón propio sí. */
+.pintor__control--capa {
+    top: 10px;
+    left: 10px;
+    width: 29px;
+    height: 29px;
+    border-radius: 4px;
+    font-size: 1rem;
+}
+
+/* Y el control baja para ponerse justo debajo, con cuatro píxeles de aire.
+   33 = 29 del botón + 4 de separación; los 10 px de margen propios del
+   control caen encima y lo dejan alineado con el borde del botón. */
+.pintor__mapa .maplibregl-ctrl-top-left {
+    padding-top: 33px;
 }
 
 /* ── Los dos dedos: pellizco para acercar e inclinar la cámara ───────────────

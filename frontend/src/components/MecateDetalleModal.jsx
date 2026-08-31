@@ -56,7 +56,9 @@ import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
 import { etiquetasDeMecates } from '../utils/etiquetasMecates';
 import './MecateDetalleModal.css';
 import { pausarFabrica, reanudarFabrica } from '../utils/miniaturasParcela';
-import { preferenciasMapa, onCambioPreferenciasMapa } from '../utils/preferenciasMapa';
+import {
+    preferenciasMapa, onCambioPreferenciasMapa, guardarPreferenciaMapa,
+} from '../utils/preferenciasMapa';
 import { leerVista } from '../utils/vistaMapa';
 import MetodoPorCultivoPanel from './MetodoPorCultivoPanel';
 import LeyendaRiego from './LeyendaRiego';
@@ -479,6 +481,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         // capa base. El buscador de lugares y las capas de
                         // datos son del mapa grande.
                         controles="basicos"
+                        // La capa base decía estar en ese juego pero no
+                        // llegaba: el control solo se monta si hay a quién
+                        // avisar del cambio, y aquí no se le pasaba nadie.
+                        // Se guarda en la preferencia global, la misma que
+                        // se estaba LEYENDO tres líneas más arriba — mirar
+                        // una parcela en foto y salir al mapa grande en
+                        // relieve sería la aplicación contradiciéndose.
+                        onBaseLayerChange={(v) => guardarPreferenciaMapa({ baseLayer: v })}
                         encuadrarA={vertices}
                         // Aire alrededor de la parcela para ver dónde cae.
                         // Se sigue pudiendo acercar a mano hasta el detalle
