@@ -202,7 +202,9 @@ const terrainSource = (offlineClaves) => ({
           // `minzoom: 10` por el mismo motivo que RANGO_DOSEL, y aquí era
           // peor todavía: con 0 se pedían teselas de relieve desde el mundo
           // entero. Ver la nota larga junto a RANGO_DOSEL.
-          : { tiles: HYBRID_DEM_TILES, minzoom: 10, maxzoom: 15 }),
+          // `maxzoom: 13` por lo mismo que RANGO_DOSEL: es hasta donde
+          // llegan los PMTiles. Ver la nota larga junto a esa constante.
+          : { tiles: HYBRID_DEM_TILES, minzoom: 10, maxzoom: 13 }),
     encoding: 'mapbox',
     tileSize: 256,
 });
@@ -235,7 +237,22 @@ const terrainSource = (offlineClaves) => ({
 // Desde z10 (una tesela ~38 km) es cuando el modelado empieza a notarse, y es
 // también el zoom al que se trabaja de verdad: una parcela se marca entre z16
 // y z19.
-const RANGO_DOSEL = { minzoom: 10, maxzoom: 15 };
+// ── `maxzoom: 13`, que es hasta donde llegan los datos ──────────────────────
+//
+// Estaba en 15 y los PMTiles del estado terminan en 13 — comprobado leyendo
+// su cabecera: `min_zoom: 6, max_zoom: 13`, tanto el del relieve como el del
+// dosel. Declarar más de lo que hay no da más detalle: hace que MapLibre pida
+// teselas que no existen, use una de nivel menor sobre-escalada y no sepa
+// calcular la elevación en ese punto. Lo dice él mismo en la consola —
+// "cannot calculate elevation if elevation maxzoom > source.maxzoom"— y sin
+// elevación los árboles no se colocan: el terreno sale PELADO.
+//
+// Se notaba sobre todo en la miniatura, que encuadra a zoom 18 y pasa de
+// largo el 13; el mapa grande se mira más de lejos y tropezaba menos.
+//
+// El número no se elige: es el de los datos. Si algún día se regenera el
+// relieve a más detalle, hay que subirlo aquí y no antes.
+const RANGO_DOSEL = { minzoom: 10, maxzoom: 13 };
 
 // Capas de la base "ciudad 3D" — se prenden/apagan juntas al alternar
 // BASE_LAYERS (ver el useEffect([baseLayer]) más abajo).
@@ -1401,11 +1418,6 @@ const MapView = ({
         anclaRef.current.style.position = 'absolute';
         anclaRef.current.style.inset = '0';
     }
-    // TEMP: para saber de QUÉ mapa habla cada mensaje del registro. Hay tres
-    // a la vez —el grande, el del detalle y el de las miniaturas— y sin esto
-    // no se distinguen. Quitar con los `console.log` de encuadre.
-    const idMapa = capturable ? 'miniatura'
-        : (controles === 'completos' ? 'principal' : 'detalle');
     const buscadorCtrlRef = useRef(null);
     const esquinaBuscadorRef = useRef(null);
     const outerRef = useRef(null);
@@ -4111,21 +4123,11 @@ const MapView = ({
         // a encuadrar en cada uno — el usuario no podría mover el mapa
         // porque la cámara se le devolvería sola.
         const firma = `${JSON.stringify(encuadrarA)}|${encuadreMargen}|${encuadreClave}`;
-        if (encuadradoRef.current === firma) {
-            // TEMP: por qué una miniatura sale desde lejos. Quitar cuando
-            // quede confirmado el diagnóstico.
-            console.log(`[perf][encuadre][${idMapa}] SE SALTA, misma firma`);
-            return undefined;
-        }
+        if (encuadradoRef.current === firma) return undefined;
         const encuadrar = () => {
             if (encuadradoRef.current === firma) return;
             const caja = map.getContainer();
-            if (!caja || caja.clientWidth <= 0 || caja.clientHeight <= 0) {
-                console.log(`[perf][encuadre][${idMapa}] contenedor sin medida`,
-                            caja?.clientWidth, 'x', caja?.clientHeight,
-                            '| en el DOM:', Boolean(caja?.isConnected));
-                return;
-            }
+            if (!caja || caja.clientWidth <= 0 || caja.clientHeight <= 0) return;
             const lngs = encuadrarA.map((v) => v[0]);
             const lats = encuadrarA.map((v) => v[1]);
             if (!lngs.every(Number.isFinite) || !lats.every(Number.isFinite)) return;
@@ -4195,11 +4197,6 @@ const MapView = ({
                     [caja2[1][0] + margenLng * 2, caja2[1][1] + margenLat * 2],
                 ]);
             }
-            // TEMP: el zoom con el que queda. Quitar con el log de arriba.
-            console.log(`[perf][encuadre][${idMapa}] hecho ->  zoom`,
-                        map.getZoom().toFixed(2),
-                        '| caja', `${caja.clientWidth}x${caja.clientHeight}`,
-                        '| tope', encuadreZoomMax);
             encuadradoRef.current = firma;
             // Y se avisa. La fábrica de miniaturas lo necesita: sin saber que
             // la cámara YA está sobre la parcela, capturaba la vista de
