@@ -17,10 +17,24 @@ class Reporte(db.Model):
     )
 
     id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    # ── Puede quedarse HUÉRFANO, y está bien ────────────────────────────
+    #
+    # Era `NOT NULL` con `ON DELETE NO ACTION`, así que un documento generado
+    # impedía borrar su proyecto: había que borrar el documento primero. Eso
+    # es tenerlo al revés. El documento es lo que el agricultor SE LLEVÓ —lo
+    # imprimió, se lo enseñó a alguien, lo guardó— y el proyecto es el cálculo
+    # que lo produjo. Obligar a destruir el papel para poder tirar el borrador
+    # no protege nada.
+    #
+    # Con `SET NULL` el proyecto se borra y el documento sobrevive con su
+    # archivo, su fecha y su título. Lo único que pierde es de dónde salió, y
+    # eso tiene consecuencia visible: no se puede volver a generar (no hay con
+    # qué), y la pantalla lo dice en vez de ofrecer un botón que fallaría.
     proyecto_id = db.Column(
         db.BigInteger,
-        db.ForeignKey("calculos.proyecto_dimensionamiento.id"),
-        nullable=False,
+        db.ForeignKey("calculos.proyecto_dimensionamiento.id",
+                      ondelete="SET NULL"),
+        nullable=True,
     )
     usuario_id = db.Column(
         db.BigInteger, db.ForeignKey("usuario.id"), nullable=False

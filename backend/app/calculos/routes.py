@@ -1375,8 +1375,14 @@ def restaurar_proyectos_varios():
 
 def _purgar_proyecto(proyecto_id: int, *, actor_id: int, actor_nivel: int) -> None:
     """Hard delete real — exige que ya esté soft-eliminado.
-    `reportes.reporte` referencia con ON DELETE NO ACTION (verificado en
-    vivo): si hay un reporte generado de este proyecto, se avisa con 409.
+
+    Los DOCUMENTOS generados de este proyecto NO lo bloquean: se quedan
+    huérfanos y siguen descargándose. Antes sí lo bloqueaban —`reporte`
+    referenciaba con ON DELETE NO ACTION y se devolvía un 409— y eso estaba
+    al revés: el documento es lo que el agricultor se llevó y el proyecto es
+    el borrador que lo produjo. Obligar a destruir el papel para poder tirar
+    el borrador no protegía nada. Ver la migración `c9d4a1e70b53`.
+
     `resultado_calculo` sí es CASCADE real, pero SÍ tiene relación ORM
     (`ProyectoDimensionamiento.resultados`) con columna NOT NULL — mismo
     caso que usuario_rol/sesion en auth/routes.py: se borra en bloque
@@ -1392,14 +1398,6 @@ def _purgar_proyecto(proyecto_id: int, *, actor_id: int, actor_nivel: int) -> No
         raise ErrorFila("Sin permisos", 403)
     if proyecto.deleted_at is None:
         raise ErrorFila("Primero hay que eliminar el proyecto (soft delete) antes de purgarlo", 400)
-
-    from app.reportes.models import Reporte
-    if Reporte.query.filter_by(proyecto_id=proyecto.id).first():
-        raise ErrorFila(
-            "No se puede purgar: tiene un reporte generado. "
-            "Elimina ese reporte primero o deja el proyecto solo con baja (soft delete).",
-            409,
-        )
 
     log_accion(
         accion="PROYECTO_BAJA_PERMANENTE", tabla_afectada="calculos.proyecto_dimensionamiento",

@@ -1630,6 +1630,17 @@ const MiResumenPage = () => {
                                             <h3>{d.proyecto || d.titulo}</h3>
                                             <IonNote>
                                                 {relativo(d.created_at)}, {Math.round((d.tamano_bytes || 0) / 1024)} KB
+                                                {/* Su proyecto se borró. El
+                                                    documento sigue estando y se
+                                                    descarga igual —es el mismo
+                                                    archivo—, pero ya no se puede
+                                                    rehacer. Se dice aquí, junto a
+                                                    la fecha, porque es una
+                                                    propiedad del documento y no un
+                                                    fallo. Ver la migración
+                                                    `c9d4a1e70b53`. */}
+                                                {d.proyecto_id == null
+                                                    && '. Su proyecto ya no existe'}
                                             </IonNote>
                                         </IonLabel>
                                         <IonIcon slot="end" icon={downloadOutline} color="medium" />
