@@ -213,3 +213,36 @@ ion-segment-button:has(.seg-insignia)::part(native) {
     overflow: visible;
     contain: none;
 }
+
+/* ── El proyecto al que se acaba de llegar ───────────────────────────────────
+ *
+ * Lo marca Mis Parcelas cuando una parcela no se puede borrar del todo porque
+ * su proyecto todavía existe: el aviso trae un botón que lleva hasta aquí, y
+ * llegar a una lista de veinte renglones sin saber cuál es el que se busca no
+ * resuelve nada.
+ *
+ * Se apaga sola a los seis segundos (ver `proyectoSenalado`). Una marca
+ * permanente se leería como un estado del proyecto —"este está mal"— y no como
+ * lo que es: "mira aquí".
+ *
+ * Con la superficie y un anillo interior, no con una franja de color de acento
+ * a la izquierda: §3.1 del sistema de diseño reserva esas franjas y el
+ * contraste se hace con formato nativo. */
+.mr-senalado {
+    --background: var(--id-toque, var(--surface-sunken));
+    box-shadow: inset 0 0 0 2px var(--ion-color-primary);
+    border-radius: var(--radius-md, 0.75rem);
+}
+
+/* El latido llama la atención una vez y para. Repetirlo sin fin convierte una
+ * indicación en algo que estorba mientras se lee el resto de la lista. */
+@media (prefers-reduced-motion: no-preference) {
+    .mr-senalado {
+        animation: mr-senal 1.4s ease-out 2;
+    }
+}
+
+@keyframes mr-senal {
+    0%, 100% { box-shadow: inset 0 0 0 2px var(--ion-color-primary); }
+    50% { box-shadow: inset 0 0 0 4px var(--ion-color-primary); }
+}

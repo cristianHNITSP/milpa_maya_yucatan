@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
 import { avisoOk, avisoError } from '../utils/avisos';
 import Paginador from '../components/Paginador';
-import { usePaginaLocal } from '../utils/paginarLocal';
+import { usePaginaLocal, POR_PAGINA } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
 import { avisarResultadoMasivo } from '../utils/accionMasiva';
@@ -75,7 +75,7 @@ import { SkeletonKpis, SkeletonList } from '../components/LoadingSkeletons';
 import { apiFetch } from '../utils/apiCliente';
 import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
-    recargarParcelasTrazadas, pedirAbrirDetalle,
+    recargarParcelasTrazadas, pedirAbrirDetalle, consumirSenalarProyecto,
 } from '../utils/parcelasGuardadas';
 import {
     eliminarProyecto, obtenerProyectosEliminados, restaurarProyecto, eliminarProyectoPermanente,
@@ -172,6 +172,11 @@ const DatoProyecto = ({ icon, color, label, value, unit, sinDato = 'Sin dato dis
     </IonCol>
 );
 
+/** ¿El sistema pidió menos movimiento? Se consulta en cada uso y no una sola
+ *  vez: la preferencia se puede cambiar con la aplicación abierta. */
+const prefiereMenosMovimiento = () =>
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
 const MiResumenPage = () => {
     const { esInvitado, perfil, puedeAdministrar } = useAuth();
     const [segmento, setSegmento] = useState('resumen');
@@ -221,10 +226,80 @@ const MiResumenPage = () => {
     // filtro, no merecen otra regla.
     const paginaProyectosElim = usePaginaLocal(proyectosElim);
     const paginaDocumentosElim = usePaginaLocal(documentosElim);
+    // ── Llegar señalando un proyecto ────────────────────────────────────
+    //
+    // Lo pide Mis Parcelas cuando una parcela no se puede borrar del todo
+    // porque su proyecto todavía existe. El aviso lleva un botón, y llegar
+    // aquí sin más dejaría al usuario buscando ese proyecto entre veinte
+    // renglones repartidos en varias páginas.
+    //
+    // Se recoge cuando la pantalla se hace VISIBLE, no al montarse. Esto es
+    // una pestaña, y Ionic mantiene montadas las páginas de las pestañas
+    // (ver utils/cargaPerezosa.js): un `useState(consumir...)` o un
+    // `useRef(consumir())` sólo correrían la PRIMERA vez que se entra, y a
+    // partir de ahí la petición se quedaría sin recoger para siempre. Se
+    // llega aquí desde un aviso, que es justo el caso de "ya he estado antes
+    // en esta pestaña".
+    //
+    // Y en una ref, no en estado: nada de lo que se pinta depende de su
+    // valor, se lee una vez y se gasta. Con estado habría que apagarla con
+    // un `setState` dentro del efecto —el `set-state-in-effect` que el
+    // linter señala— y un render de más para no cambiar nada en pantalla.
+    const proyectoPedidoRef = useRef(null);
+    // Cuál está marcado AHORA. Se apaga solo: es una indicación, no un estado.
+    const [proyectoSenalado, setProyectoSenalado] = useState(null);
+    const relojSenalRef = useRef(null);
+    useEffect(() => () => clearTimeout(relojSenalRef.current), []);
+
     const cargarProyectos = useCallback(() => apiFetch('/api/calculos/proyectos')
         .then(({ proyectos: p }) => setProyectos(p))
         .catch(() => setProyectos([]))
         .finally(() => setCargandoProyectos(false)), []);
+
+    // ── Y AHORA sí: primero está todo, luego se navega ──────────────────
+    //
+    // El orden importa y es la razón de que esto sea un efecto y no algo que
+    // se haga al pulsar el botón del aviso. Si al llegar se cambiara de
+    // pestaña y se buscara el renglón de inmediato, no habría renglón: los
+    // proyectos se están pidiendo todavía. Se vería la pestaña correcta,
+    // vacía, y la marca se perdería cuando la lista llegara y volviera a
+    // pintarlo todo.
+    //
+    // Así que se espera a que `cargandoProyectos` pase a falso, y sólo
+    // entonces: se abre la pestaña, se salta a la PÁGINA donde cae el
+    // proyecto (puede ser la tercera de una lista paginada de diez en diez),
+    // y se marca.
+    //
+    // Si al terminar la carga ese proyecto no está —lo borró otra sesión, o
+    // el usuario llegó por otro camino— la petición se descarta en vez de
+    // dejar la pantalla esperando algo que no va a venir.
+    useEffect(() => {
+        if (visible) {
+            proyectoPedidoRef.current = consumirSenalarProyecto()
+                ?? proyectoPedidoRef.current;
+        }
+    }, [visible]);
+
+    useEffect(() => {
+        const pedido = proyectoPedidoRef.current;
+        if (!visible || pedido == null || cargandoProyectos) return;
+        proyectoPedidoRef.current = null;
+
+        const indice = proyectos.findIndex((x) => String(x.id) === String(pedido));
+        if (indice < 0) return;
+
+        setSegmento('proyecto');
+        paginaProyectos.irAPagina(Math.floor(indice / POR_PAGINA) + 1);
+        setProyectoSenalado(pedido);
+        // Se apaga sola. Una marca permanente se leería como un estado del
+        // proyecto ("este está mal") en vez de como lo que es: "mira aquí".
+        relojSenalRef.current = setTimeout(() => setProyectoSenalado(null), 6000);
+        // `paginaProyectos` se recrea en cada render (es un `useMemo` sobre
+        // la lista), así que no puede ir en las dependencias sin volver a
+        // disparar esto sin parar. Lo que de verdad manda es que la carga
+        // haya terminado.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [visible, cargandoProyectos, proyectos]);
 
     // Mismo motivo del `Promise.resolve().then(...)` que ya usa
     // `cargarClima` más abajo: setState diferido para no dispararse
@@ -1354,7 +1429,30 @@ const MiResumenPage = () => {
                                         </IonButton>
                                     </IonListHeader>
                                     {paginaProyectos.items.map((p, i) => (
-                                        <IonItem key={p.id} className="lq-enter" lines={i === proyectos.length - 1 ? 'none' : 'full'}>
+                                        <IonItem
+                                            key={p.id}
+                                            className={`lq-enter${
+                                                String(p.id) === String(proyectoSenalado)
+                                                    ? ' mr-senalado' : ''}`}
+                                            lines={i === proyectos.length - 1 ? 'none' : 'full'}
+                                            // Traerlo a la vista, y sólo al
+                                            // señalado. El `ref` se ejecuta
+                                            // cuando el renglón ya está en el
+                                            // DOM, que es la única forma de
+                                            // saber que existe: hacerlo desde
+                                            // el efecto que decide la página
+                                            // sería buscar un nodo que React
+                                            // todavía no ha pintado.
+                                            ref={(el) => {
+                                                if (el && String(p.id) === String(proyectoSenalado)) {
+                                                    el.scrollIntoView({
+                                                        block: 'center',
+                                                        behavior: prefiereMenosMovimiento()
+                                                            ? 'auto' : 'smooth',
+                                                    });
+                                                }
+                                            }}
+                                        >
                                             <IonCheckbox
                                                 slot="start"
                                                 checked={selProyectos.estaMarcado(p.id)}

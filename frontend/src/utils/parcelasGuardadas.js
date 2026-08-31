@@ -292,3 +292,40 @@ export const consumirAbrirDetalle = () => {
     detalleAAbrir = null;
     return id;
 };
+
+// ── Llevar a un proyecto y SEÑALARLO ────────────────────────────────────────
+//
+// Espejo de `pedirAbrirDetalle`, en el otro sentido: de Mis Parcelas a Mi
+// Resumen. Lo pide el aviso de "no se puede borrar del todo porque su proyecto
+// todavía existe": decirle a alguien qué le estorba y no llevarle hasta ello
+// es media ayuda, y el proyecto puede estar en cualquier página de una lista
+// paginada.
+//
+// En módulo y no en la URL por lo mismo que el otro: no es un sitio al que se
+// pueda volver con el botón de atrás, es una acción.
+//
+// ── Y por qué SEÑALAR y no solo navegar ─────────────────────────────────────
+//
+// Llegar a una pantalla con veinte renglones y que uno de ellos sea el que
+// buscas no sirve de nada si no se sabe cuál. El resaltado dura unos segundos
+// y se apaga solo: es una indicación, no un estado.
+let proyectoASenalar = null;
+
+/** Deja pedido que Mi Resumen abra la pestaña de proyectos y señale este. */
+export const pedirSenalarProyecto = (proyectoId) => {
+    proyectoASenalar = Number(proyectoId) || null;
+};
+
+/**
+ * El proyecto pendiente de señalar, o `null`. Se BORRA al leerlo: un solo uso.
+ *
+ * Lo lee la PÁGINA al montarse, no cada renglón. La lista se recarga nada más
+ * entrar y los renglones se vuelven a crear; con la petición consultada desde
+ * cada uno, la marca se perdería en esa recarga — que es exactamente el
+ * defecto que ya se corrigió una vez en `consumirAbrirDetalle`.
+ */
+export const consumirSenalarProyecto = () => {
+    const id = proyectoASenalar;
+    proyectoASenalar = null;
+    return id;
+};

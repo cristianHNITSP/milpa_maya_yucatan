@@ -275,6 +275,30 @@ const terrainSource = (offlineClaves) => ({
 // permite que MapPage sepa a qué zoom puede esperar elevación y a cuál no.
 const RANGO_DOSEL = { minzoom: ZOOM_DEM.min, maxzoom: ZOOM_DEM.max };
 
+// ── El COLOR del dosel NO es relieve, y necesita su propio rango ─────────────
+//
+// El `minzoom: 10` de arriba subió desde 6 con un argumento correcto, pero
+// solo para UNA de las dos cosas a las que se aplicaba: «Yucatán es plano,
+// entre z6 y z9 ese DESNIVEL no se aprecia». Cierto para la geometría del
+// relieve. Falso para el color: el verde de la vegetación se ve a cualquier
+// distancia — de hecho, mirando el estado entero es lo ÚNICO que se ve.
+//
+// El efecto era que por debajo de z10 no se pedía una sola tesela de color y
+// la península salía BEIGE PELONA, con el manglar encima —otra fuente,
+// vectorial, que sí llega a z6— flotando sobre el vacío. Al cruzar z10
+// aparecía el verde de golpe. Reportado tal cual: «deja pelón… es un problema
+// de distancia… si hago zoom sí carga».
+//
+// Se descartó que fuera memoria o pérdida de contexto WebGL: ocurre igual en
+// un iPhone 13 y en una portátil gamer, y una pérdida de contexto mataría el
+// mapa ENTERO, no solo el color.
+//
+// `minzoom: 6` no es una preferencia, es el `min_zoom` de los propios PMTiles
+// del dosel. El coste que preocupaba —decenas de teselas al abrir de lejos—
+// es real, pero ahora se paga por ENSEÑAR algo, que era justo la condición que
+// aquel comentario ponía para no pedirlas.
+const RANGO_DOSEL_COLOR = { minzoom: 6, maxzoom: RANGO_DOSEL.maxzoom };
+
 // Capas de la base "ciudad 3D" — se prenden/apagan juntas al alternar
 // BASE_LAYERS (ver el useEffect([baseLayer]) más abajo).
 // Capas de POI que vienen de OSM. Se apagan cuando DENUE ya trajo negocios
@@ -463,7 +487,10 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             // Altura de dosel (vegetación) recoloreada al vuelo — ver
             // utils/dosel.js. Fuente aparte del DEM de terreno: es
             // informativa (tinte semitransparente), no eleva el relieve 3D.
-            dosel: { type: 'raster', tiles: doselColorTiles(paletaDeEstilo(estiloDosel)), tileSize: 256, ...RANGO_DOSEL },
+            // `RANGO_DOSEL_COLOR`, no `RANGO_DOSEL`: esta capa es el TINTE, y
+            // el color se ve de lejos aunque el relieve no. Ver la nota de esa
+            // constante.
+            dosel: { type: 'raster', tiles: doselColorTiles(paletaDeEstilo(estiloDosel)), tileSize: 256, ...RANGO_DOSEL_COLOR },
             // Tinte de color de la capa de datos GIS (irradiación/
             // precipitación/ET0/evaporación/nivel freático/aptitud) — 2D
             // plana, no toca el terreno (ver utils/rasterCapaColor.js).
@@ -2366,7 +2393,10 @@ const MapView = ({
                 const visibilidad = mostrarDoselRef.current ? 'visible' : 'none';
                 map.removeLayer('dosel');
                 map.removeSource('dosel');
-                map.addSource('dosel', { type: 'raster', tiles: doselColorTiles(paletaDeEstilo(estilo)), tileSize: 256, ...RANGO_DOSEL });
+                // Mismo rango de COLOR que en buildStyle: al cambiar de paleta
+                // la fuente se rehace, y si aquí volviera a nacer con el rango
+                // del relieve el mapa se quedaría pelón otra vez de lejos.
+                map.addSource('dosel', { type: 'raster', tiles: doselColorTiles(paletaDeEstilo(estilo)), tileSize: 256, ...RANGO_DOSEL_COLOR });
                 // beforeId: sin él, addLayer la pone al FINAL (encima de
                 // todo) y las etiquetas de pueblos quedarían tapadas por el
                 // color del dosel. Debe reinsertarse en su sitio: sobre el
@@ -4189,7 +4219,17 @@ const MapView = ({
     useEffect(() => onCambioArmazon((ancho) => {
         const map = mapRef.current;
         const ctrl = buscadorCtrlRef.current;
-        if (!map || !ctrl) return;
+        // `mapaVivo` y no solo `!map`: si el navegador se llevó el contexto
+        // WebGL, el mapa sigue siendo un objeto pero ya no tiene `style`, y
+        // `removeControl` llama por dentro al `onRemove` del control, que hace
+        // `this._map.off(...)`. Eso lanza «can't access property "off",
+        // this._map is undefined», LimiteDeError lo atrapa y sustituye la
+        // PÁGINA ENTERA del mapa por el banner rojo — de modo que la
+        // recuperación del lienzo (ver `estadoLienzo`) no llega a intentarlo.
+        //
+        // Mismo criterio que ya usaba el control de navegación al mudarse de
+        // esquina; este se había quedado sin la guarda.
+        if (!mapaVivo(map) || !ctrl) return;
         const esquina = ancho ? 'top-left' : 'bottom-right';
         if (esquina === esquinaBuscadorRef.current) return;
         map.removeControl(ctrl);

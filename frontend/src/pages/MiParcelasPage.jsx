@@ -23,7 +23,7 @@ import { usePaginaLocal } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
 import { avisarResultadoMasivo } from '../utils/accionMasiva';
-import { consumirAbrirDetalle } from '../utils/parcelasGuardadas';
+import { consumirAbrirDetalle, pedirSenalarProyecto } from '../utils/parcelasGuardadas';
 import '../components/Mecates.css';
 import { SkeletonCard, SkeletonList } from '../components/LoadingSkeletons';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
@@ -68,8 +68,18 @@ const MiParcelaPage = () => {
     // Adónde ir cuando algo no se puede borrar porque otra cosa lo retiene.
     // El backend manda la ruta junto con el bloqueo (`bloqueado_por`): es
     // quien sabe qué registro estorba, así que es quien dice dónde se ve.
+    //
+    // Y se deja PEDIDO que lo señale antes de navegar, no después. Llegar a
+    // una pantalla con veinte renglones y que uno sea el que buscas no ayuda
+    // si no se sabe cuál, y el proyecto puede caer en cualquier página de una
+    // lista paginada. La petición se deja primero porque la pantalla de
+    // destino la consume al montarse: dejarla después de `push` sería
+    // dejarla tarde.
     const irABloqueo = (bloqueo) => {
         if (!bloqueo?.ruta) return;
+        if (bloqueo.tipo === 'proyecto' && bloqueo.id != null) {
+            pedirSenalarProyecto(bloqueo.id);
+        }
         router.push(bloqueo.ruta, 'forward');
     };
     const [presentAlert] = useIonAlert();
@@ -117,7 +127,15 @@ const MiParcelaPage = () => {
                             setEliminadas((prev) => prev.filter((x) => x.id !== p.id));
                             avisoOk('Eliminada permanentemente.');
                         } catch (err) {
-                            avisoError(err, 'No se pudo eliminar.');
+                            // Si lo que estorba es otro registro, el aviso
+                            // lleva hasta él. El backend dice cuál y dónde
+                            // (`bloqueado_por`), así que aquí no hay que
+                            // adivinar ninguna ruta.
+                            const bloqueo = err?.data?.bloqueado_por;
+                            avisoError(err, 'No se pudo eliminar.', bloqueo?.ruta ? {
+                                texto: 'Ver el proyecto',
+                                onClick: () => irABloqueo(bloqueo),
+                            } : null);
                         }
                     },
                 },
