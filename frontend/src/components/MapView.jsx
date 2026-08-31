@@ -1768,15 +1768,27 @@ const MapView = ({
         // Las tres primeras son un `NavigationControl`; la última, el
         // selector de capa base.
         const juegoCompleto = controles === 'completos';
+        // Arriba a la IZQUIERDA en un mini-mapa, abajo a la derecha en el
+        // grande. No es capricho: el mapa grande tiene su columna de
+        // herramientas asentada en esa esquina y ahí se queda. Un mini-mapa
+        // vive dentro de otra pantalla —el detalle de una parcela, el paso de
+        // reparto— cuyo borde inferior lo ocupa el contenido de esa pantalla
+        // (chips, listas, el pie con el botón de guardar), y la esquina
+        // superior derecha suele llevar sus propias acciones (editar,
+        // borrar, cerrar). La superior izquierda es la que queda libre en
+        // todas, y así los tres mini-mapas de la aplicación tienen su hub en
+        // el mismo sitio en vez de uno cada uno.
+        const esquinaMini = juegoCompleto ? 'bottom-right' : 'top-left';
         if (controles !== 'ninguno') {
             if (onBaseLayerChangeRef.current) {
                 baseCtrlRef.current = new BaseLayerControl(
                     () => baseLayerRef.current,
                     (value) => onBaseLayerChangeRef.current?.(value),
                 );
-                map.addControl(baseCtrlRef.current, 'bottom-right');
+                map.addControl(baseCtrlRef.current, esquinaMini);
             }
-            map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+            map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }),
+                           esquinaMini);
 
             // ── DÓNDE ESTOY, y un botón para ir ahí ────────────────────
             //
