@@ -629,15 +629,19 @@ html.ios .pintor__control--expandir {
     display: none;
 }
 
-/* ── Un solo hub, no dos botones sueltos ─────────────────────────────────────
-   El botón de capa base es HTML de este panel y el zoom/compás es un control
-   de MapLibre: dos cosas distintas que ocupan la MISMA esquina. Sin esto se
-   pisaban literalmente (los dos anclados arriba a la izquierda), y aun
-   separándolos seguirían leyéndose como dos hubs si no midieran igual.
+/* ── Enfrentados y a la misma altura ─────────────────────────────────────────
+   La capa base a la izquierda, el zoom y el compás a la derecha. Estuvieron
+   los dos a la izquierda, uno debajo del otro, y ahí no cabían: el botón es
+   HTML de este panel y el control es de MapLibre, así que se pisaban.
 
-   Las medidas son las de MapLibre (29 px de lado, 4 px de radio, 10 px de
-   margen) porque es el que manda: su control no se puede remaquetar sin
-   pelearse con su hoja de estilos, y el botón propio sí. */
+   Apilarlos obligaba a empujar el de abajo con un hueco medido a mano —una
+   medida que se rompe en cuanto cualquiera de los dos cambie de alto—.
+   Enfrentados no hay nada que medir: cada uno se ancla a su lado y los dos
+   arrancan a 10 px del borde superior, que es el margen propio de MapLibre.
+
+   Las medidas del botón son las de MapLibre (29 px de lado, 4 px de radio)
+   porque es el que manda: su control no se puede remaquetar sin pelearse con
+   su hoja de estilos, y el botón propio sí. */
 .pintor__control--capa {
     top: 10px;
     left: 10px;
@@ -645,13 +649,6 @@ html.ios .pintor__control--expandir {
     height: 29px;
     border-radius: 4px;
     font-size: 1rem;
-}
-
-/* Y el control baja para ponerse justo debajo, con cuatro píxeles de aire.
-   33 = 29 del botón + 4 de separación; los 10 px de margen propios del
-   control caen encima y lo dejan alineado con el borde del botón. */
-.pintor__mapa .maplibregl-ctrl-top-left {
-    padding-top: 33px;
 }
 
 /* ── Los dos dedos: pellizco para acercar e inclinar la cámara ───────────────

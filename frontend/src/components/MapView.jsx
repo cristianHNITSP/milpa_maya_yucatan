@@ -1468,6 +1468,57 @@ const MapView = ({
     const mapRef = useRef(null);
     const markerRef = useRef(null);
     const baseCtrlRef = useRef(null);
+    // El control de zoom y compás. Se guarda porque no se queda quieto: cuando
+    // el lienzo se presta a un mini-mapa hay que llevarlo a otra esquina y
+    // traerlo de vuelta al devolverlo. Ver `esquinaDelNav` justo abajo.
+    const navCtrlRef = useRef(null);
+    // Se lee desde el efecto de montaje, que corre una sola vez y no puede
+    // depender de la prop sin volver a crear el mapa entero.
+    const portalDestinoRef = useRef(portalDestino);
+    portalDestinoRef.current = portalDestino;
+
+    // ── Dónde va el zoom y el compás ────────────────────────────────────────
+    //
+    // Tres sitios, y cada uno por lo que hay alrededor:
+    //
+    //   · mapa grande        → abajo a la derecha. Es su columna de
+    //                          herramientas de siempre y ahí se queda.
+    //   · mini-mapa          → ARRIBA a la derecha. Un mini-mapa vive dentro
+    //                          de otra pantalla cuyo borde inferior está
+    //                          ocupado (chips, listas, el pie de guardar), así
+    //                          que abajo no cabe.
+    //   · lienzo PRESTADO    → arriba a la derecha también, y este es el caso
+    //                          que no se estaba resolviendo. El pintor hereda
+    //                          los controles del mapa grande porque viven
+    //                          dentro de su contenedor, pero los hereda en la
+    //                          esquina de abajo, que su CSS aparta junto con
+    //                          las demás herramientas del mapa grande. El
+    //                          resultado era un mini-mapa sin forma de acercar
+    //                          ni inclinar.
+    //
+    // Se MUEVE el que ya existe en vez de añadir uno propio en el pintor: dos
+    // controles sobre el mismo mapa son dos hubs, y el usuario los ve como lo
+    // que son. Enfrente, a la izquierda, va la capa base — así los dos
+    // arrancan a la misma altura y no hay ningún hueco que medir a mano.
+    const esquinaDelNav = () => {
+        if (portalDestinoRef.current) return 'top-right';
+        return controles === 'completos' ? 'bottom-right' : 'top-right';
+    };
+
+    // Y la mudanza, cuando el lienzo cambia de casa. `removeControl` +
+    // `addControl` sobre la MISMA instancia: MapLibre la desengancha y la
+    // vuelve a enganchar en la otra esquina sin perder nada (el compás sigue
+    // marcando el ángulo que marcaba).
+    useEffect(() => {
+        const map = mapRef.current;
+        const nav = navCtrlRef.current;
+        if (!map || !nav || !mapaVivo(map)) return;
+        map.removeControl(nav);
+        map.addControl(nav, esquinaDelNav());
+        // `esquinaDelNav` lee refs, no estado: no hace falta en las
+        // dependencias y meterla obligaría a memorizarla para nada.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [portalDestino]);
 
     // Refs para que el handler registrado una sola vez use siempre la última versión.
     const onClickRef = useRef(onClick);
@@ -1768,27 +1819,17 @@ const MapView = ({
         // Las tres primeras son un `NavigationControl`; la última, el
         // selector de capa base.
         const juegoCompleto = controles === 'completos';
-        // Arriba a la IZQUIERDA en un mini-mapa, abajo a la derecha en el
-        // grande. No es capricho: el mapa grande tiene su columna de
-        // herramientas asentada en esa esquina y ahí se queda. Un mini-mapa
-        // vive dentro de otra pantalla —el detalle de una parcela, el paso de
-        // reparto— cuyo borde inferior lo ocupa el contenido de esa pantalla
-        // (chips, listas, el pie con el botón de guardar), y la esquina
-        // superior derecha suele llevar sus propias acciones (editar,
-        // borrar, cerrar). La superior izquierda es la que queda libre en
-        // todas, y así los tres mini-mapas de la aplicación tienen su hub en
-        // el mismo sitio en vez de uno cada uno.
-        const esquinaMini = juegoCompleto ? 'bottom-right' : 'top-left';
         if (controles !== 'ninguno') {
             if (onBaseLayerChangeRef.current) {
                 baseCtrlRef.current = new BaseLayerControl(
                     () => baseLayerRef.current,
                     (value) => onBaseLayerChangeRef.current?.(value),
                 );
-                map.addControl(baseCtrlRef.current, esquinaMini);
+                map.addControl(baseCtrlRef.current,
+                               juegoCompleto ? 'bottom-right' : 'top-left');
             }
-            map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }),
-                           esquinaMini);
+            navCtrlRef.current = new maplibregl.NavigationControl({ visualizePitch: true });
+            map.addControl(navCtrlRef.current, esquinaDelNav());
 
             // ── DÓNDE ESTOY, y un botón para ir ahí ────────────────────
             //
@@ -2050,6 +2091,7 @@ const MapView = ({
             markerRef.current = null;
             capaArbolesRef.current = null;
             capaLluviaRef.current = null;
+            navCtrlRef.current = null;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);

@@ -1,5 +1,4 @@
 import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
-import maplibregl from 'maplibre-gl';
 import { IonLabel, IonIcon, IonChip, IonSpinner, IonSkeletonText } from '@ionic/react';
 import {
     closeCircleOutline, closeOutline, informationCircleOutline, cubeOutline, imageOutline, gridOutline,
@@ -911,9 +910,9 @@ const PintorMecates = ({
     //
     //   1. Se capturan los valores de ANTES (min/maxZoom) para restaurarlos
     //      al desmontar, en vez de sobreescribirlos para siempre.
-    //   2. Se guarda la referencia del NavigationControl para poder
-    //      quitarlo (`removeControl`) — antes no hacía falta, se iba con
-    //      el mapa entero.
+    //   2. El zoom y el compás ya no se añaden aquí: se reusa el que trae el
+    //      lienzo prestado, y quien lo muda de esquina es MapView. Ver el
+    //      comentario largo dentro de `configurar`.
     useEffect(() => {
         if (!mapa) return undefined;
         let cancelado = false;
@@ -921,7 +920,6 @@ const PintorMecates = ({
         // caja tiene tamaño, pero no debe re-encuadrar cada vez que el
         // usuario gire el aparato a mitad del reparto.
         let configurado = false;
-        let controlNav = null;
         const zoomMinAntes = mapa.getMinZoom();
         const zoomMaxAntes = mapa.getMaxZoom();
 
@@ -1058,33 +1056,19 @@ const PintorMecates = ({
             // compás es propio del control (sus propios manejadores sobre
             // el botón) y NO pasa por dragRotate/touchZoomRotate — no
             // compite con el pincel porque el botón vive fuera del lienzo.
-            // ── Y VUELVE, arriba a la izquierda ────────────────────────
+            // ── El zoom y el compás no se añaden: se REUSAN ────────────
             //
-            // Estuvo quitado, y con razón a medias: el lienzo es PRESTADO del
-            // mapa principal, que trae el suyo abajo a la derecha, y con los
-            // dos se veían DOS hubs sobre el mismo mapa. Pero quitarlo se
-            // cruzó con la regla de PintorMecates.css que oculta las esquinas
-            // del mapa grande —incluida la inferior derecha, donde está el
-            // que iba a servir de sustituto—, y entre las dos dejaron el
-            // mini-mapa SIN NINGUNA forma de acercar, alejar ni inclinar:
-            // solo quedaba el botón de capa base. Cada cambio era correcto
-            // por su lado; juntos, no.
+            // El lienzo es prestado del mapa principal, y ese mapa ya trae su
+            // NavigationControl. Añadir otro aquí dejaba dos hubs sobre el
+            // mismo mapa; quitarlo sin más dejaba cero, porque el heredado
+            // vive en la esquina inferior derecha y la regla de
+            // PintorMecates.css que aparta los controles del mapa grande
+            // ocultaba justo esa esquina.
             //
-            // Ahora hay uno solo y está aquí, en la misma esquina que el
-            // botón de capa base: un único hub con las cuatro cosas que un
-            // mini-mapa necesita. El del mapa grande se oculta mientras el
-            // lienzo está prestado (MapView.css, `.mapa--prestado`).
-            //
-            // `visualizePitch: true`: con `false` el compás SOLO reinicia el
-            // ángulo (un clic, vuelve al norte) y no había ninguna otra
-            // manera de INCLINAR la cámara en un mapa tan chico, donde el
-            // gesto de dos dedos es difícil de acertar (reportado: "no puedo
-            // mover el ángulo... moverme en los grados necesarios"). Con
-            // `true` el compás se puede ARRASTRAR para inclinar y girar a
-            // mano — y sus manejadores viven en el botón, fuera del lienzo,
-            // así que no compiten con el pincel.
-            controlNav = new maplibregl.NavigationControl({ visualizePitch: true });
-            mapa.addControl(controlNav, 'top-left');
+            // Ninguna de las dos: el que ya existe se MUEVE a la esquina
+            // superior derecha mientras el lienzo está prestado, y vuelve a
+            // la suya al devolverlo. Lo hace MapView, que es de quien es el
+            // control — ver el efecto de `portalDestino` en MapView.jsx.
 
             // `once('idle')`: 'load' solo dice que el ESTILO está listo, no
             // que las teselas de la foto ya llegaron — se veía la parcela a
@@ -1143,7 +1127,6 @@ const PintorMecates = ({
             mapa.dragPan.enable();
             mapa.setMinZoom(zoomMinAntes);
             mapa.setMaxZoom(zoomMaxAntes);
-            if (controlNav) mapa.removeControl(controlNav);
         };
     }, [mapa, vertices]);
 
