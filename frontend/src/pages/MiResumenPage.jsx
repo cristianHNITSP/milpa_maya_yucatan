@@ -288,7 +288,12 @@ const MiResumenPage = () => {
         const indice = proyectos.findIndex((x) => String(x.id) === String(pedido));
         if (indice < 0) return;
 
-        setSegmento('proyecto');
+        setSegmento('proyectos');
+        // Dentro de la pestaña hay dos vistas alternas: la lista normal y la
+        // de eliminados. Si el usuario dejó abierta la de eliminados, la
+        // normal no se pinta y el renglón que se quiere señalar no existe en
+        // el DOM. Se cierra.
+        setVerEliminadosProyectos(false);
         paginaProyectos.irAPagina(Math.floor(indice / POR_PAGINA) + 1);
         setProyectoSenalado(pedido);
         // Se apaga sola. Una marca permanente se leería como un estado del
@@ -521,7 +526,7 @@ const MiResumenPage = () => {
         cargarClima(municipioIdClima);
     }, [esInvitado, visible, segmento, municipioIdClima, cargarClima]);
     useEffect(() => {
-        if (visible && segmento === 'reportes' && verEliminadosProyectos) cargarProyectosElim();
+        if (visible && segmento === 'proyectos' && verEliminadosProyectos) cargarProyectosElim();
     }, [visible, segmento, verEliminadosProyectos]);
 
     const cargarDocumentos = useCallback(() => {
@@ -870,7 +875,11 @@ const MiResumenPage = () => {
 
     const SEGMENTOS = [
         { value: 'resumen', label: 'Resumen', icon: leafOutline },
-        { value: 'proyecto', label: 'Proyecto', icon: flashOutline },
+        // PLURAL, y no es cosmético: esta pestaña enseñaba UN proyecto (el
+        // último) y ahora lleva la lista entera. El singular prometía menos
+        // de lo que hay, y era además lo que hacía que "ir al proyecto" desde
+        // un aviso llevara a una pantalla donde ese proyecto no aparecía.
+        { value: 'proyectos', label: 'Proyectos', icon: flashOutline },
         { value: 'clima', label: 'Clima', icon: sunnyOutline },
         { value: 'reportes', label: 'Reportes', icon: documentTextOutline },
         ...(puedeAdministrar
@@ -904,12 +913,11 @@ const MiResumenPage = () => {
     // ancla al fondo de `ion-content` sin depender de cuánto mida el
     // contenido.
     //
-    // Proyectos y Documentos pueden estar seleccionados los dos a la vez
-    // —selecciones independientes que se ven una junto a la otra, a
-    // diferencia del resto de la app donde solo hay una lista— así que se
-    // apilan dentro de un mismo envoltorio (`mr-selecciones-flotantes`) en
-    // vez de que cada una flote por su cuenta.
-    const barraFlotante = segmento === 'reportes' && (
+    // Una barra por PESTAÑA, no una para las dos. Los proyectos y los
+    // documentos vivían juntos en "Reportes" y compartían barra; ahora los
+    // proyectos tienen su propia pestaña, así que cada lista lleva la suya y
+    // ninguna aparece sobre una lista que no se está viendo.
+    const barraProyectos = segmento === 'proyectos' && (
         verEliminadosProyectos ? (
             !cargandoProyectosElim && (
                 <BarraSeleccionMasiva
@@ -933,55 +941,60 @@ const MiResumenPage = () => {
             )
         ) : (
             !cargando && (
-                <>
-                    <BarraSeleccionMasiva
-                        cantidad={selProyectos.cantidad}
-                        onCancelar={selProyectos.limpiar}
-                        acciones={[{
-                            clave: 'eliminar',
-                            etiqueta: `Eliminar (${selProyectos.cantidad})`,
-                            icono: trashOutline,
-                            color: 'danger',
-                            onClick: eliminarProyectosMasivo,
-                        }]}
-                    />
-                    {!documentosElim && (
-                        <BarraSeleccionMasiva
-                            cantidad={selDocumentos.cantidad}
-                            onCancelar={selDocumentos.limpiar}
-                            acciones={[{
-                                clave: 'eliminar',
-                                etiqueta: `Eliminar (${selDocumentos.cantidad})`,
-                                icono: trashOutline,
-                                color: 'danger',
-                                onClick: eliminarDocumentosMasivo,
-                            }]}
-                        />
-                    )}
-                    {documentosElim && (
-                        <BarraSeleccionMasiva
-                            cantidad={selDocumentosElim.cantidad}
-                            onCancelar={selDocumentosElim.limpiar}
-                            acciones={[{
-                                clave: 'restaurar',
-                                etiqueta: `Restaurar (${selDocumentosElim.cantidad})`,
-                                icono: refreshOutline,
-                                color: 'primary',
-                                fill: 'outline',
-                                onClick: restaurarDocumentosMasivo,
-                            }, {
-                                clave: 'permanente',
-                                etiqueta: `Borrar para siempre (${selDocumentosElim.cantidad})`,
-                                icono: trashOutline,
-                                color: 'danger',
-                                onClick: eliminarDocumentosPermanenteMasivo,
-                            }]}
-                        />
-                    )}
-                </>
+                <BarraSeleccionMasiva
+                    cantidad={selProyectos.cantidad}
+                    onCancelar={selProyectos.limpiar}
+                    acciones={[{
+                        clave: 'eliminar',
+                        etiqueta: `Eliminar (${selProyectos.cantidad})`,
+                        icono: trashOutline,
+                        color: 'danger',
+                        onClick: eliminarProyectosMasivo,
+                    }]}
+                />
             )
         )
     );
+
+    const barraDocumentos = segmento === 'reportes' && !cargando && (
+        <>
+            {!documentosElim && (
+                <BarraSeleccionMasiva
+                    cantidad={selDocumentos.cantidad}
+                    onCancelar={selDocumentos.limpiar}
+                    acciones={[{
+                        clave: 'eliminar',
+                        etiqueta: `Eliminar (${selDocumentos.cantidad})`,
+                        icono: trashOutline,
+                        color: 'danger',
+                        onClick: eliminarDocumentosMasivo,
+                    }]}
+                />
+            )}
+            {documentosElim && (
+                <BarraSeleccionMasiva
+                    cantidad={selDocumentosElim.cantidad}
+                    onCancelar={selDocumentosElim.limpiar}
+                    acciones={[{
+                        clave: 'restaurar',
+                        etiqueta: `Restaurar (${selDocumentosElim.cantidad})`,
+                        icono: refreshOutline,
+                        color: 'primary',
+                        fill: 'outline',
+                        onClick: restaurarDocumentosMasivo,
+                    }, {
+                        clave: 'permanente',
+                        etiqueta: `Borrar para siempre (${selDocumentosElim.cantidad})`,
+                        icono: trashOutline,
+                        color: 'danger',
+                        onClick: eliminarDocumentosPermanenteMasivo,
+                    }]}
+                />
+            )}
+        </>
+    );
+
+    const barraFlotante = barraProyectos || barraDocumentos;
 
     // Sin cuenta no hay resumen: todo lo de esta pantalla (parcelas, proyectos,
     // clima de TU municipio) cuelga de un usuario. Ver ui/RequiereCuenta.
@@ -1136,10 +1149,8 @@ const MiResumenPage = () => {
                 )}
 
                 {/* Proyecto: último proyecto calculado — detalle de dimensionamiento */}
-                {segmento === 'proyecto' && (
-                    cargando ? (
-                        <SkeletonList title="Último proyecto calculado" rows={4} />
-                    ) : ultimoProyecto ? (
+                {segmento === 'proyectos' && !verEliminadosProyectos && (
+                    cargando ? null : ultimoProyecto ? (
                         <IonList inset>
                             <IonListHeader>
                                 <IonLabel>Último proyecto calculado</IonLabel>
@@ -1240,6 +1251,224 @@ const MiResumenPage = () => {
                 )}
 
                 {/* Clima: resumen climático del municipio (promedios históricos) */}
+                {/* ── La LISTA de proyectos calculados ────────────────────
+                    Vivía en "Reportes", junto a los documentos. Son cosas
+                    distintas: un proyecto es el CÁLCULO guardado y un
+                    documento es el ARCHIVO que el agricultor se lleva, y de
+                    un mismo proyecto puede haber varios. Tenerlos juntos
+                    obligaba a partir la pantalla en dos columnas estrechas y,
+                    peor, dejaba esta pestaña enseñando UN solo proyecto: ir
+                    "al proyecto" desde un aviso llevaba a una pantalla donde
+                    ese proyecto no aparecía salvo que fuera el último. */}
+                {segmento === 'proyectos' && !verEliminadosProyectos && (
+                    cargando ? (
+                        <SkeletonList title="Proyectos calculados" rows={3} />
+                    ) : proyectos.length === 0 ? (
+                            <IonList inset>
+                                <IonListHeader>
+                                    <IonLabel>Proyectos calculados</IonLabel>
+                                    <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                        <IonIcon slot="start" icon={eyeOffOutline} />
+                                        Eliminados
+                                    </IonButton>
+                                </IonListHeader>
+                                <IonItem lines="none">
+                                    <IonIcon slot="start" icon={documentTextOutline} color="medium" />
+                                    <IonLabel className="ion-text-wrap">Aún no tienes proyectos calculados.</IonLabel>
+                                </IonItem>
+                            </IonList>
+                        ) : (
+                            <>
+                            <IonList inset>
+                                <IonListHeader>
+                                    <IonLabel>Proyectos calculados</IonLabel>
+                                    {paginaProyectos.items.length > 0 && (
+                                        <IonButton onClick={() => selProyectos.alternarTodos(paginaProyectos.items.map((p) => p.id))}>
+                                            <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                            {selProyectos.cantidad === paginaProyectos.items.length ? 'Ninguno' : 'Todos'}
+                                        </IonButton>
+                                    )}
+                                    <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                        <IonIcon slot="start" icon={eyeOffOutline} />
+                                        Eliminados
+                                    </IonButton>
+                                </IonListHeader>
+                                {paginaProyectos.items.map((p, i) => (
+                                    <IonItem
+                                        key={p.id}
+                                        className={`lq-enter${
+                                            String(p.id) === String(proyectoSenalado)
+                                                ? ' mr-senalado' : ''}`}
+                                        lines={i === proyectos.length - 1 ? 'none' : 'full'}
+                                        // Traerlo a la vista, y sólo al
+                                        // señalado. El `ref` se ejecuta
+                                        // cuando el renglón ya está en el
+                                        // DOM, que es la única forma de
+                                        // saber que existe: hacerlo desde
+                                        // el efecto que decide la página
+                                        // sería buscar un nodo que React
+                                        // todavía no ha pintado.
+                                        ref={(el) => {
+                                            if (el && String(p.id) === String(proyectoSenalado)) {
+                                                el.scrollIntoView({
+                                                    block: 'center',
+                                                    behavior: prefiereMenosMovimiento()
+                                                        ? 'auto' : 'smooth',
+                                                });
+                                            }
+                                        }}
+                                    >
+                                        <IonCheckbox
+                                            slot="start"
+                                            checked={selProyectos.estaMarcado(p.id)}
+                                            onIonChange={() => selProyectos.alternar(p.id)}
+                                            aria-label={`Seleccionar ${p.nombre_proyecto}`}
+                                        />
+                                        <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
+                                        {/* El nombre LLEVA al proyecto. Es lo
+                                            que se toca por instinto, y hasta
+                                            ahora no hacía nada: para ver el
+                                            dimensionamiento había que ir a Mis
+                                            Parcelas y buscar la parcela a mano.
+                                            El botón de al lado hace lo mismo
+                                            para quien no adivine que el
+                                            renglón es pulsable. */}
+                                        <IonLabel
+                                            className="mr-proyecto-abrir"
+                                            role="button"
+                                            tabIndex={0}
+                                            onClick={() => abrirProyectoPorId(p)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                    e.preventDefault();
+                                                    abrirProyectoPorId(p);
+                                                }
+                                            }}
+                                        >
+                                            <h3>{p.nombre_proyecto}</h3>
+                                            <IonNote>{relativo(p.created_at)}</IonNote>
+                                        </IonLabel>
+                                        <IonButton
+                                            slot="end"
+                                            fill="clear"
+                                            className="mr-accion-icono mr-accion-icono--neutral"
+                                            onClick={() => abrirProyectoPorId(p)}
+                                            aria-label={`Ver el dimensionamiento de ${p.nombre_proyecto}`}
+                                        >
+                                            <IonIcon slot="icon-only" icon={chevronForwardOutline} />
+                                        </IonButton>
+                                        <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
+                                            <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
+                                        </IonChip>
+                                        <IonButton
+                                            slot="end"
+                                            fill="clear"
+                                            className="mr-accion-icono mr-accion-icono--neutral"
+                                            onClick={() => generarDocumento(p)}
+                                            disabled={generando === p.id}
+                                            aria-label={generando === p.id
+                                                ? `Generando el documento de ${p.nombre_proyecto}`
+                                                : `Generar documento de ${p.nombre_proyecto}`}
+                                        >
+                                            {/* El botón se desactiva mientras dura la
+                                                generación: sin eso, dos toques seguidos
+                                                encolan dos tareas y salen dos PDF
+                                                idénticos con distinta marca de tiempo.
+                                                El reloj de arena GIRA (.mr-generando):
+                                                un glifo distinto y quieto se leía como
+                                                un icono roto, no como "está trabajando". */}
+                                            <IonIcon
+                                                slot="icon-only"
+                                                icon={generando === p.id ? hourglassOutline : downloadOutline}
+                                                className={generando === p.id ? 'mr-generando' : undefined}
+                                            />
+                                        </IonButton>
+                                        <IonButton
+                                            slot="end"
+                                            fill="clear"
+                                            color="danger"
+                                            className="mr-accion-icono mr-accion-icono--danger"
+                                            onClick={() => eliminarProyectoAccion(p)}
+                                            aria-label={`Eliminar ${p.nombre_proyecto}`}
+                                        >
+                                            <IonIcon slot="icon-only" icon={trashOutline} />
+                                        </IonButton>
+                                    </IonItem>
+                                ))}
+                                <Paginador
+                                    meta={paginaProyectos.meta}
+                                    onPagina={paginaProyectos.irAPagina}
+                                    etiqueta="proyectos"
+                                />
+                            </IonList>
+                            </>
+                        )
+                )}
+
+                {segmento === 'proyectos' && verEliminadosProyectos && (
+                    cargandoProyectosElim ? (
+                        <SkeletonList title="Proyectos eliminados" rows={2} />
+                    ) : (
+                        <>
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Proyectos eliminados</IonLabel>
+                                {paginaProyectosElim.items.length > 0 && (
+                                    <IonButton onClick={() => selProyectosElim.alternarTodos(paginaProyectosElim.items.map((p) => p.id))}>
+                                        <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                        {selProyectosElim.cantidad === paginaProyectosElim.items.length ? 'Ninguno' : 'Todos'}
+                                    </IonButton>
+                                )}
+                                <IonButton onClick={() => setVerEliminadosProyectos(false)}>
+                                    <IonIcon slot="start" icon={eyeOutline} />
+                                    Ver proyectos
+                                </IonButton>
+                            </IonListHeader>
+                            {proyectosElim.length === 0 && (
+                                <IonItem lines="none">
+                                    <IonNote>No hay proyectos eliminados.</IonNote>
+                                </IonItem>
+                            )}
+                            {paginaProyectosElim.items.map((p, i) => (
+                                <IonItem key={p.id} className="lq-enter" lines={i === paginaProyectosElim.items.length - 1 ? 'none' : 'full'}>
+                                    <IonCheckbox
+                                        slot="start"
+                                        checked={selProyectosElim.estaMarcado(p.id)}
+                                        onIonChange={() => selProyectosElim.alternar(p.id)}
+                                        aria-label={`Seleccionar ${p.nombre_proyecto}`}
+                                    />
+                                    <IonLabel>
+                                        <h3 style={{ fontWeight: 600 }}>{p.nombre_proyecto}</h3>
+                                        <IonNote>{relativo(p.created_at)}</IonNote>
+                                    </IonLabel>
+                                    <IonButtons slot="end">
+                                        <IonButton onClick={() => restaurarProyectoAccion(p)}>
+                                            <IonIcon slot="start" icon={refreshOutline} />
+                                            Restaurar
+                                        </IonButton>
+                                        <IonButton color="danger" onClick={() => eliminarProyectoPermanenteAccion(p)}>
+                                            <IonIcon slot="start" icon={trashOutline} />
+                                            Eliminar
+                                        </IonButton>
+                                    </IonButtons>
+                                </IonItem>
+                            ))}
+                            <Paginador
+                                meta={paginaProyectosElim.meta}
+                                onPagina={paginaProyectosElim.irAPagina}
+                                etiqueta="proyectos eliminados"
+                            />
+                        </IonList>
+                        {/* La barra ya NO va aquí — ver `barraFlotante` y el
+                            prop `fab` de AppLayout. Con la lista de
+                            eliminados corta (1 elemento) el `position:
+                            sticky` de antes se quedaba pegada al final de la
+                            lista en vez de al fondo real de la pantalla,
+                            igual que la de Proyectos/Documentos de abajo. */}
+                        </>
+                    )
+                )}
+
                 {segmento === 'clima' && (
                     <>
                     {cargandoClima ? (
@@ -1321,230 +1550,20 @@ const MiResumenPage = () => {
 
                 {/* Reportes: los proyectos calculados, con trazabilidad de fecha/estado
                     — y su propia vista de "Eliminados" (soft delete). */}
-                {segmento === 'reportes' && verEliminadosProyectos && (
-                    cargandoProyectosElim ? (
-                        <SkeletonList title="Proyectos eliminados" rows={2} />
-                    ) : (
-                        <>
-                        <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Proyectos eliminados</IonLabel>
-                                {paginaProyectosElim.items.length > 0 && (
-                                    <IonButton onClick={() => selProyectosElim.alternarTodos(paginaProyectosElim.items.map((p) => p.id))}>
-                                        <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                        {selProyectosElim.cantidad === paginaProyectosElim.items.length ? 'Ninguno' : 'Todos'}
-                                    </IonButton>
-                                )}
-                                <IonButton onClick={() => setVerEliminadosProyectos(false)}>
-                                    <IonIcon slot="start" icon={eyeOutline} />
-                                    Ver proyectos
-                                </IonButton>
-                            </IonListHeader>
-                            {proyectosElim.length === 0 && (
-                                <IonItem lines="none">
-                                    <IonNote>No hay proyectos eliminados.</IonNote>
-                                </IonItem>
-                            )}
-                            {paginaProyectosElim.items.map((p, i) => (
-                                <IonItem key={p.id} className="lq-enter" lines={i === paginaProyectosElim.items.length - 1 ? 'none' : 'full'}>
-                                    <IonCheckbox
-                                        slot="start"
-                                        checked={selProyectosElim.estaMarcado(p.id)}
-                                        onIonChange={() => selProyectosElim.alternar(p.id)}
-                                        aria-label={`Seleccionar ${p.nombre_proyecto}`}
-                                    />
-                                    <IonLabel>
-                                        <h3 style={{ fontWeight: 600 }}>{p.nombre_proyecto}</h3>
-                                        <IonNote>{relativo(p.created_at)}</IonNote>
-                                    </IonLabel>
-                                    <IonButtons slot="end">
-                                        <IonButton onClick={() => restaurarProyectoAccion(p)}>
-                                            <IonIcon slot="start" icon={refreshOutline} />
-                                            Restaurar
-                                        </IonButton>
-                                        <IonButton color="danger" onClick={() => eliminarProyectoPermanenteAccion(p)}>
-                                            <IonIcon slot="start" icon={trashOutline} />
-                                            Eliminar
-                                        </IonButton>
-                                    </IonButtons>
-                                </IonItem>
-                            ))}
-                            <Paginador
-                                meta={paginaProyectosElim.meta}
-                                onPagina={paginaProyectosElim.irAPagina}
-                                etiqueta="proyectos eliminados"
-                            />
-                        </IonList>
-                        {/* La barra ya NO va aquí — ver `barraFlotante` y el
-                            prop `fab` de AppLayout. Con la lista de
-                            eliminados corta (1 elemento) el `position:
-                            sticky` de antes se quedaba pegada al final de la
-                            lista en vez de al fondo real de la pantalla,
-                            igual que la de Proyectos/Documentos de abajo. */}
-                        </>
-                    )
-                )}
-
-                {segmento === 'reportes' && !verEliminadosProyectos && (
+                {segmento === 'reportes' && (
                     cargando ? (
-                        <SkeletonList title="Proyectos calculados" rows={3} />
+                        <SkeletonList title="Documentos generados" rows={3} />
                     ) : (
                         <>
-                        <div className="mr-reportes-columnas">
-                            {/* Cada columna es un DIV propio, no un fragmento: la
-                                barra de selección tiene que salir del `IonList`
-                                (ver el porqué unas líneas más abajo) sin dejar de
-                                ser UN SOLO hijo de la grid de dos columnas — un
-                                fragmento aquí metería la barra como un tercer
-                                elemento de la grid y rompería el reparto 1-2. */}
-                            <div>
-                            {proyectos.length === 0 ? (
-                                <IonList inset>
-                                    <IonListHeader>
-                                        <IonLabel>Proyectos calculados</IonLabel>
-                                        <IonButton onClick={() => setVerEliminadosProyectos(true)}>
-                                            <IonIcon slot="start" icon={eyeOffOutline} />
-                                            Eliminados
-                                        </IonButton>
-                                    </IonListHeader>
-                                    <IonItem lines="none">
-                                        <IonIcon slot="start" icon={documentTextOutline} color="medium" />
-                                        <IonLabel className="ion-text-wrap">Aún no tienes proyectos calculados.</IonLabel>
-                                    </IonItem>
-                                </IonList>
-                            ) : (
-                                <>
-                                <IonList inset>
-                                    <IonListHeader>
-                                        <IonLabel>Proyectos calculados</IonLabel>
-                                        {paginaProyectos.items.length > 0 && (
-                                            <IonButton onClick={() => selProyectos.alternarTodos(paginaProyectos.items.map((p) => p.id))}>
-                                                <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                                {selProyectos.cantidad === paginaProyectos.items.length ? 'Ninguno' : 'Todos'}
-                                            </IonButton>
-                                        )}
-                                        <IonButton onClick={() => setVerEliminadosProyectos(true)}>
-                                            <IonIcon slot="start" icon={eyeOffOutline} />
-                                            Eliminados
-                                        </IonButton>
-                                    </IonListHeader>
-                                    {paginaProyectos.items.map((p, i) => (
-                                        <IonItem
-                                            key={p.id}
-                                            className={`lq-enter${
-                                                String(p.id) === String(proyectoSenalado)
-                                                    ? ' mr-senalado' : ''}`}
-                                            lines={i === proyectos.length - 1 ? 'none' : 'full'}
-                                            // Traerlo a la vista, y sólo al
-                                            // señalado. El `ref` se ejecuta
-                                            // cuando el renglón ya está en el
-                                            // DOM, que es la única forma de
-                                            // saber que existe: hacerlo desde
-                                            // el efecto que decide la página
-                                            // sería buscar un nodo que React
-                                            // todavía no ha pintado.
-                                            ref={(el) => {
-                                                if (el && String(p.id) === String(proyectoSenalado)) {
-                                                    el.scrollIntoView({
-                                                        block: 'center',
-                                                        behavior: prefiereMenosMovimiento()
-                                                            ? 'auto' : 'smooth',
-                                                    });
-                                                }
-                                            }}
-                                        >
-                                            <IonCheckbox
-                                                slot="start"
-                                                checked={selProyectos.estaMarcado(p.id)}
-                                                onIonChange={() => selProyectos.alternar(p.id)}
-                                                aria-label={`Seleccionar ${p.nombre_proyecto}`}
-                                            />
-                                            <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
-                                            {/* El nombre LLEVA al proyecto. Es lo
-                                                que se toca por instinto, y hasta
-                                                ahora no hacía nada: para ver el
-                                                dimensionamiento había que ir a Mis
-                                                Parcelas y buscar la parcela a mano.
-                                                El botón de al lado hace lo mismo
-                                                para quien no adivine que el
-                                                renglón es pulsable. */}
-                                            <IonLabel
-                                                className="mr-proyecto-abrir"
-                                                role="button"
-                                                tabIndex={0}
-                                                onClick={() => abrirProyectoPorId(p)}
-                                                onKeyDown={(e) => {
-                                                    if (e.key === 'Enter' || e.key === ' ') {
-                                                        e.preventDefault();
-                                                        abrirProyectoPorId(p);
-                                                    }
-                                                }}
-                                            >
-                                                <h3>{p.nombre_proyecto}</h3>
-                                                <IonNote>{relativo(p.created_at)}</IonNote>
-                                            </IonLabel>
-                                            <IonButton
-                                                slot="end"
-                                                fill="clear"
-                                                className="mr-accion-icono mr-accion-icono--neutral"
-                                                onClick={() => abrirProyectoPorId(p)}
-                                                aria-label={`Ver el dimensionamiento de ${p.nombre_proyecto}`}
-                                            >
-                                                <IonIcon slot="icon-only" icon={chevronForwardOutline} />
-                                            </IonButton>
-                                            <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
-                                                <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
-                                            </IonChip>
-                                            <IonButton
-                                                slot="end"
-                                                fill="clear"
-                                                className="mr-accion-icono mr-accion-icono--neutral"
-                                                onClick={() => generarDocumento(p)}
-                                                disabled={generando === p.id}
-                                                aria-label={generando === p.id
-                                                    ? `Generando el documento de ${p.nombre_proyecto}`
-                                                    : `Generar documento de ${p.nombre_proyecto}`}
-                                            >
-                                                {/* El botón se desactiva mientras dura la
-                                                    generación: sin eso, dos toques seguidos
-                                                    encolan dos tareas y salen dos PDF
-                                                    idénticos con distinta marca de tiempo.
-                                                    El reloj de arena GIRA (.mr-generando):
-                                                    un glifo distinto y quieto se leía como
-                                                    un icono roto, no como "está trabajando". */}
-                                                <IonIcon
-                                                    slot="icon-only"
-                                                    icon={generando === p.id ? hourglassOutline : downloadOutline}
-                                                    className={generando === p.id ? 'mr-generando' : undefined}
-                                                />
-                                            </IonButton>
-                                            <IonButton
-                                                slot="end"
-                                                fill="clear"
-                                                color="danger"
-                                                className="mr-accion-icono mr-accion-icono--danger"
-                                                onClick={() => eliminarProyectoAccion(p)}
-                                                aria-label={`Eliminar ${p.nombre_proyecto}`}
-                                            >
-                                                <IonIcon slot="icon-only" icon={trashOutline} />
-                                            </IonButton>
-                                        </IonItem>
-                                    ))}
-                                    <Paginador
-                                        meta={paginaProyectos.meta}
-                                        onPagina={paginaProyectos.irAPagina}
-                                        etiqueta="proyectos"
-                                    />
-                                </IonList>
-                                </>
-                            )}
-                            </div>
-
-                            {/* Documentos generados: los PDF que el agricultor se lleva.
-                                Van aparte de la lista de proyectos porque son cosas
-                                distintas — un proyecto es el cálculo; el documento es
-                                el archivo, y de un mismo proyecto puede haber varios
-                                (se regenera cuando cambian los precios del catálogo). */}
+                        {/* Los PDF que el agricultor se lleva, y sólo eso.
+                            Aquí había una rejilla de dos columnas con los
+                            proyectos a la izquierda; se mudaron a su propia
+                            pestaña porque son cosas distintas: un proyecto es
+                            el CÁLCULO y un documento es el ARCHIVO, y de un
+                            mismo proyecto puede haber varios (se regenera
+                            cuando cambian los precios del catálogo). Juntos
+                            obligaban a partir la pantalla y dejaban a los dos
+                            estrechos. */}
                             <div>
                             <IonList inset>
                                 <IonListHeader>
@@ -1678,7 +1697,6 @@ const MiResumenPage = () => {
                                 )}
                             </IonList>
                             </div>
-                        </div>
                         {/* La barra ya NO va aquí: con poco contenido (1
                             proyecto, 1 documento) el `position: sticky` no
                             tiene alto que desbordar y se queda pegada al
