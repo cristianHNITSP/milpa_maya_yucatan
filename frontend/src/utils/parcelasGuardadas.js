@@ -52,7 +52,8 @@ function normalizar(p) {
             estado: p.propuesta.estado,
             obsoleta: p.propuesta.estado === 'obsoleto',
             costoMxn: p.propuesta.costo_total_mxn,
-            numPaneles: p.propuesta.num_paneles,
+            // `numPaneles` se fue con el equipo elegido: cuántos módulos son
+            // depende de cuál se compre. La potencia es el dato firme.
             potenciaFvKwp: p.propuesta.potencia_fv_kwp,
             deficitM3Dia: p.propuesta.deficit_m3_dia,
             cdtM: p.propuesta.cdt_m,

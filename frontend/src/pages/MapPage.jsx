@@ -5,6 +5,8 @@ import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
 import { AVISO_DESCARTABLE } from '../utils/avisos';
+import { clasificarPunto, impideMarcar } from '../utils/aguaEnMapa';
+import { hayRelieveEn } from '../utils/relieveHybrid';
 import { BASE_LAYERS } from '../components/mapBaseLayers';
 import {
     obtenerEstiloDosel, establecerEstiloDosel, esModoArboles3D, ESTILO_SIN_ARBOLES,
@@ -49,6 +51,22 @@ const AVISOS = {
         tone: 'danger',
         title: 'Es agua',
         subtitle: 'Ahí no se puede sembrar. Toca un punto de tierra firme.',
+    },
+    // El manglar y la ciénaga son agua, pero decir "es agua" sobre un manglar
+    // se lee como un error del mapa: en la foto se ve vegetación, no una
+    // laguna. Nombrarlos por lo que son explica el bloqueo en vez de
+    // discutirlo, y de paso dice algo cierto del terreno.
+    manglar: {
+        icon: leafOutline,
+        tone: 'warning',
+        title: 'Es manglar',
+        subtitle: 'El suelo está inundado y es zona protegida. Toca un punto de tierra firme.',
+    },
+    cienaga: {
+        icon: water,
+        tone: 'warning',
+        title: 'Es humedal',
+        subtitle: 'El suelo se inunda y no sirve para milpa. Toca un punto de tierra firme.',
     },
     fueraDeYucatan: {
         icon: mapOutline,
@@ -643,9 +661,29 @@ const MapPage = () => {
         // La condición correcta es más estrecha: que `queryTerrainElevation`
         // devuelva un número en el centro de la vista. Eso es exactamente lo
         // que necesitan el readout y la colocación de los árboles.
+        // ── Y NO se espera relieve donde no hay relieve ─────────────────────
+        //
+        // Este sondeo bloqueaba el mapa (`bloqueado={!terrainReady}` desactiva
+        // pan y zoom) hasta que `queryTerrainElevation` devolviera un número.
+        // Pero las fuentes de relieve empiezan en z10 (`ZOOM_DEM`) y esta
+        // pantalla ABRE en z8 y permite bajar a z7: por debajo de z10 no hay
+        // una sola tesela, así que la respuesta no iba a llegar nunca y el
+        // usuario se comía los 30 s completos con el mapa muerto — sin poder
+        // acercarse, que era justo lo único que lo habría arreglado.
+        //
+        // Se reportó como "ya no carga, se queda así; tengo que mover el zoom
+        // para que empiece, y a distancia grande no lo hace". Era esto.
+        //
+        // Ahora se pregunta primero si a este zoom PUEDE haber elevación. Si
+        // no, el mapa está listo: a esa escala Yucatán es plano y no hay nada
+        // que esperar. Al acercarse, el efecto de abajo vuelve a mirar.
         let intentos = 0;
         const comprobar = () => {
             if (map._removed) return;
+            if (!hayRelieveEn(map.getZoom())) {
+                setTerrainReady(true);
+                return;
+            }
             const e = map.queryTerrainElevation(map.getCenter(), { exaggerated: false });
             // Techo de ~30 s: si el DEM no llega (sin red, fuente caída), es
             // preferible desbloquear el mapa a dejarlo inutilizable. El
@@ -686,11 +724,27 @@ const MapPage = () => {
             return;
         }
 
-        // 2) Agua / nivel del mar: elevación <= 0 DENTRO del estado (laguna,
-        // cenote, manglar) — ya sabemos que el punto cae en Yucatán.
-        if (elevation != null && elevation <= 0) {
+        // 2) Agua o humedal DENTRO del estado — ya sabemos que el punto cae en
+        // Yucatán.
+        //
+        // Se pregunta a los POLÍGONOS (océano, agua de OSM, humedal de
+        // WorldCover), no a la elevación. El porqué completo está en
+        // utils/aguaEnMapa.js; en corto: el DEM rellena con 0 lo que no midió,
+        // así que `elevación <= 0` no distinguía "nivel del mar" de "sin
+        // dato" — y con el mapa alejado, donde no hay teselas de relieve,
+        // TODO el estado se leía como agua.
+        //
+        // Cada tipo tiene su aviso: un manglar no es "agua" para quien lo
+        // está mirando en la foto, y llamarlo por su nombre convierte el
+        // bloqueo en información sobre el terreno.
+        // `e.point` es el píxel real que se tocó; ver la nota en aguaEnMapa.js
+        // sobre por qué con el mapa inclinado no vale reproyectar la coordenada.
+        const { tipo } = clasificarPunto(map, e.lngLat, elevation, e.point);
+        if (impideMarcar(tipo)) {
             setMarker(null);
-            setAviso('agua');
+            setAviso(tipo === 'manglar' ? 'manglar'
+                : tipo === 'cienaga' ? 'cienaga'
+                    : 'agua');
             // En modo dibujo NO se borra el readout: no hay ninguno, y ponerlo
             // a null dispararía un render de más por cada esquina rechazada.
             if (!modoDibujo) setReadout(null);

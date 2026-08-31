@@ -1122,20 +1122,24 @@ const MiResumenPage = () => {
                                         value={ultimoProyecto.potencia_fv_kwp} unit="kWp"
                                         sinDato="No se pudo calcular la potencia fotovoltaica"
                                     />
+                                    {/* Cuántos equipos del catálogo cumplen, no
+                                        cuál se eligió: el sistema ya no elige
+                                        ninguno. Ver
+                                        backend/app/calculos/selector.py. */}
                                     <DatoProyecto
-                                        icon={gridOutline} color="primary" label="Paneles"
-                                        value={ultimoProyecto.num_paneles}
+                                        icon={gridOutline} color="primary" label="Paneles que cumplen"
+                                        value={ultimoProyecto.cumplen_n?.paneles}
                                         sinDato="Ningún panel del catálogo calza con esta potencia"
                                     />
                                     <DatoProyecto
-                                        icon={hardwareChipOutline} color="medium" label="Bomba"
-                                        value={ultimoProyecto.bomba}
+                                        icon={hardwareChipOutline} color="medium" label="Bombas que cumplen"
+                                        value={ultimoProyecto.cumplen_n?.bombas}
                                         sinDato="Ninguna bomba del catálogo calza con este proyecto"
                                     />
                                     <DatoProyecto
                                         icon={cashOutline} color="success" label="Costo estimado"
-                                        value={ultimoProyecto.costo_total_mxn != null ? `$${ultimoProyecto.costo_total_mxn.toLocaleString('es-MX')}` : null}
-                                        sinDato="Sin equipo seleccionado, no hay costo que estimar"
+                                        value={ultimoProyecto.costo_total_mxn != null ? `$${ultimoProyecto.costo_total_mxn.toLocaleString('es-MX')} aprox.` : null}
+                                        sinDato="No hay equipo en el catálogo que cumpla, así que no hay costo que estimar"
                                     />
                                 </IonRow>
                             </IonGrid>

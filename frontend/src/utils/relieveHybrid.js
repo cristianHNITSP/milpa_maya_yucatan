@@ -166,3 +166,27 @@ export function registrarProtocoloHibrido() {
 }
 
 export const HYBRID_DEM_TILES = ['hybrid-dem://{z}/{x}/{y}'];
+
+/**
+ * Hasta dónde HAY relieve, como dato y no como número suelto.
+ *
+ * Vive aquí, junto al protocolo que sirve esos tiles, porque es una propiedad
+ * DE LOS DATOS: los PMTiles del estado van de z6 a z13 (cabecera comprobada) y
+ * la fuente en línea no pide por debajo de z10 porque Yucatán es plano y entre
+ * z6 y z9 se descargaban decenas de teselas para no enseñar ningún desnivel.
+ *
+ * ── Por qué se exporta ──────────────────────────────────────────────────────
+ * Estaba escrito a mano dentro de MapView.jsx, y MapPage.jsx —que es quien
+ * BLOQUEA la pantalla esperando a que el DEM responda— no tenía forma de
+ * saberlo. El resultado fue el fallo que esto viene a cerrar: el mapa abre en
+ * zoom 8 y permite bajar hasta 7, o sea POR DEBAJO de su propio relieve, así
+ * que `queryTerrainElevation` no resolvía nunca, la pantalla se quedaba
+ * bloqueada medio minuto y cada toque se leía como agua.
+ *
+ * Quien pregunte "¿puedo esperar elevación aquí?" tiene que mirar este dato,
+ * no adivinarlo. `hayRelieveEn(zoom)` es justo esa pregunta.
+ */
+export const ZOOM_DEM = { min: 10, max: 13 };
+
+/** ¿A este zoom existe relieve que consultar? Ver `ZOOM_DEM`. */
+export const hayRelieveEn = (zoom) => zoom >= ZOOM_DEM.min;
