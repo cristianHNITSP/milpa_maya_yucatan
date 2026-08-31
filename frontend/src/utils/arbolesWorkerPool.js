@@ -150,6 +150,31 @@ function indiceMenosOcupado(pool) {
  * esto, un worker que terminó rápido su tanda anterior se lleva el
  * siguiente chunk antes que uno todavía ocupado.
  */
+/** Cómo está el pool AHORA. Lo lee el diagnóstico (utils/perfLog.js).
+ *
+ * Se expone en vez de que el diagnóstico hurgue en las variables del módulo:
+ * `cargaPorWorker` y `pendientes` son detalles internos que cambian —ya
+ * cambiaron una vez, de turno fijo a menos-ocupado— y una pantalla de
+ * depuración no debería obligar a mantenerlos.
+ *
+ * `pool` es cuántos hay CREADOS (nulo hasta el primer chunk: el pool es
+ * perezoso), `ideal` cuántos decidió el aparato, y `enVuelo` cuántos mensajes
+ * de candidatos están sin contestar en este instante. Si `enVuelo` se queda
+ * alto y quieto, hay chunks colgados.
+ */
+export function estadoDelPool() {
+    return {
+        ideal: TAMANO_POOL,
+        pool: workers ? workers.length : 0,
+        enVuelo: pendientes.size,
+        porWorker: cargaPorWorker ? [...cargaPorWorker] : [],
+        nucleos: navigator.hardwareConcurrency ?? null,
+        // `undefined` en Safari/iOS: sin dato, no "poca". Ver `tamanoPoolIdeal`.
+        memoriaGb: navigator.deviceMemory ?? null,
+    };
+}
+
+
 export function construirCandidatosEnWorker(z, x, y, cupo, sup) {
     const pool = asegurarPool();
     const i = indiceMenosOcupado(pool);

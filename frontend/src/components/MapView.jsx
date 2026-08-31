@@ -37,7 +37,8 @@ import { CLASE_A_ICONO_POI, CLASES_CON_ICONO_POI, GRUPOS_CON_ICONO, registrarIco
 import { celdasDeVista, celdaCargada, cargarCelda, negociosAcumulados, enEspera } from '../utils/denueDatos';
 import { esArmazonAncho, onCambioArmazon } from '../utils/armazon';
 import { ENTORNO } from '../utils/entorno';
-import { perf } from '../utils/perfLog';
+import { perf, iniciarPulso } from '../utils/perfLog';
+import { estadoDelPool } from '../utils/arbolesWorkerPool';
 
 registrarProtocoloHibrido();
 registrarProtocoloDoselColor();
@@ -1867,6 +1868,30 @@ const MapView = ({
         // Traza (perfLog).
         perf(`[perf][montaje] new maplibregl.Map=${(performance.now() - tPerfMontaje).toFixed(1)}ms`);
 
+        // ── El pulso ────────────────────────────────────────────────────
+        //
+        // Las trazas de arriba cuentan SUCESOS ("este chunk tardó 244 ms").
+        // El pulso cuenta el ESTADO: fotogramas por segundo, resolución real
+        // del lienzo, bloqueos del hilo principal, cuántos workers de
+        // vegetación hay y cuántos chunks llevan en vuelo, memoria y red.
+        // Un renglón cada cinco segundos, que es lo que se puede leer.
+        //
+        // Sólo el mapa GRANDE lo arranca: con las miniaturas montadas habría
+        // cuatro pulsos midiendo el mismo aparato y contándose los cuadros
+        // unos a otros. `interactive` es la señal de "este es el mapa de
+        // verdad" que ya usan otras decisiones de este archivo.
+        const pararPulso = interactive
+            ? iniciarPulso(() => {
+                const lienzo = mapaVivo(map) ? map.getCanvas() : null;
+                return {
+                    ancho: lienzo?.width ?? null,
+                    alto: lienzo?.height ?? null,
+                    pool: estadoDelPool(),
+                    arboles: capaArbolesRef.current?.cuantosArboles?.() ?? null,
+                };
+            })
+            : null;
+
         // Aplica el bloqueo inicial AQUÍ, no solo en el efecto reactivo de
         // más abajo: ese corre en cuanto cambia `bloqueado`, pero en el
         // primer render el mapa todavía no existe (se crea recién aquí,
@@ -2168,6 +2193,7 @@ const MapView = ({
         map.on('click', (e) => onClickRef.current?.(e, map));
 
         return () => {
+            pararPulso?.();
             clearTimeout(esperaLienzoRef.current);
             map.remove();
             mapRef.current = null;
