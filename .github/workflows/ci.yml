@@ -38,8 +38,13 @@ jobs:
 
     - name: 🧪 Run Unit Tests
       run: |
-        # Ejecutamos solo tests unitarios
-        PYTHONPATH=./backend pytest backend/tests/test_calculos_engine.py --cov=backend/app/calculos
+        # Solo las UNITARIAS: este job no levanta Postgres, y cuatro pruebas
+        # del motor piden la climatología de un municipio a la base. Fallaban
+        # con `connection refused` — no por un defecto del código, sino porque
+        # aquí no hay servidor. Van marcadas `integracion` (ver
+        # backend/pytest.ini) y siguen corriendo en local con docker.
+        PYTHONPATH=./backend pytest backend/tests/test_calculos_engine.py \
+            -m "not integracion" --cov=backend/app/calculos
 
     - name: 🏗️ Docker Build Check
       run: |
