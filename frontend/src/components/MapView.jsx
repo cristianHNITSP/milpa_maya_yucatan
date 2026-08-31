@@ -1842,6 +1842,30 @@ const MapView = ({
             if (anilloAplastarRef.current) {
                 capaArbolesRef.current.aplastarDentroDe(anilloAplastarRef.current);
             }
+
+            // ── Y AHORA sí, a colocar los árboles ──────────────────────
+            //
+            // Esta es la carrera que dejaba el terreno pelado, y explica
+            // todos los síntomas que se venían reportando por separado.
+            //
+            // El efecto que coloca la vegetación corre al MONTAR el
+            // componente. Esta capa se crea en el 'load' del mapa, que llega
+            // después. Así que aquel efecto encontraba `capaArbolesRef` en
+            // nulo, salía por su primera guarda —avisando de que no habrá
+            // vegetación— y NADIE volvía a llamarlo: ni al crearse la capa,
+            // porque no se avisaba, ni por su cuenta.
+            //
+            // Con la cámara quieta eso es definitivo: el terreno se queda
+            // pelado hasta que el usuario mueve el mapa, que es lo que
+            // dispara el siguiente remuestreo. De ahí "no cargan hasta que
+            // interactúo", y de ahí que apareciera y desapareciera según por
+            // dónde se entrara — llegar por una redirección deja el mapa
+            // quieto, y entrar navegando a mano suele moverlo.
+            //
+            // Los arreglos anteriores tapaban vías concretas —el reintento
+            // cuando llega el terreno, el remuestreo al despertar de una
+            // pausa— y ninguno cubría esta, que es la de siempre.
+            remuestrearRef.current?.();
         };
 
         const agregarCapaLluvia3D = () => {
