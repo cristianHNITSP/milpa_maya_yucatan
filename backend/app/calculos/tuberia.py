@@ -56,6 +56,7 @@ from __future__ import annotations
 import math
 
 from app import data as _d
+from app.calculos import estimacion
 
 # Sin `velocidad_max_m_s` en los parámetros se usa esto. Mismo criterio
 # que el resto: el código es el último respaldo, no la fuente.
@@ -218,17 +219,39 @@ def distribucion(componentes: list[dict], area_ha: float,
     area_m2 = float(area_ha) * 10_000.0
     metros = area_m2 / float(separacion_cintas_m)
 
-    # La más barata por metro de las que hay. A diferencia de la
-    # conducción aquí no hay que comparar contra energía: la cinta no
-    # mete carga al sistema, va casi a presión de emisor.
-    con_precio = [c for c in disponibles if c.get("precio_por_metro_mxn")]
-    elegida = min(con_precio, key=lambda c: c["precio_por_metro_mxn"]) \
-        if con_precio else disponibles[0]
+    # ── TODAS las que sirven, no la más barata ──────────────────────────
+    #
+    # Aquí no hay ninguna decisión de ingeniería que tomar: a diferencia de
+    # la conducción, la cinta no mete carga al sistema (va casi a presión de
+    # emisor), así que ninguna opción cambia el cálculo. Lo único que
+    # cambiaba al elegir la más barata era a qué fabricante se señalaba.
+    #
+    # Los rollos SÍ dependen del producto (un rollo de 500 m y otro de 1000
+    # no piden la misma cantidad), así que la cuenta va por cinta.
+    cumplen = []
+    for c in disponibles:
+        rollo = float(c.get("longitud_tramo_m") or 0)
+        piezas = tramos_necesarios(metros, rollo) if rollo else 0
+        precio = c.get("precio_referencia_mxn", c.get("precio_mxn"))
+        cumplen.append({
+            **c,
+            "piezas": piezas,
+            "metros_comprados": round(piezas * rollo, 1),
+            # El costo de cubrir la parcela CON ESTA cinta. Es lo que entra
+            # en la estadística: comparar precios de rollo compararía
+            # rollos de largos distintos.
+            "costo_total_mxn": (round(float(precio) * piezas, 2)
+                                if precio is not None and piezas else None),
+        })
+    cumplen.sort(key=lambda x: (str(x.get("marca") or "").lower(),
+                               str(x.get("modelo") or "").lower()))
 
-    rollo_m = float(elegida.get("longitud_tramo_m") or 0)
+    # Magnitudes de referencia para el resto del cálculo (sectores, trazado).
+    # Salen del rollo más común, no de un producto elegido: lo que hace falta
+    # es un tamaño de rollo típico para poder hablar de "cuántos rollos", y
+    # el precio ya no sale de aquí.
+    rollo_m = float(disponibles[0].get("longitud_tramo_m") or 0)
     rollos = tramos_necesarios(metros, rollo_m) if rollo_m else 0
-    precio = elegida.get("precio_mxn")
-    costo = round(float(precio) * rollos, 2) if precio is not None else None
 
     # Lo que la cinta entera pediría, contra lo que la bomba da.
     caudal_cinta_m3h = metros * float(caudal_cinta_lph_m) / 1000.0
@@ -236,15 +259,21 @@ def distribucion(componentes: list[dict], area_ha: float,
     if caudal_bomba_m3h and caudal_bomba_m3h > 0:
         sectores = max(1, math.ceil(caudal_cinta_m3h / float(caudal_bomba_m3h)))
 
+    costos = [c["costo_total_mxn"] for c in cumplen
+              if c["costo_total_mxn"] is not None]
+    costo = estimacion.mediana(costos)
+
     return {
         "metodo": "goteo",
-        "cinta": elegida,
+        # Todas las que sirven. `cinta` (la elegida) ya no existe.
+        "cumplen": cumplen,
         "separacion_cintas_m": round(float(separacion_cintas_m), 3),
         "metros_necesarios": round(metros, 1),
         "rollos": rollos,
         "metros_comprados": round(rollos * rollo_m, 1),
+        # La MEDIANA de lo que costaría con cada una. Ver estimacion.py.
         "costo_mxn": costo,
-        "sin_precio": precio is None,
+        "sin_precio": not costos,
         "caudal_cinta_lph_m": float(caudal_cinta_lph_m),
         # Si se abriera toda la cinta a la vez.
         "caudal_total_m3h": round(caudal_cinta_m3h, 3),
@@ -297,42 +326,73 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
         costo = round(float(precio) * piezas, 2) if precio else None
         return piezas, costo, marco, tr, alcance
 
-    # Los que no tienen precio no compiten: no se puede comparar contra
-    # un hueco. Si NINGUNO lo tiene, gana el de más alcance, que es lo
-    # único que se puede decidir sin dinero.
-    con_precio = [a for a in aspersores if _evaluar(a)[1] is not None]
-    if con_precio:
-        elegido = min(con_precio, key=lambda a: _evaluar(a)[1])
-    else:
-        elegido = max(aspersores, key=lambda a: float(a["alcance_m"]))
+    # ── TODOS los que sirven, cada uno con su cuenta ────────────────────
+    #
+    # Un aspersor de más alcance pide menos piezas pero traga más agua, así
+    # que ni el alcance ni el precio bastan para decir cuál "conviene": son
+    # compromisos distintos y la decisión es del agricultor. Aquí se
+    # calculan las dos cifras para cada uno y se enseñan todas.
+    cumplen = []
+    for a in aspersores:
+        piezas, costo, marco, tr, alcance = _evaluar(a)
+        caudal = piezas * float(a.get("caudal_lph") or 0) / 1000.0
+        cumplen.append({
+            **a,
+            "piezas": piezas,
+            "marco_m": round(marco, 2),
+            "traslape": tr,
+            "costo_total_mxn": costo,
+            "caudal_total_m3h": round(caudal, 3),
+            "sectores": (max(1, math.ceil(caudal / float(caudal_bomba_m3h)))
+                         if caudal_bomba_m3h and caudal_bomba_m3h > 0 else None),
+        })
+    cumplen.sort(key=lambda x: (str(x.get("marca") or "").lower(),
+                               str(x.get("modelo") or "").lower()))
 
-    piezas, costo, marco_m, traslape_real, alcance = _evaluar(elegido)
-    precio = elegido.get("precio_mxn") or elegido.get("precio_referencia_mxn")
+    # ── La geometría de referencia, para poder DIBUJAR ──────────────────
+    #
+    # El trazado del mapa necesita un marco concreto: hay que pintar
+    # aspersores en algún sitio. Antes salía del emisor elegido; ahora sale
+    # de la MEDIANA de los marcos de los que cumplen, que es una geometría
+    # representativa y no el producto de nadie.
+    #
+    # El plano es indicativo, como cualquier plano previo a comprar: quien
+    # monte con un aspersor de más alcance pondrá menos y más separados, y
+    # eso se dice en la leyenda en vez de esconderlo.
+    marco_m = estimacion.mediana([c["marco_m"] for c in cumplen]) or 0.0
+    piezas = math.ceil(area_m2 / (marco_m ** 2)) if marco_m else 0
+    alcance = round(estimacion.mediana([float(a["alcance_m"])
+                                        for a in aspersores]) or 0.0, 2)
+    traslape_real = estimacion.mediana([c["traslape"] for c in cumplen]) or traslape
 
-    caudal_total_m3h = piezas * float(elegido.get("caudal_lph") or 0) / 1000.0
+    caudal_total_m3h = estimacion.mediana(
+        [c["caudal_total_m3h"] for c in cumplen]) or 0.0
     sectores = None
     if caudal_bomba_m3h and caudal_bomba_m3h > 0:
         sectores = max(1, math.ceil(caudal_total_m3h / float(caudal_bomba_m3h)))
 
+    costos = [c["costo_total_mxn"] for c in cumplen
+              if c["costo_total_mxn"] is not None]
+
     return {
         "metodo": "aspersion",
-        "emisor": elegido,
+        # Todos los que sirven. `emisor` (el elegido) ya no existe.
+        "cumplen": cumplen,
         "alcance_m": alcance,
         "traslape": traslape_real,
-        "origen_traslape": ("emisor" if elegido.get("traslape")
-                            else "escenario"),
+        "origen_traslape": "mediana",
         "marco_m": round(marco_m, 2),
         "piezas": piezas,
-        "costo_mxn": costo,
-        "sin_precio": precio is None,
-        "caudal_emisor_lph": float(elegido.get("caudal_lph") or 0),
+        # MEDIANA de lo que costaría con cada uno. Ver estimacion.py.
+        "costo_mxn": estimacion.mediana(costos),
+        "sin_precio": not costos,
         "caudal_total_m3h": round(caudal_total_m3h, 3),
         "caudal_bomba_m3h": caudal_bomba_m3h,
         "sectores": sectores,
     }
 
 
-def estructura(componentes: list[dict], panel: dict | None, num_paneles: int | None,
+def estructura(componentes: list[dict], paneles_que_cumplen: list[dict] | None,
                rieles_por_fila: float = 2.0) -> dict | None:
     """Sobre qué van montados los paneles.
 
@@ -347,8 +407,22 @@ def estructura(componentes: list[dict], panel: dict | None, num_paneles: int | N
         metros = rieles_por_fila x ancho_del_panel x num_paneles
 
     Se cotiza en tramos enteros, como todo lo que se vende en tramos.
+
+    ── Sin panel elegido ───────────────────────────────────────────────
+
+    Antes recibía UN panel y UN número de módulos. Ya no hay panel
+    elegido, y los metros de riel dependen del ancho del módulo: cinco
+    paneles de 505 W ocupan menos riel que ocho de 310 W aunque den la
+    misma potencia.
+
+    Así que los metros salen de la MEDIANA del riel que pediría cada panel
+    que cumple. Es una medida representativa del arreglo, no la de ningún
+    módulo concreto, y es honesta: quien monte con módulos grandes usará
+    algo menos de riel, y con chicos algo más.
     """
-    if not panel or not num_paneles or not panel.get("ancho_mm"):
+    paneles_que_cumplen = [p for p in (paneles_que_cumplen or [])
+                           if p.get("ancho_mm") and p.get("piezas")]
+    if not paneles_que_cumplen:
         return None
     perfiles = [c for c in componentes
                 if c.get("material") == "estructura"
@@ -364,35 +438,44 @@ def estructura(componentes: list[dict], panel: dict | None, num_paneles: int | N
         # a un tipo de cambio que nadie ha fijado.
         return p.get("precio_mxn") or p.get("precio_referencia_mxn")
 
-    con_precio = [p for p in perfiles if _precio(p)]
-    elegido = min(con_precio, key=lambda p: float(_precio(p)) / float(
-        p.get("longitud_tramo_m") or 1)) if con_precio else perfiles[0]
+    metros_por_panel = [
+        float(rieles_por_fila) * (float(p["ancho_mm"]) / 1000.0) * int(p["piezas"])
+        for p in paneles_que_cumplen
+    ]
+    metros = estimacion.mediana(metros_por_panel) or 0.0
+    ancho_m = estimacion.mediana(
+        [float(p["ancho_mm"]) / 1000.0 for p in paneles_que_cumplen]) or 0.0
 
-    ancho_m = float(panel["ancho_mm"]) / 1000.0
-    metros = float(rieles_por_fila) * ancho_m * int(num_paneles)
-    tramo = float(elegido.get("longitud_tramo_m") or 0)
-    piezas = tramos_necesarios(metros, tramo) if tramo else 0
-    precio = _precio(elegido)
-    costo = round(float(precio) * piezas, 2) if precio is not None else None
+    cumplen = []
+    for perfil in perfiles:
+        tramo = float(perfil.get("longitud_tramo_m") or 0)
+        piezas = tramos_necesarios(metros, tramo) if tramo else 0
+        precio = _precio(perfil)
+        cumplen.append({
+            **perfil,
+            "piezas": piezas,
+            "metros_comprados": round(piezas * tramo, 2),
+            "costo_total_mxn": (round(float(precio) * piezas, 2)
+                                if precio is not None and piezas else None),
+            # El riel se publica en dólares. Se dice, no se convierte a un
+            # tipo de cambio inventado: el enlace lleva su moneda.
+            "moneda": next((e.get("moneda") for e in (perfil.get("enlaces") or [])
+                            if e.get("precio_mxn")), "MXN"),
+        })
+    cumplen.sort(key=lambda x: (str(x.get("marca") or "").lower(),
+                               str(x.get("modelo") or "").lower()))
+
+    costos = [c["costo_total_mxn"] for c in cumplen
+              if c["costo_total_mxn"] is not None]
 
     return {
-        "perfil": elegido,
-        "precio_tramo": float(precio) if precio is not None else None,
+        "cumplen": cumplen,
         "rieles_por_fila": float(rieles_por_fila),
         "ancho_panel_m": round(ancho_m, 3),
         "metros_necesarios": round(metros, 2),
-        "piezas": piezas,
-        "metros_comprados": round(piezas * tramo, 2),
-        "costo": costo,
-        # El riel se publica en dólares. Se dice, no se convierte a un
-        # tipo de cambio inventado: el enlace lleva su moneda.
-        "moneda": next((e.get("moneda") for e in (elegido.get("enlaces") or [])
-                        if e.get("precio_mxn")), "MXN"),
-        "sin_precio": precio is None,
-        "area_total_m2": (round(float(panel.get("area_m2") or 0) * int(num_paneles), 2)
-                          if panel.get("area_m2") else None),
-        "peso_total_kg": (round(float(panel.get("peso_kg") or 0) * int(num_paneles), 1)
-                          if panel.get("peso_kg") else None),
+        "origen_metros": "mediana de los paneles que cumplen",
+        "costo": estimacion.mediana(costos),
+        "sin_precio": not costos,
     }
 
 

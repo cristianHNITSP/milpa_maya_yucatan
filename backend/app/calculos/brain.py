@@ -28,7 +28,8 @@ from app.calculos.parametros import (
 )
 from app.calculos.queries import profundidad_de_municipio
 from app.calculos.reparto import area_sembrada_ha
-from app.calculos.selector import seleccionar_componentes
+from app.calculos import estimacion
+from app.calculos.selector import equipo_que_cumple
 
 logger = logging.getLogger(__name__)
 from app.calculos.tuberia import (
@@ -475,29 +476,66 @@ def dimensionar_proyecto(
     # el criterio degenera al tubo más barato, que es lo que había antes.
     costo_por_kwp = _costo_por_kwp(paneles, parametros)
 
+    # ── Se decide el DIÁMETRO, no la marca ──────────────────────────────
+    #
+    # El diámetro sí hay que decidirlo, y es una decisión de ingeniería, no
+    # comercial: un tubo más angosto cuesta menos y roza más, y esa fricción
+    # se paga en paneles. Hay un óptimo y el cálculo lo tiene que encontrar,
+    # porque de él sale la CDT y con ella el sistema entero.
+    #
+    # Lo que antes se colaba en esa decisión era el precio de UN producto
+    # concreto: se cotizaba la primera tubería de cada calibre y con ese
+    # número se comparaban los calibres entre sí. Así, dos marcas del mismo
+    # diámetro con precios distintos podían cambiar el diseño hidráulico
+    # según cuál se hubiera mirado primero.
+    #
+    # Ahora cada calibre se representa por la MEDIANA de lo que cuestan las
+    # tuberías de ese calibre. El diámetro se compara contra un precio de
+    # mercado, no contra el de un proveedor, y el resultado no depende de
+    # qué marca esté en el catálogo esta semana.
+    por_calibre: dict[float, list] = {}
+    for cand in posibles:
+        por_calibre.setdefault(cand[0], []).append(cand)
+
     conduccion = None
     diametro_real_pulg = diametro_supuesto_pulg
     mejor = None
-    for cand in posibles:
-        d_pulg = cand[0] / 25.4
+    for interior_mm, grupo in por_calibre.items():
+        d_pulg = interior_mm / 25.4
         filas = _correr(d_pulg)
         pfv = max(filas, key=lambda r: r["pfv_kwp"])["pfv_kwp"]
-        cot = cotizar_tuberia(cand, caudal_critico, longitud_conduccion_m,
-                              velocidad_max)
+        cotizadas = [cotizar_tuberia(c, caudal_critico, longitud_conduccion_m,
+                                     velocidad_max) for c in grupo]
         # Una tubería sin precio no se puede comparar por costo; se le
         # imputa el precio por metro del más caro que sí lo tenga, para
         # que no gane por el solo hecho de no tener número.
-        costo_tubo = cot["costo_mxn"]
-        if costo_tubo is None:
-            costo_tubo = (_precio_por_metro_estimado(tuberias, cand[0])
-                          * cot["metros_comprados"])
+        costos = []
+        for cot in cotizadas:
+            costos.append(cot["costo_mxn"] if cot["costo_mxn"] is not None
+                          else (_precio_por_metro_estimado(tuberias, interior_mm)
+                                * cot["metros_comprados"]))
+        costo_tubo = estimacion.mediana(costos) or 0.0
         total = costo_tubo + pfv * costo_por_kwp
         if mejor is None or total < mejor[0]:
-            mejor = (total, cot, filas, d_pulg, pfv, costo_tubo)
+            # Se guarda la cotización de la PRIMERA como referencia de las
+            # magnitudes del calibre (tramos, metros, velocidad real): son
+            # las mismas para todas las de ese diámetro, que es de lo que
+            # dependen. El precio no sale de ahí, sale de `cumplen`.
+            mejor = (total, cotizadas[0], filas, d_pulg, pfv, costo_tubo,
+                     cotizadas)
 
     if mejor is not None:
-        total, conduccion, temp_resultados, diametro_real_pulg, pfv_m, costo_tubo = mejor
+        (total, conduccion, temp_resultados, diametro_real_pulg, pfv_m,
+         costo_tubo, cotizadas) = mejor
         conduccion["origen_diametro"] = "catalogo"
+        # TODAS las del calibre elegido, cada una con sus tramos. Es lo que
+        # sube a la propuesta: el cálculo dice qué diámetro hace falta, y
+        # estas son las del catálogo que lo tienen.
+        conduccion["cumplen"] = [
+            {**c["tuberia"], "piezas": c["tramos"],
+             "metros_comprados": c["metros_comprados"]}
+            for c in cotizadas
+        ]
         # Por qué ganó: el tubo solo, la energía que su fricción pide, y
         # la suma. Sin esto la elección es una caja negra.
         conduccion["costo_evaluado"] = {
@@ -585,7 +623,7 @@ def dimensionar_proyecto(
             metodo_riego=metodo.get("clave") or tipo_riego,
             traslape=traslape_asp)
 
-    seleccion = seleccionar_componentes(
+    propuesta = equipo_que_cumple(
         bombas=bombas,
         paneles=paneles,
         controladores=controladores,
@@ -598,23 +636,22 @@ def dimensionar_proyecto(
         carga_requerida_m=cdt,
         caudal_requerido_m3h=res_critico["caudal_m3_h"],
         profundidad_pozo_m=profundidad_pozo_m,
-        # Para que el panel elegido sea el que abarata el ARREGLO, no el
-        # módulo suelto: ocho paneles chicos salen más caros que cinco
-        # grandes aunque el chico cueste menos por watt.
+        # El costo de montaje por módulo entra en el costo del ARREGLO de
+        # cada panel: ocho paneles chicos salen más caros que cinco grandes
+        # aunque el chico cueste menos por watt, y la comparación tiene que
+        # verlo. Ya no sirve para elegir; sirve para cotizar cada opción.
         costo_montaje_por_panel_mxn=float(
             parametros.get("costo_montaje_por_panel_mxn") or 0.0),
         conduccion=conduccion,
         distribucion=reparto_riego,
+        # Se pasa la FUNCIÓN, no el resultado: los metros de riel dependen
+        # del ancho de los módulos, así que la estructura no se puede
+        # calcular hasta saber qué paneles cumplen, y eso lo sabe el motor.
+        estructura_de_paneles=lambda cumplen: calcular_estructura(
+            tuberias, cumplen,
+            rieles_por_fila=float(parametros.get("rieles_por_fila") or 2.0)),
     )
-
-    # Sobre qué van montados los paneles. Va después de la selección
-    # porque necesita saber CUÁL panel y CUÁNTOS: los metros de riel
-    # salen del ancho del módulo, no de un número tecleado.
-    soporte = calcular_estructura(
-        tuberias, seleccion.get("panel"), seleccion.get("num_paneles"),
-        rieles_por_fila=float(parametros.get("rieles_por_fila") or 2.0))
-    if soporte:
-        seleccion["estructura"] = soporte
+    soporte = (propuesta.get("cumplen") or {}).get("estructura")
 
     # Dónde va cada cosa sobre el mapa. Va al final porque necesita la
     # selección hecha: los sprites del equipo se colocan según cuántos
@@ -626,9 +663,18 @@ def dimensionar_proyecto(
             emisores = trazado_riego(
                 parcela_obj, reparto, metodo.get("clave") or tipo_riego,
                 reparto_riego, separacion)
-            equipo = sprites_equipo(parcela_obj, seleccion,
-                                    seleccion.get("num_paneles"),
-                                    seleccion.get("panel"))
+            # El plano se dibuja con magnitudes REPRESENTATIVAS, no con
+            # las de un equipo elegido: cuántos módulos y de qué ancho sale
+            # de la mediana de los paneles que cumplen. Un plano previo a
+            # comprar es indicativo por definición, y así lo dice la
+            # leyenda.
+            cumple_panel = (propuesta.get("cumplen") or {}).get("paneles") or []
+            equipo = sprites_equipo(
+                parcela_obj, propuesta,
+                estimacion.mediana([p["piezas"] for p in cumple_panel
+                                    if p.get("piezas")]),
+                {"ancho_mm": estimacion.mediana(
+                    [p.get("ancho_mm") for p in cumple_panel])})
             if emisores or equipo:
                 trazado = {"emisores": emisores, "equipo": equipo}
         except Exception:
@@ -701,12 +747,13 @@ def dimensionar_proyecto(
             "potencia_fv_kwp": round(pfv_kwp, 3),
             "demanda_max_m3_dia": round(mes_critico.demanda_m3 / 30, 2),
             "eficiencia_panel": round(eta_panel, 4),
-            # El arreglo que de verdad se monta, que es contra el que se
-            # elige la bomba: los paneles vienen en piezas enteras.
+            # Los arreglos POSIBLES, no uno. Los módulos vienen en piezas
+            # enteras, así que cada panel del catálogo da una potencia
+            # instalada distinta: 0.49 kWp requeridos se cubren con 0.50
+            # usando módulos de 250 W y con 0.55 usando los de 550 W. Sin
+            # panel elegido no hay un número, hay un conjunto.
             "potencia_fv_instalada_kwp": (
-                round(seleccion["num_paneles"]
-                      * float(seleccion["panel"]["potencia_w"]) / 1000.0, 3)
-                if seleccion.get("num_paneles") and seleccion.get("panel") else None),
+                propuesta.get("requisitos", {}).get("arreglos_posibles_kwp") or None),
         },
         # Qué conducción hace falta y cuánto cuesta. La fricción ya se
         # calculaba, pero la tubería no era algo que se pudiera comprar.
@@ -767,5 +814,6 @@ def dimensionar_proyecto(
                 "escenario" if parametros.get("eficiencia_riego") else "metodo_riego"
             ),
         },
-        "seleccion": seleccion,
+        # Se llamaba `seleccion` cuando había algo seleccionado.
+        "propuesta": propuesta,
     }

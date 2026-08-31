@@ -417,7 +417,7 @@ def _esquina_para_el_equipo(parcela):
     return lng, lat
 
 
-def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
+def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
                    panel: dict | None) -> dict | None:
     """Bomba, controlador, arreglo y estructura, plantados en el pozo.
 
@@ -540,14 +540,17 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
         {"type": "Feature",
          "geometry": {"type": "Point", "coordinates": bomba},
          "properties": {"tipo": "bomba",
-                        "etiqueta": (seleccion.get("bomba") or {}).get("modelo")}},
+                        # La PIEZA, no un modelo. El plano dice qué va en
+                        # cada sitio; qué marca comprar no lo decide el
+                        # sistema, así que ponerle nombre aquí sería
+                        # señalar un producto en un dibujo.
+                        "etiqueta": "Bomba"}},
     ]
 
-    ctrl = seleccion.get("controlador") or {}
     features.append({
         "type": "Feature",
         "geometry": {"type": "Point", "coordinates": ctrl_xy},
-        "properties": {"tipo": "controlador", "etiqueta": ctrl.get("modelo")},
+        "properties": {"tipo": "controlador", "etiqueta": "Controlador"},
     })
 
     # Los módulos, en fila y con su hueco. `num_paneles` es lo que dice el
@@ -582,8 +585,7 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
                 # Cuál de cuántos: "Panel 1 de 2" se entiende sin contar.
                 "indice": i + 1,
                 "de": n,
-                "etiqueta": f"{(panel or {}).get('marca', '')} "
-                            f"{(panel or {}).get('potencia_w', '')} W".strip(),
+                "etiqueta": f"Panel {i + 1} de {n}",
             },
         })
 
@@ -598,8 +600,7 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
             "geometry": {"type": "Point",
                          "coordinates": sitio(bandeja_m)},
             "properties": {"tipo": "estructura",
-                           "etiqueta": (seleccion.get("estructura") or {})
-                           .get("perfil", {}).get("modelo")},
+                           "etiqueta": "Estructura de montaje"},
         })
 
     # ── El circuito, dibujado ───────────────────────────────────────────

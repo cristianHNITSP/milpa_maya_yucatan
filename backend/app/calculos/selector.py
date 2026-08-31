@@ -40,18 +40,39 @@ FUNDAMENTOS TEÓRICOS APLICADOS
      c) Equivalencia formal — `_resolver` realiza exactamente SLD sobre
         cláusulas de Horn representadas como predicados Python.
 
-Flujo completo (Figura 3 DOC1):
-  Ph, Pfv (contexto)
-    → seleccionar_bomba(bombas, ctx)       — resuelve REGLAS_BOMBA
-    → seleccionar_panel(paneles, ctx)      — resuelve REGLAS_PANEL
-    → seleccionar_controlador(ctrl, ctx)   — resuelve REGLAS_CONTROLADOR
-    → seleccionar_componentes()            — combina y minimiza costo total
+Flujo completo:
+  Ph, Pfv, CDT, caudal (requisitos del cálculo)
+    → paneles_compatibles(paneles, ctx)    — resuelve REGLAS_PANEL
+    → bombas_compatibles(bombas, ctx)      — resuelve REGLAS_BOMBA contra
+                                             los arreglos que dan esos paneles
+    → equipo_que_cumple()                  — junta las siete categorías y
+                                             estima el costo con la mediana
+
+5. LO QUE ESTE MÓDULO YA NO HACE
+   Hasta agosto de 2026 este módulo SELECCIONABA: recorría las parejas
+   panel/bomba y se quedaba con la de menor costo total. Ese equipo se
+   guardaba en la base, se marcaba en el documento y su precio era el
+   presupuesto.
+
+   Se quitó por una razón que no es técnica. SIMDES es una plataforma
+   pública, y señalar el producto de un particular como "el que hay que
+   comprar" es promoción comercial desde el Estado: choca con el principio
+   de imparcialidad del artículo 134 constitucional y con la Ley General de
+   Comunicación Social. Si además el dato del proveedor está mal y alguien
+   compra con él, entra la Ley Federal de Responsabilidad Patrimonial del
+   Estado, que es objetiva y directa y donde la carga de la prueba la lleva
+   el Estado.
+
+   Lo que el cálculo sí puede afirmar es: estos son los requisitos, y estos
+   productos del catálogo los cumplen. La resolución SLD de arriba no
+   cambió ni una línea; lo que se fue es el `min(...)` del final.
 """
 from __future__ import annotations
 
 import math
 
 from app import data as _d
+from app.calculos import estimacion
 from app.data import NUM_PANELES_MAX
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -320,19 +341,6 @@ def _resolver(
     ]
 
 
-def _minimo_costo(candidatos: list[dict]) -> dict | None:
-    """
-    Criterio de optimización post-resolución: mínimo precio_mxn.
-
-    Equivale a la estrategia de selección del "mejor" modelo en Prolog
-    con predicados de comparación numérica (msort + primero).
-    """
-    con_precio = [c for c in candidatos if c.get("precio_mxn") is not None]
-    if not con_precio:
-        return candidatos[0] if candidatos else None
-    return min(con_precio, key=lambda c: float(c["precio_mxn"]))
-
-
 # ─────────────────────────────────────────────────────────────
 # Selectores públicos — uno por tipo de componente
 # ─────────────────────────────────────────────────────────────
@@ -341,17 +349,40 @@ def bombas_compatibles(bombas: list[dict], contexto: dict) -> list[dict]:
     """TODAS las bombas que cumplen los requisitos del cálculo, de la más
     barata a la más cara.
 
-    Existe aparte de `seleccionar_bomba` por una razón que no es técnica:
-    el sistema no debe señalar UN equipo como "el que hay que comprar".
-    Decir "compra esta bomba" es una recomendación comercial sobre un
-    producto de un tercero, con las implicaciones que eso trae si el
-    equipo falla o no rinde. Lo que sí puede afirmar —y es lo que el
-    cálculo respalda— es "estas bombas cumplen con lo que necesita tu
-    parcela"; elegir entre ellas es del agricultor y su técnico.
+    El sistema no señala UN equipo como "el que hay que comprar". Decir
+    "compra esta bomba" es promover comercialmente el producto de un
+    particular, y desde una plataforma pública choca con el principio de
+    imparcialidad del artículo 134 constitucional. Lo que sí puede afirmar
+    el cálculo es "estas bombas cumplen con lo que necesita tu parcela";
+    elegir entre ellas es del agricultor y su técnico.
+
+    ── Y el arreglo, sin elegir panel ──────────────────────────────────
+
+    La regla de rango FV compara contra los kWp INSTALADOS, que dependen de
+    qué panel se monte: con módulos de 550 W el arreglo da 0.55 kWp y con
+    los de 250 W da 0.50, y una bomba puede admitir uno y no el otro. Antes
+    se resolvía eligiendo el panel primero y preguntando por ese; ahora no
+    hay panel elegido.
+
+    Se resuelve con un predicado que no elige nada: una bomba cumple si
+    EXISTE al menos un arreglo posible —de los paneles que ya cumplen— cuya
+    potencia instalada cae en su rango. Es objetivo, se puede auditar, y no
+    privilegia ningún módulo. `arreglos_kwp` en el contexto son esas
+    potencias; sin ellas se usa la requerida, como antes.
     """
-    compatibles = _marcar_proveedor(_resolver(bombas, REGLAS_BOMBA, contexto))
+    arreglos = contexto.get("arreglos_kwp") or [contexto.get("pfv_kwp")]
+    compatibles = []
+    for b in bombas:
+        for kwp in arreglos:
+            if kwp is None:
+                continue
+            if all(cl.predicado(b, {**contexto, "pfv_kwp": kwp})
+                   for cl in REGLAS_BOMBA):
+                compatibles.append(b)
+                break
+    compatibles = _marcar_proveedor(compatibles)
     compatibles = _sin_sobradas(compatibles, contexto)
-    return sorted(compatibles, key=lambda b: float(b.get("precio_mxn") or float("inf")))
+    return _orden_neutro(compatibles)
 
 
 def _sin_sobradas(bombas: list[dict], contexto: dict) -> list[dict]:
@@ -368,11 +399,16 @@ def _sin_sobradas(bombas: list[dict], contexto: dict) -> list[dict]:
     su punto de mejor rendimiento, gasta más energía por litro (o sea, pide
     más paneles) y le cuesta arrancar en las horas flojas del día.
 
-    Se filtra lo que se ENSEÑA, no lo que se elige: `seleccionar_bomba`
-    sigue viendo la lista completa. Y si el filtro dejara la lista vacía se
-    devuelve la original — quedarse sin ninguna opción es peor que enseñar
-    una sobrada, y con una holgura tan amplia eso solo pasaría en un caso
-    raro que no conviene romper en silencio.
+    Este filtro SE QUEDA aunque el de precio se haya ido, y la diferencia
+    importa: es un criterio TÉCNICO, publicado y aplicado igual a todos
+    (`HOLGURA_MAXIMA` en app/data/riego.py), no una exclusión por caro. Se
+    publica como parte del requisito —"carga entre 36.2 y 90.5 m"— para que
+    cualquiera pueda comprobar por qué su producto entró o no.
+
+    Si el filtro dejara la lista vacía se devuelve la original: quedarse sin
+    ninguna opción es peor que enseñar una sobrada, y con una holgura tan
+    amplia eso solo pasaría en un caso raro que no conviene romper en
+    silencio.
     """
     carga = float(contexto.get("carga_requerida_m") or 0)
     caudal = float(contexto.get("caudal_requerido_m3h") or 0)
@@ -395,17 +431,6 @@ def _sin_sobradas(bombas: list[dict], contexto: dict) -> list[dict]:
 
     filtradas = [b for b in bombas if razonable(b)]
     return filtradas or bombas
-
-
-def seleccionar_bomba(bombas: list[dict], contexto: dict) -> dict | None:
-    """La más barata de las compatibles.
-
-    Se conserva para el cálculo de costo estimado del sistema (hay que
-    poner UN número en el presupuesto), no como recomendación: la lista
-    completa va en `bombas_compatibles`.
-    """
-    compatibles = _marcar_proveedor(_resolver(bombas, REGLAS_BOMBA, contexto))
-    return _minimo_costo(compatibles)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -461,22 +486,16 @@ def _costo_arreglo(panel: dict, ctx: dict) -> float:
     return n * (float(panel["precio_mxn"]) + montaje)
 
 
-def _minimo_costo_arreglo(candidatos: list[dict], ctx: dict) -> dict | None:
-    con_precio = [c for c in candidatos if c.get("precio_mxn") is not None]
-    if not con_precio:
-        return candidatos[0] if candidatos else None
-    return min(con_precio, key=lambda c: _costo_arreglo(c, ctx))
+def _orden_neutro(productos: list[dict]) -> list[dict]:
+    """Alfabético por marca y modelo.
 
-
-def seleccionar_panel(
-    paneles: list[dict],
-    contexto: dict,
-    num_paneles_max: int = NUM_PANELES_MAX,
-) -> dict | None:
-    """Resuelve las cláusulas de panel fotovoltaico."""
-    ctx = {**contexto, "num_paneles_max": num_paneles_max}
-    compatibles = _marcar_proveedor(_resolver(paneles, REGLAS_PANEL, ctx))
-    return _minimo_costo_arreglo(compatibles, ctx)
+    Ordenar por precio ya es poner uno primero, y el primero de una lista se
+    lee como el elegido aunque nadie lo diga. El orden alfabético no dice
+    nada de nadie: es el criterio que usan los catálogos públicos justamente
+    porque no favorece a ningún proveedor.
+    """
+    return sorted(productos, key=lambda x: (str(x.get("marca") or "").lower(),
+                                            str(x.get("modelo") or "").lower()))
 
 
 def paneles_compatibles(
@@ -484,113 +503,39 @@ def paneles_compatibles(
     contexto: dict,
     num_paneles_max: int = NUM_PANELES_MAX,
 ) -> list[dict]:
-    """TODOS los paneles que cumplen — ver `bombas_compatibles` para el
-    porqué de listar en vez de recomendar."""
+    """TODOS los paneles que cumplen, con cuántas piezas pediría cada uno.
+
+    `piezas` va DENTRO de cada panel y no como un número suelto de la
+    propuesta porque no existe un número único: para 0.49 kWp, un módulo de
+    550 W pide una pieza y uno de 250 W pide dos. Decir "necesitas 2 paneles"
+    obliga a haber elegido uno, que es justo lo que ya no se hace.
+
+    Aquí se quitó un filtro que descartaba los que costaban más de
+    `HOLGURA_COSTO` veces el más barato. Tenía su motivo —un panel de $45,521
+    llevaba el arreglo de $5,611 a $136,565, y eso hacía desconfiar del
+    documento entero— pero era una exclusión POR PRECIO, y excluir del
+    catálogo público de un programa de gobierno a un fabricante por caro es
+    exactamente el trato desigual que hay que evitar. Ya no hace falta: el
+    costo estimado sale de la mediana (ver `estimacion.py`), y a la mediana
+    un producto caro no la mueve. El problema que el filtro tapaba lo
+    resuelve ahora la estadística, y de paso lo dice en vez de esconderlo.
+    """
     ctx = {**contexto, "num_paneles_max": num_paneles_max}
     compatibles = _marcar_proveedor(_resolver(paneles, REGLAS_PANEL, ctx))
-    # Ordenados por lo que cuesta el ARREGLO, que es como se comparan de
-    # verdad — ver `_costo_arreglo`.
-    ordenados = sorted(compatibles, key=lambda p: _costo_arreglo(p, ctx))
-    return _sin_desproporcionados(ordenados, lambda p: _costo_arreglo(p, ctx))
-
-
-def _sin_desproporcionados(ordenados: list[dict], costo) -> list[dict]:
-    """Fuera lo que cuesta un disparate comparado con lo más barato.
-
-    Las reglas técnicas dejan pasar un panel de 465 W aunque cueste
-    $45,521: cumple. Pero con él el arreglo pasa de $5,611 a $136,565
-    —veinticuatro veces— y eso no es una alternativa, es una broma. De las
-    que hacen desconfiar del documento entero: quien lo lee no sabe si su
-    sistema cuesta 21 mil o 136 mil.
-
-    Se compara el COSTO DEL CONJUNTO y no el precio unitario porque es lo
-    que de verdad se paga: un panel caro pero muy potente puede salir a
-    cuenta si hacen falta menos.
-
-    La lista llega ya ordenada de más barato a más caro, así que el
-    referente es el primero. Los que no tienen precio se conservan: sin
-    dato no se puede juzgar, y esconderlos sería tratar una falta de
-    información como si fuera un veredicto.
-    """
-    if not ordenados:
-        return ordenados
-    referencia = costo(ordenados[0])
-    if not referencia or referencia == float("inf"):
-        return ordenados
-    tope = referencia * _d.HOLGURA_COSTO
-    return [x for x in ordenados
-            if x.get("precio_mxn") is None or costo(x) <= tope]
-
-
-
-
-
-# ─────────────────────────────────────────────────────────────
-# EL PANEL Y LA BOMBA SE ELIGEN JUNTOS
-#
-# El panel se elegía por lo que cuesta el arreglo, y la bomba después,
-# contra el arreglo ya decidido. Parece razonable y está mal: el panel
-# NO es una decisión independiente, porque su potencia decide cuántos
-# módulos se montan, y eso decide qué bombas admite el sistema.
-#
-# El caso medido, parcela de 1600 m² de Valladolid, 0.545 kWp
-# requeridos, escenario del estudio:
-#
-#   2 x ERDM 310 W   0.620 kWp   paneles $ 5,475   bomba $45,630   $51,105
-#   2 x ERDM 400 W   0.800 kWp   paneles $ 7,843   bomba $10,437   $18,280
-#   2 x TRINA 505 W  1.010 kWp   paneles $ 8,006   bomba $ 2,682   $10,688
-#
-# El módulo más barato daba el sistema CINCO VECES más caro. Los 2,530
-# pesos de más en paneles ahorran 42,948 en la bomba, porque un arreglo
-# de 1.010 kWp cabe en bombas normales y uno de 0.620 solo cabe en una
-# GRUNDFOS SQF de nueve veces el caudal necesario.
-#
-# Así que se recorren las parejas y gana la de menor costo total. Son
-# unas decenas de combinaciones: el catálogo tiene 21 paneles y 25
-# bombas, y las reglas de Horn ya podaron casi todo antes de llegar aquí.
-#
-# Si ninguna pareja cierra —porque no hay bomba para ningún arreglo— se
-# vuelve a elegir por separado, para no quedarse sin propuesta.
-# ─────────────────────────────────────────────────────────────
-
-def _mejor_pareja(
-    paneles: list[dict],
-    bombas: list[dict],
-    contexto: dict,
-    potencia_fv_kwp: float,
-) -> tuple[dict | None, int | None, dict | None]:
-    """(panel, num_paneles, bomba) de menor costo total del conjunto."""
-    candidatos = _marcar_proveedor(_resolver(paneles, REGLAS_PANEL,
-                                             {**contexto, "num_paneles_max": NUM_PANELES_MAX}))
-    montaje = float(contexto.get("costo_montaje_por_panel_mxn") or 0.0)
-
-    mejor = None
-    for p in candidatos:
-        if p.get("precio_mxn") is None:
-            continue
-        n = _paneles_necesarios(p, contexto)
-        if not n:
-            continue
-        instalada = n * float(p["potencia_w"]) / 1_000.0
-        bomba = seleccionar_bomba(bombas, {**contexto, "pfv_kwp": instalada})
-        if bomba is None or bomba.get("precio_mxn") is None:
-            continue
-        total = n * (float(p["precio_mxn"]) + montaje) + float(bomba["precio_mxn"])
-        if mejor is None or total < mejor[0]:
-            mejor = (total, p, n, bomba)
-
-    if mejor is not None:
-        _, p, n, b = mejor
-        return p, n, b
-
-    # Sin ninguna pareja viable: cada uno por su lado, como antes.
-    panel = seleccionar_panel(paneles, contexto)
-    n = _paneles_necesarios(panel, contexto) if panel else None
-    ctx = dict(contexto)
-    if panel and n:
-        ctx["pfv_kwp"] = n * float(panel["potencia_w"]) / 1_000.0
-    return panel, n, seleccionar_bomba(bombas, ctx)
-
+    montaje = float(ctx.get("costo_montaje_por_panel_mxn") or 0.0)
+    for p in compatibles:
+        n = _paneles_necesarios(p, ctx)
+        p["piezas"] = n
+        p["kwp_instalado"] = (round(n * float(p.get("potencia_w") or 0) / 1_000.0, 3)
+                              if n else None)
+        # Lo que cuesta cubrir la potencia CON ESTE panel, montaje incluido.
+        # Es lo que entra en la estadística de la categoría: comparar precios
+        # de módulo suelto compararía cosas distintas, porque hacen falta
+        # números distintos de cada uno.
+        precio = p.get("precio_referencia_mxn", p.get("precio_mxn"))
+        p["costo_arreglo_mxn"] = (round(n * (float(precio) + montaje), 2)
+                                  if n and precio is not None else None)
+    return _orden_neutro(compatibles)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -648,7 +593,7 @@ def _aviso_sin_arreglo(paneles: list[dict], contexto: dict) -> dict | None:
 # Motor de selección completo (Figura 3 DOC1)
 # ─────────────────────────────────────────────────────────────
 
-def seleccionar_componentes(
+def equipo_que_cumple(
     bombas: list[dict],
     paneles: list[dict],
     controladores: list[dict],
@@ -660,105 +605,86 @@ def seleccionar_componentes(
     costo_montaje_por_panel_mxn: float = 0.0,
     conduccion: dict | None = None,
     distribucion: dict | None = None,
+    estructura_de_paneles=None,
 ) -> dict:
-    """
-    Motor de selección lógica y comercial completo.
+    """Los requisitos del sistema y TODO lo del catálogo que los cumple.
+
+    Antes se llamaba `seleccionar_componentes` y hacía honor al nombre:
+    recorría las parejas panel/bomba y se quedaba con la de menor costo
+    total, el controlador salía de la bomba ganadora, y el precio de ese
+    conjunto ERA el presupuesto. El nombre cambia porque lo que hace cambió:
+    ya no selecciona.
+
+    Devuelve tres cosas, y ninguna es un producto concreto:
+
+      `requisitos`      Lo que el sistema tiene que dar, en unidades de
+                        ingeniería y con el rango de holgura admitido. Es lo
+                        único que el cálculo afirma, y se puede comprobar sin
+                        mirar ningún catálogo.
+      `cumplen`         Por categoría, todos los productos que satisfacen ese
+                        requisito, en orden alfabético.
+      `costo_estimado`  La mediana de cada categoría, sumadas con propagación
+                        de error. Ver `estimacion.py` para por qué no es un
+                        promedio.
     """
     contexto: dict = {
         "pfv_kwp": potencia_fv_kwp,
         "potencia_hidraulica_w": potencia_hidraulica_w,
         "carga_requerida_m": carga_requerida_m,
         "caudal_requerido_m3h": caudal_requerido_m3h,
-        # El nivel del agua, para la regla de succión de las de superficie.
         "profundidad_pozo_m": profundidad_pozo_m,
-        # Lo que cuesta montar UN módulo más: hace que se compare el
-        # arreglo completo y no el precio del módulo suelto.
         "costo_montaje_por_panel_mxn": costo_montaje_por_panel_mxn,
     }
 
-    # ── El orden importa ──────────────────────────────────────────
+    # ── El orden: paneles, luego bombas ─────────────────────────────────
     #
-    # Primero el panel, luego cuántos, y HASTA ENTONCES la bomba.
-    #
-    # La bomba se elegía primero, contra la potencia REQUERIDA. Pero una
-    # bomba no se conecta a un requerimiento: se conecta al arreglo que
-    # de verdad se monta, y ese arreglo siempre es mayor, porque los
-    # paneles vienen en piezas enteras.
-    #
-    # Medido en la parcela de 1600 m² de Valladolid:
-    #
-    #   potencia requerida    0.749 kWp
-    #   arreglo instalado     2 x 400 W = 0.800 kWp
-    #
-    #   con 0.749 la KOLOS3-47-40-4 queda fuera por 51 W (su rango
-    #   empieza en 0.80) y la bomba más barata que pasa es una GRUNDFOS
-    #   40 SQF 5 de $45,630 — nueve veces el caudal que hace falta.
-    #   con 0.800 entra la KOLOSAL: $10,437 y 2.76 m³/h.
-    #
-    # $35,193 de diferencia por comparar contra el número equivocado. Y
-    # el síntoma era visible sin mirar el código: el sistema de 1600 m²
-    # costaba casi el doble que el de media hectárea.
-    # ──────────────────────────────────────────────────────────────
-    # El panel y la bomba se eligen JUNTOS, no uno y luego el otro.
-    # Ver `_mejor_pareja`.
-    panel, num_paneles, bomba = _mejor_pareja(
-        paneles, bombas, contexto, potencia_fv_kwp)
-
-    pfv_instalada_kwp = potencia_fv_kwp
-    if panel and num_paneles:
-        pfv_instalada_kwp = num_paneles * float(panel["potencia_w"]) / 1_000.0
-    ctx_bomba = {**contexto, "pfv_kwp": pfv_instalada_kwp,
-                 "pfv_requerida_kwp": potencia_fv_kwp}
-
-    # 1. Selección Relacional del Controlador
-    controlador = None
-    if bomba and bomba.get("controlador_id"):
-        ref = bomba.get("controlador_id")
-        for c in controladores:
-            if str(c.get("id")) == str(ref) or c.get("modelo") == ref:
-                controlador = c
-                break
-
-    # 3. Cálculo de Costos
-    #
-    # `conduccion` llega ya cotizada desde brain.py (tramos enteros por el
-    # precio del tramo). Se suma aquí y no allá porque este es el único
-    # lugar donde se arma el total, y dejarla fuera era exactamente el
-    # problema: la propuesta enseñaba un total que no incluía la tubería
-    # que ella misma acababa de elegir.
-    costo_bomba = float(bomba.get("precio_mxn") or 0) if bomba else 0.0
-    costo_paneles = float(panel.get("precio_mxn") or 0) * (num_paneles or 1) if panel else 0.0
-    costo_controlador = float(controlador.get("precio_mxn") or 0) if controlador else 0.0
-    costo_tuberia = float((conduccion or {}).get("costo_mxn") or 0.0)
-    # La cinta dentro de la parcela. Era el renglón más grande de los que
-    # faltaban: el presupuesto cotizaba los 24 m del pozo a la parcela y
-    # nada de lo que va dentro.
-    costo_distribucion = float((distribucion or {}).get("costo_mxn") or 0.0)
-    # El montaje de los módulos ya se usaba para ELEGIR el panel pero no
-    # se sumaba al presupuesto, así que el total mentía por lo mismo.
-    costo_montaje = float(costo_montaje_por_panel_mxn or 0) * (num_paneles or 0)
-
-    costo_total_mxn = (costo_bomba + costo_paneles + costo_controlador
-                       + costo_tuberia + costo_distribucion + costo_montaje)
-
-    # Opciones que CUMPLEN, no una recomendación. `bomba`/`panel` siguen
-    # siendo la más barata de cada lista y sirven para poner un número en
-    # el presupuesto; lo que se le enseña al agricultor es la lista
-    # completa (ver el docstring de `bombas_compatibles`).
-    opciones_bomba = bombas_compatibles(bombas, ctx_bomba)
+    # No para elegir uno y preguntar por él, sino porque las bombas se
+    # juzgan contra los arreglos POSIBLES. Ver `bombas_compatibles`.
     opciones_panel = paneles_compatibles(paneles, contexto)
-    # Los controladores compatibles son los que alguna de las bombas
-    # candidatas referencia — no todo el catálogo: un controlador que
-    # ninguna de estas bombas usa no "cumple con el dimensionamiento".
-    ids_ctrl = {str(b.get("controlador_id")) for b in opciones_bomba if b.get("controlador_id")}
-    opciones_controlador = [c for c in controladores if str(c.get("id")) in ids_ctrl]
+    arreglos = sorted({p["kwp_instalado"] for p in opciones_panel
+                       if p.get("kwp_instalado")})
+    opciones_bomba = bombas_compatibles(
+        bombas, {**contexto, "arreglos_kwp": arreglos or [potencia_fv_kwp]})
+
+    # La estructura de montaje se calcula AQUÍ y no antes por un orden que
+    # no se puede invertir: los metros de riel dependen del ancho de los
+    # módulos, así que hay que saber primero qué paneles cumplen. Se recibe
+    # como función en vez de como dato ya hecho por eso mismo.
+    estructura = (estructura_de_paneles(opciones_panel)
+                  if estructura_de_paneles else None)
+
+    # Los controladores que alguna de las bombas que cumplen referencia. No
+    # todo el catálogo: un controlador que ninguna de estas bombas usa no
+    # cumple con este dimensionamiento.
+    ids_ctrl = {str(b.get("controlador_id")) for b in opciones_bomba
+                if b.get("controlador_id")}
+    opciones_controlador = _orden_neutro(
+        [c for c in controladores if str(c.get("id")) in ids_ctrl])
+
+    # ── Las siete categorías ────────────────────────────────────────────
+    #
+    # Eran tres. Las otras cuatro existían en el costo pero morían aquí:
+    # `tuberia.py` devolvía la pieza ya elegida, así que la API nunca mandó
+    # una lista y la pantalla no podía enseñar lo que no le llegaba. El
+    # total sumaba siete renglones y sólo tres se podían ver, que es parte
+    # de por qué el presupuesto no cuadraba a la vista.
+    cumplen = {
+        "bombas": opciones_bomba,
+        "paneles": opciones_panel,
+        "controladores": opciones_controlador,
+        "conduccion": (conduccion or {}).get("cumplen") or [],
+        **_reparto_del_riego(distribucion),
+        "estructura": (estructura or {}).get("cumplen") or [],
+    }
+
+    costo_estimado = estimar_costo(cumplen)
 
     avisos = []
-    if panel is None or not num_paneles:
+    if not opciones_panel:
         aviso = _aviso_sin_arreglo(paneles, contexto)
         if aviso:
             avisos.append(aviso)
-    if bomba is None:
+    if not opciones_bomba:
         avisos.append({
             "codigo": "sin_bomba",
             "mensaje": (f"Ninguna bomba del catálogo cubre {carga_requerida_m:.1f} m "
@@ -766,32 +692,115 @@ def seleccionar_componentes(
         })
 
     return {
-        # Vacío cuando todo cerró. Con contenido, dice qué faltó y por qué:
-        # un `num_paneles` en blanco sin explicación parece una falla.
         "avisos": avisos,
-        "bomba": bomba,
-        "panel": panel,
-        "num_paneles": num_paneles,
-        "controlador": controlador,
-        # Qué compone el total. Sin el desglose, un presupuesto que no
-        # cuadra no se puede discutir.
-        "costos": {
-            "bomba_mxn": round(costo_bomba, 2),
-            "paneles_mxn": round(costo_paneles, 2),
-            "controlador_mxn": round(costo_controlador, 2),
-            "tuberia_mxn": round(costo_tuberia, 2),
-            # Cinta de goteo o aspersores, según el método.
-            "distribucion_mxn": round(costo_distribucion, 2),
-            "montaje_mxn": round(costo_montaje, 2),
-            "total_mxn": round(costo_total_mxn, 2),
-        },
-        "opciones": {
-            "bombas": opciones_bomba,
-            "paneles": opciones_panel,
-            "controladores": opciones_controlador,
-        },
-        "costo_equipos_mxn": round(costo_total_mxn, 2),
-        "costo_total_mxn": round(costo_total_mxn, 2),
+        "requisitos": _requisitos(contexto, arreglos),
+        "cumplen": cumplen,
+        "costo_estimado": costo_estimado,
+        # El total, para quien solo necesita la cifra (la tarjeta, la
+        # columna `costo_total_mxn`). Es la MEDIANA del sistema completo.
+        "costo_total_mxn": costo_estimado["total_mxn"],
         "potencia_fv_kwp": potencia_fv_kwp,
         "potencia_hidraulica_w": potencia_hidraulica_w,
+    }
+
+
+def _reparto_del_riego(distribucion: dict | None) -> dict:
+    """Los emisores que cumplen, repartidos en sus dos categorías.
+
+    La distribución llega en tres formas distintas y hay que atender las
+    tres, porque una parcela puede regarse toda por goteo, toda por
+    aspersión, o mezclada — y la mezclada es el caso NORMAL desde que el
+    riego se decide cultivo por cultivo:
+
+      · goteo      → `{"metodo": "goteo", "cumplen": [...]}`
+      · aspersión  → `{"metodo": "aspersion", "cumplen": [...]}`
+      · mixta      → `{"partes": {"goteo": {...}, "aspersion": {...}}}`
+        (ver `tuberia.py::distribucion_mixta`)
+
+    Las dos categorías se devuelven SIEMPRE, aunque una vaya vacía: una
+    categoría ausente y una vacía se leen igual de mal en la pantalla, y con
+    la clave presente se puede decir "esta parcela no lleva aspersores" en
+    vez de dejar un hueco.
+    """
+    salida = {"aspersores": [], "goteo": []}
+    if not distribucion:
+        return salida
+    partes = distribucion.get("partes") or {distribucion.get("metodo"): distribucion}
+    for clave, parte in partes.items():
+        if not parte:
+            continue
+        destino = "aspersores" if clave == "aspersion" else "goteo" if clave == "goteo" else None
+        if destino:
+            salida[destino] = parte.get("cumplen") or []
+    return salida
+
+
+# Qué precio de cada categoría entra en la estadística. Los paneles van por
+# el costo del ARREGLO y no por el del módulo suelto: hacen falta números
+# distintos de cada uno, así que comparar precios unitarios compararía cosas
+# que no son comparables.
+_PRECIO_DE_CATEGORIA = {
+    "paneles": "costo_arreglo_mxn",
+}
+
+_NOMBRE_CATEGORIA = {
+    "bombas": "Bomba",
+    "paneles": "Paneles",
+    "controladores": "Controlador",
+    "conduccion": "Tubería del pozo a la parcela",
+    "aspersores": "Aspersores",
+    "goteo": "Cinta o manguera de goteo",
+    "estructura": "Estructura de montaje",
+}
+
+
+def _precio_para_estimar(producto: dict, categoria: str):
+    """El precio con el que este producto entra en la estadística.
+
+    `precio_referencia_mxn` y no `precio_mxn`: el primero es el más barato
+    de las tiendas donde consta el producto, que es lo que de verdad se
+    pagaría, y es además el que ya enseña la pantalla. Usar uno para
+    calcular y otro para mostrar es como se llega a un documento que se
+    contradice a sí mismo.
+    """
+    clave = _PRECIO_DE_CATEGORIA.get(categoria)
+    if clave:
+        return producto.get(clave)
+    valor = producto.get("precio_referencia_mxn")
+    return valor if valor is not None else producto.get("precio_mxn")
+
+
+def estimar_costo(cumplen: dict) -> dict:
+    """El costo del sistema a partir de lo que cumple, categoría a categoría."""
+    resumenes = []
+    for categoria, productos in cumplen.items():
+        precios = [_precio_para_estimar(p, categoria) for p in (productos or [])]
+        resumenes.append(estimacion.resumen(
+            precios, etiqueta=_NOMBRE_CATEGORIA.get(categoria, categoria)))
+    return estimacion.sumar(resumenes)
+
+
+def _requisitos(contexto: dict, arreglos: list[float]) -> dict:
+    """Lo que el sistema tiene que dar, con el rango de holgura admitido.
+
+    Se publica el TOPE además del mínimo porque el filtro de sobradas
+    (`_sin_sobradas`) usa ese tope para decidir qué entra en la lista.
+    Enseñar solo el mínimo dejaría sin explicar por qué una bomba que
+    "alcanza de sobra" no aparece, y un criterio que no se puede comprobar
+    no sirve de criterio.
+    """
+    carga = float(contexto.get("carga_requerida_m") or 0)
+    caudal = float(contexto.get("caudal_requerido_m3h") or 0)
+    return {
+        "carga_min_m": round(carga, 2),
+        "carga_max_m": round(carga * _d.HOLGURA_MAXIMA, 2) if carga else None,
+        "caudal_min_m3h": round(caudal, 3),
+        "caudal_max_m3h": round(caudal * _d.HOLGURA_MAXIMA, 3) if caudal else None,
+        "potencia_fv_kwp": round(float(contexto.get("pfv_kwp") or 0), 3),
+        "potencia_hidraulica_w": round(
+            float(contexto.get("potencia_hidraulica_w") or 0), 2),
+        "holgura_maxima": _d.HOLGURA_MAXIMA,
+        # Las potencias de arreglo que salen de los paneles que cumplen. Es
+        # lo que hace auditable el predicado de la bomba.
+        "arreglos_posibles_kwp": arreglos,
     }
