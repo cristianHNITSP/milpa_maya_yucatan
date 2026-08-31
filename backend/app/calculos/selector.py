@@ -749,6 +749,22 @@ def _reparto_del_riego(distribucion: dict | None) -> dict:
 # que no son comparables.
 _PRECIO_DE_CATEGORIA = {
     "paneles": "costo_arreglo_mxn",
+    # Y TODO lo que se compra por piezas o por metros. Aquí sólo estaba
+    # `paneles`, así que las otras cuatro categorías caían al respaldo —el
+    # precio de UNA unidad— y el presupuesto salía corto por mucho:
+    #
+    #     Tubería      $129.90 (un tramo)   contra   $519.60 (los 4 que hacen falta)
+    #     Aspersores   $408.75 (uno)        contra   $3,575  (los 9 del marco)
+    #
+    # El renglón decía "Tubería $129.90" al lado de una lista que pedía 24 m,
+    # y no había forma de que cuadrara. Comparar precios unitarios entre
+    # productos que se compran en cantidades distintas es comparar cosas que
+    # no son comparables: un rollo de 500 m y otro de 1000 no cuestan lo
+    # mismo ni cubren lo mismo.
+    "conduccion": "costo_total_mxn",
+    "aspersores": "costo_total_mxn",
+    "goteo": "costo_total_mxn",
+    "estructura": "costo_total_mxn",
 }
 
 _NOMBRE_CATEGORIA = {
@@ -783,8 +799,15 @@ def estimar_costo(cumplen: dict) -> dict:
     resumenes = []
     for categoria, productos in cumplen.items():
         precios = [_precio_para_estimar(p, categoria) for p in (productos or [])]
-        resumenes.append(estimacion.resumen(
-            precios, etiqueta=_NOMBRE_CATEGORIA.get(categoria, categoria)))
+        resumen = estimacion.resumen(
+            precios, etiqueta=_NOMBRE_CATEGORIA.get(categoria, categoria))
+        # La CLAVE además de la etiqueta. La pantalla tiene que poder poner
+        # cada estimado al pie de su lista, y hacerlo casando los textos no
+        # funciona: aquí la bomba se llama "Bomba" y allí el encabezado dice
+        # "Bombas". Con la clave el emparejamiento no depende de que dos
+        # archivos escriban lo mismo.
+        resumen["clave"] = categoria
+        resumenes.append(resumen)
     return estimacion.sumar(resumenes)
 
 

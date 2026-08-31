@@ -531,9 +531,15 @@ def dimensionar_proyecto(
         # TODAS las del calibre elegido, cada una con sus tramos. Es lo que
         # sube a la propuesta: el cálculo dice qué diámetro hace falta, y
         # estas son las del catálogo que lo tienen.
+        # `costo_total_mxn` y no sólo el precio del tramo: lo que se paga son
+        # los N tramos que hacen falta para llegar del pozo a la parcela, y es
+        # ese número el que entra en la estimación (ver
+        # `_PRECIO_DE_CATEGORIA` en selector.py). Sin él, el presupuesto
+        # cotizaba UN tramo de tubería para 24 m de zanja.
         conduccion["cumplen"] = [
             {**c["tuberia"], "piezas": c["tramos"],
-             "metros_comprados": c["metros_comprados"]}
+             "metros_comprados": c["metros_comprados"],
+             "costo_total_mxn": c["costo_mxn"]}
             for c in cotizadas
         ]
         # Por qué ganó: el tubo solo, la energía que su fricción pide, y

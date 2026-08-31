@@ -167,6 +167,7 @@ const DiagramaRiego = ({ metodo = null }) => {
 
     return (
         <div className="dr">
+            {/* El orden de los paneles es deliberado: primero aspersión, luego goteo. 
             <figure className={`dr-panel${marca('aspersion')}`}>
                 <Aspersion />
                 <figcaption className="dr-pie">
@@ -190,6 +191,7 @@ const DiagramaRiego = ({ metodo = null }) => {
                     </IonNote>
                 </figcaption>
             </figure>
+            */}
         </div>
     );
 };
