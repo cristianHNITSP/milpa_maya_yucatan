@@ -2283,8 +2283,6 @@ const MapView = ({
                 onVegetacionListaRef.current?.({ arboles: 0, elevacionCompleta: true });
                 return;
             }
-            // TEMP PERF
-            const tPerfRemuestreo = performance.now();
             // `alProgresar`: pinta lo que ya llegó SIN esperar a los chunks
             // que todavía están en vuelo (ver el comentario grande junto a
             // INTERVALO_PROGRESO_MS en puntosArbolesEnVista) — mismo
@@ -2304,7 +2302,6 @@ const MapView = ({
             onVegetacionListaRef.current?.({
                 arboles: puntos.length, elevacionCompleta,
             });
-            console.log(`[perf][remuestrear] ciclo completo=${(performance.now() - tPerfRemuestreo).toFixed(1)}ms`);
 
             // Si el terreno de parte del recuadro aún no había cargado, la
             // altura del suelo de esos árboles es una estimación y quedarían
@@ -3819,22 +3816,48 @@ const MapView = ({
         // que es exactamente lo que se veía, "se detiene si muevo ángulo o
         // zoom y luego vuelve".
         //
-        // El bucle se sostiene desde fuera mientras haya riego en el mapa.
-        // Con `prefers-reduced-motion` no se arranca: ahí los sprites se
-        // quedan en su primer fotograma a propósito y repintar sería gasto
-        // puro.
+        // ── El latido, ACOTADO ─────────────────────────────────────────
+        //
+        // Esto era `requestAnimationFrame` encadenado: un repintado por
+        // fotograma, sesenta por segundo, mientras hubiera riego en el mapa.
+        // Y con la vegetación encima —mil quinientas copas y ochocientos
+        // troncos— eso es la GPU al máximo sin parar. El registro lo enseña
+        // sin lugar a dudas: cientos de `[perf][render]` seguidos con la
+        // cámara quieta y nadie mirando.
+        //
+        // De ahí "me salí un rato y al volver se queda cargando
+        // infinitamente": el bucle sigue corriendo con la pestaña de fondo,
+        // agota el contexto y el mapa acaba perdiéndolo.
+        //
+        // Tres límites, y ninguno se nota:
+        //
+        //   · a 12 repintados por segundo, que es la cadencia a la que
+        //     animan los sprites (CUADROS_POR_SEGUNDO en spritesRiego.js).
+        //     Pedir sesenta para dibujar doce es tirar cinco de cada seis;
+        //   · nada con la pestaña oculta — no hay nada que animar para
+        //     nadie, y es justo el caso que rompía;
+        //   · nada en pausa ni con `prefers-reduced-motion`.
         let vivo = true;
         let latido = 0;
-        const quieto = enPausa
-            || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-        if (!quieto) {
-            const tic = () => {
-                if (!vivo || !mapaVivo(map)) return;
-                map.triggerRepaint();
-                latido = requestAnimationFrame(tic);
-            };
-            latido = requestAnimationFrame(tic);
-        }
+        const MS_LATIDO = 1000 / 12;
+
+        const debeLatir = () => !enPausa
+            && !document.hidden
+            && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+        const tic = () => {
+            if (!vivo || !mapaVivo(map)) return;
+            if (debeLatir()) map.triggerRepaint();
+            latido = setTimeout(tic, MS_LATIDO);
+        };
+        if (!enPausa) latido = setTimeout(tic, MS_LATIDO);
+
+        // Al volver a la pestaña, retomar en el acto en vez de esperar al
+        // siguiente latido.
+        const alCambiarVisibilidad = () => {
+            if (!document.hidden && mapaVivo(map)) map.triggerRepaint();
+        };
+        document.addEventListener('visibilitychange', alCambiarVisibilidad);
 
         // SIN limpieza de sprites aquí. La había, y era la causa de que la
         // bomba y los paneles no salieran:
@@ -3852,7 +3875,8 @@ const MapView = ({
         // que es lo que hace el efecto de abajo.
         return () => {
             vivo = false;
-            cancelAnimationFrame(latido);
+            clearTimeout(latido);
+            document.removeEventListener('visibilitychange', alCambiarVisibilidad);
             if (mapaVivo(map)) sinCapas();
         };
     }, [trazadoRiego, enPausa]);
