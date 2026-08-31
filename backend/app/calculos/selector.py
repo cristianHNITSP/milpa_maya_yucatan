@@ -696,6 +696,14 @@ def equipo_que_cumple(
         "requisitos": _requisitos(contexto, arreglos),
         "cumplen": cumplen,
         "costo_estimado": costo_estimado,
+        # El cálculo de la estructura ENTERO, no sólo su lista de productos.
+        # `cumplen["estructura"]` son los perfiles; esto trae además los
+        # metros de riel, de dónde salen y su costo, que es lo que el
+        # documento y `proyecto.materiales` necesitan para decir "cuánto" y
+        # no sólo "cuáles". Devolverlo aquí y no recalcularlo fuera: los
+        # metros dependen de los paneles que cumplen, y eso sólo se sabe
+        # dentro.
+        "estructura": estructura,
         # El total, para quien solo necesita la cifra (la tarjeta, la
         # columna `costo_total_mxn`). Es la MEDIANA del sistema completo.
         "costo_total_mxn": costo_estimado["total_mxn"],

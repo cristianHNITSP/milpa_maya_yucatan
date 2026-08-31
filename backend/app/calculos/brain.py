@@ -651,7 +651,12 @@ def dimensionar_proyecto(
             tuberias, cumplen,
             rieles_por_fila=float(parametros.get("rieles_por_fila") or 2.0)),
     )
-    soporte = (propuesta.get("cumplen") or {}).get("estructura")
+    # El cálculo ENTERO (metros de riel, origen, costo), no sólo la lista de
+    # perfiles: `proyecto.materiales` y el documento necesitan el "cuánto".
+    # Coger `cumplen["estructura"]` dejaba aquí una LISTA donde el resto del
+    # código esperaba un dict, y `guardar_proyecto` reventaba con 500 al
+    # llamar `.get("metros_necesarios")` sobre ella.
+    soporte = propuesta.get("estructura")
 
     # Dónde va cada cosa sobre el mapa. Va al final porque necesita la
     # selección hecha: los sprites del equipo se colocan según cuántos
