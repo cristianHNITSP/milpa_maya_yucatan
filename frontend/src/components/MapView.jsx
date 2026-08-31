@@ -17,7 +17,7 @@ import {
 } from '../utils/webglDisponible';
 import './MapViewSinWebgl.css';
 import { edificiosUrl, callesUrl, aguaUrl, humedalUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
-import { registrarProtocoloHibrido, HYBRID_DEM_TILES } from '../utils/relieveHybrid';
+import { registrarProtocoloHibrido, HYBRID_DEM_TILES, ZOOM_DEM } from '../utils/relieveHybrid';
 import { registrarProtocoloDoselColor, doselColorTiles } from '../utils/dosel';
 import { registrarProtocoloFusion, RELIEVE_VEG_TILES } from '../utils/relieveVegetacion';
 import { obtenerEstiloDosel, onCambioEstiloDosel, esModoArboles3D, paletaDeEstilo } from '../utils/doselEstilo';
@@ -214,7 +214,7 @@ const terrainSource = (offlineClaves) => ({
           // entero. Ver la nota larga junto a RANGO_DOSEL.
           // `maxzoom: 13` por lo mismo que RANGO_DOSEL: es hasta donde
           // llegan los PMTiles. Ver la nota larga junto a esa constante.
-          : { tiles: HYBRID_DEM_TILES, minzoom: 10, maxzoom: 13 }),
+          : { tiles: HYBRID_DEM_TILES, minzoom: ZOOM_DEM.min, maxzoom: ZOOM_DEM.max }),
     encoding: 'mapbox',
     tileSize: 256,
 });
@@ -225,11 +225,19 @@ const terrainSource = (offlineClaves) => ({
 // tiles o la sombra pintada se quedaría a menor resolución que las facetas
 // del relieve, y se vería desalineada al acercarse.
 //
-// maxzoom 15 (NO el maxzoom real del dosel, que es 13) a propósito: pasado
-// 13, utils/doselSuperficie.js reutiliza el tile ancestro del dato real (no
-// hay más detalle medido que dar) pero evalúa las facetas con la coordenada
-// de píxel del tile FINO que sí pide MapLibre — eso es lo que gana textura
-// al acercarse. Con maxzoom 13 aquí, MapLibre nunca pediría esos tiles.
+// ── Nota histórica, para que no se vuelva a intentar ────────────────────────
+//
+// Aquí decía que el maxzoom era 15 A PROPÓSITO —por encima del 13 real de los
+// datos— para que `doselSuperficie.js` reutilizara el tile ancestro y ganara
+// textura evaluando las facetas con la coordenada del tile fino. Ese overzoom
+// se quitó en su momento porque MapLibre no puede calcular elevación cuando
+// `elevation maxzoom > source.maxzoom` (lo dice en consola) y sin elevación
+// los árboles no se colocan.
+//
+// El comentario se quedó contradiciendo al valor durante un tiempo. Se deja
+// dicho aquí para que quien lo lea sepa que la textura extra se cambió a
+// conciencia por tener elevación, no por descuido: son incompatibles mientras
+// los PMTiles terminen en 13.
 // ── Desde z10, no desde z6 ──────────────────────────────────────────────────
 //
 // Yucatán es PLANO: la cota máxima del estado ronda los 200 m en la sierrita
@@ -262,7 +270,10 @@ const terrainSource = (offlineClaves) => ({
 //
 // El número no se elige: es el de los datos. Si algún día se regenera el
 // relieve a más detalle, hay que subirlo aquí y no antes.
-const RANGO_DOSEL = { minzoom: 10, maxzoom: 13 };
+// El rango sale de `ZOOM_DEM` (utils/relieveHybrid.js) y no de dos números
+// escritos aquí: es el MISMO dato, y tenerlo en un solo sitio es lo que
+// permite que MapPage sepa a qué zoom puede esperar elevación y a cuál no.
+const RANGO_DOSEL = { minzoom: ZOOM_DEM.min, maxzoom: ZOOM_DEM.max };
 
 // Capas de la base "ciudad 3D" — se prenden/apagan juntas al alternar
 // BASE_LAYERS (ver el useEffect([baseLayer]) más abajo).
@@ -501,6 +512,50 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             'denue-poi': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
         },
         layers: [
+            // ── Capas de CONSULTA: invisibles, pero siempre presentes ───────
+            //
+            // Existen para poder preguntar "¿este punto cae en agua o en
+            // humedal?" con el dato vectorial exacto, a cualquier zoom y con
+            // cualquier base activa. Ver utils/aguaEnMapa.js, que es quien
+            // las interroga, y la nota de MapPage.jsx sobre por qué la
+            // elevación ya no decide eso.
+            //
+            // Tres detalles que NO son arbitrarios:
+            //
+            // 1. `fill-opacity: 0` y no `visibility: 'none'`. MapLibre solo
+            //    devuelve en `queryRenderedFeatures` las capas que están en
+            //    la lista de pintado, y una capa oculta no lo está. Con
+            //    opacidad cero sí se consulta y no se ve — es la forma
+            //    estándar de tener una capa "solo para preguntar".
+            //
+            // 2. Sin `vis()`. Justamente lo que las hace útiles es que no
+            //    dependen de la base elegida: antes estos polígonos solo
+            //    existían en Ciudad 3D, así que en Satélite ni siquiera se
+            //    descargaban sus teselas y no había nada que preguntar.
+            //
+            // 3. Van LAS PRIMERAS, debajo de todo. No pintan nada, pero así
+            //    ninguna decisión de orden de dibujo depende de ellas.
+            {
+                id: 'consulta-oceano',
+                type: 'fill',
+                source: 'ciudad3d-oceano',
+                'source-layer': 'oceano',
+                paint: { 'fill-opacity': 0 },
+            },
+            {
+                id: 'consulta-agua',
+                type: 'fill',
+                source: 'ciudad3d-agua',
+                'source-layer': 'agua',
+                paint: { 'fill-opacity': 0 },
+            },
+            {
+                id: 'consulta-humedal',
+                type: 'fill',
+                source: 'ciudad3d-humedal',
+                'source-layer': 'humedal',
+                paint: { 'fill-opacity': 0 },
+            },
             { id: 'satelite', type: 'raster', source: 'satelite', layout: { visibility: vis(BASE_LAYERS.SATELITE) } },
             { id: 'topo', type: 'raster', source: 'topo', layout: { visibility: vis(BASE_LAYERS.TOPO) } },
             // "Suelo" de la base vectorial: al MISMO nivel que satélite/topo

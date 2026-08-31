@@ -33,7 +33,6 @@ import {
     rainyOutline,
     flashOutline,
     gridOutline,
-    hardwareChipOutline,
     cashOutline,
     buildOutline,
     trendingUpOutline,
@@ -41,7 +40,6 @@ import {
     saveOutline,
     checkmarkCircle,
     alertCircleOutline,
-    checkmarkCircleOutline,
     trashOutline,
     createOutline,
     openOutline,
@@ -62,6 +60,7 @@ import {
 import { leerVista } from '../utils/vistaMapa';
 import MetodoPorCultivoPanel from './MetodoPorCultivoPanel';
 import LeyendaRiego from './LeyendaRiego';
+import DiagramaRiego from './DiagramaRiego';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva } from '../utils/lluviaEstilo';
 import {
@@ -71,6 +70,7 @@ import {
     limiteProyectos,
     resultadoAPropuesta,
     resumenClimaticoDe,
+    CATEGORIAS,
 } from '../utils/dimensionamiento';
 import { actualizarParcelaTrazada, borrarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { recargarPrimerosPasos } from '../utils/primerosPasos';
@@ -83,6 +83,54 @@ import { recargarPrimerosPasos } from '../utils/primerosPasos';
  *  `parcela.reparto` — no una regla nueva, y por eso no puede divergir:
  *  `metodo_sugerido` y `motivo_metodo` vienen del catálogo, no de aquí.
  */
+/** Qué precio se enseña de cada opción.
+ *
+ * No es siempre el del producto suelto, y la diferencia importa: de un panel
+ * lo que se paga es el ARREGLO completo (hacen falta dos de 550 W o tres de
+ * 400 W, y con su montaje), y de una tubería o una cinta, cubrir la parcela
+ * entera. Enseñar el unitario al lado de un total calculado con el otro es
+ * como se llega a una pantalla que se contradice a sí misma.
+ *
+ * Es el MISMO criterio que usa el backend para la estadística; ver
+ * `_PRECIO_DE_CATEGORIA` en app/calculos/selector.py. Si los dos se
+ * separaran, el desglose dejaría de sumar el total.
+ */
+const PRECIO_POR_CATEGORIA = {
+    paneles: 'costo_arreglo_mxn',
+    conduccion: 'costo_total_mxn',
+    aspersores: 'costo_total_mxn',
+    goteo: 'costo_total_mxn',
+    estructura: 'costo_total_mxn',
+};
+
+function precioDeOpcion(categoria, producto) {
+    const clave = PRECIO_POR_CATEGORIA[categoria];
+    if (clave) return producto[clave] ?? null;
+    return producto.precio_referencia_mxn ?? producto.precio_mxn ?? null;
+}
+
+/** Las tiendas de TODO lo que cumple, aplanadas para pintarlas.
+ *
+ * Se recorren las siete categorías y no sólo las tres de siempre: la
+ * referencia de una cinta de goteo vale tanto como la de una bomba, y el
+ * costo las suma a las dos.
+ *
+ * Los productos sin ninguna tienda registrada NO aparecen. Una fila que dice
+ * "todavía no hay tiendas" repetida veinte veces no informa de nada y empuja
+ * fuera de la pantalla las que sí sirven.
+ */
+function referenciasDe(cumplen) {
+    const salida = [];
+    for (const [clave, titulo] of CATEGORIAS) {
+        for (const producto of cumplen?.[clave] ?? []) {
+            const enlaces = (producto.enlaces ?? []).filter(
+                (e) => (e.activo ?? true) && (e.url || e.telefono));
+            if (enlaces.length) salida.push({ titulo, producto, enlaces });
+        }
+    }
+    return salida;
+}
+
 function avisosDelReparto(parcela) {
     const usaParcela = (parcela?.metodo_riego ?? '').toLowerCase();
     return (parcela?.reparto ?? [])
@@ -237,6 +285,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     const crudoVisto = (escenarioVisto && resultadoCrudo?.escenarios?.[escenarioVisto])
         || resultadoCrudo;
     const p = crudoVisto ? resultadoAPropuesta(crudoVisto) : parcela.propuesta;
+    const tiendasDeReferencia = referenciasDe(p?.cumplen);
     const { hsp: hspCalculado, precipitacionMm: precipitacionCalculada } = crudoVisto
         ? resumenClimaticoDe(crudoVisto)
         : { hsp: null, precipitacionMm: null };
@@ -263,9 +312,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
         : null;
     const etiquetas = vertices ? etiquetasDeMecates(parcela, vertices) : null;
 
-    const idsElegidos = new Set(
-        (p?.componentes ?? []).map((c) => c?.producto?.id).filter((v) => v != null),
-    );
     // Sin cupo SOLO si esta parcela no tiene ya el suyo: redimensionar
     // reemplaza el proyecto existente, no crea uno nuevo, así que el tope
     // no debe estorbar a quien solo quiere recalcular lo que ya tenía.
@@ -566,6 +612,18 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                     hayEquipo={Boolean(resumenEquipo)}
                 />
 
+                {/* La leyenda de arriba dice QUÉ es cada trazo del mapa; esto
+                    dice qué HACE cada método sobre la tierra, que es otra cosa
+                    y es la que decide el tamaño de la bomba. Se marca el que
+                    lleva esta parcela, y con reparto mixto no se marca ninguno:
+                    los dos están en uso. */}
+                {metodosEnUso.size > 0 && (
+                    <DiagramaRiego
+                        metodo={metodosEnUso.size === 1
+                            ? [...metodosEnUso][0] : null}
+                    />
+                )}
+
                 {(resumenEquipo || resumenEmisores) && (
                     <div className="modal-parcela__chips">
                         {resumenEmisores && (
@@ -824,37 +882,30 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                 <QueEsEsto clave="kwp" />
                                 <IonNote slot="end">{p.potenciaFvKwp} kWp</IonNote>
                             </IonItem>
-                            <IonItem>
-                                <IonIcon slot="start" icon={gridOutline} color="primary" />
-                                <IonLabel className="ion-text-wrap">
-                                    Paneles
-                                    {/* El rango, cuando los dos juegos de supuestos
-                                        no coinciden. No es indecisión: la lluvia
-                                        útil y la suciedad que se asuman valen un
-                                        panel de cinco, y darlo por un número solo
-                                        esconde de cuánto se puede uno fiar. */}
-                                    {p.numPaneles != null && p.panelesAlternos != null
-                                        && p.panelesAlternos !== p.numPaneles && (
-                                        <IonNote>
-                                            {' '}entre {Math.min(p.numPaneles, p.panelesAlternos)} y{' '}
-                                            {Math.max(p.numPaneles, p.panelesAlternos)} según los
-                                            supuestos de lluvia útil y suciedad
-                                        </IonNote>
-                                    )}
-                                </IonLabel>
-                                <IonNote slot="end" color={p.numPaneles == null ? 'danger' : undefined}>
-                                    {p.numPaneles != null ? `${p.numPaneles} uds` : 'no sale'}
-                                </IonNote>
-                            </IonItem>
                             <IonItem lines={resultadoCrudo ? 'full' : 'none'}>
-                                <IonIcon slot="start" icon={hardwareChipOutline} color="medium" />
-                                {/* "de referencia", no "recomendada": este
-                                    renglón existe para poder poner UN precio en
-                                    el presupuesto (la más barata de las que
-                                    cumplen), no para señalar qué comprar — esa
-                                    lista completa va más abajo. */}
-                                <IonLabel>Bomba de referencia</IonLabel>
-                                <IonNote slot="end">{p.bomba}</IonNote>
+                                <IonIcon slot="start" icon={gridOutline} color="primary" />
+                                {/* Aquí decía "N paneles". Ese número depende de
+                                    cuál se compre: con módulos de 550 W hacen
+                                    falta menos que con los de 250 W. Lo firme es
+                                    la altura y el agua que la bomba tiene que
+                                    mover; cuántas piezas son va en la columna de
+                                    cada panel, más abajo. */}
+                                <IonLabel className="ion-text-wrap">
+                                    Lo que la bomba tiene que dar
+                                    <IonNote>
+                                        {' '}Con estos números puedes comprobar si
+                                        una bomba sirve, aunque no esté en la lista
+                                    </IonNote>
+                                </IonLabel>
+                                <IonNote slot="end" className="ion-text-end">
+                                    {p.requisitos?.carga_min_m != null
+                                        ? `${p.requisitos.carga_min_m} m de altura`
+                                        : 'Sin dato'}
+                                    <br />
+                                    {p.requisitos?.caudal_min_m3h != null
+                                        ? `${p.requisitos.caudal_min_m3h} m³/h de agua`
+                                        : ''}
+                                </IonNote>
                             </IonItem>
                         </IonList>
                     ) : (
@@ -918,67 +969,49 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         </IonList>
                     )}
 
-                    {/* Equipos que CUMPLEN con el cálculo — no una
-                        recomendación. Señalar un solo equipo como "el que hay
-                        que comprar" es recomendar comercialmente el producto de
-                        un tercero; lo que el cálculo respalda es cuáles
-                        cumplen. Elegir entre ellos es del agricultor y su
-                        técnico. Ver backend/app/calculos/selector.py. */}
-                    {p?.opciones?.bombas?.length > 0 && (
+                    {/* ── Lo que cumple, TODO, sin señalar ninguno ────────
+                        Antes esta lista marcaba uno con palomita verde y decía
+                        "la propuesta usa el más barato que cumple". Desde una
+                        plataforma pública eso es señalar la mercancía de un
+                        particular. Ahora van todos iguales, en orden
+                        alfabético, y el costo sale de la mediana de todos. Ver
+                        backend/app/calculos/selector.py. */}
+                    {CATEGORIAS.some(([k]) => p?.cumplen?.[k]?.length) && (
                         <IonList inset>
                             <IonListHeader>
                                 <IonLabel>Equipos que cumplen</IonLabel>
                             </IonListHeader>
-                            {/* El texto decía "el sistema no elige por ti", y
-                                no era cierto: la propuesta de arriba usa UNO
-                                de estos. Con la lista sin marcar, ver un
-                                GRUNDFOS de $45,630 al lado de un total de
-                                $21,033 no cuadra por ninguna parte —
-                                reportado tal cual. Ahora se dice cuál se
-                                eligió y por qué, y las demás quedan como lo
-                                que son: alternativas. */}
                             <IonItem lines="full">
                                 <IonNote className="ion-text-wrap">
-                                    Todos estos cubren lo que tu parcela necesita.
-                                    La propuesta usa <strong>el más barato que
-                                    cumple</strong>, y va marcado. Los demás son
-                                    alternativas: su precio NO es el de tu
-                                    sistema, es lo que costaría cambiarlo por ese.
+                                    Todos estos cubren lo que tu parcela
+                                    necesita. No hay ninguno recomendado, y el
+                                    orden no significa nada: van por marca, en
+                                    orden alfabético. Cuál comprar lo decides tú,
+                                    con tu técnico y con lo que consigas cerca.
                                 </IonNote>
                             </IonItem>
-                            {[
-                                ['Bombas', p.opciones.bombas],
-                                ['Paneles', p.opciones.paneles],
-                                ['Controladores', p.opciones.controladores],
-                            ].filter(([, lista]) => lista?.length).map(([titulo, lista], gi, grupos) => (
-                                <IonItem key={titulo} lines={gi === grupos.length - 1 ? 'none' : 'full'}>
+                            {CATEGORIAS
+                                .filter(([clave]) => p.cumplen?.[clave]?.length)
+                                .map(([clave, titulo], gi, grupos) => (
+                                <IonItem key={clave} lines={gi === grupos.length - 1 ? 'none' : 'full'}>
                                     <IonLabel className="ion-text-wrap">
-                                        <h3>{titulo} <IonNote>({lista.length})</IonNote></h3>
-                                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                            {lista.map((x) => {
-                                                const elegido = idsElegidos.has(x.id);
-                                                return (
-                                                <div
-                                                    key={`${x.id}-${x.modelo}`}
-                                                    className={`opcion${elegido ? ' opcion--elegida' : ''}`}
-                                                >
-                                                    {elegido && (
-                                                        <IonIcon
-                                                            className="opcion__marca"
-                                                            icon={checkmarkCircleOutline}
-                                                            color="success"
-                                                            aria-label="El que usa tu propuesta"
-                                                        />
-                                                    )}
+                                        <h3>{titulo} <IonNote>({p.cumplen[clave].length})</IonNote></h3>
+                                        <div className="opciones">
+                                            {p.cumplen[clave].map((x) => (
+                                                <div key={`${x.id}-${x.modelo}`} className="opcion">
                                                     <span className="opcion__nombre">
                                                         {x.marca} {x.modelo}
-                                                        {elegido && (
-                                                            <IonNote>, el de tu propuesta</IonNote>
+                                                        {/* Cuántas piezas de ESTE.
+                                                            Depende del producto: dos
+                                                            paneles de 550 W o tres de
+                                                            400 dan la misma potencia. */}
+                                                        {x.piezas > 1 && (
+                                                            <IonNote>, {x.piezas} piezas</IonNote>
                                                         )}
                                                     </span>
-                                                    {x.precio_referencia_mxn != null ? (
+                                                    {precioDeOpcion(clave, x) != null ? (
                                                         <span className="opcion__precio mono">
-                                                            ${Number(x.precio_referencia_mxn).toLocaleString('es-MX')}
+                                                            ${Number(precioDeOpcion(clave, x)).toLocaleString('es-MX')}
                                                         </span>
                                                     ) : (
                                                         // Un hueco en la columna de precios se lee
@@ -988,8 +1021,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                                         </span>
                                                     )}
                                                 </div>
-                                                );
-                                            })}
+                                            ))}
                                         </div>
                                     </IonLabel>
                                 </IonItem>
@@ -997,56 +1029,60 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         </IonList>
                     )}
 
-                    {/* Dónde comprar cada pieza. La propuesta decía qué equipo
-                        hace falta y cuánto cuesta, pero no dónde conseguirlo —
-                        y sin eso el agricultor se queda con una cifra y ningún
-                        siguiente paso. Los precios vienen por tienda del
-                        catálogo (catalogo.enlace_producto), así que aquí se
-                        enseña el más barato de cada componente. */}
-                    {p?.componentes?.length > 0 && (
+                    {/* ── De dónde salió cada precio ───────────────────────
+                        Se llamaba "Dónde comprarlo". No es una guía de compra:
+                        una dependencia pública no manda a nadie a una tienda.
+                        Es la FUENTE del dato, que es lo que permite comprobar
+                        el cálculo en vez de creérselo. */}
+                    {tiendasDeReferencia.length > 0 && (
                         <IonList inset>
                             <IonListHeader>
-                                <IonLabel>Dónde comprarlo</IonLabel>
+                                <IonLabel>De dónde salieron los precios</IonLabel>
                             </IonListHeader>
-                            {p.componentes.map(({ etiqueta, producto }, i) => {
-                                const tiendas = (producto.enlaces ?? []).filter((e) => e.url || e.telefono);
-                                return (
-                                    <IonItem key={etiqueta} lines={i === p.componentes.length - 1 ? 'none' : 'full'}>
-                                        <IonLabel className="ion-text-wrap">
-                                            <h3>{etiqueta}</h3>
-                                            <IonNote>{producto.marca} {producto.modelo}</IonNote>
-                                            {tiendas.length === 0 ? (
-                                                <p style={{ margin: '4px 0 0' }}>
-                                                    <IonNote>Todavía no hay tiendas registradas para esta pieza.</IonNote>
-                                                </p>
-                                            ) : (
-                                                <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                                                    {tiendas.map((e) => (
-                                                        <IonChip
-                                                            key={e.id}
-                                                            outline
-                                                            className="chip-tienda"
-                                                            // Un chip que ES un enlace, no un botón con
-                                                            // onClick: así se puede abrir en otra pestaña,
-                                                            // copiar, y un lector de pantalla lo anuncia
-                                                            // como enlace.
-                                                            href={e.url || `tel:${e.telefono}`}
-                                                            target={e.url ? '_blank' : undefined}
-                                                            rel={e.url ? 'noreferrer noopener' : undefined}
-                                                        >
-                                                            <IonIcon icon={e.url ? openOutline : callOutline} />
-                                                            <IonLabel>
-                                                                {e.tienda}
-                                                                {e.precio_mxn != null && `, $${Number(e.precio_mxn).toLocaleString('es-MX')}`}
-                                                            </IonLabel>
-                                                        </IonChip>
-                                                    ))}
-                                                </div>
-                                            )}
-                                        </IonLabel>
-                                    </IonItem>
-                                );
-                            })}
+                            <IonItem lines="full">
+                                <IonNote className="ion-text-wrap">
+                                    Cada precio viene de una tienda. No hay
+                                    acuerdo con ninguna ni se gana nada porque
+                                    compres ahí. Los precios cambian:
+                                    confírmalos antes de ir.
+                                </IonNote>
+                            </IonItem>
+                            {tiendasDeReferencia.map(({ titulo, producto, enlaces }, i) => (
+                                <IonItem key={`${titulo}-${producto.id}`}
+                                         lines={i === tiendasDeReferencia.length - 1 ? 'none' : 'full'}>
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>{producto.marca} {producto.modelo}</h3>
+                                        <IonNote>{titulo}</IonNote>
+                                        <div className="chips-tienda">
+                                            {enlaces.map((e) => (
+                                                <IonChip
+                                                    key={e.id}
+                                                    outline
+                                                    className="chip-tienda"
+                                                    // Un chip que ES un enlace, no un botón con
+                                                    // onClick: así se puede abrir en otra pestaña,
+                                                    // copiar, y un lector de pantalla lo anuncia
+                                                    // como enlace.
+                                                    href={e.url || `tel:${e.telefono}`}
+                                                    target={e.url ? '_blank' : undefined}
+                                                    rel={e.url ? 'noreferrer noopener' : undefined}
+                                                >
+                                                    <IonIcon icon={e.url ? openOutline : callOutline} />
+                                                    <IonLabel>
+                                                        {e.tienda}
+                                                        {e.precio_mxn != null && `, $${Number(e.precio_mxn).toLocaleString('es-MX')}`}
+                                                        {/* La oferta, sólo si sigue viva. Una
+                                                            vencida anunciada como oferta es una
+                                                            promesa que la tienda ya no cumple. */}
+                                                        {e.descuento_vigente && e.descuento_pct
+                                                            ? `, oferta ${Math.round(e.descuento_pct)} %` : ''}
+                                                    </IonLabel>
+                                                </IonChip>
+                                            ))}
+                                        </div>
+                                    </IonLabel>
+                                </IonItem>
+                            ))}
                         </IonList>
                     )}
 
@@ -1056,13 +1092,73 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                     {(p || parcela.mantenimientoDias != null) && (
                     <IonList inset>
                         {p && (
-                            <IonItem>
+                            <>
+                            <IonItem lines={p.costo ? 'full' : undefined}>
                                 <IonIcon slot="start" icon={cashOutline} color="success" />
-                                <IonLabel>Inversión estimada</IonLabel>
+                                {/* "Puede costar", no "cuesta". No hay un
+                                    precio: hay tantos como equipos sirvan, y
+                                    esta cifra es el punto medio de todos. */}
+                                <IonLabel className="ion-text-wrap">
+                                    Lo que puede costar
+                                    <IonNote>
+                                        {' '}El precio de en medio. La mitad de los
+                                        equipos que cumplen cuesta menos y la otra
+                                        mitad cuesta más
+                                    </IonNote>
+                                </IonLabel>
                                 <IonNote slot="end" color="success" style={{ fontWeight: 700 }}>
                                     ${p.costoMxn.toLocaleString('es-MX')} MXN
                                 </IonNote>
                             </IonItem>
+                            {p.costo?.rango_bajo_mxn != null && (
+                                <IonItem lines="full">
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote>
+                                            Contando que en unas partes compres más
+                                            barato y en otras más caro, lo razonable
+                                            es esperar entre{' '}
+                                            <strong>${p.costo.rango_bajo_mxn.toLocaleString('es-MX')}</strong>
+                                            {' '}y{' '}
+                                            <strong>${p.costo.rango_alto_mxn.toLocaleString('es-MX')}</strong>.
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            )}
+                            {/* Un total al que le falta una parte no es el costo
+                                del sistema. Callarlo sería enseñar una cifra que
+                                se queda corta sin decir en cuánto. */}
+                            {p.costo?.categorias_sin_datos?.length > 0 && (
+                                <IonItem lines="full">
+                                    <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote>
+                                            En el catálogo no hay nada que cumpla
+                                            para{' '}
+                                            {p.costo.categorias_sin_datos
+                                                .map((x) => String(x).toLowerCase()).join(', ')}.
+                                            Ese gasto existe y no está sumado, así que
+                                            el total se queda corto.
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            )}
+                            {/* Lo pone el worker cuando los precios se mueven más
+                                de un 15 % desde el cálculo. Ver
+                                tasks.py::revisar_costos_de_proyectos. */}
+                            {p.costo?.desviacion && (
+                                <IonItem lines="full">
+                                    <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote>
+                                            Los precios se movieron un{' '}
+                                            {p.costo.desviacion.pct} % desde que se
+                                            calculó esto. Vuelve a calcular para tener
+                                            la cifra de hoy.
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            )}
+                            </>
                         )}
                         {/* `mantenimientoDias` no lo calcula el backend todavía (no
                             hay endpoint para eso) — se oculta en vez de enseñar

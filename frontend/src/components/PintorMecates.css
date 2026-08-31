@@ -56,15 +56,28 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 2.25rem;
-    height: 2.25rem;
+    /* La MISMA celda que los controles de MapLibre y los del `.map-fab-stack`.
+       Estaba clavado en 2.25rem (36px) contra los 2rem (32px) de aquellos, y
+       en pantalla se veía como un cuadrado distinto al lado de los otros —
+       reportado tal cual. `--map-ctrl-size` es el token que MapView.css
+       define en `html` justamente para "que las dos columnas se lean como el
+       mismo control aunque una la dibuje MapLibre y la otra Ionic"; este
+       botón se había quedado fuera de ese acuerdo.
+
+       Con el token, además, no vuelven a separarse: quien ajuste la celda la
+       ajusta para los tres a la vez. El respaldo es por si este pintor se
+       monta alguna vez sin MapView.css cargada. */
+    width: var(--map-ctrl-size, 2rem);
+    height: var(--map-ctrl-size, 2rem);
     padding: 0;
     border: 1px solid var(--border-light);
     border-radius: var(--radius-sm);
     background: var(--surface-solid);
     box-shadow: var(--shadow-sm);
     color: var(--text-strong);
-    font-size: 1.15rem;
+    /* El glifo se achica con la celda, igual que en MapView.css: a 1.15rem la
+       celda de 2rem se veía apretada en vez de compacta. */
+    font-size: 1.05rem;
     cursor: pointer;
 }
 

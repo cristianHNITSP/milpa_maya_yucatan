@@ -432,13 +432,16 @@ const MecateCard = ({
                                 <IonCard className="ion-no-margin metric-card">
                                     <IonCardContent>
                                         <p className="metric-card__label">Paneles</p>
-                                        {/* null = el arreglo no cierra. Un 0
-                                            aquí se leería como "no necesita
-                                            paneles", que es lo contrario. */}
-                                        {propuesta.numPaneles != null ? (
+                                        {/* Aquí decía "N uds". Cuántos son
+                                            depende del módulo que se compre:
+                                            con 550 W hacen falta menos que con
+                                            250 W. El dato firme es la potencia,
+                                            y las piezas van en la lista del
+                                            detalle. */}
+                                        {propuesta.potenciaFvKwp ? (
                                             <>
-                                                <span className="metric-card__value">{propuesta.numPaneles}</span>{' '}
-                                                <IonText color="medium">uds</IonText>
+                                                <span className="metric-card__value">{propuesta.potenciaFvKwp}</span>{' '}
+                                                <IonText color="medium">kWp</IonText>
                                             </>
                                         ) : (
                                             <IonText color="danger">no sale</IonText>
@@ -459,7 +462,14 @@ const MecateCard = ({
                                 render, y sin ErrorBoundary eso era la
                                 pantalla en blanco entera. */}
                             {propuesta.costoMxn != null ? (
-                                <><strong>${propuesta.costoMxn.toLocaleString('es-MX')}</strong> MXN</>
+                                <>
+                                    <strong>${propuesta.costoMxn.toLocaleString('es-MX')}</strong> MXN
+                                    {/* "aprox." porque lo es: es el precio de en
+                                        medio de los equipos que cumplen, no el de
+                                        uno. Sin la palabra, la cifra se lee como
+                                        un presupuesto cerrado. */}
+                                    <IonText color="medium"> aprox.</IonText>
+                                </>
                             ) : (
                                 <IonText color="medium">Sin costo estimado</IonText>
                             )}

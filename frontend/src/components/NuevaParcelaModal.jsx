@@ -8,6 +8,7 @@ import {
 import { resizeOutline, locationOutline, leafOutline } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
 import DiagramaSistema from './DiagramaSistema';
+import DiagramaRiego from './DiagramaRiego';
 import { esModoIOS } from '../utils/platform';
 import './NuevaParcelaModal.css';
 import { gruposDeCultivo, cultivoPorNombre, cultivoPorId, SIN_USAR } from '../utils/cultivos';
@@ -610,6 +611,17 @@ const NuevaParcelaModal = ({
                                     repartir". El backend ya lo admite sin él
                                     (metodo_riego_id es opcional en
                                     gis/routes.py). */}
+                                {/* ANTES de preguntar, enseñar la diferencia.
+                                    La elección decide cuánta agua hay que
+                                    mover, qué bomba cumple y cuánto cuesta el
+                                    sistema, y se estaba pidiendo con dos
+                                    palabras que sólo significan algo para
+                                    quien ya las conoce. La diferencia es
+                                    geométrica —uno moja el cuadro entero y el
+                                    otro deja seco en medio— y eso se ve en un
+                                    dibujo, no se lee. */}
+                                <DiagramaRiego />
+
                                 {/* El reparto por cultivo se oculta con el
                                     atajo marcado: si todo se riega igual, no
                                     hay nada que repartir, y dejarlo a la

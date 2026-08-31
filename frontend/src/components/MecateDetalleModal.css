@@ -152,9 +152,22 @@
  * anchura para la primera, así que las cifras caen a plomo y el ojo baja por
  * ellas comparando. Los tokens salen del sistema; nada de colores escritos a
  * mano (§1 del sistema de diseño). */
+/* El contenedor. Antes el hueco entre opciones iba en un `style` incrustado
+ * en el JSX; ahora que la lista se pinta para siete categorías en vez de tres,
+ * repetir el objeto en cada render era crear siete objetos nuevos por pasada
+ * para decir lo mismo. */
+.opciones {
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+}
+
 .opcion {
     display: grid;
-    grid-template-columns: 18px minmax(0, 1fr) auto;
+    /* DOS columnas, no tres. La primera era para la palomita de "el que usa
+     * tu propuesta", y ya no hay ninguno elegido: todos valen lo mismo.
+     * Dejarla vacía sangraría la lista entera por un icono que no existe. */
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 8px;
     padding: 5px 0;
@@ -168,25 +181,13 @@
     border-bottom: 0;
 }
 
-/* La elegida NO se distingue por opacidad, que es lo que había: atenuar
- * dieciocho renglones para que uno destaque deja la lista entera en penumbra.
- * Se distingue por peso, color de tinta y un fondo apenas marcado — que es lo
- * que el sistema pide para el contraste (§3.1: con formato nativo, no con
- * caracteres ni trucos). */
-.opcion--elegida {
-    font-weight: 600;
-    color: var(--ion-text-color);
-    background: var(--id-toque);
-    border-radius: var(--radius-sm, 6px);
-    padding-inline: 8px;
-    margin-inline: -8px;
-}
-
-/* La columna de la marca existe siempre, con o sin icono: si solo la ocupara
- * la elegida, su renglón iría desplazado respecto a los demás. */
-.opcion__marca {
-    font-size: 1rem;
-}
+/* Aquí vivían `.opcion--elegida` y `.opcion__marca`: el peso, el fondo y la
+ * columna del icono con que se marcaba el equipo que usaba la propuesta.
+ *
+ * Se fueron con la palomita. Desde una plataforma pública, destacar un
+ * producto sobre los demás es promoverlo, y ninguna cantidad de sutileza
+ * tipográfica cambia lo que significa. Ahora todos los renglones se pintan
+ * igual, que es lo que quiere decir "todos cumplen". */
 
 .opcion__nombre {
     min-width: 0;
@@ -240,4 +241,14 @@
     order: 2;
     margin-inline: 4px 0;
     font-size: 0.9rem;
+}
+
+/* Los chips de tienda de un producto, en fila que envuelve. Estaban en un
+ * `style` incrustado, y se repiten una vez por producto: con siete categorías
+ * eso son decenas de objetos idénticos creados en cada render. */
+.chips-tienda {
+    margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
 }

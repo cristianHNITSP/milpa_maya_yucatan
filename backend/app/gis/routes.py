@@ -232,7 +232,8 @@ def listar_parcelas():
             "proyecto_id": pr.id,
             "estado": pr.estado_proyecto,
             "costo_total_mxn": float(pr.costo_total_mxn) if pr.costo_total_mxn is not None else None,
-            "num_paneles": pr.num_paneles,
+            # `num_paneles` se fue con el equipo elegido: cuántos módulos
+            # son depende de cuál se compre. La potencia es lo firme.
             "potencia_fv_kwp": float(pr.potencia_fv_kwp) if pr.potencia_fv_kwp is not None else None,
             "deficit_m3_dia": float(pr.deficit_m3_dia) if pr.deficit_m3_dia is not None else None,
             "cdt_m": float(pr.cdt_m) if pr.cdt_m is not None else None,

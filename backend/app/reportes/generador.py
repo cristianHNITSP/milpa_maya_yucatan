@@ -326,6 +326,73 @@ def _diagrama_sistema(proyecto, materiales, ancho, alto=118):
     return d
 
 
+def _diagrama_riego(ancho, alto=104):
+    """Aspersión y goteo, uno al lado del otro y a la misma escala.
+
+    El equivalente impreso de `frontend/src/components/DiagramaRiego.jsx`, y
+    por el mismo motivo: la diferencia entre los dos métodos es geométrica
+    —uno moja el cuadro entero y el otro deja seco entre franjas— y eso se ve
+    en un dibujo, no se lee en un párrafo. De esa diferencia sale cuánta agua
+    hay que mover, y de ahí el tamaño de la bomba y el costo del sistema.
+
+    Los dos cuadros miden EXACTAMENTE lo mismo. Es lo único que hace que se
+    puedan comparar: dos dibujos de tamaños distintos no dicen nada uno del
+    otro.
+    """
+    from reportlab.graphics.shapes import Circle, Drawing, Line, Rect, String
+
+    d = Drawing(ancho, alto)
+    lado = 74
+    base = 16
+    hueco = 44
+    x_asp = max(10, (ancho - lado * 2 - hueco) / 2)
+    x_got = x_asp + lado + hueco
+    tierra = colors.HexColor("#E9E6DF")
+    agua = colors.HexColor("#3D9BD6")
+
+    for x0, titulo in ((x_asp, "ASPERSIÓN"), (x_got, "GOTEO")):
+        d.add(Rect(x0, base, lado, lado, fillColor=tierra,
+                   strokeColor=FILO, strokeWidth=0.8))
+        d.add(String(x0, base + lado + 8, titulo, fontName="Helvetica-Bold",
+                     fontSize=7.5, fillColor=TINTA))
+
+    # ── Aspersión: cuatro círculos que se encinan ───────────────────────
+    #
+    # Se dibujan translúcidos para que se vea el solape, que es justo la
+    # razón de que el marco sea MENOR que el alcance del aspersor: sin
+    # encimarse quedarían las esquinas secas.
+    paso = lado / 2
+    radio = paso * 0.72
+    for fila in (0, 1):
+        for col in (0, 1):
+            cx = x_asp + paso * (col + 0.5)
+            cy = base + paso * (fila + 0.5)
+            d.add(Circle(cx, cy, radio, fillColor=colors.Color(
+                agua.red, agua.green, agua.blue, 0.28), strokeColor=None))
+            d.add(Circle(cx, cy, 1.8, fillColor=TINTA, strokeColor=None))
+
+    # ── Goteo: franjas mojadas con seco en medio ────────────────────────
+    n = 5
+    paso_g = lado / n
+    franja = paso_g * 0.42
+    for i in range(n):
+        y = base + paso_g * (i + 0.5)
+        d.add(Rect(x_got, y - franja / 2, lado, franja,
+                   fillColor=colors.Color(agua.red, agua.green, agua.blue, 0.42),
+                   strokeColor=None))
+        d.add(Line(x_got, y, x_got + lado, y, strokeColor=TINTA,
+                   strokeWidth=0.5))
+        for t in (0.16, 0.38, 0.6, 0.82):
+            d.add(Circle(x_got + lado * t, y, 1.1, fillColor=TINTA,
+                         strokeColor=None))
+
+    d.add(String(x_asp, 5, "Moja toda la tierra", fontName="Helvetica",
+                 fontSize=6.5, fillColor=GRIS))
+    d.add(String(x_got, 5, "Moja franjas, en medio queda seco",
+                 fontName="Helvetica", fontSize=6.5, fillColor=GRIS))
+    return d
+
+
 def _grafica_barras(valores, etiquetas, ancho, alto, titulo, color=VERDE):
     """Barras dibujadas a mano sobre un Drawing.
 
@@ -888,6 +955,12 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
             hist.append(Spacer(1, 10))
             hist.append(KeepTogether([
                 Paragraph("5.1 De qué se compone", est["seccion"]),
+                # Antes del desglose: la tabla habla de aspersores y de cinta
+                # como si se supiera qué hace cada uno, y de esa diferencia
+                # sale cuánta agua hay que mover. Verlo primero es lo que hace
+                # que los números de abajo signifiquen algo.
+                _diagrama_riego(ANCHO_UTIL),
+                Spacer(1, 8),
                 # El dibujo ANTES de la tabla: enseña cómo encajan las
                 # piezas, y con eso la tabla de cantidades ya se lee sabiendo
                 # de qué habla. Al revés hay que leer los números a ciegas y

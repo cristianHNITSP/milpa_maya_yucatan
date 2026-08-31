@@ -118,62 +118,59 @@ export function guardarProyecto(parcelaId, resultado, nombreProyecto) {
  * pages/data/mecates.data.js, mismos nombres de campo — se adapta el dato
  * que llega, no esas pantallas). */
 export function resultadoAPropuesta(resultado) {
-    const { ingenieria, seleccion, hidraulica, comparacion, supuestos } = resultado;
-    const bomba = seleccion?.bomba;
-    // Cuántos paneles pediría el OTRO juego de supuestos. La diferencia
-    // entre ser prudente y ser optimista con la lluvia útil y la suciedad
-    // vale un panel de cinco en el caso de Valladolid, y un número solo la
-    // esconde. Se calcula con la potencia del mismo panel elegido, para que
-    // los dos números sean comparables.
-    const potenciaPanelKw = (seleccion?.panel?.potencia_w ?? 0) / 1000;
-    const panelesAlternos = (comparacion && potenciaPanelKw > 0)
-        ? Math.ceil(comparacion.potencia_fv_kwp / potenciaPanelKw)
-        : null;
+    const { ingenieria, propuesta, hidraulica, comparacion, supuestos } = resultado;
+    const requisitos = propuesta?.requisitos ?? {};
+    const costo = propuesta?.costo_estimado ?? null;
     return {
         deficitM3Dia: ingenieria?.demanda_max_m3_dia ?? 0,
         cdtM: hidraulica?.cdt_calculada_m ?? 0,
         potenciaFvKwp: ingenieria?.potencia_fv_kwp ?? 0,
-        // null, NO cero: cuando el arreglo no cierra (una parcela que pide
-        // más módulos que el tope) un 0 se lee como "no necesita paneles".
-        // El porqué viene en `avisos`.
-        numPaneles: seleccion?.num_paneles ?? null,
+        // ── Aquí había `numPaneles` y `bomba` ────────────────────────────
+        //
+        // Los dos decían un equipo concreto, y el sistema ya no elige
+        // ninguno. `numPaneles` además no existe como número: con módulos
+        // de 550 W hacen falta menos piezas que con los de 250 W, así que
+        // la cifra sólo tenía sentido junto a un panel elegido. Lo que se
+        // fija es la potencia; las piezas van dentro de cada panel de la
+        // lista. Ver backend/app/calculos/selector.py.
+        requisitos,
         // Qué faltó y por qué. Vacío cuando la propuesta está completa.
-        avisos: seleccion?.avisos ?? [],
+        avisos: propuesta?.avisos ?? [],
         // Con qué supuestos se calculó, y qué saldría con los otros.
         escenario: supuestos?.escenario ?? null,
         escenarioAlterno: comparacion?.escenario ?? null,
         potenciaAlternaKwp: comparacion?.potencia_fv_kwp ?? null,
-        panelesAlternos,
+        costoAlternoMxn: comparacion?.costo_estimado?.total_mxn ?? null,
         origenProfundidad: hidraulica?.origen_profundidad ?? null,
-        bomba: bomba ? `${bomba.marca} ${bomba.modelo}` : 'Sin bomba disponible en catálogo',
-        costoMxn: seleccion?.costo_total_mxn ?? 0,
-        // Los tres componentes tal como los devuelve el catálogo, con sus
-        // `enlaces` de compra dentro — para poder decirle al agricultor
-        // DÓNDE conseguir cada pieza, no solo cuánto cuesta el conjunto.
-        // Antes esta información llegaba del backend y se tiraba aquí.
-        componentes: [
-            bomba && { etiqueta: 'Bomba', recurso: 'bombas', producto: bomba },
-            seleccion?.panel && {
-                etiqueta: seleccion.num_paneles > 1
-                    ? `Paneles (${seleccion.num_paneles})`
-                    : 'Panel solar',
-                recurso: 'paneles',
-                producto: seleccion.panel,
-                cantidad: seleccion.num_paneles,
-            },
-            seleccion?.controlador && {
-                etiqueta: 'Controlador', recurso: 'controladores', producto: seleccion.controlador,
-            },
-        ].filter(Boolean),
-        // TODO lo que cumple con el cálculo, no una recomendación única.
-        // El sistema no debe señalar un equipo concreto como "el que hay
-        // que comprar" —eso es recomendar comercialmente el producto de
-        // un tercero—; lo que el cálculo respalda es "estos cumplen con lo
-        // que necesita tu parcela". Ver
-        // backend/app/calculos/selector.py::bombas_compatibles.
-        opciones: seleccion?.opciones ?? { bombas: [], paneles: [], controladores: [] },
+        // La MEDIANA del sistema completo, con su rango y el desglose por
+        // categoría. Ver backend/app/calculos/estimacion.py para por qué no
+        // es un promedio.
+        costo,
+        costoMxn: costo?.total_mxn ?? 0,
+        // Las SIETE categorías con todo lo que cumple. Eran tres: las otras
+        // cuatro (tubería, aspersores, goteo, estructura) entraban en el
+        // costo pero morían en el backend, así que la pantalla enseñaba un
+        // total con cuatro renglones que no se podían ver.
+        cumplen: propuesta?.cumplen ?? {},
     };
 }
+
+/** Las categorías en el orden en que se enseñan, con su nombre.
+ *
+ * El orden es el del sistema, de la fuente de agua hacia la parcela: bomba,
+ * lo que la alimenta, y lo que reparte el agua. No es por importancia ni por
+ * precio — cualquiera de esos dos órdenes diría algo sobre los productos, y
+ * aquí no se dice nada sobre ninguno.
+ */
+export const CATEGORIAS = [
+    ['bombas', 'Bombas'],
+    ['controladores', 'Controladores'],
+    ['paneles', 'Paneles'],
+    ['estructura', 'Estructura de montaje'],
+    ['conduccion', 'Tubería del pozo a la parcela'],
+    ['aspersores', 'Aspersores'],
+    ['goteo', 'Cinta de goteo'],
+];
 
 /** Elimina (soft delete, recuperable) un proyecto guardado. */
 export function eliminarProyecto(proyectoId) {

@@ -1,0 +1,134 @@
+/* Aspersión contra goteo (DiagramaRiego.jsx).
+
+   Mismo criterio que DiagramaSistema.css: todos los colores salen de VARIABLES
+   propias resueltas contra los tokens de `theme/variables.css`, así el dibujo
+   cambia con el tema —claro, oscuro, alto contraste y las dos paletas— sin
+   tocar el JSX. Es la razón de que sea un SVG en línea y no una imagen. */
+
+.dr {
+    --dr-tierra: var(--surface-sunken, #e9e6df);
+    --dr-linde: var(--border-light, #cfcabd);
+    /* El agua. Es el MISMO azul con que el mapa pinta las cintas y la tubería
+       (RIEGO_AGUA en components/graficas/paleta.js): si el agua fuera de un
+       color aquí y de otro allá, el dibujo dejaría de explicar el mapa. */
+    --dr-agua: #3d9bd6;
+    --dr-metal: var(--text-strong, #4a4a4a);
+
+    display: grid;
+    /* Dos columnas SIEMPRE, también en un teléfono. Es lo único que hace que
+       el dibujo funcione: la diferencia entre mojar todo y mojar franjas sólo
+       se ve comparando, y uno encima del otro obliga a recordar el primero
+       mientras se mira el segundo. Prefiero dos cuadros chicos lado a lado que
+       dos grandes que no se puedan comparar. */
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+    margin: 0.75rem 1rem 0;
+}
+
+.dr-panel {
+    margin: 0;
+    padding: 0.6rem;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md, 0.75rem);
+    background: var(--surface-solid);
+}
+
+/* El método que lleva esta parcela. Se marca con la superficie, no con un
+   borde de color de acento: §3.1 del sistema de diseño reserva las franjas
+   tonadas y los anillos por estado, y el contraste se hace con formato
+   nativo. */
+.dr-panel--activo {
+    background: var(--id-toque, var(--surface-sunken));
+    border-color: var(--ion-color-primary);
+}
+
+.dr-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.dr-tierra {
+    fill: var(--dr-tierra);
+}
+
+.dr-linde {
+    fill: none;
+    stroke: var(--dr-linde);
+    stroke-width: 1.4;
+}
+
+/* Lo mojado por aspersión: círculos translúcidos que se suman donde se
+   encinan. La transparencia NO es decorativa — es lo que deja ver que los
+   círculos se solapan, que es el motivo de que el marco sea menor que el
+   alcance del aspersor. */
+.dr-mojado-asp {
+    fill: var(--dr-agua);
+    fill-opacity: 0.28;
+}
+
+/* Y lo mojado por goteo: franjas opacas y angostas, con el seco a la vista
+   entre ellas. Más opaco que la aspersión a propósito: ahí el agua se reparte
+   por el aire y aquí empapa una banda concreta. */
+.dr-mojado-goteo {
+    fill: var(--dr-agua);
+    fill-opacity: 0.42;
+}
+
+.dr-cinta {
+    stroke: var(--dr-metal);
+    stroke-width: 1;
+    stroke-opacity: 0.55;
+}
+
+.dr-chorro {
+    fill: none;
+    stroke: var(--dr-agua);
+    stroke-width: 1.2;
+    stroke-linecap: round;
+}
+
+.dr-emisor {
+    fill: var(--dr-metal);
+}
+
+.dr-pie {
+    margin-top: 0.5rem;
+}
+
+.dr-pie h4 {
+    margin: 0 0 0.15rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text-strong, var(--ion-text-color));
+}
+
+.dr-pie ion-note {
+    font-size: 0.75rem;
+    line-height: 1.35;
+}
+
+/* Alto contraste: los rellenos a media tinta no cumplen ratio, así que el agua
+   pasa a trazo marcado. El dibujo sigue diciendo lo mismo —dónde hay agua y
+   dónde no— con el borde en vez de con el relleno. */
+.ion-palette-high-contrast .dr-mojado-asp,
+.ion-palette-high-contrast .dr-mojado-goteo {
+    fill-opacity: 0.12;
+    stroke: var(--dr-agua);
+    stroke-width: 1.6;
+}
+
+.ion-palette-high-contrast .dr-linde {
+    stroke: var(--text-strong);
+    stroke-width: 2;
+}
+
+/* Con sitio de sobra, los cuadros no crecen sin freno: pasado cierto tamaño
+   dejan de ser un esquema y pasan a ser una ilustración, y el texto de al lado
+   se queda diminuto en comparación. */
+@media (min-width: 48rem) {
+    .dr {
+        max-width: 34rem;
+        margin-inline: auto;
+    }
+}
