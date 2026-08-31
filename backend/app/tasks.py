@@ -319,6 +319,123 @@ def enviar_correo_registro(usuario_id):
         logger.info("Correo de registro enviado a %s", usuario.email)
 
 
+@celery_app.task(name="revisar_costos_de_proyectos")
+def revisar_costos_de_proyectos(umbral_pct: float = 15.0):
+    """¿Sigue valiendo el costo que se le enseñó a cada quien?
+
+    Una propuesta guarda el costo del día en que se calculó. Los precios se
+    mueven —la tarea de arriba los actualiza a diario— y una propuesta de
+    hace tres meses puede estar enseñando una cifra que ya no es de nadie,
+    sin que el agricultor tenga forma de saberlo.
+
+    Antes no pasaba nada porque el costo era el de UN equipo elegido, y si
+    ese equipo cambiaba de precio el cambio era de uno. Ahora el costo es la
+    mediana de una categoría entera: se mueve cuando se mueve el mercado, y
+    eso sí merece avisarse.
+
+    ── Qué hace, y qué NO ──────────────────────────────────────────────
+
+    Recalcula la mediana de cada categoría con los precios de HOY, sobre los
+    mismos productos que se asociaron al proyecto, y compara con lo que se
+    guardó. No vuelve a dimensionar ni cambia el costo: eso lo decide el
+    usuario pulsando "Calcular", porque recalcular puede cambiar también qué
+    productos cumplen y sería otro proyecto.
+
+    Lo único que hace es dejar la marca `desviacion` dentro de
+    `costo_estimado`, para que la pantalla pueda decir "los precios se
+    movieron un 18 % desde que se calculó esto" y ofrecer el botón.
+
+    El umbral en 15 % y no en cualquier movimiento: un catálogo vivo se mueve
+    un poco todas las semanas, y un aviso que sale siempre deja de leerse.
+    """
+    from app.calculos import estimacion
+    from app.calculos.models import ProyectoDimensionamiento, ProyectoProducto
+    from app.catalogo.models import Bomba, Controlador, PanelSolar, Tuberia
+
+    app = create_app()
+    with app.app_context():
+        # El precio de hoy de cada producto, en una sola pasada por tabla.
+        # Consultar producto a producto multiplicaría las visitas a la base
+        # por el número de proyectos.
+        POR_CATEGORIA = {
+            "bombas": Bomba, "paneles": PanelSolar,
+            "controladores": Controlador, "conduccion": Tuberia,
+            "aspersores": Tuberia, "goteo": Tuberia, "estructura": Tuberia,
+        }
+        precios: dict = {}
+        for Modelo in {Bomba, PanelSolar, Controlador, Tuberia}:
+            for fila in Modelo.query.all():
+                precios[(Modelo.__tablename__, fila.id)] = fila.precio_mxn
+
+        proyectos = (ProyectoDimensionamiento.query
+                     .filter(ProyectoDimensionamiento.costo_estimado.isnot(None))
+                     .filter(ProyectoDimensionamiento.deleted_at.is_(None))
+                     .all())
+
+        avisados = 0
+        for proyecto in proyectos:
+            guardado = proyecto.costo_estimado or {}
+            por_categoria: dict[str, list] = {}
+            for pp in proyecto.productos:
+                Modelo = POR_CATEGORIA.get(pp.categoria)
+                if Modelo is None:
+                    continue
+                hoy = precios.get((Modelo.__tablename__, pp.producto_id))
+                antes = pp.precio_unitario_mxn
+                if hoy is None or not antes or not pp.precio_referencia_mxn:
+                    # Sin el unitario de entonces no hay contra qué comparar:
+                    # se salta en vez de inventar un movimiento. Pasa con los
+                    # proyectos calculados antes de que se guardara.
+                    continue
+                # El total del sistema con ese producto, movido en la misma
+                # proporción en que se movió su precio unitario. Se hace así
+                # y no multiplicando piezas por el precio de hoy porque para
+                # los paneles el total lleva dentro el costo de montaje, que
+                # no cambia con el mercado.
+                por_categoria.setdefault(pp.categoria, []).append(
+                    float(pp.precio_referencia_mxn) * float(hoy) / float(antes))
+
+            if not por_categoria:
+                continue
+            total_hoy = sum(estimacion.mediana(v) or 0.0
+                            for v in por_categoria.values())
+            total_antes = float(guardado.get("total_mxn") or 0)
+            if total_antes <= 0:
+                continue
+
+            desvio = abs(total_hoy - total_antes) / total_antes * 100.0
+            tenia_marca = bool(guardado.get("desviacion"))
+
+            # ── Un dict NUEVO, no una mutación ──────────────────────────
+            #
+            # `costo_estimado` es JSONB y SQLAlchemy detecta el cambio
+            # comparando el valor anterior con el nuevo. Mutar el dict que
+            # ya está en el atributo y luego reasignar una copia no sirve de
+            # nada: los dos lados de la comparación son el mismo objeto ya
+            # modificado, salen iguales, y el UPDATE no se emite. Comprobado
+            # aquí mismo: la tarea contaba el aviso y la fila no cambiaba.
+            nuevo = {k: v for k, v in guardado.items() if k != "desviacion"}
+            if desvio >= umbral_pct:
+                nuevo["desviacion"] = {
+                    "pct": round(desvio, 1),
+                    "total_hoy_mxn": round(total_hoy, 2),
+                    "revisado_en": datetime.now(timezone.utc).isoformat(),
+                }
+                avisados += 1
+            elif not tenia_marca:
+                # Ni se desvía ni tenía aviso: nada que escribir.
+                continue
+            # Si volvió a su sitio, `nuevo` ya va sin la marca: dejarla
+            # puesta sería pedir que recalculen algo que ya no hace falta.
+            proyecto.costo_estimado = nuevo
+
+        db.session.commit()
+        logger.info("revisar_costos_de_proyectos: %s de %s proyectos con "
+                    "desviación de más del %.0f %%",
+                    avisados, len(proyectos), umbral_pct)
+        return {"proyectos": len(proyectos), "avisados": avisados}
+
+
 @celery_app.task(name="verificar_precios_catalogo")
 def verificar_precios_catalogo():
     """Revisa una vez al día si los precios del catálogo (bombas, paneles,
@@ -852,6 +969,33 @@ celery_app.conf.beat_schedule = {
     "validacion-fichas-catalogo-semanal": {
         "task": "validar_fichas_catalogo",
         "schedule": crontab(minute=30, hour=5, day_of_week=1),
+    },
+    # ── La búsqueda de tiendas, que existía y nunca corría ──────────────
+    #
+    # `buscar_tiendas_catalogo` estaba escrita, probada y fuera de esta
+    # lista: sólo se podía lanzar a mano, así que en la práctica no se
+    # lanzaba. Un producto que aparecía en una tienda nueva no lo sabía
+    # nadie, y las referencias del documento envejecían solas.
+    #
+    # `solo_sin_enlaces=False` a propósito. Con el valor por defecto (True)
+    # sólo mira productos con menos de dos tiendas, así que uno que ya
+    # tiene dos nunca descubre la tercera — y encontrar más tiendas del
+    # mismo producto es justo para lo que sirve esta tarea.
+    #
+    # Domingo 06:00, después de precios (05:00 diario) y de fichas (lunes
+    # 05:30) para no solaparse. Semanal y no diaria por lo mismo que la
+    # validación de fichas: cada corrida pide páginas a sitios de terceros,
+    # y un producto no cambia de tienda de un día para otro.
+    # Justo después de la verificación de precios de las 05:00: si algo se
+    # movió, que el aviso esté puesto antes de que nadie abra la aplicación.
+    "revision-costos-proyectos-diaria": {
+        "task": "revisar_costos_de_proyectos",
+        "schedule": crontab(minute=30, hour=5),
+    },
+    "busqueda-tiendas-semanal": {
+        "task": "buscar_tiendas_catalogo",
+        "schedule": crontab(minute=0, hour=6, day_of_week=0),
+        "kwargs": {"solo_sin_enlaces": False},
     },
     # Cada cinco minutos: la mitad del plazo que considera colgado un
     # documento, para que ninguno espere mucho más de ese plazo. Es barata
