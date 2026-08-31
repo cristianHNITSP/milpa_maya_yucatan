@@ -140,3 +140,104 @@
     --padding-end: 16px;
     --border-width: 1px 0 0 0;
 }
+
+/* ── La lista de opciones compatibles ────────────────────────────────────────
+ *
+ * Iba con estilos escritos en el JSX, sin más forma que un `flex` y una
+ * opacidad. Con veinte modelos eso es una lista de nombres y cifras sin
+ * jerarquía: cuesta encontrar cuál es el de la propuesta y las columnas de
+ * precio no se alinean.
+ *
+ * Aquí es una rejilla de tres columnas —marca, nombre, precio— con la misma
+ * anchura para la primera, así que las cifras caen a plomo y el ojo baja por
+ * ellas comparando. Los tokens salen del sistema; nada de colores escritos a
+ * mano (§1 del sistema de diseño). */
+.opcion {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0;
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    color: var(--text-secondary, var(--ion-color-medium));
+    border-bottom: 1px solid var(--id-filo);
+}
+
+.opcion:last-child {
+    border-bottom: 0;
+}
+
+/* La elegida NO se distingue por opacidad, que es lo que había: atenuar
+ * dieciocho renglones para que uno destaque deja la lista entera en penumbra.
+ * Se distingue por peso, color de tinta y un fondo apenas marcado — que es lo
+ * que el sistema pide para el contraste (§3.1: con formato nativo, no con
+ * caracteres ni trucos). */
+.opcion--elegida {
+    font-weight: 600;
+    color: var(--ion-text-color);
+    background: var(--id-toque);
+    border-radius: var(--radius-sm, 6px);
+    padding-inline: 8px;
+    margin-inline: -8px;
+}
+
+/* La columna de la marca existe siempre, con o sin icono: si solo la ocupara
+ * la elegida, su renglón iría desplazado respecto a los demás. */
+.opcion__marca {
+    font-size: 1rem;
+}
+
+.opcion__nombre {
+    min-width: 0;
+}
+
+/* Las cifras, tabulares y a la derecha: es una columna para comparar, no una
+ * frase. */
+.opcion__precio {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+}
+
+.opcion__precio--vacio {
+    font-style: italic;
+    opacity: 0.7;
+}
+
+/* ── El chip de una tienda ───────────────────────────────────────────────────
+ *
+ * ES un enlace —abre la ficha del producto en la tienda— y no lo parecía: con
+ * el contorno gris de un chip cualquiera se lee como una etiqueta, algo que
+ * informa y no que se toca. El icono de "abrir fuera" era la única pista y va
+ * al principio, donde no se mira.
+ *
+ * Se marca con lo que ya significa "aquí se pulsa" en el resto de la
+ * aplicación: el color de marca en el filo y en la tinta. Y se le da tamaño de
+ * objetivo táctil, que un chip por omisión no tiene. */
+.chip-tienda {
+    --color: var(--ion-color-primary);
+    border-color: var(--ion-color-primary);
+    min-height: 32px;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.chip-tienda:hover {
+    background: var(--id-toque);
+}
+
+/* El foco visible, que en un enlace es obligatorio: quien va con teclado
+ * necesita saber en cuál está. */
+.chip-tienda:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: 2px;
+}
+
+/* El icono a la derecha, donde termina de leerse la etiqueta: es la marca de
+ * "esto se abre fuera" y ahí es donde el ojo la encuentra tras el texto. */
+.chip-tienda ion-icon {
+    order: 2;
+    margin-inline: 4px 0;
+    font-size: 0.9rem;
+}
