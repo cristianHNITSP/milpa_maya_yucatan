@@ -13,6 +13,7 @@
 // sombras "pegadas" en lugares que no corresponden al relieve real.
 import { PMTiles } from 'pmtiles';
 import { doselUrl } from './relieveConfig';
+import { perf } from './perfLog';
 
 // ── Tope de tiempo por tesela ────────────────────────────────────────────
 // Encontrado en vivo con un volcado de logs real: una sola tesela de dosel
@@ -273,8 +274,8 @@ export function superficieDosel(z, x, y, tamSalida = 256) {
  * @returns {{alturas: Float32Array, ancho: number, alto: number} | null}
  */
 async function _superficieDoselSinCache(z, x, y, tamSalida) {
-    // TEMP PERF: instrumentación para localizar el cuello de botella
-    // reportado al cargar (quitar cuando quede confirmado el diagnóstico).
+    // Instrumentación de rendimiento, apagada salvo que se pida
+    // (`localStorage.simdes_perf = '1'`). Ver utils/perfLog.js.
     const clave = `${z}/${x},${y}`;
     const t0 = performance.now();
     const anc = z > ZOOM_DOSEL_MAX
@@ -338,7 +339,7 @@ async function _superficieDoselSinCache(z, x, y, tamSalida) {
     }
     const tRuido = performance.now();
 
-    // TEMP PERF. Este módulo corre en DOS sitios a la vez desde que
+    // Traza (perfLog). Este módulo corre en DOS sitios a la vez desde que
     // workers/arbolesChunkWorker.js empezó a importarlo (ver el comentario
     // grande al principio de ese archivo): el hilo principal (dosel.js/
     // relieveVegetacion.js, para el color y el relieve del terreno) Y cada
@@ -351,7 +352,7 @@ async function _superficieDoselSinCache(z, x, y, tamSalida) {
     // 'undefined'` es la forma estándar de distinguir: un Worker nunca tiene
     // `document`, el hilo principal siempre lo tiene.
     const origen = typeof document === 'undefined' ? '[worker]' : '[main]';
-    console.log(
+    perf(
         `[perf][dosel]${origen} tile ${clave} total=${(tRuido - t0).toFixed(1)}ms` +
         ` | pmtiles=${(tPM - t0).toFixed(1)}ms decodePng=${(tDecode - tPM).toFixed(1)}ms` +
         ` realce=${(tRealce - tDecode).toFixed(1)}ms suavizado=${(tSuavizado - tRealce).toFixed(1)}ms` +

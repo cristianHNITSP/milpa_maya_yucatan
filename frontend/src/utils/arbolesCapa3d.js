@@ -23,6 +23,7 @@ import * as THREE from 'three';
 import { MercatorCoordinate } from 'maplibre-gl';
 import { TOPE_ARBOLES } from './arbolesDatos';
 import { geometriaCopa, geometriaTronco, geometriaSombra, BASE_COPA } from './arbolesCopa';
+import { perf } from './perfLog';
 
 // ── Árboles LEJANOS: sprite 2D de cara a la cámara, no geometría 3D real ────
 // Pedido explícito, acotado por el propio usuario a lo que de verdad importa:
@@ -576,8 +577,8 @@ export class CapaArboles3D {
     /** Vuelca `puntosVivos` (más los que aún se están encogiendo tras salir
      * de la vista, ver `_muriendo`) en las mallas de instancias. */
     _reconstruirInstancias(puntosVivos) {
-        // TEMP PERF: instrumentación para localizar el cuello de botella
-        // reportado al cargar (quitar cuando quede confirmado el diagnóstico).
+        // Instrumentación de rendimiento, apagada salvo que se pida
+        // (`localStorage.simdes_perf = '1'`). Ver utils/perfLog.js.
         const tPerf0 = performance.now();
 
         // Los que se están yendo se SIGUEN dibujando (encogiéndose) hasta
@@ -933,8 +934,8 @@ export class CapaArboles3D {
         }
         if (this._sprites.instanceColor) this._sprites.instanceColor.needsUpdate = true;
 
-        // TEMP PERF
-        console.log(
+        // Traza (perfLog).
+        perf(
             `[perf][actualizarArboles] puntos=${puntos.length} instancias=${cuenta.reduce((a, b) => a + b, 0)}` +
             ` medio=${cuentaMedio.reduce((a, b) => a + b, 0)} tronco=${nTronco} sombra=${nSombra} sprites=${this._spriteDatos.length}` +
             ` creciendo=${this._nacidos.size} muriendo=${this._muriendo.size}` +
@@ -945,7 +946,7 @@ export class CapaArboles3D {
     }
 
     render(gl, options) {
-        // TEMP PERF: log 1 de cada 30 cuadros — a cada frame inundaría la
+        // Traza (perfLog): log 1 de cada 30 cuadros — a cada frame inundaría la
         // consola y el propio console.log alteraría la medición.
         this._perfFrame = (this._perfFrame ?? 0) + 1;
         const medirEsteFrame = this._perfFrame % 30 === 0;
@@ -990,9 +991,9 @@ export class CapaArboles3D {
         this.renderer.resetState();
         this.renderer.render(this.scene, this.camera);
 
-        // TEMP PERF
+        // Traza (perfLog).
         if (medirEsteFrame) {
-            console.log(
+            perf(
                 `[perf][render] copas=${this._mallas.reduce((a, m) => a + m.count, 0)}` +
                 ` copasMedio=${this._mallasMedio.reduce((a, m) => a + m.count, 0)}` +
                 ` troncos=${this._tronco.count} sprites=${this._sprites.count}` +

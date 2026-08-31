@@ -49,6 +49,16 @@
 import { superficieDosel } from '../utils/doselSuperficie';
 import { esquinaTile, azar, verdor, ALTURA_MINIMA, separacionPara, factorEscalaPorZoom } from '../utils/arbolesGeom';
 
+// ── La instrumentación, apagada salvo que se pida ───────────────────────────
+// Un worker no ve `localStorage`, así que no puede leer la bandera por su
+// cuenta como hace utils/perfLog.js en el hilo principal: se la manda el pool
+// en un mensaje al crearlo (utils/arbolesWorkerPool.js).
+let PERF_ACTIVO = false;
+const perf = (...partes) => {
+    if (PERF_ACTIVO) console.log(...partes);
+};
+
+
 // La URL llega por mensaje desde el hilo principal (ver arbolesWorkerPool):
 // un worker no puede importar `utils/entorno.js`, que depende de
 // `import.meta.env`, sin arrastrar la validación entera a cada hilo.
@@ -100,7 +110,7 @@ async function imagenTile(z, x, y) {
  * problema de duplicado).
  */
 async function construirCandidatos(z, x, y, cupo, sup) {
-    // TEMP PERF: mismo desglose por etapa que tenía construirChunk en
+    // Traza (perfLog): mismo desglose por etapa que tenía construirChunk en
     // arbolesDatos.js ANTES de mover este trabajo aquí — se perdía si no se
     // reponía (el log que quedó en el hilo principal ahora solo mide "todo
     // el worker" como un bloque). Prefijo '[worker]' para distinguirlo a
@@ -240,10 +250,10 @@ async function construirCandidatos(z, x, y, cupo, sup) {
     }
     const tRecorte = performance.now();
 
-    // TEMP PERF. `paso` distinto de `pasoBase` es la señal de que el
+    // Traza (perfLog). `paso` distinto de `pasoBase` es la señal de que el
     // adaptativo entró a tallar en este chunk — confirmarlo en los logs sin
     // tener que inferirlo del conteo de candidatos.
-    console.log(
+    perf(
         `[perf][chunk][worker] ${clave} candidatosCrudos=${candidatos.length} elegidos=${elegidos.length} cupo=${cupo}` +
         (paso !== pasoBase ? ` paso=${pasoBase}→${paso}(adaptativo)` : '') +
         ` | fetch(dosel+img)=${(tFetch - t0).toFixed(1)}ms umbralBrillo=${(tUmbral - tFetch).toFixed(1)}ms` +
@@ -261,6 +271,9 @@ async function construirCandidatos(z, x, y, cupo, sup) {
 
 self.onmessage = async (e) => {
     const { id, tipo, z, x, y } = e.data;
+    // Sin `id`: no es una petición de trabajo, es la configuración que manda
+    // el pool al crear el worker. No se responde nada.
+    if (tipo === 'perf') { PERF_ACTIVO = Boolean(e.data.activo); return; }
     try {
         if (tipo === 'dosel') {
             // Este worker ES el dueño estable de esta tesela (ver

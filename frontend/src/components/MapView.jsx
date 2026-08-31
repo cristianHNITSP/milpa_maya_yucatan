@@ -37,6 +37,7 @@ import { CLASE_A_ICONO_POI, CLASES_CON_ICONO_POI, GRUPOS_CON_ICONO, registrarIco
 import { celdasDeVista, celdaCargada, cargarCelda, negociosAcumulados, enEspera } from '../utils/denueDatos';
 import { esArmazonAncho, onCambioArmazon } from '../utils/armazon';
 import { ENTORNO } from '../utils/entorno';
+import { perf } from '../utils/perfLog';
 
 registrarProtocoloHibrido();
 registrarProtocoloDoselColor();
@@ -1695,15 +1696,15 @@ const MapView = ({
     useEffect(() => {
         if (!containerRef.current) return;
 
-        // TEMP PERF: instrumentación para localizar el cuello de botella
-        // reportado al cargar (quitar cuando quede confirmado el diagnóstico).
+        // Instrumentación de rendimiento, apagada salvo que se pida
+        // (`localStorage.simdes_perf = '1'`). Ver utils/perfLog.js.
         const tPerfMontaje = performance.now();
         const tPerfBuildStyle0 = performance.now();
         const estiloInicial = buildStyle(
             terrain, baseLayer, offlineClaves, mostrarDosel, obtenerEstiloDosel(),
             interactive ? obtenerRasterCapa() : RASTER_CAPA_APAGADA,
         );
-        console.log(`[perf][montaje] buildStyle=${(performance.now() - tPerfBuildStyle0).toFixed(1)}ms`);
+        perf(`[perf][montaje] buildStyle=${(performance.now() - tPerfBuildStyle0).toFixed(1)}ms`);
 
         // SIN WebGL no hay mapa que crear, y sobre todo no hay que
         // intentarlo: `new maplibregl.Map(...)` lanza, y al lanzar durante el
@@ -1781,8 +1782,8 @@ const MapView = ({
         }
 
         mapRef.current = map;
-        // TEMP PERF
-        console.log(`[perf][montaje] new maplibregl.Map=${(performance.now() - tPerfMontaje).toFixed(1)}ms`);
+        // Traza (perfLog).
+        perf(`[perf][montaje] new maplibregl.Map=${(performance.now() - tPerfMontaje).toFixed(1)}ms`);
 
         // Aplica el bloqueo inicial AQUÍ, no solo en el efecto reactivo de
         // más abajo: ese corre en cuanto cambia `bloqueado`, pero en el
@@ -2021,14 +2022,14 @@ const MapView = ({
         };
 
         map.on('load', () => {
-            // TEMP PERF: desde que se creó `new maplibregl.Map` hasta que
+            // Traza (perfLog): desde que se creó `new maplibregl.Map` hasta que
             // dispara 'load' (estilo + fuentes iniciales resueltos) — si el
             // atasco reportado está aquí, es carga de red/estilo, no dibujo.
-            console.log(`[perf][montaje] evento 'load'=${(performance.now() - tPerfMontaje).toFixed(1)}ms desde new Map`);
+            perf(`[perf][montaje] evento 'load'=${(performance.now() - tPerfMontaje).toFixed(1)}ms desde new Map`);
             if (terrain) {
                 const tPerfTerreno = performance.now();
                 map.setTerrain({ source: 'terrain', exaggeration: TERRAIN_EXAGGERATION });
-                console.log(`[perf][montaje] setTerrain=${(performance.now() - tPerfTerreno).toFixed(1)}ms`);
+                perf(`[perf][montaje] setTerrain=${(performance.now() - tPerfTerreno).toFixed(1)}ms`);
             }
             agregarCapasCustom();
             registrarIconosPoi(map, mapColors().ciudadPoi, mapColors().ciudadCalle); // ver utils/poiIconos.js — idempotente, seguro llamar de nuevo abajo
@@ -2068,7 +2069,7 @@ const MapView = ({
         // (ya inútil, MapLibre la quitó) para que ese efecto la note
         // ausente y la vuelva a crear en su próximo pintado.
         map.on('webglcontextrestored', () => {
-            console.log('[perf][montaje] webglcontextrestored: reagregando capas custom');
+            perf('[perf][montaje] webglcontextrestored: reagregando capas custom');
             clearTimeout(esperaLienzoRef.current);
             setEstadoLienzo('bien');
             agregarCapasCustom();
@@ -2169,7 +2170,7 @@ const MapView = ({
                 map.easeTo({ pitch: 45, duration: 600 });
             }
 
-            // TEMP PERF: cuánto tarda en asentarse Ciudad 3D — para comparar
+            // Traza (perfLog): cuánto tarda en asentarse Ciudad 3D — para comparar
             // con los logs de dosel/árboles (que son de OTRO sistema,
             // independiente de la base activa, y no sirven para esto).
             // Cuenta peticiones por fuente y mide desde que se pide el
@@ -2180,8 +2181,8 @@ const MapView = ({
             // backend/scripts/osm_calles.py), así que este mismo log sirve
             // para confirmar en la consola del navegador que el tiempo bajó
             // vs. lo medido antes con OpenFreeMap (~900-970ms por tile).
-            // Quitar cuando quede confirmado el diagnóstico (mismo criterio
-            // que el resto de instrumentación TEMP PERF de este archivo).
+            // Apagada salvo que se pida, como el resto de la
+            // instrumentación de este archivo. Ver utils/perfLog.js.
             if (ciudad) {
                 const tPerfCiudad0 = performance.now();
                 const conteo = {
@@ -2198,7 +2199,7 @@ const MapView = ({
                 map.on('sourcedataloading', alCargarFuente);
                 map.once('idle', () => {
                     map.off('sourcedataloading', alCargarFuente);
-                    console.log(
+                    perf(
                         `[perf][ciudad3d] listo tras ${(performance.now() - tPerfCiudad0).toFixed(1)}ms | `
                         + `peticiones: ${JSON.stringify(conteo)}`,
                     );

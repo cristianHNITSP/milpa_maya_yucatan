@@ -262,16 +262,42 @@
 /* ── Variante de fallo ───────────────────────────────────────────────────────
    La usa `LimiteDeError`: una parte de la pantalla no se pudo mostrar.
 
-   Se distingue por un filo de color y por el icono del pie, NO por un fondo
-   rojo entero: lo que ha fallado es una parte, no la aplicación, y pintar la
-   banda de rojo le da a un panel caído el peso de una catástrofe. §1.2 —el
-   color vive en la marca, no en la superficie. */
+   Antes esto se distinguía por una FRANJA roja de 3 px en el borde izquierdo,
+   con el argumento de que pintar la superficie le daba a un panel caído el
+   peso de una catástrofe. El resultado en pantalla fue el contrario del
+   buscado: la franja lateral no es un recurso de esta interfaz —no aparece en
+   ningún otro sitio de la app— así que se leía como un adorno pegado, y el
+   aviso en sí seguía con el mismo arena del banner normal, o sea sin decir
+   que algo había fallado. Reportado tal cual: la franja fuera, y que el
+   mensaje SÍ se vea de peligro.
+
+   Se resuelve con el mismo par de tokens que el resto de la app usa para el
+   rojo (`--tint-danger` de superficie con `--tint-danger-fg` encima, igual
+   que `.chip-tint--danger` en info-patterns.css): el aviso entero cambia de
+   tono, sin inventar un recurso nuevo y sin gritar con el rojo pleno de
+   `--ion-color-danger`, que en una banda a sangre sí sería una alarma. */
 .aviso-ubicacion--fallo .aviso-ubicacion__banner {
-    box-shadow:
-        inset 0 -0.5px 0 0 var(--border-light),
-        inset 3px 0 0 0 var(--ion-color-danger);
+    background: var(--tint-danger);
+    /* Solo el filo de separación: la franja lateral desaparece. */
+    box-shadow: inset 0 -0.5px 0 0 var(--border);
 }
 
+/* El titular y el icono del pie llevan el color de MARCA del tinte, que es el
+   que garantiza contraste sobre `--tint-danger` en las cuatro paletas. */
+.aviso-ubicacion--fallo .aviso-ubicacion__titulo,
 .aviso-ubicacion--fallo .aviso-ubicacion__pie ion-icon {
-    color: var(--ion-color-danger);
+    color: var(--tint-danger-fg);
+}
+
+/* Alto contraste, otra vez por delante.
+   La regla de fallo de arriba tiene la MISMA especificidad que la de alto
+   contraste y va después, así que ganaba — y ahí eso es justo lo que no debe
+   pasar: en esa paleta `--tint-danger` cae al fondo de página a propósito, de
+   modo que el aviso se habría quedado sin superficie sólida y con el borde
+   flojo. Se repite la superficie de alto contraste con un selector más
+   específico; el rojo sigue estando donde importa, en el titular y el icono,
+   porque ahí `--tint-danger-fg` resuelve al `--ion-color-danger` pleno. */
+.ion-palette-high-contrast .aviso-ubicacion--fallo .aviso-ubicacion__banner {
+    background: var(--surface-solid);
+    box-shadow: inset 0 -1px 0 0 var(--border-strong);
 }

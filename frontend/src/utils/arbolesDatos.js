@@ -33,6 +33,7 @@
 import { isMobile, isPlatform } from './platform';
 import { tileDeLngLat, esquinaTile } from './arbolesGeom';
 import { construirCandidatosEnWorker, superficieDoselCompartida } from './arbolesWorkerPool';
+import { perf } from './perfLog';
 
 // Solo a partir de este zoom: más lejos, un árbol individual mide menos de un
 // pixel y dibujar miles de instancias sería trabajo tirado. Debajo manda el
@@ -190,8 +191,8 @@ const FRACCION_MEDIO = 0.25;
 const cacheChunk = new Map();
 
 async function construirChunk(map, z, x, y, cupo, hayTerreno) {
-    // TEMP PERF: instrumentación para localizar el cuello de botella
-    // reportado al cargar (quitar cuando quede confirmado el diagnóstico).
+    // Instrumentación de rendimiento, apagada salvo que se pida
+    // (`localStorage.simdes_perf = '1'`). Ver utils/perfLog.js.
     const clave = `${z}/${x},${y}`;
     const t0 = performance.now();
 
@@ -234,7 +235,7 @@ async function construirChunk(map, z, x, y, cupo, hayTerreno) {
     // pediría la clave del `z` nuevo, no esta.
     const zActual1 = chunkZoomPara(map, map.getZoom());
     if (zActual1 !== z) {
-        console.log(`[perf][chunk] ${clave} descartado ANTES del worker (zoom obsoleto, pedido z=${z}, ahora z=${zActual1})`);
+        perf(`[perf][chunk] ${clave} descartado ANTES del worker (zoom obsoleto, pedido z=${z}, ahora z=${zActual1})`);
         return null;
     }
 
@@ -263,7 +264,7 @@ async function construirChunk(map, z, x, y, cupo, hayTerreno) {
     // aprovecha si se tira.
     const zActual2 = chunkZoomPara(map, map.getZoom());
     if (zActual2 !== z) {
-        console.log(`[perf][chunk] ${clave} descartado DESPUÉS del dosel (zoom obsoleto, pedido z=${z}, ahora z=${zActual2}, dosel tirado=${(tDosel - t0).toFixed(1)}ms)`);
+        perf(`[perf][chunk] ${clave} descartado DESPUÉS del dosel (zoom obsoleto, pedido z=${z}, ahora z=${zActual2}, dosel tirado=${(tDosel - t0).toFixed(1)}ms)`);
         return null;
     }
 
@@ -288,7 +289,7 @@ async function construirChunk(map, z, x, y, cupo, hayTerreno) {
     // después del bucle de candidatos.
     const zActual3 = chunkZoomPara(map, map.getZoom());
     if (zActual3 !== z) {
-        console.log(`[perf][chunk] ${clave} descartado DESPUÉS del worker (zoom obsoleto, pedido z=${z}, ahora z=${zActual3}, candidatos tirados=${(tWorker - tDosel).toFixed(1)}ms)`);
+        perf(`[perf][chunk] ${clave} descartado DESPUÉS del worker (zoom obsoleto, pedido z=${z}, ahora z=${zActual3}, candidatos tirados=${(tWorker - tDosel).toFixed(1)}ms)`);
         return null;
     }
 
@@ -315,11 +316,11 @@ async function construirChunk(map, z, x, y, cupo, hayTerreno) {
     }
     const tSuelo = performance.now();
 
-    // TEMP PERF. `dosel` y `candidatos` separados a propósito: son dos
+    // Traza (perfLog). `dosel` y `candidatos` separados a propósito: son dos
     // viajes distintos (enrutado ESTABLE por tesela / repartido por turno,
     // ver arbolesWorkerPool.js) — verlos juntos como antes escondía cuál de
     // los dos era el que se estaba poniendo lento.
-    console.log(
+    perf(
         `[perf][chunk] ${clave} elegidos=${elegidos.length} cupo=${cupo}` +
         ` | dosel(compartido)=${(tDosel - t0).toFixed(1)}ms candidatos(worker)=${(tWorker - tDosel).toFixed(1)}ms` +
         ` sueloFinal=${(tSuelo - tWorker).toFixed(1)}ms total=${(tSuelo - t0).toFixed(1)}ms`,
@@ -421,7 +422,7 @@ function chunkCacheado(map, z, x, y, cupo, hayTerreno) {
  * abajo para el porqué y el riesgo que evita.
  */
 export async function puntosArbolesEnVista(map, alProgresar) {
-    // TEMP PERF
+    // Traza (perfLog).
     const t0 = performance.now();
     const zoomMapa = map.getZoom();
     if (zoomMapa < ZOOM_MINIMO_ARBOLES) return { puntos: [], elevacionCompleta: true };
@@ -605,11 +606,11 @@ export async function puntosArbolesEnVista(map, alProgresar) {
 
     const puntos = emitir();
 
-    // TEMP PERF: tiempo TOTAL de un remuestreo — incluye los chunks que ya
+    // Traza (perfLog): tiempo TOTAL de un remuestreo — incluye los chunks que ya
     // estaban en caché (casi gratis) y los nuevos (todo lo de arriba). Si
     // esto es alto con la caché ya caliente, el cuello de botella está en
     // `actualizarArboles`/`render` (arbolesCapa3d.js), no aquí.
-    console.log(
+    perf(
         `[perf][vista] zoomChunk=${z} chunks=${elegidos.length} puntos=${puntos.length}` +
         ` elevacionCompleta=${elevacionCompleta} total=${(performance.now() - t0).toFixed(1)}ms`,
     );
