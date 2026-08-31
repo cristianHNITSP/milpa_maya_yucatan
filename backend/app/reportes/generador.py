@@ -155,6 +155,18 @@ _CELDA_CAB = ParagraphStyle("celda-cab", parent=_CELDA, fontName="Helvetica-Bold
                             textColor=colors.white)
 
 
+def _fecha_corta(valor) -> str:
+    """Una fecha ISO en formato de aquí, o el hueco dicho con palabras."""
+    if not valor:
+        return "Sin fecha"
+    texto = str(valor)[:10]
+    try:
+        a, m, d = texto.split("-")
+        return f"{d}/{m}/{a}"
+    except ValueError:
+        return texto
+
+
 def _celda(valor, estilo):
     """Envuelve para que el texto salte de línea. Los `Paragraph` que ya
     vengan armados se dejan pasar tal cual."""
@@ -248,7 +260,12 @@ def _diagrama_sistema(proyecto, materiales, ancho, alto=118):
     d.add(Line(0, suelo, ancho, suelo, strokeColor=FILO, strokeWidth=1.2))
 
     # ── El arreglo de paneles, inclinado ────────────────────────────────
-    n_paneles = proyecto.num_paneles or 1
+    # Un panel en el dibujo, siempre. Antes se pintaban tantos como
+    # `num_paneles`, pero ese número dependía del módulo elegido y ya no se
+    # elige ninguno. El dibujo enseña CÓMO se conectan las piezas —sol,
+    # panel, controlador, bomba, parcela—, no cuántas hay de cada una; para
+    # eso está la tabla.
+    n_paneles = 1
     panel_x = 26
     d.add(Line(panel_x + 14, suelo, panel_x + 14, suelo + 18,
                strokeColor=tinta, strokeWidth=1.4))
@@ -369,18 +386,6 @@ def _grafica_barras(valores, etiquetas, ancho, alto, titulo, color=VERDE):
 # Cómo se dice de dónde salió la profundidad, sin jerga.
 # Qué es cada renglón del costo, dicho para quien no lo calculó. El orden
 # es el de la tabla.
-_CONCEPTOS_COSTO = [
-    ("bomba_mxn", "Bomba", "La que sube el agua del pozo"),
-    ("paneles_mxn", "Paneles solares", "Todos los del arreglo, no uno"),
-    ("controlador_mxn", "Controlador", "Gobierna la bomba con la luz que hay"),
-    ("tuberia_mxn", "Tubería de conducción",
-     "Del pozo hasta la parcela"),
-    ("distribucion_mxn", "Emisores de riego",
-     "Aspersores o cinta de goteo, y lo que los reparte"),
-    ("montaje_mxn", "Estructura de los paneles",
-     "El riel que los sostiene, para que no queden en el suelo"),
-]
-
 _ORIGEN_PROFUNDIDAD = {
     "medido": "Medido en este pozo",
     "interpolado": "Estimado de pozos cercanos (CONAGUA)",
@@ -404,8 +409,10 @@ _EXPLICA_ESCENARIO = {
 }
 
 
-def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None = None,
-                  donde_comprar: list | None = None) -> bytes:
+def construir_pdf(proyecto, resultados, candidatos: dict,
+                  requisitos: dict | None = None,
+                  costo_estimado: dict | None = None,
+                  referencias: list | None = None) -> bytes:
     """Arma el documento en memoria y devuelve los bytes.
 
     En memoria y no a disco directamente para poder calcular el hash del
@@ -492,8 +499,11 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
          "Trabajo útil sobre el agua"],
         ["Potencia fotovoltaica", _num(proyecto.potencia_fv_kwp, 3, " kWp"),
          "Tamaño del arreglo solar"],
-        ["Número de paneles", str(proyecto.num_paneles or "Sin dato"),
-         "Con el panel de referencia del catálogo"],
+        # Aquí decía "Número de paneles". Ese número dependía del módulo
+        # elegido, y ya no se elige ninguno: con paneles de 550 W hacen
+        # falta menos que con los de 250 W. La potencia de la fila de
+        # arriba es el dato firme; cuántas piezas son va en la tabla de
+        # cada panel (sección 4.3).
         ["HSP promedio", _num(proyecto.hsp_promedio, 2, " h"),
          "Horas de sol pico del municipio"],
         # El calibre de cable se quitó de esta tabla.
@@ -514,11 +524,14 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
     # tendría que ayudar a tomar.
     if getattr(proyecto, "escenario", None):
         hist.append(Spacer(1, 8))
-        filas_esc = [["Supuestos", "Potencia", "Paneles", "Costo"]]
+        # Se va la columna "Paneles": cuántos son depende del módulo que se
+        # compre, así que comparar dos escenarios por su número de piezas
+        # comparaba dos cifras que no están definidas. La potencia sí lo
+        # está, y es lo que de verdad cambia entre supuestos.
+        filas_esc = [["Supuestos", "Potencia", "Costo estimado"]]
         filas_esc.append([
             _NOMBRE_ESCENARIO.get(proyecto.escenario, proyecto.escenario),
             _num(proyecto.potencia_fv_kwp, 3, " kWp"),
-            str(proyecto.num_paneles or "No sale"),
             _mxn(proyecto.costo_total_mxn),
         ])
         comp = getattr(proyecto, "comparacion", None) or {}
@@ -526,11 +539,10 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
             filas_esc.append([
                 _NOMBRE_ESCENARIO.get(comp["escenario"], comp["escenario"]),
                 _num(comp.get("potencia_fv_kwp"), 3, " kWp"),
-                str(comp.get("num_paneles") or "No sale"),
                 _mxn(comp.get("costo_total_mxn")),
             ])
-        hist.append(_tabla(filas_esc, [6.5, 3.4, 2.6, 4.0],
-                           {1: "RIGHT", 2: "RIGHT", 3: "RIGHT"},
+        hist.append(_tabla(filas_esc, [7.5, 4.0, 5.0],
+                           {1: "RIGHT", 2: "RIGHT"},
                            filas_fuertes=[1]))
         hist.append(Paragraph(
             "El renglón en negrita es el de este documento. "
@@ -617,100 +629,188 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
     hist.append(PageBreak())
 
     # ── 4. Equipo que cumple ────────────────────────────────────────────
-    hist.append(Paragraph("4. Equipo que cumple los requisitos", est["seccion"]))
+    hist.append(Paragraph("4. Qué necesita su sistema", est["seccion"]))
     hist.append(Paragraph(
-        "<b>Esto es una lista de opciones, no una recomendación de compra.</b> "
-        "Todo el equipo listado cumple con lo que la parcela necesita según el "
-        "cálculo anterior. El que lleva <b>►</b> es el que usa el costo de la "
-        "sección 5: el más barato que cumple. Los demás son alternativas. Su "
-        "precio NO es el de su sistema, es lo que costaría cambiarlo por ese. "
-        "El precio y la disponibilidad cambian, y la elección depende de a qué "
-        "proveedor tenga acceso cada quien.", est["cuerpo"]))
+        "El cálculo de arriba dice lo que el equipo tiene que ser capaz de "
+        "hacer. Con esos números en la mano, cualquiera puede comprobar si "
+        "un equipo sirve, aunque no aparezca en las listas de más abajo.",
+        est["cuerpo"]))
+    hist.append(Spacer(1, 6))
+
+    if requisitos:
+        # El TOPE junto al mínimo, y no sólo el mínimo. Un equipo muy
+        # sobrado trabaja lejos de su mejor rendimiento, gasta más energía
+        # por litro y le cuesta arrancar en las horas flojas del día; por
+        # eso las listas no lo incluyen. Sin publicar el tope, quien mire su
+        # bomba de 150 m no puede saber por qué no aparece.
+        holgura = requisitos.get("holgura_maxima")
+        hist.append(_tabla([
+            ["Qué", "Cuánto hace falta", "Hasta cuánto sirve"],
+            ["Altura que vence la bomba",
+             _num(requisitos.get("carga_min_m"), 1, " m"),
+             _num(requisitos.get("carga_max_m"), 1, " m")],
+            ["Agua que mueve la bomba",
+             _num(requisitos.get("caudal_min_m3h"), 2, " m³/h"),
+             _num(requisitos.get("caudal_max_m3h"), 2, " m³/h")],
+            ["Potencia de los paneles, sumada",
+             _num(requisitos.get("potencia_fv_kwp"), 3, " kWp"),
+             "Sin tope"],
+        ], [6.0, 4.6, 4.5], {1: "RIGHT", 2: "RIGHT"}))
+        hist.append(Spacer(1, 4))
+        hist.append(Paragraph(
+            f"La columna de la derecha es el tope. Un equipo que da mucho "
+            f"más de lo que hace falta no es mejor: trabaja fuera de su "
+            f"punto de mejor rendimiento, gasta más energía por cada litro "
+            f"que sube, y le cuesta arrancar cuando el sol está flojo. El "
+            f"tope está en {_num(holgura, 1, ' veces')} lo necesario.",
+            est["nota"]))
+        hist.append(Spacer(1, 10))
+
+    hist.append(Paragraph("4.1 Equipo del catálogo que cumple", est["seccion"]))
+    hist.append(Paragraph(
+        "<b>Esta no es una recomendación de compra.</b> Todo lo que aparece "
+        "aquí cumple con los requisitos de arriba, y aparece por eso y por "
+        "nada más. No hay uno señalado, ni el orden significa nada: van por "
+        "orden alfabético de marca. Cuál comprar lo decide usted, con su "
+        "técnico y con lo que consiga en su zona.",
+        est["cuerpo"]))
     hist.append(Spacer(1, 8))
 
     etiquetas = {
-        "bombas": ("4.1 Bombas", ["Marca", "Modelo", "Tipo", "Caudal máx.", "Carga máx.", "Precio"]),
-        "paneles": ("4.2 Paneles", ["Marca", "Modelo", "Potencia", "Celda", "Eficiencia", "Precio"]),
+        "bombas": ("Bombas", ["Marca", "Modelo", "Tipo", "Agua", "Altura", "Precio"],
+                   [2.6, 4.2, 2.4, 2.2, 2.2, 2.9], {5: "RIGHT"}),
+        "paneles": ("Paneles", ["Marca", "Modelo", "Potencia", "Celda", "Rendimiento", "Precio"],
+                    [2.6, 4.2, 2.4, 2.2, 2.2, 2.9], {5: "RIGHT"}),
         # Voltaje de entrada y salida y no potencia/corriente: la potencia
         # solo la traen 6 de los 11 controladores del catálogo y la
         # corriente 4, así que esas dos columnas salían casi vacías. El
         # voltaje lo tienen los 11 — y además es lo que de verdad define a
         # un controlador solar: tiene que casar con el arreglo por un lado
         # y con la bomba por el otro.
-        "controladores": ("4.3 Controladores", ["Marca", "Modelo", "Tipo", "Entrada", "Salida", "Precio"]),
+        "controladores": ("Controladores",
+                          ["Marca", "Modelo", "Tipo", "Entrada", "Salida", "Precio"],
+                          [2.6, 4.2, 2.4, 2.2, 2.2, 2.9], {5: "RIGHT"}),
+        "conduccion": ("Tubería del pozo a la parcela",
+                       ["Marca", "Modelo", "Tramos", "Costo"],
+                       [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
+        "aspersores": ("Aspersores", ["Marca", "Modelo", "Piezas", "Costo"],
+                       [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
+        "goteo": ("Cinta de goteo", ["Marca", "Modelo", "Rollos", "Costo"],
+                  [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
+        "estructura": ("Estructura de montaje",
+                       ["Marca", "Modelo", "Tramos", "Costo"],
+                       [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
     }
-    for clave, (titulo, cabecera) in etiquetas.items():
+    # Las siete categorías, no tres. El costo suma tubería, aspersores,
+    # cinta y riel, y hasta ahora sólo se podían ver bombas, paneles y
+    # controladores: el total incluía cuatro renglones que el documento no
+    # enseñaba por ninguna parte.
+    for n_, (clave, (titulo, cabecera, anchos, alineado)) in enumerate(
+            etiquetas.items(), start=2):
         filas_datos = candidatos.get(clave) or []
-        bloque = [Paragraph(titulo, est["seccion"])]
+        bloque = [Paragraph(f"4.{n_} {titulo}", est["seccion"])]
         if not filas_datos:
             bloque.append(Paragraph(
-                "No hay equipo en el catálogo que cumpla con estos requisitos. "
-                "Consulte con el técnico antes de comprar.", est["nota"]))
+                "Nada del catálogo cumple con estos requisitos. Los números "
+                "de arriba siguen valiendo: llévelos a un proveedor de su "
+                "zona y pregunte por un equipo que los cubra.", est["nota"]))
         else:
-            bloque.append(_tabla([cabecera] + filas_datos,
-                                 [2.6, 4.2, 2.4, 2.2, 2.2, 2.9],
-                                 {5: "RIGHT"},
-                                 filas_fuertes=(marcados or {}).get(clave, ())))
+            bloque.append(_tabla([cabecera] + filas_datos, anchos, alineado))
         hist.append(KeepTogether(bloque))
 
-    # ── 4.4 Dónde comprarlo ─────────────────────────────────────────────
+    # ── 4.9 Referencias ─────────────────────────────────────────────────
     #
-    # El documento decía QUÉ comprar y CUÁNTO cuesta, y no DÓNDE. Con eso
-    # el agricultor se queda con una cifra y ningún siguiente paso, que es
-    # justo lo que este documento existe para darle.
-    if donde_comprar:
+    # Antes esta tabla se llamaba "Dónde comprarlo" y listaba las tiendas
+    # del equipo elegido. Cambia lo que ES: no es una guía de compra —una
+    # dependencia pública no puede mandar a nadie a una tienda concreta—
+    # sino la FUENTE del dato. De aquí salió cada precio, este día. Es lo
+    # que permite comprobar el cálculo en vez de creérselo.
+    if referencias:
         hist.append(KeepTogether([
-            Paragraph("4.4 Dónde comprarlo", est["seccion"]),
+            Paragraph("4.9 De dónde salieron los precios", est["seccion"]),
             Paragraph(
-                "Tiendas donde consta que se consigue cada pieza de las "
-                "elegidas. No son recomendaciones ni hay acuerdo con "
-                "ninguna: es dónde se encontró el equipo al armar el "
-                "catálogo, para que usted no tenga que buscarlo.",
+                "Cada precio de este documento viene de una tienda, en la "
+                "fecha que dice la tabla. No hay acuerdo con ninguna ni se "
+                "gana nada porque usted compre ahí: se listan para que "
+                "pueda comprobar de dónde sale cada número, y para que "
+                "sepa que el equipo existe y se consigue.",
                 est["cuerpo"]),
             Spacer(1, 4),
-            _tabla([["Pieza", "Tienda", "Precio en tienda", "Cómo llegar"]]
-                   + donde_comprar,
-                   [2.6, 3.4, 2.4, 8.1], {2: "RIGHT"}),
+            _tabla([["Pieza", "Equipo", "Precio", "Consultado", "Dónde"]]
+                   + referencias,
+                   [1.9, 4.0, 2.2, 2.2, 6.2], {2: "RIGHT"}),
             Spacer(1, 6),
-            # La distinción que faltaba, y que hacía dudar del cálculo
-            # entero: «si esta tienda no tiene precio, ¿de dónde salieron
-            # los $4,500 del controlador?».
             Paragraph(
-                "<b>El precio de esta tabla es el de la tienda; el del costo "
-                "de arriba es el del catálogo.</b> Donde dice Sin dato es que "
-                "esa tienda no lo publica en línea y hay que preguntarlo, no "
-                "que el equipo no tenga precio: el que se usó para calcular "
-                "está en la sección 4, junto a cada equipo. Precios y "
-                "existencias del día del cálculo: cambian, y una tienda puede "
-                "quedarse sin el equipo. Confírmelo antes de ir.",
-                est["nota"]),
+                "Donde dice Sin dato, esa tienda no publica el precio en "
+                "línea y hay que preguntarlo. Los precios y las existencias "
+                "cambian, y una tienda puede quedarse sin el equipo: "
+                "confírmelo antes de ir.", est["nota"]),
         ]))
 
     # ── 5. Costo ────────────────────────────────────────────────────────
-    hist.append(Paragraph("5. Costo estimado", est["seccion"]))
+    hist.append(Paragraph("5. Cuánto puede costar", est["seccion"]))
 
-    # ── El DESGLOSE, no solo el total ───────────────────────────────────
+    # ── Por qué un rango y no una cifra ─────────────────────────────────
     #
-    # Enseñaba una cifra sola —"Costo total estimado $21,033.94"— y debajo
-    # una nota que decía que ese monto NO incluía tubería ni estructura de
-    # montaje. Era FALSO: los $21,033.94 llevan dentro $720.60 de
-    # conducción, $4,720 de aspersores y cinta, y $2,800 de riel. El
-    # documento se contradecía a sí mismo y hacía pensar que faltaban
-    # miles por gastar.
+    # Antes había un equipo elegido y su precio ERA el presupuesto. Sin
+    # equipo elegido no hay un precio: hay tantos como productos cumplan.
+    # La cifra que se enseña es la del punto medio, y el rango dice cuánto
+    # se mueve según qué se compre.
     #
-    # Con el desglose delante, cada renglón se puede contrastar con la
-    # sección 4 y la suma deja de ser un acto de fe.
-    costos = getattr(proyecto, "costos", None) or {}
-    if costos:
-        filas_costo = [["Concepto", "Qué es", "Monto"]]
-        for clave, etiqueta, explica in _CONCEPTOS_COSTO:
-            if costos.get(clave) is None:
-                continue
-            filas_costo.append([etiqueta, explica, _mxn(costos[clave])])
-        filas_costo.append(["Total estimado del sistema", "",
-                            _mxn(costos.get("total_mxn", proyecto.costo_total_mxn))])
-        hist.append(_tabla(filas_costo, [4.2, 8.0, 3.0], {2: "RIGHT"},
+    # El texto explica la mediana sin nombrarla. El agricultor no necesita
+    # el término; necesita entender por qué el número no es un promedio, y
+    # eso se entiende con el ejemplo.
+    if costo_estimado:
+        hist.append(Paragraph(
+            "No hay un precio: hay tantos como equipos sirvan. Lo que sigue "
+            "es el <b>precio de en medio</b> de cada parte, es decir, la "
+            "mitad de los equipos que cumplen cuesta menos y la otra mitad "
+            "cuesta más.", est["cuerpo"]))
+        hist.append(Paragraph(
+            "No se usa el promedio a propósito. En el catálogo hay bombas de "
+            "gama alta que cuestan seis veces lo que la bomba corriente, y "
+            "el promedio se va detrás de ellas: daría un presupuesto casi "
+            "del doble de lo que de verdad hace falta gastar. El precio de "
+            "en medio no se mueve por más caro que sea el equipo más caro.",
+            est["cuerpo"]))
+        hist.append(Spacer(1, 8))
+
+        filas_costo = [["Parte", "Equipos que cumplen", "Precio de en medio"]]
+        for c in costo_estimado.get("categorias") or []:
+            if c.get("n"):
+                cuantos = ("Sólo uno" if c.get("unico")
+                           else f"{c['n']}, de {_mxn(c['minimo_mxn'])} "
+                                f"a {_mxn(c['maximo_mxn'])}")
+                monto = _mxn(c.get("mediana_mxn"))
+            else:
+                cuantos = "Ninguno en el catálogo"
+                monto = "Sin dato"
+            filas_costo.append([c.get("etiqueta") or "", cuantos, monto])
+        filas_costo.append(["Total estimado", "",
+                            _mxn(costo_estimado.get("total_mxn"))])
+        hist.append(_tabla(filas_costo, [4.4, 7.0, 3.8], {2: "RIGHT"},
                            filas_fuertes=[len(filas_costo) - 1]))
+        hist.append(Spacer(1, 6))
+
+        bajo = costo_estimado.get("rango_bajo_mxn")
+        alto = costo_estimado.get("rango_alto_mxn")
+        if bajo is not None and alto is not None:
+            hist.append(Paragraph(
+                f"Contando que en unas partes se compre más barato y en "
+                f"otras más caro, lo razonable es esperar entre "
+                f"<b>{_mxn(bajo)}</b> y <b>{_mxn(alto)}</b>.",
+                est["cuerpo"]))
+
+        faltan = costo_estimado.get("categorias_sin_datos") or []
+        if faltan:
+            # Un total al que le falta una parte no es el costo del sistema.
+            # Callarlo sería enseñar una cifra que se queda corta sin decir
+            # en cuánto.
+            hist.append(Paragraph(
+                "Ojo: en el catálogo no hay nada que cumpla para "
+                + ", ".join(str(f).lower() for f in faltan)
+                + ". Ese gasto existe y no está sumado arriba, así que el "
+                  "total se queda corto.", est["nota"]))
     else:
         hist.append(_tabla([
             ["Concepto", "Monto"],
@@ -728,12 +828,17 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
     if mat:
         filas_mat = [["Material", "Cuánto", "Cómo se calculó"]]
 
-        if proyecto.num_paneles:
+        # Ya no dice "N paneles": ese número depende de cuál se compre.
+        # Con módulos de 550 W hacen falta menos que con los de 250 W, así
+        # que lo que se fija es la potencia y las piezas van en la tabla de
+        # cada panel (sección 4.3).
+        if proyecto.potencia_fv_kwp:
             filas_mat.append([
                 "Paneles solares",
-                f"{proyecto.num_paneles} piezas",
-                f"Los que hacen falta para juntar "
-                f"{_num(proyecto.potencia_fv_kwp, 3, ' kWp')} con el modelo elegido",
+                _num(proyecto.potencia_fv_kwp, 3, " kWp"),
+                "Los que hagan falta para juntar esa potencia. Cuántos son "
+                "depende del modelo: mire la columna de piezas en la "
+                "sección 4.3",
             ])
 
         estr = mat.get("estructura") or {}
@@ -741,9 +846,8 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
             filas_mat.append([
                 "Riel de montaje",
                 _num(estr["metros"], 1, " m"),
-                f"Dos rieles por fila a lo ancho de cada panel"
-                + (f", {_num(estr.get('area_m2'), 2, ' m²')} de arreglo"
-                   if estr.get("area_m2") else ""),
+                "Dos rieles por fila a lo ancho de cada panel. Varía algo "
+                "según el modelo que se monte",
             ])
 
         cond = mat.get("conduccion") or {}
@@ -795,12 +899,47 @@ def construir_pdf(proyecto, resultados, candidatos: dict, marcados: dict | None 
 
     hist.append(Spacer(1, 6))
     hist.append(Paragraph(
-        "El monto sale de los precios registrados en el catálogo el día del "
-        "cálculo. <b>Sí incluye</b> los materiales de arriba, incluidas la "
-        "tubería de conducción, los emisores de riego y la estructura de los "
-        "paneles. <b>No incluye</b> mano de obra, la perforación o limpieza "
-        "del pozo, cableado eléctrico, cercado ni flete. Los precios de "
+        "<b>Sí incluye</b> todos los materiales de arriba: bomba, paneles, "
+        "controlador, tubería, emisores de riego y el riel que sostiene los "
+        "paneles. <b>No incluye</b> la mano de obra, perforar o limpiar el "
+        "pozo, el cableado eléctrico, el cercado ni el flete. Los precios de "
         "tienda cambian: confírmelos antes de comprar.", est["nota"]))
+
+    # ── 6. Lo que este documento es, y lo que no ────────────────────────
+    #
+    # No es letra pequeña de trámite: son las tres cosas que un agricultor
+    # tiene que saber antes de gastar su dinero, y las tres que protegen a
+    # la dependencia. Van al final, completas, y en el mismo tono que el
+    # resto — un aviso escrito para no entenderse no avisa de nada.
+    hist.append(Spacer(1, 14))
+    hist.append(KeepTogether([
+        Paragraph("6. Antes de comprar, lea esto", est["seccion"]),
+        Paragraph(
+            "<b>Este documento no le dice qué comprar.</b> Le dice qué tiene "
+            "que ser capaz de hacer su sistema, y qué equipos del catálogo "
+            "cumplen con eso. No hay ninguno recomendado ni preferido, y no "
+            "hay acuerdo con ningún fabricante ni con ninguna tienda.",
+            est["cuerpo"]),
+        Paragraph(
+            "<b>Los datos de los equipos los publican sus fabricantes y "
+            "vendedores.</b> Se recogen de forma automática y no se "
+            "verifican uno por uno, así que puede haber errores en una "
+            "ficha o un precio que ya cambió. Antes de comprar, confirme "
+            "con el proveedor que el equipo hace lo que dice la tabla.",
+            est["cuerpo"]),
+        Paragraph(
+            "<b>Instalar hay que instalarlo bien.</b> Este cálculo sirve "
+            "para saber qué buscar y cuánto puede costar. La instalación "
+            "eléctrica es otra cosa: la norma NOM-001-SEDE pide que la "
+            "haga y la firme un profesional con cédula. Búsquelo antes de "
+            "montar nada.",
+            est["cuerpo"]),
+        Spacer(1, 4),
+        Paragraph(
+            "Si encuentra un dato equivocado en este documento, repórtelo. "
+            "Se corrige en el catálogo y deja de salir mal para todos.",
+            est["nota"]),
+    ]))
 
     def _pie(canvas, documento):
         canvas.saveState()

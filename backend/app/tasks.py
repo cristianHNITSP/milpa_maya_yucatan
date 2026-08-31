@@ -1362,7 +1362,7 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
     no se puede hacer.
     """
     from app.calculos.models import ProyectoDimensionamiento, ResultadoCalculo
-    from app.calculos.selector import seleccionar_componentes
+    from app.calculos.selector import equipo_que_cumple
     from app.catalogo.models import Bomba, Controlador, PanelSolar
     from app.common.eventos import publicar
     from app.reportes import generador
@@ -1423,8 +1423,8 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             return [x.to_dict() for x in Modelo.query.filter_by(activo=True).filter(
                 Modelo.deleted_at.is_(None), Modelo.descontinuado.is_(False)).all()]
 
-        avanzar(45, "Eligiendo bomba, paneles y controlador")
-        seleccion = seleccionar_componentes(
+        avanzar(45, "Buscando en el catálogo lo que cumple")
+        propuesta = equipo_que_cumple(
             bombas=_vivos(Bomba),
             paneles=_vivos(PanelSolar),
             controladores=_vivos(Controlador),
@@ -1441,41 +1441,13 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
                 or 0
             ),
         )
-        opciones = seleccion.get("opciones", {})
+        cumplen = propuesta.get("cumplen", {})
 
         # Las columnas salen de lo que el modelo REALMENTE guarda (ver
         # app/catalogo/models.py::to_dict). Poner aquí un campo que no
         # existe no falla: `.get()` devolvería None y la columna saldría
         # llena de guiones, con pinta de dato faltante en vez de error.
         #
-        # ── Qué se ELIGIÓ, marcado ──────────────────────────────────────
-        #
-        # La tabla listaba los compatibles con su precio y sin decir cuál
-        # usa la propuesta. Ver una GRUNDFOS de $45,630 en la lista y
-        # «Costo estimado $21,033» dos secciones más abajo no cuadra por
-        # ninguna parte — reportado tal cual, y con razón.
-        elegidos = {
-            "bombas": (seleccion.get("bomba") or {}).get("id"),
-            "paneles": (seleccion.get("panel") or {}).get("id"),
-            "controladores": (seleccion.get("controlador") or {}).get("id"),
-        }
-
-        def _indice_elegido(lista, clave):
-            """Qué fila de la tabla lleva el equipo elegido (1 = primera).
-
-            El índice y no un símbolo delante del nombre: el sistema de
-            diseño prohíbe los caracteres decorativos para contrastar
-            (SISTEMA-DE-DISENO-REFERENCIA §3.1) y la tabla lo resuelve con
-            negrita, que se ve igual impresa en blanco y negro.
-            """
-            objetivo = elegidos.get(clave)
-            if objetivo is None:
-                return []
-            for i, x in enumerate(lista, start=1):
-                if x.get("id") == objetivo:
-                    return [i]
-            return []
-
         def _fila_bomba(b):
             return [b.get("marca") or "Sin marca",
                     b.get("modelo") or "Sin modelo",
@@ -1517,56 +1489,76 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
         def _recorta(lista):
             return list(lista or [])[:MAX_ALTERNATIVAS]
 
+        def _fila_riego(x):
+            """Tubería, aspersores, cinta y riel: cuatro categorías de la
+            misma tabla del catálogo (`catalogo.tuberia`, separadas por su
+            campo `material`), así que comparten forma de fila."""
+            return [x.get("marca") or "Sin marca",
+                    x.get("modelo") or "Sin modelo",
+                    generador._num(x.get("piezas"), 0, vacio="Sin dato"),
+                    generador._mxn(x.get("costo_total_mxn"))]
+
         candidatos = {
-            "bombas": [_fila_bomba(b) for b in _recorta(opciones.get("bombas"))],
-            "paneles": [_fila_panel(p) for p in _recorta(opciones.get("paneles"))],
+            "bombas": [_fila_bomba(b) for b in _recorta(cumplen.get("bombas"))],
+            "paneles": [_fila_panel(p) for p in _recorta(cumplen.get("paneles"))],
             "controladores": [_fila_ctrl(c)
-                              for c in _recorta(opciones.get("controladores"))],
+                              for c in _recorta(cumplen.get("controladores"))],
+            "conduccion": [_fila_riego(x) for x in _recorta(cumplen.get("conduccion"))],
+            "aspersores": [_fila_riego(x) for x in _recorta(cumplen.get("aspersores"))],
+            "goteo": [_fila_riego(x) for x in _recorta(cumplen.get("goteo"))],
+            "estructura": [_fila_riego(x) for x in _recorta(cumplen.get("estructura"))],
         }
-        # ── Dónde comprar lo elegido ────────────────────────────────────
+        # ── Las REFERENCIAS: de dónde salió cada precio ─────────────────
         #
-        # El documento decía QUÉ comprar y CUÁNTO cuesta, y no DÓNDE. Con
-        # eso el agricultor se quedaba con una cifra y ningún siguiente
-        # paso: los enlaces estaban en la base (catalogo.enlace_producto,
-        # con tienda, precio y URL) y nadie los ponía en el PDF.
+        # Antes se llamaba "dónde comprarlo" y sólo listaba las tiendas del
+        # equipo elegido, con el argumento de que enseñar dónde comprar tres
+        # bombas que no va a comprar es ruido. Con equipo elegido tenía
+        # sentido; sin él, no: no hay una bomba que vaya a comprar, hay
+        # varias que cumplen y la decisión es suya.
         #
-        # Solo de lo ELEGIDO, no de las alternativas: la lista de dónde
-        # comprar tres bombas que no va a comprar es ruido.
-        def _filas_donde(pieza, etiqueta):
+        # Y cambia lo que la tabla ES. No es una guía de compra —el Estado
+        # no puede mandar a nadie a una tienda— sino la FUENTE del dato: de
+        # aquí salió este precio, este día. Es lo que permite comprobar el
+        # cálculo, y es la diligencia que pide la Ley Federal de
+        # Responsabilidad Patrimonial del Estado.
+        def _filas_referencia(productos, etiqueta):
             filas = []
-            for e in (pieza or {}).get("enlaces", []) or []:
-                if not e.get("activo", True):
-                    continue
-                donde = e.get("tienda") or "Sin tienda"
-                if e.get("plaza"):
-                    donde = f"{donde}, {e['plaza']}"
-                filas.append([
-                    etiqueta,
-                    donde,
-                    generador._mxn(e.get("precio_mxn")),
-                    e.get("url") or e.get("telefono") or "Preguntar en tienda",
-                ])
+            for prod in _recorta(productos):
+                nombre = f"{prod.get('marca') or ''} {prod.get('modelo') or ''}".strip()
+                for e in prod.get("enlaces", []) or []:
+                    if not e.get("activo", True):
+                        continue
+                    donde = e.get("tienda") or "Sin tienda"
+                    if e.get("plaza"):
+                        donde = f"{donde}, {e['plaza']}"
+                    # El descuento, sólo si sigue vigente. Uno vencido
+                    # anunciado como oferta es una promesa que la tienda ya
+                    # no cumple.
+                    if e.get("descuento_vigente") and e.get("descuento_pct"):
+                        donde = f"{donde}, oferta {e['descuento_pct']:.0f} %"
+                    filas.append([
+                        etiqueta, nombre,
+                        generador._mxn(e.get("precio_mxn")),
+                        generador._fecha_corta(e.get("precio_verificado_en")),
+                        e.get("url") or e.get("telefono") or "Preguntar en tienda",
+                    ])
             return filas
 
-        donde_comprar = (
-            _filas_donde(seleccion.get("bomba"), "Bomba")
-            + _filas_donde(seleccion.get("panel"), "Panel solar")
-            + _filas_donde(seleccion.get("controlador"), "Controlador")
-        )
-
-        # Qué fila de cada tabla lleva el equipo que usa la propuesta. La
-        # tabla la pone en negrita; ver `_indice_elegido`.
-        marcados = {
-            "bombas": _indice_elegido(_recorta(opciones.get("bombas")), "bombas"),
-            "paneles": _indice_elegido(_recorta(opciones.get("paneles")), "paneles"),
-            "controladores": _indice_elegido(
-                _recorta(opciones.get("controladores")), "controladores"),
-        }
+        referencias = []
+        for clave, etiqueta in (("bombas", "Bomba"), ("paneles", "Panel"),
+                                ("controladores", "Controlador"),
+                                ("conduccion", "Tubería"),
+                                ("aspersores", "Aspersor"),
+                                ("goteo", "Goteo"),
+                                ("estructura", "Estructura")):
+            referencias += _filas_referencia(cumplen.get(clave), etiqueta)
 
         avanzar(70, "Dibujando el documento")
-        contenido = generador.construir_pdf(proyecto, resultados, candidatos,
-                                            marcados=marcados,
-                                            donde_comprar=donde_comprar)
+        contenido = generador.construir_pdf(
+            proyecto, resultados, candidatos,
+            requisitos=propuesta.get("requisitos"),
+            costo_estimado=propuesta.get("costo_estimado"),
+            referencias=referencias)
         avanzar(90, "Guardando el archivo")
         ruta, sha = generador.escribir(proyecto, contenido)
 
