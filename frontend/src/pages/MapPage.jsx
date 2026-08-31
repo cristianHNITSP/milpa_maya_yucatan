@@ -119,6 +119,13 @@ const MapPage = () => {
     // El motivo por el que este navegador no puede dibujar mapas, si es el
     // caso. Lo dice MapView (`onSinMapa`).
     const [sinMapa, setSinMapa] = useState(null);
+    // Cuántas veces se ha vuelto a montar el mapa desde cero. Es la `key` del
+    // <MapView>: cambiarla lo desmonta y lo monta de nuevo de verdad, con
+    // contexto WebGL nuevo y TODOS sus efectos corriendo otra vez —que es lo
+    // que hace falta, porque las capas de datos (mecates, trazado, celdas) las
+    // ponen efectos que ya corrieron y no volverían a correr sobre un mapa
+    // rehecho por dentro. Ver `onReintentar` en MapView.jsx.
+    const [generacionMapa, setGeneracionMapa] = useState(0);
     // Negocios DENUE/INEGI en vuelo (MapView.jsx::pedirDenue) — un
     // cache-miss en el backend puede tardar hasta 6s (ver denue.py). Sin
     // ninguna señal, ese tiempo se siente como que la app se congeló; con
@@ -884,6 +891,13 @@ const MapPage = () => {
 
                 Ninguno interrumpe y ninguno se gasta. */}
             <MapView
+                key={generacionMapa}
+                onReintentar={() => {
+                    // El aviso se va con el mapa viejo; el nuevo dirá lo suyo
+                    // si vuelve a fallar.
+                    setSinMapa(null);
+                    setGeneracionMapa((n) => n + 1);
+                }}
                 // Dónde abre el mapa, de lo más exacto a lo más general:
                 //
                 //   1. donde lo dejaste la última vez;

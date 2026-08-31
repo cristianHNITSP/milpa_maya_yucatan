@@ -195,6 +195,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     const [prefsMapa, setPrefsMapa] = useState(preferenciasMapa);
     useEffect(() => onCambioPreferenciasMapa(setPrefsMapa), []);
     const vistaMapa = leerVista();
+    // La `key` del mapa: cambiarla lo vuelve a montar desde cero tras una
+    // pérdida de contexto WebGL. Ver `onReintentar` en MapView.jsx.
+    const [generacionMapa, setGeneracionMapa] = useState(0);
     // El mapa tarda lo que tarda el terreno; hasta entonces se dice.
     const [mapaListo, setMapaListo] = useState(false);
     // Cada parcela vuelve a cargar: si no se reiniciara, abrir la segunda
@@ -448,6 +451,13 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                     mismo criterio que ya usa PintorMecates. */}
                 <div className="modal-parcela__mapa">
                     <MapView
+                        // Mismo remonte que en MapPage: si el navegador se
+                        // lleva el contexto WebGL, el botón del aviso vuelve a
+                        // montar el mapa entero, con sus efectos, en vez de
+                        // dejar un recuadro gris dentro del detalle. Ver
+                        // `onReintentar` en MapView.jsx.
+                        key={generacionMapa}
+                        onReintentar={() => setGeneracionMapa((n) => n + 1)}
                         center={parcela.coords}
                         zoom={17}
                         // La configuración del usuario, no la nuestra: si

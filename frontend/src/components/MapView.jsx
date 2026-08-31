@@ -10,8 +10,8 @@ import {
     registrarSpritesRiego, quitarSpritesRiego,
 } from '../utils/spritesRiego';
 import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
-import { IonIcon } from '@ionic/react';
-import { alertCircleOutline } from 'ionicons/icons';
+import { IonIcon, IonButton, IonSpinner } from '@ionic/react';
+import { alertCircleOutline, refreshOutline } from 'ionicons/icons';
 import {
     webglDisponible, webglSoloBasico, marcarSinWebgl, MOTIVO_SIN_MAPA,
 } from '../utils/webglDisponible';
@@ -60,6 +60,15 @@ const TERRAIN_EXAGGERATION = 1.3;
 // nueva sin problema real (no fuerza un remount por sí solo), pero no hay
 // motivo para no fijarlo de una vez.
 const ESTILO_LIENZO = { position: 'absolute', inset: 0 };
+
+// Cuánto se espera a que el navegador devuelva un contexto WebGL perdido
+// antes de darlo por perdido y ofrecer el botón. Ver `estadoLienzo`.
+const MS_ESPERA_LIENZO = 8000;
+
+// Lo que se dice cuando el lienzo se perdió y no volvió. No es culpa de nadie
+// ni un error de la aplicación, así que se cuenta como lo que es y con la
+// salida al lado.
+const MOTIVO_LIENZO_PERDIDO = 'El navegador se llevó el dibujo del mapa.';
 
 
 // Lee un token del sistema de diseño como string literal. MapLibre (paint de
@@ -1262,6 +1271,16 @@ const MapView = ({
     // Quien lo monta necesita saberlo para no quedarse esperando un `onReady`
     // que no va a llegar.
     onSinMapa = null,
+    // Qué hacer cuando el navegador se lleva el lienzo y NO lo devuelve.
+    //
+    // Tiene que venir de fuera: recuperarse de verdad es volver a montar
+    // este componente entero (con `key`), y eso solo lo puede hacer quien lo
+    // pone. Rehacer el mapa DESDE DENTRO no serviría — las capas de datos
+    // (mecates, trazado, celdas) las agregan efectos que ya corrieron y que
+    // no volverían a correr, así que quedaría un mapa nuevo y vacío, que es
+    // peor que uno roto porque parece bueno. Sin esta prop se recarga la
+    // página, que es tosco pero nunca miente.
+    onReintentar = null,
     // El mapa sigue VIVO pero deja de trabajar: no anima, no remuestrea y no
     // pide teselas nuevas. Para un mapa que está fuera de la vista —el del
     // detalle con el modal cerrado— y al que se quiere volver al instante.
@@ -1524,6 +1543,33 @@ const MapView = ({
     // contexto disponible.
     const [sinWebgl, setSinWebgl] = useState(() => !webglDisponible());
 
+    // ── Cuando el navegador se lleva el lienzo ────────────────────────────
+    //
+    // Un contexto WebGL no es propiedad de la página: el navegador puede
+    // quitarlo cuando le hace falta —la tarjeta se recupera de un cuelgue, o
+    // hay más contextos vivos de los que admite y sacrifica el más viejo—. Y
+    // con la aceleración por hardware apagada el cupo es MUCHO más corto, así
+    // que basta con tener el mapa grande, el del detalle y las miniaturas a
+    // la vez para que empiece a tirar contextos.
+    //
+    // Eso ya se veía en consola ("WebGL context was lost." repetido) pero no
+    // en pantalla: el mapa se quedaba gris y el velo de "Cargando terreno…"
+    // encima, con un 0 % clavado, esperando un `onReady` que no iba a llegar
+    // NUNCA. La aplicación decía "espera" ante algo que ya había terminado
+    // —mal, pero terminado—. Tres estados, y ninguno es esperar en falso:
+    //
+    //   'bien'        — hay lienzo.
+    //   'recuperando' — se perdió y se le da al navegador su oportunidad de
+    //                   devolverlo (suele hacerlo; MapLibre pide el rescate
+    //                   con preventDefault y aquí se rehacen las capas
+    //                   custom, ver 'webglcontextrestored' más abajo).
+    //   'perdido'     — pasó el plazo y no volvió. Se dice, con el botón.
+    const [estadoLienzo, setEstadoLienzo] = useState('bien');
+    // El plazo que se le da al navegador antes de dar el lienzo por perdido.
+    // Generoso a propósito: una restauración tardía que llega sola es mucho
+    // mejor que un botón que el usuario tiene que pulsar.
+    const esperaLienzoRef = useRef(null);
+
     // La pausa se lee desde manejadores que viven fuera de React (eventos de
     // MapLibre, temporizadores), así que hace falta el valor de AHORA y no el
     // que hubiera cuando se registraron.
@@ -1540,6 +1586,17 @@ const MapView = ({
     useEffect(() => {
         if (sinWebgl) onSinMapa?.(MOTIVO_SIN_MAPA);
     }, [sinWebgl, onSinMapa]);
+
+    // Y lo mismo cuando el lienzo se pierde a MEDIA carga, que era el caso
+    // reportado: el terreno no llega nunca porque ya no hay con qué dibujarlo,
+    // así que el velo de "Cargando terreno…" se quedaba encima tapando este
+    // mismo aviso. Se avisa solo al darlo por PERDIDO —no mientras se
+    // recupera—: una restauración que llega sola no tiene por qué asustar a
+    // nadie. Al volver se manda `null` y la pantalla sigue como estaba.
+    useEffect(() => {
+        if (sinWebgl) return;
+        onSinMapa?.(estadoLienzo === 'perdido' ? MOTIVO_LIENZO_PERDIDO : null);
+    }, [estadoLienzo, sinWebgl, onSinMapa]);
     useEffect(() => onCambioLluviaActiva(setLluviaActiva), []);
 
     // Qué SISTEMA de lluvia dibujar cuando está activa — ver
@@ -1940,6 +1997,17 @@ const MapView = ({
             manejarIconoPoiFaltante(map, e.id, mapColors().ciudadPoi, mapColors().ciudadCalle);
         });
 
+        // Ver el comentario de `estadoLienzo`. Se registra aquí y no en la
+        // capa: MapLibre quita las capas custom ANTES de que el evento llegue
+        // a dispararse en ellas, así que este nivel es el único que se entera.
+        map.on('webglcontextlost', () => {
+            setEstadoLienzo('recuperando');
+            clearTimeout(esperaLienzoRef.current);
+            esperaLienzoRef.current = setTimeout(
+                () => setEstadoLienzo('perdido'), MS_ESPERA_LIENZO,
+            );
+        });
+
         // Ver el comentario de `agregarCapasCustom` de arriba. La capa de
         // trazado (trazadoCapa3d.js) NO se recrea aquí: es de alta perezosa
         // (el propio efecto de trazado, más abajo, la crea la primera vez
@@ -1948,6 +2016,8 @@ const MapView = ({
         // ausente y la vuelva a crear en su próximo pintado.
         map.on('webglcontextrestored', () => {
             console.log('[perf][montaje] webglcontextrestored: reagregando capas custom');
+            clearTimeout(esperaLienzoRef.current);
+            setEstadoLienzo('bien');
             agregarCapasCustom();
             // Las imágenes de estilo (sprite/addImage, incluidos los íconos
             // de POI) SÍ suele restaurarlas MapLibre solo tras perder el
@@ -1962,6 +2032,7 @@ const MapView = ({
         map.on('click', (e) => onClickRef.current?.(e, map));
 
         return () => {
+            clearTimeout(esperaLienzoRef.current);
             map.remove();
             mapRef.current = null;
             markerRef.current = null;
@@ -4405,6 +4476,42 @@ const MapView = ({
     // igual que alternar portal/no-portal.
     const lienzo = <div ref={containerRef} style={ESTILO_LIENZO} />;
 
+    // Va DENTRO del portal, junto al lienzo: cuando el mapa está prestado al
+    // pintor, el aviso tiene que viajar con él o saldría sobre un recuadro
+    // vacío en la otra punta de la pantalla.
+    const avisoLienzo = estadoLienzo === 'bien' ? null : (
+        <div
+            className={`mapa-lienzo-perdido mapa-lienzo-perdido--${estadoLienzo}`}
+            role="status"
+        >
+            {estadoLienzo === 'recuperando' ? (
+                <>
+                    <IonSpinner name="crescent" />
+                    <p>Recuperando el mapa…</p>
+                </>
+            ) : (
+                <>
+                    <IonIcon icon={alertCircleOutline} aria-hidden="true" />
+                    <p>
+                        {MOTIVO_LIENZO_PERDIDO} Suele pasar cuando hay varios
+                        mapas abiertos a la vez o la tarjeta de video se
+                        reinicia. Los datos de tus parcelas están intactos.
+                    </p>
+                    <IonButton
+                        size="small"
+                        fill="outline"
+                        onClick={() => (onReintentar
+                            ? onReintentar()
+                            : window.location.reload())}
+                    >
+                        <IonIcon slot="start" icon={refreshOutline} />
+                        Volver a cargar el mapa
+                    </IonButton>
+                </>
+            )}
+        </div>
+    );
+
     // ── Sin WebGL: se dice, no se rompe ────────────────────────────────────
     //
     // Antes esto tumbaba la pantalla entera y en bucle. Un mapa que no se
@@ -4424,7 +4531,7 @@ const MapView = ({
 
     return (
         <div ref={outerRef} style={style}>
-            {createPortal(lienzo, anclaRef.current)}
+            {createPortal(<>{lienzo}{avisoLienzo}</>, anclaRef.current)}
             {/* Descartada — LLUVIA_HABILITADA en utils/lluviaEstilo.js. Con la
                 bandera explícita aquí, ni siquiera queda la duda de si
                 `lluviaActiva` pudiera colarse en `true` por algún resquicio
