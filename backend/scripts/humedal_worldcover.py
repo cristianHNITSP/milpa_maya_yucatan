@@ -74,7 +74,15 @@ CLASES = {95: "manglar", 90: "cienaga"}
 # zooms del mapa (6-15) nadie distingue. A 40 m son 16 veces menos píxeles
 # y el borde de un manglar —que es difuso por naturaleza— no pierde nada
 # que se pueda ver.
-RESOLUCION_M = 40
+#
+# ── Bajado de 40 a 20 m ─────────────────────────────────────────────────────
+# A 40 m una celda son 16 píxeles nativos, y el manglar de Yucatán es en buena
+# parte una FRANJA de 10-20 m a lo largo de los canales y las bocas de laguna.
+# Esa franja nunca era mayoría de su celda, así que desaparecía entera. A 20 m
+# la celda son 4 píxeles y, con el criterio de presencia de abajo, una franja
+# de un solo píxel ya se conserva. El coste es 4x más celdas, que sigue siendo
+# 4x menos que el nativo.
+RESOLUCION_M = 20
 GRADOS_POR_METRO = 1.0 / 111_320.0
 
 # Tolerancia de simplificación, en grados (~20 m). Por debajo del tamaño de
@@ -84,7 +92,12 @@ TOLERANCIA = 20 * GRADOS_POR_METRO
 # Islas más chicas que esto se descartan. Un manglar de media hectárea no se
 # ve a ningún zoom del mapa y son miles: engordan el archivo y ensucian el
 # borde con motas.
-AREA_MINIMA_M2 = 5_000
+#
+# Bajado de 5.000 a 1.000 m². A 20 m una celda son 400 m², así que 1.000
+# sigue exigiendo dos o tres celdas juntas —una mota suelta de ruido no
+# pasa— pero deja vivir los manchones de manglar de un cuarto de hectárea,
+# que en la costa son muchos y son reales.
+AREA_MINIMA_M2 = 1_000
 
 ZOOM_MIN, ZOOM_MAX = 6, 15
 
@@ -137,26 +150,78 @@ def recortar_teselas(saltar_descarga: bool) -> list[Path]:
 
 
 def unir_y_reagrupar(recortes: list[Path]) -> Path:
-    """Une las cuatro teselas y baja la resolución con remuestreo por MODA.
+    """Une las teselas y baja la resolución con UN CRITERIO POR CLASE.
 
-    Por moda y no por vecino más cercano: es un raster de CLASES, no de
-    valores continuos. Promediar o tomar un píxel al azar inventaría clases
-    (entre 90 y 95 saldría 92, que no existe); la moda se queda con la clase
-    que de verdad domina la celda.
+    ── Por qué no vale un solo remuestreo ──────────────────────────────────
+    Antes esto era una sola pasada por MODA: cada celda se queda con la clase
+    que domina. Para un raster de clases suena bien —y para la ciénaga lo es—
+    pero al manglar lo borraba.
+
+    El manglar de Yucatán es en buena parte una franja estrecha en el borde
+    de canales y lagunas. En su celda casi nunca es mayoría: pierde contra el
+    agua que tiene al lado. Reportado tal cual: zonas donde en la foto se ve
+    manglar y el mapa no dibujaba nada.
+
+    Lo que hace falta no es "qué domina" sino "hay manglar aquí". Son dos
+    preguntas distintas y necesitan dos remuestreos distintos:
+
+      · MANGLAR  → por PRESENCIA (`max`). Si en la celda hay un solo píxel de
+        manglar, la celda es manglar. Funciona porque 95 es el valor más alto
+        de WorldCover, así que `max` es exactamente "¿aparece?".
+
+      · CIÉNAGA  → por MAYORÍA (`mode`), como siempre. Aquí la presencia SÍ
+        sería dañina: la ciénaga (90) gana por valor a bosque, cultivo y
+        matorral, así que con `max` se comería de una celda cualquier mancha
+        de vegetación que la roce. Y desde que el humedal impide marcar una
+        parcela (ver frontend utils/aguaEnMapa.js), inflarla es bloquearle
+        tierra buena al agricultor.
+
+    El manglar manda sobre la ciénaga al combinar: donde hay los dos, es
+    manglar — es la clase más específica y la que de verdad describe el sitio.
+
+    ── En streaming, no en memoria ─────────────────────────────────────────
+    Las tres pasadas son de GDAL y van por bloques. A resolución nativa esto
+    son ~390 millones de píxeles y cargarlos en un array no cabe en la
+    máquina; `gdalwarp` y `gdal_calc.py` no necesitan que quepan.
     """
     vrt = TMP / "union.vrt"
     _correr(["gdalbuildvrt", "-q", str(vrt), *[str(r) for r in recortes]],
             "uniendo las teselas")
 
     paso = RESOLUCION_M * GRADOS_POR_METRO
+    encuadre = ["-te", str(LON_MIN), str(LAT_MIN), str(LON_MAX), str(LAT_MAX)]
+
+    def _remuestrear(metodo: str, destino: Path, descripcion: str) -> Path:
+        _correr([
+            "gdalwarp", "-q", "-overwrite",
+            "-tr", str(paso), str(paso), "-r", metodo,
+            *encuadre, "-co", "COMPRESS=DEFLATE",
+            str(vrt), str(destino),
+        ], descripcion)
+        return destino
+
+    por_presencia = _remuestrear(
+        "max", TMP / "presencia.tif",
+        f"reagrupando a {RESOLUCION_M} m por presencia (manglar)")
+    por_mayoria = _remuestrear(
+        "mode", TMP / "mayoria.tif",
+        f"reagrupando a {RESOLUCION_M} m por mayoría (ciénaga)")
+
+    # Combinación. Se queda SOLO con las dos clases que interesan: cualquier
+    # otro valor que asome por `max` (agua, bosque, cultivo) se descarta aquí,
+    # que es lo que impide que el criterio de presencia contamine el resultado
+    # con clases que no son humedal.
     reagrupado = TMP / "reagrupado.tif"
+    if reagrupado.exists():
+        reagrupado.unlink()
     _correr([
-        "gdalwarp", "-q", "-overwrite",
-        "-tr", str(paso), str(paso), "-r", "mode",
-        "-te", str(LON_MIN), str(LAT_MIN), str(LON_MAX), str(LAT_MAX),
-        "-co", "COMPRESS=DEFLATE",
-        str(vrt), str(reagrupado),
-    ], f"reagrupando a {RESOLUCION_M} m (moda)")
+        "gdal_calc.py", "--quiet", "--overwrite",
+        "-A", str(por_presencia), "-B", str(por_mayoria),
+        "--calc", "where(A==95, 95, where(B==90, 90, 0))",
+        "--outfile", str(reagrupado),
+        "--type", "Byte", "--NoDataValue", "0",
+        "--co", "COMPRESS=DEFLATE",
+    ], "combinando manglar (presencia) con ciénaga (mayoría)")
     return reagrupado
 
 

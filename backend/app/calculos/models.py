@@ -14,7 +14,13 @@ class ProyectoDimensionamiento(db.Model):
     __tablename__ = "proyecto_dimensionamiento"
     __table_args__ = (
         db.CheckConstraint(
-            "estado_proyecto IN ('borrador','calculado','aprobado','instalado')",
+            # `obsoleto` faltaba aquí y SÍ estaba en la base: lo pone
+            # `gis/routes.py` al cambiar el trazo de una parcela. La
+            # restricción de Postgres lo aceptaba y la del modelo no, así
+            # que regenerar el esquema desde los modelos habría creado una
+            # base que rechaza un estado que la aplicación escribe.
+            "estado_proyecto IN ('borrador','calculado','aprobado',"
+            "'instalado','obsoleto')",
             name="ck_proyecto_estado",
         ),
         db.Index("ix_proyecto_parcela_id", "parcela_id"),
@@ -242,6 +248,12 @@ class ProyectoProducto(db.Model):
     # Lo que costaría el sistema con este producto (piezas incluidas), tal
     # como estaba el día del cálculo.
     precio_referencia_mxn = db.Column(db.Numeric(12, 2), nullable=True)
+    # Y el precio de UNA pieza, ese mismo día. Guardar sólo el total de
+    # arriba no basta para saber después si el mercado se movió: haría falta
+    # dividir por las piezas, y para los paneles eso no funciona porque el
+    # total lleva dentro el costo de montaje, que no cambia con el precio
+    # del módulo. Con el unitario la comparación es directa.
+    precio_unitario_mxn = db.Column(db.Numeric(12, 2), nullable=True)
     capturado_en = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -259,6 +271,9 @@ class ProyectoProducto(db.Model):
             "precio_referencia_mxn": (float(self.precio_referencia_mxn)
                                       if self.precio_referencia_mxn is not None
                                       else None),
+            "precio_unitario_mxn": (float(self.precio_unitario_mxn)
+                                    if self.precio_unitario_mxn is not None
+                                    else None),
             "capturado_en": self.capturado_en.isoformat(),
         }
 

@@ -138,6 +138,8 @@ def _asociar_productos(proyecto, cumplen: dict) -> None:
                 producto_id=int(prod["id"]),
                 piezas=prod.get("piezas"),
                 precio_referencia_mxn=precio,
+                precio_unitario_mxn=prod.get(
+                    "precio_referencia_mxn", prod.get("precio_mxn")),
             ))
 
 
