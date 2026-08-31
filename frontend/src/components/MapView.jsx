@@ -1401,6 +1401,11 @@ const MapView = ({
         anclaRef.current.style.position = 'absolute';
         anclaRef.current.style.inset = '0';
     }
+    // TEMP: para saber de QUÉ mapa habla cada mensaje del registro. Hay tres
+    // a la vez —el grande, el del detalle y el de las miniaturas— y sin esto
+    // no se distinguen. Quitar con los `console.log` de encuadre.
+    const idMapa = capturable ? 'miniatura'
+        : (controles === 'completos' ? 'principal' : 'detalle');
     const buscadorCtrlRef = useRef(null);
     const esquinaBuscadorRef = useRef(null);
     const outerRef = useRef(null);
@@ -3660,8 +3665,13 @@ const MapView = ({
                     // que hay que comprar y colocar, y hasta ahora se
                     // perdían entre los emisores. Con esto la bomba y los
                     // paneles se ven antes que nada.
+                    // CLARAMENTE más grande que un emisor. Iba de 1.0 a 2.0
+                    // y los aspersores de 1.0 a 1.9: prácticamente el mismo
+                    // tamaño, así que la bomba no se distinguía de un emisor
+                    // y todo se leía como un montón de figuritas iguales. Lo
+                    // que hay que comprar tiene que pesar más en pantalla.
                     'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  14, 1.0, 18, 2.0],
+                                  14, 1.5, 18, 2.8],
                     'icon-pitch-alignment': 'viewport',
                     'icon-rotation-alignment': 'viewport',
                     'icon-anchor': 'bottom',
@@ -4086,15 +4096,16 @@ const MapView = ({
         if (encuadradoRef.current === firma) {
             // TEMP: por qué una miniatura sale desde lejos. Quitar cuando
             // quede confirmado el diagnóstico.
-            console.log('[perf][encuadre] SE SALTA, misma firma');
+            console.log(`[perf][encuadre][${idMapa}] SE SALTA, misma firma`);
             return undefined;
         }
         const encuadrar = () => {
             if (encuadradoRef.current === firma) return;
             const caja = map.getContainer();
             if (!caja || caja.clientWidth <= 0 || caja.clientHeight <= 0) {
-                console.log('[perf][encuadre] contenedor sin medida',
-                            caja?.clientWidth, 'x', caja?.clientHeight);
+                console.log(`[perf][encuadre][${idMapa}] contenedor sin medida`,
+                            caja?.clientWidth, 'x', caja?.clientHeight,
+                            '| en el DOM:', Boolean(caja?.isConnected));
                 return;
             }
             const lngs = encuadrarA.map((v) => v[0]);
@@ -4167,7 +4178,7 @@ const MapView = ({
                 ]);
             }
             // TEMP: el zoom con el que queda. Quitar con el log de arriba.
-            console.log('[perf][encuadre] hecho ->  zoom',
+            console.log(`[perf][encuadre][${idMapa}] hecho ->  zoom`,
                         map.getZoom().toFixed(2),
                         '| caja', `${caja.clientWidth}x${caja.clientHeight}`,
                         '| tope', encuadreZoomMax);
@@ -4191,7 +4202,30 @@ const MapView = ({
             if (encuadradoRef.current !== firma) cuandoEstiloUsable(map, encuadrar);
         }) : null;
         if (caja && ro) ro.observe(caja);
-        return () => ro?.disconnect();
+
+        // ── Y un reintento por reloj, además del observador ─────────────
+        //
+        // El ResizeObserver cubre "la caja cambió de tamaño". No cubre que el
+        // estilo tarde, ni que el contenedor entre al DOM sin cambiar de
+        // medidas, ni cualquier otra razón por la que el encuadre no llegue
+        // a correr. Y en la fábrica de miniaturas eso ocurre: su mapa NUNCA
+        // aparecía en el registro de encuadres, mientras el del detalle sí.
+        //
+        // Diez intentos cada 300 ms: tres segundos de cola, que es de sobra
+        // para lo que tarda un estilo en montarse, y se corta en cuanto el
+        // encuadre se hace. Es tosco y es fiable, que es lo que hace falta
+        // después de cinco arreglos que no llegaron a ejecutarse.
+        let vueltas = 0;
+        const insistir = setInterval(() => {
+            if (encuadradoRef.current === firma || vueltas >= 10) {
+                clearInterval(insistir);
+                return;
+            }
+            vueltas += 1;
+            cuandoEstiloUsable(map, encuadrar);
+        }, 300);
+
+        return () => { ro?.disconnect(); clearInterval(insistir); };
     }, [encuadrarA, encuadrePadding, encuadreZoomMax, encuadreMargen,
         encuadreClave, acotarAlEncuadre, onEncuadrado]);
 
