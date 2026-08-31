@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import {
     IonModal,
@@ -20,6 +20,7 @@ import {
 
     IonToggle,
     IonSpinner,
+    IonFooter,
     useIonAlert,
 } from '@ionic/react';
 import {
@@ -120,6 +121,50 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     // Las piezas del equipo, que el mapa entrega en vez de escribirlas
     // encima del terreno. Ver `onResumenEquipo` en MapView.
     const [resumenEquipo, setResumenEquipo] = useState(null);
+
+    // ── Guardar TODO desde un pie fijo ─────────────────────────────────────
+    //
+    // Cada panel tenía su propio botón, al final de su lista y fuera de la
+    // pantalla: había que bajar hasta él, y con dos paneles eran dos viajes y
+    // dos botones que parecían competir. Se reportó como "le doy a guardar y
+    // no se guarda" — el de arriba se quedaba sin pulsar.
+    //
+    // Ahora los paneles entregan su guardado por referencia y aquí hay UN
+    // botón, anclado abajo y siempre visible, que los ejecuta en orden.
+    const refSuelo = useRef(null);
+    const refRiego = useRef(null);
+    const [guardandoTodo, setGuardandoTodo] = useState(false);
+    // Si algún panel tiene algo sin guardar. Se relee en cada render: los
+    // paneles actualizan su referencia cuando cambia lo suyo, y el pie tiene
+    // que aparecer en cuanto el usuario toca algo.
+    const [hayCambiosPendientes, setHayCambiosPendientes] = useState(false);
+    useEffect(() => {
+        const revisar = () => setHayCambiosPendientes(
+            Boolean(refSuelo.current?.hayQueGuardar || refRiego.current?.hayQueGuardar),
+        );
+        // Con un latido corto y no con un evento: los paneles no avisan
+        // cuando cambian, y pedirles que lo hagan obligaría a subir su
+        // estado entero hasta aquí para una casilla que solo dice sí o no.
+        const t = setInterval(revisar, 400);
+        revisar();
+        return () => clearInterval(t);
+    }, []);
+
+    const guardarTodo = async () => {
+        const pendientes = [refSuelo.current, refRiego.current]
+            .filter((p) => p?.hayQueGuardar);
+        if (pendientes.length === 0) return;
+        setGuardandoTodo(true);
+        try {
+            // En serie y no en paralelo: los dos escriben sobre la misma
+            // parcela, y a la vez la segunda respuesta pisaría a la primera.
+            for (const panel of pendientes) {
+                await panel.guardar();
+            }
+        } finally {
+            setGuardandoTodo(false);
+        }
+    };
     // Preferencia GLOBAL (utils/lluviaEstilo.js) — este interruptor prende o
     // apaga la lluvia en TODOS los mini-mapas 3D de la app a la vez (el de
     // aquí abajo y el de cada tarjeta en Mis Parcelas, MecateCard.jsx), no
@@ -600,6 +645,8 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                     estuviera debajo se leería como un detalle del resultado
                     en vez de como una entrada suya. */}
                 <RiegoMedidoPanel
+                    ref={refSuelo}
+                    conPie
                     parcela={parcela}
                     // ASENTADO cuando ya hay una propuesta vigente: este dato
                     // entró en ese cálculo, y dejarlo suelto permitía cambiarlo
@@ -622,6 +669,8 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                     del dimensionado cuando lo hay; antes de dimensionar,
                     del propio reparto que manda el backend. */}
                 <MetodoPorCultivoPanel
+                    ref={refRiego}
+                    conPie
                     parcela={parcela}
                     asentado={ajustesAsentados}
                     avisos={resultadoCrudo?.agronomia?.avisos_metodo
@@ -1037,6 +1086,29 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                 </LimiteDeError>
 
             </IonContent>
+
+            {/* ── El pie: un solo botón para guardar los ajustes ──────────
+                Anclado abajo y siempre a la vista. Los botones de cada panel
+                quedaban al final de su lista, fuera de pantalla, y con dos
+                paneles eran dos viajes y dos botones que parecían competir.
+
+                Solo aparece cuando hay algo que guardar: un pie fijo con un
+                botón desactivado ocupa sitio sin ofrecer nada. */}
+            {hayCambiosPendientes && (
+                <IonFooter className="modal-parcela__pie">
+                    <IonToolbar>
+                        <IonButton
+                            expand="block"
+                            disabled={guardandoTodo}
+                            onClick={guardarTodo}
+                        >
+                            {guardandoTodo
+                                ? <IonSpinner name="dots" />
+                                : 'Guardar los cambios'}
+                        </IonButton>
+                    </IonToolbar>
+                </IonFooter>
+            )}
         </IonModal>
     );
 };

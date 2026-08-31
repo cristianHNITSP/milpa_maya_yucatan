@@ -369,12 +369,29 @@ const MapPage = () => {
                     });
                 }
                 salirDeDibujo();
+                // Con su botón, igual que al crear. Cambiar el trazo obliga a
+                // volver a dimensionar —la propuesta anterior deja de valer,
+                // y el aviso de arriba lo dice—, así que el paso siguiente es
+                // el mismo y no tiene sentido que aquí haya que buscarlo a
+                // mano.
+                const idEditada = String(parcelaEnEdicion?.id ?? '').split('-').pop();
                 presentToast({
                     message: `${datos.nombre} actualizada`,
-                    duration: 2600,
+                    duration: idEditada ? 6000 : 2600,
                     position: 'top',
                     color: 'success',
                     ...AVISO_DESCARTABLE,
+                    buttons: [
+                        ...(idEditada ? [{
+                            text: 'Dimensionar',
+                            role: 'info',
+                            handler: () => {
+                                pedirAbrirDetalle(idEditada);
+                                router.push('/Parcelas', 'forward');
+                            },
+                        }] : []),
+                        ...(AVISO_DESCARTABLE.buttons ?? []),
+                    ],
                 });
             } else {
                 const creada = await guardarParcelaTrazada(datos);

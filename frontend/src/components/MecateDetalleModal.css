@@ -127,3 +127,16 @@
 .modal-parcela ion-toolbar {
     --border-width: 0;
 }
+
+/* El pie con el botón de guardar.
+ *
+ * Anclado abajo y siempre visible: los botones de cada panel quedaban al
+ * final de su lista, fuera de pantalla, y con dos paneles eran dos viajes.
+ * Aquí no hay que buscarlo. */
+.modal-parcela__pie ion-toolbar {
+    --padding-top: 8px;
+    --padding-bottom: 8px;
+    --padding-start: 16px;
+    --padding-end: 16px;
+    --border-width: 1px 0 0 0;
+}

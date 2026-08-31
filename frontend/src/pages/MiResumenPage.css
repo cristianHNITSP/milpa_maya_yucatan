@@ -169,3 +169,23 @@
     text-align: center;
     font-variant-numeric: tabular-nums;
 }
+
+/* ── Y que la pestaña no se la coma ──────────────────────────────────────────
+   La insignia vive A PROPÓSITO fuera del icono —esquina superior derecha, un
+   poco por encima y por fuera—, así que se sale de la caja del botón. Y el
+   botón de segmento de Ionic recorta lo que se salga: su `.button-native`
+   (o sea `::part(native)`) trae `overflow: hidden` Y `contain: content`.
+
+   Hacen falta LAS DOS anulaciones. Con solo `overflow: visible` no bastaba:
+   `contain: content` implica `contain: paint`, que recorta el pintado a la
+   caja del elemento pase lo que pase con el overflow. Es lo que diferencia
+   este caso del de la campana (`ion-header .header-avisos::part(native)` en
+   index.css), donde el botón normal no contiene nada y bastó el overflow.
+
+   `:has(.seg-insignia)` lo limita a las pestañas que DE VERDAD llevan
+   contador: las demás conservan su recorte —y con él el confinamiento del
+   ripple— igual que antes. */
+ion-segment-button:has(.seg-insignia)::part(native) {
+    overflow: visible;
+    contain: none;
+}

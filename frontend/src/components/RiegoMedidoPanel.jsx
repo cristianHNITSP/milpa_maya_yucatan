@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import {
     IonList, IonListHeader, IonLabel, IonItem, IonInput, IonNote,
     IonIcon, IonButton, IonSpinner, IonRadioGroup, IonRadio, IonText,
@@ -51,7 +51,15 @@ function fraccionMojada(separacion, ancho) {
     return Math.min(Math.max(a / s, 0.2), 1);
 }
 
-const RiegoMedidoPanel = ({ parcela, onGuardado, asentado = false }) => {
+// `forwardRef` para que el pie del modal pueda guardar este panel sin que el
+// panel tenga que empujar su estado hacia arriba en cada tecla. Ver
+// `useImperativeHandle` más abajo y el pie en MecateDetalleModal.
+const RiegoMedidoPanel = forwardRef(({
+    parcela, onGuardado, asentado = false,
+    // Con pie, el panel no dibuja su propio botón: dos botones de guardar en
+    // la misma pantalla es preguntarle al usuario cuál de los dos vale.
+    conPie = false,
+}, ref) => {
     // Abierto a la fuerza: el ajuste está asentado pero el usuario ha pedido
     // cambiarlo y lo ha confirmado. Ver components/AjusteAsentado.jsx.
     const [abierto, setAbierto] = useState(false);
@@ -75,8 +83,11 @@ const RiegoMedidoPanel = ({ parcela, onGuardado, asentado = false }) => {
         parcela?.textura_suelo_id]);
 
     // Solo aplica al goteo: en aspersión no hay bandas, se moja todo.
+    // El corte por método NO va aquí: salir antes de los hooks los deja de
+    // llamar en ese render y React exige que sean siempre los mismos y en el
+    // mismo orden. Estaba así, y al añadir `useImperativeHandle` el linter lo
+    // cazó. La comprobación se hace al final, justo antes de pintar.
     const esGoteo = (parcela?.metodo_riego ?? '').toLowerCase().includes('goteo');
-    if (!esGoteo) return null;
 
     // La separación que propone el cultivo dominante. Sale del catálogo, no
     // de aquí: el marco de siembra es dato agronómico.
@@ -118,6 +129,18 @@ const RiegoMedidoPanel = ({ parcela, onGuardado, asentado = false }) => {
 
     const bloqueado = asentado && !abierto;
 
+    // Lo que el pie del modal puede pedirle a este panel.
+    //
+    // Va por referencia y no empujando el estado hacia arriba en cada tecla:
+    // el pie solo necesita saber si hay algo que guardar y poder pedirlo, no
+    // seguir el valor de cada campo.
+    useImperativeHandle(ref, () => ({
+        nombre: 'Cómo moja el goteo',
+        // Bloqueado no se guarda: el usuario no lo ha abierto para cambiarlo.
+        hayQueGuardar: !bloqueado && (midiendo || textura != null),
+        guardar,
+    }), [bloqueado, midiendo, textura, separacion, ancho]);
+
     // Lo que el usuario decidió, dicho como lo decidió. NO es lo mismo haber
     // elegido un tipo de suelo —una estimación nuestra a partir de su
     // respuesta— que haberlo MEDIDO con cinta: el segundo es su dato y manda
@@ -143,6 +166,9 @@ const RiegoMedidoPanel = ({ parcela, onGuardado, asentado = false }) => {
                 )}
             </h3>
         );
+
+    // Solo aplica al goteo: en aspersión no hay bandas, se moja todo.
+    if (!esGoteo) return null;
 
     return (
         <IonList inset>
@@ -202,13 +228,34 @@ const RiegoMedidoPanel = ({ parcela, onGuardado, asentado = false }) => {
                             value={textura}
                             onIonChange={(e) => setTextura(e.detail.value)}
                         >
+                            {/* El texto va DENTRO del `IonRadio`, no al lado.
+                                Con la etiqueta como hermana (`slot="start"` en
+                                el radio y un `IonLabel` aparte) solo el círculo
+                                de 20 px respondía al toque: tocar el nombre del
+                                suelo o su descripción no seleccionaba nada.
+                                Reportado tal cual: "no basta con presionar,
+                                debe presionar exactamente la casilla".
+
+                                Metido dentro, el área pulsable es la fila
+                                entera — que es como Ionic 8 lo resuelve y como
+                                ya lo hace la lista de paletas de
+                                PreferenciasMenu.jsx. `labelPlacement="end"` +
+                                `justify="start"` conservan la maqueta de antes:
+                                el círculo a la izquierda y el texto a su
+                                derecha. */}
                             {texturas.map((t) => (
                                 <IonItem key={t.id}>
-                                    <IonRadio slot="start" value={t.id} />
-                                    <IonLabel className="ion-text-wrap">
-                                        <h3>{t.nombre}</h3>
-                                        <IonNote>{t.como_se_reconoce}</IonNote>
-                                    </IonLabel>
+                                    <IonRadio
+                                        value={t.id}
+                                        labelPlacement="end"
+                                        justify="start"
+                                        className="ion-text-wrap"
+                                    >
+                                        <IonLabel className="ion-text-wrap">
+                                            <h3>{t.nombre}</h3>
+                                            <IonNote>{t.como_se_reconoce}</IonNote>
+                                        </IonLabel>
+                                    </IonRadio>
                                 </IonItem>
                             ))}
                         </IonRadioGroup>
@@ -305,7 +352,10 @@ const RiegoMedidoPanel = ({ parcela, onGuardado, asentado = false }) => {
                 </>
             )}
 
-            {!bloqueado && (
+            {/* Sin botón propio cuando lo hay en el pie: dos botones de
+                guardar en la misma pantalla, uno por panel y otro general,
+                es preguntarle al usuario cuál de los dos vale. */}
+            {!bloqueado && !conPie && (
                 <IonItem lines="none">
                     <IonButton
                         slot="end" size="small"
@@ -318,6 +368,8 @@ const RiegoMedidoPanel = ({ parcela, onGuardado, asentado = false }) => {
             )}
         </IonList>
     );
-};
+});
+
+RiegoMedidoPanel.displayName = 'RiegoMedidoPanel';
 
 export default RiegoMedidoPanel;
