@@ -46,6 +46,8 @@
 // Se descuenta un núcleo del total en el caso normal: el hilo principal
 // (React, MapLibre, las tres capas custom de Three.js) también necesita el
 // suyo.
+import { PERF_ACTIVO } from './perfLog';
+
 function tamanoPoolIdeal() {
     const nucleos = navigator.hardwareConcurrency ?? 4;
     const memoria = navigator.deviceMemory; // undefined en Safari/iOS — sin dato, no "poca"
@@ -73,6 +75,10 @@ let cargaPorWorker = null;
 
 function crearWorker() {
     const w = new Worker(new URL('../workers/arbolesChunkWorker.js', import.meta.url), { type: 'module' });
+    // Un worker no ve `localStorage`, así que la bandera de instrumentación se
+    // le dice. Va sin `id` a propósito: no espera respuesta y el despachador
+    // de abajo no tiene nada que resolver. Ver utils/perfLog.js.
+    if (PERF_ACTIVO) w.postMessage({ tipo: 'perf', activo: true });
     w.onmessage = (e) => {
         const { id, ok, error } = e.data;
         const p = pendientes.get(id);

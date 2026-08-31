@@ -37,6 +37,7 @@
 // reutilizan por referencia.
 import * as THREE from 'three';
 import { MercatorCoordinate } from 'maplibre-gl';
+import { perf } from './perfLog';
 
 // ── Recursos compartidos (una sola vez, sin importar cuántos mini-mapas) ────
 let _geometriaCompartida = null;
@@ -119,7 +120,7 @@ export class CapaLluvia3D {
     }
 
     onAdd(map, gl) {
-        console.log('[perf][lluvia] onAdd');
+        perf('[perf][lluvia] onAdd');
         this.map = map;
         this._gl = gl;
         this._construir(gl);
@@ -146,18 +147,18 @@ export class CapaLluvia3D {
         // en que MapLibre SÍ deje la capa viva y solo pierda sus recursos de
         // GL —no hace daño tenerlo igual.
         const canvas = map.getCanvas();
-        this._onLost = (e) => { console.log('[perf][lluvia] webglcontextlost'); e.preventDefault(); };
+        this._onLost = (e) => { perf('[perf][lluvia] webglcontextlost'); e.preventDefault(); };
         this._onRestored = () => {
-            console.log(`[perf][lluvia] webglcontextrestored activo=${this._activo} enEpisodio=${this._enEpisodio} factor=${this._factor.toFixed(2)} ondas=${this._ondas.length}`);
+            perf(`[perf][lluvia] webglcontextrestored activo=${this._activo} enEpisodio=${this._enEpisodio} factor=${this._factor.toFixed(2)} ondas=${this._ondas.length}`);
             this._construir(this._gl);
             this._material.opacity = this._factor * 0.95;
-            if (!this._activo) { console.log('[perf][lluvia] restaurado: preferencia apagada, no se reanuda'); return; }
+            if (!this._activo) { perf('[perf][lluvia] restaurado: preferencia apagada, no se reanuda'); return; }
             if (this._enEpisodio || this._factor > 0) {
                 this._mesh.count = this._ondas.length;
-                console.log(`[perf][lluvia] restaurado: reanudando bucle, meshCount=${this._mesh.count}`);
+                perf(`[perf][lluvia] restaurado: reanudando bucle, meshCount=${this._mesh.count}`);
                 this._bucleOndas();
             } else if (!this._episodioId) {
-                console.log('[perf][lluvia] restaurado: no había episodio en curso, se agenda uno nuevo');
+                perf('[perf][lluvia] restaurado: no había episodio en curso, se agenda uno nuevo');
                 this._programarProximoEpisodio();
             }
         };
@@ -284,7 +285,7 @@ export class CapaLluvia3D {
     /** Preferencia global de lluvia (ver utils/lluviaEstilo.js) — prender la
      * agenda el primer episodio; apagar corta lo que hubiera en curso. */
     establecerActivo(activo) {
-        console.log(`[perf][lluvia] establecerActivo(${activo}) mm=${this._mm} enEpisodio=${this._enEpisodio} factor=${this._factor.toFixed(2)}`);
+        perf(`[perf][lluvia] establecerActivo(${activo}) mm=${this._mm} enEpisodio=${this._enEpisodio} factor=${this._factor.toFixed(2)}`);
         if (activo === this._activo) return;
         this._activo = activo;
         if (activo) {
@@ -306,7 +307,7 @@ export class CapaLluvia3D {
     establecerPrecipitacion(mm) {
         const previo = this._mm;
         this._mm = Math.max(0, mm || 0);
-        console.log(`[perf][lluvia] establecerPrecipitacion(${mm}) activo=${this._activo} previo=${previo} nuevo=${this._mm}`);
+        perf(`[perf][lluvia] establecerPrecipitacion(${mm}) activo=${this._activo} previo=${previo} nuevo=${this._mm}`);
         // Si pasó de "sin dato/seco" a tener un valor real y la preferencia ya
         // estaba activa, hay que agendar el primer episodio (antes no había
         // nada que programar). Si ya había un episodio agendado, se deja
@@ -328,12 +329,12 @@ export class CapaLluvia3D {
     _programarProximoEpisodio() {
         clearTimeout(this._episodioId);
         if (!this._activo || this._mm <= 0) {
-            console.log(`[perf][lluvia] _programarProximoEpisodio: nada que agendar (activo=${this._activo} mm=${this._mm})`);
+            perf(`[perf][lluvia] _programarProximoEpisodio: nada que agendar (activo=${this._activo} mm=${this._mm})`);
             return;
         }
 
         const intensidad = Math.min(1, Math.max(0.08, (this._mm - MM_SECO) / (MM_LLUVIOSO - MM_SECO)));
-        console.log(`[perf][lluvia] _programarProximoEpisodio intensidad=${intensidad.toFixed(2)} permanente=${MODO_PERMANENTE}`);
+        perf(`[perf][lluvia] _programarProximoEpisodio intensidad=${intensidad.toFixed(2)} permanente=${MODO_PERMANENTE}`);
 
         if (MODO_PERMANENTE) {
             // Sin espera: arranca de una. `_iniciarEpisodio` tampoco agenda
@@ -355,7 +356,7 @@ export class CapaLluvia3D {
     _iniciarEpisodio(intensidad) {
         this._enEpisodio = true;
         this._poblarOndas(intensidad);
-        console.log(`[perf][lluvia] _iniciarEpisodio ondas=${this._ondas.length} meshCount=${this._mesh.count} radioParcheM=${this._radioParcheM?.toFixed(1)}`);
+        perf(`[perf][lluvia] _iniciarEpisodio ondas=${this._ondas.length} meshCount=${this._mesh.count} radioParcheM=${this._radioParcheM?.toFixed(1)}`);
         this._fundirA(1);
         this._bucleOndas();
 
@@ -458,12 +459,12 @@ export class CapaLluvia3D {
     }
 
     render(gl, options) {
-        // TEMP PERF: log 1 de cada 60 cuadros — a cada frame inundaría la
+        // Traza (perfLog): log 1 de cada 60 cuadros — a cada frame inundaría la
         // consola. Sirve para ver si render() se está SALTANDO (mesh vacío)
         // o dibujando de verdad, cuadro a cuadro.
         this._perfFrame = (this._perfFrame ?? 0) + 1;
         if (this._perfFrame % 60 === 0) {
-            console.log(`[perf][lluvia] render meshCount=${this._mesh?.count} opacity=${this._material?.opacity?.toFixed(2)} elevacionBaseM=${this._elevacionBaseM?.toFixed(1)}`);
+            perf(`[perf][lluvia] render meshCount=${this._mesh?.count} opacity=${this._material?.opacity?.toFixed(2)} elevacionBaseM=${this._elevacionBaseM?.toFixed(1)}`);
         }
 
         if (!this.renderer || !this._origen) return;
