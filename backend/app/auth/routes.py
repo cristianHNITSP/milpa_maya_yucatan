@@ -319,9 +319,11 @@ def login():
     # qué sesión pertenece sin tocar el refresh token (que nunca viaja en
     # esas peticiones). `refresh_token_hash` se completa después de generar
     # el token porque hace falta el token para hashearlo.
+    # Placeholder, no una contraseña: se rellena 8 líneas más abajo con
+    # `_hash_token(...)` una vez que el token existe.
     sesion = Sesion(
         usuario_id=usuario.id,
-        refresh_token_hash="",
+        refresh_token_hash="",  # nosec B106
         ip_origen=request.remote_addr,
         user_agent=request.headers.get("User-Agent"),
         expira_en=datetime.now(timezone.utc) + duracion_refresh,

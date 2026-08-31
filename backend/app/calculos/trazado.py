@@ -162,7 +162,10 @@ def _puntos_de_aspersor(superficie, marco_m: float, lat: float) -> list:
         if not de_la_pieza:
             try:
                 de_la_pieza.append(parte.representative_point())
-            except Exception:              # geometría degenerada
+            # Shapely lanza tipos variados (GEOS, ValueError...) sobre
+            # geometría degenerada; saltar ESA pieza y seguir con las demás
+            # es la conducta correcta, no un error escondido.
+            except Exception:              # geometría degenerada  # nosec B112
                 continue
         puntos.extend(de_la_pieza)
 

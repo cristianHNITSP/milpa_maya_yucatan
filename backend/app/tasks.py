@@ -1345,7 +1345,10 @@ def actualizar_denue():
     el mapa mientras tanto sigue viendo los negocios de antes hasta que la
     transacción cierra.
     """
-    import subprocess
+    # Necesario para invocar denue_carga.py; justificación de B603/B607 más
+    # abajo, junto al propio subprocess.run.
+    import subprocess  # nosec B404
+    import sys
     import tempfile
     import urllib.request
     from pathlib import Path
@@ -1358,7 +1361,9 @@ def actualizar_denue():
     try:
         req = urllib.request.Request(URL, method="HEAD",
                                      headers={"User-Agent": "SIMDES-milpa-maya-yucatan/1.0"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        # `URL` es un literal fijo, sin nada dinámico de por medio; no hay
+        # entrada que pueda cambiar esquema ni dominio.
+        with urllib.request.urlopen(req, timeout=60) as resp:  # nosec B310
             publicado = resp.headers.get("Last-Modified", "")
     except Exception as exc:  # noqa: BLE001
         logger.warning("No se pudo consultar la fecha de publicación de DENUE: %s", exc)
@@ -1382,8 +1387,16 @@ def actualizar_denue():
     # ejecutarla. El CSV es solo un intermedio; lo que se conserva es la
     # tabla, así que un temporal es exactamente lo que corresponde.
     with tempfile.TemporaryDirectory(prefix="denue-") as tmp:
-        res = subprocess.run(  # noqa: S603
-            ["python", str(guion), "--destino", tmp],
+        # `sys.executable` y no la cadena "python" (B607): así se invoca
+        # exactamente el mismo intérprete que ya está corriendo esta tarea
+        # —el de este venv/contenedor—, sin depender de qué "python" resuelva
+        # el PATH en ese momento. Args en lista y `shell=False` (por
+        # defecto): B603 pide confirmar que la entrada no es de fuera, y no
+        # lo es — `guion` sale de `Path(__file__)` (ruta fija del propio
+        # paquete) y `tmp` lo genera `tempfile`, ninguno de los dos llega
+        # desde una petición ni de un usuario.
+        res = subprocess.run(  # noqa: S603  # nosec B603
+            [sys.executable, str(guion), "--destino", tmp],
             capture_output=True, text=True, timeout=1800,
         )
     if res.returncode != 0:
