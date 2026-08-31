@@ -323,7 +323,18 @@ const NuevaParcelaModal = ({
         // El método es obligatorio: de él dependen la presión, los
         // emisores y la cotización entera. En blanco, el cálculo caía al
         // de omisión sin que nadie lo hubiera decidido.
-        if (paso === 3) return metodoRiegoId != null;
+        // Con el de toda la parcela, o con uno por cada cultivo. Exigía el
+        // primero, y por eso "opcional" no lo era: sin él no se podía
+        // avanzar aunque cada cultivo tuviera el suyo.
+        if (paso === 3) {
+            if (metodoRiegoId != null) return true;
+            // Los grupos vienen por NOMBRE de cultivo; el reparto se indexa
+            // por id, que es lo que guarda `PasoRiegoCultivos`.
+            const ids = grupos
+                .map((g) => cultivoPorNombre(g.cultivo)?.id)
+                .filter((id) => id != null);
+            return ids.length > 0 && ids.every((id) => riegoPorCultivo[id] != null);
+        }
         return nombre.trim().length > 0;
     })();
 
@@ -596,9 +607,9 @@ const NuevaParcelaModal = ({
                                             </IonLabel>
                                         ) : (
                                             <IonSelect
-                                                label="Riego de toda la parcela"
+                                                label="Riego de toda la parcela (opcional)"
                                                 labelPlacement="stacked"
-                                                placeholder="Elige cómo vas a regar"
+                                                placeholder="Solo si todo se riega igual"
                                                 value={metodoRiegoId}
                                                 onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
                                             >
@@ -613,13 +624,26 @@ const NuevaParcelaModal = ({
                                     </IonItem>
                                 </IonList>
 
-                                {metodoRiegoId != null && <PasoRiegoCultivos
+                                {/* SIEMPRE, no solo con método de parcela
+                                    elegido.
+                                    Estaba condicionado, y eso invertía la
+                                    relación: el método de toda la parcela
+                                    pasaba a ser un requisito para poder
+                                    repartir, cuando es justo al revés — es un
+                                    atajo para cuando todo se riega igual, y
+                                    quien quiera método por cultivo no tendría
+                                    que pasar por él. Se reportó como "debe ser
+                                    opcional, activarlo hace que ya no podamos
+                                    repartir". El backend ya lo admite sin él
+                                    (metodo_riego_id es opcional en
+                                    gis/routes.py). */}
+                                <PasoRiegoCultivos
                                     grupos={grupos}
                                     metodoParcelaId={metodoRiegoId}
                                     porCultivo={riegoPorCultivo}
                                     onCambio={(cultivoId, metodo) => setRiegoPorCultivo(
                                         (p) => ({ ...p, [cultivoId]: metodo }))}
-                                />}
+                                />
                             </>
                         )}
                     </div>

@@ -177,8 +177,17 @@
     width: 100%;
     background: var(--surface-overlay);
     /* Filo del cristal en vez de un borde dibujado, mismo recurso que la barra
-       de pestañas flotante y la barra de guardado del perfil. */
-    box-shadow: inset 0 -0.5px 0 0 color-mix(in srgb, var(--text-strong) 12%, transparent);
+       de pestañas flotante y la barra de guardado del perfil.
+
+       El COLOR sale del token, no de una mezcla a mano. Antes era
+       `color-mix(in srgb, var(--text-strong) 12%, transparent)`: un valor
+       calculado aquí para algo que el sistema ya define en `--border-light`,
+       y que además no seguía a la paleta — el alto contraste redefine ese
+       token a `--ion-text-color` (theme/variables.css), así que con la
+       mezcla el filo se quedaba en un 12 % invisible justo en el modo que
+       existe para que se vea. La geometría no cambia: sigue siendo el mismo
+       filo interior de 0.5 px. */
+    box-shadow: inset 0 -0.5px 0 0 var(--border-light);
     padding: 0.7rem 0;
 }
 
@@ -239,7 +248,7 @@
    color vive en la marca, no en la superficie. */
 .aviso-ubicacion--fallo .aviso-ubicacion__banner {
     box-shadow:
-        inset 0 -0.5px 0 0 color-mix(in srgb, var(--text-strong) 12%, transparent),
+        inset 0 -0.5px 0 0 var(--border-light),
         inset 3px 0 0 0 var(--ion-color-danger);
 }
 
