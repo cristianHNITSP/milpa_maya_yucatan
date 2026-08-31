@@ -127,6 +127,15 @@ const RiegoMedidoPanel = forwardRef(({
         }
     };
 
+    // Lo que hay ahora frente a lo que está guardado. Los campos numéricos
+    // se comparan como texto porque el formulario los tiene como cadena y la
+    // parcela como número: 0.8 y "0.8" son el mismo dato.
+    const comoTexto = (v) => (v == null || v === '' ? '' : String(v));
+    const hayCambio = midiendo
+        ? (comoTexto(separacion) !== comoTexto(parcela?.separacion_cintas_m)
+            || comoTexto(ancho) !== comoTexto(parcela?.ancho_mojado_m))
+        : (textura ?? null) !== (parcela?.textura_suelo_id ?? null);
+
     const bloqueado = asentado && !abierto;
 
     // Lo que el pie del modal puede pedirle a este panel.
@@ -137,7 +146,13 @@ const RiegoMedidoPanel = forwardRef(({
     useImperativeHandle(ref, () => ({
         nombre: 'Cómo moja el goteo',
         // Bloqueado no se guarda: el usuario no lo ha abierto para cambiarlo.
-        hayQueGuardar: !bloqueado && (midiendo || textura != null),
+        // HAY CAMBIO, no "hay valor". Estaba escrito como `midiendo ||
+        // textura != null`, que es cierto en cuanto hay algo elegido —
+        // aunque acabe de guardarse—, así que el pie no se iba nunca:
+        // "no deja de salirme que guarde los cambios aunque ya lo hice".
+        //
+        // Se compara con lo que tiene la parcela, que es lo guardado.
+        hayQueGuardar: !bloqueado && hayCambio,
         guardar,
     }), [bloqueado, midiendo, textura, separacion, ancho]);
 

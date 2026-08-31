@@ -140,7 +140,7 @@ const FabricaMiniaturas = () => {
             setTimeout(tomarSiguiente, 0);
         };
 
-        const capturar = (forzar = false) => {
+        const capturar = async (forzar = false) => {
             // Si el mapa ya está quieto pero la vegetación aún no ha
             // llegado, se aplaza: `onVegetacionLista` vuelve a llamar aquí.
             // `forzar` lo salta — lo usa el techo de tiempo, que existe
@@ -161,6 +161,25 @@ const FabricaMiniaturas = () => {
             }
             pendienteRef.current = null;
             try {
+                // ── Dos cuadros para que la vegetación llegue al lienzo ──
+                //
+                // `onVegetacionLista` dice que los DATOS de los árboles están
+                // listos, no que se hayan pintado: las copas las dibuja una
+                // capa propia de Three.js, que pinta en su siguiente vuelta.
+                // Capturando en el mismo instante salía el terreno pelado
+                // aunque los árboles ya estuvieran calculados — que es como
+                // se veía la miniatura.
+                //
+                // No es una espera a ciegas: son los dos cuadros que separan
+                // "hay datos" de "están en pantalla", y con `redraw()`
+                // después para forzar el pintado final.
+                if (!forzar) {
+                    await new Promise((r) => {
+                        requestAnimationFrame(() => requestAnimationFrame(r));
+                    });
+                    // El mapa pudo irse en esos dos cuadros.
+                    if (!map?.style) return;
+                }
                 // `redraw()` fuerza un pintado sincrónico ANTES de leer. Sin
                 // esto el lienzo puede estar con el contenido del encargo
                 // anterior: `preserveDrawingBuffer` conserva el último

@@ -350,6 +350,13 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     //
     // `resultadoCrudo` cuenta también: un cálculo recién hecho en esta misma
     // pantalla es tan vigente como uno guardado.
+    // ¿Falta calcular? Sin propuesta, o con una que ya no vale porque el
+    // trazo o los ajustes cambiaron después.
+    const hayQueCalcular = !resultadoCrudo && (
+        !parcela.propuesta || parcela.propuesta.obsoleta
+        || parcela.estado_proyecto === 'obsoleto'
+    );
+
     const ajustesAsentados = Boolean(
         (parcela.propuesta && !parcela.propuesta.obsoleta) || resultadoCrudo,
     );
@@ -1094,18 +1101,41 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
 
                 Solo aparece cuando hay algo que guardar: un pie fijo con un
                 botón desactivado ocupa sitio sin ofrecer nada. */}
-            {hayCambiosPendientes && (
+            {/* ── Un pie con el paso que toca ─────────────────────────────
+                Con algo sin guardar, guardar. Sin nada que guardar pero con
+                el cálculo pendiente o pasado de fecha, calcular. Y si todo
+                está al día, no hay pie: un botón que no lleva a ninguna
+                parte ocupa sitio sin ofrecer nada.
+
+                DIMENSIONAR y CALCULAR son cosas distintas y aquí se
+                separan: dimensionar es volver a delimitar el terreno en el
+                mapa; calcular es lo que hace este botón — balance hídrico,
+                carga dinámica, bomba y paneles con la climatología del
+                municipio. Se usaban como sinónimos y confundía. */}
+            {(hayCambiosPendientes || hayQueCalcular) && (
                 <IonFooter className="modal-parcela__pie">
                     <IonToolbar>
-                        <IonButton
-                            expand="block"
-                            disabled={guardandoTodo}
-                            onClick={guardarTodo}
-                        >
-                            {guardandoTodo
-                                ? <IonSpinner name="dots" />
-                                : 'Guardar los cambios'}
-                        </IonButton>
+                        {hayCambiosPendientes ? (
+                            <IonButton
+                                expand="block"
+                                disabled={guardandoTodo}
+                                onClick={guardarTodo}
+                            >
+                                {guardandoTodo
+                                    ? <IonSpinner name="dots" />
+                                    : 'Guardar los cambios'}
+                            </IonButton>
+                        ) : (
+                            <IonButton
+                                expand="block"
+                                disabled={calculando || !puedeDimensionar(parcela)}
+                                onClick={calcular}
+                            >
+                                {calculando
+                                    ? <IonSpinner name="dots" />
+                                    : 'Calcular el sistema de riego'}
+                            </IonButton>
+                        )}
                     </IonToolbar>
                 </IonFooter>
             )}
