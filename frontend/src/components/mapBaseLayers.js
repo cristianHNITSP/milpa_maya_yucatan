@@ -116,15 +116,19 @@ export const CREDITOS = [
                 url: 'https://www.gob.mx/conagua',
             },
             {
-                // La cita formal, tal como aparece en la portada del propio
-                // informe (Tercera Etapa) — no la descripción genérica que
-                // había antes. Sin `url`: es un documento interno del
-                // proyecto (docs/estudios/dimensionamiento-valladolid.md),
-                // no algo público — enlazarlo como si lo fuera daría un
-                // enlace roto a quien lo abra fuera del repositorio.
+                // Una línea, como los demás. Estaba escrito como la cita
+                // bibliográfica entera —cinco autores, el nombre completo del
+                // subproyecto, la clave del fondo y para qué se usa— y ocupaba
+                // seis renglones en una lista donde todo lo demás cabe en uno.
+                // Esto son CRÉDITOS: dicen de dónde viene un dato, no explican
+                // el proyecto ni justifican su uso.
+                //
+                // Sin `url`: es un documento interno (docs/estudios/
+                // dimensionamiento-valladolid.md), no algo público — enlazarlo
+                // daría un enlace roto a quien lo abra fuera del repositorio.
                 // CreditosMapaModal.jsx ya sabe pintar un crédito sin enlace.
-                nombre: 'Diseño e Implementación de un Prototipo de Suministro de Agua para la Milpa Maya de Yucatán',
-                detalle: 'Informe de Tercera Etapa. José Felipe Pomares Palerm, Rosa Martha Peralta, Luis Orlando Polanco, José Gonzalo Carrillo Baeza, Luis David Patiño López — subproyecto de "Conservación, Uso Sostenible, Incremento de la Capacidad Productiva y Revalorización de la Milpa Maya en Yucatán" (YUC-2018-03-01-119959). De ahí salen los parámetros del escenario "estudio" (riego optimista).',
+                nombre: 'Prototipo de Suministro de Agua para la Milpa Maya',
+                detalle: 'Informe de Tercera Etapa, CICY',
             },
         ],
     },
