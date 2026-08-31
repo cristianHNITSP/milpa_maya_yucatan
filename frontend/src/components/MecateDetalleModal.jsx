@@ -836,38 +836,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                 <IonLabel>Bomba de referencia</IonLabel>
                                 <IonNote slot="end">{p.bomba}</IonNote>
                             </IonItem>
-                            {/* Recalcular siempre está disponible (la simulación no
-                                persiste nada); "Guardar propuesta" solo aparece con
-                                un cálculo fresco EN ESTA sesión — es la acción
-                                aparte que sí escribe en la base (pedido explícito:
-                                dimensionar y guardar no son lo mismo). */}
-                            {resultadoCrudo && (
-                                <IonItem lines="none">
-                                    <IonButton
-                                        slot="start"
-                                        fill="clear"
-                                        size="small"
-                                        disabled={calculando}
-                                        onClick={calcular}
-                                    >
-                                        <IonIcon slot="start" icon={calculando ? undefined : calculatorOutline} />
-                                        {calculando ? <IonSpinner name="dots" /> : 'Recalcular'}
-                                    </IonButton>
-                                    <IonButton
-                                        slot="end"
-                                        fill="solid"
-                                        size="small"
-                                        color={guardado ? 'success' : 'primary'}
-                                        disabled={guardando || guardado}
-                                        onClick={guardar}
-                                    >
-                                        <IonIcon slot="start" icon={guardado ? checkmarkCircle : saveOutline} />
-                                        {guardando ? <IonSpinner name="dots" /> : (guardado
-                                            ? 'Guardada'
-                                            : 'Guardar y generar documento')}
-                                    </IonButton>
-                                </IonItem>
-                            )}
                         </IonList>
                     ) : (
                         <IonList inset>
@@ -972,31 +940,31 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                                 return (
                                                 <div
                                                     key={`${x.id}-${x.modelo}`}
-                                                    style={{
-                                                        display: 'flex', gap: 8, alignItems: 'center',
-                                                        fontWeight: elegido ? 600 : 400,
-                                                        // Las alternativas se atenúan: siguen
-                                                        // legibles, pero dejan de competir con
-                                                        // la elegida por la mirada.
-                                                        opacity: elegido ? 1 : 0.62,
-                                                    }}
+                                                    className={`opcion${elegido ? ' opcion--elegida' : ''}`}
                                                 >
                                                     {elegido && (
                                                         <IonIcon
+                                                            className="opcion__marca"
                                                             icon={checkmarkCircleOutline}
                                                             color="success"
                                                             aria-label="El que usa tu propuesta"
                                                         />
                                                     )}
-                                                    <span style={{ flex: 1, minWidth: 0 }}>
+                                                    <span className="opcion__nombre">
                                                         {x.marca} {x.modelo}
                                                         {elegido && (
                                                             <IonNote>, el de tu propuesta</IonNote>
                                                         )}
                                                     </span>
-                                                    {x.precio_referencia_mxn != null && (
-                                                        <span className="mono" style={{ whiteSpace: 'nowrap' }}>
+                                                    {x.precio_referencia_mxn != null ? (
+                                                        <span className="opcion__precio mono">
                                                             ${Number(x.precio_referencia_mxn).toLocaleString('es-MX')}
+                                                        </span>
+                                                    ) : (
+                                                        // Un hueco en la columna de precios se lee
+                                                        // como un fallo. Se dice que no lo hay.
+                                                        <span className="opcion__precio opcion__precio--vacio">
+                                                            Sin precio
                                                         </span>
                                                     )}
                                                 </div>
@@ -1037,6 +1005,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                                         <IonChip
                                                             key={e.id}
                                                             outline
+                                                            className="chip-tienda"
                                                             // Un chip que ES un enlace, no un botón con
                                                             // onClick: así se puede abrir en otra pestaña,
                                                             // copiar, y un lector de pantalla lo anuncia
@@ -1112,9 +1081,16 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                 mapa; calcular es lo que hace este botón — balance hídrico,
                 carga dinámica, bomba y paneles con la climatología del
                 municipio. Se usaban como sinónimos y confundía. */}
-            {(hayCambiosPendientes || hayQueCalcular) && (
+            {(hayCambiosPendientes || hayQueCalcular
+              || (resultadoCrudo && !guardado)) && (
                 <IonFooter className="modal-parcela__pie">
                     <IonToolbar>
+                        {/* Un solo botón, el del paso que toca. Con el
+                            cálculo hecho y sin guardar, guardarlo: es la
+                            acción que escribe en la base y encola el
+                            documento, y estaba al final de una lista larga,
+                            fuera de la pantalla, igual que estaban los de
+                            guardar. */}
                         {hayCambiosPendientes ? (
                             <IonButton
                                 expand="block"
@@ -1125,7 +1101,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                     ? <IonSpinner name="dots" />
                                     : 'Guardar los cambios'}
                             </IonButton>
-                        ) : (
+                        ) : hayQueCalcular ? (
                             <IonButton
                                 expand="block"
                                 disabled={calculando || !puedeDimensionar(parcela)}
@@ -1134,6 +1110,39 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                 {calculando
                                     ? <IonSpinner name="dots" />
                                     : 'Calcular el sistema de riego'}
+                            </IonButton>
+                        ) : (
+                            <IonButton
+                                expand="block"
+                                color={guardado ? 'success' : 'primary'}
+                                disabled={guardando || guardado}
+                                onClick={guardar}
+                            >
+                                <IonIcon
+                                    slot="start"
+                                    icon={guardado ? checkmarkCircle : saveOutline}
+                                />
+                                {guardando ? <IonSpinner name="dots" /> : (guardado
+                                    ? 'Propuesta guardada'
+                                    : 'Guardar y generar documento')}
+                            </IonButton>
+                        )}
+
+                        {/* Rehacer el cálculo, como acción secundaria: la
+                            simulación no escribe nada, así que siempre se
+                            puede repetir. En `clear` y a un lado porque no
+                            es lo que se viene a hacer — se viene a guardar
+                            lo que ya salió. */}
+                        {resultadoCrudo && !hayCambiosPendientes && (
+                            <IonButton
+                                slot="end"
+                                fill="clear"
+                                size="small"
+                                disabled={calculando}
+                                onClick={calcular}
+                            >
+                                <IonIcon slot="start" icon={calculatorOutline} />
+                                Recalcular
                             </IonButton>
                         )}
                     </IonToolbar>
