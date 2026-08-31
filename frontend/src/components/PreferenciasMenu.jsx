@@ -385,31 +385,26 @@ const PreferenciasMenu = ({ type = 'push' }) => {
 
                     {/* ── Accesibilidad ───────────────────────────────────── */}
                     <IonList inset>
-                        {/* `prefs-accesibilidad-head`: el botón de Restablecer
-                            va SIEMPRE en su propia línea, debajo del título —
-                            no solo como último recurso cuando no caben juntos
-                            en la misma fila (que es el comportamiento por
-                            defecto de info-patterns.css, pensado para cuando
-                            de verdad no entran). Pedido explícito: se ve más
-                            limpio separado del título aunque sí quepan
-                            juntos. Ver la regla en PreferenciasMenu.css. */}
-                        <IonListHeader className="prefs-accesibilidad-head">
+                        {/* "Restablecer" va AL LADO del título, al final de su
+                            fila, y solo baja a una segunda línea si no cabe.
+
+                            Antes bajaba SIEMPRE, forzado por un separador
+                            invisible de ancho completo. Eso se pidió en su
+                            momento y ahora se pidió al revés, así que el
+                            separador sobra: el reparto por defecto de
+                            `ion-list-header::part(inner)` (theme/
+                            info-patterns.css) ya hace exactamente esto —
+                            `flex-wrap: wrap` con el título en `flex: 1 1 auto`
+                            y su `min-width` intacto, así que cuando el espacio
+                            aprieta el que salta de línea es el botón y nunca
+                            se parte "Accesibilidad". */}
+                        <IonListHeader>
                             <IonLabel>Accesibilidad</IonLabel>
                             {!enDefecto && (
-                                <>
-                                    {/* Separador invisible de ancho completo:
-                                        fuerza el salto de línea SIN estirar el
-                                        propio botón (ver PreferenciasMenu.css
-                                        — estirar el botón a 100% no sirve
-                                        porque su contenido interno se centra
-                                        solo, así que quedaba a la derecha en
-                                        vez de alineado con el título). */}
-                                    <span className="prefs-accesibilidad-salto" aria-hidden="true" />
-                                    <IonButton fill="clear" size="small" onClick={confirmarRestablecer}>
-                                        <IonIcon slot="start" icon={refreshOutline} aria-hidden="true" />
-                                        Restablecer
-                                    </IonButton>
-                                </>
+                                <IonButton fill="clear" size="small" onClick={confirmarRestablecer}>
+                                    <IonIcon slot="start" icon={refreshOutline} aria-hidden="true" />
+                                    Restablecer
+                                </IonButton>
                             )}
                         </IonListHeader>
 

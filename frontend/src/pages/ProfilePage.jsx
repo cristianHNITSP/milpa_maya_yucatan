@@ -939,7 +939,23 @@ const ProfilePage = () => {
                 <IonList inset className="lq-enter">
                     <IonListHeader>
                         <IonLabel>Sesiones activas</IonLabel>
-                        <IonBadge color="medium">{sesiones.length}</IonBadge>
+                        {/* `chip-tint` y no el `color="medium"` de fábrica: es
+                            el vocabulario de la app para contadores y
+                            etiquetas (theme/info-patterns.css §chips
+                            tintados), el mismo que ya llevan el rol del perfil
+                            y el de la cabecera. El gris sólido de Ionic queda
+                            fuera de ese sistema — se lee como un badge de
+                            plantilla, no como una pieza de esta interfaz.
+
+                            Tinte PRIMARIO y no neutro porque es un dato vivo:
+                            cuántos sitios tienen tu cuenta abierta ahora
+                            mismo. El contraste lo garantiza el par de tokens
+                            (`--tint-primary` de fondo con `--tint-primary-fg`
+                            de texto), que la paleta redefine en oscuro y en
+                            alto contraste. */}
+                        <IonBadge className="chip-tint chip-tint--primary">
+                            {sesiones.length}
+                        </IonBadge>
                     </IonListHeader>
 
                     {/* Solo tiene sentido si hay algo más que cerrar además de
