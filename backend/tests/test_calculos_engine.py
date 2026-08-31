@@ -16,7 +16,7 @@ from app.calculos.engine import (
 )
 from app.calculos.parametros import eficiencia_panel
 from app.calculos.selector import (
-    paneles_compatibles, seleccionar_componentes, seleccionar_panel)
+    bombas_compatibles, equipo_que_cumple, paneles_compatibles)
 
 # Los del escenario neutro (calculos.parametro), para no repetirlos.
 NEUTRO = {
@@ -291,9 +291,6 @@ def test_no_tener_tienda_es_una_marca_y_nada_mas():
         _panel("ConTienda", 400, 3100.0, enlaces=VENDIDO),
     ]
     ctx = {"pfv_kwp": 1.0}
-    # Gana el barato aunque nadie lo surta: el precio es lo que se cotiza.
-    assert seleccionar_panel(paneles, ctx)["marca"] == "SinTienda"
-
     listados = paneles_compatibles(paneles, ctx)
     assert {p["marca"] for p in listados} == {"SinTienda", "ConTienda"}
     # Pero la falta de proveedor viaja con la opción, para que se advierta.
@@ -301,13 +298,25 @@ def test_no_tener_tienda_es_una_marca_y_nada_mas():
         "SinTienda": True, "ConTienda": False}
 
 
-def test_sin_precio_no_se_elige_aunque_tenga_tienda():
-    """Lo que de verdad excluye de la cotización: no tener precio."""
+def test_sin_precio_entra_en_la_lista_pero_no_en_la_cuenta():
+    """Un producto sin precio SÍ cumple; lo que no puede es cotizarse.
+
+    Antes se le excluía de la elección. Ya no hay elección, así que la
+    distinción se mueve a donde de verdad estaba: cumplir es técnico, y
+    tener precio es otra cosa. La lista lo enseña con su hueco y la
+    estimación lo cuenta aparte (`sin_precio`), en vez de tratarlo como si
+    costara cero.
+    """
     paneles = [
         _panel("SinPrecio", 400, None, enlaces=VENDIDO),
         _panel("ConPrecio", 400, 5000.0, enlaces=VENDIDO),
     ]
-    assert seleccionar_panel(paneles, {"pfv_kwp": 1.0})["marca"] == "ConPrecio"
+    listados = paneles_compatibles(paneles, {"pfv_kwp": 1.0})
+
+    assert {p["marca"] for p in listados} == {"SinPrecio", "ConPrecio"}
+    sin = next(p for p in listados if p["marca"] == "SinPrecio")
+    assert sin["costo_arreglo_mxn"] is None
+    assert sin["piezas"] == 3
 
 
 def test_sin_ninguna_tienda_el_sistema_no_se_queda_mudo():
@@ -317,7 +326,9 @@ def test_sin_ninguna_tienda_el_sistema_no_se_queda_mudo():
     una propuesta con una advertencia encima.
     """
     paneles = [_panel("Fantasma", 400, 1000.0, enlaces=[])]
-    assert seleccionar_panel(paneles, {"pfv_kwp": 1.0})["marca"] == "Fantasma"
+    listados = paneles_compatibles(paneles, {"pfv_kwp": 1.0})
+    assert [p["marca"] for p in listados] == ["Fantasma"]
+    assert listados[0]["sin_proveedor"] is True
 
 
 def test_un_enlace_dado_de_baja_no_cuenta_como_proveedor():
@@ -338,7 +349,8 @@ def test_sin_la_clave_enlaces_el_panel_pasa():
     Quien llame sin cargar los enlaces no debe quedarse sin candidatos.
     """
     paneles = [_panel("SinDatos", 400, 100.0)]
-    assert seleccionar_panel(paneles, {"pfv_kwp": 1.0})["marca"] == "SinDatos"
+    assert [p["marca"] for p in paneles_compatibles(paneles, {"pfv_kwp": 1.0})] \
+        == ["SinDatos"]
 
 
 def test_gana_el_arreglo_barato_no_el_modulo_barato():
@@ -351,17 +363,31 @@ def test_gana_el_arreglo_barato_no_el_modulo_barato():
     paneles = [_panel("ERDM", 310, 1837.70, enlaces=VENDIDO),
                _panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
     ctx = {"pfv_kwp": 2.382, "costo_montaje_por_panel_mxn": 1400.0}
+    por_marca = {p["marca"]: p for p in paneles_compatibles(paneles, ctx)}
 
-    assert seleccionar_panel(paneles, ctx)["marca"] == "TRINA"
-    # 8 x (1837.70 + 1400) = 25,901.60  contra  5 x (3102.99 + 1400) = 22,514.95
-    assert [p["marca"] for p in paneles_compatibles(paneles, ctx)] == ["TRINA", "ERDM"]
+    # El módulo más barato da el arreglo MÁS CARO, y ahora eso se ve en la
+    # lista en vez de decidirse por detrás. 8 x (1837.70 + 1400) = 25,901.60
+    # contra 5 x (3102.99 + 1400) = 22,514.95.
+    assert por_marca["ERDM"]["piezas"] == 8
+    assert por_marca["ERDM"]["costo_arreglo_mxn"] == 25_901.60
+    assert por_marca["TRINA"]["piezas"] == 5
+    assert por_marca["TRINA"]["costo_arreglo_mxn"] == 22_514.95
 
 
-def test_sin_costo_de_montaje_vuelve_el_criterio_de_antes():
-    """Las llamadas que no pasan el parámetro no deben cambiar de respuesta."""
-    paneles = [_panel("ERDM", 310, 1837.70, enlaces=VENDIDO),
-               _panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
-    assert seleccionar_panel(paneles, {"pfv_kwp": 2.382})["marca"] == "ERDM"
+def test_sin_costo_de_montaje_la_cuenta_es_solo_de_modulos():
+    """Sin el parámetro, el costo del arreglo es módulos y nada más."""
+    paneles = [_panel("ERDM", 310, 1837.70, enlaces=VENDIDO)]
+    p = paneles_compatibles(paneles, {"pfv_kwp": 2.382})[0]
+    assert p["costo_arreglo_mxn"] == round(8 * 1837.70, 2)
+
+
+def test_el_orden_de_la_lista_es_alfabetico():
+    """Ordenar por precio pone uno primero, y el primero se lee como el
+    elegido aunque nadie lo diga. El orden no debe decir nada de nadie."""
+    paneles = [_panel("Zeta", 400, 1000.0, enlaces=VENDIDO),
+               _panel("Alfa", 400, 9000.0, enlaces=VENDIDO)]
+    marcas = [p["marca"] for p in paneles_compatibles(paneles, {"pfv_kwp": 1.0})]
+    assert marcas == ["Alfa", "Zeta"]
 
 
 def test_la_bomba_se_elige_contra_el_arreglo_QUE_SE_MONTA():
@@ -371,33 +397,40 @@ def test_la_bomba_se_elige_contra_el_arreglo_QUE_SE_MONTA():
     requeridos, 2 x 400 W = 0.800 kWp instalados. Con 0.749 la bomba
     barata queda fuera por 51 W.
     """
-    from app.calculos.selector import seleccionar_componentes
     paneles = [_panel("ERDM", 400, 3021.35, enlaces=VENDIDO)]
     bombas = [
         {"marca": "KOLOSAL", "modelo": "KOLOS3-47-40-4", "activo": True,
          "fv_min_kwp": 0.80, "fv_max_kwp": 2.00, "carga_max_m": 45.0,
          "caudal_max_m3h": 2.76, "precio_mxn": 10436.98, "enlaces": VENDIDO},
-        {"marca": "GRUNDFOS", "modelo": "40 SQF 5", "activo": True,
-         "fv_min_kwp": 0.50, "fv_max_kwp": 2.50, "carga_max_m": 100.0,
-         "caudal_max_m3h": 9.09, "precio_mxn": 45630.00, "enlaces": VENDIDO},
     ]
-    r = seleccionar_componentes(
-        bombas=bombas, paneles=paneles, controladores=[],
-        potencia_hidraulica_w=500.0, potencia_fv_kwp=0.749,
-        carga_requerida_m=42.67, caudal_requerido_m3h=1.37,
-    )
-    assert r["num_paneles"] == 2                    # 2 x 400 W = 0.800 kWp
-    assert r["bomba"]["marca"] == "KOLOSAL"         # entra por los 800 W reales
+    ctx = {"pfv_kwp": 0.749, "carga_requerida_m": 42.67,
+           "caudal_requerido_m3h": 1.37}
+
+    # Contra la potencia REQUERIDA la KOLOSAL queda fuera por 51 W: su rango
+    # empieza en 0.80 y se le pregunta por 0.749.
+    assert bombas_compatibles(bombas, ctx) == []
+
+    # Pero el arreglo que de verdad se monta son 2 x 400 W = 0.800 kWp,
+    # porque los módulos vienen en piezas enteras. Preguntando por los
+    # arreglos POSIBLES, entra.
+    arreglos = [p["kwp_instalado"] for p in paneles_compatibles(paneles, ctx)]
+    assert arreglos == [0.8]
+    entran = bombas_compatibles(bombas, {**ctx, "arreglos_kwp": arreglos})
+    assert [b["marca"] for b in entran] == ["KOLOSAL"]
 
 
-def test_el_panel_y_la_bomba_se_eligen_juntos():
-    """El módulo más barato puede dar el sistema cinco veces más caro.
+def test_una_bomba_entra_si_ALGUN_arreglo_la_admite():
+    """El predicado que sustituyó a elegir la pareja.
 
-    Caso medido, 1600 m² de Valladolid, escenario del estudio: un arreglo
-    de 0.620 kWp solo cabe en una GRUNDFOS SQF de $45,630; uno de 1.010
-    cabe en una HYUNDAI de $2,682.
+    Caso medido, 1600 m² de Valladolid: con módulos de 310 W el arreglo da
+    0.620 kWp y sólo cabe una GRUNDFOS SQF; con los de 505 W da 1.010 kWp y
+    cabe una HYUNDAI. Antes se recorrían las parejas y ganaba la más barata
+    del conjunto, que es elegir.
+
+    Ahora entran LAS DOS, porque las dos cumplen con algún arreglo posible.
+    Cuál montar depende de qué módulo se compre, y esa decisión es del
+    agricultor, no del sistema.
     """
-    from app.calculos.selector import seleccionar_componentes
     paneles = [_panel("ERDM", 310, 1837.70, enlaces=VENDIDO),
                _panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
     bombas = [
@@ -408,16 +441,60 @@ def test_el_panel_y_la_bomba_se_eligen_juntos():
          "fv_min_kwp": 1.00, "fv_max_kwp": 1.50, "carga_max_m": 56.0,
          "caudal_max_m3h": 4.20, "precio_mxn": 2682.00, "enlaces": VENDIDO},
     ]
-    r = seleccionar_componentes(
+    r = equipo_que_cumple(
         bombas=bombas, paneles=paneles, controladores=[],
         potencia_hidraulica_w=400.0, potencia_fv_kwp=0.545,
         carga_requerida_m=42.63, caudal_requerido_m3h=1.06,
         costo_montaje_por_panel_mxn=900.0,
     )
-    # El TRINA cuesta más por módulo y aun así da el sistema barato.
-    assert r["panel"]["marca"] == "TRINA"
-    assert r["bomba"]["marca"] == "HYUNDAI"
-    assert r["costo_total_mxn"] < 20_000
+    assert [b["marca"] for b in r["cumplen"]["bombas"]] == ["GRUNDFOS", "HYUNDAI"]
+    # Y NADA de equipo elegido en la respuesta.
+    assert not {"bomba", "panel", "controlador", "num_paneles"} & set(r)
+
+
+def test_el_costo_es_la_mediana_no_el_mas_barato():
+    """La consecuencia de no elegir: el presupuesto sale del conjunto.
+
+    Con dos bombas de $2,682 y $45,630 el costo de la bomba es $24,156, el
+    punto medio. Ni el más barato (que sería seguir eligiendo) ni el
+    promedio de una muestra rota.
+    """
+    paneles = [_panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
+    bombas = [
+        {"marca": "GRUNDFOS", "modelo": "40 SQF 5", "activo": True,
+         "fv_min_kwp": 0.50, "fv_max_kwp": 2.50, "carga_max_m": 100.0,
+         "caudal_max_m3h": 9.09, "precio_mxn": 45630.00, "enlaces": VENDIDO},
+        {"marca": "HYUNDAI", "modelo": "HYWP500G", "activo": True,
+         "fv_min_kwp": 1.00, "fv_max_kwp": 1.50, "carga_max_m": 56.0,
+         "caudal_max_m3h": 4.20, "precio_mxn": 2682.00, "enlaces": VENDIDO},
+    ]
+    r = equipo_que_cumple(
+        bombas=bombas, paneles=paneles, controladores=[],
+        potencia_hidraulica_w=400.0, potencia_fv_kwp=0.545,
+        carga_requerida_m=42.63, caudal_requerido_m3h=1.06,
+    )
+    categoria = next(c for c in r["costo_estimado"]["categorias"]
+                     if c["etiqueta"] == "Bomba")
+    assert categoria["n"] == 2
+    assert categoria["mediana_mxn"] == 24_156.0
+    assert categoria["minimo_mxn"] == 2_682.0
+    assert categoria["maximo_mxn"] == 45_630.0
+
+
+def test_los_requisitos_publican_el_rango_completo():
+    """El tope va con el mínimo. Sin él no se puede comprobar por qué una
+    bomba que "alcanza de sobra" no aparece en la lista, y un criterio que
+    no se puede comprobar no sirve de criterio."""
+    r = equipo_que_cumple(
+        bombas=[], paneles=[], controladores=[],
+        potencia_hidraulica_w=400.0, potencia_fv_kwp=0.545,
+        carga_requerida_m=40.0, caudal_requerido_m3h=2.0,
+    )
+    req = r["requisitos"]
+    assert req["carga_min_m"] == 40.0
+    assert req["carga_max_m"] == 40.0 * req["holgura_maxima"]
+    assert req["caudal_min_m3h"] == 2.0
+    assert req["caudal_max_m3h"] == 2.0 * req["holgura_maxima"]
 
 
 # ─────────────────────────────────────────────────────────────
@@ -499,9 +576,18 @@ def test_el_aspersor_de_mas_alcance_puede_ser_el_peor():
              "modelo": "ASP-3/4BR"}
     r = distribucion([grande, chico], area_ha=0.5, separacion_cintas_m=0.75,
                      caudal_bomba_m3h=4.374, metodo_riego="aspersion")
-    assert r["emisor"]["modelo"] == "ASP-3/4BR"
-    assert r["costo_mxn"] < 512.50 * 24        # más barato que el grande
-    assert r["sectores"] < 15                  # y con menos sectores
+
+    # Los dos se enseñan, cada uno con SU cuenta: cuál conviene depende de
+    # si pesa más el precio o el número de sectores, y esa es una decisión
+    # del agricultor. Lo que el sistema aporta son las dos columnas.
+    por_modelo = {c["modelo"]: c for c in r["cumplen"]}
+    assert set(por_modelo) == {"ASP-1BR", "ASP-3/4BR"}
+    # El de MÁS alcance pide menos piezas y aun así sale más caro y con más
+    # sectores, porque también traga más agua. Era el hallazgo que antes
+    # quedaba enterrado en un `min(...)`; ahora se puede ver.
+    assert por_modelo["ASP-1BR"]["piezas"] < por_modelo["ASP-3/4BR"]["piezas"]
+    assert por_modelo["ASP-1BR"]["costo_total_mxn"] > por_modelo["ASP-3/4BR"]["costo_total_mxn"]
+    assert por_modelo["ASP-1BR"]["sectores"] > por_modelo["ASP-3/4BR"]["sectores"]
 
 
 def test_la_cinta_no_se_le_cobra_a_la_aspersion():
@@ -826,7 +912,7 @@ def test_el_override_por_cultivo_pondera_la_fraccion_mojada():
 
 
 def test_una_parcela_demasiado_grande_dice_por_que_no_hay_arreglo():
-    """Un `num_paneles` en blanco parece una falla; es un tope de diseño.
+    """Una lista de paneles vacía parece una falla; es un tope de diseño.
 
     La parcela 9 (10.4 ha) pide más kWp de los que caben en 16 módulos,
     así que ningún panel pasa la regla. Antes se devolvía None y nada
@@ -834,15 +920,14 @@ def test_una_parcela_demasiado_grande_dice_por_que_no_hay_arreglo():
     una decisión. Ahora viene el motivo con la cifra que lo explica.
     """
     paneles = [_panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
-    bombas = []
-    sel = seleccionar_componentes(
-        bombas=bombas, paneles=paneles, controladores=[],
+    sel = equipo_que_cumple(
+        bombas=[], paneles=paneles, controladores=[],
         potencia_hidraulica_w=9000.0,
         potencia_fv_kwp=20.0,          # 20 kWp / 0.505 kW = 40 módulos
         carga_requerida_m=32.0,
     )
 
-    assert sel["num_paneles"] is None
+    assert sel["cumplen"]["paneles"] == []
     codigos = {a["codigo"] for a in sel["avisos"]}
     assert "supera_tope_de_paneles" in codigos
 
@@ -856,12 +941,12 @@ def test_una_parcela_demasiado_grande_dice_por_que_no_hay_arreglo():
 def test_cuando_todo_cierra_no_hay_avisos():
     """La lista vacía es la señal de que la propuesta está completa."""
     paneles = [_panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
-    sel = seleccionar_componentes(
+    sel = equipo_que_cumple(
         bombas=[], paneles=paneles, controladores=[],
         potencia_hidraulica_w=300.0, potencia_fv_kwp=1.0,
         carga_requerida_m=30.0,
     )
-    assert sel["num_paneles"] == 2
+    assert sel["cumplen"]["paneles"][0]["piezas"] == 2
     # Sin bombas en el catálogo sí queda el aviso de bomba, pero no el
     # del arreglo: el arreglo cerró.
     assert {a["codigo"] for a in sel["avisos"]} == {"sin_bomba"}
@@ -909,25 +994,33 @@ def test_si_todas_sobran_se_enseñan_igual():
     assert len(bombas_compatibles(solo_sobradas, ctx)) == 2
 
 
-def test_no_se_listan_paneles_desproporcionados():
-    """Un panel de $45,521 no es alternativa a uno de $2,805.
+def test_un_panel_carisimo_se_lista_pero_no_mueve_la_mediana():
+    """Aquí había un filtro que lo escondía, y se quitó a propósito.
 
-    Es el caso real que había: el arreglo pasaba de $5,611 a $136,565
-    —veinticuatro veces— y el documento lo enseñaba como si fuera una
-    opción. Quien lo leía no podía saber si su sistema costaba 21 mil o
-    136 mil.
+    El JINKO de $45,521 lleva el arreglo de $5,611 a $136,565 — veinticuatro
+    veces—, y por eso se le excluía de la lista: hacía desconfiar del
+    documento entero.
 
-    Se compara el costo del CONJUNTO y no el unitario: es lo que se paga,
-    y un panel caro pero muy potente puede salir a cuenta si hacen falta
-    menos.
+    Pero era una exclusión POR PRECIO, y sacar del catálogo público de un
+    programa de gobierno a un fabricante por caro es exactamente el trato
+    desigual que hay que evitar. Ya no hace falta esconderlo: el costo sale
+    de la mediana, y a la mediana un producto caro no la mueve. Se lista,
+    se marca como atípico, y el presupuesto no se entera.
     """
+    from app.calculos.selector import estimar_costo
     ctx = {"pfv_kwp": 1.033, "costo_montaje_por_panel_mxn": 0.0}
-    barato = _panel("ETSOLAR", 550, 2805.67, enlaces=VENDIDO)
+    baratos = [_panel(f"ETSOLAR{i}", 550, 2805.67 + i, enlaces=VENDIDO)
+               for i in range(3)]
     absurdo = _panel("JINKO", 465, 45521.74, enlaces=VENDIDO)
 
-    listados = [p["marca"] for p in paneles_compatibles([barato, absurdo], ctx)]
-    assert "ETSOLAR" in listados
-    assert "JINKO" not in listados
+    listados = paneles_compatibles(baratos + [absurdo], ctx)
+    assert "JINKO" in [p["marca"] for p in listados]
+
+    categoria = estimar_costo({"paneles": listados})["categorias"][0]
+    assert categoria["n"] == 4
+    # La mediana se queda con los baratos; el caro sale señalado aparte.
+    assert categoria["mediana_mxn"] < 10_000
+    assert categoria["atipicos_mxn"] == [round(45521.74 * 3, 2)]
 
 
 def test_un_panel_sin_precio_no_se_esconde():

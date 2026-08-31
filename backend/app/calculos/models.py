@@ -21,10 +21,6 @@ class ProyectoDimensionamiento(db.Model):
         db.Index("ix_proyecto_usuario_id", "usuario_id"),
         db.Index("ix_proyecto_estado_proyecto", "estado_proyecto"),
         db.Index("ix_proyecto_deleted_at", "deleted_at"),
-        db.Index("ix_proyecto_bomba_id", "bomba_id"),
-        db.Index("ix_proyecto_panel_id", "panel_id"),
-        db.Index("ix_proyecto_controlador_id", "controlador_id"),
-        db.Index("ix_proyecto_controlador_id", "controlador_id"),
         {"schema": "calculos"},
     )
 
@@ -45,16 +41,25 @@ class ProyectoDimensionamiento(db.Model):
     potencia_hidraulica_w = db.Column(db.Numeric(8, 2), nullable=True)
     potencia_fv_kwp = db.Column(db.Numeric(6, 2), nullable=True)
     hsp_promedio = db.Column(db.Numeric(4, 2), nullable=True)
-    num_paneles = db.Column(db.SmallInteger, nullable=True)
-    bomba_id = db.Column(
-        db.Integer, db.ForeignKey("catalogo.bomba.id", ondelete="SET NULL"), nullable=True
-    )
-    panel_id = db.Column(
-        db.Integer, db.ForeignKey("catalogo.panel_solar.id", ondelete="SET NULL"), nullable=True
-    )
-    controlador_id = db.Column(
-        db.Integer, db.ForeignKey("catalogo.controlador.id", ondelete="SET NULL"), nullable=True
-    )
+    # ── Aquí vivían `num_paneles`, `bomba_id`, `panel_id` y
+    #    `controlador_id`: el equipo que el sistema elegía ──────────────
+    #
+    # Se borraron en la migración `sin_equipo_elegido`. SIMDES es una
+    # plataforma pública y guardar "para esta parcela, ESTA bomba" es dejar
+    # asentado que el Estado escogió la mercancía de un particular. Choca
+    # con el artículo 134 constitucional.
+    #
+    # `num_paneles` se fue por otra razón, además de la misma: no existe un
+    # número. Las piezas dependen de la potencia del módulo, así que la
+    # cifra sólo tenía sentido junto a un panel elegido.
+    #
+    # Lo que hay en su lugar: `requisitos` (lo que el sistema tiene que
+    # dar, que es lo único que el cálculo afirma) y la tabla
+    # `proyecto_producto` (todo lo que cumple, sin jerarquía).
+    requisitos = db.Column(JSONB, nullable=True)
+    # Mediana por categoría, su dispersión y el rango. Ver
+    # app/calculos/estimacion.py.
+    costo_estimado = db.Column(JSONB, nullable=True)
 
     calibre_cable_awg = db.Column(db.SmallInteger, nullable=True)
     costo_total_mxn = db.Column(db.Numeric(12, 2), nullable=True)
@@ -116,9 +121,9 @@ class ProyectoDimensionamiento(db.Model):
 
     parcela = db.relationship("Parcela")
     usuario = db.relationship("Usuario")
-    bomba = db.relationship("Bomba")
-    panel = db.relationship("PanelSolar")
-    controlador = db.relationship("Controlador")
+    productos = db.relationship(
+        "ProyectoProducto", back_populates="proyecto",
+        cascade="all, delete-orphan", lazy="selectin")
 
     resultados = db.relationship("ResultadoCalculo", back_populates="proyecto")
 
@@ -134,17 +139,131 @@ class ProyectoDimensionamiento(db.Model):
             "deficit_m3_dia": float(self.deficit_m3_dia) if self.deficit_m3_dia else None,
             "cdt_m": float(self.cdt_m) if self.cdt_m else None,
             "potencia_fv_kwp": float(self.potencia_fv_kwp) if self.potencia_fv_kwp else None,
-            "num_paneles": self.num_paneles,
-            "bomba": f"{self.bomba.marca} {self.bomba.modelo}" if self.bomba else None,
-            "panel": f"{self.panel.marca} {self.panel.modelo}" if self.panel else None,
+            "requisitos": self.requisitos,
+            "costo_estimado": self.costo_estimado,
+            # Cuántos productos del catálogo cumplen, por categoría. El
+            # detalle completo se pide aparte: una lista de proyectos no
+            # necesita cargar setenta productos por fila.
+            "cumplen_n": self.cuenta_por_categoria(),
             "hsp_promedio": float(self.hsp_promedio) if self.hsp_promedio else None,
             "costo_total_mxn": float(self.costo_total_mxn) if self.costo_total_mxn else None,
             "estado_proyecto": self.estado_proyecto,
             "created_at": self.created_at.isoformat(),
         }
 
+    def cuenta_por_categoria(self) -> dict:
+        """Cuántos productos cumplen en cada categoría.
+
+        Se cuenta en Python y no con un `group by` porque `productos` ya
+        viene cargado con `selectin`: pedir otra consulta por proyecto
+        multiplicaría las visitas a la base al listar.
+        """
+        cuenta: dict = {}
+        for p in self.productos:
+            cuenta[p.categoria] = cuenta.get(p.categoria, 0) + 1
+        return cuenta
+
     def __repr__(self):
         return f"<ProyectoDimensionamiento {self.id} {self.estado_proyecto}>"
+
+
+# ─────────────────────────────────────────────────────────────
+# calculos.proyecto_producto
+# ─────────────────────────────────────────────────────────────
+
+class ProyectoProducto(db.Model):
+    """Un producto del catálogo que CUMPLE con los requisitos de un proyecto.
+
+    Una fila por producto y categoría. Todos valen lo mismo: no hay columna
+    de orden ni bandera de "elegido", y es a propósito — en el momento en que
+    exista una, alguien la va a leer como una recomendación del Estado.
+
+    ── Por qué una tabla y no un JSON en el proyecto ───────────────────
+
+    Se guarda así, y no como una lista dentro de `ProyectoDimensionamiento`,
+    por tres cosas que un JSON no da:
+
+      · Se puede preguntar al revés. "¿En cuántos proyectos aparece este
+        producto?" es la consulta que hace falta el día que un fabricante
+        reclame, o que haya que avisar a quien tenga en su propuesta algo
+        que resultó defectuoso. Contra un JSON eso es recorrer la tabla
+        entera.
+      · La clave foránea es real. Borrar un producto del catálogo no puede
+        dejar proyectos apuntando al vacío; con `ondelete="SET NULL"` la
+        fila sobrevive con su instantánea de precio y deja de apuntar.
+      · El refresco del worker es barato: un `update` por producto en vez de
+        reescribir el JSON de cada proyecto que lo mencione.
+
+    ── Instantánea, no espejo ──────────────────────────────────────────
+
+    `precio_referencia_mxn` y `capturado_en` guardan lo que era cierto EL DÍA
+    del cálculo, y no se tocan nunca más. Es la diligencia razonable que pide
+    la Ley Federal de Responsabilidad Patrimonial del Estado, donde la
+    responsabilidad es objetiva y la carga de la prueba la lleva el Estado:
+    si alguien reclama, hay que poder enseñar con qué datos se calculó.
+
+    Los ENLACES de tienda, en cambio, se leen vivos del catálogo al mostrar.
+    Un enlace congelado manda al agricultor a una página que ya no existe o a
+    un precio que ya nadie cobra. Cuando la instantánea y el precio de hoy no
+    coinciden, la pantalla lo dice.
+    """
+    __tablename__ = "proyecto_producto"
+    __table_args__ = (
+        db.UniqueConstraint("proyecto_id", "categoria", "producto_id",
+                            name="uq_proyecto_producto"),
+        db.CheckConstraint(
+            "categoria IN ('bombas','paneles','controladores','conduccion',"
+            "'aspersores','goteo','estructura')",
+            name="ck_proyecto_producto_categoria",
+        ),
+        db.Index("ix_proyecto_producto_proyecto_id", "proyecto_id"),
+        # Para la pregunta al revés: en qué proyectos aparece un producto.
+        db.Index("ix_proyecto_producto_producto", "categoria", "producto_id"),
+        {"schema": "calculos"},
+    )
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    proyecto_id = db.Column(
+        db.BigInteger,
+        db.ForeignKey("calculos.proyecto_dimensionamiento.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    categoria = db.Column(db.String(20), nullable=False)
+    # Sin clave foránea a una tabla concreta: las siete categorías salen de
+    # cuatro tablas distintas (bomba, panel_solar, controlador y tuberia,
+    # que agrupa conducción, aspersores, goteo y estructura por su campo
+    # `material`). Una FK polimórfica no existe en Postgres, así que la
+    # integridad la mantiene el worker de catálogo al dar de baja.
+    producto_id = db.Column(db.Integer, nullable=False)
+    # Cuántas piezas de ESTE producto haría falta comprar. Depende del
+    # producto y no del proyecto: dos paneles de 550 W o tres de 400 W dan
+    # la misma potencia.
+    piezas = db.Column(db.Integer, nullable=True)
+    # Lo que costaría el sistema con este producto (piezas incluidas), tal
+    # como estaba el día del cálculo.
+    precio_referencia_mxn = db.Column(db.Numeric(12, 2), nullable=True)
+    capturado_en = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    proyecto = db.relationship("ProyectoDimensionamiento",
+                               back_populates="productos")
+
+    def to_dict(self) -> dict:
+        return {
+            "categoria": self.categoria,
+            "producto_id": self.producto_id,
+            "piezas": self.piezas,
+            "precio_referencia_mxn": (float(self.precio_referencia_mxn)
+                                      if self.precio_referencia_mxn is not None
+                                      else None),
+            "capturado_en": self.capturado_en.isoformat(),
+        }
+
+    def __repr__(self):
+        return f"<ProyectoProducto {self.categoria}:{self.producto_id}>"
 
 
 # ─────────────────────────────────────────────────────────────

@@ -98,6 +98,63 @@ def _materiales_de_riego(distribucion: dict) -> list[dict]:
     return salida
 
 
+# Qué precio de cada categoría se guardó en la instantánea.
+_PRECIO_GUARDADO = {
+    "paneles": "costo_arreglo_mxn",
+    "conduccion": "costo_total_mxn",
+    "aspersores": "costo_total_mxn",
+    "goteo": "costo_total_mxn",
+    "estructura": "costo_total_mxn",
+}
+
+
+def _asociar_productos(proyecto, cumplen: dict) -> None:
+    """Deja en el proyecto TODO lo que cumplió, sin jerarquía.
+
+    Se borra lo anterior y se vuelve a escribir: recalcular un proyecto
+    cambia los requisitos, así que lo que cumplía antes puede no cumplir
+    ahora, y dejar filas viejas mezcladas con nuevas daría una lista que no
+    corresponde a ningún cálculo.
+
+    El precio que se guarda es el que ENTRÓ en la estimación, que no
+    siempre es el del producto suelto: para paneles es el del arreglo
+    completo, y para cinta o tubería el de cubrir la parcela. Guardar el
+    unitario obligaría a rehacer la cuenta para explicar el total, y en esa
+    segunda cuenta es donde aparecen las discrepancias.
+    """
+    from app.calculos.models import ProyectoProducto
+
+    proyecto.productos.clear()
+    for categoria, productos in (cumplen or {}).items():
+        clave = _PRECIO_GUARDADO.get(categoria)
+        for prod in productos or []:
+            if prod.get("id") is None:
+                continue
+            precio = prod.get(clave) if clave else None
+            if precio is None:
+                precio = prod.get("precio_referencia_mxn", prod.get("precio_mxn"))
+            proyecto.productos.append(ProyectoProducto(
+                categoria=categoria,
+                producto_id=int(prod["id"]),
+                piezas=prod.get("piezas"),
+                precio_referencia_mxn=precio,
+            ))
+
+
+def _costos_por_partida(propuesta: dict) -> dict:
+    """El desglose que el documento enseña, partida por partida.
+
+    Cada renglón es la MEDIANA de su categoría, no el precio de un producto.
+    Sumadas dan el total; la incertidumbre no se suma así (ver
+    `estimacion.sumar`), por eso va aparte y no como una partida más.
+    """
+    estimado = propuesta.get("costo_estimado") or {}
+    partidas = {c.get("etiqueta"): c.get("mediana_mxn")
+                for c in estimado.get("categorias") or []}
+    partidas["total_mxn"] = estimado.get("total_mxn")
+    return partidas
+
+
 def _tope_de_proyectos(usuario_id, parcela_id):
     """`None` si cabe; si no, la respuesta 409 lista para devolver."""
     from app.data import MAX_PROYECTOS_POR_USUARIO
@@ -367,8 +424,10 @@ def dimensionar():
                 "potencia_fv_kwp": alterno["ingenieria"]["potencia_fv_kwp"],
                 "demanda_max_m3_dia": alterno["ingenieria"]["demanda_max_m3_dia"],
                 "cdt_calculada_m": alterno["hidraulica"]["cdt_calculada_m"],
-                "num_paneles": alterno["seleccion"].get("num_paneles"),
-                "costos": alterno["seleccion"].get("costos"),
+                # El costo del otro escenario, con su rango. Ya no hay
+                # "num_paneles" que comparar: la potencia es el requisito y
+                # las piezas dependen del módulo.
+                "costo_estimado": alterno["propuesta"].get("costo_estimado"),
             }
             escenario_alterno = alterno
         except Exception:
@@ -518,7 +577,7 @@ def guardar_proyecto():
                 description: Nombre opcional para el proyecto
               resultado:
                 type: object
-                description: Objeto retornado por /dimensionar (agronomia, ingenieria, hidraulica, seleccion)
+                description: Objeto retornado por /dimensionar (agronomia, ingenieria, hidraulica, propuesta)
     responses:
       '201':
         description: Proyecto almacenado
@@ -545,7 +604,7 @@ def guardar_proyecto():
     claims = get_jwt()
 
     parcela_id = data.get("parcela_id")
-    resultado = data.get("resultado") # El objeto 'seleccion' y 'agronomia' retornado por /dimensionar
+    resultado = data.get("resultado") # El objeto 'propuesta' y 'agronomia' retornado por /dimensionar
 
     if not all([parcela_id, resultado]):
         return jsonify({"error": "parcela_id y el resultado del cálculo son requeridos"}), 400
@@ -568,7 +627,7 @@ def guardar_proyecto():
 
     try:
         # Extraer datos del resultado para persistir
-        seleccion = resultado.get("seleccion", {})
+        propuesta = resultado.get("propuesta", {})
         ingenieria = resultado.get("ingenieria", {})
         hidraulica = resultado.get("hidraulica", {})
         agronomia = resultado.get("agronomia", {})
@@ -600,12 +659,11 @@ def guardar_proyecto():
             sum(r["hsp"] for r in agronomia.get("desglose_mensual", [])) / 12
             if agronomia.get("desglose_mensual") else 0
         )
-        proyecto.num_paneles = seleccion.get("num_paneles")
-        proyecto.bomba_id = seleccion.get("bomba", {}).get("id") if seleccion.get("bomba") else None
-        proyecto.panel_id = seleccion.get("panel", {}).get("id") if seleccion.get("panel") else None
-        proyecto.controlador_id = seleccion.get("controlador", {}).get("id") if seleccion.get("controlador") else None
-        proyecto.costo_total_mxn = seleccion.get("costo_total_mxn")
-        proyecto.costos = seleccion.get("costos")
+        proyecto.requisitos = propuesta.get("requisitos")
+        proyecto.costo_estimado = propuesta.get("costo_estimado")
+        proyecto.costo_total_mxn = propuesta.get("costo_total_mxn")
+        proyecto.costos = _costos_por_partida(propuesta)
+        _asociar_productos(proyecto, propuesta.get("cumplen") or {})
         # Las cantidades detrás de cada partida, para que el documento
         # pueda decir de qué se compone y no solo cuánto suma.
         cond = resultado.get("conduccion") or {}
@@ -618,9 +676,8 @@ def guardar_proyecto():
                 "tramos": cond.get("tramos"),
             },
             "estructura": {
-                "metros": estr.get("metros_comprados"),
-                "piezas": estr.get("piezas"),
-                "area_m2": estr.get("area_total_m2"),
+                "metros": estr.get("metros_necesarios"),
+                "origen": estr.get("origen_metros"),
             },
             "riego": _materiales_de_riego(dist),
             "sectores": dist.get("sectores"),
@@ -640,13 +697,8 @@ def guardar_proyecto():
         proyecto.comparacion = {
             "escenario": comp.get("escenario"),
             "potencia_fv_kwp": comp.get("potencia_fv_kwp"),
-            "num_paneles": comp.get("num_paneles"),
-            # El total viene DENTRO de `costos` (ver la construcción de
-            # `comparacion` más arriba), no suelto. Leerlo del sitio
-            # equivocado dejaba el costo del escenario alterno en null y el
-            # documento decía «Sin dato» justo en la cifra que sirve para
-            # contrastar — que es la única razón de que esa fila exista.
-            "costo_total_mxn": (comp.get("costos") or {}).get("total_mxn"),
+
+            "costo_total_mxn": (comp.get("costo_estimado") or {}).get("total_mxn"),
         } if comp else None
         proyecto.estado_proyecto = "calculado"
         db.session.flush()
@@ -808,7 +860,10 @@ def proyectos_sin_ver():
             "parcela_id": p.parcela_id,
             "nombre": p.nombre_proyecto,
             "creado_en": p.created_at.isoformat(),
-            "num_paneles": p.num_paneles,
+            # La potencia, no las piezas: cuántos módulos hacen falta
+            # depende de cuál se compre. Ver `requisitos` en el modelo.
+            "potencia_fv_kwp": (float(p.potencia_fv_kwp)
+                                if p.potencia_fv_kwp is not None else None),
             "costo_total_mxn": (float(p.costo_total_mxn)
                                 if p.costo_total_mxn is not None else None),
             # El estado del documento va pegado: sin esto la pantalla

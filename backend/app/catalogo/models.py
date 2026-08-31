@@ -952,7 +952,31 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
     """
     if enlaces is None:
         enlaces = enlaces_de(tipo_producto, producto_id)
-    precios = [e.precio_mxn for e in enlaces if e.precio_mxn is not None]
+
+    # ── Sólo lo que de verdad está en pesos ─────────────────────────────
+    #
+    # `precio_mxn` se llama así porque debería traer el equivalente en
+    # pesos, con `precio_original` y `tipo_cambio` guardando de dónde salió.
+    # Pero hay filas donde no se convirtió nada: el riel Aluminex NXT-RX-4200
+    # tiene `moneda='USD'`, `precio_mxn=36.00` y `tipo_cambio` vacío. Son 36
+    # DÓLARES metidos en la columna de pesos.
+    #
+    # Un riel de aluminio de 4.20 m a 36 pesos es imposible, y sumado a un
+    # presupuesto lo abarata en unos setecientos. Se colaba en silencio
+    # porque nadie mira el campo `moneda` al sumar.
+    #
+    # Un precio que no consta en pesos no es un precio barato: es un precio
+    # que no se puede usar. Se descarta, y quien lo pinte dirá "sin precio en
+    # pesos" en vez de un número falso. Convertirlo aquí con un tipo de
+    # cambio de hoy sería inventar un dato que nadie fijó y que además
+    # cambiaría cada día sin que el catálogo se hubiera tocado.
+    def _en_pesos(e) -> bool:
+        if e.precio_mxn is None:
+            return False
+        return (e.moneda or "MXN") == "MXN" or e.tipo_cambio is not None
+
+    enlaces_en_pesos = [e for e in enlaces if _en_pesos(e)]
+    precios = [e.precio_mxn for e in enlaces_en_pesos]
     # Solo descuentos VIGENTES: uno vencido no debe inflar el resumen
     # del producto ni pintarse como oferta en la lista del catálogo.
     con_descuento = [e for e in enlaces if e.descuento_vigente()]
@@ -968,10 +992,8 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
     # terminar la oferta el catálogo quedaba anunciando un precio que ya
     # nadie cobra. Con los dos números la lista puede decir "oferta: de
     # $7,653 a $6,026", que es la verdad completa.
-    enlace_barato = min(
-        (e for e in enlaces if e.precio_mxn is not None),
-        key=lambda e: e.precio_mxn, default=None,
-    )
+    enlace_barato = min(enlaces_en_pesos, key=lambda e: e.precio_mxn,
+                        default=None)
     lista_del_barato = (
         enlace_barato.precio_lista()
         if enlace_barato is not None and enlace_barato.descuento_vigente()
