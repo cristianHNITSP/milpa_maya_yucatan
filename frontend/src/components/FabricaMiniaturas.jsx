@@ -140,6 +140,40 @@ const FabricaMiniaturas = () => {
             setTimeout(tomarSiguiente, 0);
         };
 
+        // ── Encuadrar aquí mismo, justo antes de disparar ──────────────
+        //
+        // No como último recurso: SIEMPRE. El encuadre de MapView corre en
+        // cuanto el estilo es utilizable, que es ANTES del evento 'load' y
+        // por tanto antes de que se active el terreno — comprobado en el
+        // registro: encuadra a zoom 18.69 y el 'load' llega después. Y
+        // activar el relieve mueve la cámara, así que para cuando se toma la
+        // foto la vista ya no es la que se encuadró.
+        //
+        // Reencuadrar en el último instante es barato (`duration: 0`, no hay
+        // animación) y hace que la foto salga bien sin depender de en qué
+        // orden ocurrieron las cosas antes.
+        const encuadrarAhora = () => {
+            const vs = encargo?.parcela?.vertices;
+            if (!mapa || !(vs?.length >= 3)) return;
+            try {
+                const lngs = vs.map((v) => v[0]);
+                const lats = vs.map((v) => v[1]);
+                const mx = (Math.max(...lngs) - Math.min(...lngs)) * 0.12;
+                const my = (Math.max(...lats) - Math.min(...lats)) * 0.12;
+                const pitchPrevio = mapa.getPitch();
+                // A plomo para medir: con la cámara inclinada `fitBounds` se
+                // aleja muchísimo para meter la caja en el trapecio.
+                if (pitchPrevio > 0) mapa.setPitch(0);
+                mapa.fitBounds(
+                    [[Math.min(...lngs) - mx, Math.min(...lats) - my],
+                     [Math.max(...lngs) + mx, Math.max(...lats) + my]],
+                    { padding: 16, duration: 0, maxZoom: 20 },
+                );
+                if (pitchPrevio > 0) mapa.setPitch(pitchPrevio);
+                encuadradoRef.current = true;
+            } catch { /* si no se puede, se captura con lo que haya */ }
+        };
+
         const capturar = async (forzar = false) => {
             // Si el mapa ya está quieto pero la vegetación aún no ha
             // llegado, se aplaza: `onVegetacionLista` vuelve a llamar aquí.
@@ -173,6 +207,8 @@ const FabricaMiniaturas = () => {
                 // No es una espera a ciegas: son los dos cuadros que separan
                 // "hay datos" de "están en pantalla", y con `redraw()`
                 // después para forzar el pintado final.
+                // La cámara, a su sitio, justo antes de leer el lienzo.
+                encuadrarAhora();
                 if (!forzar) {
                     await new Promise((r) => {
                         requestAnimationFrame(() => requestAnimationFrame(r));
@@ -244,42 +280,10 @@ const FabricaMiniaturas = () => {
         } else {
             map.once('idle', alQuedarQuieto);
         }
-        // ── El último recurso: encuadrar aquí mismo ────────────────────
-        //
-        // El techo dispara la captura pase lo que pase, para que una tarjeta
-        // no se quede en gris para siempre. Pero si lo que faltó fue el
-        // ENCUADRE, esa foto sale desde donde estuviera la cámara —la
-        // parcela como un punto en medio de la costa— y encima se guarda en
-        // el caché como buena.
-        //
-        // Así que antes de rendirse se intenta encuadrar a mano, con los
-        // mismos vértices y el mismo margen. Es duplicar tres líneas de
-        // MapView, y vale la pena: no depende de que el efecto de allí haya
-        // corrido, que es justamente lo que falla.
+        // El plazo dispara la captura pase lo que pase, para que una tarjeta
+        // no se quede en gris para siempre. No hace falta encuadrar aquí: la
+        // propia captura lo hace justo antes de leer el lienzo.
         const techo = setTimeout(() => {
-            // Del ENCARGO, no de `vertices`: esa se declara más abajo y
-            // usarla aquí es leerla antes de existir — el mismo fallo que
-            // tumbó Mi Resumen, y esta vez lo cazó el linter.
-            const vs = encargo?.parcela?.vertices;
-            if (!encuadradoRef.current && mapa && vs?.length >= 3) {
-                try {
-                    const lngs = vs.map((v) => v[0]);
-                    const lats = vs.map((v) => v[1]);
-                    const mx = (Math.max(...lngs) - Math.min(...lngs)) * 0.12;
-                    const my = (Math.max(...lats) - Math.min(...lats)) * 0.12;
-                    const pitchPrevio = mapa.getPitch();
-                    // A plomo para medir, como hace MapView: con la cámara
-                    // inclinada `fitBounds` se aleja muchísimo.
-                    if (pitchPrevio > 0) mapa.setPitch(0);
-                    mapa.fitBounds(
-                        [[Math.min(...lngs) - mx, Math.min(...lats) - my],
-                         [Math.max(...lngs) + mx, Math.max(...lats) + my]],
-                        { padding: 16, duration: 0, maxZoom: 20 },
-                    );
-                    if (pitchPrevio > 0) mapa.setPitch(pitchPrevio);
-                    encuadradoRef.current = true;
-                } catch { /* si no se puede, se captura igual */ }
-            }
             capturar(true);
         }, MS_MAXIMO);
 
