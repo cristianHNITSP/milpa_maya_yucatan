@@ -59,3 +59,61 @@ def test_un_error_normal_no_lleva_bloqueo():
     """Sin `bloqueado_por` la lista de fallos no gana una clave en nulo."""
     exc = ErrorFila("Parcela no encontrada", 404)
     assert exc.bloqueado_por is None
+
+
+def test_un_documento_no_bloquea_el_borrado_de_su_proyecto(app, db):
+    """Se podía borrar el proyecto sólo tras borrar sus documentos.
+
+    Estaba al revés. El documento es lo que el agricultor SE LLEVÓ —lo
+    imprimió, se lo enseñó a alguien— y el proyecto es el cálculo que lo
+    produjo. Obligar a destruir el papel para poder tirar el borrador no
+    protegía nada, y además dejaba al usuario sin poder limpiar su lista.
+
+    Ahora el documento se queda huérfano: conserva su archivo, su título y su
+    peso, y se sigue descargando. Lo único que pierde es de dónde salió.
+    """
+    from sqlalchemy import text
+
+    from app.calculos.routes import _purgar_proyecto
+    from app.calculos.models import ProyectoDimensionamiento
+    from app.reportes.models import Reporte
+
+    with app.app_context():
+        fila = db.session.execute(text(
+            "SELECT id, usuario_id FROM calculos.proyecto_dimensionamiento "
+            "LIMIT 1")).first()
+        if fila is None:
+            import pytest
+            pytest.skip("no hay proyectos en la base de pruebas")
+        proyecto_id, usuario_id = fila
+
+        reporte = Reporte(proyecto_id=proyecto_id, usuario_id=usuario_id,
+                          tipo="propuesta", titulo="Documento de prueba",
+                          estado="listo", tamano_bytes=1234)
+        db.session.add(reporte)
+        db.session.execute(text(
+            "UPDATE calculos.proyecto_dimensionamiento SET deleted_at = now() "
+            "WHERE id = :i"), {"i": proyecto_id})
+        db.session.commit()
+        reporte_id = reporte.id
+
+        # Antes esto levantaba un ErrorFila 409.
+        _purgar_proyecto(proyecto_id, actor_id=usuario_id, actor_nivel=9)
+        db.session.commit()
+
+        assert db.session.get(ProyectoDimensionamiento, proyecto_id) is None
+
+        vivo = db.session.get(Reporte, reporte_id)
+        assert vivo is not None, "el documento tiene que sobrevivir"
+        assert vivo.proyecto_id is None, "y quedarse huérfano, no apuntar al vacío"
+        assert vivo.tamano_bytes == 1234, "con su archivo intacto"
+
+        # Y se sigue pudiendo pintar: la pantalla lee estos campos y con el
+        # proyecto ausente salían None en vez de reventar.
+        d = vivo.to_dict()
+        assert d["proyecto_id"] is None
+        assert d["parcela_id"] is None and d["parcela_nombre"] is None
+        assert d["titulo"] == "Documento de prueba"
+
+        db.session.delete(vivo)
+        db.session.commit()

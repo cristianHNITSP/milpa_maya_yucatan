@@ -30,6 +30,20 @@ const AvisoDocumento = ({ a, onRegenerado }) => {
         ?? a.proyecto
         ?? (a.parcela_id ? `Parcela ${a.parcela_id}` : null);
 
+    // ── El proyecto que lo generó ya no está ────────────────────────────
+    //
+    // Se puede borrar un proyecto conservando sus documentos: el documento es
+    // lo que el agricultor se llevó y el proyecto es el borrador que lo
+    // produjo (ver la migración `c9d4a1e70b53`). Cuando eso pasa, el
+    // documento se queda sin `proyecto_id`.
+    //
+    // Sigue descargándose: el archivo está en disco y es el mismo. Lo que no
+    // se puede es volver a generarlo, porque no hay con qué. Y hace falta
+    // DECIRLO: el botón de "Volver a generar" ya se escondía solo con la
+    // guarda de `proyecto_id`, pero desaparecer sin explicación se lee como
+    // que la pantalla está incompleta.
+    const huerfano = listo && a.proyecto_id == null;
+
     return (
         <article className={`aviso aviso--doc${a.leido ? ' aviso--leido' : ''}`}>
             <div className="aviso__cab">
@@ -65,6 +79,13 @@ const AvisoDocumento = ({ a, onRegenerado }) => {
                     {a.parcela_id != null && (
                         <span className="aviso__num">#{a.parcela_id}</span>
                     )}
+                </p>
+            )}
+
+            {huerfano && (
+                <p className="aviso__huerfano">
+                    El proyecto que generó este documento ya no existe. Se
+                    puede descargar, pero no volver a generar.
                 </p>
             )}
 

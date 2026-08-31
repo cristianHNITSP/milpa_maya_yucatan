@@ -282,6 +282,20 @@ html.md .aviso__ic {
     color: var(--text-strong);
 }
 
+/* El documento cuyo proyecto ya se borró. No es un error ni un fallo del
+   documento —se descarga igual, es el mismo archivo— así que va en tono de
+   nota, no de aviso: lo único que cambia es que no se puede rehacer, y el
+   botón de rehacerlo ya no está.
+
+   Se dice en vez de dejar que el botón desaparezca a secas: un botón que se
+   esfuma sin explicación se lee como que la pantalla está incompleta. */
+.aviso__huerfano {
+    margin: 0.3rem 0 0;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    color: var(--text-muted, var(--ion-color-medium));
+}
+
 /* El número de parcela: el que sirve para pedir ayuda. Se distingue por
    peso y color, sin caja ni símbolos de adorno (§3.1). */
 .aviso__num {
