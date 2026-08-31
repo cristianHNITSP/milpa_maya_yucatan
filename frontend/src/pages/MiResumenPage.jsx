@@ -1149,260 +1149,276 @@ const MiResumenPage = () => {
                 )}
 
                 {/* Proyecto: último proyecto calculado — detalle de dimensionamiento */}
-                {segmento === 'proyectos' && !verEliminadosProyectos && (
-                    cargando ? null : ultimoProyecto ? (
-                        <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Último proyecto calculado</IonLabel>
-                                <IonNote slot="end" style={{ paddingInlineEnd: 16 }}>
-                                    <IonChip color={estadoProyectoDbColor[ultimoProyecto.estado_proyecto] ?? 'medium'} outline>
-                                        <IonLabel>{estadoProyectoDbLabel[ultimoProyecto.estado_proyecto] ?? ultimoProyecto.estado_proyecto}</IonLabel>
-                                    </IonChip>
-                                </IonNote>
-                            </IonListHeader>
-                            <IonItem lines="full">
-                                <IonIcon slot="start" icon={leafOutline} color="success" />
-                                <IonLabel>
-                                    <h3 style={{ fontWeight: 600 }}>{ultimoProyecto.nombre_proyecto}</h3>
-                                    <IonNote>
-                                        {parcelaDelUltimo
-                                            ? (parcelaDelUltimo.municipio
-                                                ? `${parcelaDelUltimo.cultivo} en ${parcelaDelUltimo.municipio}`
-                                                : parcelaDelUltimo.cultivo)
-                                            : 'Parcela'}
-                                    </IonNote>
-                                </IonLabel>
-                                {/* AL proyecto, no solo hablar de él.
-                                    Esta pestaña enseñaba el dimensionamiento
-                                    —déficit, CDT, potencia, paneles— y no
-                                    llevaba a ninguna parte: para ver la
-                                    propuesta entera había que ir a Mis
-                                    Parcelas, encontrar la parcela entre las
-                                    demás y abrirla a mano. */}
-                                {parcelaDelUltimo && (
-                                    <IonButton
-                                        slot="end"
-                                        size="small"
-                                        fill="clear"
-                                        onClick={() => abrirProyecto(parcelaDelUltimo)}
-                                    >
-                                        Ver el dimensionamiento
-                                        <IonIcon slot="end" icon={chevronForwardOutline} />
-                                    </IonButton>
-                                )}
-                            </IonItem>
-                            <IonGrid className="ion-padding-horizontal">
-                                <IonRow>
-                                    <DatoProyecto
-                                        icon={waterOutline} color="primary" label="Déficit hídrico"
-                                        value={ultimoProyecto.deficit_m3_dia} unit="m³/día"
-                                        sinDato="No se pudo calcular el déficit hídrico de este proyecto"
-                                    />
-                                    <DatoProyecto
-                                        icon={layersOutline} color="medium" label="CDT"
-                                        value={ultimoProyecto.cdt_m} unit="m"
-                                        sinDato="No se pudo calcular la carga dinámica total"
-                                    />
-                                    <DatoProyecto
-                                        icon={flashOutline} color="warning" label="Potencia FV"
-                                        value={ultimoProyecto.potencia_fv_kwp} unit="kWp"
-                                        sinDato="No se pudo calcular la potencia fotovoltaica"
-                                    />
-                                    {/* Cuántos equipos del catálogo cumplen, no
-                                        cuál se eligió: el sistema ya no elige
-                                        ninguno. Ver
-                                        backend/app/calculos/selector.py. */}
-                                    <DatoProyecto
-                                        icon={gridOutline} color="primary" label="Paneles que cumplen"
-                                        value={ultimoProyecto.cumplen_n?.paneles}
-                                        sinDato="Ningún panel del catálogo calza con esta potencia"
-                                    />
-                                    <DatoProyecto
-                                        icon={hardwareChipOutline} color="medium" label="Bombas que cumplen"
-                                        value={ultimoProyecto.cumplen_n?.bombas}
-                                        sinDato="Ninguna bomba del catálogo calza con este proyecto"
-                                    />
-                                    <DatoProyecto
-                                        icon={cashOutline} color="success" label="Costo estimado"
-                                        value={ultimoProyecto.costo_total_mxn != null ? `$${ultimoProyecto.costo_total_mxn.toLocaleString('es-MX')} aprox.` : null}
-                                        sinDato="No hay equipo en el catálogo que cumpla, así que no hay costo que estimar"
-                                    />
-                                </IonRow>
-                            </IonGrid>
-                        </IonList>
-                    ) : (
-                        <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Último proyecto calculado</IonLabel>
-                            </IonListHeader>
-                            <ListaVacia
-                                icono={flashOutline}
-                                detalle="Abre una parcela en Mis Parcelas y dimensiónala."
-                                accion={{
-                                    texto: 'Ir a Mis Parcelas',
-                                    icono: chevronForwardOutline,
-                                    onClick: () => router.push('/Parcelas', 'forward'),
-                                }}
-                            >
-                                Aún no calculas ningún proyecto.
-                            </ListaVacia>
-                        </IonList>
-                    )
-                )}
+                {/* ── Las dos mitades de la pestaña, emparejadas ─────────
+                    El titular a la izquierda y la lista a la derecha, con
+                    una rejilla EXPLÍCITA y no dejándolas caer en las
+                    columnas de escritorio (`columns: 2` en desktop-nav.css).
+                    Ese reparto es por ALTURA: cuál queda arriba de cuál
+                    depende de cuánto mida cada una, no de que sean pareja, y
+                    con una lista larga el titular se descolgaba. Ya pasó una
+                    vez con proyectos y documentos, y se arregló igual.
 
-                {/* Clima: resumen climático del municipio (promedios históricos) */}
-                {/* ── La LISTA de proyectos calculados ────────────────────
-                    Vivía en "Reportes", junto a los documentos. Son cosas
-                    distintas: un proyecto es el CÁLCULO guardado y un
-                    documento es el ARCHIVO que el agricultor se lleva, y de
-                    un mismo proyecto puede haber varios. Tenerlos juntos
-                    obligaba a partir la pantalla en dos columnas estrechas y,
-                    peor, dejaba esta pestaña enseñando UN solo proyecto: ir
-                    "al proyecto" desde un aviso llevaba a una pantalla donde
-                    ese proyecto no aparecía salvo que fuera el último. */}
+                    `align-items: start` para que las dos arranquen en la
+                    misma línea. Y al ser un `div` a secas —ni IonList ni
+                    IonCard— hereda `column-span: all` de la regla genérica,
+                    así que ocupa el ancho entero y reparte por dentro. */}
                 {segmento === 'proyectos' && !verEliminadosProyectos && (
-                    cargando ? (
-                        <SkeletonList title="Proyectos calculados" rows={3} />
-                    ) : proyectos.length === 0 ? (
-                            <IonList inset>
-                                <IonListHeader>
-                                    <IonLabel>Proyectos calculados</IonLabel>
-                                    <IonButton onClick={() => setVerEliminadosProyectos(true)}>
-                                        <IonIcon slot="start" icon={eyeOffOutline} />
-                                        Eliminados
-                                    </IonButton>
-                                </IonListHeader>
-                                <IonItem lines="none">
-                                    <IonIcon slot="start" icon={documentTextOutline} color="medium" />
-                                    <IonLabel className="ion-text-wrap">Aún no tienes proyectos calculados.</IonLabel>
-                                </IonItem>
-                            </IonList>
-                        ) : (
-                            <>
-                            <IonList inset>
-                                <IonListHeader>
-                                    <IonLabel>Proyectos calculados</IonLabel>
-                                    {paginaProyectos.items.length > 0 && (
-                                        <IonButton onClick={() => selProyectos.alternarTodos(paginaProyectos.items.map((p) => p.id))}>
-                                            <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                            {selProyectos.cantidad === paginaProyectos.items.length ? 'Ninguno' : 'Todos'}
-                                        </IonButton>
-                                    )}
-                                    <IonButton onClick={() => setVerEliminadosProyectos(true)}>
-                                        <IonIcon slot="start" icon={eyeOffOutline} />
-                                        Eliminados
-                                    </IonButton>
-                                </IonListHeader>
-                                {paginaProyectos.items.map((p, i) => (
-                                    <IonItem
-                                        key={p.id}
-                                        className={`lq-enter${
-                                            String(p.id) === String(proyectoSenalado)
-                                                ? ' mr-senalado' : ''}`}
-                                        lines={i === proyectos.length - 1 ? 'none' : 'full'}
-                                        // Traerlo a la vista, y sólo al
-                                        // señalado. El `ref` se ejecuta
-                                        // cuando el renglón ya está en el
-                                        // DOM, que es la única forma de
-                                        // saber que existe: hacerlo desde
-                                        // el efecto que decide la página
-                                        // sería buscar un nodo que React
-                                        // todavía no ha pintado.
-                                        ref={(el) => {
-                                            if (el && String(p.id) === String(proyectoSenalado)) {
-                                                el.scrollIntoView({
-                                                    block: 'center',
-                                                    behavior: prefiereMenosMovimiento()
-                                                        ? 'auto' : 'smooth',
-                                                });
-                                            }
+                    <div className="mr-proyectos-columnas">
+                        <div>
+                            cargando ? null : ultimoProyecto ? (
+                                <IonList inset>
+                                    <IonListHeader>
+                                        <IonLabel>Último proyecto calculado</IonLabel>
+                                        <IonNote slot="end" style={{ paddingInlineEnd: 16 }}>
+                                            <IonChip color={estadoProyectoDbColor[ultimoProyecto.estado_proyecto] ?? 'medium'} outline>
+                                                <IonLabel>{estadoProyectoDbLabel[ultimoProyecto.estado_proyecto] ?? ultimoProyecto.estado_proyecto}</IonLabel>
+                                            </IonChip>
+                                        </IonNote>
+                                    </IonListHeader>
+                                    <IonItem lines="full">
+                                        <IonIcon slot="start" icon={leafOutline} color="success" />
+                                        <IonLabel>
+                                            <h3 style={{ fontWeight: 600 }}>{ultimoProyecto.nombre_proyecto}</h3>
+                                            <IonNote>
+                                                {parcelaDelUltimo
+                                                    ? (parcelaDelUltimo.municipio
+                                                        ? `${parcelaDelUltimo.cultivo} en ${parcelaDelUltimo.municipio}`
+                                                        : parcelaDelUltimo.cultivo)
+                                                    : 'Parcela'}
+                                            </IonNote>
+                                        </IonLabel>
+                                        {/* AL proyecto, no solo hablar de él.
+                                            Esta pestaña enseñaba el dimensionamiento
+                                            —déficit, CDT, potencia, paneles— y no
+                                            llevaba a ninguna parte: para ver la
+                                            propuesta entera había que ir a Mis
+                                            Parcelas, encontrar la parcela entre las
+                                            demás y abrirla a mano. */}
+                                        {parcelaDelUltimo && (
+                                            <IonButton
+                                                slot="end"
+                                                size="small"
+                                                fill="clear"
+                                                onClick={() => abrirProyecto(parcelaDelUltimo)}
+                                            >
+                                                Ver el dimensionamiento
+                                                <IonIcon slot="end" icon={chevronForwardOutline} />
+                                            </IonButton>
+                                        )}
+                                    </IonItem>
+                                    <IonGrid className="ion-padding-horizontal">
+                                        <IonRow>
+                                            <DatoProyecto
+                                                icon={waterOutline} color="primary" label="Déficit hídrico"
+                                                value={ultimoProyecto.deficit_m3_dia} unit="m³/día"
+                                                sinDato="No se pudo calcular el déficit hídrico de este proyecto"
+                                            />
+                                            <DatoProyecto
+                                                icon={layersOutline} color="medium" label="CDT"
+                                                value={ultimoProyecto.cdt_m} unit="m"
+                                                sinDato="No se pudo calcular la carga dinámica total"
+                                            />
+                                            <DatoProyecto
+                                                icon={flashOutline} color="warning" label="Potencia FV"
+                                                value={ultimoProyecto.potencia_fv_kwp} unit="kWp"
+                                                sinDato="No se pudo calcular la potencia fotovoltaica"
+                                            />
+                                            {/* Cuántos equipos del catálogo cumplen, no
+                                                cuál se eligió: el sistema ya no elige
+                                                ninguno. Ver
+                                                backend/app/calculos/selector.py. */}
+                                            <DatoProyecto
+                                                icon={gridOutline} color="primary" label="Paneles que cumplen"
+                                                value={ultimoProyecto.cumplen_n?.paneles}
+                                                sinDato="Ningún panel del catálogo calza con esta potencia"
+                                            />
+                                            <DatoProyecto
+                                                icon={hardwareChipOutline} color="medium" label="Bombas que cumplen"
+                                                value={ultimoProyecto.cumplen_n?.bombas}
+                                                sinDato="Ninguna bomba del catálogo calza con este proyecto"
+                                            />
+                                            <DatoProyecto
+                                                icon={cashOutline} color="success" label="Costo estimado"
+                                                value={ultimoProyecto.costo_total_mxn != null ? `$${ultimoProyecto.costo_total_mxn.toLocaleString('es-MX')} aprox.` : null}
+                                                sinDato="No hay equipo en el catálogo que cumpla, así que no hay costo que estimar"
+                                            />
+                                        </IonRow>
+                                    </IonGrid>
+                                </IonList>
+                            ) : (
+                                <IonList inset>
+                                    <IonListHeader>
+                                        <IonLabel>Último proyecto calculado</IonLabel>
+                                    </IonListHeader>
+                                    <ListaVacia
+                                        icono={flashOutline}
+                                        detalle="Abre una parcela en Mis Parcelas y dimensiónala."
+                                        accion={{
+                                            texto: 'Ir a Mis Parcelas',
+                                            icono: chevronForwardOutline,
+                                            onClick: () => router.push('/Parcelas', 'forward'),
                                         }}
                                     >
-                                        <IonCheckbox
-                                            slot="start"
-                                            checked={selProyectos.estaMarcado(p.id)}
-                                            onIonChange={() => selProyectos.alternar(p.id)}
-                                            aria-label={`Seleccionar ${p.nombre_proyecto}`}
+                                        Aún no calculas ningún proyecto.
+                                    </ListaVacia>
+                                </IonList>
+                            )
+                        </div>
+
+                        <div>
+                        {/* ── La LISTA de proyectos calculados ────────────────────
+                            Vivía en "Reportes", junto a los documentos. Son cosas
+                            distintas: un proyecto es el CÁLCULO guardado y un
+                            documento es el ARCHIVO que el agricultor se lleva, y de
+                            un mismo proyecto puede haber varios. Tenerlos juntos
+                            obligaba a partir la pantalla en dos columnas estrechas y,
+                            peor, dejaba esta pestaña enseñando UN solo proyecto: ir
+                            "al proyecto" desde un aviso llevaba a una pantalla donde
+                            ese proyecto no aparecía salvo que fuera el último. */}
+                            cargando ? (
+                                <SkeletonList title="Proyectos calculados" rows={3} />
+                            ) : proyectos.length === 0 ? (
+                                    <IonList inset>
+                                        <IonListHeader>
+                                            <IonLabel>Proyectos calculados</IonLabel>
+                                            <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                                <IonIcon slot="start" icon={eyeOffOutline} />
+                                                Eliminados
+                                            </IonButton>
+                                        </IonListHeader>
+                                        <IonItem lines="none">
+                                            <IonIcon slot="start" icon={documentTextOutline} color="medium" />
+                                            <IonLabel className="ion-text-wrap">Aún no tienes proyectos calculados.</IonLabel>
+                                        </IonItem>
+                                    </IonList>
+                                ) : (
+                                    <>
+                                    <IonList inset>
+                                        <IonListHeader>
+                                            <IonLabel>Proyectos calculados</IonLabel>
+                                            {paginaProyectos.items.length > 0 && (
+                                                <IonButton onClick={() => selProyectos.alternarTodos(paginaProyectos.items.map((p) => p.id))}>
+                                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                                    {selProyectos.cantidad === paginaProyectos.items.length ? 'Ninguno' : 'Todos'}
+                                                </IonButton>
+                                            )}
+                                            <IonButton onClick={() => setVerEliminadosProyectos(true)}>
+                                                <IonIcon slot="start" icon={eyeOffOutline} />
+                                                Eliminados
+                                            </IonButton>
+                                        </IonListHeader>
+                                        {paginaProyectos.items.map((p, i) => (
+                                            <IonItem
+                                                key={p.id}
+                                                className={`lq-enter${
+                                                    String(p.id) === String(proyectoSenalado)
+                                                        ? ' mr-senalado' : ''}`}
+                                                lines={i === proyectos.length - 1 ? 'none' : 'full'}
+                                                // Traerlo a la vista, y sólo al
+                                                // señalado. El `ref` se ejecuta
+                                                // cuando el renglón ya está en el
+                                                // DOM, que es la única forma de
+                                                // saber que existe: hacerlo desde
+                                                // el efecto que decide la página
+                                                // sería buscar un nodo que React
+                                                // todavía no ha pintado.
+                                                ref={(el) => {
+                                                    if (el && String(p.id) === String(proyectoSenalado)) {
+                                                        el.scrollIntoView({
+                                                            block: 'center',
+                                                            behavior: prefiereMenosMovimiento()
+                                                                ? 'auto' : 'smooth',
+                                                        });
+                                                    }
+                                                }}
+                                            >
+                                                <IonCheckbox
+                                                    slot="start"
+                                                    checked={selProyectos.estaMarcado(p.id)}
+                                                    onIonChange={() => selProyectos.alternar(p.id)}
+                                                    aria-label={`Seleccionar ${p.nombre_proyecto}`}
+                                                />
+                                                <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
+                                                {/* El nombre LLEVA al proyecto. Es lo
+                                                    que se toca por instinto, y hasta
+                                                    ahora no hacía nada: para ver el
+                                                    dimensionamiento había que ir a Mis
+                                                    Parcelas y buscar la parcela a mano.
+                                                    El botón de al lado hace lo mismo
+                                                    para quien no adivine que el
+                                                    renglón es pulsable. */}
+                                                <IonLabel
+                                                    className="mr-proyecto-abrir"
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    onClick={() => abrirProyectoPorId(p)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter' || e.key === ' ') {
+                                                            e.preventDefault();
+                                                            abrirProyectoPorId(p);
+                                                        }
+                                                    }}
+                                                >
+                                                    <h3>{p.nombre_proyecto}</h3>
+                                                    <IonNote>{relativo(p.created_at)}</IonNote>
+                                                </IonLabel>
+                                                <IonButton
+                                                    slot="end"
+                                                    fill="clear"
+                                                    className="mr-accion-icono mr-accion-icono--neutral"
+                                                    onClick={() => abrirProyectoPorId(p)}
+                                                    aria-label={`Ver el dimensionamiento de ${p.nombre_proyecto}`}
+                                                >
+                                                    <IonIcon slot="icon-only" icon={chevronForwardOutline} />
+                                                </IonButton>
+                                                <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
+                                                    <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
+                                                </IonChip>
+                                                <IonButton
+                                                    slot="end"
+                                                    fill="clear"
+                                                    className="mr-accion-icono mr-accion-icono--neutral"
+                                                    onClick={() => generarDocumento(p)}
+                                                    disabled={generando === p.id}
+                                                    aria-label={generando === p.id
+                                                        ? `Generando el documento de ${p.nombre_proyecto}`
+                                                        : `Generar documento de ${p.nombre_proyecto}`}
+                                                >
+                                                    {/* El botón se desactiva mientras dura la
+                                                        generación: sin eso, dos toques seguidos
+                                                        encolan dos tareas y salen dos PDF
+                                                        idénticos con distinta marca de tiempo.
+                                                        El reloj de arena GIRA (.mr-generando):
+                                                        un glifo distinto y quieto se leía como
+                                                        un icono roto, no como "está trabajando". */}
+                                                    <IonIcon
+                                                        slot="icon-only"
+                                                        icon={generando === p.id ? hourglassOutline : downloadOutline}
+                                                        className={generando === p.id ? 'mr-generando' : undefined}
+                                                    />
+                                                </IonButton>
+                                                <IonButton
+                                                    slot="end"
+                                                    fill="clear"
+                                                    color="danger"
+                                                    className="mr-accion-icono mr-accion-icono--danger"
+                                                    onClick={() => eliminarProyectoAccion(p)}
+                                                    aria-label={`Eliminar ${p.nombre_proyecto}`}
+                                                >
+                                                    <IonIcon slot="icon-only" icon={trashOutline} />
+                                                </IonButton>
+                                            </IonItem>
+                                        ))}
+                                        <Paginador
+                                            meta={paginaProyectos.meta}
+                                            onPagina={paginaProyectos.irAPagina}
+                                            etiqueta="proyectos"
                                         />
-                                        <IonIcon slot="start" icon={documentTextOutline} color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} />
-                                        {/* El nombre LLEVA al proyecto. Es lo
-                                            que se toca por instinto, y hasta
-                                            ahora no hacía nada: para ver el
-                                            dimensionamiento había que ir a Mis
-                                            Parcelas y buscar la parcela a mano.
-                                            El botón de al lado hace lo mismo
-                                            para quien no adivine que el
-                                            renglón es pulsable. */}
-                                        <IonLabel
-                                            className="mr-proyecto-abrir"
-                                            role="button"
-                                            tabIndex={0}
-                                            onClick={() => abrirProyectoPorId(p)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter' || e.key === ' ') {
-                                                    e.preventDefault();
-                                                    abrirProyectoPorId(p);
-                                                }
-                                            }}
-                                        >
-                                            <h3>{p.nombre_proyecto}</h3>
-                                            <IonNote>{relativo(p.created_at)}</IonNote>
-                                        </IonLabel>
-                                        <IonButton
-                                            slot="end"
-                                            fill="clear"
-                                            className="mr-accion-icono mr-accion-icono--neutral"
-                                            onClick={() => abrirProyectoPorId(p)}
-                                            aria-label={`Ver el dimensionamiento de ${p.nombre_proyecto}`}
-                                        >
-                                            <IonIcon slot="icon-only" icon={chevronForwardOutline} />
-                                        </IonButton>
-                                        <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
-                                            <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
-                                        </IonChip>
-                                        <IonButton
-                                            slot="end"
-                                            fill="clear"
-                                            className="mr-accion-icono mr-accion-icono--neutral"
-                                            onClick={() => generarDocumento(p)}
-                                            disabled={generando === p.id}
-                                            aria-label={generando === p.id
-                                                ? `Generando el documento de ${p.nombre_proyecto}`
-                                                : `Generar documento de ${p.nombre_proyecto}`}
-                                        >
-                                            {/* El botón se desactiva mientras dura la
-                                                generación: sin eso, dos toques seguidos
-                                                encolan dos tareas y salen dos PDF
-                                                idénticos con distinta marca de tiempo.
-                                                El reloj de arena GIRA (.mr-generando):
-                                                un glifo distinto y quieto se leía como
-                                                un icono roto, no como "está trabajando". */}
-                                            <IonIcon
-                                                slot="icon-only"
-                                                icon={generando === p.id ? hourglassOutline : downloadOutline}
-                                                className={generando === p.id ? 'mr-generando' : undefined}
-                                            />
-                                        </IonButton>
-                                        <IonButton
-                                            slot="end"
-                                            fill="clear"
-                                            color="danger"
-                                            className="mr-accion-icono mr-accion-icono--danger"
-                                            onClick={() => eliminarProyectoAccion(p)}
-                                            aria-label={`Eliminar ${p.nombre_proyecto}`}
-                                        >
-                                            <IonIcon slot="icon-only" icon={trashOutline} />
-                                        </IonButton>
-                                    </IonItem>
-                                ))}
-                                <Paginador
-                                    meta={paginaProyectos.meta}
-                                    onPagina={paginaProyectos.irAPagina}
-                                    etiqueta="proyectos"
-                                />
-                            </IonList>
-                            </>
-                        )
+                                    </IonList>
+                                    </>
+                                )
+                        </div>
+                    </div>
                 )}
 
                 {segmento === 'proyectos' && verEliminadosProyectos && (
@@ -1469,6 +1485,7 @@ const MiResumenPage = () => {
                     )
                 )}
 
+                {/* Clima: resumen climático del municipio (promedios históricos) */}
                 {segmento === 'clima' && (
                     <>
                     {cargandoClima ? (

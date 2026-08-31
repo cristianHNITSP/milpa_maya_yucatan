@@ -55,21 +55,34 @@
     animation: none;
 }
 
-/* ── Aquí vivía `.mr-reportes-columnas` ──────────────────────────────────
-   Una rejilla de dos columnas para poner "Proyectos calculados" junto a
-   "Documentos generados", con `align-items: start` para que las dos
-   arrancaran en la misma fila.
+/* ── Las dos mitades de la pestaña de Proyectos ──────────────────────────
+   El titular ("Último proyecto calculado") a la izquierda y la lista a la
+   derecha.
 
-   Se fue con los proyectos: ahora tienen su propia pestaña. Un proyecto es el
-   CÁLCULO y un documento es el ARCHIVO que se lleva el agricultor, y de un
-   mismo proyecto puede haber varios. Meterlos en la misma pantalla obligaba a
-   repartirla y dejaba a los dos estrechos; separados, cada uno usa el ancho
-   entero y las columnas de escritorio (`desktop-nav.css`) se encargan solas.
+   Hace falta una rejilla PROPIA y no vale con dejarlas caer en las columnas
+   de escritorio (`columns: 2` en desktop-nav.css): ese reparto es
+   multicolumna, pensado para listas de alto distinto que fluyen una detrás de
+   otra, y coloca por ALTURA. Con él, cuál queda arriba de cuál depende de
+   cuánto mida cada una y no de que sean pareja — con una lista larga el
+   titular se descuelga. Se reportó exactamente así cuando aquí convivían
+   proyectos y documentos.
 
-   Se deja escrito porque el reparto por columnas de escritorio ya provocó una
-   vez el defecto que esta regla arreglaba —dos listas hermanas que se
-   despegaban según cuánto midiera cada una— y conviene saber que si alguna
-   vez vuelven a juntarse dos listas emparejadas, ahí está el problema. */
+   Con Grid y `align-items: start` las dos arrancan en la misma línea sin
+   importar cuánto midan. Los cortes son los mismos que usa la app para
+   considerar "escritorio": ancho para que quepan dos columnas legibles, y
+   alto para no partir en dos una ventana apaisada y baja. */
+.mr-proyectos-columnas {
+    display: grid;
+    gap: 0;
+}
+
+@media (min-width: 62rem) and (min-height: 32rem) {
+    .mr-proyectos-columnas {
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+        align-items: start;
+    }
+}
 
 /* ── Barra(s) de selección masiva, de verdad flotantes ────────────────────
    Antes vivía DENTRO del contenido con `position: sticky; bottom: 0`, que
