@@ -1515,6 +1515,9 @@ const MapView = ({
     // La pausa se lee desde manejadores que viven fuera de React (eventos de
     // MapLibre, temporizadores), así que hace falta el valor de AHORA y no el
     // que hubiera cuando se registraron.
+    // Para poder remuestrear la vegetación desde fuera de su efecto. Lo usa
+    // el despertar de la pausa.
+    const remuestrearRef = useRef(null);
     const enPausaRef = useRef(enPausa);
     useEffect(() => { enPausaRef.current = enPausa; }, [enPausa]);
 
@@ -2336,6 +2339,12 @@ const MapView = ({
             reboteTerreno = setTimeout(() => { if (!cancelado) remuestrear(); }, 250);
         };
 
+        // Se guarda DESPUÉS de declararla, para poder pedirla desde fuera de
+        // este efecto —al despertar de una pausa, sin esperar a que la cámara
+        // se mueva—. Antes de la declaración funcionaría por cierre, pero es
+        // el patrón que ya se ha colado dos veces en este proyecto.
+        remuestrearRef.current = () => remuestrear();
+
         remuestrear();
         map.on('moveend', alMoveend);
         map.on('terrain', alCambiarTerreno);
@@ -2348,6 +2357,7 @@ const MapView = ({
             map.off('moveend', alMoveend);
             map.off('terrain', alCambiarTerreno);
             map.off('sourcedata', alLlegarDatos);
+            remuestrearRef.current = null;
         };
     }, [modo3D, mostrarDosel]);
 
@@ -3823,6 +3833,14 @@ const MapView = ({
         if (!mapaVivo(map)) return;
         map.resize();
         map.triggerRepaint();
+        // Y se REMUESTREA a mano.
+        //
+        // `resize()` solo dispara el camino normal si el contenedor cambió
+        // de tamaño, y al abrir un modal que ya estaba montado normalmente
+        // no cambia: nadie volvía a colocar la vegetación y el terreno salía
+        // pelado hasta que el usuario movía la cámara. Se reportó como "los
+        // árboles no cargan hasta que interactúo".
+        remuestrearRef.current?.();
     }, [enPausa]);
 
     // Los sprites viven mientras viva el mapa. Ver la nota de arriba.
