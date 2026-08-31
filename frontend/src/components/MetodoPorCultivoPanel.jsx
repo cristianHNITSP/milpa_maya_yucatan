@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import {
     IonList, IonListHeader, IonLabel, IonItem, IonNote, IonIcon,
     IonButton, IonSpinner, IonSelect, IonSelectOption,
@@ -48,7 +48,11 @@ import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
  * Sin sugerencia en el catálogo (NULL) no se dice nada: inventar una
  * recomendación agronómica sería peor que callar.
  */
-const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado, asentado = false }) => {
+// `forwardRef` por lo mismo que RiegoMedidoPanel: el pie del modal guarda
+// este panel sin que tenga que empujar su estado hacia arriba.
+const MetodoPorCultivoPanel = forwardRef(({
+    parcela, avisos = [], onGuardado, asentado = false, conPie = false,
+}, ref) => {
     // Ver components/AjusteAsentado.jsx.
     const [abierto, setAbierto] = useState(false);
     const [metodosRiego, setMetodosRiego] = useState(
@@ -83,28 +87,6 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado, asentado = fa
     // Sin mecates repartidos no hay cultivos a los que asignarles nada, pero
     // DESAPARECER es peor que estar vacío: la sección era invisible y no
     // había forma de enterarse de que el riego mixto existe ni de qué hace
-    // falta para poder usarlo. Se queda, y dice qué falta.
-    if (!cultivos.length) {
-        return (
-            <IonList inset>
-                <IonListHeader>
-                    <IonLabel>Riego por cultivo</IonLabel>
-                </IonListHeader>
-                <IonItem lines="none">
-                    <IonIcon slot="start" icon={waterOutline} color="medium" />
-                    <IonLabel className="ion-text-wrap">
-                        <p>Toda la parcela se riega por {nombreMetodoParcela}.</p>
-                        <IonNote>
-                            Para regar cada cultivo distinto —por ejemplo el maíz
-                            por aspersión y la calabaza por goteo— primero hay
-                            que repartir los mecates: edita la parcela y pinta
-                            qué se siembra en cada uno.
-                        </IonNote>
-                    </IonLabel>
-                </IonItem>
-            </IonList>
-        );
-    }
 
     const hayCambio = cultivos.some((c) => {
         const antes = guardadoActual[String(c.cultivo_id)]?.metodo_riego_id ?? null;
@@ -148,6 +130,17 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado, asentado = fa
 
     const bloqueado = asentado && !abierto;
 
+    // El estado vacío va DESPUÉS de los hooks: salir antes deja de llamarlos
+    // en ese render, y React exige que sean siempre los mismos y en el mismo
+    // orden. Lo cazó el linter al añadir `useImperativeHandle`.
+    //
+    // Lo que el pie del modal puede pedirle. Ver RiegoMedidoPanel.
+    useImperativeHandle(ref, () => ({
+        nombre: 'Riego por cultivo',
+        hayQueGuardar: !bloqueado && hayCambio,
+        guardar,
+    }), [bloqueado, hayCambio, porCultivo]);
+
     // Lo decidido, en una frase. Bloquear un campo sin decir qué valor tiene
     // dentro solo estorba: hay que poder leerlo sin desbloquear nada.
     const resumenElegido = esMixta
@@ -157,6 +150,29 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado, asentado = fa
                     .toLowerCase())
             .join('. ')
         : `Todo por ${nombreMetodoParcela}`;
+
+    // falta para poder usarlo. Se queda, y dice qué falta.
+    if (!cultivos.length) {
+        return (
+            <IonList inset>
+                <IonListHeader>
+                    <IonLabel>Riego por cultivo</IonLabel>
+                </IonListHeader>
+                <IonItem lines="none">
+                    <IonIcon slot="start" icon={waterOutline} color="medium" />
+                    <IonLabel className="ion-text-wrap">
+                        <p>Toda la parcela se riega por {nombreMetodoParcela}.</p>
+                        <IonNote>
+                            Para regar cada cultivo distinto —por ejemplo el maíz
+                            por aspersión y la calabaza por goteo— primero hay
+                            que repartir los mecates: edita la parcela y pinta
+                            qué se siembra en cada uno.
+                        </IonNote>
+                    </IonLabel>
+                </IonItem>
+            </IonList>
+        );
+    }
 
     return (
         <IonList inset>
@@ -256,7 +272,8 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado, asentado = fa
                 </IonItem>
             )}
 
-            {!bloqueado && (
+            {/* Sin botón propio cuando hay pie. Ver RiegoMedidoPanel. */}
+            {!bloqueado && !conPie && (
                 <IonItem lines="none">
                     <IonButton
                         slot="end"
@@ -270,6 +287,8 @@ const MetodoPorCultivoPanel = ({ parcela, avisos = [], onGuardado, asentado = fa
             )}
         </IonList>
     );
-};
+});
+
+MetodoPorCultivoPanel.displayName = 'MetodoPorCultivoPanel';
 
 export default MetodoPorCultivoPanel;

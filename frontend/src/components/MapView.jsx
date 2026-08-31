@@ -1742,7 +1742,15 @@ const MapView = ({
             // ya aparecía por encima de él) — así este queda el más visible
             // de la columna, tal como se pidió.
             map.addControl(new RasterCapaControl(() => onAbrirCapasRef.current?.()), 'bottom-right');
-            }
+
+            // El buscador, DENTRO del juego completo.
+            //
+            // Estaba fuera del `if`, así que se añadía también a los
+            // mini-mapas: buscar un lugar no tiene sentido en un recuadro
+            // que ya enseña UNA parcela encuadrada. Se pidió explícitamente
+            // que ahí solo hubiera zoom, ángulo y capa base, y aun así
+            // seguía saliendo — porque el `if` cerraba una línea antes.
+            //
             // El buscador se agrega ÚLTIMO de todos: es la acción nueva y la
             // que más se va a usar de entrada, así que queda arriba del todo
             // de la columna — mismo razonamiento que el comentario de arriba.
@@ -1772,6 +1780,7 @@ const MapView = ({
             buscadorCtrlRef.current = new BuscadorControl(() => onAbrirBuscadorRef.current?.());
             esquinaBuscadorRef.current = esArmazonAncho() ? 'top-left' : 'bottom-right';
             map.addControl(buscadorCtrlRef.current, esquinaBuscadorRef.current);
+            }
         }
 
         // Agrega (o vuelve a agregar) las capas custom de Three.js. Aparte
