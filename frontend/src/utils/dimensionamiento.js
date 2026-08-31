@@ -152,7 +152,86 @@ export function resultadoAPropuesta(resultado) {
         // costo pero morían en el backend, así que la pantalla enseñaba un
         // total con cuatro renglones que no se podían ver.
         cumplen: propuesta?.cumplen ?? {},
+        // CUÁNTO de cada cosa. La lista dice QUÉ productos sirven, y eso no
+        // basta: "Tubería, 4 productos" no responde a "¿cuántos metros de
+        // zanja tengo que abrir?". Estos números salen del cálculo, no del
+        // catálogo, y no dependen de qué producto se compre.
+        materiales: materialesDe(resultado),
     };
+}
+
+/** Las cantidades del sistema, en las unidades en que se compran.
+ *
+ * Cada renglón dice cuánto hace falta y de dónde sale ese número, porque una
+ * cifra sin su porqué no se puede comprobar ni discutir: "9 aspersores" es un
+ * dato, "9 aspersores, uno cada 13.8 m para que los chorros se encimen" es
+ * algo que el agricultor puede contrastar con su terreno.
+ *
+ * Sale de `conduccion`, `distribucion` y `estructura`, que el backend ya
+ * mandaba y aquí se tiraban: no había ni una referencia a los tres en toda la
+ * pantalla, así que el total sumaba renglones que no se podían ver.
+ */
+function materialesDe(resultado) {
+    const cond = resultado?.conduccion ?? null;
+    const dist = resultado?.distribucion ?? null;
+    const estr = resultado?.estructura ?? null;
+    const filas = [];
+
+    if (cond?.metros_comprados) {
+        filas.push({
+            clave: 'conduccion',
+            que: 'Tubería del pozo a la parcela',
+            cuanto: `${cond.metros_comprados} m`,
+            porque: cond.diametro_interior_mm
+                ? `${cond.tramos} tramos de ${Math.round(cond.diametro_interior_mm)} mm `
+                  + 'para que el agua no vaya demasiado rápido'
+                : `${cond.tramos} tramos`,
+        });
+    }
+
+    // La distribución llega en tres formas: goteo, aspersión, o las dos
+    // (`partes`) cuando la parcela se riega mezclada. Se recorren todas.
+    const partes = dist?.partes ?? (dist?.metodo ? { [dist.metodo]: dist } : {});
+    for (const [metodo, parte] of Object.entries(partes)) {
+        if (!parte) continue;
+        if (metodo === 'aspersion' && parte.piezas) {
+            filas.push({
+                clave: 'aspersores',
+                que: 'Aspersores',
+                cuanto: `${parte.piezas} piezas`,
+                porque: `uno cada ${parte.marco_m} m en cuadro, para que los `
+                        + 'chorros se encimen y no queden zonas secas',
+            });
+        }
+        if (metodo === 'goteo' && parte.metros_necesarios) {
+            filas.push({
+                clave: 'goteo',
+                que: 'Cinta de goteo',
+                cuanto: `${Math.round(parte.metros_necesarios)} m`,
+                porque: `una línea cada ${parte.separacion_cintas_m} m sobre lo sembrado`,
+            });
+        }
+        if (parte.sectores > 1) {
+            filas.push({
+                clave: `sectores-${metodo}`,
+                que: 'Turnos de riego',
+                cuanto: `${parte.sectores} turnos`,
+                porque: 'la bomba no da para abrir todo a la vez, así que se '
+                        + 'riega por partes',
+            });
+        }
+    }
+
+    if (estr?.metros_necesarios) {
+        filas.push({
+            clave: 'estructura',
+            que: 'Riel para los paneles',
+            cuanto: `${estr.metros_necesarios} m`,
+            porque: `${estr.rieles_por_fila} rieles por fila a lo ancho de cada `
+                    + 'panel. Varía algo según el módulo que se monte',
+        });
+    }
+    return filas;
 }
 
 /** Las categorías en el orden en que se enseñan, con su nombre.

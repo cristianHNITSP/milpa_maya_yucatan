@@ -21,16 +21,45 @@
        mientras se mira el segundo. Prefiero dos cuadros chicos lado a lado que
        dos grandes que no se puedan comparar. */
     grid-template-columns: 1fr 1fr;
-    gap: 0.75rem;
-    margin: 0.75rem 1rem 0;
+    gap: 0;
+    /* ── A SANGRE, no metido dentro del padding del paso ──────────────────
+       Este bloque vive dentro de un contenedor `.ion-padding` (16px por
+       lado, el propio de Ionic). Con el margen normal, cada uno de los dos
+       cuadros se quedaba con menos de la mitad del ancho de un teléfono
+       MENOS ese padding por los dos lados — un sello diminuto en medio de
+       la pantalla, con dos tarjetas con borde y radio propios que además no
+       se parecían a nada más de la pantalla (el mapa, las listas nativas).
+       Reportado tal cual: "parece otra tipo de UI... se ve mal cortado".
+
+       El margen horizontal NEGATIVO cancela exactamente ese padding —
+       `var(--ion-padding, 16px)` es la MISMA variable que usa la clase
+       `.ion-padding` para ponerlo, así que se anula con el número exacto,
+       no con uno inventado a ojo. El resultado es una franja panorámica
+       que ocupa el ancho real de la pantalla, y se reparte sola según la
+       resolución porque sigue siendo una grid de `1fr 1fr`. */
+    margin: 0.75rem calc(var(--ion-padding, 16px) * -1) 0;
 }
 
+/* ── Franja plana, no tarjeta ─────────────────────────────────────────────
+   Antes cada panel llevaba su propio borde, radio y superficie —el
+   vocabulario de una CARD— flotando dentro de la pantalla del paso, que ya
+   tiene el mapa (sin card) y las listas nativas (sin card) alrededor. Dos
+   cuadros con marco propio se leían como un componente prestado de otra
+   parte de la app, no como parte de esta pantalla.
+
+   Sin borde ni radio, apoyado en la superficie de siempre y separado del
+   panel vecino por un hairline real (mismo recurso que usa el resto de la
+   app para dividir dos zonas del mismo bloque — nunca un margen que
+   rompa la franja), pasa a leerse como una sola pieza partida en dos
+   mitades comparables, no como dos tarjetas sueltas. */
 .dr-panel {
     margin: 0;
-    padding: 0.6rem;
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-md, 0.75rem);
+    padding: 0.75rem var(--ion-padding, 16px);
     background: var(--surface-solid);
+}
+
+.dr-panel + .dr-panel {
+    border-inline-start: 1px solid var(--border-light);
 }
 
 /* El método que lleva esta parcela. Se marca con la superficie, no con un
@@ -39,7 +68,6 @@
    nativo. */
 .dr-panel--activo {
     background: var(--id-toque, var(--surface-sunken));
-    border-color: var(--ion-color-primary);
 }
 
 .dr-svg {
@@ -125,7 +153,13 @@
 
 /* Con sitio de sobra, los cuadros no crecen sin freno: pasado cierto tamaño
    dejan de ser un esquema y pasan a ser una ilustración, y el texto de al lado
-   se queda diminuto en comparación. */
+   se queda diminuto en comparación.
+
+   `margin-inline: auto` no solo centra: CANCELA el margen negativo de más
+   arriba (mismo selector `.dr`, misma propiedad — gana esta por venir
+   después en la hoja). La sangría panorámica es cosa de pantalla angosta,
+   donde el `ion-padding` del paso se comía la mitad del ancho; con sitio de
+   sobra no hace falta pedir prestado el borde de la pantalla. */
 @media (min-width: 48rem) {
     .dr {
         max-width: 34rem;

@@ -109,6 +109,100 @@ function precioDeOpcion(categoria, producto) {
     return producto.precio_referencia_mxn ?? producto.precio_mxn ?? null;
 }
 
+/** Qué entrega cada producto, en una línea.
+ *
+ * Sin esto, la lista era una columna de nombres y otra de precios, y un
+ * renglón de $45,630 al lado de otro de $2,682 no se podía juzgar: no había
+ * forma de saber qué da el caro que no dé el barato. Reportado tal cual —
+ * "salen piezas sumamente caras, pero no dicen qué entregan".
+ *
+ * Se enseña lo que DECIDE en cada categoría, no la ficha entera:
+ *
+ *   · una bomba se escoge por cuánta agua mueve y a qué altura;
+ *   · un panel por sus watts, que además fijan cuántos hacen falta;
+ *   · un controlador por los voltajes, que tienen que casar con el arreglo
+ *     por un lado y con la bomba por el otro;
+ *   · una tubería por su diámetro;
+ *   · un aspersor por su alcance, que es lo que fija el marco;
+ *   · un riel por lo que mide cada tramo.
+ *
+ * Un campo vacío se omite en vez de salir como "Sin dato": aquí lo que
+ * informa es lo que hay, y una fila llena de huecos se lee como catálogo
+ * roto. Si no queda ninguno, no se pinta la línea.
+ */
+const FICHA_POR_CATEGORIA = {
+    bombas: (x) => [
+        x.caudal_max_m3h != null && `${x.caudal_max_m3h} m³/h`,
+        x.carga_max_m != null && `hasta ${x.carga_max_m} m de altura`,
+        x.profundidad_max_m != null && `pozo de ${x.profundidad_max_m} m`,
+        x.tipo_bomba,
+    ],
+    paneles: (x) => [
+        x.potencia_w != null && `${x.potencia_w} W`,
+        x.eficiencia_pct != null && `${x.eficiencia_pct} % de rendimiento`,
+        x.tipo_celda,
+    ],
+    controladores: (x) => [
+        x.tipo && x.tipo.toUpperCase(),
+        x.voltaje_entrada_v && `entrada ${x.voltaje_entrada_v}`,
+        x.voltaje_salida_v && `salida ${x.voltaje_salida_v}`,
+    ],
+    conduccion: (x) => [
+        x.diametro_nominal_pulg != null && `${x.diametro_nominal_pulg}"`,
+        x.longitud_tramo_m != null && `tramos de ${x.longitud_tramo_m} m`,
+        x.clase_presion,
+    ],
+    aspersores: (x) => [
+        x.alcance_m != null && `alcance ${x.alcance_m} m`,
+        x.caudal_lph != null && `${x.caudal_lph} litros por hora`,
+        x.marco_m != null && `marco de ${x.marco_m} m`,
+    ],
+    goteo: (x) => [
+        x.longitud_tramo_m != null && `rollos de ${x.longitud_tramo_m} m`,
+        x.caudal_lph != null && `${x.caudal_lph} litros por hora`,
+    ],
+    estructura: (x) => [
+        x.longitud_tramo_m != null && `tramos de ${x.longitud_tramo_m} m`,
+        x.material === 'estructura' ? null : x.material,
+    ],
+};
+
+function fichaDe(categoria, producto) {
+    const partes = (FICHA_POR_CATEGORIA[categoria]?.(producto) ?? [])
+        .filter(Boolean);
+    return partes.length ? partes.join(', ') : null;
+}
+
+/** Cuántas unidades de ESTE producto, dicho en su unidad de compra.
+ *
+ * "3 piezas" vale para un panel o un aspersor; para una tubería lo que
+ * importa son los METROS, y para un rollo de cinta también. El backend manda
+ * las dos cosas (`piezas` y `metros_comprados`) porque la cuenta se hace en
+ * tramos enteros pero se compra por metro.
+ */
+function cantidadDe(categoria, producto) {
+    if (['conduccion', 'goteo', 'estructura'].includes(categoria)
+        && producto.metros_comprados) {
+        return `${producto.metros_comprados} m`;
+    }
+    if (producto.piezas > 1) return `${producto.piezas} piezas`;
+    return null;
+}
+
+/** El estimado de una categoría: la mediana que entra en el total.
+ *
+ * Se busca por CLAVE y no por etiqueta. Casar los textos no funcionaría: el
+ * backend nombra la categoría "Bomba" y el encabezado de aquí dice "Bombas",
+ * "Controlador" contra "Controladores", "Cinta o manguera de goteo" contra
+ * "Cinta de goteo". Con la clave el emparejamiento no depende de que dos
+ * archivos escriban lo mismo. Ver `estimar_costo` en selector.py.
+ */
+function estimadoDe(propuesta, clave) {
+    const cat = (propuesta?.costo?.categorias ?? [])
+        .find((c) => c.clave === clave);
+    return cat?.mediana_mxn ?? null;
+}
+
 /** Las tiendas de TODO lo que cumple, aplanadas para pintarlas.
  *
  * Se recorren las siete categorías y no sólo las tres de siempre: la
@@ -969,6 +1063,37 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         </IonList>
                     )}
 
+                    {/* ── CUÁNTO de cada cosa ─────────────────────────────
+                        Va ANTES de la lista de productos, y es lo que faltaba:
+                        la lista dice qué productos sirven, no cuánta zanja hay
+                        que abrir ni cuántos aspersores plantar. Reportado tal
+                        cual — "no dice cuántos aspersores, ni cuántos metros de
+                        tubería o de manguera".
+
+                        Estos números salen del CÁLCULO y no del catálogo: no
+                        dependen de qué producto se compre, así que se pueden
+                        llevar a cualquier proveedor. */}
+                    {p?.materiales?.length > 0 && (
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Cuánto hace falta de cada cosa</IonLabel>
+                            </IonListHeader>
+                            {p.materiales.map((m, i) => (
+                                <IonItem key={m.clave}
+                                         lines={i === p.materiales.length - 1 ? 'none' : 'full'}>
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>{m.que}</h3>
+                                        {/* El PORQUÉ junto a la cifra. Un número
+                                            solo no se puede comprobar contra el
+                                            terreno; con su regla al lado, sí. */}
+                                        <IonNote>{m.porque}</IonNote>
+                                    </IonLabel>
+                                    <IonNote slot="end" className="mono">{m.cuanto}</IonNote>
+                                </IonItem>
+                            ))}
+                        </IonList>
+                    )}
+
                     {/* ── Lo que cumple, TODO, sin señalar ninguno ────────
                         Antes esta lista marcaba uno con palomita verde y decía
                         "la propuesta usa el más barato que cumple". Desde una
@@ -997,32 +1122,63 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                     <IonLabel className="ion-text-wrap">
                                         <h3>{titulo} <IonNote>({p.cumplen[clave].length})</IonNote></h3>
                                         <div className="opciones">
-                                            {p.cumplen[clave].map((x) => (
+                                            {p.cumplen[clave].map((x) => {
+                                                const ficha = fichaDe(clave, x);
+                                                const cuantos = cantidadDe(clave, x);
+                                                return (
                                                 <div key={`${x.id}-${x.modelo}`} className="opcion">
                                                     <span className="opcion__nombre">
                                                         {x.marca} {x.modelo}
-                                                        {/* Cuántas piezas de ESTE.
-                                                            Depende del producto: dos
-                                                            paneles de 550 W o tres de
-                                                            400 dan la misma potencia. */}
-                                                        {x.piezas > 1 && (
-                                                            <IonNote>, {x.piezas} piezas</IonNote>
+                                                        {/* QUÉ ENTREGA. Sin esto,
+                                                            un renglón de $45,630 al
+                                                            lado de otro de $2,682 no
+                                                            se podía juzgar: no había
+                                                            forma de saber qué da el
+                                                            caro que no dé el barato. */}
+                                                        {ficha && (
+                                                            <IonNote className="opcion__ficha">{ficha}</IonNote>
                                                         )}
                                                     </span>
-                                                    {precioDeOpcion(clave, x) != null ? (
-                                                        <span className="opcion__precio mono">
-                                                            ${Number(precioDeOpcion(clave, x)).toLocaleString('es-MX')}
-                                                        </span>
-                                                    ) : (
-                                                        // Un hueco en la columna de precios se lee
-                                                        // como un fallo. Se dice que no lo hay.
-                                                        <span className="opcion__precio opcion__precio--vacio">
-                                                            Sin precio
-                                                        </span>
-                                                    )}
+                                                    <span className="opcion__cifras">
+                                                        {/* CUÁNTO de este. Depende
+                                                            del producto: dos paneles
+                                                            de 550 W o tres de 400
+                                                            dan la misma potencia, y
+                                                            una tubería se mide en
+                                                            metros, no en tramos. */}
+                                                        {cuantos && (
+                                                            <span className="opcion__cuantos">{cuantos}</span>
+                                                        )}
+                                                        {precioDeOpcion(clave, x) != null ? (
+                                                            <span className="opcion__precio mono">
+                                                                ${Number(precioDeOpcion(clave, x)).toLocaleString('es-MX')}
+                                                            </span>
+                                                        ) : (
+                                                            // Un hueco en la columna de precios se lee
+                                                            // como un fallo. Se dice que no lo hay.
+                                                            <span className="opcion__precio opcion__precio--vacio">
+                                                                Sin precio
+                                                            </span>
+                                                        )}
+                                                    </span>
                                                 </div>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
+                                        {/* El ESTIMADO de esta categoría, al pie.
+                                            La columna de precios son opciones
+                                            sueltas; este es el número que entra en
+                                            el total, y sin él había que creerse la
+                                            suma sin poder seguirla renglón a
+                                            renglón. */}
+                                        {estimadoDe(p, clave) != null && (
+                                            <p className="opciones__pie">
+                                                Estimado de esta parte
+                                                <strong className="mono">
+                                                    ${estimadoDe(p, clave).toLocaleString('es-MX')}
+                                                </strong>
+                                            </p>
+                                        )}
                                     </IonLabel>
                                 </IonItem>
                             ))}
@@ -1093,6 +1249,44 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                     <IonList inset>
                         {p && (
                             <>
+                            <IonListHeader>
+                                <IonLabel>Resumen del costo</IonLabel>
+                            </IonListHeader>
+
+                            {/* ── El desglose, para poder SEGUIR la suma ──────
+                                Antes aquí sólo estaba el total. Una cifra sola
+                                al final de la pantalla hay que creérsela: no
+                                había forma de ver de dónde salía ni de
+                                contrastarla con las listas de arriba. Ahora
+                                cada parte trae su estimado, y sumados dan el
+                                total que va debajo.
+
+                                Las que no tienen nada que cumpla salen con su
+                                hueco dicho, no escondidas: son justo las que
+                                explican que el total se quede corto. */}
+                            {(p.costo?.categorias ?? [])
+                                .filter((c) => c.n > 0 || c.etiqueta)
+                                .map((c) => (
+                                <IonItem key={c.clave ?? c.etiqueta} lines="none"
+                                         className="modal-parcela__renglon-costo">
+                                    <IonLabel className="ion-text-wrap">
+                                        {c.etiqueta}
+                                        {c.n > 0 && (
+                                            <IonNote>
+                                                {' '}{c.unico
+                                                    ? 'sólo uno cumple'
+                                                    : `${c.n} equipos cumplen`}
+                                            </IonNote>
+                                        )}
+                                    </IonLabel>
+                                    <IonNote slot="end" className="mono">
+                                        {c.mediana_mxn != null
+                                            ? `$${c.mediana_mxn.toLocaleString('es-MX')}`
+                                            : 'Sin dato'}
+                                    </IonNote>
+                                </IonItem>
+                            ))}
+
                             <IonItem lines={p.costo ? 'full' : undefined}>
                                 <IonIcon slot="start" icon={cashOutline} color="success" />
                                 {/* "Puede costar", no "cuesta". No hay un

@@ -164,10 +164,15 @@
 
 .opcion {
     display: grid;
-    /* DOS columnas, no tres. La primera era para la palomita de "el que usa
-     * tu propuesta", y ya no hay ninguno elegido: todos valen lo mismo.
-     * Dejarla vacía sangraría la lista entera por un icono que no existe. */
+    /* DOS columnas. Hubo una tercera para la palomita de "el que usa tu
+     * propuesta", y ya no hay ninguno elegido: todos valen lo mismo.
+     *
+     * A la izquierda el nombre con su ficha (qué entrega); a la derecha las
+     * cifras. `align-items: start` y no `center` desde que el nombre puede
+     * ocupar dos renglones: centrado, la cantidad y el precio quedaban a
+     * media altura del bloque y dejaban de leerse como una columna. */
     grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
     align-items: center;
     gap: 8px;
     padding: 5px 0;
@@ -191,6 +196,52 @@
 
 .opcion__nombre {
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+/* Qué entrega el producto. En una línea propia y en tono secundario: es lo
+   que permite juzgar por qué uno cuesta seis veces lo que otro, pero el
+   nombre sigue siendo lo que se busca al recorrer la lista. */
+.opcion__ficha {
+    font-size: 0.75rem;
+    line-height: 1.3;
+}
+
+/* Cuántas unidades y cuánto cuesta, apilados y alineados a la derecha. Las
+   dos son cifras de la misma opción y se leen juntas: "3 piezas, $12,474". */
+.opcion__cifras {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+}
+
+.opcion__cuantos {
+    font-size: 0.72rem;
+    color: var(--text-muted, var(--ion-color-medium));
+    white-space: nowrap;
+}
+
+/* El estimado de la categoría, al pie de su lista. Separado por un hairline
+   —no por un margen— porque pertenece al bloque que cierra: es la suma de lo
+   de arriba, no un renglón más. */
+.opciones__pie {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin: 8px 0 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--id-filo);
+    font-size: 0.8125rem;
+    color: var(--text-secondary, var(--ion-color-medium));
+}
+
+.opciones__pie strong {
+    color: var(--ion-text-color);
+    font-variant-numeric: tabular-nums;
 }
 
 /* Las cifras, tabulares y a la derecha: es una columna para comparar, no una
@@ -251,4 +302,15 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+}
+
+/* Los renglones del desglose del costo. Más apretados que un item normal:
+   son una tabla de sumas, no una lista de cosas que se puedan tocar, y con la
+   altura de siempre el resumen ocupaba media pantalla para decir siete
+   cifras. */
+.modal-parcela__renglon-costo {
+    --min-height: 32px;
+    --padding-top: 0;
+    --padding-bottom: 0;
+    font-size: 0.8125rem;
 }
