@@ -552,6 +552,13 @@ export class CapaArboles3D {
         if (hayNuevos || haySaliendo || this._nacidos.size > 0 || this._muriendo.size > 0) this._animarCrecimiento();
     }
 
+    /** Cuántos árboles hay colocados AHORA. Lo lee el pulso de diagnóstico
+     *  (utils/perfLog.js): junto a los fotogramas dice si la caída de
+     *  rendimiento viene de la vegetación o de otra cosa. */
+    cuantosArboles() {
+        return this._puntosAnteriores?.length ?? 0;
+    }
+
     /** Mientras haya árboles con su reloj de crecimiento, de desaparición o de
      * APLASTADO corriendo, reconstruye en cada cuadro (los que ya terminaron
      * se escriben en su estado final siempre, así que no se nota que se
