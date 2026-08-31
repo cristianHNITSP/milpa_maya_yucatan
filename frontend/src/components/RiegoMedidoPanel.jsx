@@ -87,7 +87,19 @@ const RiegoMedidoPanel = forwardRef(({
     // llamar en ese render y React exige que sean siempre los mismos y en el
     // mismo orden. Estaba así, y al añadir `useImperativeHandle` el linter lo
     // cazó. La comprobación se hace al final, justo antes de pintar.
-    const esGoteo = (parcela?.metodo_riego ?? '').toLowerCase().includes('goteo');
+    //
+    // Y mira el REPARTO, no solo el método de la parcela. Ese campo se
+    // rellena únicamente cuando se riega todo igual —el atajo—; lo normal es
+    // decidir cultivo por cultivo, y entonces queda vacío. El panel se
+    // escondía entero: al dimensionar ya no se preguntaba el tipo de suelo,
+    // aunque hubiera goteo de por medio, y la fracción mojada salía de una
+    // estimación por defecto sin que nadie lo dijera. Basta con que UN
+    // cultivo vaya por goteo para que la pregunta tenga sentido — es la misma
+    // lectura que ya hace `avisosDelReparto` en MecateDetalleModal.
+    const usaParcela = (parcela?.metodo_riego ?? '').toLowerCase();
+    const esGoteo = usaParcela.includes('goteo')
+        || (parcela?.reparto ?? []).some(
+            (c) => (c.metodo_riego ?? usaParcela ?? '').toLowerCase().includes('goteo'));
 
     // La separación que propone el cultivo dominante. Sale del catálogo, no
     // de aquí: el marco de siembra es dato agronómico.

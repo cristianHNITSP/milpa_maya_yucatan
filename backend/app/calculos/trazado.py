@@ -327,18 +327,34 @@ def _punto_de_entrada(parcela, lng: float, lat: float):
     se metería la tubería de verdad, y es lo que hace que la línea del
     mapa se lea como una conducción y no como una recta cualquiera
     apuntando al centro.
+
+    Con una salvedad que resultó ser el caso NORMAL: cuando nadie ha
+    marcado el pozo se propone un vértice del terreno, y el punto del borde
+    más cercano a un vértice es ese mismo vértice. La tubería salía de
+    longitud cero —una línea de un solo punto, que además ni siquiera es
+    GeoJSON válido— y el agua no se veía llegar a ninguna parte. Si el
+    borde no sirve porque ya se está en él, se apunta al MEDIO del terreno,
+    que es adonde va el agua de todas formas.
     """
     from sqlalchemy import text
     fila = db.session.execute(text(
-        "SELECT ST_X(p), ST_Y(p) FROM ("
+        "SELECT ST_X(p), ST_Y(p), ST_X(m), ST_Y(m) FROM ("
         "  SELECT ST_ClosestPoint("
         "           ST_Boundary(geom::geometry),"
-        "           ST_SetSRID(ST_MakePoint(:x, :y), 4326)) AS p"
+        "           ST_SetSRID(ST_MakePoint(:x, :y), 4326)) AS p,"
+        "         ST_PointOnSurface(geom::geometry) AS m"
         "    FROM parcelas.parcela WHERE id = :i) q"),
         {"i": parcela.id, "x": lng, "y": lat}).first()
     if not fila or fila[0] is None:
         return None
-    return [float(fila[0]), float(fila[1])]
+    borde = [float(fila[0]), float(fila[1])]
+    # Un metro largo, en grados: por debajo de eso el borde y la bomba son
+    # el mismo sitio y la conducción no tendría nada que enseñar.
+    if math.hypot(borde[0] - lng, borde[1] - lat) > 1e-5:
+        return borde
+    if fila[2] is None:
+        return None
+    return [float(fila[2]), float(fila[3])]
 
 
 def _direccion_hacia_fuera(parcela, lng: float, lat: float):
@@ -354,7 +370,18 @@ def _direccion_hacia_fuera(parcela, lng: float, lat: float):
         "    FROM parcelas.parcela WHERE id = :i) q"), {"i": parcela.id}).first()
     if not fila or fila[0] is None:
         return 1.0, 0.0
-    dx, dy = lng - float(fila[0]), lat - float(fila[1])
+    # En METROS, no en grados. Normalizar la diferencia de grados tal cual
+    # daba una dirección TORCIDA: un grado de longitud mide menos que uno de
+    # latitud (a la latitud de Yucatán, unos 107 km contra 111), así que el
+    # vector salía inclinado de más hacia el este-oeste. Daba igual mientras
+    # solo se usara para alejarse en línea recta —cualquier dirección hacia
+    # fuera servía—, pero en cuanto hay que trazar una PERPENDICULAR (el
+    # cableado en ángulo recto) una base torcida deja los ángulos abiertos o
+    # cerrados y el dibujo deja de leerse como un plano.
+    m_lat, m_lng = metros_por_grado(lat)
+    m_lat = m_lat or 111_320.0
+    dx = (lng - float(fila[0])) * m_lng
+    dy = (lat - float(fila[1])) * m_lat
     largo = math.hypot(dx, dy)
     # Punto y centroide coincidentes: no hay dirección, se usa el este.
     if largo < 1e-12:
@@ -458,9 +485,29 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
     # 3 y 8 m las piezas seguían leyéndose como un montón, porque los
     # sprites tienen tamaño de PANTALLA y no de terreno: a la escala a la
     # que se mira una parcela, ocho metros son cuatro dedos.
-    SEPARACION_CONTROLADOR_M = 6.0
-    SEPARACION_ARREGLO_M = 16.0
-    HUECO_ENTRE_MODULOS_M = 1.6
+    SEPARACION_CONTROLADOR_M = 8.0
+    SEPARACION_ARREGLO_M = 20.0
+    # De módulo a módulo DENTRO de una fila, y de fila a fila. Ya no es el
+    # ancho del panel más un hueco para las bridas: los sprites tienen tamaño
+    # de PANTALLA, no de terreno, así que dos módulos separados sus 2.7 m
+    # reales se dibujaban montados uno encima de otro. Lo que se reparte aquí
+    # es el DIBUJO, y por eso la medida es la que hace falta para que se lean
+    # como piezas distintas.
+    # A un LADO de la línea que va del pozo al arreglo, no encima. Con las
+    # tres piezas alineadas el cable de la bomba era un tramo más de la misma
+    # recta y no se distinguía del resto; apartándolo, el recorrido gira para
+    # llegar a él y se ve que ES una pieza aparte, con su entrada y su salida.
+    LADO_CONTROLADOR_M = 6.0
+    PASO_LATERAL_M = 5.0
+    PASO_FILA_M = 6.0
+    # Más de cuatro en línea y el arreglo se estira más que la propia parcela.
+    # A partir de ahí crece hacia atrás, en filas — que además es como se
+    # monta un arreglo grande de verdad.
+    PANELES_POR_FILA = 4
+    # Dónde corre la bandeja: la línea por la que bajan todos los cables del
+    # arreglo antes de girar hacia el controlador. Separada del arreglo para
+    # que el giro se vea como un giro y no como un pico.
+    RETRANQUEO_BANDEJA_M = 5.0
 
     # ── Y HACIA FUERA del terreno, no "al este" ─────────────────────────
     #
@@ -473,11 +520,21 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
     m_lat_eq = m_lat_eq or 111_320.0
     ux, uy = _direccion_hacia_fuera(parcela, lng0, lat0)
 
-    def afuera(metros):
-        return [lng0 + ux * metros / m_lng, lat0 + uy * metros / m_lat_eq]
+    # La perpendicular. Con `u` ya unitario EN METROS (ver
+    # `_direccion_hacia_fuera`), girarlo un cuarto de vuelta da el eje "de
+    # lado" de verdad, y con los dos ejes ya se puede colocar cada pieza por
+    # cuánto se aleja del pozo y cuánto se desplaza a un lado — que es como
+    # se lee un plano de instalación, y lo que permite que los cables giren
+    # en ángulo recto en vez de cruzar en diagonal.
+    vx, vy = -uy, ux
 
-    bomba = [lng0, lat0]
-    ctrl_xy = afuera(SEPARACION_CONTROLADOR_M)
+    def sitio(adelante, lado=0.0):
+        """El punto a `adelante` metros del pozo y `lado` metros a un costado."""
+        return [lng0 + (ux * adelante + vx * lado) / m_lng,
+                lat0 + (uy * adelante + vy * lado) / m_lat_eq]
+
+    bomba = sitio(0.0)
+    ctrl_xy = sitio(SEPARACION_CONTROLADOR_M, LADO_CONTROLADOR_M)
 
     features = [
         {"type": "Feature",
@@ -496,13 +553,25 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
     # Los módulos, en fila y con su hueco. `num_paneles` es lo que dice el
     # dimensionamiento: si son dos, se dibujan DOS — no uno que represente
     # al conjunto.
-    ancho_m = float((panel or {}).get("ancho_mm") or 1100) / 1000.0
-    paso_m = ancho_m + HUECO_ENTRE_MODULOS_M
     n = int(num_paneles or 0)
-    # Centrada en el eje: con dos módulos, uno a cada lado del centro del
-    # arreglo, en vez de crecer siempre hacia un lado.
-    x0 = SEPARACION_ARREGLO_M - (n - 1) * paso_m / 2 if n else SEPARACION_ARREGLO_M
-    paneles_xy = [afuera(x0 + i * paso_m) for i in range(n)]
+    # EN REJILLA, no en fila india. Antes se colocaban con `afuera(x0 + i *
+    # paso)`: todos sobre la MISMA recta que sale del pozo, cada uno un poco
+    # más lejos que el anterior. Eso no es una fila de módulos, es una cola —
+    # y con el controlador y la bomba sobre esa misma recta, el circuito
+    # entero quedaba en una única diagonal, que es justo lo que se veía.
+    #
+    # Ahora cada módulo tiene su sitio (cuánto se aleja, cuánto se desplaza):
+    # los de una fila van HOMBRO CON HOMBRO, perpendiculares a la línea que
+    # va al pozo, que es como se monta un arreglo de verdad.
+    plazas = []
+    for i in range(n):
+        fila, col = divmod(i, PANELES_POR_FILA)
+        # Cuántos hay en ESTA fila — la última puede ir a medias, y se
+        # centra por sí misma en vez de quedar colgando a un lado.
+        en_fila = min(PANELES_POR_FILA, n - fila * PANELES_POR_FILA)
+        plazas.append((SEPARACION_ARREGLO_M + fila * PASO_FILA_M,
+                       (col - (en_fila - 1) / 2) * PASO_LATERAL_M))
+    paneles_xy = [sitio(a, b) for a, b in plazas]
 
     for i, xy in enumerate(paneles_xy):
         features.append({
@@ -518,11 +587,16 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
             },
         })
 
+    # La estructura va en la bandeja, centrada y por delante del arreglo.
+    # Antes iba en `afuera(SEPARACION_ARREGLO_M)`, que con un número IMPAR de
+    # módulos es exactamente el sitio del módulo del medio: el sprite del
+    # riel quedaba debajo del panel y no se veía ninguno de los dos.
+    bandeja_m = SEPARACION_ARREGLO_M - RETRANQUEO_BANDEJA_M
     if n:
         features.append({
             "type": "Feature",
             "geometry": {"type": "Point",
-                         "coordinates": afuera(SEPARACION_ARREGLO_M)},
+                         "coordinates": sitio(bandeja_m)},
             "properties": {"tipo": "estructura",
                            "etiqueta": (seleccion.get("estructura") or {})
                            .get("perfil", {}).get("modelo")},
@@ -539,17 +613,54 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
     # Se manda como geometría y no como un adorno del cliente porque las
     # posiciones las decide este módulo: dibujarlas allí sería repetir
     # aquí el reparto de arriba y que las dos copias se separaran.
-    for xy in paneles_xy:
+    # ── Y EN ÁNGULO RECTO ───────────────────────────────────────────────
+    #
+    # Cada cable era un segmento suelto de la pieza al controlador, y como
+    # todo estaba sobre la misma recta salía una única diagonal larga
+    # cruzando el terreno. Un cable no va en diagonal por el campo: baja del
+    # módulo, corre por la bandeja y gira hacia el controlador. Tres tramos,
+    # dos esquinas de noventa grados, y el recorrido se entiende de un
+    # vistazo: se ve DE DÓNDE sale y ADÓNDE llega.
+    #
+    # Se traza en la base local (adelante / de lado) y se pasa a coordenadas
+    # al final, así los ángulos son rectos de verdad y no "casi".
+    def quiebro(tramos):
+        """Puntos del recorrido, sin repetir los que caen en el mismo sitio.
+
+        Un módulo ya centrado en la bandeja no necesita el desvío lateral:
+        sin esta limpieza quedaría un vértice repetido, que MapLibre dibuja
+        igual pero convierte la geometría en algo que no se puede medir ni
+        comparar.
+        """
+        salida = []
+        for a, b in tramos:
+            xy = sitio(a, b)
+            if not salida or abs(xy[0] - salida[-1][0]) > 1e-12 \
+                    or abs(xy[1] - salida[-1][1]) > 1e-12:
+                salida.append(xy)
+        return salida
+
+    for (a_panel, b_panel) in plazas:
         features.append({
             "type": "Feature",
-            "geometry": {"type": "LineString", "coordinates": [xy, ctrl_xy]},
+            "geometry": {"type": "LineString", "coordinates": quiebro([
+                (a_panel, b_panel),        # el módulo
+                (bandeja_m, b_panel),      # baja recto hasta la bandeja
+                (bandeja_m, 0.0),          # gira y corre por la bandeja
+                (SEPARACION_CONTROLADOR_M, 0.0),   # baja por el tronco
+                (SEPARACION_CONTROLADOR_M, LADO_CONTROLADOR_M),  # y al controlador
+            ])},
             "properties": {"tipo": "cable_cc",
                            "etiqueta": "Cable de los paneles al controlador"},
         })
     if n:
         features.append({
             "type": "Feature",
-            "geometry": {"type": "LineString", "coordinates": [ctrl_xy, bomba]},
+            "geometry": {"type": "LineString", "coordinates": quiebro([
+                (SEPARACION_CONTROLADOR_M, LADO_CONTROLADOR_M),  # el controlador
+                (SEPARACION_CONTROLADOR_M, 0.0),   # sale al tronco
+                (0.0, 0.0),                        # y baja hasta la bomba
+            ])},
             "properties": {"tipo": "cable_bomba",
                            "etiqueta": "Cable del controlador a la bomba"},
         })
@@ -558,9 +669,20 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
     # cercano al equipo, que es por donde entraría de verdad.
     entrada = _punto_de_entrada(parcela, lng0, lat0)
     if entrada is not None:
+        # También quebrada, y por el mismo motivo que los cables: una zanja
+        # se abre recta y se gira en la esquina. Se lleva la entrada a la
+        # base local (cuánto se aleja del pozo, cuánto se desplaza) para
+        # poder trazar el codo; el punto de llegada es el mismo de antes.
+        dx = (entrada[0] - lng0) * m_lng
+        dy = (entrada[1] - lat0) * m_lat_eq
+        a_ent = dx * ux + dy * uy
+        b_ent = dx * vx + dy * vy
         features.append({
             "type": "Feature",
-            "geometry": {"type": "LineString", "coordinates": [bomba, entrada]},
+            "geometry": {"type": "LineString",
+                         "coordinates": quiebro([(0.0, 0.0),
+                                                 (a_ent, 0.0),
+                                                 (a_ent, b_ent)])},
             "properties": {"tipo": "tuberia",
                            "etiqueta": "Tubería de la bomba a la parcela"},
         })
@@ -575,20 +697,29 @@ def sprites_equipo(parcela, seleccion: dict, num_paneles: int | None,
     #
     # Es la envolvente de las piezas con un margen holgado, que además da la
     # medida de cuánto sitio hay que dejar libre.
-    puntos_equipo = [f["geometry"]["coordinates"] for f in features
-                     if f["geometry"]["type"] == "Point"]
-    if len(puntos_equipo) >= 2:
-        MARGEN_M = 2.5
-        mx = MARGEN_M / m_lng
-        my = MARGEN_M / m_lat_eq
-        xs = [p[0] for p in puntos_equipo]
-        ys = [p[1] for p in puntos_equipo]
-        x0, x1 = min(xs) - mx, max(xs) + mx
-        y0, y1 = min(ys) - my, max(ys) + my
+    # Se calcula en la base local y NO con una caja en latitud/longitud. La
+    # caja estaba siempre alineada al norte, así que en cuanto el equipo salía
+    # del pozo en diagonal —lo normal, la dirección la manda la forma del
+    # terreno— el recinto quedaba torcido respecto a lo que envolvía: mucho
+    # aire en dos esquinas y las piezas rozando las otras dos. Aquí el
+    # rectángulo gira CON el equipo y lo ciñe igual por los cuatro lados.
+    plazas_todas = [(0.0, 0.0),
+                    (SEPARACION_CONTROLADOR_M, LADO_CONTROLADOR_M)]
+    if n:
+        plazas_todas.append((bandeja_m, 0.0))
+        plazas_todas.extend(plazas)
+    if len(plazas_todas) >= 2:
+        MARGEN_M = 3.0
+        adelantes = [a for a, _ in plazas_todas]
+        lados = [b for _, b in plazas_todas]
+        a_min, a_max = min(adelantes) - MARGEN_M, max(adelantes) + MARGEN_M
+        b_min, b_max = min(lados) - MARGEN_M, max(lados) + MARGEN_M
         features.append({
             "type": "Feature",
             "geometry": {"type": "Polygon", "coordinates": [[
-                [x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0],
+                sitio(a_min, b_min), sitio(a_max, b_min),
+                sitio(a_max, b_max), sitio(a_min, b_max),
+                sitio(a_min, b_min),
             ]]},
             "properties": {"tipo": "zona_equipo",
                            "etiqueta": "Zona del equipo"},
