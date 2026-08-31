@@ -79,13 +79,27 @@ def test_un_documento_no_bloquea_el_borrado_de_su_proyecto(app, db):
     from app.reportes.models import Reporte
 
     with app.app_context():
+        # Se CREA el proyecto en vez de tomar prestado uno existente. La
+        # prueba termina purgándolo —es lo que comprueba— así que pedir
+        # "el primero que haya" iba vaciando la tabla a cada corrida: la
+        # segunda vez ya se saltaba por falta de proyectos, y una prueba que
+        # deja de correr sola no protege nada.
         fila = db.session.execute(text(
-            "SELECT id, usuario_id FROM calculos.proyecto_dimensionamiento "
-            "LIMIT 1")).first()
+            "SELECT id, usuario_id FROM parcelas.parcela "
+            "WHERE deleted_at IS NULL LIMIT 1")).first()
         if fila is None:
             import pytest
-            pytest.skip("no hay proyectos en la base de pruebas")
-        proyecto_id, usuario_id = fila
+            pytest.skip("no hay parcelas en la base de pruebas")
+        parcela_id, usuario_id = fila
+
+        proyecto = ProyectoDimensionamiento(
+            parcela_id=parcela_id, usuario_id=usuario_id,
+            nombre_proyecto="Proyecto de prueba (borrado)",
+            metodo_demanda="referencia", estado_proyecto="borrador",
+            deleted_at=None)
+        db.session.add(proyecto)
+        db.session.flush()
+        proyecto_id = proyecto.id
 
         reporte = Reporte(proyecto_id=proyecto_id, usuario_id=usuario_id,
                           tipo="propuesta", titulo="Documento de prueba",

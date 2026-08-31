@@ -1,8 +1,14 @@
 """Pruebas del núcleo de ingeniería — funciones puras de `calculos/engine.py`.
 
-Ninguna toca la base: las eficiencias y las pérdidas ya no viven dentro del
-motor, entran como argumento, y eso es justo lo que hace que se puedan
+Casi ninguna toca la base: las eficiencias y las pérdidas ya no viven dentro
+del motor, entran como argumento, y eso es justo lo que hace que se puedan
 probar sin levantar nada.
+
+Las CUATRO que sí —las marcadas `@pytest.mark.integracion`— llaman a
+`dimensionar_proyecto(municipio_id=...)`, que va a buscar la climatología del
+municipio a Postgres. Se quedaron aquí porque prueban el mismo motor, pero no
+son unitarias: en CI, que no levanta base, fallaban con `connection refused`.
+Ahora se deseleccionan ahí y siguen corriendo en local. Ver pytest.ini.
 """
 import math
 
@@ -619,6 +625,7 @@ def test_la_manguera_plana_no_sirve_para_conducir():
     assert modelos == ["pvc 2"]
 
 
+@pytest.mark.integracion  # necesita la climatología del municipio en la base
 def test_el_agua_no_se_recalcula_por_cada_diametro(app, monkeypatch):
     """El balance hídrico no depende del diámetro y se calculaba en cada vuelta.
 
@@ -761,6 +768,7 @@ def test_cada_cultivo_usa_su_propia_curva():
     assert por_nombre["calabaza"]["kc"] == 1.0      # sigue pidiendo agua
 
 
+@pytest.mark.integracion  # necesita la climatología del municipio en la base
 def test_los_mecates_en_barbecho_no_piden_agua(app):
     """El sesgo de área: se regaba el trazo entero, no lo sembrado.
 
@@ -799,6 +807,7 @@ def test_los_mecates_en_barbecho_no_piden_agua(app):
     assert trazo["supuestos"]["area"]["origen"] == "trazo"
 
 
+@pytest.mark.integracion  # necesita la climatología del municipio en la base
 def test_con_ciclos_disjuntos_el_mes_critico_se_mueve(app):
     """El fin del ciclo del dominante apagaba la demanda de toda la parcela.
 
@@ -846,6 +855,7 @@ def test_con_ciclos_disjuntos_el_mes_critico_se_mueve(app):
     assert con_reparto["supuestos"]["kc"] == "reparto por cultivo (2)"
 
 
+@pytest.mark.integracion  # necesita la climatología del municipio en la base
 def test_la_fraccion_mojada_y_la_de_auxilio_se_multiplican(app):
     """Eran un solo campo, y el caso más común no funcionaba.
 
