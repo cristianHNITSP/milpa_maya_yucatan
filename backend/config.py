@@ -133,7 +133,25 @@ class DevelopmentConfig(BaseConfig):
 
 class ProductionConfig(BaseConfig):
     DEBUG = False
-    RATELIMIT_DEFAULT = "5000 per day;1000 per hour"
+    # ── Más margen que en dev, y no menos ────────────────────────────────────
+    # Estaba en "5000 per day;1000 per hour" — MENOS del doble del límite de
+    # dev (2000/500), pensado para un solo desarrollador haciendo pruebas.
+    # Producción no es un desarrollador: es campo, con técnicos trabajando
+    # detrás de la MISMA IP pública — el operador móvil rural en México casi
+    # siempre hace CGNAT (varios clientes comparten una sola IP saliente), y
+    # `key_func=get_remote_address` (arriba, `Limiter(...)`) cuenta por esa IP,
+    # no por usuario. Un puñado de técnicos trabajando a la vez desde la misma
+    # torre agota el cupo entre todos sin que ninguno individualmente haya
+    # abusado de nada — y entonces empiezan los 429 al azar, que es
+    # exactamente lo que se reportó ("es posible que bloqueemos usuarios por
+    # error").
+    #
+    # Sigue siendo un límite, no una barra libre: existe para frenar un abuso
+    # de verdad (un script martillando la API), no el uso normal de varias
+    # personas compartiendo salida a internet. Los endpoints que sí necesitan
+    # quedarse estrictos —login, register— tienen su propio límite aparte más
+    # abajo en create_app() y no se tocan aquí.
+    RATELIMIT_DEFAULT = "20000 per day;3000 per hour"
     # Secretos: en prod NO hay default. Se validarán en create_app al arrancar.
     SECRET_KEY = os.getenv("SECRET_KEY")
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")

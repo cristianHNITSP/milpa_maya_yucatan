@@ -94,23 +94,29 @@ const CreditosMapaModal = ({ isOpen, onDidDismiss, baseLayer }) => {
                             </IonListHeader>
 
                             {items.map((c) => (
+                                // Sin `url` (p. ej. un informe interno del
+                                // proyecto, no un recurso público): sin
+                                // `href` de por sí Ionic ya no lo pinta como
+                                // pulsable, y aquí además se le quita el
+                                // ícono de "abre fuera" — mostrarlo
+                                // prometería un enlace que no existe.
                                 <IonItem
                                     key={c.nombre}
-                                    href={c.url}
-                                    target="_blank"
-                                    rel="noreferrer"
+                                    {...(c.url && { href: c.url, target: '_blank', rel: 'noreferrer' })}
                                     detail={false}
                                 >
                                     <IonLabel className="ion-text-wrap">
                                         <h3>{c.nombre}</h3>
                                         <IonNote>{c.detalle}</IonNote>
                                     </IonLabel>
-                                    <IonIcon
-                                        slot="end"
-                                        icon={openOutline}
-                                        aria-hidden="true"
-                                        color="medium"
-                                    />
+                                    {c.url && (
+                                        <IonIcon
+                                            slot="end"
+                                            icon={openOutline}
+                                            aria-hidden="true"
+                                            color="medium"
+                                        />
+                                    )}
                                 </IonItem>
                             ))}
                         </IonList>

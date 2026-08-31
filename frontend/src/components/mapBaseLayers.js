@@ -89,6 +89,44 @@ export const CREDITOS = [
         ],
     },
     {
+        // Estos dos SÍ alimentan cálculos que se ven en el mapa: la capa GIS
+        // de datos (irradiación/ET0/nivel freático/aptitud, ver
+        // 'raster-capa-color' en MapView.jsx) se pinta con estos mismos
+        // números, y `generador.py` los cita tal cual en el PDF de la
+        // propuesta ("Estimado de pozos cercanos (CONAGUA)"). Antes no
+        // estaban — se venían usando sin decirlo. Reportado: "creo que
+        // omitimos cosas como el estudio y CONAGUA".
+        //
+        // Quedan fuera INIFAP y la evaporación de CONAGUA: son datos que el
+        // informe de Valladolid usó para VALIDAR el motor (ver docs/
+        // estudios/dimensionamiento-valladolid.md §1, columna "¿La usa el
+        // motor?" = "no"), no datos que la app sirva de verdad. Créditos es
+        // por lo que se usa en producción, no por todo lo que se consultó
+        // alguna vez.
+        grupo: 'Clima y agua',
+        items: [
+            {
+                nombre: 'NASA POWER',
+                detalle: 'Irradiación solar y evapotranspiración de referencia (Penman-Monteith, FAO-56)',
+                url: 'https://power.larc.nasa.gov/',
+            },
+            {
+                nombre: 'CONAGUA',
+                detalle: 'Nivel freático, interpolado de mediciones de pozos cercanos',
+                url: 'https://www.gob.mx/conagua',
+            },
+            {
+                // Sin `url`: es un informe interno del proyecto (docs/
+                // estudios/dimensionamiento-valladolid.md), no un recurso
+                // público — enlazarlo como si lo fuera daría un enlace roto
+                // a quien lo abra fuera del repositorio. CreditosMapaModal.jsx
+                // ya sabe pintar un crédito sin enlace.
+                nombre: 'Informe de dimensionamiento de Valladolid',
+                detalle: 'Parcela demostrativa real: de ahí salen los parámetros del escenario "estudio" (riego optimista)',
+            },
+        ],
+    },
+    {
         grupo: 'Software libre',
         items: [
             {

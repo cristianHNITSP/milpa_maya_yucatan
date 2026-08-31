@@ -356,16 +356,60 @@ def create_app(env: str | None = None) -> Flask:
         from app.admin_panel import init_admin_panel
         init_admin_panel(app)
 
-    # ── Rate limits específicos por blueprint ─────────────────────────────────
+    # ── Rate limits específicos por endpoint ──────────────────────────────────
     # El límite global (config.RATELIMIT_DEFAULT) aplica a todos los endpoints.
-    # Los límites adicionales aquí son más estrictos para endpoints sensibles.
+    # Los límites adicionales aquí son más estrictos, pero SOLO para los dos
+    # endpoints que de verdad lo necesitan — nunca para el blueprint entero.
+    #
+    # ── Bug real: bloqueaba usuarios legítimos en producción ─────────────────
+    # Antes era `limiter.limit("10 per minute")(auth_bp)`: el comentario decía
+    # "10 intentos/minuto en /login", pero el límite se aplicaba a auth_bp —
+    # el BLUEPRINT completo, sus 20 rutas compartiendo un solo cupo de 10 por
+    # minuto y por IP. Eso incluye `/api/auth/me` (se pregunta al abrir la app,
+    # AuthContext.jsx) y `/api/auth/refresh` (renovación automática en cada
+    # 401, apiCliente.js) — las dos rutas MÁS frecuentes de toda la API, y
+    # también las rutas de administración masiva (`eliminar-varios`,
+    # `restaurar-varios`).
+    #
+    # Un administrador haciendo trabajo normal (unas cuantas altas de usuario,
+    # o revisando sesiones) agotaba el cupo compartido y entonces SU PROPIO
+    # `/refresh` empezaba a fallar con 429 — la sesión se caía en medio del
+    # trabajo, sin que hubiera pasado nada indebido. Varios usuarios detrás de
+    # la misma IP (oficina, NAT de un operador móvil) se topaban entre sí con
+    # el mismo cupo. Eso es lo que se reportó como "bloqueamos usuarios por
+    # error".
     #
     # /api/auth/login    — 10 intentos/minuto (brute-force mitigation, OWASP A07)
     # /api/auth/register — 5 registros/minuto (spam/abuse mitigation)
-    limiter.limit("10 per minute")(auth_bp)
-    # Límite específico más estricto en /register (anti-abuso)
+    #
+    # El resto de auth_bp (me, refresh, sessions, admin/*) cae en el límite
+    # GLOBAL de config.RATELIMIT_DEFAULT — el mismo que ya protege cualquier
+    # otro endpoint de la API — en vez de compartir el cupo estricto pensado
+    # solo para mitigar fuerza bruta contra login/register.
+    #
+    # ── Y hace falta REASIGNAR, no solo llamar ────────────────────────────────
+    # `limiter.limit(...)` es un decorador: recibe la view function y devuelve
+    # una ENVOLTURA nueva que es la que de verdad comprueba el límite en cada
+    # petición. Si esa envoltura no sustituye a la original en
+    # `app.view_functions`, Flask sigue llamando a la función de siempre —la
+    # envoltura no se ejecuta NUNCA— y el límite decorado queda registrado
+    # "de nombre" pero no se aplica.
+    #
+    # Y no es un fallo teórico: comprobado en vivo. `limiter.limit(...)
+    # (app.view_functions["auth.register"])` sin reasignar —que es como
+    # estaba también ANTES de este cambio, el mismo patrón del que copié— deja
+    # /login y /register con CERO límite real: ni cabecera `X-RateLimit-*`, ni
+    # 429 después de una ráfaga. Los otros endpoints de auth_bp no se notaban
+    # porque además caían bajo el límite del blueprint entero (el que se
+    # acaba de quitar arriba); login y register se quedaban sin ninguno de
+    # los dos. Es decir: la mitigación de fuerza bruta contra login que pide
+    # OWASP A07 llevaba tiempo sin funcionar de verdad.
+    if "auth.login" in app.view_functions:
+        app.view_functions["auth.login"] = limiter.limit("10 per minute")(
+            app.view_functions["auth.login"])
     if "auth.register" in app.view_functions:
-        limiter.limit("5 per minute")(app.view_functions["auth.register"])
+        app.view_functions["auth.register"] = limiter.limit("5 per minute")(
+            app.view_functions["auth.register"])
 
     # /api/relieve/ — exento del límite global (igual criterio que /api/health
     # abajo): son archivos estáticos de solo lectura (DEM/dosel), sin nada que
