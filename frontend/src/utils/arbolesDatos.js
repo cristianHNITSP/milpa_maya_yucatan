@@ -31,7 +31,7 @@
 // No es teledetección seria (sin banda infrarroja no hay NDVI de verdad),
 // pero para separar copa de pasto/techo alcanza.
 import { isMobile, isPlatform } from './platform';
-import { tileDeLngLat, esquinaTile } from './arbolesGeom';
+import { tileDeLngLat, esquinaTile, ESTADOS } from './arbolesGeom';
 import { construirCandidatosEnWorker, superficieDoselCompartida } from './arbolesWorkerPool';
 import { perf } from './perfLog';
 
@@ -190,7 +190,7 @@ const FRACCION_MEDIO = 0.25;
 // elevación del terreno) y hay que reintentarlo; esos NO quedan cacheados.
 const cacheChunk = new Map();
 
-async function construirChunk(map, z, x, y, cupo, hayTerreno) {
+async function construirChunk(map, z, x, y, cupo, hayTerreno, estado) {
     // Instrumentación de rendimiento, apagada salvo que se pida
     // (`localStorage.simdes_perf = '1'`). Ver utils/perfLog.js.
     const clave = `${z}/${x},${y}`;
@@ -275,7 +275,7 @@ async function construirChunk(map, z, x, y, cupo, hayTerreno) {
     // puede pedir aquí, con `map.queryTerrainElevation`.
     let elegidos;
     try {
-        elegidos = await construirCandidatosEnWorker(z, x, y, cupo, sup);
+        elegidos = await construirCandidatosEnWorker(z, x, y, cupo, sup, estado);
     } catch (err) {
         // Un chunk que falla no debe tumbar el remuestreo entero — se
         // registra y se sigue con los demás, igual que un chunk vacío por
@@ -375,7 +375,7 @@ function claveFisicaChunk(z, x, y, hayTerreno) {
     return `${z}/${x},${y}#${hayTerreno ? 't' : 'p'}`;
 }
 
-function chunkCacheado(map, z, x, y, cupo, hayTerreno) {
+function chunkCacheado(map, z, x, y, cupo, hayTerreno, estado) {
     // El zoom Y el cupo van en la clave: el mismo x,y a otro nivel es otra
     // extensión de terreno, y el mismo chunk con otro cupo tiene otro número
     // de árboles. Sin esto, al alejarse se servirían desde caché los árboles
@@ -387,9 +387,12 @@ function chunkCacheado(map, z, x, y, cupo, hayTerreno) {
     // terreno sin moverse de sitio, cada uno necesita su propia entrada
     // (si no, al reactivar el terreno seguirían viéndose a altura 0 hasta
     // que el caché expulsara esa entrada por casualidad).
-    const clave = `${z}/${x},${y}@${cupo}#${hayTerreno ? 't' : 'p'}`;
+    // El ESTADO va en la clave: el mismo chunk visto de cerca y de lejos son
+    // dos muestreos distintos (paso y fusión, ver ESTADOS en arbolesGeom.js),
+    // así que no pueden compartir entrada de caché.
+    const clave = `${z}/${x},${y}@${cupo}#${hayTerreno ? 't' : 'p'}${estado}`;
     if (cacheChunk.has(clave)) return cacheChunk.get(clave);
-    const p = construirChunk(map, z, x, y, cupo, hayTerreno).then((r) => {
+    const p = construirChunk(map, z, x, y, cupo, hayTerreno, estado).then((r) => {
         // Solo se conserva el resultado DEFINITIVO. Si faltó elevación
         // (null), se borra para que el siguiente intento lo reconstruya.
         if (r === null) { cacheChunk.delete(clave); return r; }
@@ -532,6 +535,20 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     // no como sprite.
     const primerIndiceMedio = Math.ceil(elegidos.length * (1 - FRACCION_LEJANO - FRACCION_MEDIO));
 
+    // ── El estado de cada tesela, decidido UNA vez ───────────────────────
+    //
+    // Este ranking por distancia ya existía y ya decidía cómo DIBUJAR cada
+    // chunk (copa completa / baja resolución / sprite). Lo que no decidía era
+    // cómo MUESTREARLO ni cuánto fundirlo: eso iba por rampas continuas de
+    // zoom, cada una con su pendiente, y por eso el bosque cambiaba de
+    // aspecto con cualquier gesto de cámara.
+    //
+    // Ahora la misma decisión manda sobre las tres cosas. Ver `ESTADOS` en
+    // utils/arbolesGeom.js.
+    const estadoDeIndice = (i) => (i >= primerIndiceLejano ? ESTADOS.lejos.clave
+        : i >= primerIndiceMedio ? ESTADOS.medio.clave
+            : ESTADOS.cerca.clave);
+
     // PROGRESIVO CON RELLENO — no "espera vacía" y tampoco "aparece de
     // golpe": cada chunk arranca mostrando lo ÚLTIMO que se sabía de él
     // (`ultimoPorChunk`, ver más arriba) mientras se recalcula con el cupo
@@ -588,7 +605,7 @@ export async function puntosArbolesEnVista(map, alProgresar) {
 
     let ultimoProgreso = performance.now();
     let resueltos = 0;
-    await Promise.all(elegidos.map(({ x, y }, i) => chunkCacheado(map, z, x, y, cupos[i], hayTerreno).then((r) => {
+    await Promise.all(elegidos.map(({ x, y }, i) => chunkCacheado(map, z, x, y, cupos[i], hayTerreno, estadoDeIndice(i)).then((r) => {
         resueltos++;
         // `r === null`: faltó terreno, se reintenta después (ver más abajo)
         // — se deja el relleno viejo tal cual, si había, en vez de borrarlo

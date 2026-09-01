@@ -47,7 +47,7 @@
 // pool), y aquí solo se RECIBE el resultado ya resuelto — ver
 // `construirCandidatos(z, x, y, cupo, sup)` más abajo.
 import { superficieDosel } from '../utils/doselSuperficie';
-import { esquinaTile, azar, verdor, ALTURA_MINIMA, separacionPara, factorEscalaPorZoom } from '../utils/arbolesGeom';
+import { esquinaTile, azar, verdor, ALTURA_MINIMA, estadoDe } from '../utils/arbolesGeom';
 
 // ── La instrumentación, apagada salvo que se pida ───────────────────────────
 // Un worker no ve `localStorage`, así que no puede leer la bandera por su
@@ -109,7 +109,7 @@ async function imagenTile(z, x, y) {
  * (`imagenTile`, que no se comparte con nadie más, así que no tiene el mismo
  * problema de duplicado).
  */
-async function construirCandidatos(z, x, y, cupo, sup) {
+async function construirCandidatos(z, x, y, cupo, sup, claveEstado) {
     // Traza (perfLog): mismo desglose por etapa que tenía construirChunk en
     // arbolesDatos.js ANTES de mover este trabajo aquí — se perdía si no se
     // reponía (el log que quedó en el hilo principal ahora solo mide "todo
@@ -139,7 +139,11 @@ async function construirCandidatos(z, x, y, cupo, sup) {
         const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / n)));
         return (40075016.686 * Math.cos(latRad)) / (n * ancho);
     })();
-    const pasoBase = Math.max(1, Math.round(separacionPara(z) / mpp));
+    // El muestreo lo manda el ESTADO (cerca/medio/lejos), no el zoom: ver
+    // `ESTADOS` en utils/arbolesGeom.js. Antes era una rampa continua de 10 m
+    // a 4 m que se movía con cada gesto de cámara.
+    const estado = estadoDe(claveEstado);
+    const pasoBase = Math.max(1, Math.round(estado.separacionM / mpp));
 
     // Paso ADAPTATIVO al cupo, no solo al zoom. Medido en vivo con logs
     // reales: chunks con poco cupo (típicamente los de más lejos, por el
@@ -166,7 +170,11 @@ async function construirCandidatos(z, x, y, cupo, sup) {
         const factor = Math.sqrt(candidatosEstimados / (cupo * SOBRA_TOLERADA));
         paso = Math.round(pasoBase * factor);
     }
-    const escalaZoom = factorEscalaPorZoom(z);
+    // Sin `escalaZoom`. Era la segunda de las tres rampas que agrandaban la
+    // copa al alejarse para disimular que faltaban árboles; ahora eso lo hace
+    // la fusión, que en vez de inflar UNO dibuja una copa que representa a
+    // varios de verdad.
+    const escalaZoom = 1;
 
     // Umbral de brillo ADAPTATIVO, calculado sobre la foto de ESTE chunk —
     // ver el comentario original en arbolesDatos.js para el porqué.
@@ -245,9 +253,9 @@ async function construirCandidatos(z, x, y, cupo, sup) {
     //
     // Sería la unidad natural, pero saldría mal: los candidatos no son los
     // árboles que hay, son un MUESTREO del dosel a un paso que cambia con el
-    // zoom (`separacionPara`: 10 m a z13, 4 m a z17) y que además se afloja
-    // solo cuando el cupo aprieta. Contarlos por hectárea daría una densidad
-    // que sube y baja con el zoom sin que el monte haya cambiado.
+    // estado (4, 6 o 9 m) y que además se afloja solo cuando el cupo
+    // aprieta. Contarlos por hectárea daría una densidad que sube y baja con
+    // la distancia sin que el monte haya cambiado.
     //
     // Lo que sí es estable es la FRACCIÓN DE DOSEL: cuántas de las posiciones
     // que se miraron tenían copa, sobre el total de las que se podían mirar
@@ -311,7 +319,25 @@ async function construirCandidatos(z, x, y, cupo, sup) {
         // Cuánto se funde, según lo cerrado que esté: de 2x2 justo al pasar
         // el umbral hasta 3x3 con el dosel al 100 %. Gradual y no un salto,
         // para que el borde de una mancha de selva no cambie de golpe.
-        const f = 2 + Math.round((t.densidad - UMBRAL_FUSION) / (1 - UMBRAL_FUSION));
+        // El grado de fusión: 2x2 justo al pasar el umbral, 3x3 con el dosel
+        // al 100 %, y multiplicado por el ESTADO — de lejos se funde más
+        // porque a esa distancia nadie cuenta árboles. Es lo que sustituye a
+        // las rampas de tamaño que había antes.
+        //
+        // Con TOPE. Sin él, `lejos` con el dosel al 100 % fundía 9x9 y salía
+        // una copa de 24 m de radio: eso ya no es una mata de monte, es un
+        // cerro verde. A 5 la copa se queda en ~13.6 m —grande pero creíble—
+        // y aun así tapa el 92 % del suelo, que es lo que hace una selva
+        // cerrada. Medido:
+        //
+        //     f   radio    dosel cubierto
+        //     3    8.2 m       61 %
+        //     5   13.6 m       92 %
+        //     6   16.3 m       98 %   <- ya no parece un árbol
+        const MAX_FUSION = 5;
+        const f = Math.min(MAX_FUSION,
+            (2 + Math.round((t.densidad - UMBRAL_FUSION) / (1 - UMBRAL_FUSION)))
+            * estado.fusionExtra);
         const lado = paso * f;
         // La clave lleva `f`: dos candidatos con distinto grado de fusión no
         // pueden caer en el mismo grupo, o el radio del grupo no
@@ -417,7 +443,8 @@ self.onmessage = async (e) => {
             const sup = await superficieDosel(z, x, y, e.data.tamSalida);
             self.postMessage({ id, ok: true, sup });
         } else {
-            const elegidos = await construirCandidatos(z, x, y, e.data.cupo, e.data.sup);
+            const elegidos = await construirCandidatos(
+                z, x, y, e.data.cupo, e.data.sup, e.data.estado);
             self.postMessage({ id, ok: true, elegidos });
         }
     } catch (err) {

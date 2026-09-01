@@ -175,11 +175,11 @@ export function estadoDelPool() {
 }
 
 
-export function construirCandidatosEnWorker(z, x, y, cupo, sup) {
+export function construirCandidatosEnWorker(z, x, y, cupo, sup, estado) {
     const pool = asegurarPool();
     const i = indiceMenosOcupado(pool);
     cargaPorWorker[i]++;
-    return enviar(pool[i], { tipo: 'candidatos', z, x, y, cupo, sup })
+    return enviar(pool[i], { tipo: 'candidatos', z, x, y, cupo, sup, estado })
         .then((r) => r.elegidos)
         .finally(() => { cargaPorWorker[i]--; });
 }
