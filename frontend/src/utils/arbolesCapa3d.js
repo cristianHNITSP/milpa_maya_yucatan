@@ -673,15 +673,13 @@ export class CapaArboles3D {
         const color = new THREE.Color();
         const ahora = performance.now();
 
-        // Compensación de densidad al alejarse: de lejos hay menos árboles
-        // por chunk (ZOOM_MINIMO_ARBOLES, el cupo baja con la distancia, ver
-        // arbolesDatos.js) y la copa se veía pobre/rala — reportado: "la
-        // densidad lejos es demasiado pobre". Se agranda la copa un poco al
-        // alejarse (hasta 60% en el zoom mínimo) y vuelve al tamaño normal a
-        // partir de zoom 17, que es donde ya hay suficientes árboles por sí
-        // solos.
-        const zoomMapa = this.map?.getZoom() ?? 17;
-        const factorZoom = 1 + (17 - Math.min(17, Math.max(14, zoomMapa))) * 0.2;
+        // Aquí vivía `factorZoom`, la TERCERA rampa que agrandaba la copa al
+        // alejarse (hasta un 60 %) para disimular que de lejos había menos
+        // árboles. Se va con las otras dos: ahora eso lo resuelve la fusión
+        // por estado (ver `ESTADOS` en arbolesGeom.js), que en vez de inflar
+        // un árbol para tapar el hueco de nueve, dibuja una copa que
+        // representa a esos diez de verdad.
+        const factorZoom = 1;
 
         // Datos del cuadro anterior descartados — se reconstruyen del todo
         // cada vez que esta función corre (que NO es cada cuadro, ver el
