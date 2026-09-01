@@ -22,7 +22,7 @@ export function etiquetasDeMecates(parcela, vertices) {
     const completas = celdasMecate(vertices, origen);
     const clavesCompletas = new Set(completas.map((c) => c.clave));
     const base = [...completas, ...microceldasBorde(vertices, origen, clavesCompletas)];
-    const hojas = hojasVisibles(base, new Set(parcela.rejilla_meta?.expandidas ?? []));
+    const hojas = hojasVisibles(base, parcela.rejilla_meta?.expandidas);
     const porClave = new Map(hojas.map((c) => [c.clave, c]));
 
     const metodos = obtenerCatalogos().metodosRiego ?? [];

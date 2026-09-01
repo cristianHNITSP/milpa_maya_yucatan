@@ -297,16 +297,85 @@ export function cuadrantes(esquinas) {
 }
 
 /**
- * Parte UNA celda (mecate completo o micromecate) en sus 4 hijos, con clave
- * `${clave}:0`..`${clave}:3`. Es la operación que dispara "Expandir" — a mano,
- * sobre una celda que el usuario ya eligió (ver PintorMecates.jsx).
+ * `n` franjas de una celda, dado el array `esquinas` en el mismo orden que
+ * `cuadrantes` (0 = abajo-izq, 1 = abajo-der, 2 = arriba-der, 3 = arriba-izq).
+ *
+ * `eje === 'h'`: cortes HORIZONTALES — franjas apiladas de abajo a arriba
+ * (interpola los lados izquierdo p0-p3 y derecho p1-p2).
+ * `eje === 'v'`: cortes VERTICALES — franjas una al lado de la otra, de
+ * izquierda a derecha (interpola los lados de abajo p0-p1 y de arriba p3-p2).
+ *
+ * Misma base que `cuadrantes`: interpolar en GRADOS es válido porque la
+ * proyección local es afín (ver el comentario de cabecera del archivo).
  */
-export function subdividirCelda(celda) {
-    return cuadrantes(celda.esquinas).map((esquinas, i) => ({
-        clave: `${celda.clave}:${i}`,
+export function franjas(esquinas, n, eje) {
+    const [p0, p1, p2, p3] = esquinas;
+    const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const bordeA = eje === 'h'
+        ? Array.from({ length: n + 1 }, (_, i) => lerp(p0, p3, i / n))
+        : Array.from({ length: n + 1 }, (_, i) => lerp(p0, p1, i / n));
+    const bordeB = eje === 'h'
+        ? Array.from({ length: n + 1 }, (_, i) => lerp(p1, p2, i / n))
+        : Array.from({ length: n + 1 }, (_, i) => lerp(p3, p2, i / n));
+    return Array.from({ length: n }, (_, i) => (eje === 'h'
+        ? [bordeA[i], bordeB[i], bordeB[i + 1], bordeA[i + 1]]
+        : [bordeA[i], bordeA[i + 1], bordeB[i + 1], bordeB[i]]));
+}
+
+// Cada preset registra sus sufijos de clave (fijos, en orden) y cómo se
+// calcula. Se indexa por "tipo" porque una celda-padre solo se expande con
+// UNO —el que quede guardado en `expandidas`—, así que no hay ambigüedad
+// aunque dos tipos reusen el mismo sufijo (p. ej. "h0" en mitadH y en
+// franjasH): quien decide cuál aplicar es siempre `expandidas[clave]`.
+const PARTICIONES = {
+    cuadrantes: (esquinas) => cuadrantes(esquinas).map((esq, i) => ({ sufijo: String(i), esquinas: esq })),
+    mitadH: (esquinas) => franjas(esquinas, 2, 'h').map((esq, i) => ({ sufijo: `h${i}`, esquinas: esq })),
+    mitadV: (esquinas) => franjas(esquinas, 2, 'v').map((esq, i) => ({ sufijo: `v${i}`, esquinas: esq })),
+    franjasH: (esquinas) => franjas(esquinas, 4, 'h').map((esq, i) => ({ sufijo: `h${i}`, esquinas: esq })),
+    franjasV: (esquinas) => franjas(esquinas, 4, 'v').map((esq, i) => ({ sufijo: `v${i}`, esquinas: esq })),
+};
+
+/**
+ * Presets de partición que ofrece el pintor (ver PintorMecates.jsx), en el
+ * orden en que se muestran. `niveles` es cuántos "de golpe" en profundidad de
+ * clave consume el preset — todos gastan 1, salvo el compuesto "16 en
+ * cuadrícula" que el propio pintor arma aplicando `cuadrantes` dos veces (no
+ * es un tipo de `PARTICIONES`, así que no vive aquí).
+ */
+export const PRESETS_PARTICION = [
+    { tipo: 'cuadrantes', etiqueta: 'En 4 (cuadro)', niveles: 1 },
+    { tipo: 'mitadH', etiqueta: 'A la mitad ↕', niveles: 1 },
+    { tipo: 'mitadV', etiqueta: 'A la mitad ↔', niveles: 1 },
+    { tipo: 'franjasH', etiqueta: 'En 4 franjas ↕', niveles: 1 },
+    { tipo: 'franjasV', etiqueta: 'En 4 franjas ↔', niveles: 1 },
+];
+
+/**
+ * Parte UNA celda (mecate completo o micromecate) en los hijos que le tocan
+ * según `tipo` (ver `PARTICIONES`), con clave `${clave}:${sufijo}`. Es la
+ * operación que dispara "Partir" — a mano, sobre una celda que el usuario ya
+ * eligió (ver PintorMecates.jsx).
+ */
+export function subdividirCelda(celda, tipo = 'cuadrantes') {
+    const partir = PARTICIONES[tipo] ?? PARTICIONES.cuadrantes;
+    return partir(celda.esquinas).map(({ sufijo, esquinas }) => ({
+        clave: `${celda.clave}:${sufijo}`,
         centro: centroDeEsquinas(esquinas),
         esquinas,
     }));
+}
+
+/**
+ * Normaliza `rejilla_meta.expandidas` a `{clave: tipo}`. Acepta el formato
+ * legado (array de claves, todas partidas en cuadrantes porque era la única
+ * opción que existía) y el formato nuevo (ya `{clave: tipo}`), para que las
+ * parcelas guardadas antes de que hubiera más de un preset se sigan viendo
+ * exactamente igual.
+ */
+export function normalizarExpandidas(valor) {
+    if (!valor) return {};
+    if (Array.isArray(valor)) return Object.fromEntries(valor.map((clave) => [clave, 'cuadrantes']));
+    return valor;
 }
 
 /**
@@ -387,23 +456,27 @@ function subdividirParaBorde(claveBase, esquinas, anillo, profundidad, salida) {
 }
 
 /**
- * Aplica las expansiones manuales sobre la lista base de celdas (mecates
+ * Aplica las particiones manuales sobre la lista base de celdas (mecates
  * completos + micromecates de borde) y devuelve las celdas HOJA — las que de
- * verdad se pintan. Una celda expandida (su clave está en `expandidas`)
- * desaparece de la lista y en su lugar aparecen sus 4 hijos; si un hijo
- * TAMBIÉN está expandido, se repite con él (por eso "expandidas" puede tener
+ * verdad se pintan. Una celda partida (su clave es una llave de `expandidas`)
+ * desaparece de la lista y en su lugar aparecen los hijos del preset con el
+ * que se partió (`expandidas[clave]`, ver `PARTICIONES`); si un hijo TAMBIÉN
+ * está partido, se repite con él (por eso "expandidas" puede tener
  * profundidad — quien decide hasta dónde se ofrece seguir es la UI, no esta
  * función).
  *
  * @param {Array<{clave, centro, esquinas}>} celdasBase
- * @param {Set<string>} expandidas
+ * @param {Object<string,string>|Array<string>} expandidas  `{clave: tipo}`, o
+ *        el formato legado (array de claves, ver `normalizarExpandidas`)
  */
 export function hojasVisibles(celdasBase, expandidas) {
-    if (!expandidas || expandidas.size === 0) return celdasBase;
+    const mapa = normalizarExpandidas(expandidas);
+    if (Object.keys(mapa).length === 0) return celdasBase;
     const resultado = [];
     const visitar = (celda) => {
-        if (expandidas.has(celda.clave)) {
-            subdividirCelda(celda).forEach(visitar);
+        const tipo = mapa[celda.clave];
+        if (tipo) {
+            subdividirCelda(celda, tipo).forEach(visitar);
         } else {
             resultado.push(celda);
         }
@@ -437,7 +510,7 @@ export function mecatesPintados(vertices, celdas, expandidas, colorDe) {
     const completas = celdasMecate(vertices, origen);
     const clavesCompletas = new Set(completas.map((c) => c.clave));
     const base = [...completas, ...microceldasBorde(vertices, origen, clavesCompletas)];
-    const hojas = hojasVisibles(base, new Set(expandidas ?? []));
+    const hojas = hojasVisibles(base, expandidas);
     const porClave = new Map(hojas.map((c) => [c.clave, c]));
 
     return Object.entries(celdas ?? {})

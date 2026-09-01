@@ -21,10 +21,13 @@
        anima como una burbuja (ver la transición de abajo y TrazadoPanel.jsx),
        que es lo que convierte el salto en algo intencionado. */
     width: fit-content;
-    /* 30rem: los tres botones con su texto completo —"Salir", "Deshacer" y
-       "Dimensionar", que es el más largo— piden ese ancho para no truncarse.
-       Se probó con 24 y 26 y en ambos casos el último se cortaba. */
-    max-width: min(30rem, calc(100% - 2 * (var(--map-ctrl-size) + 1.5rem)));
+    /* 32rem: hasta CUATRO botones —"Salir", "Deshacer", "Mover" y
+       "Dimensionar" (el más largo) sobre un trazo cerrado— con texto
+       completo, sin truncarse. "Deshacer"/"Mover" se compactan a solo
+       icono en pantalla angosta (`.trazado-panel__accion-compacta`, más
+       abajo) para que los dos que SIEMPRE llevan texto —"Salir" y la
+       acción principal— no se lo disputen. */
+    max-width: min(32rem, calc(100% - 2 * (var(--map-ctrl-size) + 1.5rem)));
 
     z-index: 900;
     display: flex;
@@ -125,6 +128,22 @@
         left: 0.75rem;
         right: 0.75rem;
         margin-inline: 0;
+    }
+
+    /* "Deshacer" y "Mover" se quedan en solo icono aquí — hay hasta 4
+       botones en la misma fila sin envolver (ver el comentario de ancho más
+       arriba) y en un teléfono no hay sitio para que los cuatro lleven
+       etiqueta completa sin desbordar (reportado con capturas). "Salir" y
+       la acción principal ("Unir el trazo"/"Dimensionar") SIEMPRE llevan
+       texto: son las dos que hace falta reconocer de un vistazo. El nombre
+       sigue disponible para lectores de pantalla por `aria-label`, puesto
+       a mano en los dos botones que llevan esta clase. */
+    .trazado-panel__accion-compacta .trazado-panel__accion-texto {
+        display: none;
+    }
+
+    .trazado-panel__accion-compacta ion-icon[slot="start"] {
+        margin-inline-end: 0;
     }
 }
 
@@ -297,11 +316,12 @@ html.ios .trazado-panel__acciones {
    la animación y el bucle desaparece: el panel tiene un destino fijo al que
    llegar.
 
-   El `max-width` replica el del panel para que en pantalla estrecha siga
+   El `max-width` replica el del panel (arriba: 32rem, no 30, desde que hay
+   estados de hasta 4 botones) para que en pantalla estrecha siga
    envolviendo en vez de desbordar. */
 .trazado-panel__cont {
     width: max-content;
-    max-width: min(26rem, calc(100vw - 2 * (var(--map-ctrl-size) + 1.5rem) - 1.2rem));
+    max-width: min(28rem, calc(100vw - 2 * (var(--map-ctrl-size) + 1.5rem) - 1.2rem));
 }
 
 /* ── Móvil: el envoltorio ocupa el panel entero ──────────────────────────────

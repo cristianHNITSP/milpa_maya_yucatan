@@ -19,10 +19,12 @@ import LeyendaRaster from '../components/LeyendaRaster';
 import TrazadoPanel from '../components/TrazadoPanel';
 import '../components/TrazadoPanel.css';
 import NuevaParcelaModal from '../components/NuevaParcelaModal';
-import { seCruza, areaPoligonoM2, mecatesDe, MAX_MECATES_PARCELA } from '../utils/mecates';
+import {
+    seCruza, areaPoligonoM2, mecatesDe, MAX_MECATES_PARCELA, MECATE_LADO_M, rectanguloDesdeCentro,
+} from '../utils/mecates';
 import { useIonRouter } from '@ionic/react';
 import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, pedirAbrirDetalle } from '../utils/parcelasGuardadas';
-import { pointInFeature } from '../utils/geo';
+import { pointInFeature, pointInRing } from '../utils/geo';
 import yucatanFrontera from './data/yucatan-frontera.json';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useBreakpoint } from '../hooks/useBreakpoint';
@@ -245,6 +247,26 @@ const MapPage = () => {
     const [modoDibujo, setModoDibujo] = useState(false);
     const [vertices, setVertices] = useState([]);
     const [dibujoCerrado, setDibujoCerrado] = useState(false);
+    // Mover el trazo YA cerrado, entero, sin cambiar su forma — independiente
+    // de "Redimensionar" (arriba: ese vuelve a trazar desde cero a propósito,
+    // el trazado NO es un editor de nodos). Armado/desarmado con el botón
+    // "Mover" de TrazadoPanel.jsx; el arrastre en sí se maneja en el efecto
+    // de más abajo, sobre el lienzo del mapa.
+    const [moviendoTrazo, setMoviendoTrazo] = useState(false);
+    // Tamaño elegido en TrazadoPanel.jsx ("Elegir tamaño") para colocar la
+    // parcela de un solo toque — {mecates, cols, filas} o `null` (trazado a
+    // mano, el de siempre). Se consume en `handleClick`, más abajo.
+    const [presetElegido, setPresetElegido] = useState(null);
+    // El trazo actual nació de un preset (4 esquinas de golpe) y no a mano —
+    // cambia cómo se comporta "Deshacer" (ver el manejador `onDeshacer` de
+    // TrazadoPanel, más abajo): un rectángulo colocado de un toque se
+    // deshace ENTERO, no esquina por esquina.
+    const [trazoDesdePreset, setTrazoDesdePreset] = useState(false);
+    // Leído por el gesto de arrastre (ver el efecto de "Mover el trazo"): ese
+    // efecto solo depende de [moviendoTrazo, mapaListo], así que necesita un
+    // ref para no quedarse con el `vertices` de cuando se armó el modo.
+    const verticesRef = useRef(vertices);
+    useEffect(() => { verticesRef.current = vertices; }, [vertices]);
     const [formAbierto, setFormAbierto] = useState(false);
     // Parcela que se está EDITANDO (viene de MecateCard.jsx vía
     // utils/parcelasGuardadas.js::pedirModoEdicion) — `null` en el alta
@@ -312,6 +334,9 @@ const MapPage = () => {
                 // editor de nodos—, y dejarlos puestos daría a entender que sí.
                 setVertices([]);
                 setDibujoCerrado(false);
+                setMoviendoTrazo(false);
+                setPresetElegido(null);
+                setTrazoDesdePreset(false);
                 setModoDibujo(true);
                 setParcelaEnEdicion(parcela);
                 presentToast({
@@ -324,6 +349,9 @@ const MapPage = () => {
             // CERRADO de una, sin pasar por "toca el mapa para marcarlo".
             setVertices(parcela.vertices ?? []);
             setDibujoCerrado(true);
+            setMoviendoTrazo(false);
+            setPresetElegido(null);
+            setTrazoDesdePreset(false);
             setModoDibujo(true);
             setParcelaEnEdicion(parcela);
             setFormAbierto(true);
@@ -335,6 +363,9 @@ const MapPage = () => {
         setMarker(null);
         setVertices([]);
         setDibujoCerrado(false);
+        setMoviendoTrazo(false);
+        setPresetElegido(null);
+        setTrazoDesdePreset(false);
         setModoDibujo(true);
         setParcelaEnEdicion(null);
         // Si Mis Parcelas pudo resolver dónde está el usuario, se arranca
@@ -352,6 +383,9 @@ const MapPage = () => {
         setModoDibujo(false);
         setVertices([]);
         setDibujoCerrado(false);
+        setMoviendoTrazo(false);
+        setPresetElegido(null);
+        setTrazoDesdePreset(false);
         setFormAbierto(false);
         setParcelaEnEdicion(null);
     };
@@ -763,6 +797,28 @@ const MapPage = () => {
             // cerrar reabría el contorno y el área saltaba sin explicación.
             if (dibujoCerrado) return;
 
+            // ── Colocar la parcela de un toque, por tamaño elegido ──────────
+            //
+            // Con un preset armado ("Elegir tamaño" en TrazadoPanel.jsx), el
+            // toque deja de poner UNA esquina y en su lugar coloca el
+            // rectángulo COMPLETO, centrado en el punto tocado — sin pasar
+            // por "toca la primera esquina para cerrar".
+            if (presetElegido) {
+                const { cols, filas } = presetElegido;
+                const candidato = rectanguloDesdeCentro(
+                    [lng, lat], cols * MECATE_LADO_M, filas * MECATE_LADO_M,
+                );
+                if (!verticesValidos(map, candidato)) {
+                    avisarPorQueInvalido(map, candidato);
+                    return;
+                }
+                setVertices(candidato);
+                setDibujoCerrado(true);
+                setTrazoDesdePreset(true);
+                setPresetElegido(null);
+                return;
+            }
+
             // Cerrar tocando la PRIMERA esquina, que es como se cierra un
             // trazo a mano: se vuelve al punto de partida. El botón "Cerrar"
             // sigue estando para quien no acierte a darle al vértice.
@@ -819,6 +875,116 @@ const MapPage = () => {
             })
             .catch(() => {}); // abortado o sin red: el chip se queda en "Buscando…" hasta el siguiente toque, no es grave
     };
+
+    // ── Mover el trazo entero (traslación rígida) ───────────────────────────
+    //
+    // Misma validación que ya usa `handleClick` para UNA esquina suelta
+    // (arriba: `pointInFeature` contra la frontera de Yucatán, después
+    // `clasificarPunto`/`impideMarcar` contra agua/manglar/ciénaga) — aquí se
+    // exige que TODOS los vértices trasladados la pasen, no solo uno. Los
+    // LADOS entre vértices no se comprueban, igual que hoy tampoco se
+    // comprueba el lado recién trazado al ir poniendo esquinas una a una: no
+    // es una limitación nueva de "mover", es la misma que ya tiene el trazado.
+    const verticesValidos = (map, verts) => verts.every(([lng, lat]) => {
+        if (!pointInFeature(lng, lat, yucatanFrontera)) return false;
+        const elevation = map.queryTerrainElevation({ lng, lat }, { exaggerated: false });
+        const punto = map.project([lng, lat]);
+        const { tipo } = clasificarPunto(map, { lng, lat }, elevation, punto);
+        return !impideMarcar(tipo);
+    });
+
+    // Mismo aviso que ya conoce el usuario de una esquina rechazada — pero
+    // evaluado sobre el PRIMER vértice que de verdad falla, no sobre el
+    // punto del cursor/toque: con varios vértices en juego (mover el trazo,
+    // colocar un preset) el que rompe la validación no siempre es el que se
+    // está tocando.
+    const avisarPorQueInvalido = (map, verts) => {
+        const invalido = verts.find(([lng, lat]) => {
+            if (!pointInFeature(lng, lat, yucatanFrontera)) return true;
+            const elevation = map.queryTerrainElevation({ lng, lat }, { exaggerated: false });
+            const punto = map.project([lng, lat]);
+            return impideMarcar(clasificarPunto(map, { lng, lat }, elevation, punto).tipo);
+        });
+        if (!invalido) return; // no debería pasar: solo se llama tras `!verticesValidos`
+        const [lng, lat] = invalido;
+        if (!pointInFeature(lng, lat, yucatanFrontera)) { setAviso('fueraDeYucatan'); return; }
+        const elevation = map.queryTerrainElevation({ lng, lat }, { exaggerated: false });
+        const punto = map.project([lng, lat]);
+        const { tipo } = clasificarPunto(map, { lng, lat }, elevation, punto);
+        setAviso(tipo === 'manglar' ? 'manglar' : tipo === 'cienaga' ? 'cienaga' : 'agua');
+    };
+
+    // Gesto de arrastre sobre el lienzo, SOLO mientras "Mover" está armado
+    // (`moviendoTrazo`) — el efecto se monta y desmonta con el modo, así que
+    // el resto del tiempo no interfiere para nada con el mapa normal.
+    //
+    // Lee `vertices` desde un ref y no del closure: el efecto solo depende de
+    // `[moviendoTrazo, mapaListo]` (no se remonta con cada arrastre), así que
+    // sin el ref un SEGUNDO arrastre —sin volver a tocar "Mover" entre uno y
+    // otro— partiría del `vertices` de cuando se armó el modo, no de dónde
+    // quedó el trazo tras el primero.
+    useEffect(() => {
+        if (!moviendoTrazo || !mapaListo) return undefined;
+        const mapa = mapaListo;
+        const lienzo = mapa.getCanvas();
+
+        let gesto = null; // { pointerId, lngInicio, latInicio, verticesBase }
+
+        const alBajar = (ev) => {
+            if (gesto) return;
+            const rect = lienzo.getBoundingClientRect();
+            const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
+            // Solo arranca el gesto si el toque cae DENTRO del trazo actual —
+            // fuera de él, se deja pasar sin `preventDefault` para que el mapa
+            // se siga pudiendo panear/zoomear con normalidad mientras "Mover"
+            // está armado pero el usuario todavía no tocó la forma.
+            if (!pointInRing(lng, lat, verticesRef.current)) return;
+            lienzo.setPointerCapture?.(ev.pointerId);
+            gesto = { pointerId: ev.pointerId, lngInicio: lng, latInicio: lat, verticesBase: verticesRef.current };
+            ev.preventDefault();
+        };
+
+        const alMover = (ev) => {
+            if (!gesto || ev.pointerId !== gesto.pointerId) return;
+            const rect = lienzo.getBoundingClientRect();
+            const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
+            // Delta SIEMPRE respecto al punto de inicio del gesto (no
+            // incremental entre frames): así una incursión inválida momentánea
+            // no desplaza el ancla, y el trazo puede "volver" sin acumular
+            // error si el usuario corrige el arrastre.
+            const dLng = lng - gesto.lngInicio;
+            const dLat = lat - gesto.latInicio;
+            const candidato = gesto.verticesBase.map(([vLng, vLat]) => [vLng + dLng, vLat + dLat]);
+            if (verticesValidos(mapa, candidato)) {
+                setVertices(candidato);
+                return;
+            }
+            // Inválido: el trazo se queda pegado en la última posición válida
+            // y se avisa por qué — mismo aviso que ya usa una esquina rechazada.
+            avisarPorQueInvalido(mapa, candidato);
+        };
+
+        const alSoltar = (ev) => {
+            if (!gesto || ev.pointerId !== gesto.pointerId) return;
+            lienzo.releasePointerCapture?.(ev.pointerId);
+            gesto = null;
+        };
+
+        lienzo.addEventListener('pointerdown', alBajar);
+        lienzo.addEventListener('pointermove', alMover);
+        // En `window`, igual que PintorMecates.jsx: si el gesto se corta fuera
+        // del lienzo (el dedo sale, el navegador cancela el puntero) sin esto
+        // se quedaría "moviendo" para siempre.
+        window.addEventListener('pointerup', alSoltar, true);
+        window.addEventListener('pointercancel', alSoltar, true);
+
+        return () => {
+            lienzo.removeEventListener('pointerdown', alBajar);
+            lienzo.removeEventListener('pointermove', alMover);
+            window.removeEventListener('pointerup', alSoltar, true);
+            window.removeEventListener('pointercancel', alSoltar, true);
+        };
+    }, [moviendoTrazo, mapaListo]);
 
     // "Copiar" del chip de acción (CoordinateChips.jsx): TODO lo que muestran
     // los chips, no solo las coordenadas — antes copiaba nada más "lat, lng"
@@ -1073,6 +1239,16 @@ const MapPage = () => {
                     cerrado={dibujoCerrado}
                     invalido={trazadoInvalido}
                     onDeshacer={() => {
+                        // Un trazo nacido de un preset ("Elegir tamaño") se
+                        // deshace ENTERO, no esquina por esquina: nació de
+                        // golpe, y "pelarle" una esquina a mano dejaría un
+                        // rectángulo roto que el usuario nunca trazó así.
+                        if (trazoDesdePreset) {
+                            setVertices([]);
+                            setDibujoCerrado(false);
+                            setTrazoDesdePreset(false);
+                            return;
+                        }
                         // Deshacer con el polígono cerrado lo REABRE, además de
                         // quitar la última esquina: si solo quitara el vértice,
                         // quedaría un contorno "cerrado" de tres puntos que ya
@@ -1082,10 +1258,17 @@ const MapPage = () => {
                     }}
                     onCerrar={() => {
                         if (!dibujoCerrado) { setDibujoCerrado(true); return; }
+                        setMoviendoTrazo(false);
+                        setPresetElegido(null);
+                        setTrazoDesdePreset(false);
                         setFormAbierto(true);
                     }}
                     onCancelar={salirDeDibujo}
                     onTopeCambia={setTopeTrazado}
+                    moviendo={moviendoTrazo}
+                    onAlternarMover={() => setMoviendoTrazo((m) => !m)}
+                    presetElegido={presetElegido}
+                    onElegirPreset={setPresetElegido}
                 />
             )}
 

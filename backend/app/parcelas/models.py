@@ -441,9 +441,12 @@ class ParcelaCelda(db.Model):
         db.ForeignKey("parcelas.parcela.id", ondelete="CASCADE"),
         nullable=False,
     )
-    # Clave tal cual la genera rejillaMecates.js ("col,fila", o
-    # "col,fila:0".."col,fila:3" para micromecates) — opaca para el
-    # backend, solo se usa para emparejar con el frontend.
+    # Clave tal cual la genera rejillaMecates.js ("col,fila" para un mecate
+    # entero; para micromecates, un sufijo por cada partición manual que se
+    # le aplicó: ":0".."3" en cuadrantes, ":h0"/":h1" o ":v0"/":v1" a la
+    # mitad, ":h0".."h3" o ":v0".."v3" en 4 franjas — ver PRESETS_PARTICION
+    # y subdividirCelda() ahí) — opaca para el backend, solo se usa para
+    # emparejar con el frontend.
     clave_celda = db.Column(db.String(40), nullable=False)
     # NULL = mecate marcado "sin usar" (no consume agua, pero sí cuenta
     # para la superficie de la parcela).

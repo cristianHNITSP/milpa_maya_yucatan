@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
     IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonContent,
     IonFooter, IonProgressBar,
@@ -14,7 +14,9 @@ import './NuevaParcelaModal.css';
 import { gruposDeCultivo, cultivoPorNombre, cultivoPorId, SIN_USAR } from '../utils/cultivos';
 import PasoRiegoCultivos from './PasoRiegoCultivos';
 import { areaPoligonoM2, textoMecates, textoArea, centroDe } from '../utils/mecates';
-import { celdasMecate, microceldasBorde, hojasVisibles } from '../utils/rejillaMecates';
+import {
+    celdasMecate, microceldasBorde, hojasVisibles, normalizarExpandidas,
+} from '../utils/rejillaMecates';
 import { lugarCercano } from '../utils/lugarCercano';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 
@@ -113,11 +115,53 @@ const NuevaParcelaModal = ({
     // {cultivo_id: metodo_riego_id}. Vacío = todos con el de la parcela,
     // que es el caso normal.
     const [riegoPorCultivo, setRiegoPorCultivo] = useState({});
-    // Qué mecates el usuario partió en micromecates a mano ("Expandir" en
-    // PintorMecates.jsx) — un Set de claves, no un booleano por celda: la
-    // inmensa mayoría de una parcela nunca se expande, así que guardar solo
-    // las que sí es más chico y más simple de leer.
-    const [expandidas, setExpandidas] = useState(new Set());
+    // Qué mecates el usuario partió en micromecates a mano ("Partir" en
+    // PintorMecates.jsx) — {clave: tipo}, no un booleano por celda: la
+    // inmensa mayoría de una parcela nunca se parte, así que guardar solo
+    // las que sí es más chico y más simple de leer. `tipo` es el preset con
+    // el que se partió (cuadrantes/mitadH/mitadV/franjasH/franjasV), lo que
+    // hace falta para reconstruir la MISMA forma al reabrir la parcela.
+    const [expandidas, setExpandidas] = useState({});
+    // Deshacer/rehacer del REPARTO (celdas + expandidas) — pintar, partir,
+    // borrar. No cubre nombre/municipio/paso del asistente/método de riego:
+    // eso queda fuera a propósito, es un historial de EDICIÓN DEL MAPA, no
+    // del formulario entero.
+    //
+    // Cada entrada es un snapshot del estado ANTERIOR al cambio que lo
+    // empujó — `registrarEstadoAnterior` es el ÚNICO punto de entrada
+    // (pasado a PintorMecates como `onAntesDeCambiar`), así que un arrastre
+    // de pincel completo empuja UN solo snapshot, no uno por mecate tocado
+    // (la coalescencia por trazo vive en PintorMecates.jsx).
+    const [pilaDeshacer, setPilaDeshacer] = useState([]);
+    const [pilaRehacer, setPilaRehacer] = useState([]);
+    const MAX_HISTORIAL = 50;
+    const registrarEstadoAnterior = useCallback(() => {
+        setPilaDeshacer((pila) => {
+            const siguiente = [...pila, { celdas, expandidas }];
+            return siguiente.length > MAX_HISTORIAL ? siguiente.slice(1) : siguiente;
+        });
+        setPilaRehacer([]);
+    }, [celdas, expandidas]);
+    const deshacer = () => {
+        setPilaDeshacer((pila) => {
+            if (pila.length === 0) return pila;
+            const anterior = pila[pila.length - 1];
+            setPilaRehacer((r) => [...r, { celdas, expandidas }]);
+            setCeldas(anterior.celdas);
+            setExpandidas(anterior.expandidas);
+            return pila.slice(0, -1);
+        });
+    };
+    const rehacer = () => {
+        setPilaRehacer((pila) => {
+            if (pila.length === 0) return pila;
+            const siguiente = pila[pila.length - 1];
+            setPilaDeshacer((d) => [...d, { celdas, expandidas }]);
+            setCeldas(siguiente.celdas);
+            setExpandidas(siguiente.expandidas);
+            return pila.slice(0, -1);
+        });
+    };
     const [metodosRiego, setMetodosRiego] = useState(() => obtenerCatalogos().metodosRiego);
     const [cargandoCatalogos, setCargandoCatalogos] = useState(() => obtenerCatalogos().cargando);
     const [metodoRiegoId, setMetodoRiegoId] = useState(null);
@@ -220,13 +264,16 @@ const NuevaParcelaModal = ({
             setNombre(parcelaExistente.nombre ?? '');
             setMetodoRiegoId(parcelaExistente.metodo_riego_id ?? null);
             setMunicipio(parcelaExistente.municipio ?? '');
-            setExpandidas(new Set(parcelaExistente.rejilla_meta?.expandidas ?? []));
+            setExpandidas(normalizarExpandidas(parcelaExistente.rejilla_meta?.expandidas));
             setCeldas(Object.fromEntries(
                 Object.entries(parcelaExistente.celdas ?? {}).map(([clave, c]) => [
                     clave,
                     c.cultivo_id == null ? SIN_USAR : (cultivoPorId(c.cultivo_id)?.nombre ?? SIN_USAR),
                 ]),
             ));
+            // El historial de deshacer no sobrevive a cambiar de parcela.
+            setPilaDeshacer([]);
+            setPilaRehacer([]);
         }
     }
 
@@ -238,7 +285,9 @@ const NuevaParcelaModal = ({
         setNombre('');
         setCeldas({});
         setRiegoPorCultivo({});
-        setExpandidas(new Set());
+        setExpandidas({});
+        setPilaDeshacer([]);
+        setPilaRehacer([]);
         setMetodoRiegoId(null); // el efecto de arriba vuelve a preseleccionar "Goteo"
         setMunicipio(null);
     };
@@ -265,7 +314,7 @@ const NuevaParcelaModal = ({
             // Igual que `celdas`: sin esto, al reabrir la parcela los mecates
             // que se partieron a mano volverían a verse como un solo cuadro
             // de 20×20 (ver Parcela.rejilla_meta en el backend).
-            expandidas: [...expandidas],
+            expandidas,
             // Geometría en GeoJSON — es lo que espera `POST /api/gis/parcelas`
             // (ver crear_parcela() en backend/app/gis/routes.py). El ancla de
             // la rejilla ya no hace falta mandarla aparte: es el primer
@@ -580,6 +629,11 @@ const NuevaParcelaModal = ({
                             onCambio={setCeldas}
                             expandidas={expandidas}
                             onCambioExpandidas={setExpandidas}
+                            onAntesDeCambiar={registrarEstadoAnterior}
+                            puedeDeshacer={pilaDeshacer.length > 0}
+                            puedeRehacer={pilaRehacer.length > 0}
+                            onDeshacer={deshacer}
+                            onRehacer={rehacer}
                             mapa={mapa}
                             onPintorMontado={onPintorMontado}
                             onPintorDesmontado={onPintorDesmontado}
