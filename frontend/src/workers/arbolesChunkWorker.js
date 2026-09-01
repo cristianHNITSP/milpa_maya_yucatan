@@ -182,7 +182,7 @@ async function construirCandidatos(z, x, y, cupo, sup) {
     }
     const tUmbral = performance.now();
 
-    const candidatos = [];
+    let candidatos = [];
     for (let py = 0; py < alto; py += paso) {
         for (let px = 0; px < ancho; px += paso) {
             let h = 0;
@@ -225,7 +225,38 @@ async function construirCandidatos(z, x, y, cupo, sup) {
     }
     const tCandidatos = performance.now();
 
-    // ── Densidad local (idéntico a antes) ────────────────────────────────
+    // ── Densidad local, en ÁRBOLES POR HECTÁREA ──────────────────────────
+    //
+    // Antes era `conteo / maxCelda`, o sea relativo a la celda más poblada DE
+    // ESTA TESELA. Ese número no significa lo mismo en dos teselas distintas:
+    //
+    //     selva cerrada, celdas 48 52 50 49 51  ->  densidad 0.92 … 1.00
+    //     milpa con un manchón,   2  3  1  2 12  ->  densidad 0.17 … 1.00
+    //
+    // Un matorral de doce árboles marcaba 1.00 igual que una selva de
+    // cincuenta. Y de ahí salían dos defectos que se veían: el ensanchado de
+    // copa (`anchoDensidadPrevio`) y el umbral de masa (`UMBRAL_MASA`, el que
+    // decide quitar el tronco) se disparaban en un matorral igual que en
+    // selva cerrada; y dos teselas vecinas del MISMO monte se normalizaban
+    // cada una por su cuenta, así que el mismo bosque cambiaba de aspecto al
+    // cruzar el borde.
+    //
+    // ── Y por qué NO es "árboles por hectárea" ──────────────────────────
+    //
+    // Sería la unidad natural, pero saldría mal: los candidatos no son los
+    // árboles que hay, son un MUESTREO del dosel a un paso que cambia con el
+    // zoom (`separacionPara`: 10 m a z13, 4 m a z17) y que además se afloja
+    // solo cuando el cupo aprieta. Contarlos por hectárea daría una densidad
+    // que sube y baja con el zoom sin que el monte haya cambiado.
+    //
+    // Lo que sí es estable es la FRACCIÓN DE DOSEL: cuántas de las posiciones
+    // que se miraron tenían copa, sobre el total de las que se podían mirar
+    // con ese mismo paso. De 0 a 1, sin unidades que arrastren el muestreo,
+    // igual a z13 que a z17, y comparable entre teselas vecinas.
+    //
+    // Se mide sobre los CANDIDATOS —lo que el dosel dice que hay— y no sobre
+    // los que se acaban dibujando, que son los que caben en el cupo: la
+    // densidad describe el TERRENO, no el presupuesto de la pantalla.
     const REJ = 8;
     const conteo = new Uint16Array(REJ * REJ);
     for (const t of candidatos) {
@@ -233,14 +264,106 @@ async function construirCandidatos(z, x, y, cupo, sup) {
         const cy2 = Math.min(REJ - 1, (t.py / alto * REJ) | 0);
         conteo[cy2 * REJ + cx2]++;
     }
-    let maxCelda = 1;
-    for (const c of conteo) if (c > maxCelda) maxCelda = c;
+    // Cuántas posiciones se MIRARON dentro de una celda: el paso de muestreo
+    // es `paso` píxeles, así que caben (ladoCelda/paso)² posiciones. Ese es
+    // el 100 % de dosel para esta corrida.
+    const ladoCeldaPx = ancho / REJ;
+    const posiblesPorCelda = Math.max(1, (ladoCeldaPx / paso) ** 2);
     for (const t of candidatos) {
         const cx2 = Math.min(REJ - 1, (t.px / ancho * REJ) | 0);
         const cy2 = Math.min(REJ - 1, (t.py / alto * REJ) | 0);
-        t.densidad = conteo[cy2 * REJ + cx2] / maxCelda;
+        t.densidad = Math.min(1, conteo[cy2 * REJ + cx2] / posiblesPorCelda);
     }
     const tDensidad = performance.now();
+
+    // ── FUSIÓN: bajo dosel cerrado, una copa grande en vez de varias ─────
+    //
+    // El problema medido: una tesela de 300 x 300 m son 9 ha, y una selva
+    // yucateca lleva 600-1200 árboles por hectárea. Con el tope de 400 puntos
+    // por tesela se dibuja el 4-8 % de los que hay, y con copas de ~3 m de
+    // radio eso cubre el 13 % del suelo. De ahí el aspecto pelón: no es que
+    // falten árboles, es que 400 copas chicas no tapan 9 hectáreas.
+    //
+    // Meter más puntos no es la salida —el presupuesto existe por algo— así
+    // que se cambia el TAMAÑO, no la cantidad: donde el dosel está cerrado,
+    // F x F candidatos vecinos se funden en UNA copa que cubre lo que
+    // cubrían todos. Mismo cupo, mucho más suelo tapado:
+    //
+    //     F   puntos   radio    dosel cubierto
+    //     1     400     3.2 m       13 %      (lo de antes)
+    //     2     400     5.4 m       34 %
+    //     3     400     8.2 m       61 %
+    //
+    // Que es además cómo se ve una selva de verdad desde arriba: no árboles
+    // contables, sino una mata continua con bultos.
+    //
+    // SÓLO donde el dosel está cerrado. En ciudad y en milpa los árboles se
+    // ven de uno en uno —es lo que hay— y fundirlos daría manchas verdes
+    // donde hay patios y calles. El umbral es el mismo que usa la capa para
+    // quitar el tronco (`UMBRAL_MASA` en arbolesCapa3d.js): los dos hablan de
+    // lo mismo, "aquí ya no hay individuos que mirar".
+    const UMBRAL_FUSION = 0.6;
+    const fundidos = [];
+    const sueltos = [];
+    const grupos = new Map();
+    for (const t of candidatos) {
+        if (t.densidad <= UMBRAL_FUSION) { sueltos.push(t); continue; }
+        // Cuánto se funde, según lo cerrado que esté: de 2x2 justo al pasar
+        // el umbral hasta 3x3 con el dosel al 100 %. Gradual y no un salto,
+        // para que el borde de una mancha de selva no cambie de golpe.
+        const f = 2 + Math.round((t.densidad - UMBRAL_FUSION) / (1 - UMBRAL_FUSION));
+        const lado = paso * f;
+        // La clave lleva `f`: dos candidatos con distinto grado de fusión no
+        // pueden caer en el mismo grupo, o el radio del grupo no
+        // correspondería con ninguno de los dos.
+        const clave = `${f}:${Math.floor(t.px / lado)}:${Math.floor(t.py / lado)}`;
+        const g = grupos.get(clave);
+        if (g) g.push(t);
+        else grupos.set(clave, [t]);
+    }
+    for (const g of grupos.values()) {
+        if (g.length === 1) { fundidos.push(g[0]); continue; }
+        let sx = 0;
+        let sy = 0;
+        let sLng = 0;
+        let sLat = 0;
+        let altoMax = 0;
+        let densMedia = 0;
+        for (const t of g) {
+            sx += t.px; sy += t.py; sLng += t.lng; sLat += t.lat;
+            altoMax = Math.max(altoMax, t.alto);
+            densMedia += t.densidad;
+        }
+        const n = g.length;
+        const cLng = sLng / n;
+        const cLat = sLat / n;
+        // Radio: el del círculo que ENVUELVE las copas del grupo, medido en
+        // grados y pasado a metros por el mismo `mpp` del muestreo. Así la
+        // copa fundida tapa exactamente lo que tapaban las de dentro, sin
+        // desbordarse sobre el claro de al lado.
+        let r = 0;
+        for (const t of g) {
+            const dx = (t.px - sx / n) * mpp;
+            const dy = (t.py - sy / n) * mpp;
+            r = Math.max(r, Math.hypot(dx, dy) + t.radio);
+        }
+        fundidos.push({
+            lng: cLng,
+            lat: cLat,
+            radio: r,
+            // El más alto manda: en un techo continuo lo que se ve es la
+            // copa que asoma, no la media de las que quedan debajo.
+            alto: altoMax,
+            densidad: densMedia / n,
+            px: sx / n,
+            py: sy / n,
+            // Cuántos árboles representa. La capa lo usa para saber que esto
+            // es una MASA y no un ejemplar, y dibujarla como tal.
+            fundidos: n,
+        });
+    }
+    candidatos = [...sueltos, ...fundidos];
+    const tFusion = performance.now();
 
     // Recorte por POSICIÓN, no por índice (idéntico a antes).
     let elegidos = candidatos;
@@ -258,6 +381,11 @@ async function construirCandidatos(z, x, y, cupo, sup) {
         (paso !== pasoBase ? ` paso=${pasoBase}→${paso}(adaptativo)` : '') +
         ` | fetch(dosel+img)=${(tFetch - t0).toFixed(1)}ms umbralBrillo=${(tUmbral - tFetch).toFixed(1)}ms` +
         ` bucleCandidatos=${(tCandidatos - tUmbral).toFixed(1)}ms densidad=${(tDensidad - tCandidatos).toFixed(1)}ms` +
+        // Cuántas copas son MASA (varios árboles fundidos) y cuánto costó
+        // fundirlas. Si `masas` es cero en una selva, el umbral no está
+        // entrando; si `elegidos` no baja, la fusión no está sirviendo de
+        // nada. Ver la fusión más arriba.
+        ` fusion=${(tFusion - tDensidad).toFixed(1)}ms masas=${fundidos.filter((t) => t.fundidos > 1).length}` +
         ` recorte=${(tRecorte - tDensidad).toFixed(1)}ms total=${(tRecorte - t0).toFixed(1)}ms`,
     );
 
@@ -266,7 +394,12 @@ async function construirCandidatos(z, x, y, cupo, sup) {
     // viaja: arbolesCapa3d.js la usa para ensanchar copa, oscurecer y
     // decidir "masa de selva" (ver UMBRAL_MASA ahí) — perderla aquí la haría
     // caer siempre al valor por defecto (0) y se perdería ese efecto entero.
-    return elegidos.map((t) => ({ lng: t.lng, lat: t.lat, radio: t.radio, alto: t.alto, densidad: t.densidad }));
+    return elegidos.map((t) => ({
+        lng: t.lng, lat: t.lat, radio: t.radio, alto: t.alto, densidad: t.densidad,
+        // Cuántos árboles representa esta copa (1 = un ejemplar). Ver la
+        // fusión de arriba y su uso en arbolesCapa3d.js.
+        fundidos: t.fundidos ?? 1,
+    }));
 }
 
 self.onmessage = async (e) => {

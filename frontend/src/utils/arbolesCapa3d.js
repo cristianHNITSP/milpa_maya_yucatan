@@ -690,8 +690,14 @@ export class CapaArboles3D {
 
         for (let i = 0; i < puntos.length; i++) {
             const punto = puntos[i];
-            const { lng, lat, suelo, radio: radioBase, alto, densidad = 0 } = punto;
+            const { lng, lat, suelo, radio: radioBase, alto, densidad = 0,
+                    fundidos = 1 } = punto;
             const radio = radioBase * factorZoom;
+            // Esta copa representa a VARIOS árboles: el worker fundió un
+            // grupo bajo dosel cerrado (ver la fusión en
+            // workers/arbolesChunkWorker.js). No es un ejemplar, es un trozo
+            // de techo, y hay tres cosas que no se le pueden hacer.
+            const esMasa = fundidos > 1;
 
             // Crecimiento/encogimiento — COMÚN a las dos representaciones
             // (sprite lejano y geometría 3D real): 1 si el punto ya estaba
@@ -824,7 +830,7 @@ export class CapaArboles3D {
             // todavía se ven separadas — entonces se ven tres bultos en el
             // aire (el fallo reportado). Si no hay tronco, la copa baja hasta
             // apoyarse en el terreno.
-            if (densidad > UMBRAL_MASA) {
+            if (esMasa || densidad > UMBRAL_MASA) {
                 // BASE_COPA es negativo (arbolesCopa.js) y va en unidades
                 // locales: se escala igual que la copa para pasarlo a metros.
                 alturaCopa = -BASE_COPA * radio * 1.05 * (1 + densidad * 0.18);
@@ -843,10 +849,21 @@ export class CapaArboles3D {
             // como puntos separados hasta que se tocan. Ensanchar es gratis
             // (es la misma malla escalada) y es lo que de verdad cierra el
             // dosel.
-            const anchoDensidad = anchoDensidadPrevio(densidad);
+            // Una copa fundida YA tiene el radio del grupo que envuelve: el
+            // worker se lo calculó midiendo dónde estaban sus miembros.
+            // Ensancharla otra vez por densidad la sacaría del claro de al
+            // lado — se sumarían dos veces la misma corrección.
+            const anchoDensidad = esMasa ? 1 : anchoDensidadPrevio(densidad);
             // Vertical bastante menos: si creciera igual, la selva quedaría
             // como una hilera de globos gigantes en vez de un techo.
-            const altoDensidad = 1 + densidad * 0.18;
+            //
+            // Y una copa fundida se APLASTA además: cubre el suelo de varios
+            // árboles, así que a escala uniforme sería una esfera del ancho
+            // de cinco copas y la altura de un edificio. Lo que representa es
+            // el TECHO de esos cinco, que está a la altura del más alto y no
+            // a cinco veces esa altura.
+            const altoDensidad = (1 + densidad * 0.18)
+                * (esMasa ? 1 / Math.sqrt(fundidos) : 1);
 
             // Sombra en el suelo, desplazada hacia donde cae (opuesto a la
             // luz clave, que viene del noroeste). Se levanta 0.35 m sobre el
@@ -858,7 +875,7 @@ export class CapaArboles3D {
             // tocándose, y bajo un techo continuo la sombra es continua — sin
             // agrupar nada ni decidir cuándo, simplemente porque los discos
             // se encuentran según van apareciendo las instancias.
-            const rSombra = radio * anchoDensidadPrevio(densidad)
+            const rSombra = radio * anchoDensidad
                 * SOMBRA_POR_COPA * crecimientoSuave * aplAncho;
             m.makeTranslation(ex + rSombra * 0.22, suelo + 0.35, ez + rSombra * 0.22)
                 .multiply(tmp.makeScale(rSombra, 1, rSombra));
@@ -901,7 +918,11 @@ export class CapaArboles3D {
             // en los pocos huecos que asoma delata que "son árboles sueltos
             // muy juntos" en vez de una masa. El umbral 0.6 deja tronco en
             // acahual y milpa, que es donde sí se ven individuos.
-            if (densidad > UMBRAL_MASA) continue;
+            // Una copa fundida NUNCA lleva tronco: no hay un tronco que
+            // sostenga a cinco árboles. El umbral de densidad ya lo quita en
+            // la mayoría de los casos; esto lo asegura para el que se funde
+            // justo en el borde del umbral.
+            if (esMasa || densidad > UMBRAL_MASA) continue;
 
             // El tronco llega hasta el centro de la copa: el tramo de arriba
             // queda oculto dentro de ella, y así nunca se ve un hueco entre
