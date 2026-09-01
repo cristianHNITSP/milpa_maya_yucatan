@@ -90,6 +90,11 @@ sustituido, las 12 variables de Nginx sobreviven intactas y `nginx -t` pasa.
 | `REPORTES_DIR` | `/var/lib/simdes/reportes` | Dónde se guardan los PDF. Es un volumen con nombre, no un directorio del host: los contenedores corren como `appuser` (uid 1001) y no pueden escribir en rutas del host. El punto de montaje se crea en el Dockerfile **con su dueño**, que es lo que el volumen hereda al estrenarse |
 | `ML_CLIENT_ID` / `ML_CLIENT_SECRET` | vacías | API de Mercado Libre para verificar precios del catálogo. Sin ellas, esa parte se salta sin romper nada |
 
+> **¿Vas a desplegar con GitFlow (push a `main`)?** Estas mismas variables se
+> ponen como *Secrets* de GitHub, no en un `.env` a mano — ver §8, que
+> incluye el paso a paso de dónde hacer clic y qué NO hacer con las
+> opcionales.
+
 ### 1.3 `frontend/.env` — obligatorio que EXISTA
 
 `docker-compose.yml` lo declara en `env_file`, así que sin el archivo Compose
@@ -239,6 +244,12 @@ redirige el resto a HTTPS.
 
 ## 7. Primer despliegue
 
+Esto es lo MANUAL, entrando por SSH uno mismo. Si ya está armado el
+despliegue automático (§9), el primer clone también lo puede hacer el propio
+servidor con su Deploy Key — pero aun así hace falta pasar por aquí una vez
+para el certificado TLS (§6) y el usuario de mínimos privilegios (§8.1), que
+no los pone ningún workflow.
+
 ```bash
 # En el servidor
 git clone <repo> /opt/simdes && cd /opt/simdes
@@ -258,7 +269,174 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml \
 
 ---
 
-## 8. Qué revisar cuando algo falla
+## 8. Despliegue automático (GitFlow / GitHub Actions)
+
+Push a `main` → `.github/workflows/deploy.yml` entra por SSH al servidor y
+corre `deploy.sh`. Dos claves SSH **distintas**, cada una en su sentido, y
+ninguna de las dos es la personal de quien administra el servidor:
+
+```
+GitHub Actions ──(DEPLOY_SSH_KEY)──► servidor (usuario `deploy`)
+                                          │
+                                          └──(github_deploy_key, EN el servidor)──► GitHub (clona el repo)
+```
+
+- **Actions → servidor**: la clave vive como *Secret* de GitHub
+  (`DEPLOY_SSH_KEY`) y su mitad pública está en
+  `/home/deploy/.ssh/authorized_keys` del servidor. Es lo que deja que el
+  workflow entre.
+- **Servidor → GitHub**: una **Deploy Key** (de solo lectura), generada
+  **en el propio servidor** con `ssh-keygen` — su privada nunca sale de ahí,
+  nunca es un Secret de GitHub. Es lo que deja que el servidor clone el repo
+  privado sin que nadie tenga que pegar un token cada vez.
+
+Las dos claves se generan una sola vez, al preparar el servidor — no en
+cada despliegue.
+
+### 8.1 El usuario `deploy`, no `root`
+
+Todo lo de arriba corre como un usuario de mínimos privilegios:
+
+```bash
+adduser --disabled-password --gecos "" deploy
+usermod -aG docker deploy       # sin esto no puede correr `docker compose`
+chown -R deploy:deploy /opt/simdes
+```
+
+`docker` en vez de `sudo`: quien está en ese grupo puede tanto como `root`
+en la práctica (montar cualquier ruta del host en un contenedor lo permite),
+pero es exactamente lo que hace falta para desplegar y nada más — no hay
+`sudo` de por medio que además abra el resto del sistema.
+
+Con `deploy` ya funcionando, la clave personal deja de hacer falta para el
+día a día — solo para entrar como `root` en una emergencia (ver §8.3).
+
+### 8.2 Crear las dos claves
+
+```bash
+# En TU máquina, para Actions → servidor:
+ssh-keygen -t ed25519 -C "github-actions-deploy" -f ./deploy_key -N ""
+# La PRIVADA (./deploy_key) va al Secret DEPLOY_SSH_KEY (paso siguiente).
+# La PÚBLICA (./deploy_key.pub) se pega en el servidor:
+#   /home/deploy/.ssh/authorized_keys
+# y se borra de tu máquina — ya cumplió su trabajo.
+
+# EN EL SERVIDOR, para servidor → GitHub:
+ssh-keygen -t ed25519 -C "deploy@servidor (solo lectura)" -f ~/.ssh/github_deploy_key -N ""
+cat >> ~/.ssh/config <<'EOF'
+Host github.com
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/github_deploy_key
+    IdentitiesOnly yes
+EOF
+cat ~/.ssh/github_deploy_key.pub   # esta es la que se pega en GitHub (siguiente paso)
+```
+
+### 8.3 Dónde pegar cada cosa, paso a paso
+
+**A. La Deploy Key, en GitHub → Settings → Deploy keys → Add deploy key**
+Título libre; el contenido es `github_deploy_key.pub` del servidor (§8.2).
+**NO** marcar "Allow write access" — solo necesita leer.
+
+**B. Los Secrets, en GitHub → Settings → Secrets and variables → Actions
+→ New repository secret**, uno por fila:
+
+| Secret | De dónde sale |
+|---|---|
+| `DEPLOY_HOST` | la IP o el dominio del servidor |
+| `DEPLOY_USER` | `deploy` |
+| `DEPLOY_SSH_KEY` | la PRIVADA de §8.2 (todo el archivo, con `BEGIN`/`END`) |
+| `SECRET_KEY`, `JWT_SECRET_KEY`, `DATABASE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `CORS_ORIGINS`, `DOMINIO` | igual que §1.1 |
+
+**C. Las opcionales de §1.2/§1.3 (`MAIL_*`, `ML_CLIENT_*`, `VITE_GOOGLE_MAPS_API_KEY`, `VITE_CESIUM_ION_TOKEN`) — NO LAS CREES si no tienes el valor real todavía.**
+
+Esto no es una preferencia, es cómo hay que hacerlo: GitHub no deja crear un
+Secret con valor vacío, así que la tentación es rellenar con algo tipo `-`
+o un espacio. **Eso rompe el "se salta solo" que documentan §1.2/§1.3** —
+`app.config.get("MAIL_USERNAME")` en Python es `True` para CUALQUIER texto
+no vacío, `"-"` incluido, así que el backend deja de saltarse el envío de
+correo y en cambio INTENTA mandarlo con una credencial inválida (falla,
+pero ensucia logs sin necesidad).
+
+Si el Secret simplemente **no existe**, `${{ secrets.MAIL_USERNAME }}` se
+resuelve solo a texto vacío cuando el workflow corre — sin error — y el
+`.env` del servidor queda con `MAIL_USERNAME=` (vacío de verdad), que es
+justo lo que hace que el backend lo salte limpio. Cuando algún día tengas
+el valor real, ahí sí se crea el Secret con ese valor.
+
+### 8.4 Qué hace el workflow en cada push
+
+1. Entra por SSH al servidor como `deploy` (con `DEPLOY_SSH_KEY`).
+2. **Regenera `.env` y `frontend/.env` desde los Secrets**, en cada
+   despliegue — no confía en lo que haya quedado escrito a mano de una vez
+   anterior. Rotar un secreto es cambiarlo en GitHub y volver a desplegar,
+   sin entrar por SSH.
+3. `git fetch && git reset --hard origin/main` — con la Deploy Key del
+   propio servidor (§8.2), no con nada que venga de GitHub Actions.
+4. `./scripts/deploy.sh` — el mismo script de §2, sin diferencia con
+   correrlo a mano.
+
+`concurrency` en el workflow evita que dos pushes seguidos disparen dos
+despliegues a la vez sobre el mismo servidor.
+
+### 8.5 El resto de "servidor seguro"
+
+Esto no es parte del *workflow* pero sí de tenerlo listo para recibirlo —
+se hace una sola vez, a mano, al preparar el servidor:
+
+- **SSH solo por clave, nunca por contraseña** — ni para `deploy` ni para
+  `root`. En `/etc/ssh/sshd_config`:
+  ```
+  PermitRootLogin prohibit-password
+  PasswordAuthentication no
+  ```
+  `sshd -t` para validar sintaxis ANTES de `systemctl reload ssh` (nunca
+  `restart`, y nunca sin probar antes: un error aquí puede dejar el
+  servidor inalcanzable). Probar con una conexión NUEVA en otra terminal
+  antes de cerrar la que ya se tiene abierta.
+- **`fail2ban`** en `sshd`, jail mínima:
+  ```
+  # /etc/fail2ban/jail.local
+  [DEFAULT]
+  bantime  = 1h
+  findtime = 10m
+  maxretry = 3
+  [sshd]
+  enabled = true
+  ```
+  Un jail para Nginx (`nginx-limit-req`) queda pendiente aparte: sus logs
+  van al volumen Docker `nginx_logs` (con nombre, no una ruta del host), y
+  fail2ban corre en el host — hace falta cambiar ese volumen a un
+  bind-mount en `docker-compose.yml` antes de poder activarlo.
+- **Certificado real**, antes de que Nginx pida nada (puerto 80 libre,
+  Docker todavía sin arrancar):
+  ```
+  certbot certonly --standalone --agree-tos -m TU-CORREO -d TU-DOMINIO
+  cp /etc/letsencrypt/live/TU-DOMINIO/{fullchain,privkey}.pem \
+     /opt/simdes/backend/nginx/certs/
+  ```
+  Y un hook de renovación, porque certbot renueva en
+  `/etc/letsencrypt/live/...` pero el compose monta la COPIA de
+  `backend/nginx/certs` — sin esto, la renovación automática (~90 días)
+  deja el contenedor sirviendo el certificado viejo hasta que alguien se
+  dé cuenta a mano:
+  ```bash
+  # /etc/letsencrypt/renewal-hooks/deploy/simdes-recopiar.sh (ejecutable)
+  #!/bin/sh
+  set -e
+  DOM=TU-DOMINIO
+  DEST=/opt/simdes/backend/nginx/certs
+  cp /etc/letsencrypt/live/$DOM/fullchain.pem $DEST/fullchain.pem
+  cp /etc/letsencrypt/live/$DOM/privkey.pem $DEST/privkey.pem
+  chmod 644 $DEST/fullchain.pem; chmod 600 $DEST/privkey.pem
+  cd /opt/simdes && docker compose -f docker-compose.yml \
+    -f docker-compose.prod.yml --profile prod restart simdes-nginx
+  ```
+
+---
+
+## 9. Qué revisar cuando algo falla
 
 | Síntoma | Dónde mirar |
 |---|---|
@@ -275,3 +453,6 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml \
 | La app va bien pero nada se actualiza solo | El hub. `docker compose ... logs simdes-hub`; si dice "rechazado por origen", falta ese origen en `CORS_ORIGINS` |
 | Generar un PDF falla con `Permission denied` | El volumen `reportes_data` se estrenó antes de que el Dockerfile creara el punto de montaje. `docker volume rm <proyecto>_reportes_data` y volver a levantar |
 | El mapa sin negocios | `SELECT COUNT(*) FROM gis.denue_negocio` — si es 0, corre `denue_carga.py` |
+| El workflow de GitHub falla en el paso de SSH | `DEPLOY_HOST`/`DEPLOY_USER`/`DEPLOY_SSH_KEY` — revisar que la PRIVADA completa (con `BEGIN`/`END`) esté en el Secret, y que su pública esté en `authorized_keys` de `deploy` en el servidor (§8.2/§8.3) |
+| El workflow entra por SSH pero `git fetch`/`git reset` falla en el servidor | Falta la Deploy Key del servidor en GitHub → Settings → Deploy keys (§8.3-A), o se generó una nueva `github_deploy_key` sin actualizar la de GitHub |
+| No se puede entrar por SSH con contraseña (a propósito) | `PasswordAuthentication no` es intencional (§8.5) — entrar con la clave de `deploy` o, en emergencia, con la clave personal como `root` |
