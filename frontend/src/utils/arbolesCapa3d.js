@@ -123,52 +123,28 @@ const anchoDensidadPrevio = (densidad) => 1 + densidad * 0.55;
 // sin tronco a media altura, o sea copas flotando.
 const UMBRAL_MASA = 0.6;
 
-// ── Sombras agrupadas bajo dosel cerrado ────────────────────────────────────
+// ── Por qué la sombra NO se encoge respecto a la copa ───────────────────────
 //
-// Cada árbol llevaba SU disco de sombra. Con 1258 árboles en la vista eso son
-// 1258 discos translúcidos, y medido sobre un reparto realista (separación
-// 7 m) el 86 % del suelo queda cubierto con 2.3 discos por píxel.
+// Estuvo en `radio * anchoDensidad * 0.95`, y ese 0.95 era el motivo de que
+// dos árboles cuyas copas SE TOCAN dejaran un hueco de sol entre sus sombras.
+// Con copas de 10 m de radio, tocándose (centros a 20 m), las sombras suman
+// 19 m: sobra un metro de suelo iluminado entre dos copas que se están
+// rozando. En una masa de selva eso son sombras sueltas bajo un techo
+// continuo, que es justo lo que se reportó con captura.
 //
-// Cuesta dos veces:
+// El desplazamiento no lo salva: es el MISMO vector para las dos, así que
+// mueve las dos sombras a la vez y la distancia entre ellas no cambia.
 //
-//   · En la GPU, porque son transparentes con `depthWrite: false`: cada capa
-//     es una mezcla más por píxel, y ahí no ayuda que sea una sola llamada de
-//     dibujo.
-//   · En la IMAGEN, y esto es lo que se ve: con opacidad 0.3 apiladas 2.3
-//     veces, el suelo no queda al 30 % de oscuro sino al 55 %. Un grupo denso
-//     se convierte en un manchón negro en vez de una sombra.
+// A 1.0 las sombras se juntan exactamente cuando se juntan las copas, sin
+// decidir nada ni agrupar nada: cada árbol sigue con su disco y el encuentro
+// pasa solo, según se van creando las instancias. Que es lo que tiene que
+// hacer una sombra.
 //
-// Bajo dosel cerrado la solución es la misma que el archivo ya aplica al
-// tronco unas líneas más abajo: si las copas se TOCAN y forman una masa, no
-// hay árboles sueltos que sombrear, hay una masa que proyecta UNA sombra. Se
-// agrupan por celda y se dibuja el círculo que envuelve a sus miembros.
-//
-// Sólo por encima de `UMBRAL_MASA`, y es el punto importante: donde los
-// árboles se distinguen de uno en uno, un círculo que los envuelva pintaría
-// sombra en los huecos donde de verdad da el sol. Con el mismo umbral que ya
-// decide "aquí no se dibuja tronco" los dos efectos se disparan a la vez, que
-// es exactamente el argumento que ya justifica la constante.
-//
-// La celda, en metros. Medido sobre un reparto realista (1258 árboles, 7 m de
-// separación, manchas de selva y claros), barriendo el tamaño:
-//
-//     celda   discos   capas/px   oscuridad real
-//      --      1258      3.42        71 %
-//      11 m     989      3.13        67 %
-//      22 m     849      3.07        67 %
-//      40 m     808      2.94        65 %
-//
-// A partir de ~20 m deja de mejorar: lo que queda son los árboles de fuera de
-// la masa, que siguen con su disco propio y son mayoría. 20 m es donde la
-// curva se aplana, y es ~3 veces la separación típica: caen tres o cuatro
-// árboles por celda, bastante para que el grupo tenga sentido y poco para que
-// el círculo envolvente se despegue de las copas que hay debajo.
-//
-// Conviene decir lo que esto NO es: no es la mitad del coste de la capa. Un
-// tercio menos de discos con un material sin iluminar ni textura es una mejora
-// modesta en la GPU. Lo que sí arregla del todo es el apilado —el manchón
-// negro donde se juntan varios— y eso se ve.
-const CELDA_SOMBRA_M = 20;
+// Un poco por encima de 1.0 porque una copa no es un disco plano: es un
+// volumen, y su sombra al sol oblicuo es algo más ancha que su ecuador. 1.08
+// es lo justo para que el encuentro ocurra un pelo ANTES que el de las copas
+// y no quede una rendija por el redondeo.
+const SOMBRA_POR_COPA = 1.08;
 
 // Cuánto se hunde la base del tronco bajo el punto de terreno muestreado
 // (ver el comentario junto a su uso, dentro de actualizarArboles). 1.5 m
@@ -434,12 +410,27 @@ export class CapaArboles3D {
         // troncos y no escribe profundidad, así nunca recorta al árbol que
         // tiene encima ni a la sombra vecina con la que se solapa.
         //
-        // Esta sí es `transparent` con opacidad fija 0.3 — no anima, es
+        // Esta sí es `transparent` con opacidad fija — no anima, es
         // simplemente cómo se ve una sombra suave siempre.
+        //
+        // 0.24 y no 0.3. Los discos se solapan y la transparencia se APILA:
+        // donde hay tres capas el suelo no queda al 24 % de oscuro sino al
+        // 56 %. Al ensanchar la sombra para que alcance a la copa
+        // (`SOMBRA_POR_COPA`) el solape sube, y con 0.3 una selva cerrada se
+        // iba al 84 % — un manchón negro. Medido:
+        //
+        //     factor  opacidad   capas   oscuridad en selva cerrada
+        //      0.95     0.30      4.12        77 %
+        //      1.08     0.30      5.22        84 %
+        //      1.08     0.24      5.25        76 %
+        //
+        // O sea: bajando a 0.24 la sombra se vuelve continua sin oscurecer
+        // más de lo que oscurecía antes. Un árbol suelto queda un pelo más
+        // suave, que es el precio y es barato.
         this._sombraMat = new THREE.MeshBasicMaterial({
             color: 0x1a2413,
             transparent: true,
-            opacity: 0.3,
+            opacity: 0.24,
             depthWrite: false,
         });
         this._sombra = new THREE.InstancedMesh(geometriaSombra(), this._sombraMat, VARIANTES * MAX_POR_VARIANTE);
@@ -677,11 +668,6 @@ export class CapaArboles3D {
         const cuentaMedio = new Array(VARIANTES).fill(0);
         let nTronco = 0;
         let nSombra = 0;
-        // Sombras a agrupar: una entrada por celda, sólo con árboles de masa.
-        // Ver `CELDA_SOMBRA_M`. Se acumula durante el bucle y se emite al
-        // final, cuando ya se sabe qué árboles se dibujaron de verdad: así
-        // nunca queda una sombra de un árbol que acabó descartado.
-        const masa = new Map();
         const m = new THREE.Matrix4();
         const tmp = new THREE.Matrix4();
         const color = new THREE.Color();
@@ -867,22 +853,17 @@ export class CapaArboles3D {
             // terreno: pegada a 0 el z-fighting con la malla del relieve la
             // hacía parpadear en las pendientes. Crece en sincronía con la
             // copa (mismo factor) para que nunca se vea una sombra sin árbol.
-            const rSombra = radio * anchoDensidadPrevio(densidad) * 0.95 * crecimientoSuave * aplAncho;
-            if (densidad > UMBRAL_MASA) {
-                // Masa de selva: se apunta en su celda y se emitirá UN disco
-                // por celda al terminar el bucle. Ver `CELDA_SOMBRA_M`.
-                const cx = Math.floor(ex / CELDA_SOMBRA_M);
-                const cz = Math.floor(ez / CELDA_SOMBRA_M);
-                const clave = `${cx}:${cz}`;
-                const celda = masa.get(clave);
-                if (celda) celda.push(ex, ez, rSombra, suelo);
-                else masa.set(clave, [ex, ez, rSombra, suelo]);
-            } else {
-                m.makeTranslation(ex + rSombra * 0.22, suelo + 0.35, ez + rSombra * 0.22)
-                    .multiply(tmp.makeScale(rSombra, 1, rSombra));
-                this._sombra.setMatrixAt(nSombra, m);
-                nSombra++;
-            }
+            // Ver `SOMBRA_POR_COPA`: la sombra sigue el ancho de la copa, no
+            // uno menor. Así dos árboles que se tocan tienen las sombras
+            // tocándose, y bajo un techo continuo la sombra es continua — sin
+            // agrupar nada ni decidir cuándo, simplemente porque los discos
+            // se encuentran según van apareciendo las instancias.
+            const rSombra = radio * anchoDensidadPrevio(densidad)
+                * SOMBRA_POR_COPA * crecimientoSuave * aplAncho;
+            m.makeTranslation(ex + rSombra * 0.22, suelo + 0.35, ez + rSombra * 0.22)
+                .multiply(tmp.makeScale(rSombra, 1, rSombra));
+            this._sombra.setMatrixAt(nSombra, m);
+            nSombra++;
 
             // La escala de la copa lleva el factor de crecimiento: un árbol
             // nuevo brota desde el punto de anclaje (la escala se aplica EN
@@ -972,42 +953,6 @@ export class CapaArboles3D {
             nTronco++;
         }
 
-        // ── Un disco por celda de masa ──────────────────────────────────
-        //
-        // El radio es el del círculo que ENVUELVE a los árboles de la celda
-        // (distancia del centro al más lejano, más su propio radio), no el de
-        // la celda: un disco del tamaño de la celda pintaría sombra fuera de
-        // donde hay copas, sobre todo en el borde de la mancha.
-        //
-        // El suelo, el del árbol más BAJO del grupo. La sombra se dibuja sin
-        // escribir profundidad, así que lo que decide si se ve es quedar por
-        // encima de la malla del terreno; tomando el más alto, en pendiente la
-        // sombra flotaría sobre la ladera de abajo.
-        for (const datos of masa.values()) {
-            let sx = 0;
-            let sz = 0;
-            let sueloMin = Infinity;
-            const n = datos.length / 4;
-            for (let i = 0; i < datos.length; i += 4) {
-                sx += datos[i];
-                sz += datos[i + 1];
-                sueloMin = Math.min(sueloMin, datos[i + 3]);
-            }
-            const cx = sx / n;
-            const cz = sz / n;
-            let r = 0;
-            for (let i = 0; i < datos.length; i += 4) {
-                const dx = datos[i] - cx;
-                const dz = datos[i + 1] - cz;
-                r = Math.max(r, Math.hypot(dx, dz) + datos[i + 2]);
-            }
-            if (r <= 0) continue;
-            m.makeTranslation(cx + r * 0.22, sueloMin + 0.35, cz + r * 0.22)
-                .multiply(tmp.makeScale(r, 1, r));
-            this._sombra.setMatrixAt(nSombra, m);
-            nSombra++;
-        }
-
         for (let v = 0; v < VARIANTES; v++) {
             this._mallas[v].count = cuenta[v];
             this._mallas[v].instanceMatrix.needsUpdate = true;
@@ -1044,11 +989,7 @@ export class CapaArboles3D {
         perf(
             `[perf][actualizarArboles] puntos=${puntos.length} instancias=${cuenta.reduce((a, b) => a + b, 0)}` +
             ` medio=${cuentaMedio.reduce((a, b) => a + b, 0)} tronco=${nTronco}` +
-            // `sombra` desglosado: cuántos discos se dibujan de verdad y
-            // cuántos de ellos son grupos de masa. Si `agrupadas` es alto y
-            // `sombra` no baja, la agrupación no está entrando (ver
-            // UMBRAL_MASA y CELDA_SOMBRA_M).
-            ` sombra=${nSombra} (agrupadas ${masa.size}) sprites=${this._spriteDatos.length}` +
+            ` sombra=${nSombra} sprites=${this._spriteDatos.length}` +
             ` creciendo=${this._nacidos.size} muriendo=${this._muriendo.size}` +
             ` total=${(performance.now() - tPerf0).toFixed(1)}ms`,
         );
