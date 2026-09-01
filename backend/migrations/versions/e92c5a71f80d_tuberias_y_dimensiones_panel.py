@@ -190,11 +190,11 @@ def upgrade():
     """)
 
     # ── Paneles: sus medidas ──────────────────────────────────────
-    for col, tipo in (("largo_mm", sa.Integer), ("ancho_mm", sa.Integer),
-                      ("espesor_mm", sa.Integer)):
-        op.add_column("panel_solar", sa.Column(col, tipo), schema="catalogo")
-    op.add_column("panel_solar", sa.Column("peso_kg", sa.Numeric(6, 2)),
-                  schema="catalogo")
+    # Las columnas (largo_mm, ancho_mm, espesor_mm, peso_kg) ya las creó
+    # c2f8b34e7a91 (campos de ficha técnica) — aquí solo se CARGAN los
+    # valores reales para los paneles ya verificados. Volver a
+    # `add_column`-earlas revienta con DuplicateColumn: c2f8b34e7a91 es
+    # ancestro de esta migración en la cadena de Alembic.
     for marca, pot, largo, ancho, esp, peso, fuente in PANELES:
         op.execute(sa.text("""
             UPDATE catalogo.panel_solar
@@ -229,6 +229,10 @@ def downgrade():
             restr, tabla,
             "tipo_producto IN ('bomba','panel_solar','controlador')",
             schema="catalogo")
-    for col in ("largo_mm", "ancho_mm", "espesor_mm", "peso_kg"):
-        op.drop_column("panel_solar", col, schema="catalogo")
+    for marca, pot, largo, ancho, esp, peso, fuente in PANELES:
+        op.execute(sa.text("""
+            UPDATE catalogo.panel_solar
+               SET largo_mm = NULL, ancho_mm = NULL, espesor_mm = NULL, peso_kg = NULL
+             WHERE marca = :m AND potencia_w = :w AND deleted_at IS NULL
+        """).bindparams(m=marca, w=pot))
     op.drop_table("tuberia", schema="catalogo")

@@ -331,6 +331,41 @@ Host github.com
     IdentitiesOnly yes
 EOF
 cat ~/.ssh/github_deploy_key.pub   # esta es la que se pega en GitHub (siguiente paso)
+
+# ⚠️ PASO QUE FALTA SI SOLO SE HACE LO DE ARRIBA — y que la primera vez
+# (este mismo proyecto) costó un despliegue fallido descubrirlo:
+#
+# El servidor todavía no confía en la huella SSH de github.com. La PRIMERA
+# vez que alguien corre `git fetch`/`clone` contra github.com, OpenSSH
+# pregunta "are you sure you want to continue connecting (yes/no)?" — algo
+# que responder a mano una sola vez, en una sesión interactiva, funciona
+# sin drama. Pero el workflow de GitHub Actions corre el `git fetch` DENTRO
+# de un script no interactivo (por SSH desde el runner): no hay nadie para
+# responder "yes", así que OpenSSH se niega y sale con
+# "Host key verification failed" — que además IMPRIME COMO SI el problema
+# fuera la conexión Actions→servidor (falla adentro de esa sesión SSH), y
+# hace perder tiempo mirando ahí cuando el problema real es un salto más
+# adentro: servidor→GitHub.
+#
+# Se soluciona UNA vez, aquí mismo, antes de que el workflow lo necesite:
+ssh-keyscan -t ed25519,rsa github.com >> ~/.ssh/known_hosts
+chmod 600 ~/.ssh/known_hosts
+
+# Verificar que quedó bien es non-negociable, no un "debería funcionar":
+# comparar la huella contra la que GitHub PUBLICA oficialmente
+# (docs.github.com → Authentication → "GitHub's SSH key fingerprints"),
+# porque `ssh-keyscan` por sí solo no protege de una huella falsa si la
+# red estuviera intervenida — solo evita la pregunta interactiva, no
+# verifica identidad.
+#   ED25519: SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+#   RSA:     SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s
+ssh-keygen -lf ~/.ssh/known_hosts | grep github
+
+# Y la prueba de fuego: esto tiene que saludar por nombre AL REPO, no solo
+# a la cuenta — confirma que la Deploy Key quedó alcanzada al repo correcto.
+ssh -T git@github.com
+#   "Hi usuario/repo! You've successfully authenticated, but GitHub does
+#   not provide shell access." ← el mensaje bueno, con TU repo en él.
 ```
 
 ### 8.3 Dónde pegar cada cosa, paso a paso
@@ -455,4 +490,5 @@ se hace una sola vez, a mano, al preparar el servidor:
 | El mapa sin negocios | `SELECT COUNT(*) FROM gis.denue_negocio` — si es 0, corre `denue_carga.py` |
 | El workflow de GitHub falla en el paso de SSH | `DEPLOY_HOST`/`DEPLOY_USER`/`DEPLOY_SSH_KEY` — revisar que la PRIVADA completa (con `BEGIN`/`END`) esté en el Secret, y que su pública esté en `authorized_keys` de `deploy` en el servidor (§8.2/§8.3) |
 | El workflow entra por SSH pero `git fetch`/`git reset` falla en el servidor | Falta la Deploy Key del servidor en GitHub → Settings → Deploy keys (§8.3-A), o se generó una nueva `github_deploy_key` sin actualizar la de GitHub |
+| El workflow falla con **"Host key verification failed"** aunque la Deploy Key SÍ está bien puesta en GitHub | Ojo, el mensaje engaña: parece que falló la conexión Actions→servidor, pero en realidad esa sesión SSH sí entró — el fallo real es un salto más adentro, cuando el SERVIDOR intenta `git fetch` a github.com y no tiene su huella en `~/.ssh/known_hosts` (nadie puede responder el "yes" interactivo en un script no interactivo). Se soluciona una vez, como `deploy`, con `ssh-keyscan -t ed25519,rsa github.com >> ~/.ssh/known_hosts` (detalle completo y verificación de huella en §8.2) — y ya olvidado, no se repite en despliegues siguientes |
 | No se puede entrar por SSH con contraseña (a propósito) | `PasswordAuthentication no` es intencional (§8.5) — entrar con la clave de `deploy` o, en emergencia, con la clave personal como `root` |
