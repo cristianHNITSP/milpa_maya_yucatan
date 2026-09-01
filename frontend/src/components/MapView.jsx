@@ -695,12 +695,36 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                 // leyendo la etiqueta OSM cruda `highway` (el dato que trae
                 // este PMTiles propio) en vez de la `class` que resolvía
                 // OpenMapTiles a partir de ella.
+                //
+                // ── Y que SIGAN creciendo pasado z16 ────────────────────
+                //
+                // La interpolación acababa ahí, así que de z17 en adelante
+                // las calles se quedaban clavadas en 6 y 2.5 px mientras los
+                // edificios y los árboles —que son 3D y crecen con el zoom—
+                // seguían engordando. De cerca quedaban como hilos entre
+                // casas enormes. Reportado: "se ven muy pequeñas".
+                //
+                // Los dos valores de z16 ya eran los REALES: a la latitud de
+                // Yucatán, 2.5 px son los 7 m de una calle vecinal y 6 px los
+                // 14 m de una principal. Lo que faltaba era dejarlos seguir.
+                //
+                // `exponential` con base 2 es justo eso: el ancho se dobla
+                // por cada nivel de zoom, que es lo mismo que hace el terreno
+                // debajo, así que la calle mantiene su anchura EN METROS en
+                // vez de una anchura fija en píxeles. Con `linear` habría que
+                // apuntar un valor por nivel y cualquiera que faltara saldría
+                // torcido.
+                //
+                // Entre z12 y z16 la curva va por debajo de la recta anterior,
+                // y está bien: de lejos una calle a su anchura real sería
+                // invisible, y ahí manda que se vea, no que mida.
                 paint: {
                     'line-color': colors.ciudadCalle,
                     'line-width': [
-                        'interpolate', ['linear'], ['zoom'],
+                        'interpolate', ['exponential', 2], ['zoom'],
                         12, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 1.2, 0.5],
                         16, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 6, 2.5],
+                        20, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 96, 40],
                     ],
                 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'round', 'line-join': 'round' },
