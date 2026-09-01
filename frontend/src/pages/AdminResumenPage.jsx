@@ -1692,7 +1692,7 @@ const AdminResumenPage = () => {
                                         key={`alta-${recursoActivo}`}
                                         ref={altaPanelRef}
                                         abierto={altaCatalogoAbierta}
-                                        titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
+                                        titulo={RECURSOS_CATALOGO[recursoActivo].nuevoTitulo}
                                         // Solo el alta de Parámetros pide más campos que su
                                         // edición (clave/escenario/unidad, la identidad que
                                         // nace aquí) — ver catalogoCampos.data.js.
@@ -1749,7 +1749,20 @@ const AdminResumenPage = () => {
                                             ) : (
                                                 <ResumenPrecios item={item} />
                                             )}
-                                            {!item.activo && !verEliminadosCatalogo && (
+                                            {/* Solo donde "activo" EXISTE de verdad
+                                                (cultivo/método de riego, ver
+                                                sePuedeDesactivar) — `esAgronomico` y
+                                                no `!item.activo` a secas. Parámetros
+                                                del cálculo no tiene esa columna en el
+                                                backend (ver ParametroIngenieria en
+                                                calculos/modelos_parametro.py):
+                                                `item.activo` ahí siempre era
+                                                `undefined`, así que TODO parámetro se
+                                                veía "inactivo" sin que ninguno lo
+                                                estuviera. Reportado tal cual: "no
+                                                estoy seguro de si se usan todos los
+                                                valores". */}
+                                            {esAgronomico && !item.activo && !verEliminadosCatalogo && (
                                                 <div style={{ marginTop: 4 }}>
                                                     <IonBadge color="medium">inactivo</IonBadge>
                                                 </div>
@@ -1850,7 +1863,7 @@ const AdminResumenPage = () => {
                                             else panelesCatalogoRef.current.delete(item.id);
                                         }}
                                         abierto={itemsCatalogoAbiertos.has(item.id)}
-                                        titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
+                                        tituloEditar={`Editar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
                                         campos={RECURSOS_CATALOGO[recursoActivo].campos}
                                         item={item}
                                         recurso={recursoActivo}

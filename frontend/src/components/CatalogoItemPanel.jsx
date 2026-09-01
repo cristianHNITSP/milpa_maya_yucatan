@@ -53,7 +53,7 @@ const MOTIVO_VERSION = {
  * siendo nativos (el `IonInput` que escribe, el `IonSelect` que despliega); lo
  * que cambia es cómo se presenta la información alrededor.
  */
-const CatalogoItemPanel = forwardRef(({ abierto, titulo, campos, item, recurso, onGuardar, onCerrar, onRestaurado }, ref) => {
+const CatalogoItemPanel = forwardRef(({ abierto, titulo, tituloEditar, campos, item, recurso, onGuardar, onCerrar, onRestaurado }, ref) => {
     // El formulario nace con los valores del ítem, con inicializador perezoso.
     // Que cambie de ítem lo resuelve el `key` con el que la página monta este
     // componente — sin copiar props a estado en un efecto, que es el patrón que
@@ -192,7 +192,7 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, campos, item, recurso, 
         }
     };
 
-    const campo = ({ clave, label, tipo, opciones, requerido }) => {
+    const campo = ({ clave, label, tipo, opciones, requerido, ayuda, placeholder }) => {
         const etiqueta = (
             <span className="campo__etiqueta">
                 {label}{requerido && <span className="campo__req" aria-hidden="true"> *</span>}
@@ -215,7 +215,14 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, campos, item, recurso, 
             <label className={`campo${tipo === 'select' ? ' campo--select' : ''}${tipo === 'textarea' ? ' campo--ancho' : ''}`} key={clave}>
                 {etiqueta}
                 {tipo === 'select' ? (
-                    <IonSelect value={form[clave] ?? ''} interface="popover" disabled={soloLectura} onIonChange={set(clave)}>
+                    <IonSelect
+                        value={form[clave] ?? ''}
+                        interface="action-sheet"
+                        cancelText="Cancelar"
+                        disabled={soloLectura}
+                        placeholder={placeholder ?? 'Elige una opción'}
+                        onIonChange={set(clave)}
+                    >
                         {opciones.map((o) => (
                             <IonSelectOption key={o.valor} value={o.valor}>{o.label}</IonSelectOption>
                         ))}
@@ -236,6 +243,11 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, campos, item, recurso, 
                         onIonInput={set(clave)}
                     />
                 )}
+                {/* Reportado: "no dice para qué es cada valor". `ayuda` ya
+                    existía en catalogoCampos.data.js (se agregó para
+                    Tubería) pero este componente nunca la pintaba — se
+                    quedaba solo en los datos. */}
+                {ayuda && <IonNote className="campo__ayuda">{ayuda}</IonNote>}
             </label>
         );
     };
@@ -255,8 +267,15 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, campos, item, recurso, 
                     falta desmontarlo también. */}
                     <div className="panel-edicion__cuerpo">
                         <header className="panel-edicion__cabecera">
+                            {/* `titulo`/`tituloEditar` ya vienen resueltos del
+                                llamador (AdminResumenPage), con género y
+                                número correctos — antes se armaban aquí
+                                pegando "Nuevo "/"Editar " al título de la
+                                SECCIÓN (siempre plural: "Bombas",
+                                "Parámetros del cálculo"…), y salía "Nuevo
+                                Parámetros del cálculo", "Nueva Bombas". */}
                             <p className="panel-edicion__quien">
-                                {item ? `Editar ${titulo}` : `Nuevo ${titulo}`}
+                                {item ? tituloEditar : titulo}
                             </p>
                             <IonButton
                                 fill="clear"

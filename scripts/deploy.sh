@@ -157,6 +157,7 @@ revertir() {
     # esto Nginx se queda apuntando a la que ya no existe — el rollback
     # "funciona" pero el sitio se queda en 502 hasta que alguien recargue
     # Nginx a mano. Comprobado en vivo: pasó justo así.
+    "${COMPOSE[@]}" exec -T simdes-nginx sh /docker-entrypoint.d/20-envsubst-on-templates.sh 2>/dev/null || true
     "${COMPOSE[@]}" exec -T simdes-nginx nginx -s reload 2>/dev/null || true
     rojo "  Revertido a la versión anterior. Revisa los logs:"
     rojo "  docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail 80"
@@ -251,7 +252,19 @@ verde "✓ API sano"
 # `-s reload` y no `restart`: relee la configuración (re-resolviendo los
 # `proxy_pass` con la IP actual) sin soltar el puerto 80/443 ni cortar de
 # golpe las conexiones que ya estaban abiertas.
-paso "Recargando Nginx (para que tome la IP nueva del API)"
+#
+# Antes de recargar, se vuelve a correr el PROPIO script de la imagen que
+# convierte la plantilla (`nginx.conf.template`) en `nginx.conf` de
+# verdad. Sin esto, un cambio a la plantilla —agregar un `location`
+# nuevo, por ejemplo— nunca llega a aplicarse: Compose no recrea
+# `simdes-nginx` solo porque el archivo montado cambió de contenido (la
+# definición del servicio sigue igual), así que el contenedor se queda
+# corriendo con el `nginx.conf` que se compiló la ÚLTIMA vez que arrancó
+# — y `-s reload` relee ESE archivo viejo, no la plantilla nueva.
+# Comprobado en vivo: un `location` agregado al repo seguía sin existir
+# después de un despliegue completo, hasta correr esto a mano.
+paso "Recargando Nginx (toma la IP nueva del API y cualquier cambio a la plantilla)"
+"${COMPOSE[@]}" exec -T simdes-nginx sh /docker-entrypoint.d/20-envsubst-on-templates.sh || revertir
 "${COMPOSE[@]}" exec -T simdes-nginx nginx -s reload || revertir
 sleep 1
 

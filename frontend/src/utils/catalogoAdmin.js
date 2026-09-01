@@ -223,8 +223,8 @@ export async function restaurarVersion(recurso, productoId, version) {
 /** `estado` por defecto 'pendiente' — es lo único que de verdad hace falta
  *  revisar; 'aprobado'/'descartado' quedan disponibles para auditar qué se
  *  decidió antes. */
-export async function listarCandidatos({ estado = 'pendiente', tipoProducto = null } = {}) {
-    const params = new URLSearchParams({ estado });
+export async function listarCandidatos({ estado = 'pendiente', tipoProducto = null, pagina = 1 } = {}) {
+    const params = new URLSearchParams({ estado, pagina });
     if (tipoProducto) params.set('tipo_producto', tipoProducto);
     const { candidatos, meta } = await apiFetch(`/api/catalogo/candidatos?${params}`);
     return { candidatos, meta };

@@ -39,6 +39,18 @@
     color: var(--ion-color-primary);
 }
 
+/* La ayuda de un campo, DEBAJO de su línea — no es el error (rojo, con
+   ícono), es contexto de qué significa el dato antes de escribirlo.
+   Reportado: "no dice para qué es cada valor". */
+.campo__ayuda {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.7rem;
+    line-height: 1.3;
+    color: var(--text-muted);
+    white-space: normal;
+}
+
 /* El interruptor conserva su forma nativa —etiqueta al lado— pero se separa del
    resto con el mismo filo que usan los campos, para que la lista de campos siga
    leyéndose como una sola ficha. */

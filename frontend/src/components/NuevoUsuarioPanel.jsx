@@ -129,7 +129,8 @@ const NuevoUsuarioPanel = forwardRef(({ abierto, rolesAsignables, puedeAsignarAd
                                 <IonSelect
                                     value={form.rol}
                                     placeholder="Agricultor (por defecto)"
-                                    interface="popover"
+                                    interface="action-sheet"
+                                    cancelText="Cancelar"
                                     onIonChange={set('rol')}
                                 >
                                     {opciones.map((r) => (

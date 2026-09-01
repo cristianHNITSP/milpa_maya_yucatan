@@ -732,6 +732,8 @@ const NuevaParcelaModal = ({
                                                     label="Con qué se riega todo"
                                                     labelPlacement="stacked"
                                                     placeholder="Elige el método"
+                                                    cancelText="Cancelar"
+                                                    okText="Aceptar"
                                                     value={metodoRiegoId}
                                                     onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
                                                 >

@@ -8,6 +8,9 @@ import {
     linkOutline, pricetagOutline, alertCircleOutline,
 } from 'ionicons/icons';
 import { SkeletonList } from './LoadingSkeletons';
+import ListaVacia from './ListaVacia';
+import Paginador from './Paginador';
+import './CandidatosPanel.css';
 import CatalogoItemPanel from './CatalogoItemPanel';
 import {
     listarCandidatos, descartarCandidato, aprobarCandidato, listarCatalogo,
@@ -44,6 +47,8 @@ const ETIQUETA_TIPO = {
  */
 const CandidatosPanel = () => {
     const [candidatos, setCandidatos] = useState([]);
+    const [meta, setMeta] = useState(null);
+    const [pagina, setPagina] = useState(1);
     const [cargando, setCargando] = useState(true);
     const [enRevision, setEnRevision] = useState(null); // { candidato, item, modo, recurso }
     const [presentAlert] = useIonAlert();
@@ -52,14 +57,22 @@ const CandidatosPanel = () => {
     // actualización a un microtask DESPUÉS de que el cuerpo del efecto ya
     // devolvió — mismo patrón que `cargarCatalogo` en AdminResumenPage.jsx,
     // para no disparar un setState sincrónico dentro del efecto.
-    const cargar = useCallback(() =>
+    //
+    // SIEMPRE con `pagina`: sin ese parámetro `paginar()` (backend) devuelve
+    // la lista ENTERA de un tirón en vez de recortarla de diez en diez (ver
+    // el docstring de backend/app/common/paginacion.py) — con cientos de
+    // candidatos pendientes eso es una respuesta enorme y una lista que no
+    // termina de bajar. Mismo criterio que `cargarCatalogo` en
+    // AdminResumenPage.jsx: `pagina` por argumento, no leído de un cierre
+    // viejo, para poder recargar la MISMA página tras aprobar/descartar.
+    const cargar = useCallback((p = pagina) =>
         Promise.resolve().then(() => setCargando(true))
-            .then(() => listarCandidatos({ estado: 'pendiente' }))
-            .then(({ candidatos: filas }) => setCandidatos(filas))
+            .then(() => listarCandidatos({ estado: 'pendiente', pagina: p }))
+            .then(({ candidatos: filas, meta: m }) => { setCandidatos(filas); setMeta(m); })
             .catch((err) => avisoError(err, 'No se pudieron cargar los candidatos.'))
-            .finally(() => setCargando(false)), []);
+            .finally(() => setCargando(false)), [pagina]);
 
-    useEffect(() => { cargar(); }, [cargar]);
+    useEffect(() => { cargar(pagina); }, [pagina]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const confirmarDescarte = (candidato) => presentAlert({
         header: 'Descartar candidato',
@@ -74,7 +87,12 @@ const CandidatosPanel = () => {
                     try {
                         await descartarCandidato(candidato.id, nota || '');
                         avisoOk('Candidato descartado.');
-                        setCandidatos((cs) => cs.filter((c) => c.id !== candidato.id));
+                        // Recarga la MISMA página en vez de recortar la lista
+                        // en memoria: con paginado de verdad (ver `cargar`),
+                        // quitar uno a mano deja `meta.total` desactualizado
+                        // y, si era el último de esta página, una fila de
+                        // menos en vez de traer la que sigue de la próxima.
+                        cargar(pagina);
                     } catch (err) {
                         avisoError(err, 'No se pudo descartar.');
                     }
@@ -138,17 +156,25 @@ const CandidatosPanel = () => {
             });
         }
         avisoOk('Candidato aprobado.');
-        setCandidatos((cs) => cs.filter((c) => c.id !== candidato.id));
+        // Ver el comentario en `confirmarDescarte`: recarga la página en vez
+        // de recortar la lista en memoria.
+        cargar(pagina);
     };
 
     if (cargando) return <SkeletonList title="Candidatos" rows={3} icono chip />;
 
     if (candidatos.length === 0) {
+        // Mismo patrón que el resto de Administración (usuarios eliminados,
+        // catálogo…): `ListaVacia` DENTRO de un `IonList inset`, no un `div`
+        // centrado suelto — ese `div` traía solo `ion-padding` (16px) y se
+        // veía diminuto junto al resto de pestañas, que sí tienen el alto y
+        // el margen propios de una lista. Reportado tal cual, con captura.
         return (
-            <div className="ion-text-center ion-padding" style={{ color: 'var(--ion-color-medium)' }}>
-                <IonIcon icon={checkmarkCircleOutline} style={{ fontSize: '2rem' }} />
-                <p>No hay candidatos pendientes de revisión.</p>
-            </div>
+            <IonList inset>
+                <ListaVacia icono={checkmarkCircleOutline} className="candidatos-vacio">
+                    No hay candidatos pendientes de revisión.
+                </ListaVacia>
+            </IonList>
         );
     }
 
@@ -220,6 +246,7 @@ const CandidatosPanel = () => {
                         </IonButton>
                     </IonItem>
                 ))}
+                <Paginador meta={meta} onPagina={setPagina} etiqueta="candidatos" />
             </IonList>
 
             {enRevision && (

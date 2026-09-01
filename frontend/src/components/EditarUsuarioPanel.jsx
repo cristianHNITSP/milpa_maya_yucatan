@@ -161,7 +161,8 @@ const EditarUsuarioPanel = forwardRef(({
                                 <IonSelect
                                     value={form.rol}
                                     placeholder="Sin rol asignado"
-                                    interface="popover"
+                                    interface="action-sheet"
+                                    cancelText="Cancelar"
                                     disabled={soloLectura}
                                     onIonChange={set('rol')}
                                 >

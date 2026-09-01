@@ -20,9 +20,13 @@ import './ListaVacia.css';
  * ("traza una desde Mis Parcelas"): un vacío que además explica cómo dejar de
  * estarlo. Va como texto secundario, no como botón — el botón lo convertiría
  * otra vez en lo importante de la pantalla.
+ *
+ * `className` es opcional: para cuando ESTE vacío es lo único que hay en la
+ * pantalla (no una fila más entre otras) y el padding discreto de por
+ * defecto se ve corto — ver `.candidatos-vacio` en CandidatosPanel.jsx.
  */
-const ListaVacia = ({ icono, children, detalle = null, accion = null }) => (
-    <IonItem lines="none" className="lista-vacia">
+const ListaVacia = ({ icono, children, detalle = null, accion = null, className = '' }) => (
+    <IonItem lines="none" className={`lista-vacia${className ? ` ${className}` : ''}`}>
         {icono && <IonIcon slot="start" icon={icono} aria-hidden="true" />}
         <IonLabel className="ion-text-wrap">
             <p className="lista-vacia__texto">{children}</p>

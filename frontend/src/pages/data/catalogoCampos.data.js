@@ -27,6 +27,7 @@ export const CAMPOS_BOMBA = [
     { clave: 'tipo_motor', label: 'Tipo de motor', tipo: 'texto', requerido: true },
     {
         clave: 'tipo_bomba', label: 'Tipo de bomba', tipo: 'select',
+        placeholder: 'Elige el tipo de bomba',
         opciones: [
             { valor: 'sumergible', label: 'Sumergible' },
             { valor: 'superficie', label: 'Superficie' },
@@ -82,6 +83,7 @@ export const CAMPOS_CONTROLADOR = [
     { clave: 'modelo', label: 'Modelo', tipo: 'texto', requerido: true },
     {
         clave: 'tipo', label: 'Tipo', tipo: 'select', requerido: true,
+        placeholder: 'Elige el tipo de controlador',
         opciones: [
             { valor: 'inversor', label: 'Inversor' },
             { valor: 'vfd', label: 'VFD' },
@@ -122,6 +124,7 @@ export const CAMPOS_TUBERIA = [
     { clave: 'modelo', label: 'Modelo o descripción', tipo: 'texto', requerido: true },
     {
         clave: 'material', label: 'Material', tipo: 'select', requerido: true,
+        placeholder: 'Elige el material',
         opciones: [
             { valor: 'pvc', label: 'PVC hidráulico' },
             { valor: 'pead', label: 'Polietileno de alta densidad' },
@@ -228,12 +231,44 @@ const CAMPOS_PARAMETRO = [
 // mismo motivo que la API responde 400 a cualquier otro
 // (backend/app/calculos/routes.py::crear_parametro): un texto libre podría
 // crear una fila que `cargar()` nunca va a consultar.
+// Espejo de las 15 claves que `app/calculos/parametros.py::cargar()` sí
+// reconoce (y de `_RESPALDO` ahí mismo) — cualquier otra clave se guarda
+// pero el motor nunca la busca, así que la fila queda inerte sin que nada
+// lo avise. Antes esto era texto libre y el propio comentario del backend
+// ya advertía el riesgo ("un texto libre podría crear una fila que
+// cargar() nunca va a consultar") sin que el formulario lo evitara.
+// Reportado tal cual: "no dice para qué es cada valor" / "no estoy seguro
+// de si se usan todos los valores". Las descripciones salen de leer
+// engine.py/brain.py/contraste.py, no se inventaron.
+const CLAVES_PARAMETRO = [
+    { valor: 'lluvia_efectiva', label: 'Lluvia efectiva: fracción de la lluvia que sí llega al cultivo' },
+    { valor: 'eficiencia_riego', label: 'Eficiencia de riego del escenario (0 = usa la del método de riego)' },
+    { valor: 'longitud_tuberia_m', label: 'Longitud de tubería por defecto (m), si la parcela no trae la suya' },
+    { valor: 'diametro_tuberia_pulg', label: 'Diámetro de tubería por defecto (pulg), si la parcela no trae el suyo' },
+    { valor: 'accesorios_te', label: 'Número de accesorios tipo Te en la conducción, por defecto' },
+    { valor: 'perdida_temperatura', label: 'Pérdida del panel por temperatura (fracción)' },
+    { valor: 'perdida_espectral', label: 'Pérdida del panel por espectro de luz (fracción)' },
+    { valor: 'perdida_suciedad', label: 'Pérdida del panel por suciedad (fracción). Sube en parcela con deshierbe, baja en techo limpio' },
+    { valor: 'perdida_ohmica', label: 'Pérdida óhmica del cableado (fracción)' },
+    { valor: 'perdida_controlador', label: 'Pérdida en el controlador/inversor (fracción)' },
+    { valor: 'eta_bomba', label: 'Eficiencia de la bomba (fracción)' },
+    { valor: 'eta_transporte', label: 'Eficiencia de transporte del agua bombeada (fracción)' },
+    { valor: 'abatimiento_pozo_m', label: 'Abatimiento del nivel del pozo al bombear (m)' },
+    { valor: 'kp_cubeta', label: 'Kp de la cubeta evaporimétrica, para contrastar la ET0 calculada' },
+    { valor: 'costo_montaje_por_panel_mxn', label: 'Costo de montaje por panel solar (MXN)' },
+];
+
 const CAMPOS_PARAMETRO_ALTA = [
-    { clave: 'clave', label: 'Clave', tipo: 'texto', requerido: true },
+    {
+        clave: 'clave', label: 'Clave', tipo: 'select', requerido: true,
+        placeholder: 'Elige qué parámetro es',
+        opciones: CLAVES_PARAMETRO,
+    },
     {
         clave: 'escenario', label: 'Escenario', tipo: 'select', requerido: true,
+        placeholder: 'Elige el escenario',
         opciones: [
-            { valor: 'neutro', label: 'Neutro (el prudente, el que usa la app)' },
+            { valor: 'neutro', label: 'Neutro (el prudente, el que usa la aplicación)' },
             { valor: 'estudio', label: 'Estudio (los supuestos del informe de Valladolid)' },
         ],
     },
@@ -250,23 +285,43 @@ const CAMPOS_PARAMETRO_ALTA = [
 // y la eficiencia de un método de riego no se compran en ninguna parte, se
 // consultan en la FAO. Tenerlos bajo "Catálogo" hacía pensar que había que
 // darles precio y proveedor.
+// `titulo` es el de la SECCIÓN (siempre plural: "Bombas", "Tuberías"…) — para
+// las pestañas y el paginador. `nuevoTitulo` es aparte y en singular:
+// reportado tal cual, "Nuevo Parámetros del cálculo" (y lo mismo le pasaba a
+// las demás: "Nuevo Bombas", "Nueva Tuberías"…) porque el panel de alta
+// armaba su encabezado pegando "Nuevo " al título de la sección. Aquí cada
+// uno lleva ya resuelto el género y el número.
 export const RECURSOS_CATALOGO = {
-    bombas: { ambito: 'catalogo', titulo: 'Bombas', campos: CAMPOS_BOMBA, tituloItem: (b) => `${b.marca} ${b.modelo}` },
-    paneles: { ambito: 'catalogo', titulo: 'Paneles solares', campos: CAMPOS_PANEL, tituloItem: (p) => `${p.marca} ${p.modelo}` },
-    controladores: { ambito: 'catalogo', titulo: 'Controladores', campos: CAMPOS_CONTROLADOR, tituloItem: (c) => `${c.marca ?? ''} ${c.modelo}`.trim() },
+    bombas: {
+        ambito: 'catalogo', titulo: 'Bombas', nuevoTitulo: 'Nueva bomba',
+        campos: CAMPOS_BOMBA, tituloItem: (b) => `${b.marca} ${b.modelo}`,
+    },
+    paneles: {
+        ambito: 'catalogo', titulo: 'Paneles solares', nuevoTitulo: 'Nuevo panel solar',
+        campos: CAMPOS_PANEL, tituloItem: (p) => `${p.marca} ${p.modelo}`,
+    },
+    controladores: {
+        ambito: 'catalogo', titulo: 'Controladores', nuevoTitulo: 'Nuevo controlador',
+        campos: CAMPOS_CONTROLADOR, tituloItem: (c) => `${c.marca ?? ''} ${c.modelo}`.trim(),
+    },
     tuberias: {
         ambito: 'catalogo',
         titulo: 'Tuberías',
+        nuevoTitulo: 'Nueva tubería',
         campos: CAMPOS_TUBERIA,
         // El diámetro va en el título porque es como se distinguen entre
         // sí: dos tubos de la misma marca y clase solo se diferencian en
         // eso, y el modelo por sí solo no lo dice.
         tituloItem: (t) => `${t.marca ?? ''} ${t.modelo}`.trim(),
     },
-    cultivos: { ambito: 'agronomia', titulo: 'Cultivos y Kc', campos: CAMPOS_CULTIVO, tituloItem: (c) => c.nombre },
+    cultivos: {
+        ambito: 'agronomia', titulo: 'Cultivos y Kc', nuevoTitulo: 'Nuevo cultivo',
+        campos: CAMPOS_CULTIVO, tituloItem: (c) => c.nombre,
+    },
     'metodos-riego': {
         ambito: 'agronomia',
         titulo: 'Métodos de riego',
+        nuevoTitulo: 'Nuevo método de riego',
         campos: CAMPOS_METODO_RIEGO,
         tituloItem: (m) => m.nombre,
     },
@@ -278,6 +333,7 @@ export const RECURSOS_CATALOGO = {
     parametros: {
         ambito: 'agronomia',
         titulo: 'Parámetros del cálculo',
+        nuevoTitulo: 'Nuevo parámetro del cálculo',
         campos: CAMPOS_PARAMETRO,
         // Solo aquí: el panel de ALTA pide clave/escenario/unidad además de
         // lo que ya pide editar — ver el comentario de CAMPOS_PARAMETRO_ALTA.

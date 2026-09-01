@@ -309,6 +309,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 label="Idioma"
                                 value={general.idioma}
                                 interface={isDesktop ? 'popover' : 'action-sheet'}
+                                cancelText="Cancelar"
                                 onIonChange={(e) => setGeneral((g) => ({ ...g, idioma: e.detail.value }))}
                             >
                                 {IDIOMAS.map(({ valor, label }) => (

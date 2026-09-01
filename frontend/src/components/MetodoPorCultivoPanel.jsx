@@ -237,6 +237,8 @@ const MetodoPorCultivoPanel = forwardRef(({
                                parcela: goteo" — que es una frase, no una
                                etiqueta con una nota al margen. */
                             placeholder={`El mismo de la parcela: ${nombreMetodoParcela}`}
+                            cancelText="Cancelar"
+                            okText="Aceptar"
                             value={elegido}
                             onIonChange={(e) => setPorCultivo((p) => ({
                                 ...p, [clave]: e.detail.value,

@@ -1,0 +1,12 @@
+/* Vacío de "Candidatos" (ver CandidatosPanel.jsx): más aire que el
+   `.lista-vacia` por defecto (18px arriba/abajo) porque aquí es TODO el
+   contenido de la pestaña, no una fila más entre otras — con el padding
+   normal se veía diminuto junto a las demás pestañas de Administración,
+   que sí tienen el alto propio de una lista con filas. El número iguala,
+   a ojo, el alto del skeleton de carga (`<SkeletonList rows={3} icono
+   chip />`, título + 3 filas) para que pasar de "cargando" a "vacío" no
+   dé un salto de tamaño. */
+.candidatos-vacio {
+    --padding-top: 64px;
+    --padding-bottom: 64px;
+}
