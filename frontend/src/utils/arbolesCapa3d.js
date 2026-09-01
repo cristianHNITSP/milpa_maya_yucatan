@@ -413,24 +413,24 @@ export class CapaArboles3D {
         // Esta sí es `transparent` con opacidad fija — no anima, es
         // simplemente cómo se ve una sombra suave siempre.
         //
-        // 0.24 y no 0.3. Los discos se solapan y la transparencia se APILA:
-        // donde hay tres capas el suelo no queda al 24 % de oscuro sino al
-        // 56 %. Al ensanchar la sombra para que alcance a la copa
-        // (`SOMBRA_POR_COPA`) el solape sube, y con 0.3 una selva cerrada se
-        // iba al 84 % — un manchón negro. Medido:
+        // ── La opacidad, y por qué es más alta que antes ────────────────
         //
-        //     factor  opacidad   capas   oscuridad en selva cerrada
-        //      0.95     0.30      4.12        77 %
-        //      1.08     0.30      5.22        84 %
-        //      1.08     0.24      5.25        76 %
+        // El disco ya no es plano: se desvanece hacia el borde para que dos
+        // sombras vecinas se fundan sin costura (ver `geometriaSombra` en
+        // arbolesCopa.js). Eso quita tinta — medido sobre el área, el disco
+        // suave oscurece un 62 % de lo que oscurecía el plano.
         //
-        // O sea: bajando a 0.24 la sombra se vuelve continua sin oscurecer
-        // más de lo que oscurecía antes. Un árbol suelto queda un pelo más
-        // suave, que es el precio y es barato.
+        // Así que 0.39, que multiplicado por ese 62 % deja la misma tinta
+        // media que el 0.24 plano de antes. No es subir la sombra: es
+        // compensar lo que se fue en el difuminado.
+        //
+        // `vertexColors` es lo que lee el alfa de la geometría; sin esto el
+        // borde se pintaría a plena opacidad y volveríamos al disco duro.
         this._sombraMat = new THREE.MeshBasicMaterial({
             color: 0x1a2413,
+            vertexColors: true,
             transparent: true,
-            opacity: 0.24,
+            opacity: 0.39,
             depthWrite: false,
         });
         this._sombra = new THREE.InstancedMesh(geometriaSombra(), this._sombraMat, VARIANTES * MAX_POR_VARIANTE);

@@ -291,13 +291,70 @@ export function geometriaTronco() {
  * Se dibuja plano en XZ (radio 1, para escalarlo al de la copa) y sin
  * iluminar: una sombra no recibe luz. El material lo pone arbolesCapa3d.js.
  *
- * 12 segmentos = 12 triángulos. Al lado de las 320 caras de la copa es
- * calderilla, y compra muchísima legibilidad.
+ * ── Y con el borde DIFUMINADO, que es lo que la hace juntarse ──────────────
+ *
+ * Era un `CircleGeometry` a secas: un disco de borde duro y opacidad pareja.
+ * Con eso, dos árboles juntos daban dos sombras que se tocaban pero NO se
+ * fundían: en la zona común la transparencia se apila y queda una lente más
+ * oscura con dos arcos nítidos marcando de dónde sale cada una. Se siguen
+ * contando los círculos uno por uno, que es justo lo que se reportó con
+ * captura: "no aparece una sola cuando se juntan árboles".
+ *
+ * El truco es el de las sombras de bulto de cualquier videojuego: el disco no
+ * termina de golpe, se desvanece hacia el borde. Dos manchas que se
+ * desvanecen se suman sin costura — el resultado tiene un centro más oscuro,
+ * como una sombra de verdad bajo dos copas, pero ningún filo que delate
+ * dónde acaba una y empieza la otra.
+ *
+ * Tres anillos de vértices:
+ *
+ *     centro (alfa 1) ── NUCLEO r=0.55 (alfa 1) ── borde r=1 (alfa 0)
+ *
+ * El núcleo sólido es importante: con un cono desde el centro hasta el borde
+ * la sombra quedaría aguada y perdería el contraste que la hace útil. Así
+ * mantiene cuerpo en el medio y sólo se deshace en la orilla.
+ *
+ * El alfa viaja en el COLOR de vértice (RGBA), no en una textura: no hay que
+ * cargar nada, funciona con el mismo `InstancedMesh` de siempre y la
+ * geometría se construye una vez para todas las instancias.
+ *
+ * 16 segmentos y dos anillos = 48 triángulos. Al lado de las 320 caras de la
+ * copa sigue siendo calderilla, y compra que la selva tenga una sombra y no
+ * un mosaico de círculos.
  */
+const SOMBRA_SEGMENTOS = 16;
+const SOMBRA_NUCLEO = 0.55;
+
 export function geometriaSombra() {
-    const geo = new THREE.CircleGeometry(1, 12);
-    // CircleGeometry nace en el plano XY (de pie). Se tumba para que quede
-    // sobre el suelo.
-    geo.rotateX(-Math.PI / 2);
+    const geo = new THREE.BufferGeometry();
+    const pos = [0, 0, 0];
+    const col = [1, 1, 1, 1];
+
+    // Los dos anillos, en el plano XZ (ya tumbado: no hace falta rotar).
+    for (const [radio, alfa] of [[SOMBRA_NUCLEO, 1], [1, 0]]) {
+        for (let i = 0; i < SOMBRA_SEGMENTOS; i++) {
+            const a = (i / SOMBRA_SEGMENTOS) * Math.PI * 2;
+            pos.push(Math.cos(a) * radio, 0, Math.sin(a) * radio);
+            col.push(1, 1, 1, alfa);
+        }
+    }
+
+    const indices = [];
+    const nucleo = 1;                      // primer vértice del anillo interior
+    const borde = 1 + SOMBRA_SEGMENTOS;    // primero del exterior
+    for (let i = 0; i < SOMBRA_SEGMENTOS; i++) {
+        const j = (i + 1) % SOMBRA_SEGMENTOS;
+        // Abanico del centro al núcleo.
+        indices.push(0, nucleo + j, nucleo + i);
+        // Banda que se desvanece, entre núcleo y borde.
+        indices.push(nucleo + i, nucleo + j, borde + j);
+        indices.push(nucleo + i, borde + j, borde + i);
+    }
+
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    // itemSize 4: el cuarto canal es el alfa, y `MeshBasicMaterial` con
+    // `vertexColors: true` lo multiplica por su propia `opacity`.
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+    geo.setIndex(indices);
     return geo;
 }
