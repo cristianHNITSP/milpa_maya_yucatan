@@ -106,6 +106,7 @@ const mapColors = () => ({
     ciudadMarisma: token('--map-ciudad-marisma', '#a4b084'),
     ciudadVerde: token('--map-ciudad-verde', '#cddcc0'),
     ciudadCalle: token('--map-ciudad-calle', '#fbf8f0'),
+    ciudadCalleFilo: token('--map-ciudad-calle-filo', '#4a4334'),
     ciudadEdificioBajo: token('--map-ciudad-edificio-bajo', '#d9d2bf'),
     ciudadEdificioAlto: token('--map-ciudad-edificio-alto', '#8d8267'),
     ciudadRotulo: token('--map-ciudad-rotulo', '#4a4334'),
@@ -333,7 +334,8 @@ function aplicarPoiOsm(map, visible) {
 const CAPAS_CIUDAD3D = [
     'ciudad3d-fondo', 'ciudad3d-oceano', 'ciudad3d-humedal-wc',
     'ciudad3d-humedal-osm', 'ciudad3d-agua',
-    'ciudad3d-calles', 'ciudad3d-edificios', 'ciudad3d-rotulos',
+    'ciudad3d-calles-filo', 'ciudad3d-calles',
+    'ciudad3d-edificios', 'ciudad3d-rotulos',
 ];
 
 // Fuente de EDIFICIOS de 'ciudad3d' (calles/agua/rótulos/poi ya no dependen
@@ -685,6 +687,45 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                 filter: ['!=', ['get', 'natural'], 'wetland'],
                 paint: { 'fill-color': colors.ciudadAgua },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
+            },
+            // ── El FILO de las calles ───────────────────────────────
+            //
+            // Va ANTES que la calle para pintarse DEBAJO: el orden del array
+            // es el orden de dibujo, y un filo encima taparía la calle.
+            //
+            // Existe porque la calle es casi blanca y el suelo también: 1.17:1
+            // de contraste contra el fondo de ciudad, 1.48:1 contra el dosel.
+            // Eso no se ve, por ancha que se dibuje — se reportó que "se
+            // pierden mucho a cierta altura e incluso con mucho zoom", y
+            // ensanchar sólo hacía la mancha invisible más grande.
+            //
+            // No se arregla cambiando el color de la calle, porque el fondo
+            // CAMBIA: suelo claro, verde de vegetación, techos, sombras de
+            // árbol. Un filo oscuro funciona contra todos, y por eso lo lleva
+            // cualquier mapa del mundo.
+            //
+            // El ancho es el de la calle más un par de píxeles, no un
+            // porcentaje: un contorno se lee por su grosor EN PANTALLA, y a
+            // z20 un 10 % de una calle de 96 px sería una banda absurda.
+            {
+                id: 'ciudad3d-calles-filo',
+                type: 'line',
+                source: 'ciudad3d-calles',
+                'source-layer': 'calles',
+                paint: {
+                    'line-color': colors.ciudadCalleFilo,
+                    'line-width': [
+                        'interpolate', ['exponential', 2], ['zoom'],
+                        12, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 2.0, 1.3],
+                        16, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 8.5, 4.5],
+                        20, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 100, 44],
+                    ],
+                    // Translúcido: a plena tinta el pardo compite con los
+                    // rótulos y con los edificios altos, que son del mismo
+                    // color. Al 55 % marca el borde sin volverse otro trazo.
+                    'line-opacity': 0.55,
+                },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'round', 'line-join': 'round' },
             },
             {
                 id: 'ciudad3d-calles',

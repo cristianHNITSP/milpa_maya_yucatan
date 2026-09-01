@@ -124,6 +124,21 @@
   --map-ciudad-marisma: #a4b084;
   --map-ciudad-verde: #cddcc0;
   --map-ciudad-calle: #fbf8f0;
+  /* El FILO de la calle: un trazo pardo por debajo, un poco más ancho que la
+     propia calle.
+
+     Hace falta porque la calle es casi blanca (#fbf8f0) y el suelo sobre el
+     que cae también: contra el fondo de ciudad da 1.17:1 de contraste y
+     contra el dosel 1.48:1. Eso no se ve, por ancha que se dibuje — se
+     reportó que "se pierden mucho a cierta altura e incluso con mucho zoom".
+
+     Y no se arregla eligiendo otro color plano, porque el fondo CAMBIA: suelo
+     claro, verde de vegetación, techos de edificio, sombras. Un filo oscuro
+     funciona contra todos, que es la razón de que lo lleven todos los mapas.
+
+     Es el mismo pardo del rótulo, no un color nuevo: 9.23:1 contra la calle y
+     nunca menos de 2.58:1 contra cualquiera de los fondos de esta base. */
+  --map-ciudad-calle-filo: #4a4334;
   --map-ciudad-edificio-bajo: #d9d2bf;
   --map-ciudad-edificio-alto: #8d8267;
   --map-ciudad-rotulo: #4a4334;
