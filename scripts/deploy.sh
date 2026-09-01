@@ -157,8 +157,7 @@ revertir() {
     # esto Nginx se queda apuntando a la que ya no existe — el rollback
     # "funciona" pero el sitio se queda en 502 hasta que alguien recargue
     # Nginx a mano. Comprobado en vivo: pasó justo así.
-    "${COMPOSE[@]}" exec -T simdes-nginx sh /docker-entrypoint.d/20-envsubst-on-templates.sh 2>/dev/null || true
-    "${COMPOSE[@]}" exec -T simdes-nginx nginx -s reload 2>/dev/null || true
+    "${COMPOSE[@]}" up -d --force-recreate --no-deps simdes-nginx 2>/dev/null || true
     rojo "  Revertido a la versión anterior. Revisa los logs:"
     rojo "  docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail 80"
     exit 1
@@ -249,23 +248,33 @@ verde "✓ API sano"
 # en el log real de un despliegue: el mismo síntoma, cada vez que
 # `simdes-api` se recrea y `simdes-nginx` no.
 #
-# `-s reload` y no `restart`: relee la configuración (re-resolviendo los
-# `proxy_pass` con la IP actual) sin soltar el puerto 80/443 ni cortar de
-# golpe las conexiones que ya estaban abiertas.
+# RECREAR el contenedor (`--force-recreate`), no solo `-s reload`.
 #
-# Antes de recargar, se vuelve a correr el PROPIO script de la imagen que
-# convierte la plantilla (`nginx.conf.template`) en `nginx.conf` de
-# verdad. Sin esto, un cambio a la plantilla —agregar un `location`
-# nuevo, por ejemplo— nunca llega a aplicarse: Compose no recrea
-# `simdes-nginx` solo porque el archivo montado cambió de contenido (la
-# definición del servicio sigue igual), así que el contenedor se queda
-# corriendo con el `nginx.conf` que se compiló la ÚLTIMA vez que arrancó
-# — y `-s reload` relee ESE archivo viejo, no la plantilla nueva.
-# Comprobado en vivo: un `location` agregado al repo seguía sin existir
-# después de un despliegue completo, hasta correr esto a mano.
-paso "Recargando Nginx (toma la IP nueva del API y cualquier cambio a la plantilla)"
-"${COMPOSE[@]}" exec -T simdes-nginx sh /docker-entrypoint.d/20-envsubst-on-templates.sh || revertir
-"${COMPOSE[@]}" exec -T simdes-nginx nginx -s reload || revertir
+# Primer intento —correcto a medias— fue re-ejecutar el propio script de
+# la imagen que convierte la plantilla (`20-envsubst-on-templates.sh`) por
+# `exec` y luego `-s reload`, para que un `location` nuevo en
+# `nginx.conf.template` sí llegara a aplicarse (Compose no recrea
+# `simdes-nginx` solo porque el archivo montado cambió de contenido: la
+# definición del servicio sigue igual). Eso arregla el caso en que el
+# archivo se EDITA en el propio sitio — pero `git checkout`/`pull` no
+# edita en el sitio: escribe un archivo nuevo y lo renombra encima, así
+# que cambia de **inodo**. Un bind mount de un solo archivo (como este)
+# sigue el inodo con el que se creó el contenedor, no la ruta — así que
+# `exec` seguía leyendo la plantilla VIEJA de dentro del contenedor
+# aunque en el host ya estuviera la nueva. Comprobado en vivo contra el
+# droplet real: tras un despliegue completo, `docker exec simdes-nginx
+# grep teselas/relieve /etc/nginx/templates/nginx.conf.template` no
+# encontraba nada, aunque el mismo archivo en disco sí lo tenía —y
+# recrear el contenedor (`--force-recreate`) sí lo recogía al instante.
+#
+# `--force-recreate` de paso también resuelve el otro motivo de este
+# paso (la IP nueva de `simdes-api` tras recrearse): un contenedor de
+# Nginx recién nacido vuelve a resolver sus `proxy_pass` desde cero, así
+# que no hace falta el `-s reload` aparte. El costo es un corte de
+# segundo o dos en el puerto 80/443 mientras se recrea —aceptable aquí,
+# y ya lo pagan sin aviso todos los demás servicios en cada despliegue.
+paso "Recreando Nginx (toma la IP nueva del API y cualquier cambio a la plantilla)"
+"${COMPOSE[@]}" up -d --force-recreate --no-deps simdes-nginx || revertir
 sleep 1
 
 # ── 6. Verificación 2: humo (HTTP real a través de Nginx) ───────────────────

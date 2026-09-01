@@ -5,9 +5,31 @@
 // comparta el mismo Protocol y su caché interna de directorios/tiles.
 import maplibregl from 'maplibre-gl';
 import { PMTiles, Protocol, FileSource } from 'pmtiles';
+import { avisarCapaCaida } from './avisoCapaCaida';
 
 export const protocol = new Protocol();
-maplibregl.addProtocol('pmtiles', protocol.tile);
+// Envuelto, no registrado directo: `protocol.tile` ya deduplica la petición
+// de red por archivo (cachea la promesa del encabezado, incluso si
+// rechaza — ver pmtiles/dist/esm/index.js, SharedPromiseCache.getHeader), así
+// que esto NO reintenta nada ni añade tráfico. Solo escucha el rechazo para
+// convertirlo en un aviso visible en vez de dejarlo morir en la consola —
+// reportado: "en vez de insistir, mandar avisos [...] y dejar de intentar
+// conectarse". El resto de argumentos se reenvía TAL CUAL (incluye el
+// `AbortController` con el que MapLibre cancela teselas fuera de vista) para
+// no romper el contrato de `addProtocol`.
+const tileOriginal = protocol.tile.bind(protocol);
+maplibregl.addProtocol('pmtiles', async (params, abortController) => {
+    try {
+        return await tileOriginal(params, abortController);
+    } catch (err) {
+        // Una tesela cancelada porque el usuario ya se movió NO es un fallo
+        // de la capa — es el funcionamiento normal de un mapa que se
+        // desplaza. Avisar de eso sería peor que el silencio que se quiere
+        // arreglar: un aviso cada vez que alguien hace pan.
+        if (err?.name !== 'AbortError') avisarCapaCaida(params.url);
+        throw err;
+    }
+});
 
 // Fuente remota (streaming): no hace falta registrar nada — Protocol crea un
 // FetchSource automáticamente la primera vez que ve una URL http(s) como key

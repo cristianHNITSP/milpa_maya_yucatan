@@ -13,7 +13,7 @@
 // compartida con utils/relieveVegetacion.js — ver ahí por qué tiene que ser
 // exactamente la misma para los dos.
 import maplibregl from 'maplibre-gl';
-import { registrarSolicitud, registrarResuelto } from './progresoCarga';
+import { registrarSolicitud, registrarResuelto, registrarFallido } from './progresoCarga';
 import { doselPM, decodeAltura, SIN_DATO, metrosPorPixel } from './doselSuperficie';
 // La superficie procesada SÍ va por la vía compartida (arbolesWorkerPool.js,
 // enrutado estable por tesela) — no directo a doselSuperficie.js, para
@@ -262,6 +262,9 @@ export function registrarProtocoloDoselColor() {
             const data = await (await out.convertToBlob({ type: 'image/png' })).arrayBuffer();
             bytes = data.byteLength;
             return { data };
+        } catch (err) {
+            registrarFallido();
+            throw err;
         } finally {
             registrarResuelto(bytes);
         }

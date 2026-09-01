@@ -274,15 +274,16 @@ const DIBUJOS = {
     },
     'riego-panel': {
         pintar: estatico((ctx) => {
-            // Poste y tirante, como el del diagrama.
-            ctx.strokeStyle = RIEGO_METAL;
-            ctx.lineWidth = 2.5;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(EJE, SUELO - 2);
-            ctx.lineTo(EJE, SUELO - 16);
-            ctx.stroke();
-
+            // SIN poste propio: antes cada módulo traía su propia patita
+            // (una línea de SUELO-2 a SUELO-16), así que una fila de cuatro
+            // se veía como cuatro piezas sueltas, cada una con su soporte,
+            // en vez de un arreglo montado sobre UN riel. El soporte ahora
+            // es el sprite aparte `riego-estructura-N` (ver más abajo, y
+            // `properties.n` en trazado.py), dibujado bajo esta misma capa
+            // — el módulo se apoya en su riel, no en su propio palo.
+            // Reportado tal cual, con captura: "parece un soporte todo
+            // raro y luego se le ponen paneles que a su vez ya tienen
+            // soporte".
             ctx.save();
             ctx.translate(EJE, SUELO - 22);
             ctx.rotate(-0.28);            // los ~16° de inclinación del arreglo
@@ -303,29 +304,77 @@ const DIBUJOS = {
             ctx.restore();
         }),
     },
-    'riego-estructura': {
-        pintar: estatico((ctx) => {
-            // El caballete que sostiene el arreglo: dos patas y su travesaño.
-            ctx.strokeStyle = RIEGO_METAL;
-            ctx.lineWidth = 3.5;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(EJE - 13, SUELO - 2); ctx.lineTo(EJE - 4, SUELO - 24);
-            ctx.moveTo(EJE + 13, SUELO - 2); ctx.lineTo(EJE + 4, SUELO - 24);
-            ctx.moveTo(EJE - 8, SUELO - 13); ctx.lineTo(EJE + 8, SUELO - 13);
-            ctx.stroke();
-        }),
-    },
+    // ── riego-estructura-1 … -4 ──────────────────────────────────────────
+    //
+    // Un modelo POR CANTIDAD de paneles de la fila que sostiene
+    // (`properties.n` de la pieza `estructura`, una por fila — ver
+    // trazado.py), no un caballete genérico suelto: un riel más largo y
+    // con más patas cuantos más módulos carga, para que se lea como el
+    // soporte DE ESOS módulos y no como una pieza aparte sin relación con
+    // el arreglo. Reportado tal cual: "un soporte con varios tipos de
+    // modelos... para uno, para dos, para tres... dependiendo el
+    // dimensionamiento".
+    //
+    // La altura del riel (`SUELO - RIEL_ALTO`) no es arbitraria: es donde
+    // cae de verdad el borde inferior del módulo YA ROTADO de
+    // `riego-panel` (translate en SUELO-22, giro de -0.28 rad — la esquina
+    // más baja del rectángulo queda a unos 14px por debajo de ese origen,
+    // o sea sobre SUELO-8). Con el riel a otra altura los módulos
+    // quedarían flotando por encima o hundidos por debajo de su propio
+    // soporte.
+    ...(() => {
+        const RIEL_ALTO = 8;
+        // Medio ancho del riel por cantidad de paneles: crece con N pero
+        // se queda dentro del lienzo de 48 (EJE ± 22, con margen).
+        const ANCHO_POR_N = { 1: 12, 2: 18, 3: 21, 4: 22 };
+        const variantes = {};
+        for (const [nTexto, ancho] of Object.entries(ANCHO_POR_N)) {
+            const n = Number(nTexto);
+            variantes[`riego-estructura-${n}`] = {
+                pintar: estatico((ctx) => {
+                    const railY = SUELO - RIEL_ALTO;
+                    // Las patas, repartidas bajo el riel — una si es un
+                    // panel solo, una en cada punta más las del medio si
+                    // son varios, nunca más separadas que el propio riel.
+                    ctx.strokeStyle = RIEGO_METAL;
+                    ctx.lineWidth = 2.6;
+                    ctx.lineCap = 'round';
+                    for (let i = 0; i < n; i += 1) {
+                        const x = n === 1
+                            ? EJE
+                            : EJE - ancho + (i * (2 * ancho)) / (n - 1);
+                        ctx.beginPath();
+                        ctx.moveTo(x, SUELO - 1);
+                        ctx.lineTo(x, railY);
+                        ctx.stroke();
+                    }
+                    // El riel: una sola línea horizontal, donde se apoyan
+                    // los módulos.
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.moveTo(EJE - ancho, railY);
+                    ctx.lineTo(EJE + ancho, railY);
+                    ctx.stroke();
+                }),
+            };
+        }
+        return variantes;
+    })(),
 };
 
-/** El id de sprite que le toca a cada `properties.tipo` del trazado. */
+/** El id de sprite que le toca a cada `properties.tipo` del trazado.
+ *
+ *  `estructura` NO sale de aquí: son cuatro sprites (`riego-estructura-1`
+ *  a `-4`, arriba), uno por cuántos paneles carga esa fila
+ *  (`properties.n`, puesto en trazado.py), y esa cuenta la resuelve
+ *  directamente la expresión de la capa (ver MapView.jsx, capa
+ *  `riego-equipo`), no esta tabla plana de un solo valor por tipo. */
 export const SPRITE_POR_TIPO = {
     cinta: 'riego-cinta',
     aspersor: 'riego-aspersor',
     bomba: 'riego-bomba',
     controlador: 'riego-controlador',
     panel: 'riego-panel',
-    estructura: 'riego-estructura',
 };
 
 const mapaVivo = (mapa) => Boolean(mapa && mapa.style);

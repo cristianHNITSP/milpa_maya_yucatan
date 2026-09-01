@@ -16,7 +16,7 @@ import { ENTORNO } from './entorno';
 import maplibregl from 'maplibre-gl';
 import { PMTiles } from 'pmtiles';
 import { relieveEstadoUrl } from './relieveConfig';
-import { registrarSolicitud, registrarResuelto } from './progresoCarga';
+import { registrarSolicitud, registrarResuelto, registrarFallido } from './progresoCarga';
 
 // Estilo "virtual-hosted" (bucket.s3.amazonaws.com/...), NO "path-style"
 // (s3.amazonaws.com/bucket/...) — el path-style de este bucket NO manda
@@ -161,6 +161,9 @@ export async function resolverTileElevacion(z, x, y) {
         const data = await terrariumComoMapbox(z, x, y);
         bytes = data?.byteLength || 0;
         return data;
+    } catch (err) {
+        registrarFallido();
+        throw err;
     } finally {
         registrarResuelto(bytes);
     }

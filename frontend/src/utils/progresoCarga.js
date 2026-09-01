@@ -18,7 +18,7 @@
 // llamar a nada al montar el mapa —que es justo el tipo de llamada que se
 // olvida— y las dos capas que comparten el contador siguen sumando juntas
 // dentro de la misma tanda.
-const progreso = { solicitados: 0, resueltos: 0, bytes: 0 };
+const progreso = { solicitados: 0, resueltos: 0, fallidos: 0, bytes: 0 };
 const oyentes = new Set();
 
 const tandaTerminada = () =>
@@ -59,6 +59,7 @@ export function registrarSolicitud() {
     if (tandaTerminada()) {
         progreso.solicitados = 0;
         progreso.resueltos = 0;
+        progreso.fallidos = 0;
         progreso.bytes = 0;
     }
     progreso.solicitados += 1;
@@ -68,5 +69,19 @@ export function registrarSolicitud() {
 export function registrarResuelto(bytes = 0) {
     progreso.resueltos += 1;
     progreso.bytes += bytes;
+    notificar();
+}
+
+// Aparte de `registrarResuelto`: una tesela que truena (404, sin red) sigue
+// siendo un intento TERMINADO —hay que contarlo para que el porcentaje
+// llegue al 100 % y la tarjeta no se quede colgada esperando algo que no va
+// a volver a intentarse— pero no es lo mismo que una que sí cargó. Antes las
+// dos sumaban a `resueltos` sin distinción: con una tanda entera fallando
+// (el 404 del relieve en producción, por ejemplo) la tarjeta llegaba a
+// "100 % · 0.0 MB" y se quedaba ahí — un 100 % que en realidad significa
+// "nada cargó", que es lo contrario de lo que dice. Reportado tal cual:
+// "dice que está al 100% [...] eso no tiene sentido".
+export function registrarFallido() {
+    progreso.fallidos += 1;
     notificar();
 }

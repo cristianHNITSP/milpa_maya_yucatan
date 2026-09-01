@@ -332,21 +332,47 @@ def _punto_de_entrada(parcela, lng: float, lat: float):
     apuntando al centro.
 
     Con una salvedad que resultó ser el caso NORMAL: cuando nadie ha
-    marcado el pozo se propone un vértice del terreno, y el punto del borde
-    más cercano a un vértice es ese mismo vértice. La tubería salía de
-    longitud cero —una línea de un solo punto, que además ni siquiera es
-    GeoJSON válido— y el agua no se veía llegar a ninguna parte. Si el
-    borde no sirve porque ya se está en él, se apunta al MEDIO del terreno,
-    que es adonde va el agua de todas formas.
+    marcado el pozo se propone un vértice del terreno (`_esquina_para_el_
+    equipo`), y el punto del borde más cercano a un vértice es ese mismo
+    vértice. La tubería salía de longitud cero —una línea de un solo
+    punto, que además ni siquiera es GeoJSON válido.
+
+    Antes, para ese caso, se apuntaba al MEDIO del terreno
+    (`ST_PointOnSurface`) — "es adonde va el agua de todas formas". En el
+    mapa eso se leía como una diagonal cortando el cultivo por la mitad,
+    sin relación con la rejilla de mecates ni con el trazo de la parcela:
+    reportado tal cual, con captura. Ahora, si la bomba YA está sobre el
+    borde, la entrada avanza unos metros por ese MISMO borde (no hacia
+    dentro): la tubería sigue siendo un trazo corto y visible, pero se
+    queda pegada al perímetro de la parcela — la esquina de un mecate del
+    borde, no el centro del cultivo.
     """
     from sqlalchemy import text
     fila = db.session.execute(text(
-        "SELECT ST_X(p), ST_Y(p), ST_X(m), ST_Y(m) FROM ("
-        "  SELECT ST_ClosestPoint("
-        "           ST_Boundary(geom::geometry),"
-        "           ST_SetSRID(ST_MakePoint(:x, :y), 4326)) AS p,"
-        "         ST_PointOnSurface(geom::geometry) AS m"
-        "    FROM parcelas.parcela WHERE id = :i) q"),
+        "WITH datos AS ("
+        "  SELECT ST_Boundary(geom::geometry) AS borde,"
+        "         ST_SetSRID(ST_MakePoint(:x, :y), 4326) AS bomba"
+        "    FROM parcelas.parcela WHERE id = :i"
+        "), cercano AS ("
+        "  SELECT borde, bomba,"
+        "         ST_ClosestPoint(borde, bomba) AS p,"
+        "         ST_Length(borde::geography) AS largo_m"
+        "    FROM datos"
+        ") SELECT ST_X(p), ST_Y(p), ST_X(entrada), ST_Y(entrada) FROM ("
+        "  SELECT p, borde, bomba,"
+        # 8 metros, en fracción del perímetro: un tramo corto y siempre
+        # visible sea cual sea el tamaño real de la parcela — un
+        # porcentaje fijo del perímetro daría un trazo minúsculo en una
+        # parcela chica y uno larguísimo en una grande.
+        # Sin operador `%` para `double precision` en Postgres — se
+        # envuelve a mano restando la parte entera.
+        "         (t.v - floor(t.v)) AS frac"
+        "    FROM cercano, LATERAL ("
+        "      SELECT ST_LineLocatePoint(borde, bomba)"
+        "             + (8.0 / NULLIF(largo_m, 0)) AS v"
+        "    ) t"
+        "  ) f,"
+        "  LATERAL (SELECT ST_LineInterpolatePoint(borde, frac) AS entrada) e"),
         {"i": parcela.id, "x": lng, "y": lat}).first()
     if not fila or fila[0] is None:
         return None
@@ -592,19 +618,39 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
             },
         })
 
-    # La estructura va en la bandeja, centrada y por delante del arreglo.
-    # Antes iba en `afuera(SEPARACION_ARREGLO_M)`, que con un número IMPAR de
-    # módulos es exactamente el sitio del módulo del medio: el sprite del
-    # riel quedaba debajo del panel y no se veía ninguno de los dos.
-    bandeja_m = SEPARACION_ARREGLO_M - RETRANQUEO_BANDEJA_M
-    if n:
+    # UNA estructura POR FILA, en el mismo sitio que esa fila de módulos
+    # (mismo `adelante`, centrada igual que ellos) — no una sola, suelta,
+    # por delante del arreglo entero.
+    #
+    # Antes iba en la BANDEJA (`afuera(SEPARACION_ARREGLO_M -
+    # RETRANQUEO_BANDEJA_M)`, un punto fijo, uno solo, sin relación con
+    # cuántos módulos hubiera): en el mapa se veía como dos objetos sueltos
+    # —un caballete genérico por un lado, unos paneles con su propia
+    # patita por otro— en vez de UNA pieza montada. Reportado tal cual, con
+    # captura. Ahora cada fila trae su propio caballete, dimensionado para
+    # los módulos que carga (`properties.n`, que el frontend usa para
+    # elegir el sprite del caballete de 1/2/3/4 — ver SPRITE_POR_TIPO en
+    # utils/spritesRiego.js), en la MISMA base que esa fila: los módulos
+    # quedan dibujados encima, no al lado.
+    filas_total = -(-n // PANELES_POR_FILA) if n else 0  # techo sin math
+    for fila in range(filas_total):
+        en_fila = min(PANELES_POR_FILA, n - fila * PANELES_POR_FILA)
+        adelante = SEPARACION_ARREGLO_M + fila * PASO_FILA_M
         features.append({
             "type": "Feature",
-            "geometry": {"type": "Point",
-                         "coordinates": sitio(bandeja_m)},
-            "properties": {"tipo": "estructura",
-                           "etiqueta": "Estructura de montaje"},
+            "geometry": {"type": "Point", "coordinates": sitio(adelante)},
+            "properties": {
+                "tipo": "estructura",
+                "n": en_fila,
+                "etiqueta": f"Estructura de montaje ({en_fila} "
+                            f"panel{'es' if en_fila != 1 else ''})",
+            },
         })
+    # La bandeja de cableado sigue siendo su propio sitio (ver `bandeja_m`
+    # más abajo, en el trazado del circuito): es por dónde CORREN los
+    # cables, no dónde se apoyan los paneles — dos cosas distintas que
+    # antes compartían sin querer el mismo punto.
+    bandeja_m = SEPARACION_ARREGLO_M - RETRANQUEO_BANDEJA_M
 
     # ── El circuito, dibujado ───────────────────────────────────────────
     #

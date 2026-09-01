@@ -1298,6 +1298,7 @@ const NOMBRE_PIEZA = {
     cable_cc: 'Cable de los paneles al controlador',
     cable_bomba: 'Cable del controlador a la bomba',
     tuberia: 'Tubería: el agua al terreno',
+    zona_equipo: 'Zona del equipo',
 };
 
 const cuandoEstiloUsable = (map, fn) => {
@@ -4013,7 +4014,26 @@ const MapView = ({
                 // cable pedía una imagen 'riego-cable_cc' que no existe.
                 filter: ['==', ['geometry-type'], 'Point'],
                 layout: {
-                    'icon-image': ['concat', 'riego-', ['get', 'tipo']],
+                    // `estructura` no es UN sprite, son cuatro
+                    // (`riego-estructura-1` a `-4`, ver spritesRiego.js):
+                    // el que le toca según cuántos paneles carga esa fila
+                    // (`properties.n`, puesto en trazado.py). El resto de
+                    // piezas sigue resolviendo su sprite tal cual, por
+                    // `tipo`.
+                    'icon-image': [
+                        'case',
+                        ['==', ['get', 'tipo'], 'estructura'],
+                        ['concat', 'riego-estructura-', ['to-string', ['get', 'n']]],
+                        ['concat', 'riego-', ['get', 'tipo']],
+                    ],
+                    // Detrás los rieles, delante los módulos: sin esto el
+                    // orden de dibujo de dos íconos superpuestos
+                    // (`icon-allow-overlap`, más abajo) no está
+                    // garantizado, y un panel pintado DEBAJO de su propio
+                    // riel se ve como si el riel lo tapara en vez de
+                    // sostenerlo.
+                    'symbol-sort-key': ['match', ['get', 'tipo'],
+                                        'estructura', 0, 'panel', 2, 1],
                     // El equipo es lo MÁS grande del mapa: son las piezas
                     // que hay que comprar y colocar, y hasta ahora se
                     // perdían entre los emisores. Con esto la bomba y los
@@ -4071,7 +4091,17 @@ const MapView = ({
             closeOnClick: false,
             offset: 14,
             className: 'globo-pieza',
+            // Acotado: sin esto el globo crece con el texto sin límite y se
+            // sale del mapa por el borde — reportado tal cual, con
+            // captura, con una tubería cuyo nombre y etiqueta juntos no
+            // cabían. MapLibre reacomoda el globo dentro de este ancho en
+            // vez de dejarlo correr.
+            maxWidth: '220px',
         });
+
+        const escapado = (s) => s.replace(/[&<>"']/g, (c) => (
+            { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+        ));
 
         const nombrar = (e) => {
             const f = e.features?.[0];
@@ -4079,12 +4109,18 @@ const MapView = ({
             const tipo = f.properties?.tipo;
             const nombre = NOMBRE_PIEZA[tipo] ?? tipo;
             if (!nombre) return;
-            // El modelo concreto cuando lo hay: "Bomba · Shakti 1 HP" dice
-            // más que "Bomba" a quien va a comprarla.
+            // El modelo concreto cuando lo hay: en dos renglones, por
+            // TIPOGRAFÍA (nombre en negrita, etiqueta más clara debajo) y
+            // no separados por "·" — el punto medio es el último recurso
+            // del sistema de diseño (§3.1), y aquí sobra: el peso y el
+            // tamaño ya distinguen cuál es cuál sin ningún carácter de por
+            // medio. Ver docs/SISTEMA-DE-DISENO-REFERENCIA.md.
             const etiqueta = f.properties?.etiqueta;
-            const texto = etiqueta && etiqueta !== nombre
-                ? `${nombre} · ${etiqueta}` : nombre;
-            globo.setLngLat(e.lngLat).setText(texto).addTo(map);
+            const html = etiqueta && etiqueta !== nombre
+                ? `<strong class="globo-pieza__nombre">${escapado(nombre)}</strong>`
+                  + `<span class="globo-pieza__etiqueta">${escapado(etiqueta)}</span>`
+                : escapado(nombre);
+            globo.setLngLat(e.lngLat).setHTML(html).addTo(map);
             map.getCanvas().style.cursor = 'pointer';
         };
         const soltar = () => {

@@ -4,7 +4,7 @@ import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutl
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
-import { AVISO_DESCARTABLE } from '../utils/avisos';
+import { AVISO_DESCARTABLE, avisoInfo } from '../utils/avisos';
 import { clasificarPunto, impideMarcar } from '../utils/aguaEnMapa';
 import { hayRelieveEn } from '../utils/relieveHybrid';
 import { BASE_LAYERS } from '../components/mapBaseLayers';
@@ -31,6 +31,7 @@ import { useBreakpoint } from '../hooks/useBreakpoint';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
 import { reactivarDescargasLocales, obtenerMunicipiosActivos } from '../utils/relieveOffline';
 import { onProgresoCarga, reiniciarProgreso } from '../utils/progresoCarga';
+import { reiniciarAvisosCapaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 import { alturaDoselEn } from '../utils/dosel';
 import { lugarCercano } from '../utils/lugarCercano';
 import { esModoIOS } from '../utils/platform';
@@ -122,9 +123,40 @@ const MapPage = () => {
     // Mis Parcelas no tenía forma de respetarla.
     const [baseLayer, setBaseLayer] = useState(() => preferenciasMapa().baseLayer);
 
-    // Y se guarda cuando cambia.
+    // Marca el PRÓXIMO cambio de `baseLayer` como automático (no una
+    // elección) para que el efecto de abajo no lo guarde como preferencia.
+    // Ver el efecto de respaldo a Satélite, más abajo.
+    const cambioBaseAutomaticoRef = useRef(false);
+
+    // Y se guarda cuando cambia — salvo que el cambio lo haya disparado el
+    // propio código como respaldo ante un fallo, no el usuario.
     useEffect(() => {
+        if (cambioBaseAutomaticoRef.current) {
+            cambioBaseAutomaticoRef.current = false;
+            return;
+        }
         guardarPreferenciaMapa({ baseLayer });
+    }, [baseLayer]);
+
+    // Si los datos propios de "Ciudad 3D" (calles/edificios/agua/…) no
+    // están disponibles —ver utils/avisoCapaCaida.js—, cae a Satélite en vez
+    // de dejar al usuario viendo una base rota a medias con solo un aviso
+    // que se pierde. Reportado tal cual: "que funcione el mapa con lo que
+    // tiene [...] usar las alternativas".
+    //
+    // NO se guarda como preferencia (de ahí `cambioBaseAutomaticoRef`): es un
+    // respaldo de ESTA visita, no una elección. Si se guardara, el día que
+    // el servidor por fin tenga los datos el mapa seguiría arrancando en
+    // Satélite para siempre, sin que nada se lo dijera al usuario.
+    useEffect(() => {
+        let yaCayo = false;
+        return onCapaCaida(() => {
+            if (yaCayo || baseLayer !== BASE_LAYERS.CIUDAD3D) return;
+            yaCayo = true;
+            cambioBaseAutomaticoRef.current = true;
+            setBaseLayer(BASE_LAYERS.SATELITE);
+            avisoInfo('Ciudad 3D no está disponible ahora mismo. Se muestra Satélite.');
+        });
     }, [baseLayer]);
     // El terreno (DEM) está listo cuando el mapa quedó 'idle' tras cargar los
     // tiles visibles; hasta entonces mostramos un loading y bloqueamos clics.
@@ -134,7 +166,7 @@ const MapPage = () => {
     // Cada visita al mapa es una carga NUEVA. Sin esto los totales de la
     // tarjeta de progreso seguían sumando sobre la visita anterior — ver
     // utils/progresoCarga.js.
-    useEffect(() => { reiniciarProgreso(); }, []);
+    useEffect(() => { reiniciarProgreso(); reiniciarAvisosCapaCaida(); }, []);
     const [terrainReady, setTerrainReady] = useState(false);
     // El motivo por el que este navegador no puede dibujar mapas, si es el
     // caso. Lo dice MapView (`onSinMapa`).
@@ -220,7 +252,7 @@ const MapPage = () => {
     // resueltos — mismo criterio que usan otros mapas con terreno dinámico.
     // Nota: en modo offline (offlineClaves) esto no aplica — ese camino no
     // pasa por el protocolo híbrido, así que no hay progreso que mostrar.
-    const [progresoRelieve, setProgresoRelieve] = useState({ solicitados: 0, resueltos: 0, bytes: 0 });
+    const [progresoRelieve, setProgresoRelieve] = useState({ solicitados: 0, resueltos: 0, fallidos: 0, bytes: 0 });
     useEffect(() => onProgresoCarga(setProgresoRelieve), []);
     const porcentajeRelieve = progresoRelieve.solicitados
         ? Math.round((progresoRelieve.resueltos / progresoRelieve.solicitados) * 100)
@@ -1498,11 +1530,23 @@ const MapPage = () => {
                             Se mira el MODO, no el aparato — ver esModoIOS(). */}
                         <IonSpinner name={esModoIOS() ? 'lines' : 'crescent'} />
                         <span className="map-loading-card__texto">Cargando terreno…</span>
-                        {/* Dos datos separados por ESPACIADO, no por un "·"
-                            (§3: nada de caracteres decorativos). */}
+                        {/* Dos (o tres) datos separados por ESPACIADO, no por
+                            un "·" (§3: nada de caracteres decorativos). El
+                            tercero solo aparece si algo falló: sin él, un
+                            100 % con teselas caídas (404, sin red) se leía
+                            como "ya cargó" cuando en realidad no llegó nada
+                            — reportado tal cual, "dice que está al 100%
+                            [...] eso no tiene sentido". `porcentajeRelieve`
+                            cuenta intentos TERMINADOS (éxito o fallo), no
+                            éxitos — por diseño, para que la tarjeta no se
+                            quede colgada esperando algo que ya no va a
+                            volver a intentarse. */}
                         <span className="map-loading-card__progreso">
                             <span>{porcentajeRelieve}%</span>
                             <span>{mbRelieve} MB</span>
+                            {progresoRelieve.fallidos > 0 && (
+                                <span>{progresoRelieve.fallidos} sin cargar</span>
+                            )}
                         </span>
                         {/* La tarjeta NO tapa el mapa (fondo transparente,
                             ver MapPage.css) — el satélite ya se ve detrás
