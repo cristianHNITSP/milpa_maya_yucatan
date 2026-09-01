@@ -127,7 +127,17 @@ fi
 # Se anotan las imágenes que corren AHORA. Si el despliegue nuevo no pasa las
 # verificaciones, se vuelve a estas.
 paso "Anotando la versión actual (para poder revertir)"
-declare -A ANTERIOR
+# `=()` y no un `declare -A ANTERIOR` a secas: un array asociativo
+# DECLARADO pero sin ni una clave asignada revienta con "unbound variable"
+# al expandirlo (`${ANTERIOR[@]}`, `${!ANTERIOR[@]}`, hasta `${#ANTERIOR[@]}`
+# a secas) bajo `set -u` — comprobado en bash 5.2, no es cosa de una versión
+# vieja. Inicializarlo con paréntesis vacíos sí lo dispensa.
+#
+# Y es EXACTAMENTE lo que pasa en el primer despliegue de todos: no hay
+# ningún contenedor corriendo, así que el bucle de abajo no mete ni una
+# clave. Reventaba en la situación que la propia guía documenta como primer
+# paso (§7, "Primer despliegue") — comprobado en vivo contra el droplet real.
+declare -A ANTERIOR=()
 for svc in $("${COMPOSE[@]}" config --services); do
     cid="$("${COMPOSE[@]}" ps -q "$svc" 2>/dev/null || true)"
     if [[ -n "$cid" ]]; then
