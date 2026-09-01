@@ -260,11 +260,50 @@ nano .env                                   # §1.1
 touch frontend/.env                         # §1.3 (puede ir vacío)
 
 ./scripts/deploy.sh --dry-run              # valida sin tocar nada
-./scripts/deploy.sh                        # despliega
+./scripts/deploy.sh                        # despliega — ya siembra el catálogo
+                                            # y los municipios solo (flask seed-db,
+                                            # guardado a que corra una única vez)
 
-# Datos del mapa (una vez)
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-  exec simdes-api python scripts/denue_carga.py
+# ── Primera carga de datos (a mano, UNA vez) ────────────────────────────
+# `flask seed-db` (arriba, dentro de deploy.sh) pone municipios, pozos y el
+# catálogo base — pero NO precios de tiendas, NI clima real por municipio
+# (NASA POWER), NI negocios (DENUE): eso lo traen las tareas de Celery, que
+# de por sí solo corren solas por su calendario (mensual/semanal/diario,
+# app/tasks.py::beat_schedule) — es decir, en una base recién sembrada se
+# quedarían vacías hasta el próximo día 1, lunes, etc.
+#
+# Se disparan a mano UNA vez, aquí, para no esperar al calendario. Todas
+# son idempotentes — si ya hay datos, no hacen nada — así que repetir esto
+# por accidente no rompe nada, solo tarda.
+COMPOSE="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+
+# Clima por municipio — PONE LA APP EN MANTENIMIENTO mientras corre (puede
+# tardar varios minutos, un municipio a la vez contra la API de NASA).
+$COMPOSE exec simdes-worker celery -A app.tasks.celery_app call sync_climatology_nasa_power
+
+# Negocios (DENUE) — no pone la app en mantenimiento (TRUNCATE+INSERT en
+# una transacción, ver el docstring de actualizar_denue en app/tasks.py).
+$COMPOSE exec simdes-worker celery -A app.tasks.celery_app call actualizar_denue
+
+# Precios: recorre los enlaces de compra YA existentes del catálogo.
+$COMPOSE exec simdes-worker celery -A app.tasks.celery_app call verificar_precios_catalogo
+
+# Tiendas nuevas por producto. `solo_sin_enlaces=false` (igual que la
+# corrida semanal de Beat) para que también busque en productos que ya
+# tienen 1-2 tiendas, no solo en los que no tienen ninguna — la primera vez
+# conviene la cobertura completa.
+$COMPOSE exec simdes-worker celery -A app.tasks.celery_app call buscar_tiendas_catalogo \
+    --kwargs='{"solo_sin_enlaces": false}'
+
+# Fichas técnicas: confirma specs contra el PDF del fabricante donde hay
+# ficha_tecnica_url.
+$COMPOSE exec simdes-worker celery -A app.tasks.celery_app call validar_fichas_catalogo
+```
+
+Ver el progreso/resultado de cualquiera de estas (todas corren en segundo plano en
+`simdes-worker`, `celery call` solo las encola):
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml logs -f simdes-worker
 ```
 
 ---

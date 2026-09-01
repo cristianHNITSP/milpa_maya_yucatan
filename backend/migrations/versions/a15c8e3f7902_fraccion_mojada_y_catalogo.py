@@ -102,6 +102,14 @@ def upgrade():
                          "inversor-solar-trifasico-2-hp-vfd500-20t00150-pv-200-400-vdc-4-amp")))
 
     # ── La bomba del proyecto ─────────────────────────────────────
+    # `controlador_id` va en NULL y no en el `101` que traía esto
+    # originalmente: ese número era el id de un controlador en la base
+    # donde se escribió la migración, no una referencia reproducible —
+    # en una base sembrada desde cero (`flask seed-db`, que borra y
+    # reinserta el catálogo) ese id no tiene por qué existir, y de hecho
+    # no existe: revienta con ForeignKeyViolation. Nullable a propósito en
+    # el modelo (ver Bomba.controlador_id, ondelete=SET NULL) — mejor sin
+    # controlador asignado que asignarle uno adivinado.
     op.execute(sa.text("""
         INSERT INTO catalogo.bomba
             (clave, marca, modelo, tipo_bomba, tipo_motor, potencia_hp, carga_max_m,
@@ -111,7 +119,7 @@ def upgrade():
         SELECT 'KOLOSAL | KOLOS4-60-150-11', 'KOLOSAL', 'KOLOS4-60-150-11',
                'sumergible', 'DC brushless', 2.0, 60.0,
                60.0, 2.00, 3.00, 11882.13, 'Tienda Solar', :url, true, NOW(),
-               NOW(), :fuente, NOW(), '110 VDC', 101
+               NOW(), :fuente, NOW(), '110 VDC', NULL
          WHERE NOT EXISTS (SELECT 1 FROM catalogo.bomba
                             WHERE modelo = 'KOLOS4-60-150-11')
     """).bindparams(

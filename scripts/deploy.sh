@@ -173,6 +173,45 @@ if [[ "${SIN_MIGRAR:-0}" != "1" ]]; then
     "${COMPOSE[@]}" exec -T simdes-api flask db upgrade || revertir
 fi
 
+# ── 4.5. Siembra inicial del catálogo (solo la PRIMERA vez) ────────────────
+# `flask seed-db` (seed.py) puebla municipios, pozos, climatología de
+# referencia y el catálogo (bomba/panel_solar/controlador) — nada de esto
+# viene en las migraciones. Sin este paso, un despliegue desde cero deja
+# esas tablas vacías, aunque las migraciones terminen "bien".
+#
+# Guardado a que el catálogo esté VACÍO, y no corrido siempre: seed.py
+# BORRA y reinserta bomba/panel_solar/controlador en cada corrida (es su
+# propio diseño, para que el catálogo "sea el real"). Correrlo de nuevo en
+# un despliegue posterior tiraría cualquier fila que haya llegado después
+# por una migración de datos (hay varias: precios reales, fichas
+# verificadas, enlaces de tienda) — el catálogo se quedaría más pobre, no
+# más al día. Municipios/pozos/climatología SÍ son idempotentes por su
+# cuenta (seed.py comprueba antes de insertar), pero como el comando es uno
+# solo no se puede correr "una parte sí, la otra no": se sortea con el
+# mismo guardado.
+paso "Comprobando si hace falta la siembra inicial (municipios, catálogo)"
+catalogo_vacio="$("${COMPOSE[@]}" exec -T simdes-api python -c '
+from app import create_app, db
+from sqlalchemy import text
+app = create_app()
+with app.app_context():
+    print(db.session.execute(text("SELECT COUNT(*) FROM catalogo.controlador")).scalar())
+' 2>/dev/null | tr -d "[:space:]")"
+if [[ "$catalogo_vacio" == "0" ]]; then
+    paso "Catálogo vacío — sembrando (flask seed-db)"
+    "${COMPOSE[@]}" exec -T simdes-api flask seed-db || revertir
+else
+    echo "    Catálogo ya tiene datos ($catalogo_vacio controlador(es)) — no se vuelve a sembrar."
+fi
+
+# La climatología (NASA POWER), el DENUE y el resto de tareas periódicas
+# (precios, tiendas, fichas del catálogo) NO se disparan aquí. Las maneja
+# Celery Beat con su propio calendario (mensual/semanal/diario, ver
+# app/tasks.py::beat_schedule) — meterlas en cada despliegue las correría
+# de más (golpear NASA/INEGI/las tiendas en cada `git push`, no solo
+# cuando hace falta). La primera carga, sobre una base recién sembrada, se
+# dispara a mano UNA vez — ver docs/deploy-config-REFERENCIA.local.md.
+
 # ── 5. Verificación 1: salud ────────────────────────────────────────────────
 paso "Esperando a que el API esté sano"
 sano=0

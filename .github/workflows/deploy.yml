@@ -1,10 +1,24 @@
 name: Deploy a producción
 
-# GitFlow: cada push a `main` es lo que se considera listo para producción.
-# `workflow_dispatch` queda como salida manual, para poder redesplegar sin
-# esperar un commit nuevo (p. ej. tras rotar un secreto en GitHub).
+# GitFlow: un push a `main` NO despliega por sí solo — espera a que termine
+# el workflow "SIMDES CI Pipeline" (ci.yml) sobre ese mismo commit. Antes
+# los dos disparaban en paralelo por el mismo `push: branches: [main]`, así
+# que un `git push` con Bandit/pytest rotos igual llegaba al servidor: el
+# despliegue no esperaba el resultado del CI, solo coincidía con él por
+# casualidad de tiempos.
+#
+# `workflow_run` es justo "cuando ESE OTRO workflow termine" — se filtra
+# por `conclusion == 'success'` más abajo (si el CI falla, este job entero
+# se salta) y por rama en el paso de guardia, porque `workflow_run` no trae
+# un filtro de rama propio como `push`.
+#
+# `workflow_dispatch` sigue como salida manual, para poder redesplegar sin
+# esperar un commit nuevo (p. ej. tras rotar un secreto en GitHub) — un
+# disparo manual no depende del CI porque no hay un commit nuevo que evaluar.
 on:
-  push:
+  workflow_run:
+    workflows: [ "SIMDES CI Pipeline" ]
+    types: [ completed ]
     branches: [ main ]
   workflow_dispatch:
 
@@ -18,6 +32,13 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # Solo corre si: vino de `workflow_dispatch` (sin CI que evaluar), o el
+    # CI que acaba de terminar fue un ÉXITO. Sin esto, `workflow_run` dispara
+    # el job igual cuando el CI FALLA — el evento es "el CI terminó", no "el
+    # CI pasó" — y este `if` es lo que traduce una cosa en la otra.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
     steps:
       # No hay checkout de este runner al servidor: el propio droplet clona
       # con SU clave de GitHub (Deploy Key de solo lectura, generada EN el
