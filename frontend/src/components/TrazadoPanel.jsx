@@ -1,7 +1,12 @@
 import { useRef, useEffect, useState } from 'react';
-import { IonButton, IonIcon, IonNote } from '@ionic/react';
-import { arrowUndoOutline, checkmarkCircleOutline, closeOutline, warningOutline } from 'ionicons/icons';
-import { areaPoligonoM2, textoMecates, textoArea, mecatesDe, MECATE_LADO_M, MAX_MECATES_PARCELA } from '../utils/mecates';
+import { IonButton, IonIcon, IonNote, useIonActionSheet } from '@ionic/react';
+import {
+    arrowUndoOutline, checkmarkCircleOutline, closeOutline, gridOutline, moveOutline, warningOutline,
+} from 'ionicons/icons';
+import {
+    areaPoligonoM2, textoMecates, textoArea, mecatesDe, MECATE_LADO_M, MAX_MECATES_PARCELA,
+    PRESETS_TAMANO_PARCELA,
+} from '../utils/mecates';
 import { esModoIOS } from '../utils/platform';
 import './TrazadoPanel.css';
 
@@ -24,7 +29,19 @@ import './TrazadoPanel.css';
 // "está súper separado" y, con el cálculo anterior, tapado otra vez). Mandar
 // la posición real deja que quien la reciba mida la distancia de verdad en
 // vez de reconstruir esa cuenta a ciegas.
-const TrazadoPanel = ({ vertices, cerrado, invalido, onDeshacer, onCerrar, onCancelar, onTopeCambia }) => {
+const TrazadoPanel = ({
+    vertices, cerrado, invalido, onDeshacer, onCerrar, onCancelar, onTopeCambia,
+    // Mover el trazo YA cerrado (traslación rígida, sin cambiar la forma) —
+    // independiente de si se usaron presets de mecates o no, eso vive en el
+    // paso de reparto (PintorMecates.jsx) y no tiene ningún cruce con esto.
+    moviendo = false, onAlternarMover,
+    // Colocar la parcela de un toque, por tamaño en mecates (1/2/4/6/8/10/16,
+    // ver PRESETS_TAMANO_PARCELA) en vez de trazarla esquina por esquina.
+    // `presetElegido` es el objeto {mecates, cols, filas} armado, o `null`
+    // — el toque que lo coloca lo maneja MapPage.jsx sobre el mapa.
+    presetElegido = null, onElegirPreset,
+}) => {
+    const [presentActionSheet] = useIonActionSheet();
     const area = vertices.length >= 3 && !invalido ? areaPoligonoM2(vertices) : 0;
     // Demasiado grande para ser una parcela (ver MAX_MECATES_PARCELA). Se trata
     // igual que el contorno cruzado: se avisa y NO se deja cerrar, en vez de
@@ -53,6 +70,9 @@ const TrazadoPanel = ({ vertices, cerrado, invalido, onDeshacer, onCerrar, onCan
     let titulo;
     if (invalido) titulo = 'El contorno se cruza';
     else if (demasiadoGrande) titulo = 'Área demasiado grande';
+    // Con un tamaño elegido, el toque coloca la parcela entera de una — ya
+    // no se trata de ir marcando esquinas.
+    else if (vertices.length === 0 && presetElegido) titulo = 'Toca el mapa para colocar tu parcela';
     else if (vertices.length === 0) titulo = 'Toca las esquinas de tu parcela';
     else if (vertices.length < 3) titulo = `${vertices.length} de 3 esquinas mínimo`;
     else titulo = textoMecates(area);
@@ -98,7 +118,9 @@ const TrazadoPanel = ({ vertices, cerrado, invalido, onDeshacer, onCerrar, onCan
     let ayuda;
     if (invalido) ayuda = 'Los lados no pueden cruzarse';
     else if (demasiadoGrande) ayuda = `Máximo ${MAX_MECATES_PARCELA.toLocaleString('es-MX')} mecates`;
-    else if (vertices.length === 0) ayuda = `Un mecate son ${MECATE_LADO_M} × ${MECATE_LADO_M} metros`;
+    else if (vertices.length === 0 && presetElegido) {
+        ayuda = `${presetElegido.mecates} mecate${presetElegido.mecates === 1 ? '' : 's'} (${presetElegido.cols}×${presetElegido.filas})`;
+    } else if (vertices.length === 0) ayuda = `Un mecate son ${MECATE_LADO_M} × ${MECATE_LADO_M} metros`;
     // "Unir el trazo" y no "cerrar": ver el botón, más abajo.
     else if (!cerrado && vertices.length >= 3) ayuda = 'Toca la primera esquina para unir el trazo';
     else ayuda = '\u00A0';
@@ -174,16 +196,87 @@ const TrazadoPanel = ({ vertices, cerrado, invalido, onDeshacer, onCerrar, onCan
                     <IonIcon slot="start" icon={closeOutline} />
                     Salir
                 </IonButton>
-                <IonButton
-                    fill="clear"
-                    size="small"
-                    color="medium"
-                    disabled={vertices.length === 0}
-                    onClick={onDeshacer}
-                >
-                    <IonIcon slot="start" icon={arrowUndoOutline} />
-                    Deshacer
-                </IonButton>
+                {/* Colocar la parcela de un toque por tamaño en mecates, en vez
+                    de trazarla a mano — solo tiene sentido ANTES de la primera
+                    esquina: en cuanto hay algo trazado (a mano o por preset ya
+                    colocado) esto desaparece, no hay nada que "elegir" encima
+                    de un contorno que ya existe. */}
+                {vertices.length === 0 && !cerrado && (
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        color="medium"
+                        onClick={() => presentActionSheet({
+                            header: 'Tamaño de la parcela',
+                            buttons: [
+                                ...PRESETS_TAMANO_PARCELA.map((p) => ({
+                                    text: `${p.mecates} mecate${p.mecates === 1 ? '' : 's'} (${p.cols}×${p.filas})`,
+                                    handler: () => onElegirPreset?.(p),
+                                })),
+                                // Distinto de "Cancelar" (ese solo cierra el
+                                // menú sin tocar nada): esto vuelve al trazado
+                                // a mano si ya había un tamaño elegido.
+                                ...(presetElegido
+                                    ? [{ text: 'Trazar a mano', role: 'destructive', handler: () => onElegirPreset?.(null) }]
+                                    : []),
+                                { text: 'Cancelar', role: 'cancel' },
+                            ],
+                        })}
+                    >
+                        {/* "Tamaño" y no "Elegir/Cambiar tamaño": la fila ya
+                            tiene hasta 4 botones en algunos estados (ver el
+                            comentario de ancho en TrazadoPanel.css) — cuanto
+                            más corta la etiqueta, menos aprieta a las demás.
+                            El estado (elegir vs. cambiar) ya lo dice el
+                            título/ayuda de arriba. */}
+                        <IonIcon slot="start" icon={gridOutline} />
+                        Tamaño
+                    </IonButton>
+                )}
+                {/* Oculto (no solo deshabilitado) sin nada que deshacer: sin
+                    esquinas todavía, la fila ya tiene "Salir"+"Tamaño"+"Unir
+                    el trazo" — meter un cuarto botón sin ninguna acción
+                    posible era puro peso muerto compitiendo por el mismo
+                    ancho angosto de un teléfono. */}
+                {vertices.length > 0 && (
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        color="medium"
+                        className="trazado-panel__accion-compacta"
+                        // Deshabilitado también mientras se está MOVIENDO: sobre un
+                        // trazo ya cerrado, Deshacer quita la última esquina y
+                        // REABRE el trazo (ver MapPage.jsx) — si eso disparara a
+                        // mitad de un arrastre, "Mover" quedaría arrastrando un
+                        // trazo que ya no está cerrado.
+                        disabled={moviendo}
+                        onClick={onDeshacer}
+                        aria-label="Deshacer"
+                    >
+                        <IonIcon slot="start" icon={arrowUndoOutline} />
+                        <span className="trazado-panel__accion-texto">Deshacer</span>
+                    </IonButton>
+                )}
+                {/* Mover el trazo entero: solo tiene sentido sobre un contorno
+                    YA cerrado y válido — abierto o cruzado no hay nada que
+                    trasladar todavía. El propio botón alterna el modo (armar/
+                    desarmar); el arrastre en sí lo maneja MapPage.jsx sobre el
+                    lienzo del mapa. */}
+                {cerrado && (
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        color="medium"
+                        className="trazado-panel__accion-compacta"
+                        disabled={!puedeCerrar}
+                        onClick={onAlternarMover}
+                        aria-pressed={moviendo}
+                        aria-label={moviendo ? 'Listo' : 'Mover'}
+                    >
+                        <IonIcon slot="start" icon={moveOutline} />
+                        <span className="trazado-panel__accion-texto">{moviendo ? 'Listo' : 'Mover'}</span>
+                    </IonButton>
+                )}
                 {/* `fill` según la piel: en iOS un botón de barra es texto en
                     azul (el peso lo marca como principal, ver el CSS); en
                     Material el relleno sólido es su forma de señalar la acción

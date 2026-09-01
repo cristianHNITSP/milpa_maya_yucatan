@@ -1,21 +1,37 @@
 import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
-import { IonLabel, IonIcon, IonChip, IonSpinner, IonSkeletonText } from '@ionic/react';
+import {
+    IonLabel, IonIcon, IonChip, IonSpinner, IonSkeletonText, useIonActionSheet,
+} from '@ionic/react';
 import {
     closeCircleOutline, closeOutline, informationCircleOutline, cubeOutline, imageOutline, gridOutline,
-    waterOutline, sunnyOutline,
+    waterOutline, sunnyOutline, swapVerticalOutline, swapHorizontalOutline, appsOutline,
+    arrowUndoOutline, arrowRedoOutline,
 } from 'ionicons/icons';
 import { BASE_LAYERS } from './mapBaseLayers';
 import {
     celdasMecate, claveDeCelda, segmentosRejilla, microceldasBorde, hojasVisibles, subdividirCelda,
+    PRESETS_PARTICION,
 } from '../utils/rejillaMecates';
 import {
     obtenerCultivos, onCambioCultivos, SIN_USAR, colorDeCultivo, contarSinUsar, gruposDeCultivo,
     cultivoPorNombre,
 } from '../utils/cultivos';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
-import { areaPoligonoM2, MECATE_M2, MECATE_LADO_M } from '../utils/mecates';
+import { areaPoligonoM2, MECATE_M2, distanciaM } from '../utils/mecates';
 import { pointInRing } from '../utils/geo';
 import './PintorMecates.css';
+
+// Icono por preset — un glifo que sugiere el EJE del corte (o el resultado,
+// para cuadrantes/16), no la cantidad exacta de partes: la etiqueta del
+// action sheet ya dice "en 4" o "a la mitad".
+const ICONO_PRESET = {
+    cuadrantes: gridOutline,
+    mitadH: swapVerticalOutline,
+    mitadV: swapHorizontalOutline,
+    franjasH: swapVerticalOutline,
+    franjasV: swapHorizontalOutline,
+    dieciseisavos: appsOutline,
+};
 
 // Profundidad máxima de clave hasta la que "Expandir" sigue ofreciéndose a
 // mano — el mismo límite ("fractal, pero hasta un límite") que usa el
@@ -65,6 +81,10 @@ const opcionSinUsar = { valor: SIN_USAR, etiqueta: 'Sin usar', icono: closeCircl
  */
 const PintorMecates = ({
     vertices, celdas, onCambio, expandidas, onCambioExpandidas,
+    // Deshacer/rehacer: `onAntesDeCambiar` es el ÚNICO punto de entrada al
+    // historial (ver NuevaParcelaModal.jsx) — se llama UNA vez justo antes
+    // de cualquier mutación de celdas/expandidas, nunca después.
+    onAntesDeCambiar, puedeDeshacer = false, puedeRehacer = false, onDeshacer, onRehacer,
     mapa, onPintorMontado, onPintorDesmontado,
     baseLayerActual, onCambiarBaseLayer, onCapasCambian,
     // Modo VER: el mapa se queda con el reparto a la vista pero deja de
@@ -76,6 +96,7 @@ const PintorMecates = ({
     riegoPorCultivo = null,
     metodoParcelaId = null,
 }) => {
+    const [presentActionSheet] = useIonActionSheet();
     // Arranca SIN cultivo elegido. Preseleccionar maíz hacía que el primer
     // roce sobre el mapa pintara algo que nadie había pedido, y además quitaba
     // el estado "solo mirar" —que es donde se inspeccionan medidas y se parten
@@ -133,11 +154,12 @@ const PintorMecates = ({
     const pincelRef = useRef(pincelActivo);
     const celdasRef = useRef(celdas);
     const onCambioRef = useRef(onCambio);
+    const onAntesDeCambiarRef = useRef(onAntesDeCambiar);
     // Mecate FIJADO por un toque: se queda señalado aunque el puntero se vaya.
     // Sin esto, alejar el ratón borraba la selección y con ella el botón
-    // "Partir en 4", así que no había forma de llegar a pulsarlo.
+    // "Partir", así que no había forma de llegar a pulsarlo.
     // En ESTADO y no solo en ref: los botones de acción sobre el mecate
-    // ("Partir en 4", "Quitar") tienen que aparecer solo cuando hay algo
+    // ("Partir", "Quitar") tienen que aparecer solo cuando hay algo
     // FIJADO por un toque, no al pasar el ratón por encima — con hover
     // aparecían y desaparecían solos mientras movías el puntero, lo que se
     // leía como parpadeo. Un ref no re-renderiza, así que no sirve para eso.
@@ -150,6 +172,14 @@ const PintorMecates = ({
     useEffect(() => { pincelRef.current = pincelActivo; }, [pincelActivo]);
     useEffect(() => { celdasRef.current = celdas; }, [celdas]);
     useEffect(() => { onCambioRef.current = onCambio; }, [onCambio]);
+    useEffect(() => { onAntesDeCambiarRef.current = onAntesDeCambiar; }, [onAntesDeCambiar]);
+
+    // Gesto de pincel en curso: si TODAVÍA no pintó nada, la primera vez que
+    // `pintarEn` va a mutar celdas dispara `onAntesDeCambiar()` — así un
+    // arrastre completo es UN solo paso de deshacer, no uno por mecate
+    // tocado. Se resetea a `false` al empezar cada gesto de puntero nuevo
+    // (ver `alBajar`/`soltarGesto`).
+    const trazoIniciadoRef = useRef(false);
 
     // El ancla de la rejilla es el primer vértice y NO cambia mientras dure el
     // alta: es lo que hace que la clave de cada celda sea siempre el mismo
@@ -173,7 +203,7 @@ const PintorMecates = ({
     );
     const celdasBase = useMemo(() => [...celdasCompletas, ...microBorde], [celdasCompletas, microBorde]);
     const celdasParcela = useMemo(
-        () => hojasVisibles(celdasBase, expandidas ?? new Set()),
+        () => hojasVisibles(celdasBase, expandidas),
         [celdasBase, expandidas],
     );
     const clavesValidas = useMemo(() => new Set(celdasParcela.map((c) => c.clave)), [celdasParcela]);
@@ -236,7 +266,7 @@ const PintorMecates = ({
         //     que la propia rejilla genera en el borde.
         //   · `partidos` sale de `celdasParcela`, que es la lista autoritativa
         //     de hojas pintables e incluye las que el usuario partió a mano
-        //     con "Partir en 4".
+        //     con "Partir".
         //
         // No siempre coinciden, y faltando una se quedaban divisiones sin
         // dibujar: se partía un mecate y en pantalla no cambiaba nada
@@ -261,30 +291,43 @@ const PintorMecates = ({
     // no "decidir que aquí no se siembra".
     const borrarGrupo = (valor) => {
         if (soloLectura) return;
+        onAntesDeCambiar?.();
         const resto = Object.fromEntries(
             Object.entries(celdas).filter(([, v]) => v !== valor),
         );
         onCambio(resto);
     };
 
-    // ── Expandir un mecate en 4 micromecates ────────────────────────────────
+    // ── Partir un mecate en micromecates ────────────────────────────────────
     //
     // No hay un gesto aparte de "seleccionar": la última celda que el pincel
     // tocó (ultimaCelda, ver el efecto de pintado) ES la celda sobre la que
     // opera este botón — pintar YA dice en cuál está trabajando el usuario,
     // no hacía falta inventar otra interacción sobre el mapa.
     //
-    // El cultivo que ya tuviera el mecate se HEREDA a los 4 hijos ("conservar
-    // lo ya pintado como fondo"): si no se hace esto, expandir un mecate ya
-    // sembrado lo dejaría con sus 4 pedazos en blanco de golpe, un retroceso
+    // El cultivo que ya tuviera el mecate se HEREDA a los hijos ("conservar
+    // lo ya pintado como fondo"): si no se hace esto, partir un mecate ya
+    // sembrado lo dejaría con sus pedazos en blanco de golpe, un retroceso
     // visible del reparto que el usuario ya había hecho.
     const profundidadDeClave = (clave) => clave.split(':').length - 1;
     // Solo con un mecate FIJADO (tocado), no con el simple hover: al pasar el
     // ratón, el botón aparecía y desaparecía cuadro a cuadro y era imposible
     // llegar a pulsarlo sin querer.
-    const puedeExpandirse = celdaFijada != null
-        && clavesValidas.has(celdaFijada)
-        && profundidadDeClave(celdaFijada) < PROFUNDIDAD_MAX_EXPANDIR;
+    //
+    // Qué presets caben depende de cuánto le queda al mecate hasta el piso de
+    // 5×5 m (PROFUNDIDAD_MAX_EXPANDIR, mismo criterio que el relleno de borde
+    // en rejillaMecates.js): "16 en cuadrícula" gasta 2 niveles de golpe, así
+    // que solo se ofrece a profundidad 0.
+    const profundidadFijada = celdaFijada != null ? profundidadDeClave(celdaFijada) : null;
+    const presetsDisponibles = (celdaFijada != null && clavesValidas.has(celdaFijada))
+        ? [
+            ...PRESETS_PARTICION.filter((p) => profundidadFijada + p.niveles <= PROFUNDIDAD_MAX_EXPANDIR),
+            ...(profundidadFijada + 2 <= PROFUNDIDAD_MAX_EXPANDIR
+                ? [{ tipo: 'dieciseisavos', etiqueta: 'En 16 (cuadrícula)', niveles: 2 }]
+                : []),
+        ]
+        : [];
+    const puedeExpandirse = presetsDisponibles.length > 0;
 
     // ── Medidas del mecate señalado ─────────────────────────────────────────
     //
@@ -293,19 +336,23 @@ const PintorMecates = ({
     // pincelada y una ficha saliendo sería ruido encima de lo que estás
     // haciendo.
     //
-    // El lado sale de la PROFUNDIDAD de la clave, no de medir el polígono: cada
-    // nivel de expansión parte el mecate en cuatro, así que el lado se divide
-    // entre dos por nivel. Es exacto y no depende de la proyección.
+    // Se MIDE el rectángulo real de la celda (distanciaM entre esquinas
+    // consecutivas), no se asume cuadrado por profundidad: desde que hay
+    // presets de mitades/franjas los hijos ya no son todos cuadrados de
+    // lado = 20 / 2^profundidad.
     const medidasSenaladas = (() => {
         // En modo VER no hay nada que inspeccionar ni partir: la ficha de
         // medidas y los controles que cuelgan de ella se quedan fuera.
         if (soloLectura) return null;
         if (pincelActivo !== null || ultimaCelda == null || !porClave.has(ultimaCelda)) return null;
-        const lado = MECATE_LADO_M / Math.pow(2, profundidadDeClave(ultimaCelda));
+        const { esquinas } = porClave.get(ultimaCelda);
+        const ancho = distanciaM(esquinas[0], esquinas[1]);
+        const alto = distanciaM(esquinas[0], esquinas[3]);
         const redondo = (v) => (Number.isInteger(v) ? v : v.toFixed(1));
         return {
-            lado: redondo(lado),
-            area: redondo(lado * lado),
+            ancho: redondo(ancho),
+            alto: redondo(alto),
+            area: redondo(ancho * alto),
             entero: profundidadDeClave(ultimaCelda) === 0,
         };
     })();
@@ -499,21 +546,41 @@ const PintorMecates = ({
         };
     }, [mapa, pincel, celdaEnPunto]);
 
-    const expandirUltimaCelda = () => {
-        if (!puedeExpandirse || !onCambioExpandidas) return;
+    const expandirCelda = (tipo) => {
+        if (!celdaFijada || !onCambioExpandidas) return;
         const celda = porClave.get(celdaFijada);
         if (!celda) return;
-
-        onCambioExpandidas(new Set([...(expandidas ?? []), celdaFijada]));
+        onAntesDeCambiar?.();
 
         const cultivoPadre = celdas[celdaFijada];
-        if (cultivoPadre != null) {
-            const nuevo = { ...celdas };
-            delete nuevo[celdaFijada];
-            subdividirCelda(celda).forEach((hijo) => { nuevo[hijo.clave] = cultivoPadre; });
-            onCambio(nuevo);
-        }
-        // El foco pasa al PRIMER HIJO, no se apaga.
+        const nuevasExpandidas = { ...expandidas };
+        const nuevasCeldas = cultivoPadre != null ? { ...celdas } : null;
+
+        // "16 en cuadrícula" es azúcar: partir en cuadrantes y volver a
+        // partir cada uno de los 4 en cuadrantes, en una sola acción de
+        // usuario — no es un preset propio de rejillaMecates.js (ver
+        // PRESETS_PARTICION), solo aplicar "cuadrantes" dos veces seguidas.
+        const tiposPorNivel = tipo === 'dieciseisavos' ? ['cuadrantes', 'cuadrantes'] : [tipo];
+        let hojas = [celda];
+        tiposPorNivel.forEach((tipoNivel) => {
+            const siguientes = [];
+            hojas.forEach((h) => {
+                nuevasExpandidas[h.clave] = tipoNivel;
+                if (nuevasCeldas) delete nuevasCeldas[h.clave];
+                siguientes.push(...subdividirCelda(h, tipoNivel));
+            });
+            hojas = siguientes;
+        });
+        // El cultivo que ya tuviera el mecate se HEREDA a las hojas finales
+        // ("conservar lo ya pintado como fondo"): si no se hace esto, partir
+        // un mecate ya sembrado lo dejaría en blanco de golpe, un retroceso
+        // visible del reparto que el usuario ya había hecho.
+        if (nuevasCeldas) hojas.forEach((hoja) => { nuevasCeldas[hoja.clave] = cultivoPadre; });
+
+        onCambioExpandidas(nuevasExpandidas);
+        if (nuevasCeldas) onCambio(nuevasCeldas);
+
+        // El foco pasa a la PRIMERA hoja resultante, no se apaga.
         //
         // Ponerlo a null dejaba dos problemas: se perdía la referencia visual
         // justo después de partir —no quedaba nada señalado, aunque acabaras de
@@ -523,13 +590,28 @@ const PintorMecates = ({
         // fuera del área (reportado: "si muevo el mouse no funciona el hover,
         // tengo que presionar fuera").
         //
-        // Quedándose en un hijo, el foco sigue dentro del mecate que acabas de
-        // partir —que es donde estabas trabajando— y la referencia es válida.
-        const hijos = subdividirCelda(celda);
-        const foco = hijos[0]?.clave ?? null;
+        // Quedándose en una hoja, el foco sigue dentro del mecate que acabas
+        // de partir —que es donde estabas trabajando— y la referencia es
+        // válida.
+        const foco = hojas[0]?.clave ?? null;
         fijadaRef.current = foco;
         setCeldaFijada(foco);
         setUltimaCelda(foco);
+    };
+
+    const abrirMenuPartir = () => {
+        if (!puedeExpandirse) return;
+        presentActionSheet({
+            header: 'Partir este mecate',
+            buttons: [
+                ...presetsDisponibles.map((p) => ({
+                    text: p.etiqueta,
+                    icon: ICONO_PRESET[p.tipo],
+                    handler: () => expandirCelda(p.tipo),
+                })),
+                { text: 'Cancelar', role: 'cancel' },
+            ],
+        });
     };
 
     // Franja del borde que ni el mecate completo NI los micromecates llegan a
@@ -612,7 +694,7 @@ const PintorMecates = ({
             setUltimaCelda(clave);
             // Un toque FIJA el mecate: se queda señalado aunque el puntero se
             // vaya. Sin esto, alejar el ratón borraba la selección y con ella
-            // el botón "Partir en 4", así que era imposible llegar a pulsarlo.
+            // el botón "Partir", así que era imposible llegar a pulsarlo.
             //
             // Y tocar el que YA está fijado lo SUELTA: es el mismo gesto de ida
             // y vuelta que los chips de cultivo, y sin él la única forma de
@@ -634,6 +716,16 @@ const PintorMecates = ({
 
             const actual = celdasRef.current;
             if (actual[clave] === pincelRef.current) return; // ya está así: no re-renderizar
+
+            // Primer mecate que este TRAZO de verdad pinta: se guarda el
+            // estado de ANTES para deshacer, una sola vez por arrastre (no
+            // por mecate) — ver `trazoIniciadoRef` y su reseteo en
+            // `alBajar`/`soltarGesto`.
+            if (!trazoIniciadoRef.current) {
+                trazoIniciadoRef.current = true;
+                onAntesDeCambiarRef.current?.();
+            }
+
             onCambioRef.current({ ...actual, [clave]: pincelRef.current });
         };
 
@@ -647,19 +739,29 @@ const PintorMecates = ({
         };
 
         const alBajar = (ev) => {
-            // ── RATÓN: el botón secundario o la rueda ARRASTRAN ─────────────
+            // Nuevo gesto de puntero: todavía no pintó nada, así que el
+            // próximo `pintarEn` que sí mute algo tiene que abrir un paso de
+            // deshacer nuevo (ver `trazoIniciadoRef`).
+            trazoIniciadoRef.current = false;
+
+            // ── RATÓN: el botón central ARRASTRA (mueve la cámara) ──────────
             //
             // Con ratón, sostener el botón quieto 280 ms antes de arrastrar es
             // antinatural: la mano tiende a salir disparada en cuanto pulsa.
             // Espacio+arrastrar (más abajo) resuelve eso, pero pide las dos
-            // manos. El gesto que TODO editor de escritorio da por hecho es
-            // arrastrar con el botón central o el derecho, y ese no compite con
-            // nada: el pincel solo escucha el principal.
+            // manos. El botón central es el atajo explícito de todo editor de
+            // escritorio para "mover sin esperar".
             //
-            // El menú contextual se suprime aparte (ver `alMenuContextual`), o
-            // el botón derecho abriría el menú del navegador a mitad del
-            // arrastre.
-            if (ev.pointerType === 'mouse' && (ev.button === 1 || ev.button === 2)) {
+            // El DERECHO se deja libre a propósito: es el que usa MapLibre de
+            // forma nativa para GIRAR/inclinar la cámara (mismo gesto que en
+            // el mapa grande — `dragRotate` sigue encendido, ver el efecto de
+            // "configurar la cámara" más abajo). Antes este manejador también
+            // capturaba el botón derecho para arrastrar, y como
+            // `preventDefault()` en `pointerdown` suprime el `mousedown` de
+            // compatibilidad que el rotador nativo de MapLibre necesita, el
+            // clic derecho dejaba de girar la cámara SOLO mientras se estaba
+            // repartiendo (reportado: funciona en el mapa grande pero no acá).
+            if (ev.pointerType === 'mouse' && ev.button === 1) {
                 if (gesto) return;
                 lienzo.setPointerCapture?.(ev.pointerId);
                 gesto = { modo: 'mover', pointerId: ev.pointerId, x0: ev.clientX, y0: ev.clientY, xUlt: ev.clientX, yUlt: ev.clientY };
@@ -668,7 +770,7 @@ const PintorMecates = ({
                 ev.preventDefault();
                 return;
             }
-            if (ev.pointerType === 'mouse' && ev.button !== 0) return; // el resto, ni caso
+            if (ev.pointerType === 'mouse' && ev.button !== 0) return; // el resto (incluido el derecho), se lo queda MapLibre
 
             // ── UN SEGUNDO DEDO CANCELA EL PINCEL ───────────────────────────
             //
@@ -788,9 +890,11 @@ const PintorMecates = ({
             // modo: desde que el paneo fuera de la parcela arranca ya en
             // 'mover', mirar el modo se habría comido todos esos toques.
             const quieto = Math.hypot(ev.clientX - gesto.x0, ev.clientY - gesto.y0) <= UMBRAL_PX;
-            // Un clic secundario quieto no pinta ni deselecciona: ese botón aquí
-            // solo sirve para arrastrar, y usarlo también para señalar sería
-            // darle dos significados al mismo gesto.
+            // Un clic de botón central quieto no pinta ni deselecciona: ese
+            // botón aquí solo sirve para arrastrar, y usarlo también para
+            // señalar sería darle dos significados al mismo gesto. (El
+            // derecho ni siquiera llega hasta aquí: ya no abre gesto, ver
+            // `alBajar`.)
             if (quieto && ev.button === 0) pintarEn(ev);
             soltarGesto();
         };
@@ -824,9 +928,8 @@ const PintorMecates = ({
             mapa.panBy([ev.deltaX, ev.deltaY], { duration: 0 });
         };
 
-        // El botón derecho arrastra (ver `alBajar`), así que su menú sobra:
-        // aparecía justo al empezar a mover. Es lo mismo que hace MapLibre con
-        // su propio arrastre-para-rotar.
+        // El botón derecho gira la cámara (nativo de MapLibre, ver `alBajar`),
+        // así que su menú sobra: aparecería justo al empezar a girar.
         const alMenuContextual = (ev) => ev.preventDefault();
 
         lienzo.addEventListener('pointerdown', alBajar);
@@ -1172,26 +1275,61 @@ const PintorMecates = ({
                     </div>
                 )}
 
-                {/* Alternar entre la base vectorial (edificios reales, la
-                    que usa el mapa principal) y la foto satelital "legacy".
-                    Único botón flotante que queda sobre el mapa — "Mover" se
-                    quitó (ver el efecto de presión sostenida más arriba).
-                    Pasa por `onCambiarBaseLayer`: es el ÚNICO estado de
-                    `baseLayer` que existe ahora (el de MapPage.jsx), no uno
-                    propio de este componente — así el mapa principal, al
-                    devolvérselo, queda con la capa que tenía ANTES de
-                    entrar aquí (MapPage.jsx la restaura al salir). */}
-                <button
-                    type="button"
-                    className="pintor__control pintor__control--capa"
-                    aria-pressed={baseLayerActual === BASE_LAYERS.SATELITE}
-                    aria-label={baseLayerActual === BASE_LAYERS.CIUDAD3D ? 'Ver foto satelital' : 'Ver edificios 3D'}
-                    onClick={() => onCambiarBaseLayer?.(
-                        baseLayerActual === BASE_LAYERS.CIUDAD3D ? BASE_LAYERS.SATELITE : BASE_LAYERS.CIUDAD3D,
-                    )}
-                >
-                    <IonIcon icon={baseLayerActual === BASE_LAYERS.CIUDAD3D ? imageOutline : cubeOutline} aria-hidden="true" />
-                </button>
+                {/* Fila de controles flotantes arriba a la izquierda: capa y
+                    deshacer/rehacer. Un solo contenedor en vez de botones
+                    sueltos cada uno con su propia posición absoluta — así se
+                    acomodan en fila sin tener que calcular offsets a mano
+                    por cada uno. */}
+                {!soloLectura && (
+                    <div className="pintor__controles-capa">
+                        {/* Alternar entre la base vectorial (edificios reales,
+                            la que usa el mapa principal) y la foto satelital
+                            "legacy". Pasa por `onCambiarBaseLayer`: es el
+                            ÚNICO estado de `baseLayer` que existe ahora (el de
+                            MapPage.jsx), no uno propio de este componente —
+                            así el mapa principal, al devolvérselo, queda con
+                            la capa que tenía ANTES de entrar aquí (MapPage.jsx
+                            la restaura al salir). */}
+                        <button
+                            type="button"
+                            className="pintor__control pintor__control--capa"
+                            aria-pressed={baseLayerActual === BASE_LAYERS.SATELITE}
+                            aria-label={baseLayerActual === BASE_LAYERS.CIUDAD3D ? 'Ver foto satelital' : 'Ver edificios 3D'}
+                            onClick={() => onCambiarBaseLayer?.(
+                                baseLayerActual === BASE_LAYERS.CIUDAD3D ? BASE_LAYERS.SATELITE : BASE_LAYERS.CIUDAD3D,
+                            )}
+                        >
+                            <IonIcon icon={baseLayerActual === BASE_LAYERS.CIUDAD3D ? imageOutline : cubeOutline} aria-hidden="true" />
+                        </button>
+
+                        {/* Deshacer/rehacer: acotados al REPARTO (pintar,
+                            partir, borrar) — no al resto del formulario. El
+                            historial vive en NuevaParcelaModal.jsx; este
+                            componente solo pide "guarda esto antes de mutar"
+                            (`onAntesDeCambiar`, ver cada acción más arriba) y
+                            dispara deshacer/rehacer. `disabled` y no oculto:
+                            son controles de barra persistentes, no
+                            contextuales como "Partir". */}
+                        <button
+                            type="button"
+                            className="pintor__control pintor__control--capa"
+                            aria-label="Deshacer el último cambio"
+                            disabled={!puedeDeshacer}
+                            onClick={onDeshacer}
+                        >
+                            <IonIcon icon={arrowUndoOutline} aria-hidden="true" />
+                        </button>
+                        <button
+                            type="button"
+                            className="pintor__control pintor__control--capa"
+                            aria-label="Rehacer el cambio deshecho"
+                            disabled={!puedeRehacer}
+                            onClick={onRehacer}
+                        >
+                            <IonIcon icon={arrowRedoOutline} aria-hidden="true" />
+                        </button>
+                    </div>
+                )}
 
                 {/* Aparece con un mecate SEÑALADO, haya pincel o no: señalar y
                     partir son la misma intención ("quiero trabajar este
@@ -1230,17 +1368,20 @@ const PintorMecates = ({
                 <button
                     type="button"
                     className={`pintor__control pintor__control--expandir pintor__control--${puedeExpandirse ? 'dentro' : 'fuera'}`}
-                    aria-label="Partir este mecate en 4 más chicos"
+                    aria-label="Partir este mecate en mecates más chicos"
                     inert={puedeExpandirse ? undefined : ''}
-                    onClick={expandirUltimaCelda}
+                    onClick={abrirMenuPartir}
                 >
                     {/* `gridOutline` (cuadrícula 2×2) y no `expandOutline`
                         (cuatro flechas hacia fuera): aquel es el glifo
                         universal de "pantalla completa" y aquí prometía
-                        agrandar algo, que es justo lo contrario de partir
-                        en cuatro. La cuadrícula ES el resultado. */}
+                        agrandar algo, que es justo lo contrario de partir.
+                        La cuadrícula ES el resultado más común. El botón
+                        abre un menú (ver `abrirMenuPartir`) con los presets
+                        que quepan en lo que le queda al mecate hasta el
+                        piso de 5×5 m. */}
                     <IonIcon icon={gridOutline} aria-hidden="true" />
-                    <span className="pintor__control-texto">Partir en 4</span>
+                    <span className="pintor__control-texto">Partir</span>
                 </button>
 
                 {/* Qué método le tocó a cada cultivo, encima de sus mecates. */}
@@ -1269,7 +1410,7 @@ const PintorMecates = ({
                         role="status"
                         ref={fichaRef}
                     >
-                        <strong>{medidasSenaladas.lado} × {medidasSenaladas.lado} m</strong>
+                        <strong>{medidasSenaladas.ancho} × {medidasSenaladas.alto} m</strong>
                         <span className="pintor__medidas-area">{medidasSenaladas.area} m²</span>
                         {!medidasSenaladas.entero && (
                             <span className="pintor__medidas-nota">parte de un mecate</span>

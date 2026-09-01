@@ -105,6 +105,49 @@ export function areaPoligonoM2(anillo) {
 export const mecatesDe = (areaM2) => areaM2 / MECATE_M2;
 
 /**
+ * Tamaños preestablecidos para colocar una parcela de un solo toque (ver
+ * TrazadoPanel.jsx: "Elegir tamaño"), en vez de trazarla esquina por esquina.
+ * `cols` = mecates de este a oeste, `filas` = de norte a sur — siempre el par
+ * de factores más parejo para esa cantidad (6 = 3×2, no 1×6), para que el
+ * rectángulo salga lo más cuadrado posible en vez de una franja larga.
+ */
+export const PRESETS_TAMANO_PARCELA = [
+    { mecates: 1, cols: 1, filas: 1 },
+    { mecates: 2, cols: 2, filas: 1 },
+    { mecates: 4, cols: 2, filas: 2 },
+    { mecates: 6, cols: 3, filas: 2 },
+    { mecates: 8, cols: 4, filas: 2 },
+    { mecates: 10, cols: 5, filas: 2 },
+    { mecates: 16, cols: 4, filas: 4 },
+];
+
+/**
+ * Las 4 esquinas de un rectángulo de `anchoM` × `altoM` metros, CENTRADO en
+ * `centro`. Mismo orden que `cuadrantes`/`celdasMecate` en
+ * utils/rejillaMecates.js (abajo-izq, abajo-der, arriba-der, arriba-izq).
+ *
+ * Reutiliza los mismos coeficientes WGS84 que `areaPoligonoM2` de arriba, en
+ * vez de tratar metros y grados como si fueran lo mismo — a esta latitud un
+ * grado de longitud pesa un 6.4% menos que uno de latitud, así que un
+ * rectángulo "de 60×40 m" mal proyectado saldría torcido.
+ *
+ * @param {[number, number]} centro  [lng, lat] del punto tocado
+ * @returns {Array<[number, number]>} 4 vértices [lng, lat]
+ */
+export function rectanguloDesdeCentro([lng, lat], anchoM, altoM) {
+    const mLat = metrosPorGradoLat(lat);
+    const mLng = metrosPorGradoLng(lat);
+    const dLng = (anchoM / 2) / mLng;
+    const dLat = (altoM / 2) / mLat;
+    return [
+        [lng - dLng, lat - dLat],
+        [lng + dLng, lat - dLat],
+        [lng + dLng, lat + dLat],
+        [lng - dLng, lat + dLat],
+    ];
+}
+
+/**
  * La superficie dicha como la diría alguien en la milpa.
  *
  * Reglas, en orden:

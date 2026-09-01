@@ -664,6 +664,32 @@ html.ios .pintor__control--expandir {
     font-size: 1rem;
 }
 
+/* Fila de controles flotantes arriba a la izquierda (capa, deshacer,
+   rehacer — ver PintorMecates.jsx). UN contenedor con la posición absoluta
+   de siempre (10px del borde, igual que el botón de capa solo) y los
+   botones EN FILA adentro, `position: static`: así se acomodan uno junto al
+   otro sin calcular un offset a mano por cada botón nuevo que se agregue
+   aquí. */
+.pintor__controles-capa {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 5;
+    display: flex;
+    gap: 0.35rem;
+}
+
+.pintor__controles-capa .pintor__control {
+    position: static;
+}
+
+/* Deshabilitado (deshacer/rehacer sin nada que deshacer/rehacer todavía) —
+   se queda en el sitio, no desaparece, para que la fila no salte de ancho. */
+.pintor__control:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
 /* ── Los dos dedos: pellizco para acercar e inclinar la cámara ───────────────
    MapLibre no decide en JavaScript qué gestos cede al navegador: lo decide con
    `touch-action`, y lo aplica por CLASES según qué manejadores estén encendidos
