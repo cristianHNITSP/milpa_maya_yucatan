@@ -152,6 +152,12 @@ revertir() {
         docker tag "${ANTERIOR[$svc]}" "simdes-rollback-$svc:latest" 2>/dev/null || true
     done
     "${COMPOSE[@]}" up -d --no-build 2>/dev/null || true
+    # Mismo motivo que el paso 5.5 de más abajo: al recrear `simdes-api`
+    # (aquí, de vuelta a la versión anterior) le toca una IP nueva, y sin
+    # esto Nginx se queda apuntando a la que ya no existe — el rollback
+    # "funciona" pero el sitio se queda en 502 hasta que alguien recargue
+    # Nginx a mano. Comprobado en vivo: pasó justo así.
+    "${COMPOSE[@]}" exec -T simdes-nginx nginx -s reload 2>/dev/null || true
     rojo "  Revertido a la versión anterior. Revisa los logs:"
     rojo "  docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail 80"
     exit 1
@@ -227,6 +233,27 @@ for l in sys.stdin:
 done
 (( sano )) || { rojo "✗ El API no llegó a 'healthy'"; revertir; }
 verde "✓ API sano"
+
+# ── 5.5. Recargar Nginx: se le quedó la IP vieja del API ────────────────────
+# `docker compose up` recrea `simdes-api` en cada despliegue (imagen nueva),
+# y le toca una IP nueva en la red interna de Docker. `simdes-nginx` casi
+# nunca se recrea (su imagen/config no cambiaron), así que sigue corriendo
+# con sus workers de siempre — y esos resolvieron `proxy_pass
+# http://simdes-api:5000` UNA vez, al arrancar. Nginx no vuelve a resolver
+# ese nombre solo: se queda apuntando a la IP vieja hasta que se recarga.
+#
+# Por eso la prueba de salud (arriba, contra el propio contenedor) pasaba
+# bien, y la de humo (abajo, a través de Nginx) daba 502 con
+# "Connection refused" al conectar a una IP que ya no existe — comprobado
+# en el log real de un despliegue: el mismo síntoma, cada vez que
+# `simdes-api` se recrea y `simdes-nginx` no.
+#
+# `-s reload` y no `restart`: relee la configuración (re-resolviendo los
+# `proxy_pass` con la IP actual) sin soltar el puerto 80/443 ni cortar de
+# golpe las conexiones que ya estaban abiertas.
+paso "Recargando Nginx (para que tome la IP nueva del API)"
+"${COMPOSE[@]}" exec -T simdes-nginx nginx -s reload || revertir
+sleep 1
 
 # ── 6. Verificación 2: humo (HTTP real a través de Nginx) ───────────────────
 # Lo que de verdad importa: que un navegador reciba la app. El health-check
