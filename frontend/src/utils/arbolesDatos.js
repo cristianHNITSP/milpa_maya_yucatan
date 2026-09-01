@@ -309,10 +309,57 @@ async function construirChunk(map, z, x, y, cupo, hayTerreno, estado) {
     // los montículos, bug reportado. Sin terreno activo (`!hayTerreno`),
     // directo a 0 — ni vale la pena llamar a `queryTerrainElevation`, que
     // sin terreno siempre da `null`.
+    // ── Copas grandes: el punto central no basta ─────────────────────────
+    //
+    // Un solo muestreo describe el terreno EN ese punto, no bajo toda la
+    // copa. Para un árbol normal (radio de un par de metros) el punto
+    // central es representativo — el terreno yucateco es karst suave y no
+    // cambia gran cosa en tan poco trecho. Pero una copa FUNDIDA (la masa de
+    // selva, ver el worker) puede llegar a 13-14 m de radio, y ahí sí puede
+    // haber un montículo real dentro de esa huella que el centro no ve: la
+    // malla de terreno que MapLibre PINTA sube por encima de la copa en ese
+    // punto, y como la capa usa `renderingMode: '3d'` (se prueba profundidad
+    // contra el terreno, para que un árbol detrás de una loma quede oculto
+    // como debe), esa parte de la copa desaparece detrás del montículo — "el
+    // relieve se lo traga". Reportado con captura.
+    //
+    // La corrección es la que se pidió: usar el relieve de verdad, no un
+    // margen inventado. Se muestrea el punto MÁS ALTO de cinco (centro y los
+    // cuatro cardinales al borde del radio) y ese es el suelo del árbol. Con
+    // el peor caso de la huella como referencia, ningún punto de la malla de
+    // terreno bajo la copa puede quedar por encima de ella — lo único que
+    // puede seguir hundido es el tronco, que ya está diseñado para eso
+    // (HUNDIMIENTO_TRONCO_M) y de todas formas queda tapado por el follaje.
+    //
+    // Solo para copas por encima de RADIO_MUESTREO_MULTIPLE: los árboles de
+    // uno en uno son la inmensa mayoría (la fusión reduce mucho el recuento,
+    // ver el worker) y su huella es pequeña, así que un muestreo extra ahí
+    // sería gastar consultas al DEM sin ganar nada — la de un solo punto ya
+    // costaba lo bastante como para servir el conjunto recortado en vez de
+    // los candidatos crudos (comentario de arriba, +1s/chunk medido).
+    const RADIO_MUESTREO_MULTIPLE = 6;
+    const elevar = (lng, lat) => map.queryTerrainElevation({ lng, lat }, { exaggerated: true }) ?? 0;
     for (const t of elegidos) {
-        t.suelo = hayTerreno
-            ? (map.queryTerrainElevation({ lng: t.lng, lat: t.lat }, { exaggerated: true }) ?? 0)
-            : 0;
+        if (!hayTerreno) { t.suelo = 0; continue; }
+        if (t.radio <= RADIO_MUESTREO_MULTIPLE) {
+            t.suelo = elevar(t.lng, t.lat);
+            continue;
+        }
+        // Metros a grados: 111 320 m por grado de latitud (misma constante
+        // que ya usa el resto de este módulo de árboles, 40075016.686/360);
+        // en longitud se corrige por el paralelo, que es lo que hace que un
+        // grado de longitud "encoja" según nos alejamos del ecuador.
+        const mPorGradoLat = 40_075_016.686 / 360;
+        const mPorGradoLng = mPorGradoLat * Math.cos((t.lat * Math.PI) / 180);
+        const dLatR = t.radio / mPorGradoLat;
+        const dLngR = t.radio / mPorGradoLng;
+        t.suelo = Math.max(
+            elevar(t.lng, t.lat),
+            elevar(t.lng + dLngR, t.lat),
+            elevar(t.lng - dLngR, t.lat),
+            elevar(t.lng, t.lat + dLatR),
+            elevar(t.lng, t.lat - dLatR),
+        );
     }
     const tSuelo = performance.now();
 
@@ -371,6 +418,12 @@ function cupoEnCubeta(cupo) {
 // C+D=X y D todavía no se recalculó pero C no cambió, usar el C de siempre
 // en vez de tratarlo como si no se supiera nada.
 const ultimoPorChunk = new Map(); // "z/x,y#hayTerreno" -> Array<punto>
+
+// El último ESTADO (cerca/medio/lejos) decidido para cada chunk FÍSICO — ver
+// `estadoParaChunk` en puntosArbolesEnVista, y por qué hace falta memoria
+// aquí y no solo un cálculo en el momento: mismo motivo y mismo patrón que
+// `HISTERESIS_CHUNK_ZOOM` más abajo en este archivo.
+const ultimoEstadoPorChunk = new Map(); // "z/x,y#hayTerreno" -> 'C'|'M'|'L' 
 function claveFisicaChunk(z, x, y, hayTerreno) {
     return `${z}/${x},${y}#${hayTerreno ? 't' : 'p'}`;
 }
@@ -403,6 +456,7 @@ function chunkCacheado(map, z, x, y, cupo, hayTerreno, estado) {
         const claveFisica = claveFisicaChunk(z, x, y, hayTerreno);
         ultimoPorChunk.set(claveFisica, r);
         if (ultimoPorChunk.size > 300) ultimoPorChunk.delete(ultimoPorChunk.keys().next().value);
+        if (ultimoEstadoPorChunk.size > 300) ultimoEstadoPorChunk.delete(ultimoEstadoPorChunk.keys().next().value);
         return r;
     });
     cacheChunk.set(clave, p);
@@ -535,7 +589,7 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     // no como sprite.
     const primerIndiceMedio = Math.ceil(elegidos.length * (1 - FRACCION_LEJANO - FRACCION_MEDIO));
 
-    // ── El estado de cada tesela, decidido UNA vez ───────────────────────
+    // ── El estado de cada tesela, decidido UNA vez, y CON HISTÉRESIS ─────
     //
     // Este ranking por distancia ya existía y ya decidía cómo DIBUJAR cada
     // chunk (copa completa / baja resolución / sprite). Lo que no decidía era
@@ -543,11 +597,66 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     // zoom, cada una con su pendiente, y por eso el bosque cambiaba de
     // aspecto con cualquier gesto de cámara.
     //
-    // Ahora la misma decisión manda sobre las tres cosas. Ver `ESTADOS` en
-    // utils/arbolesGeom.js.
-    const estadoDeIndice = (i) => (i >= primerIndiceLejano ? ESTADOS.lejos.clave
-        : i >= primerIndiceMedio ? ESTADOS.medio.clave
-            : ESTADOS.cerca.clave);
+    // Ahora la misma decisión manda sobre las tres cosas — pero el estado va
+    // en la clave de `chunkCacheado` (dos muestreos distintos no pueden
+    // compartir entrada), así que cambiar de estado ya no es gratis como
+    // antes: dispara un chunk NUEVO de verdad (fetch de la foto + el bucle de
+    // candidatos del worker), no solo cambia una bandera de dibujo.
+    //
+    // Y el RANKING que decide el estado se reordena con cualquier gesto de
+    // cámara, angulo incluido: `elegidos` sale de reordenar TODAS las teselas
+    // visibles por distancia al centro, así que rotar o inclinar la cámara
+    // cambia qué teselas entran o salen por el margen y reordena las que ya
+    // estaban, aunque la que nos importa no se haya movido un metro.
+    // Reportado tal cual: "muevo el ángulo y se intenta redibujar, no tiene
+    // mucho sentido" — y con razón, porque antes de esto SÍ era gratis.
+    //
+    // La cura es la MISMA que ya se usó para el escalón de zoom
+    // (`HISTERESIS_CHUNK_ZOOM`, un poco más arriba en este archivo, con el
+    // mismo síntoma reportado entonces: "cada rato cambian drásticamente, no
+    // hay consistencia"): memoria por chunk FÍSICO de su último estado
+    // decidido, y un margen que hay que cruzar de sobra antes de cambiarlo.
+    // Un chunk que estaba `cerca` se queda `cerca` aunque su rango baje un
+    // poco; solo cambia si de verdad se corrió con margen hacia el otro lado.
+    const MARGEN_HISTERESIS_ESTADO = 0.08; // ~8% del total de chunks visibles
+    const fracMedio = 1 - FRACCION_LEJANO - FRACCION_MEDIO; // 0.50
+    const fracLejano = 1 - FRACCION_LEJANO; // 0.75
+    const estadoParaChunk = (clave, i, total) => {
+        const frac = total > 0 ? i / total : 0;
+        const anterior = ultimoEstadoPorChunk.get(clave);
+        let nuevo;
+        if (anterior === ESTADOS.lejos.clave) {
+            nuevo = frac < fracLejano - MARGEN_HISTERESIS_ESTADO
+                ? (frac < fracMedio - MARGEN_HISTERESIS_ESTADO ? ESTADOS.cerca.clave : ESTADOS.medio.clave)
+                : ESTADOS.lejos.clave;
+        } else if (anterior === ESTADOS.medio.clave) {
+            nuevo = frac > fracLejano + MARGEN_HISTERESIS_ESTADO ? ESTADOS.lejos.clave
+                : frac < fracMedio - MARGEN_HISTERESIS_ESTADO ? ESTADOS.cerca.clave
+                    : ESTADOS.medio.clave;
+        } else if (anterior === ESTADOS.cerca.clave) {
+            nuevo = frac > fracMedio + MARGEN_HISTERESIS_ESTADO
+                ? (frac > fracLejano + MARGEN_HISTERESIS_ESTADO ? ESTADOS.lejos.clave : ESTADOS.medio.clave)
+                : ESTADOS.cerca.clave;
+        } else {
+            // Primera vez que se ve este chunk: sin memoria previa, se toma
+            // el estado en crudo, sin margen — no hay "de dónde venía".
+            nuevo = frac >= fracLejano ? ESTADOS.lejos.clave
+                : frac >= fracMedio ? ESTADOS.medio.clave
+                    : ESTADOS.cerca.clave;
+        }
+        ultimoEstadoPorChunk.set(clave, nuevo);
+        return nuevo;
+    };
+
+    // Nota para quien vuelva a este bloque: la bandera `medio`/`lejano` que
+    // pone `emitir()` más abajo (para elegir malla de baja resolución o
+    // sprite) usa el MISMO ranking pero SIN histéresis — a propósito. Esa
+    // bandera es barata de cambiar (no dispara red ni worker, solo cambia a
+    // qué `InstancedMesh` va la instancia), así que no necesita la memoria
+    // de `estadoParaChunk`. Puede haber, por un instante, un chunk que se
+    // MUESTREÓ como `cerca` (histéresis) pero se DIBUJA con la malla de
+    // `medio` (rank actual) — un desajuste menor y visual únicamente, no una
+    // reconstrucción de datos, y se corrige solo en el siguiente remuestreo.
 
     // PROGRESIVO CON RELLENO — no "espera vacía" y tampoco "aparece de
     // golpe": cada chunk arranca mostrando lo ÚLTIMO que se sabía de él
@@ -605,7 +714,10 @@ export async function puntosArbolesEnVista(map, alProgresar) {
 
     let ultimoProgreso = performance.now();
     let resueltos = 0;
-    await Promise.all(elegidos.map(({ x, y }, i) => chunkCacheado(map, z, x, y, cupos[i], hayTerreno, estadoDeIndice(i)).then((r) => {
+    await Promise.all(elegidos.map(({ x, y }, i) => chunkCacheado(
+        map, z, x, y, cupos[i], hayTerreno,
+        estadoParaChunk(claveFisicaChunk(z, x, y, hayTerreno), i, elegidos.length),
+    ).then((r) => {
         resueltos++;
         // `r === null`: faltó terreno, se reintenta después (ver más abajo)
         // — se deja el relleno viejo tal cual, si había, en vez de borrarlo

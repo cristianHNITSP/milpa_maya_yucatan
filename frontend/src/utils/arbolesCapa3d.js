@@ -828,10 +828,29 @@ export class CapaArboles3D {
             // todavía se ven separadas — entonces se ven tres bultos en el
             // aire (el fallo reportado). Si no hay tronco, la copa baja hasta
             // apoyarse en el terreno.
+            // El mismo achatado que `altoDensidad` aplicará más abajo a la
+            // escala VERTICAL de la copa (1/√fundidos: el techo de cinco
+            // árboles no es cinco veces más alto que uno). Se calcula aquí
+            // porque `alturaCopa` decide DÓNDE se ancla la copa —el punto que
+            // más abajo se escala con `altoDensidad`—, y las dos cuentas
+            // tienen que coincidir o la copa queda flotando o hundida.
+            //
+            // Antes NO coincidían: `alturaCopa` se anclaba asumiendo la
+            // escala SIN achatar, pero la escala de verdad sí llevaba el
+            // achatado. Para una copa fundida grande (radio ~13 m, 5
+            // fundidos) eso dejaba un hueco de casi 4 m entre la base de la
+            // copa y el suelo — una masa de selva flotando, con la sombra
+            // separada del follaje. Verificado con los números reales:
+            //
+            //     radio    fundidos  hueco resultante
+            //      8.2 m      3          1.6-1.7 m
+            //     12.2 m      4.5        3.0-3.2 m
+            //     13.6 m      5          3.5-3.7 m
+            const aplanadoMasa = esMasa ? 1 / Math.sqrt(fundidos) : 1;
             if (esMasa || densidad > UMBRAL_MASA) {
                 // BASE_COPA es negativo (arbolesCopa.js) y va en unidades
                 // locales: se escala igual que la copa para pasarlo a metros.
-                alturaCopa = -BASE_COPA * radio * 1.05 * (1 + densidad * 0.18);
+                alturaCopa = -BASE_COPA * radio * 1.05 * (1 + densidad * 0.18) * aplanadoMasa;
             }
 
             // ── Masa de selva ────────────────────────────────────────────
@@ -860,8 +879,7 @@ export class CapaArboles3D {
             // de cinco copas y la altura de un edificio. Lo que representa es
             // el TECHO de esos cinco, que está a la altura del más alto y no
             // a cinco veces esa altura.
-            const altoDensidad = (1 + densidad * 0.18)
-                * (esMasa ? 1 / Math.sqrt(fundidos) : 1);
+            const altoDensidad = (1 + densidad * 0.18) * aplanadoMasa;
 
             // Sombra en el suelo, desplazada hacia donde cae (opuesto a la
             // luz clave, que viene del noroeste). Se levanta 0.35 m sobre el
