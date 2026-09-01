@@ -7,11 +7,15 @@ import MainTabs from './components/MainTabs';
 import LoginPage from './pages/LoginPage';
 import RegistroPage from './pages/RegistroPage';
 import AccesoShell from './components/AccesoShell';
+import PantallaMantenimiento from './components/PantallaMantenimiento';
+import AvisoMantenimientoProximo from './components/AvisoMantenimientoProximo';
 import { useAuth } from './context/AuthContext';
 import { rutaInicioPorRol, inicioEsExterno } from './pages/data/perfil.data';
 import { useEffect, useState } from 'react';
 import { onPedidoRegistro } from './utils/accesoInicial';
 import { confirmarDescarte } from './utils/confirmarDescarte';
+import { alEntrarEnMantenimiento, apiFetch } from './utils/apiCliente';
+import { suscribir } from './utils/hubSocket';
 
 function App() {
   const { haySesion, cargandoSesion, rol } = useAuth();
@@ -32,6 +36,53 @@ function App() {
   // turnan sería más maquinaria que problema. Además evita que /registro quede
   // alcanzable por URL cuando ya hay sesión.
   const [enRegistro, setEnRegistro] = useState(false);
+  // `null` = no hay mantenimiento en curso. Se levanta desde CUALQUIER
+  // petición que pise una ruta protegida por `check_maintenance` (ver
+  // utils/apiCliente.js) — vive aquí arriba, no dentro de MapPage/etc.,
+  // porque las rutas protegidas (municipios, denue, interpolación de
+  // clima) las usan varias pantallas, no solo el mapa.
+  const [mantenimiento, setMantenimiento] = useState(null);
+  // Cuenta atrás del aviso previo (ver AvisoMantenimientoProximo.jsx). El
+  // hub manda los segundos UNA vez, al publicar el aviso — el descuento
+  // hasta 0 es de aquí, con `setTimeout` encadenado, para que el número
+  // que ve la persona sea real y no el mismo valor fijo todo el minuto.
+  const [avisoProximo, setAvisoProximo] = useState(null);
+  useEffect(() => alEntrarEnMantenimiento(({ mensaje }) => {
+      setMantenimiento(mensaje);
+      // El bloqueo real ya llegó — el aviso de cuenta atrás sobra encima
+      // de la pantalla que lo reemplaza.
+      setAvisoProximo(null);
+  }), []);
+  useEffect(() => suscribir('MANTENIMIENTO_PROXIMO', ({ segundos }) => {
+      setAvisoProximo(segundos);
+  }), []);
+  useEffect(() => {
+      // <= 0 se trata como "sin aviso" al pintar (más abajo), así que aquí
+      // solo hace falta dejar de programar el siguiente tic — nada de
+      // `setState` sincrónico dentro del efecto para llegar a ese mismo
+      // estado.
+      if (avisoProximo == null || avisoProximo <= 0) return undefined;
+      const id = setTimeout(() => setAvisoProximo((s) => s - 1), 1000);
+      return () => clearTimeout(id);
+  }, [avisoProximo]);
+  // Se comprueba TAMBIÉN al entrar, no solo cuando algo falla más tarde.
+  // Sin esto, recargar la página a media pantalla de mantenimiento la hacía
+  // desaparecer un instante: nadie había vuelto a pedir una ruta protegida
+  // todavía, así que `mantenimiento` arrancaba en `null` como si no hubiera
+  // nada — hasta que la primera pantalla montada pisara `/gis/municipios`
+  // o similar. `/gis/municipios` y no otra: es la misma ruta protegida más
+  // barata (cacheada 24h en el servidor), así que preguntarla de más no
+  // cuesta nada.
+  useEffect(() => {
+    if (!haySesion) return;
+    apiFetch('/api/gis/municipios').catch(() => {
+      // El 503 de mantenimiento ya lo reporta apiFetch por su cuenta (ver
+      // utils/apiCliente.js); cualquier otro fallo aquí no es de este
+      // efecto — cada pantalla que de verdad necesite municipios lo vuelve
+      // a pedir y lo maneja como le toca.
+    });
+  }, [haySesion]);
+
   // Alguien puede pedir desde DENTRO de la app que la pantalla de acceso se
   // abra en el registro — hoy, el aviso de "crea una cuenta" que ve un
   // invitado. Se escucha en vez de leerlo al montar porque este componente no
@@ -87,6 +138,19 @@ function App() {
     );
   }
 
+  // Después del login/registro (esos NO están protegidos por
+  // `check_maintenance`, ver auth/routes.py) y antes del router: bloquea
+  // toda la app de tabs, no una pantalla suelta, porque las rutas que
+  // disparan esto (municipios, denue, clima) las pisan varias.
+  if (mantenimiento) {
+    return (
+      <PantallaMantenimiento
+        mensaje={mantenimiento}
+        onListo={() => setMantenimiento(null)}
+      />
+    );
+  }
+
   return (
     <IonReactRouter
       /*
@@ -106,6 +170,7 @@ function App() {
       }}
     >
       <PreferenciasMenu />
+      {avisoProximo > 0 && <AvisoMantenimientoProximo segundos={avisoProximo} />}
       {/* El aviso de ubicación vive dentro de AppLayout (una sola instancia
           por página, arriba del todo del contenido) y no aquí: fuera de
           IonContent el `position: sticky` no tiene contenedor de scroll del

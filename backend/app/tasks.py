@@ -5,6 +5,7 @@ Incluye el proceso ETL de actualización climática optimizado y escalable.
 
 import os
 import logging
+import time
 from celery import Celery, group, chord
 from celery.schedules import crontab
 from sqlalchemy import text
@@ -16,6 +17,7 @@ from app.gis._helpers import FUENTE_IRRADIACION_PREFERIDA
 from app.auth.models import TokenBlocklist
 from app.utils.penman import calcular_penman_mensual
 from app.common.maintenance import set_maintenance_mode
+from app.common.eventos import publicar, DESTINO_TODOS
 from app.services.weather import NASAWeatherClient
 
 # Configuración de Celery
@@ -33,6 +35,15 @@ celery_app.conf.timezone = "America/Merida"
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# Cuánto se avisa ANTES de bloquear, para quien ya está usando la app en ese
+# momento (ver PantallaMantenimiento.jsx en el frontend, que escucha este
+# aviso). No es cortesía sin más: entrar en mantenimiento a media edición
+# —una parcela a medio trazar, un formulario a medio llenar— tira ese
+# trabajo sin avisar. Un minuto alcanza para guardar o terminar el gesto en
+# curso; no tanto como para que alguien empiece algo nuevo pensando que hay
+# tiempo de sobra.
+SEGUNDOS_AVISO_MANTENIMIENTO = 60
+
 @celery_app.task(name="sync_climatology_nasa_power")
 def sync_climatology_nasa_power():
     """
@@ -43,33 +54,45 @@ def sync_climatology_nasa_power():
     app = create_app()
     with app.app_context():
         logger.info("Iniciando Orquestación de Actualización Climática...")
-        set_maintenance_mode(True)
-        
+
         try:
+            # Se calcula ANTES de tocar el modo mantenimiento: si no hay
+            # nada que actualizar (caso normal, salvo el primer día del
+            # mes o el primer despliegue), no tiene sentido avisar de un
+            # corte que no va a pasar.
             municipios = Municipio.query.all()
             anio_actual = datetime.now().year
-            
-            # Crear lista de tareas individuales
+
             tasks_to_run = []
-            
+
             for mun in municipios:
                 registro = HistoricoET0.query.filter_by(
-                    municipio_id=mun.id, 
+                    municipio_id=mun.id,
                     anio_referencia=anio_actual
                 ).first()
-                
+
                 if not registro:
                     tasks_to_run.append(update_municipio_climatology.s(mun.id))
-            
+
             if not tasks_to_run:
                 logger.info("Todos los municipios ya están actualizados para 2026.")
-                set_maintenance_mode(False)
                 return "Nada que actualizar."
+
+            # Aviso PREVIO, a quien ya está dentro — ver el comentario de
+            # SEGUNDOS_AVISO_MANTENIMIENTO. `DESTINO_TODOS`: cualquier
+            # sesión autenticada, no solo el panel (a diferencia de
+            # PANEL_CAMBIO, esto le importa a cualquier rol usando la app).
+            publicar("MANTENIMIENTO_PROXIMO",
+                     {"segundos": SEGUNDOS_AVISO_MANTENIMIENTO},
+                     destino=DESTINO_TODOS)
+            time.sleep(SEGUNDOS_AVISO_MANTENIMIENTO)
+
+            set_maintenance_mode(True)
 
             # USAR CHORD: Ejecuta el grupo de tareas y AL FINAL la tarea de notificación
             workflow = chord(tasks_to_run)(notify_climatology_finished.s())
             logger.info(f"Se han encolado {len(tasks_to_run)} tareas. Esperando el cierre global...")
-            
+
         except Exception as e:
             logger.error(f"Error en orquestación: {str(e)}")
             set_maintenance_mode(False)

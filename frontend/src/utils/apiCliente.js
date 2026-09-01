@@ -130,6 +130,33 @@ function avisarSesionTerminada(error) {
     for (const oyente of oyentes) oyente({ revocada, error });
 }
 
+// ── Mantenimiento ───────────────────────────────────────────────────────────
+//
+// `check_maintenance` (backend/app/common/maintenance.py) protege las rutas
+// de GIS/cálculos mientras corre la actualización climática mensual — un
+// 503 con `{ status: "maintenance", message }`. Sin esto cada pantalla que
+// pisara una de esas rutas mostraba su propio error genérico ("no se pudo
+// cargar"), que para quien está delante no dice qué pasa ni que es
+// pasajero. Mismo patrón pub-sub que `alTerminarSesion`, un solo oyente
+// (App.jsx) que decide qué pantalla mostrar.
+const oyentesMantenimiento = new Set();
+
+/** Se llama al entrar/salir de mantenimiento. Devuelve cómo darse de baja. */
+export function alEntrarEnMantenimiento(oyente) {
+    oyentesMantenimiento.add(oyente);
+    return () => oyentesMantenimiento.delete(oyente);
+}
+
+function esErrorDeMantenimiento(error) {
+    return error?.status === 503 && error?.data?.status === 'maintenance';
+}
+
+function avisarMantenimiento(error) {
+    const mensaje = error?.data?.message
+        || 'El sistema está en mantenimiento. Vuelve a intentarlo en unos minutos.';
+    for (const oyente of oyentesMantenimiento) oyente({ mensaje });
+}
+
 /**
  * Envuelve `fetch` con lo que TODA petición a esta API necesita:
  *   · `credentials: 'include'` — manda las cookies de sesión.
@@ -157,6 +184,7 @@ export async function apiFetch(ruta, opciones = {}) {
     try {
         return await crudo(ruta, opciones);
     } catch (error) {
+        if (esErrorDeMantenimiento(error)) avisarMantenimiento(error);
         if (error.status !== 401 || RUTAS_SIN_REINTENTO.has(ruta)) throw error;
         try {
             await refrescarSesion();
