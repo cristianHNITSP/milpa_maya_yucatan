@@ -1,0 +1,74 @@
+name: Deploy a producción
+
+# GitFlow: cada push a `main` es lo que se considera listo para producción.
+# `workflow_dispatch` queda como salida manual, para poder redesplegar sin
+# esperar un commit nuevo (p. ej. tras rotar un secreto en GitHub).
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+# Nunca dos despliegues a la vez sobre el mismo servidor: el segundo
+# esperaría al primero en vez de pisarlo (`cancel-in-progress: false`) — un
+# despliegue a medias no es algo que se quiera cancelar de un empujón.
+concurrency:
+  group: deploy-produccion
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      # No hay checkout de este runner al servidor: el propio droplet clona
+      # con SU clave de GitHub (Deploy Key de solo lectura, generada EN el
+      # servidor — nunca sale de ahí). Este job solo entra por SSH y da la
+      # orden; el código lo trae el servidor por su cuenta.
+      - name: Desplegar por SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          timeout: 30s
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+            cd /opt/simdes
+
+            # El .env se REGENERA en cada despliegue a partir de los
+            # Secrets de GitHub — es la fuente de verdad, no lo que haya
+            # quedado escrito a mano en el servidor de una vez anterior.
+            # Así rotar un secreto es cambiarlo aquí y volver a desplegar,
+            # sin tener que entrar por SSH a editar nada.
+            cat > .env <<ENVEOF
+            SECRET_KEY=${{ secrets.SECRET_KEY }}
+            JWT_SECRET_KEY=${{ secrets.JWT_SECRET_KEY }}
+            DATABASE_URL=${{ secrets.DATABASE_URL }}
+            POSTGRES_USER=${{ secrets.POSTGRES_USER }}
+            POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
+            POSTGRES_DB=${{ secrets.POSTGRES_DB }}
+            CORS_ORIGINS=${{ secrets.CORS_ORIGINS }}
+            DOMINIO=${{ secrets.DOMINIO }}
+            FLASK_ENV=production
+            MAIL_USERNAME=${{ secrets.MAIL_USERNAME }}
+            MAIL_PASSWORD=${{ secrets.MAIL_PASSWORD }}
+            ML_CLIENT_ID=${{ secrets.ML_CLIENT_ID }}
+            ML_CLIENT_SECRET=${{ secrets.ML_CLIENT_SECRET }}
+            ENVEOF
+            chmod 600 .env
+
+            cat > frontend/.env <<ENVEOF
+            VITE_API_BASE_URL=
+            VITE_GOOGLE_MAPS_API_KEY=${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+            VITE_CESIUM_ION_TOKEN=${{ secrets.VITE_CESIUM_ION_TOKEN }}
+            ENVEOF
+
+            # El propio servidor jala del repo con SU clave (ver el
+            # comentario de arriba) — este comando no lleva ningún secreto
+            # de por medio, `git@github.com` ya está resuelto por
+            # ~/.ssh/config (IdentityFile github_deploy_key) para el
+            # usuario `deploy`.
+            git fetch origin
+            git reset --hard origin/main
+
+            ./scripts/deploy.sh
