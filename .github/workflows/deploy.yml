@@ -1,25 +1,23 @@
 name: Deploy a producción
 
-# GitFlow: un push a `main` NO despliega por sí solo — espera a que termine
-# el workflow "SIMDES CI Pipeline" (ci.yml) sobre ese mismo commit. Antes
-# los dos disparaban en paralelo por el mismo `push: branches: [main]`, así
-# que un `git push` con Bandit/pytest rotos igual llegaba al servidor: el
-# despliegue no esperaba el resultado del CI, solo coincidía con él por
-# casualidad de tiempos.
+# GitFlow: esto NO dispara solo por push — lo llama ci.yml como un job más,
+# con `needs: test-and-security` (ver ese archivo). Así el despliegue queda
+# dentro del MISMO grafo de jobs que el CI, en vez de ser un workflow aparte
+# enganchado por `workflow_run`.
 #
-# `workflow_run` es justo "cuando ESE OTRO workflow termine" — se filtra
-# por `conclusion == 'success'` más abajo (si el CI falla, este job entero
-# se salta) y por rama en el paso de guardia, porque `workflow_run` no trae
-# un filtro de rama propio como `push`.
+# Por qué no `workflow_run` (lo que había antes): dispara sobre la
+# ejecución de OTRO workflow ya publicado en la rama default — y no
+# reacciona a la misma corrida donde se agrega el trigger, porque GitHub
+# aún no conoce ese trigger cuando esa corrida arranca. Cada vez que se
+# tocara este archivo habría que acordarse de disparar un despliegue a
+# mano una vez, "para reactivarlo". `workflow_call` no tiene ese hueco: es
+# parte del mismo workflow que el push ya dispara normal, así que no hay
+# nada que "se le olvide despertar" la primera vez.
 #
-# `workflow_dispatch` sigue como salida manual, para poder redesplegar sin
-# esperar un commit nuevo (p. ej. tras rotar un secreto en GitHub) — un
-# disparo manual no depende del CI porque no hay un commit nuevo que evaluar.
+# `workflow_dispatch` se queda para redesplegar sin un commit nuevo (p. ej.
+# tras rotar un secreto en GitHub).
 on:
-  workflow_run:
-    workflows: [ "SIMDES CI Pipeline" ]
-    types: [ completed ]
-    branches: [ main ]
+  workflow_call:
   workflow_dispatch:
 
 # Nunca dos despliegues a la vez sobre el mismo servidor: el segundo
@@ -32,13 +30,6 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # Solo corre si: vino de `workflow_dispatch` (sin CI que evaluar), o el
-    # CI que acaba de terminar fue un ÉXITO. Sin esto, `workflow_run` dispara
-    # el job igual cuando el CI FALLA — el evento es "el CI terminó", no "el
-    # CI pasó" — y este `if` es lo que traduce una cosa en la otra.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
     steps:
       # No hay checkout de este runner al servidor: el propio droplet clona
       # con SU clave de GitHub (Deploy Key de solo lectura, generada EN el

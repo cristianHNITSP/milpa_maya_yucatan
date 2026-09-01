@@ -441,6 +441,14 @@ el valor real, ahí sí se crea el Secret con ese valor.
 
 ### 8.4 Qué hace el workflow en cada push
 
+0. **Primero corre el CI** (`ci.yml`: Bandit, pip-audit, pytest, build de
+   Docker). El despliegue (`deploy.yml`) es un job MÁS de ese mismo
+   workflow, llamado con `needs: test-and-security` — si el CI falla, el
+   job de despliegue ni arranca. A propósito NO se usa un `workflow_run`
+   entre dos workflows separados: ese trigger no reacciona a la misma
+   corrida en la que se agrega, así que la primera vez que se toca hay que
+   despertarlo a mano una vez — con `needs:` dentro del mismo workflow no
+   hay ese hueco.
 1. Entra por SSH al servidor como `deploy` (con `DEPLOY_SSH_KEY`).
 2. **Regenera `.env` y `frontend/.env` desde los Secrets**, en cada
    despliegue — no confía en lo que haya quedado escrito a mano de una vez

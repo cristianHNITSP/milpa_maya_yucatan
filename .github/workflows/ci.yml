@@ -49,3 +49,18 @@ jobs:
     - name: 🏗️ Docker Build Check
       run: |
         docker build -t simdes-api-test ./backend
+
+  # GitFlow: solo en push a `main`, y solo si `test-and-security` pasó
+  # (`needs:` ya basta para eso — un job con `needs` no corre si el que
+  # necesita falló; el `if` de abajo es SOLO para no desplegar en
+  # `development` ni en un pull_request, que también disparan este CI).
+  #
+  # `uses: ./...` con `secrets: inherit` es lo que hace que deploy.yml sea
+  # un job MÁS de este mismo workflow — no un workflow aparte enganchado
+  # por `workflow_run` (ver el comentario en deploy.yml sobre por qué eso
+  # se dejó: no reacciona a la corrida donde se agrega el trigger).
+  deploy:
+    needs: test-and-security
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit
