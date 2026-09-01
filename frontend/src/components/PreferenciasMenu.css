@@ -127,6 +127,16 @@ ion-menu ion-item:active::part(native) {
     white-space: normal;
 }
 
+/* Aviso de "hace falta recargar" (Reducir movimiento) — mismas clases que
+   AvisoUbicacion.jsx, pero SIN su envoltorio `sticky`: aquí vive dentro de
+   la lista de ajustes, no anclado arriba de toda la pantalla, así que
+   además necesita sus propias esquinas para no quedar a bordes vivos contra
+   el resto del panel. */
+.prefs-aviso-reinicio {
+    border-radius: var(--radius-md);
+    margin: 0 0 0.5rem;
+}
+
 /* ── Fila de cuenta ──────────────────────────────────────────────────────────
    Estructura: [avatar] [columna de datos: nombre / correo / rol] [chevron].
    El chevron lo centra solo el slot="end" del IonItem; aquí solo se define la

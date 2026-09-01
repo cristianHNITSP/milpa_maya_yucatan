@@ -83,22 +83,41 @@ async function terrariumComoMapbox(z, x, y) {
 
 // Header del PMTiles de Yucatán: sus bounds reales (no un bbox inventado)
 // deciden, por geografía, si un tile lo sirve el DEM propio o Terrarium.
-const yucatanPM = new PMTiles(relieveEstadoUrl());
-let boundsListos = null;
-// Con `.catch()`, y no es adorno: sin él, un fallo al leer el header —el
-// archivo no está, la red se cayó, el rango devuelve otra cosa— deja esta
-// promesa RECHAZADA para siempre, y el `await headerListo` de abajo lanza en
-// cada tesela. O sea que un problema con el PMTiles del estado tumbaba también
-// el respaldo de Terrarium, que existe justamente para cubrir ese caso.
 //
-// Sin header no hay bounds, y sin bounds `tileDentroDeBounds` no se cumple: se
-// va al respaldo, que es lo correcto.
-const headerListo = yucatanPM.getHeader()
-    .then((h) => { boundsListos = h; })
-    .catch((e) => {
-        console.warn('[relieve] sin header del PMTiles del estado, se usa el '
-            + 'respaldo online:', e?.message ?? e);
-    });
+// PEREZOSO a propósito: antes `new PMTiles(...)` y `.getHeader()` corrían en
+// el momento en que este MÓDULO se cargaba, no cuando el mapa de verdad hacía
+// falta. Y este módulo se importa desde MapView.jsx/MapPage.jsx, que a su vez
+// cuelgan de una cadena de imports estáticos hasta App.jsx — así que el
+// archivo se evaluaba (y la petición al PMTiles salía) con solo CARGAR la
+// app, aunque la ruta activa fuera el login y el componente de mapa nunca
+// llegara a montarse. Reportado tal cual: la consola marcando este aviso
+// desde la pantalla de login. `asegurarPMTiles()` deja la instancia y la
+// petición del header pendientes hasta la primera tesela de verdad pedida
+// (`resolverTileElevacion`, que solo se llama desde dentro del protocolo de
+// MapLibre, o sea con el mapa ya montado).
+let yucatanPM = null;
+let boundsListos = null;
+let headerListo = null;
+
+function asegurarPMTiles() {
+    if (headerListo) return headerListo;
+    yucatanPM = new PMTiles(relieveEstadoUrl());
+    // Con `.catch()`, y no es adorno: sin él, un fallo al leer el header —el
+    // archivo no está, la red se cayó, el rango devuelve otra cosa— deja esta
+    // promesa RECHAZADA para siempre, y el `await headerListo` de abajo lanza en
+    // cada tesela. O sea que un problema con el PMTiles del estado tumbaba también
+    // el respaldo de Terrarium, que existe justamente para cubrir ese caso.
+    //
+    // Sin header no hay bounds, y sin bounds `tileDentroDeBounds` no se cumple: se
+    // va al respaldo, que es lo correcto.
+    headerListo = yucatanPM.getHeader()
+        .then((h) => { boundsListos = h; })
+        .catch((e) => {
+            console.warn('[relieve] sin header del PMTiles del estado, se usa el '
+                + 'respaldo online:', e?.message ?? e);
+        });
+    return headerListo;
+}
 
 function tileLatLon(z, x, y) {
     const n = 2 ** z;
@@ -131,7 +150,7 @@ export async function resolverTileElevacion(z, x, y) {
     registrarSolicitud();
     let bytes = 0;
     try {
-        await headerListo;
+        await asegurarPMTiles();
         if (boundsListos && tileDentroDeBounds(z, x, y, boundsListos)) {
             const tile = await yucatanPM.getZxy(z, x, y);
             if (tile) {

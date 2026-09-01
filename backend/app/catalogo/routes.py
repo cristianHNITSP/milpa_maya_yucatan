@@ -24,7 +24,7 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from app import db
 from app.catalogo.models import (
     HistorialPrecio,
-    Bomba, PanelSolar, Controlador, Tuberia, EnlaceProducto,
+    Bomba, PanelSolar, Controlador, Tuberia, EnlaceProducto, ProductoCandidato,
     enlaces_de, enlaces_por_producto, guardar_version, restaurar_version,
     VersionProducto,
 )
@@ -1291,3 +1291,194 @@ def historial_enlaces(recurso: str, producto_id: int):
         "exito": h.exito,
         "capturado_en": h.capturado_en.isoformat(),
     } for h in filas], "meta": meta}), 200
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Candidatos — lo que `descubrir_productos_candidatos` (app/tasks.py)
+# encontró buscando en la web abierta, pendiente de que un técnico lo
+# revise. Ver el docstring de ProductoCandidato (app/catalogo/models.py):
+# nunca se promueve solo, siempre por una de estas dos rutas.
+# ═══════════════════════════════════════════════════════════════════════════
+
+_TIPO_A_RECURSO = {tipo: recurso for recurso, (tipo, _Modelo) in _RECURSOS.items()}
+
+# (schema de alta, schema de edición) por tipo — los MISMOS que ya usa el
+# CRUD normal de arriba: un candidato aprobado tiene que pasar la misma
+# validación que un alta o edición hecha a mano, no una más floja.
+_ESQUEMAS_POR_TIPO = {
+    "bomba": (_bomba_create, _bomba_update),
+    "panel_solar": (_panel_create, _panel_update),
+    "controlador": (_ctrl_create, _ctrl_update),
+    "tuberia": (_tub_create, _tub_update),
+}
+
+
+def _enlace_del_candidato(candidato: ProductoCandidato) -> dict:
+    """Los datos que YA se saben del candidato, en forma de alta de
+    EnlaceProducto — para no hacer que el técnico vuelva a escribir la
+    tienda/URL/precio que el propio candidato ya trae."""
+    return {
+        "tienda": candidato.tienda or "Descubierto en la web",
+        "url": candidato.url,
+        "precio_mxn": candidato.precio_mxn,
+        "principal": False,
+        "activo": True,
+        # 'rutina' y no 'manual': lo trajo el bot, no lo capturó una
+        # persona a mano — mismo criterio que usa buscar_tiendas_catalogo
+        # para sus propios hallazgos (ver EnlaceProducto.origen).
+        "origen": "rutina",
+    }
+
+
+@catalogo_bp.get("/candidatos")
+@jwt_required()
+@investigador_required
+def listar_candidatos():
+    query = ProductoCandidato.query
+    estado = request.args.get("estado", "pendiente")
+    if estado in ("pendiente", "aprobado", "descartado"):
+        query = query.filter_by(estado=estado)
+    tipo_producto = request.args.get("tipo_producto")
+    if tipo_producto in _ESQUEMAS_POR_TIPO:
+        query = query.filter_by(tipo_producto=tipo_producto)
+    query = query.order_by(ProductoCandidato.encontrado_en.desc())
+    filas, meta = paginar(query)
+    return jsonify({"candidatos": [c.to_dict() for c in filas], "meta": meta}), 200
+
+
+@catalogo_bp.post("/candidatos/<int:candidato_id>/descartar")
+@jwt_required()
+@investigador_required
+def descartar_candidato(candidato_id: int):
+    candidato = db.session.get(ProductoCandidato, candidato_id)
+    if not candidato:
+        return jsonify({"error": "Candidato no encontrado"}), 404
+    if candidato.estado != "pendiente":
+        return jsonify({"error": f"Este candidato ya está '{candidato.estado}'"}), 409
+
+    data = request.get_json(silent=True) or {}
+    candidato.estado = "descartado"
+    candidato.nota_revision = (data.get("nota") or "").strip()[:300] or None
+    candidato.revisado_por = int(get_jwt_identity())
+    candidato.revisado_en = datetime.now(timezone.utc)
+    log_accion(
+        accion="CATALOGO_CANDIDATO_DESCARTAR", tabla_afectada="catalogo.producto_candidato",
+        registro_id=candidato.id, usuario_id=int(get_jwt_identity()),
+        datos_despues=candidato.to_dict(),
+    )
+    db.session.commit()
+    return jsonify({"candidato": candidato.to_dict()}), 200
+
+
+@catalogo_bp.post("/candidatos/<int:candidato_id>/aprobar")
+@jwt_required()
+@investigador_required
+def aprobar_candidato(candidato_id: int):
+    """Dos modos, en `data["modo"]`:
+
+      'nuevo'            — da de alta un producto NUEVO. `data["datos"]`
+                            son los campos del alta (mismo schema que
+                            POST /<recurso>), completados por el técnico a
+                            partir de lo que el candidato trajo.
+      'actualizar_ficha'  — el candidato es en realidad un producto que YA
+                            existe (`producto_id`, o el sugerido en
+                            `candidato.producto_relacionado_id` si no se
+                            manda). `data["campos"]` son los que el
+                            técnico decidió aplicar — no todo lo que se
+                            haya detectado se aplica solo.
+
+    En los dos casos se agrega además un EnlaceProducto con la tienda/URL/
+    precio que ya traía el candidato: aprobar sin eso dejaría un producto
+    sin ni una tienda de dónde comprarlo.
+    """
+    candidato = db.session.get(ProductoCandidato, candidato_id)
+    if not candidato:
+        return jsonify({"error": "Candidato no encontrado"}), 404
+    if candidato.estado != "pendiente":
+        return jsonify({"error": f"Este candidato ya está '{candidato.estado}'"}), 409
+
+    esquemas = _ESQUEMAS_POR_TIPO.get(candidato.tipo_producto)
+    if esquemas is None:
+        return jsonify({"error": "Tipo de producto sin soporte"}), 400
+    schema_alta, schema_edicion = esquemas
+    recurso = _TIPO_A_RECURSO[candidato.tipo_producto]
+    Modelo = _RECURSOS[recurso][1]
+
+    data = request.get_json(silent=True) or {}
+    modo = data.get("modo")
+    actor_id = int(get_jwt_identity())
+
+    if modo == "nuevo":
+        try:
+            datos = schema_alta.load(data.get("datos") or {})
+        except ValidationError as err:
+            return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
+        if Modelo.query.filter_by(clave=datos.get("clave")).first():
+            return jsonify({"error": "Ya existe un producto con esa clave"}), 409
+        producto = Modelo(**datos)
+        db.session.add(producto)
+        db.session.flush()
+        log_accion(
+            accion=f"CATALOGO_{candidato.tipo_producto.upper()}_CREAR", tabla_afectada=f"catalogo.{candidato.tipo_producto}",
+            registro_id=producto.id, usuario_id=actor_id,
+            datos_despues=producto.to_dict(),
+            detalle=f"Alta desde candidato #{candidato.id} ({candidato.url})",
+        )
+
+    elif modo == "actualizar_ficha":
+        producto_id = data.get("producto_id") or candidato.producto_relacionado_id
+        if not producto_id:
+            return jsonify({"error": "Falta producto_id — este candidato no sugiere ninguno"}), 400
+        producto = db.session.get(Modelo, producto_id)
+        if not producto or producto.deleted_at is not None:
+            return jsonify({"error": "Producto no encontrado"}), 404
+        try:
+            campos = schema_edicion.load(data.get("campos") or {}, partial=True)
+        except ValidationError as err:
+            return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
+        # Instantánea ANTES de aplicar nada — mismo motivo que editar_bomba:
+        # una ficha "actualizada" con datos de una página ajena tiene que
+        # poder deshacerse si resulta que la página se equivocaba.
+        guardar_version(candidato.tipo_producto, producto,
+                        motivo="candidato_aprobado", usuario_id=actor_id,
+                        detalle=f"Candidato #{candidato.id} ({candidato.url})")
+        antes = producto.to_dict()
+        for campo, valor in campos.items():
+            setattr(producto, campo, valor)
+        log_accion(
+            accion=f"CATALOGO_{candidato.tipo_producto.upper()}_EDITAR", tabla_afectada=f"catalogo.{candidato.tipo_producto}",
+            registro_id=producto.id, usuario_id=actor_id,
+            datos_antes=antes, datos_despues=producto.to_dict(),
+            detalle=f"Ficha actualizada desde candidato #{candidato.id} ({candidato.url})",
+        )
+    else:
+        return jsonify({"error": "modo debe ser 'nuevo' o 'actualizar_ficha'"}), 400
+
+    # El enlace de compra, en los dos modos — ver _enlace_del_candidato.
+    # Si ya existiera un enlace con esa URL para este producto (candidato
+    # re-encontrado tras haberlo aprobado antes de otra forma), no se
+    # duplica.
+    ya_existe = EnlaceProducto.query.filter_by(
+        tipo_producto=candidato.tipo_producto, producto_id=producto.id, url=candidato.url,
+    ).first()
+    if not ya_existe:
+        datos_enlace = _enlace_del_candidato(candidato)
+        try:
+            datos_enlace = _enlace_create.load(datos_enlace)
+        except ValidationError as err:
+            db.session.rollback()
+            return jsonify({"error": "El enlace del candidato no es válido", "detalle": err.messages}), 400
+        enlace = EnlaceProducto(tipo_producto=candidato.tipo_producto, producto_id=producto.id, **datos_enlace)
+        db.session.add(enlace)
+        db.session.flush()
+        if enlace.principal:
+            _dejar_un_solo_principal(candidato.tipo_producto, producto.id, enlace.id)
+        _sincronizar_precio(candidato.tipo_producto, producto)
+        _snapshot_historial(enlace, "rutina")
+
+    candidato.estado = "aprobado"
+    candidato.revisado_por = actor_id
+    candidato.revisado_en = datetime.now(timezone.utc)
+    candidato.nota_revision = (data.get("nota") or "").strip()[:300] or None
+    db.session.commit()
+    return jsonify({"producto": producto.to_dict(), "candidato": candidato.to_dict()}), 200

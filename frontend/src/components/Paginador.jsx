@@ -18,14 +18,14 @@ import './Paginador.css';
  * desactivado es ruido. Pero el CONTEO sí se enseña siempre que haya algo,
  * porque "26 bombas" es información aunque quepan en una pantalla.
  */
-const Paginador = ({ meta, onPagina, etiqueta = 'elementos' }) => {
+const Paginador = ({ meta, onPagina, etiqueta = 'elementos', className = '' }) => {
     if (!meta || !meta.total) return null;
 
     const { total, pagina = 1, paginas = 1 } = meta;
     const unaSola = paginas <= 1;
 
     return (
-        <div className={`paginador${unaSola ? ' paginador--solo-conteo' : ''}`}>
+        <div className={`paginador${unaSola ? ' paginador--solo-conteo' : ''}${className ? ` ${className}` : ''}`}>
             <IonNote className="paginador__conteo">
                 {unaSola
                     ? `${total} ${etiqueta}`

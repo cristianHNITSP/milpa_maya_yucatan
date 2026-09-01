@@ -56,6 +56,10 @@ const AppLayout = ({
     loading = false,
     onRefresh,
     onSearch,
+    // Para que la propia pantalla pueda pedir scroll al tope (p. ej. al
+    // cambiar de página en un paginador) sin que AppLayout tenga que saber
+    // nada de paginadores. Opcional: sin él, IonContent sigue igual.
+    contentRef,
 }) => (
     <IonPage>
         {/* Header móvil (oculto en escritorio vía .app-header en CSS). Es el
@@ -67,7 +71,7 @@ const AppLayout = ({
             quedan RAISED encima en ambos modos. Con color="light" el orden se
             invertía en oscuro (light = #2A3538 es más claro que la card #20282a,
             así que las cards se veían hundidas). Ver §2 del sistema de diseño. */}
-        <IonContent scrollY={scrollY} fullscreen={fullscreen}>
+        <IonContent ref={contentRef} scrollY={scrollY} fullscreen={fullscreen}>
             {/* Pull-to-refresh nativo: debe ir como primer hijo de IonContent. */}
             {onRefresh && (
                 <IonRefresher slot="fixed" onIonRefresh={onRefresh}>

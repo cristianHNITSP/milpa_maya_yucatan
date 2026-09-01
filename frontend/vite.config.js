@@ -2,8 +2,15 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(() => ({
   plugins: [react()],
+  // (Nada de config de build aquí para quitar console.log de producción:
+  // se probaron `build.terserOptions` y `esbuild.drop`, y esta versión de
+  // Vite minifica con `oxc` por defecto — ninguna de las dos opciones se
+  // aplicó, comprobado grepeando el bundle construido antes y después de
+  // cada intento. Se resolvió del lado correcto en su lugar: apagando las
+  // trazas EN ORIGEN según el entorno — ver utils/perfLog.js, que ahora
+  // parte de `!import.meta.env.PROD` en vez de "encendidas siempre".)
   server: {
     // Escuchar en TODAS las interfaces, no solo en localhost, para poder abrir
     // la app desde el teléfono en la misma red wifi. Sin esto, Vite se ata a
@@ -112,4 +119,4 @@ export default defineConfig({
     // elija Vite da igual. La URL buena es la que imprime al arrancar, en la
     // línea "Network:".
   },
-})
+}))

@@ -21,12 +21,14 @@
        anima como una burbuja (ver la transición de abajo y TrazadoPanel.jsx),
        que es lo que convierte el salto en algo intencionado. */
     width: fit-content;
-    /* 32rem: hasta CUATRO botones —"Salir", "Deshacer", "Mover" y
-       "Dimensionar" (el más largo) sobre un trazo cerrado— con texto
-       completo, sin truncarse. "Deshacer"/"Mover" se compactan a solo
-       icono en pantalla angosta (`.trazado-panel__accion-compacta`, más
-       abajo) para que los dos que SIEMPRE llevan texto —"Salir" y la
-       acción principal— no se lo disputen. */
+    /* 32rem: de sobra incluso para el peor caso, hasta CINCO acciones a la
+       vez sobre un trazo cerrado (Salir, Deshacer, Rehacer, Mover,
+       Dimensionar) — "Deshacer"/"Rehacer" son SIEMPRE solo-icono
+       (`.trazado-panel__accion-icono`) y "Mover" se compacta a solo icono
+       en pantalla angosta (`.trazado-panel__accion-compacta`, más abajo),
+       así que los dos que SIEMPRE llevan texto —"Salir" y la acción
+       principal— nunca tienen que disputárselo con más de tres iconos
+       sueltos. */
     max-width: min(32rem, calc(100% - 2 * (var(--map-ctrl-size) + 1.5rem)));
 
     z-index: 900;
@@ -110,6 +112,33 @@
     flex: 0 0 auto;
 }
 
+/* ── "Deshacer"/"Rehacer": SIEMPRE solo icono, en cualquier ancho ───────────
+   Con hasta 5 acciones posibles a la vez sobre un trazo cerrado (Salir,
+   Deshacer, Rehacer, Mover, Dimensionar), mantener estas dos compactas de
+   forma CONSTANTE es más predecible que alternar por ancho de pantalla —
+   flechas de deshacer/rehacer son un glifo universal, no hace falta
+   etiqueta ni siquiera en escritorio. El nombre sigue disponible para
+   lectores de pantalla por `aria-label`, puesto a mano en los dos botones.
+
+   Ocultar el texto no basta para centrar el icono: Ionic le da al icono
+   `slot="start"` un margen ASIMÉTRICO (-0.3em al inicio, +0.3em al final —
+   pensado para separarlo del texto que sigue) que se queda aunque no haya
+   texto, así que el icono quedaba corrido hacia la izquierda dentro del
+   botón (reportado con captura). Se replica a mano lo que Ionic hace de
+   fábrica para un botón de SOLO icono (`.button-has-icon-only`, en su
+   propio CSS): relleno parejo a los dos lados y el icono sin margen
+   ninguno. */
+.trazado-panel__accion-icono {
+    --padding-start: 0.5rem;
+    --padding-end: 0.5rem;
+    min-width: 2.3em;
+}
+
+.trazado-panel__accion-icono ion-icon[slot="start"] {
+    margin-inline-start: 0;
+    margin-inline-end: 0;
+}
+
 /* En pantalla estrecha el panel ocupa el ancho disponible: con tres botones y
    la medida, encogerlo a `fit-content` lo dejaba en dos líneas apretadas. */
 /* ── Móvil: a todo el ancho disponible ───────────────────────────────────────
@@ -130,19 +159,28 @@
         margin-inline: 0;
     }
 
-    /* "Deshacer" y "Mover" se quedan en solo icono aquí — hay hasta 4
-       botones en la misma fila sin envolver (ver el comentario de ancho más
-       arriba) y en un teléfono no hay sitio para que los cuatro lleven
-       etiqueta completa sin desbordar (reportado con capturas). "Salir" y
-       la acción principal ("Unir el trazo"/"Dimensionar") SIEMPRE llevan
-       texto: son las dos que hace falta reconocer de un vistazo. El nombre
-       sigue disponible para lectores de pantalla por `aria-label`, puesto
-       a mano en los dos botones que llevan esta clase. */
+    /* "Mover" se queda en solo icono aquí — "Deshacer"/"Rehacer" ya lo son
+       SIEMPRE (`.trazado-panel__accion-icono`, arriba), así que en un
+       teléfono solo falta compactar este para que "Salir" y la acción
+       principal ("Unir el trazo"/"Dimensionar") —las dos que SIEMPRE
+       llevan texto— no se lo disputen con más de tres iconos sueltos
+       (reportado con capturas). El nombre sigue disponible para lectores
+       de pantalla por `aria-label`. */
     .trazado-panel__accion-compacta .trazado-panel__accion-texto {
         display: none;
     }
 
+    /* Mismo motivo que `.trazado-panel__accion-icono` (arriba): ocultar el
+       texto no centra el icono solo, hay que igualar el relleno y quitarle
+       el margen asimétrico que Ionic le pone a un icono `slot="start"`. */
+    .trazado-panel__accion-compacta {
+        --padding-start: 0.5rem;
+        --padding-end: 0.5rem;
+        min-width: 2.3em;
+    }
+
     .trazado-panel__accion-compacta ion-icon[slot="start"] {
+        margin-inline-start: 0;
         margin-inline-end: 0;
     }
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { normalizarBusqueda } from '../utils/normalizarBusqueda';
 import ListaVacia from '../components/ListaVacia';
 import { avisoOk, avisoError } from '../utils/avisos';
@@ -24,6 +24,8 @@ import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
 import { avisarResultadoMasivo } from '../utils/accionMasiva';
 import { consumirAbrirDetalle, pedirSenalarProyecto } from '../utils/parcelasGuardadas';
+import { MAX_PROYECTOS_POR_USUARIO } from '../data/limites';
+import AvisoLimiteParcelas from '../components/AvisoLimiteParcelas';
 import '../components/Mecates.css';
 import { SkeletonCard, SkeletonList } from '../components/LoadingSkeletons';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
@@ -38,6 +40,12 @@ import {
 const MiParcelaPage = () => {
     const { esInvitado } = useAuth();
     const router = useIonRouter();
+
+    // Para subir el scroll al tope al cambiar de página (ver
+    // `irAPaginaParcelas` más abajo): quedarse a media pantalla en la página
+    // 2 con la 1 fuera de vista no dice qué cambió ni deja ver el paginador,
+    // que es justo el control que se acaba de tocar.
+    const contentRef = useRef(null);
 
     // ── Qué parcela hay que abrir al llegar ────────────────────────────────
     //
@@ -166,7 +174,24 @@ const MiParcelaPage = () => {
         ).includes(q));
     }, [todas, filtro]);
 
-    const paginaParcelas = usePaginaLocal(parcelasFiltradas);
+    // Rellena con huecos (`null`) hasta el límite del piloto — pero solo sin
+    // buscador puesto: mezclar resultados de una búsqueda con "espacio
+    // libre" no significa nada, ahí solo interesa lo que de verdad coincide.
+    // Con el relleno, el paginador (abajo) enseña SIEMPRE la capacidad
+    // completa — de 3 en 3 — aunque todavía no exista ni una parcela.
+    const parcelasConEspacio = useMemo(() => {
+        if (filtro) return parcelasFiltradas;
+        const huecos = Math.max(0, MAX_PROYECTOS_POR_USUARIO - parcelasFiltradas.length);
+        return [...parcelasFiltradas, ...Array(huecos).fill(null)];
+    }, [parcelasFiltradas, filtro]);
+
+    const paginaParcelas = usePaginaLocal(parcelasConEspacio, 3);
+    // Envuelve `irAPagina` solo para subir el scroll: `contentRef` puede no
+    // estar listo (medido) todavía en el primer render, de ahí el `?.`.
+    const irAPaginaParcelas = (n) => {
+        paginaParcelas.irAPagina(n);
+        contentRef.current?.scrollToTop(300);
+    };
     // La lista de "Eliminadas" pasa de diez en diez igual que la normal:
     // es la misma lista con el filtro invertido.
     const paginaEliminadas = usePaginaLocal(eliminadas);
@@ -322,6 +347,7 @@ const MiParcelaPage = () => {
     return (
         <AppLayout
             title="Mis Parcelas"
+            contentRef={contentRef}
             onRefresh={handleRefresh}
             loading={cargando}
             busqueda={{
@@ -358,12 +384,22 @@ const MiParcelaPage = () => {
                que no se tiene. Va por prop y no dentro de `children` porque
                `slot="fixed"` solo funciona en hijos directos de ion-content —
                dentro del div de columnas quedaba pegado a la primera tarjeta. */
-            fab={!esInvitado && !verEliminadas && !modoSeleccion && (
-                <IonFab vertical="bottom" horizontal="end" slot="fixed">
-                    <IonFabButton onClick={nuevaParcela} aria-label="Marcar una parcela nueva en el mapa">
-                        <IonIcon icon={addOutline} />
-                    </IonFabButton>
-                </IonFab>
+            fab={(
+                <>
+                    {!verEliminadas && !modoSeleccion && (
+                        <IonFab vertical="bottom" horizontal="end" slot="fixed">
+                            <IonFabButton onClick={nuevaParcela} aria-label="Marcar una parcela nueva en el mapa">
+                                <IonIcon icon={addOutline} />
+                            </IonFabButton>
+                        </IonFab>
+                    )}
+                    {/* Aparte del de "+": explica el límite de parcelas del
+                        piloto y por qué el paginador enseña espacios sin
+                        tarjeta. Siempre disponible, no solo cuando la lista
+                        está vacía — el paginador con huecos se ve en
+                        cualquier momento, no solo al principio. */}
+                    <AvisoLimiteParcelas />
+                </>
             )}
         >
             {/* El ÚNICO mapa de esta pantalla: dibuja las vistas previas de
@@ -531,10 +567,14 @@ const MiParcelaPage = () => {
                                 estaSeleccionada={selActivas.estaMarcado}
                                 onAlternarSeleccion={selActivas.alternar}
                             />
+                            {/* Centrado (ver Paginador.css): abajo se metía
+                                justo bajo los FAB flotantes ("+" y "?"),
+                                pegado al borde — reportado con captura. */}
                             <Paginador
                                 meta={paginaParcelas.meta}
-                                onPagina={paginaParcelas.irAPagina}
+                                onPagina={irAPaginaParcelas}
                                 etiqueta="parcelas"
+                                className="paginador--centrado"
                             />
                             <BarraSeleccionMasiva
                                 cantidad={selActivas.cantidad}

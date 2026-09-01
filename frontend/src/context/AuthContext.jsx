@@ -64,11 +64,19 @@ export const AuthProvider = ({ children }) => {
     // hay sesión hasta que /api/auth/me conteste (ver el efecto de abajo).
     const [cargandoSesion, setCargandoSesion] = useState(() => !eraInvitado());
 
-    // Catálogos de cultivo/método de riego (utils/catalogos.js) — se piden
-    // UNA vez al arrancar la app, con o sin sesión: los endpoints son
-    // públicos a propósito, porque hasta un invitado trazando una parcela
-    // necesita ver los chips de cultivo (ver PintorMecates.jsx).
-    useEffect(() => { cargarCatalogos(); }, []);
+    // Catálogos de cultivo/método de riego (utils/catalogos.js) — con o sin
+    // sesión, porque hasta un invitado trazando una parcela necesita ver los
+    // chips de cultivo (ver PintorMecates.jsx). Pero NO antes de que se sepa
+    // cuál de las dos: `sesion` sigue en `null` mientras se está en la
+    // pantalla de acceso (ni cuenta ni "Entrar sin cuenta" todavía), y
+    // pedirlos ahí disparaba tráfico contra el backend antes de que la
+    // persona hubiera decidido nada — reportado tal cual, viendo la petición
+    // en la consola desde el login. `cargarCatalogos()` ya es idempotente
+    // (`cargaIniciada`, ver ese archivo), así que no importa que este efecto
+    // vuelva a correr en cada cambio de sesión.
+    useEffect(() => {
+        if (sesion) cargarCatalogos();
+    }, [sesion]);
 
     // Primeros pasos (utils/primerosPasos.js) — se recalculan cada vez que
     // cambia la sesión: login, registro, logout (perfil → null, limpia los

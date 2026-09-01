@@ -186,6 +186,16 @@ export async function apiFetch(ruta, opciones = {}) {
     } catch (error) {
         if (esErrorDeMantenimiento(error)) avisarMantenimiento(error);
         if (error.status !== 401 || RUTAS_SIN_REINTENTO.has(ruta)) throw error;
+        // Sin cookie de refresco no hay NADA que renovar — y tampoco ninguna
+        // sesión que se haya "terminado": nunca hubo una. `set_refresh_cookies`/
+        // `unset_jwt_cookies` (backend) ponen y quitan esta cookie SIEMPRE junto
+        // con el refresh token de verdad (HttpOnly, invisible aquí), así que su
+        // ausencia es una señal fiable de "invitado que nunca inició sesión".
+        // Sin este corte, /api/auth/me al abrir la app (nunca logueado) fallaba
+        // con 401, el intento de refresco fallaba TAMBIÉN con 401 (falta la
+        // cookie), y eso disparaba "Tu sesión terminó" para cualquiera que
+        // jamás había entrado — reportado tal cual, con captura, en el login.
+        if (!leerCookie('csrf_refresh_token')) throw error;
         try {
             await refrescarSesion();
         } catch (fallo) {

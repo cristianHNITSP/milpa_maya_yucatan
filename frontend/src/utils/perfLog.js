@@ -17,20 +17,30 @@
 // escribirlas otra vez, adivinando dónde estaban los puntos de medida que ya
 // se habían acertado una vez.
 //
-// ── ENCENDIDAS por defecto ──────────────────────────────────────────────────
+// ── ENCENDIDAS por defecto EN DESARROLLO, apagadas en producción ────────────
 //
-// Estuvieron apagadas un rato, y fue un error de criterio: el ruido es un
-// problema mío al leer las capturas, no de quien está depurando su propia
-// aplicación. Quien tiene el mapa delante quiere ver qué hace, y no puede
-// adivinar que existe un interruptor. Una herramienta de depuración que hay
-// que descubrir no se usa.
+// Estuvieron apagadas un rato en desarrollo, y fue un error de criterio: el
+// ruido es un problema mío al leer las capturas, no de quien está depurando
+// su propia aplicación. Quien tiene el mapa delante EN DESARROLLO quiere ver
+// qué hace, y no puede adivinar que existe un interruptor. Una herramienta
+// de depuración que hay que descubrir no se usa.
 //
-// Así que van encendidas. Para callarlas, en la consola del navegador:
+// Pero eso vale para quien está desarrollando la app, no para cualquier
+// visitante del sitio en producción — reportado tal cual: alguien sin
+// ninguna relación con el proyecto veía trazas de montaje/rendimiento en la
+// consola de simdes-mx-cicy.duckdns.org sin haber pedido nada de eso. Así
+// que el defecto ahora depende de `import.meta.env.PROD` (una constante que
+// Vite resuelve al compilar, no algo que dependa de qué diga el navegador de
+// quien mira): encendidas en `npm run dev`, apagadas en la build servida de
+// verdad.
 //
-//     localStorage.simdes_perf = '0'   // y recargar
+// El interruptor manual sigue funcionando IGUAL en los dos entornos —
+// incluido encenderlas a propósito en producción, para investigar un
+// problema real sin tener que replicarlo en desarrollo:
 //
-// o abriendo la página con `?perf=0`, que además lo deja guardado. `?perf=1`
-// las vuelve a encender.
+//     localStorage.simdes_perf = '0'   // apagar (o '1' para encender)
+//
+// o abriendo la página con `?perf=0`/`?perf=1`, que además lo deja guardado.
 //
 // Se conserva el interruptor —en vez de volver a `console.log` a pelo— por
 // dos motivos que siguen valiendo: hay un caso real en el que estorban (una
@@ -49,16 +59,27 @@ function leerBandera() {
             window.localStorage.setItem('simdes_perf', '0');
             return false;
         }
-        // Encendidas salvo que se hayan apagado A PROPÓSITO. Lo guardado se
-        // compara contra '0' y no contra '1': así "no hay nada guardado"
-        // significa encendido, que es el estado por defecto.
-        return window.localStorage.getItem('simdes_perf') !== '0';
+        // Guardado explícito (encendido O apagado a propósito, con
+        // ?perf=1/0 alguna vez) manda siempre, en cualquier entorno — es la
+        // vía de escape para depurar un problema real en producción sin
+        // tener que republicar nada.
+        const guardado = window.localStorage.getItem('simdes_perf');
+        if (guardado != null) return guardado !== '0';
+        // Sin nada guardado: el DEFECTO depende del entorno. En desarrollo,
+        // encendidas — el razonamiento de arriba (quien tiene el mapa
+        // delante quiere ver qué hace) sigue valiendo mientras se
+        // desarrolla la propia app. En PRODUCCIÓN, apagadas: un visitante
+        // cualquiera no pidió ver trazas de rendimiento ni de depuración
+        // interna, y `import.meta.env.PROD` es una constante que Vite
+        // resuelve en tiempo de build (no en el navegador de quien mira),
+        // así que nada de esto se puede activar desde fuera sin la
+        // preferencia guardada de arriba.
+        return !import.meta.env.PROD;
     } catch {
         // Modo privado, cookies bloqueadas, o un contexto sin `window` (un
-        // worker). Sin poder leer la preferencia se respeta el defecto, que
-        // es encendido: un worker que no puede consultar nada no debería
-        // quedarse mudo mientras el resto habla.
-        return true;
+        // worker). Sin poder leer la preferencia se respeta el defecto de
+        // arriba: encendido en desarrollo, apagado en producción.
+        return !import.meta.env.PROD;
     }
 }
 

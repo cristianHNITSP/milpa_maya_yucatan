@@ -56,6 +56,9 @@ import AcercaDeModal from './AcercaDeModal';
 import DescargasRelieveModal from './DescargasRelieveModal';
 import AjustesMapaModal from './AjustesMapaModal';
 import './PreferenciasMenu.css';
+// Mismas clases de la tarjeta de ubicación, para el aviso de "hace falta
+// recargar" de más abajo — mismo lenguaje visual, sin inventar uno nuevo.
+import './AvisoUbicacion.css';
 
 const STORAGE_GENERAL = 'prefs-general';
 
@@ -91,7 +94,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
         altoContraste, setAltoContraste,
         negrita, setNegrita,
         reducirMovimiento, setReducirMovimiento,
-        restablecer, enDefecto,
+        restablecer, enDefecto, reinicioPendiente,
     } = useAccessibility();
     const confirmLogout = useLogoutConfirm();
     const { isDesktop } = useBreakpoint();
@@ -493,6 +496,37 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 </IonLabel>
                             </IonToggle>
                         </IonItem>
+
+                        {/* Igual que el `animated` de Ionic (main.jsx): el
+                            valor con el que arrancó la app es el que
+                            gobierna hasta la próxima carga — ni Ionic ni
+                            nuestras animaciones "liquid glass" lo cambian a
+                            mitad de sesión (ver AccessibilityContext.jsx,
+                            `reducirMovimientoAlArrancar`). Alternarlo en
+                            caliente reiniciaba de golpe las animaciones que
+                            ya estaban asentadas en pantalla — el parpadeo
+                            reportado. */}
+                        {reinicioPendiente && (
+                            <div className="aviso-ubicacion__banner lq-enter prefs-aviso-reinicio">
+                                <div className="aviso-ubicacion__content">
+                                    <p className="aviso-ubicacion__titulo">Hace falta recargar</p>
+                                    <p className="aviso-ubicacion__cuerpo">
+                                        "Reducir movimiento" se aplica del todo hasta que
+                                        recargues la app — igual que las animaciones propias
+                                        de Ionic (ventanas y avisos emergentes).
+                                    </p>
+                                    <div className="aviso-ubicacion__acciones">
+                                        <IonButton
+                                            size="small"
+                                            onClick={() => window.location.reload()}
+                                        >
+                                            <IonIcon slot="start" icon={refreshOutline} />
+                                            Recargar ahora
+                                        </IonButton>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
 
                         <IonItem lines="none">
                             <IonIcon slot="start" icon={accessibilityOutline} color="medium" aria-hidden="true" />

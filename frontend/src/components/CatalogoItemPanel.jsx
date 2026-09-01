@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { forwardRef, useImperativeHandle, useMemo, useState } from 'react';
 import {
     IonButton,
     IonIcon,
@@ -53,7 +53,7 @@ const MOTIVO_VERSION = {
  * siendo nativos (el `IonInput` que escribe, el `IonSelect` que despliega); lo
  * que cambia es cómo se presenta la información alrededor.
  */
-const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, onCerrar, onRestaurado }) => {
+const CatalogoItemPanel = forwardRef(({ abierto, titulo, campos, item, recurso, onGuardar, onCerrar, onRestaurado }, ref) => {
     // El formulario nace con los valores del ítem, con inicializador perezoso.
     // Que cambie de ítem lo resuelve el `key` con el que la página monta este
     // componente — sin copiar props a estado en un efecto, que es el patrón que
@@ -78,12 +78,39 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
         [campos, form, inicial],
     );
 
+    // MODO LECTURA por defecto al abrir un ítem que ya existe: los campos
+    // se ven pero no se tocan hasta dar "Editar". Un formulario que nace
+    // editable invita a modificar sin querer un dato del catálogo que ya
+    // estaba bien — y aquí basta un roce para cambiar un precio.
+    // Un ítem NUEVO (item == null) nace editable: no hay nada que leer.
+    const [editando, setEditando] = useState(!item);
+
     // Toda salida pasa por aquí. Sin cambios, cierra sin preguntar: un diálogo
     // para confirmar que no se pierde nada es solo un obstáculo.
+    //
+    // `setForm(inicial)` (y volver a modo lectura si es edición) al cerrar:
+    // esta pieza ya NO se remonta por `key` cada vez que se abre/cierra
+    // (ver AdminResumenPage.jsx — se quitó justo por esto, para que la
+    // animación CSS tuviera un "antes" del que transicionar). Sin este
+    // reseteo a mano, reabrir el mismo panel de alta enseñaría lo que se
+    // había escrito y descartado la vez anterior.
     const cerrarConAviso = async () => {
         if (hayCambios && !(await confirmarDescarte())) return;
+        setForm(inicial);
+        if (item) setEditando(false);
         onCerrar();
     };
+
+    // Le da a quien montó este panel (el botón "Nuevo"/"Editar" de
+    // AdminResumenPage) una forma de cerrarlo que pasa por el MISMO aviso
+    // de descartar cambios que ya usan la X y "Cancelar" de aquí adentro —
+    // reportado: "el botón Nuevo, al presionarlo, cambia su contexto a
+    // cerrar el panel — dos formas de cerrarlo, y las dos piden descartar
+    // o seguir si hay cambios". Sin esto, ese botón solo podía TOCAR el
+    // estado `abierto` desde fuera, sin enterarse de si había algo sin
+    // guardar.
+    useImperativeHandle(ref, () => ({ cerrar: cerrarConAviso }));
+
     const [guardando, setGuardando] = useState(false);
     const [presentAlert] = useIonAlert();
     // Versiones archivadas del producto. `null` = panel cerrado, aún no se ha
@@ -121,12 +148,6 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
     });
 
     const [error, setError] = useState(null);
-    // MODO LECTURA por defecto al abrir un ítem que ya existe: los campos
-    // se ven pero no se tocan hasta dar "Editar". Un formulario que nace
-    // editable invita a modificar sin querer un dato del catálogo que ya
-    // estaba bien — y aquí basta un roce para cambiar un precio.
-    // Un ítem NUEVO (item == null) nace editable: no hay nada que leer.
-    const [editando, setEditando] = useState(!item);
     const soloLectura = !editando;
 
     const set = (clave) => (e) => setForm((f) => ({ ...f, [clave]: e.detail.value }));
@@ -155,6 +176,12 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
         setGuardando(true);
         try {
             await onGuardar(datos);
+            // Mismo reseteo que `cerrarConAviso` y por el mismo motivo: esta
+            // pieza ya no se remonta al cerrarse, así que sin esto la
+            // próxima vez que se abra (mismo "Nuevo", ítem ya editado)
+            // seguiría enseñando lo recién guardado en vez de partir limpia.
+            setForm(inicial);
+            if (item) setEditando(false);
             onCerrar();
         } catch (err) {
             setError(err.data?.detalle
@@ -216,7 +243,16 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
     return (
         <div className={`panel-edicion${abierto ? ' panel-edicion--abierto' : ''}`}>
             <div className="panel-edicion__caja">
-                {abierto && (
+                {/* SIEMPRE montado, nunca `{abierto && (...)}` — a propósito:
+                    ese gate estaba atado a la MISMA variable que anima el
+                    contenedor de afuera (`panel-edicion--abierto`), así que
+                    React montaba/desmontaba este contenido en el MISMO
+                    instante en que la clase cambiaba. Sin contenido, no hay
+                    nada que la transición de `grid-template-rows` pueda
+                    interpolar — la animación de abrir/cerrar nunca se veía,
+                    sin importar el `key`. El CSS ya se encarga de ocultarlo
+                    (`overflow: hidden` + `grid-template-rows: 0fr`), no hace
+                    falta desmontarlo también. */}
                     <div className="panel-edicion__cuerpo">
                         <header className="panel-edicion__cabecera">
                             <p className="panel-edicion__quien">
@@ -338,10 +374,11 @@ const CatalogoItemPanel = ({ abierto, titulo, campos, item, recurso, onGuardar, 
                             </div>
                         )}
                     </div>
-                )}
             </div>
         </div>
     );
-};
+});
+
+CatalogoItemPanel.displayName = 'CatalogoItemPanel';
 
 export default CatalogoItemPanel;

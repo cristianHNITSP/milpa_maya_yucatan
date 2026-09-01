@@ -296,6 +296,38 @@ http {
             }
         }
 
+        # ── Respaldo de relieve fuera de Yucatán — Terrarium/AWS ──────────────
+        # `/api/relieve/` (arriba) es el DEM propio, con cobertura solo del
+        # estado. `utils/relieveHybrid.js` cae a este respaldo para todo lo
+        # que quede fuera, y el frontend le pide SIEMPRE una ruta relativa
+        # propia (`/teselas/relieve/...`, ver utils/entorno.js) — nunca la URL
+        # de AWS directo, porque ese bucket no manda CORS y el navegador
+        # bloquearía la petición.
+        #
+        # Esa ruta relativa SOLO estaba resuelta para desarrollo (el proxy de
+        # `vite.config.js`, que Vite sirve él mismo) — nunca se replicó aquí.
+        # En producción no había NADA detrás de `/teselas/relieve/`, así que
+        # cada tesela de respaldo daba 404 sin excepción. No era que AWS
+        # estuviera caído: es que Nginx nunca tuvo la ruta.
+        #
+        # `resolver 127.0.0.11` (el DNS embebido de Docker, que también
+        # reenvía hacia el DNS público) y `proxy_pass` con variable, no con
+        # el hostname literal: con el hostname a pelo, Nginx resuelve UNA vez
+        # al arrancar y se queda con esa IP mientras el proceso viva — el
+        # mismo problema de IP vieja que ya se vio con `simdes-api` (ver
+        # scripts/deploy.sh, el `nginx -s reload` que se agregó por eso). Con
+        # la variable, se re-resuelve cada vez que expira el TTL.
+        location /teselas/relieve/ {
+            resolver 127.0.0.11 valid=300s;
+            resolver_timeout 5s;
+            set $terrarium_host "elevation-tiles-prod.s3.amazonaws.com";
+            rewrite ^/teselas/relieve/(.*)$ /terrarium/$1 break;
+            proxy_pass https://$terrarium_host;
+            proxy_set_header Host $terrarium_host;
+            proxy_ssl_server_name on;
+            proxy_ssl_name $terrarium_host;
+        }
+
         # ── Health check — FCAPS-F Fallos ─────────────────────────────────────
         location /api/health {
             proxy_pass       http://simdes-api:5000/api/health;

@@ -18,4 +18,4 @@
  *  Se cuenta sobre PROYECTOS, no sobre parcelas: trazar el terreno es libre
  *  —dibujar no cuesta nada y es lo que engancha— y lo que se acota es
  *  dimensionar, que es lo que consume cálculo, documento y revisión. */
-export const MAX_PROYECTOS_POR_USUARIO = 5;
+export const MAX_PROYECTOS_POR_USUARIO = 6;

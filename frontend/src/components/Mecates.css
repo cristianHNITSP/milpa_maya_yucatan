@@ -30,3 +30,27 @@
     /* ...y el de cada ion-col, que Ionic lee de esta variable. */
     --ion-grid-column-padding: 0;
 }
+
+/* Espacio disponible (ver Mecates.jsx): el SkeletonCard reutilizado, quieto,
+   no dice nada por sí solo — se lee igual que "esto está cargando" sin su
+   animación. El texto va SOBRE el bloque de 160px de la miniatura (mismo
+   alto fijo que pone LoadingSkeletons.jsx), centrado con flex — sin
+   `transform` (§1.4 del sistema de diseño). */
+.mecates-hueco {
+    position: relative;
+}
+
+.mecates-hueco__texto {
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 160px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 0 1rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    pointer-events: none;
+}

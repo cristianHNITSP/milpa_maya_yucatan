@@ -28,6 +28,19 @@ const cargar = () => {
     }
 };
 
+// El valor de "reducir movimiento" con el que YA arrancó la app — leído una
+// sola vez, al cargar este módulo, exactamente como lo lee main.jsx para
+// `setupIonicReact({ animated })`. Ionic decide la animación de sus propios
+// modales/alerts/action-sheets con ESE valor de arranque y no la cambia en
+// caliente (confirmado probándolo: activar el ajuste no le llega hasta
+// recargar). Las animaciones "liquid glass" propias (ver theme/
+// liquid-glass.css) se aplican con el MISMO criterio y no con el valor en
+// vivo — a propósito: alternar la clase `.ax-reduce-motion` en caliente
+// reinicia de golpe cualquier animación que ya estuviera asentada en
+// pantalla (el `animation-name` cambia), y eso es el parpadeo que se
+// reportó. Iguales las dos, ninguna sorprende a la otra.
+const reducirMovimientoAlArrancar = cargar().reducirMovimiento;
+
 export const AccessibilityProvider = ({ children }) => {
     const guardado = cargar();
     const [escalaTexto, setEscalaTexto] = useState(guardado.escalaTexto);
@@ -49,9 +62,12 @@ export const AccessibilityProvider = ({ children }) => {
         document.body.classList.toggle('ax-bold', negrita);
     }, [negrita]);
 
+    // Con el valor de ARRANQUE, no con `reducirMovimiento` en vivo — ver el
+    // porqué junto a `reducirMovimientoAlArrancar`. Efecto de una sola vez
+    // (deps vacías a propósito).
     useEffect(() => {
-        document.body.classList.toggle('ax-reduce-motion', reducirMovimiento);
-    }, [reducirMovimiento]);
+        document.body.classList.toggle('ax-reduce-motion', reducirMovimientoAlArrancar);
+    }, []);
 
     // Si el sistema pide reducir movimiento y el usuario nunca tocó estos
     // ajustes, lo activamos: respetar la preferencia del SO es lo esperado en
@@ -81,6 +97,12 @@ export const AccessibilityProvider = ({ children }) => {
     const actual = { escalaTexto, altoContraste, negrita, reducirMovimiento };
     const enDefecto = Object.keys(A11Y_DEFAULTS).every((k) => actual[k] === A11Y_DEFAULTS[k]);
 
+    // Verdad mientras el ajuste elegido difiera del que se aplicó al
+    // arrancar — ver `reducirMovimientoAlArrancar`. Se lo dice a Preferencias
+    // para que muestre el aviso de "hace falta recargar" (mismo trato que
+    // Ionic le da a su propio `animated`, no uno mejor).
+    const reinicioPendiente = reducirMovimiento !== reducirMovimientoAlArrancar;
+
     const value = useMemo(
         () => ({
             escalaTexto,
@@ -93,8 +115,9 @@ export const AccessibilityProvider = ({ children }) => {
             setReducirMovimiento,
             restablecer,
             enDefecto,
+            reinicioPendiente,
         }),
-        [escalaTexto, altoContraste, negrita, reducirMovimiento, restablecer, enDefecto],
+        [escalaTexto, altoContraste, negrita, reducirMovimiento, restablecer, enDefecto, reinicioPendiente],
     );
 
     return (

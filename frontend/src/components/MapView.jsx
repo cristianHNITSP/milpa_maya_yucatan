@@ -3017,16 +3017,24 @@ const MapView = ({
             // Es el mismo criterio que ya sigue el contorno en 3D
             // (`utils/trazadoCapa3d.js`, `depthTest: false`).
             const pintarRotulosVertices = () => {
-                // Se rehacen enteros en vez de reposicionarse uno a uno: son
-                // pocos (un puñado de esquinas) y el texto de la última cambia
-                // en cuanto se marca otra, así que comparar cuál sigue valiendo
-                // costaría más que rehacerlos.
-                //
-                // Cuántos había ANTES, para saber cuáles son nuevos: solo esos
-                // llevan la entrada liquid glass. Si la llevaran todos, cada
-                // toque haría parpadear el rótulo de todas las esquinas ya
-                // puestas.
+                // Se rehacen enteros SOLO cuando cambia la CANTIDAD de
+                // esquinas (se añade o se quita una, que es también cuando
+                // cambia el texto/número de cada pastilla y cuál lleva la
+                // entrada liquid glass). Si la cantidad es la MISMA que la
+                // pasada anterior —eso es un MOVIMIENTO ("Mover" en
+                // MapPage.jsx: traslada las esquinas, nunca añade ni quita—,
+                // se reposicionan los marcadores que YA existen con
+                // `setLngLat` en vez de destruirlos y crearlos de nuevo:
+                // recrear reconstruye el elemento DOM entero, y a un
+                // arrastre de 60 cuadros por segundo eso se nota rezagado
+                // frente al relleno/contorno, que son geometría WebGL y no
+                // DOM (reportado: "se mueven las líneas pero no los
+                // vértices junto con ellas").
                 const habia = rotulosVerticeRef.current.length;
+                if (habia === dibujo.length) {
+                    rotulosVerticeRef.current.forEach((m, i) => m.setLngLat(dibujo[i]));
+                    return;
+                }
                 for (const m of rotulosVerticeRef.current) m.remove();
                 rotulosVerticeRef.current = dibujo.map((p, i) => {
                     const esPrimero = i === 0;

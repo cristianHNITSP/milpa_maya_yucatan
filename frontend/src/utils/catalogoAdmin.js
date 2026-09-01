@@ -212,3 +212,45 @@ export async function restaurarVersion(recurso, productoId, version) {
         method: 'POST',
     });
 }
+
+// ── Candidatos (descubrir_productos_candidatos, app/tasks.py) ──────────────
+//
+// Lo que la búsqueda en la web abierta encontró — NUNCA llega al catálogo
+// real por su cuenta, queda 'pendiente' hasta que un técnico o admin lo
+// revise aquí. Ver backend/app/catalogo/models.py::ProductoCandidato y
+// backend/app/catalogo/routes.py (sección "Candidatos").
+
+/** `estado` por defecto 'pendiente' — es lo único que de verdad hace falta
+ *  revisar; 'aprobado'/'descartado' quedan disponibles para auditar qué se
+ *  decidió antes. */
+export async function listarCandidatos({ estado = 'pendiente', tipoProducto = null } = {}) {
+    const params = new URLSearchParams({ estado });
+    if (tipoProducto) params.set('tipo_producto', tipoProducto);
+    const { candidatos, meta } = await apiFetch(`/api/catalogo/candidatos?${params}`);
+    return { candidatos, meta };
+}
+
+export async function descartarCandidato(id, nota = '') {
+    return apiFetch(`/api/catalogo/candidatos/${id}/descartar`, {
+        method: 'POST',
+        body: JSON.stringify({ nota }),
+    });
+}
+
+/**
+ * `modo: 'nuevo'` — `datos` son los campos de alta (mismos que
+ * `crearItemCatalogo`, prellenados desde el candidato en la pantalla).
+ * `modo: 'actualizar_ficha'` — `campos` son SOLO los que el técnico decidió
+ * aplicar sobre `productoId` (o `candidato.producto_relacionado_id` si no
+ * se manda) — nunca "todo lo detectado" a ciegas.
+ */
+export async function aprobarCandidato(id, { modo, datos, campos, productoId, nota } = {}) {
+    return apiFetch(`/api/catalogo/candidatos/${id}/aprobar`, {
+        method: 'POST',
+        body: JSON.stringify({
+            modo, datos, campos,
+            producto_id: productoId,
+            nota,
+        }),
+    });
+}

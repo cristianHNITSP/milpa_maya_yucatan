@@ -77,6 +77,16 @@ WTForms==3.2.2
 # detectado en pruebas). Pura Python, sin dependencias del sistema.
 pypdf==5.1.0
 
+# Búsqueda abierta en la web (descubrir_productos_candidatos, app/tasks.py)
+# — consulta DuckDuckGo sin cuenta ni API de pago. Se prefirió sobre una
+# API de búsqueda de pago (Google Custom Search/Bing/SerpAPI) y sobre
+# autoalojar un metabuscador (SearXNG, que necesitaría su PROPIO
+# contenedor+puerto+config): el droplet de producción anda justo de RAM
+# (2 vCPU, ~1.8 GB libres medido en vivo) y esto es una librería pura de
+# Python que corre dentro del worker de Celery que ya existe, sin sumar
+# ni un proceso ni un servicio nuevo.
+ddgs==9.16.0
+
 # Compresión gzip de las respuestas de la API.
 #
 # En producción Nginx ya comprime `application/json` (nginx/nginx.conf), pero

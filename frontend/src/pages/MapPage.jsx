@@ -257,16 +257,46 @@ const MapPage = () => {
     // parcela de un solo toque — {mecates, cols, filas} o `null` (trazado a
     // mano, el de siempre). Se consume en `handleClick`, más abajo.
     const [presetElegido, setPresetElegido] = useState(null);
-    // El trazo actual nació de un preset (4 esquinas de golpe) y no a mano —
-    // cambia cómo se comporta "Deshacer" (ver el manejador `onDeshacer` de
-    // TrazadoPanel, más abajo): un rectángulo colocado de un toque se
-    // deshace ENTERO, no esquina por esquina.
-    const [trazoDesdePreset, setTrazoDesdePreset] = useState(false);
     // Leído por el gesto de arrastre (ver el efecto de "Mover el trazo"): ese
     // efecto solo depende de [moviendoTrazo, mapaListo], así que necesita un
     // ref para no quedarse con el `vertices` de cuando se armó el modo.
     const verticesRef = useRef(vertices);
     useEffect(() => { verticesRef.current = vertices; }, [vertices]);
+    // Deshacer/Rehacer del TRAZADO — pila de snapshots {vertices,
+    // dibujoCerrado}, mismo patrón que ya usa el reparto de mecates en
+    // NuevaParcelaModal.jsx. Cubre añadir/quitar esquinas, cerrar el trazo,
+    // colocar un preset y mover el trazo entero — todo en un mecanismo
+    // genérico, así que un rectángulo colocado por preset se deshace
+    // ENTERO de un tirón sin necesitar ningún flag aparte: el snapshot de
+    // justo antes YA es "vacío y abierto".
+    const [pilaDeshacerTrazo, setPilaDeshacerTrazo] = useState([]);
+    const [pilaRehacerTrazo, setPilaRehacerTrazo] = useState([]);
+    // Se llama UNA vez, justo ANTES de cada mutación real de
+    // vertices/dibujoCerrado (nunca después) — ver cada punto de llamada.
+    const registrarEstadoAnteriorTrazo = () => {
+        setPilaDeshacerTrazo((p) => [...p, { vertices, dibujoCerrado }]);
+        setPilaRehacerTrazo([]);
+    };
+    const deshacerTrazo = () => {
+        setPilaDeshacerTrazo((pila) => {
+            if (pila.length === 0) return pila;
+            const anterior = pila[pila.length - 1];
+            setPilaRehacerTrazo((r) => [...r, { vertices, dibujoCerrado }]);
+            setVertices(anterior.vertices);
+            setDibujoCerrado(anterior.dibujoCerrado);
+            return pila.slice(0, -1);
+        });
+    };
+    const rehacerTrazo = () => {
+        setPilaRehacerTrazo((pila) => {
+            if (pila.length === 0) return pila;
+            const siguiente = pila[pila.length - 1];
+            setPilaDeshacerTrazo((d) => [...d, { vertices, dibujoCerrado }]);
+            setVertices(siguiente.vertices);
+            setDibujoCerrado(siguiente.dibujoCerrado);
+            return pila.slice(0, -1);
+        });
+    };
     const [formAbierto, setFormAbierto] = useState(false);
     // Parcela que se está EDITANDO (viene de MecateCard.jsx vía
     // utils/parcelasGuardadas.js::pedirModoEdicion) — `null` en el alta
@@ -292,6 +322,13 @@ const MapPage = () => {
     // para el porqué de medir en vez de calcular a mano.
     const [topeTrazado, setTopeTrazado] = useState(null);
     const topeParaControles = limpiarEnDibujo ? topeTrazado : null;
+    // Borde inferior REAL de la fila de chips de coordenadas (medido por
+    // CoordinateChips.jsx con ResizeObserver, no un número fijo) — lo usa
+    // `.denue-cargando-chip` más abajo para no montarse encima de esa fila
+    // en escritorio, sea cual sea su alto en cada momento (con `readout` es
+    // más alta que sin él, y el propio contenido puede envolver distinto
+    // según el idioma/tamaño de fuente).
+    const [bordeChips, setBordeChips] = useState(null);
     const creditosFabRef = useRef(null);
     useEffect(() => {
         elevarSobrePanel(creditosFabRef.current, topeParaControles);
@@ -336,7 +373,8 @@ const MapPage = () => {
                 setDibujoCerrado(false);
                 setMoviendoTrazo(false);
                 setPresetElegido(null);
-                setTrazoDesdePreset(false);
+                setPilaDeshacerTrazo([]);
+                setPilaRehacerTrazo([]);
                 setModoDibujo(true);
                 setParcelaEnEdicion(parcela);
                 presentToast({
@@ -351,7 +389,8 @@ const MapPage = () => {
             setDibujoCerrado(true);
             setMoviendoTrazo(false);
             setPresetElegido(null);
-            setTrazoDesdePreset(false);
+            setPilaDeshacerTrazo([]);
+            setPilaRehacerTrazo([]);
             setModoDibujo(true);
             setParcelaEnEdicion(parcela);
             setFormAbierto(true);
@@ -365,7 +404,8 @@ const MapPage = () => {
         setDibujoCerrado(false);
         setMoviendoTrazo(false);
         setPresetElegido(null);
-        setTrazoDesdePreset(false);
+        setPilaDeshacerTrazo([]);
+        setPilaRehacerTrazo([]);
         setModoDibujo(true);
         setParcelaEnEdicion(null);
         // Si Mis Parcelas pudo resolver dónde está el usuario, se arranca
@@ -385,7 +425,8 @@ const MapPage = () => {
         setDibujoCerrado(false);
         setMoviendoTrazo(false);
         setPresetElegido(null);
-        setTrazoDesdePreset(false);
+        setPilaDeshacerTrazo([]);
+        setPilaRehacerTrazo([]);
         setFormAbierto(false);
         setParcelaEnEdicion(null);
     };
@@ -812,9 +853,9 @@ const MapPage = () => {
                     avisarPorQueInvalido(map, candidato);
                     return;
                 }
+                registrarEstadoAnteriorTrazo();
                 setVertices(candidato);
                 setDibujoCerrado(true);
-                setTrazoDesdePreset(true);
                 setPresetElegido(null);
                 return;
             }
@@ -839,11 +880,13 @@ const MapPage = () => {
                 // afinar, pero sin tragarse toques que iban a una esquina nueva
                 // cercana.
                 if (Math.hypot(dx, dy) <= 18) {
+                    registrarEstadoAnteriorTrazo();
                     setDibujoCerrado(true);
                     return;
                 }
             }
 
+            registrarEstadoAnteriorTrazo();
             setVertices((v) => [...v, [lng, lat]]);
             return;
         }
@@ -923,45 +966,88 @@ const MapPage = () => {
     // sin el ref un SEGUNDO arrastre —sin volver a tocar "Mover" entre uno y
     // otro— partiría del `vertices` de cuando se armó el modo, no de dónde
     // quedó el trazo tras el primero.
+    //
+    // El trabajo de verdad —validar, aplicar, auto-panear cerca del borde—
+    // corre en un bucle de `requestAnimationFrame`, no solo dentro de
+    // `pointermove`: si el dedo se queda quieto pegado al borde de la
+    // pantalla no llegan más eventos de movimiento, así que el auto-paneo
+    // tiene que seguir sin depender de ellos.
     useEffect(() => {
         if (!moviendoTrazo || !mapaListo) return undefined;
         const mapa = mapaListo;
         const lienzo = mapa.getCanvas();
+        // Apaga el paneo NATIVO de MapLibre mientras dura el modo: es lo que
+        // corrige que en móvil el mapa se moviera A LA VEZ que la parcela
+        // (mismo fallo, y misma corrección, que el clic derecho de
+        // PintorMecates.jsx — `preventDefault` en `pointerdown` no basta
+        // para suprimir el paneo táctil nativo, hay que apagar el handler).
+        // `dragRotate`/`touchZoomRotate` se dejan encendidos: pellizcar para
+        // acercar sigue funcionando. Mientras dure el modo, la única forma
+        // de ver más mapa es el auto-paneo de borde de aquí abajo.
+        mapa.dragPan.disable();
 
-        let gesto = null; // { pointerId, lngInicio, latInicio, verticesBase }
+        let gesto = null; // { pointerId, lngInicio, latInicio, verticesBase, clientX, clientY }
+        let rafId = null;
+        const BORDE_PX = 32; // qué tan cerca del borde dispara el auto-paneo
+        const VELOCIDAD_PX = 10; // paneo por cuadro pegado al borde
+
+        const paso = () => {
+            if (!gesto) { rafId = null; return; }
+            const rect = lienzo.getBoundingClientRect();
+            let dx = 0, dy = 0;
+            if (gesto.clientX - rect.left < BORDE_PX) dx = -VELOCIDAD_PX;
+            else if (rect.right - gesto.clientX < BORDE_PX) dx = VELOCIDAD_PX;
+            if (gesto.clientY - rect.top < BORDE_PX) dy = -VELOCIDAD_PX;
+            else if (rect.bottom - gesto.clientY < BORDE_PX) dy = VELOCIDAD_PX;
+            if (dx || dy) mapa.panBy([dx, dy], { duration: 0 });
+
+            // Se recalcula con el punto ACTUAL, no el del último
+            // `pointermove`: el auto-paneo cambia qué lng/lat hay bajo el
+            // mismo píxel aunque el dedo no se haya movido ni un pixel.
+            const { lng, lat } = mapa.unproject([gesto.clientX - rect.left, gesto.clientY - rect.top]);
+            // Delta SIEMPRE respecto al punto de inicio del gesto (no
+            // incremental entre cuadros): así una incursión inválida
+            // momentánea no desplaza el ancla, y el trazo puede "volver" sin
+            // acumular error si el usuario corrige el arrastre. Panear la
+            // cámara tampoco lo rompe: el punto geográfico ancla no se
+            // mueve, solo cambia a qué lng/lat corresponde el mismo píxel.
+            const dLng = lng - gesto.lngInicio;
+            const dLat = lat - gesto.latInicio;
+            const candidato = gesto.verticesBase.map(([vLng, vLat]) => [vLng + dLng, vLat + dLat]);
+            if (verticesValidos(mapa, candidato)) setVertices(candidato);
+            // Inválido: el trazo se queda pegado en la última posición válida
+            // y se avisa por qué — mismo aviso que ya usa una esquina rechazada.
+            else avisarPorQueInvalido(mapa, candidato);
+
+            rafId = requestAnimationFrame(paso);
+        };
 
         const alBajar = (ev) => {
             if (gesto) return;
             const rect = lienzo.getBoundingClientRect();
             const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
             // Solo arranca el gesto si el toque cae DENTRO del trazo actual —
-            // fuera de él, se deja pasar sin `preventDefault` para que el mapa
-            // se siga pudiendo panear/zoomear con normalidad mientras "Mover"
-            // está armado pero el usuario todavía no tocó la forma.
+            // fuera de él no pasa nada (el paneo nativo ya está apagado
+            // mientras "Mover" está armado, así que no hace falta dejar
+            // pasar el evento para eso).
             if (!pointInRing(lng, lat, verticesRef.current)) return;
             lienzo.setPointerCapture?.(ev.pointerId);
-            gesto = { pointerId: ev.pointerId, lngInicio: lng, latInicio: lat, verticesBase: verticesRef.current };
+            registrarEstadoAnteriorTrazo(); // UNA vez, al empezar el gesto
+            gesto = {
+                pointerId: ev.pointerId, lngInicio: lng, latInicio: lat,
+                verticesBase: verticesRef.current, clientX: ev.clientX, clientY: ev.clientY,
+            };
             ev.preventDefault();
+            rafId = requestAnimationFrame(paso);
         };
 
         const alMover = (ev) => {
             if (!gesto || ev.pointerId !== gesto.pointerId) return;
-            const rect = lienzo.getBoundingClientRect();
-            const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
-            // Delta SIEMPRE respecto al punto de inicio del gesto (no
-            // incremental entre frames): así una incursión inválida momentánea
-            // no desplaza el ancla, y el trazo puede "volver" sin acumular
-            // error si el usuario corrige el arrastre.
-            const dLng = lng - gesto.lngInicio;
-            const dLat = lat - gesto.latInicio;
-            const candidato = gesto.verticesBase.map(([vLng, vLat]) => [vLng + dLng, vLat + dLat]);
-            if (verticesValidos(mapa, candidato)) {
-                setVertices(candidato);
-                return;
-            }
-            // Inválido: el trazo se queda pegado en la última posición válida
-            // y se avisa por qué — mismo aviso que ya usa una esquina rechazada.
-            avisarPorQueInvalido(mapa, candidato);
+            // Solo guarda dónde está el dedo AHORA — el trabajo lo hace
+            // `paso()` en el rAF, así que sigue corriendo aunque no lleguen
+            // más eventos (el dedo quieto pegado al borde, por ejemplo).
+            gesto.clientX = ev.clientX;
+            gesto.clientY = ev.clientY;
         };
 
         const alSoltar = (ev) => {
@@ -979,6 +1065,8 @@ const MapPage = () => {
         window.addEventListener('pointercancel', alSoltar, true);
 
         return () => {
+            mapa.dragPan.enable();
+            if (rafId) cancelAnimationFrame(rafId);
             lienzo.removeEventListener('pointerdown', alBajar);
             lienzo.removeEventListener('pointermove', alMover);
             window.removeEventListener('pointerup', alSoltar, true);
@@ -1200,6 +1288,7 @@ const MapPage = () => {
                     readout={readout}
                     onCopiar={handleCopiar}
                     onCompartir={navigator.share ? handleCompartir : undefined}
+                    onBordeCambia={setBordeChips}
                 />
             )}
 
@@ -1238,29 +1327,18 @@ const MapPage = () => {
                     vertices={vertices}
                     cerrado={dibujoCerrado}
                     invalido={trazadoInvalido}
-                    onDeshacer={() => {
-                        // Un trazo nacido de un preset ("Elegir tamaño") se
-                        // deshace ENTERO, no esquina por esquina: nació de
-                        // golpe, y "pelarle" una esquina a mano dejaría un
-                        // rectángulo roto que el usuario nunca trazó así.
-                        if (trazoDesdePreset) {
-                            setVertices([]);
-                            setDibujoCerrado(false);
-                            setTrazoDesdePreset(false);
+                    onDeshacer={deshacerTrazo}
+                    onRehacer={rehacerTrazo}
+                    puedeDeshacer={pilaDeshacerTrazo.length > 0}
+                    puedeRehacer={pilaRehacerTrazo.length > 0}
+                    onCerrar={() => {
+                        if (!dibujoCerrado) {
+                            registrarEstadoAnteriorTrazo();
+                            setDibujoCerrado(true);
                             return;
                         }
-                        // Deshacer con el polígono cerrado lo REABRE, además de
-                        // quitar la última esquina: si solo quitara el vértice,
-                        // quedaría un contorno "cerrado" de tres puntos que ya
-                        // no es el que el usuario aceptó.
-                        setDibujoCerrado(false);
-                        setVertices((v) => v.slice(0, -1));
-                    }}
-                    onCerrar={() => {
-                        if (!dibujoCerrado) { setDibujoCerrado(true); return; }
                         setMoviendoTrazo(false);
                         setPresetElegido(null);
-                        setTrazoDesdePreset(false);
                         setFormAbierto(true);
                     }}
                     onCancelar={salirDeDibujo}
@@ -1389,7 +1467,17 @@ const MapPage = () => {
             {/* Indicador sutil, NO bloqueante (a diferencia del overlay de
                 terreno de abajo) — el mapa sigue usándose mientras carga. */}
             {cargandoDenue && (
-                <div className="denue-cargando-chip">
+                <div
+                    className="denue-cargando-chip"
+                    // En escritorio (donde este chip vive ARRIBA, ver el CSS)
+                    // se ancla al borde real de la fila de chips de
+                    // coordenadas, medido por CoordinateChips.jsx — no a un
+                    // desplazamiento fijo, que se desincroniza en cuanto esa
+                    // fila cambia de alto. En móvil el CSS ya lo manda al PIE
+                    // (lejos de los chips), así que ahí no hace falta tocar
+                    // nada y se deja el `top` de siempre.
+                    style={!isMobile && bordeChips != null ? { top: `${bordeChips + 12}px` } : undefined}
+                >
                     <IonSpinner name={esModoIOS() ? 'lines' : 'crescent'} />
                     <span>Buscando negocios cercanos…</span>
                 </div>

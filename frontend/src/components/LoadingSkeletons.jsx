@@ -112,14 +112,19 @@ export const SkeletonList = ({
 );
 
 // Tarjeta tipo "mecate/parcela": imagen (mini-mapa) + título/subtítulo.
-export const SkeletonCard = () => (
+//
+// `animated = false` la deja QUIETA: la reutiliza Mecates.jsx para dibujar
+// los espacios de parcela todavía libres (ver el límite del piloto en
+// data/limites.js) — ahí no está "cargando" nada, así que el pulso seguiría
+// prometiendo un dato que nunca llega.
+export const SkeletonCard = ({ animated = true }) => (
     <IonCard>
         <div style={{ height: 160 }}>
-            <IonSkeletonText animated style={{ margin: 0, height: '100%' }} />
+            <IonSkeletonText animated={animated} style={{ margin: 0, height: '100%' }} />
         </div>
         <IonCardContent>
-            <IonSkeletonText animated style={{ width: '50%', height: 18 }} />
-            <IonSkeletonText animated style={{ width: '35%', height: 14, marginTop: 6 }} />
+            <IonSkeletonText animated={animated} style={{ width: '50%', height: 18 }} />
+            <IonSkeletonText animated={animated} style={{ width: '35%', height: 14, marginTop: 6 }} />
         </IonCardContent>
     </IonCard>
 );

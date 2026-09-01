@@ -20,6 +20,14 @@
     justify-content: flex-start;
 }
 
+/* Mis Parcelas (ver MiParcelasPage.jsx): con `space-between` el botón
+   "Página siguiente" quedaba pegado al borde derecho, justo bajo los FAB
+   flotantes ("+" y "?") — reportado con captura. Centrado, todo junto. */
+.paginador--centrado {
+    justify-content: center;
+    gap: 4px;
+}
+
 .paginador__conteo {
     font-size: 0.75rem;
     /* Los dígitos ocupan lo mismo: sin esto el conteo baila al cambiar de

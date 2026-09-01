@@ -547,6 +547,43 @@ class _SoloLectura(_AccesoMixin, ModelView):
     can_view_details = True
 
 
+class ProductoCandidatoAdminView(_SoloLectura):
+    """Lo que `descubrir_productos_candidatos` encontró buscando en la web
+    abierta — SOLO LECTURA a propósito, y no por descuido.
+
+    "Aprobar" un candidato no es poner `estado = 'aprobado'`: crea (o
+    actualiza) el producto real Y su enlace de compra, con instantánea de
+    versión y registro de auditoría (ver POST /api/catalogo/candidatos/
+    <id>/aprobar). Un formulario de Flask-Admin editando `estado` a mano
+    saltaría todo eso y dejaría el candidato marcado 'aprobado' sin que
+    nada de lo que ese estado promete haya pasado en realidad — un
+    candidato fantasma.
+
+    Aprobar/descartar se hace desde la app Ionic (`/admin` → Catálogo →
+    Candidatos), a la que también entra el admin — mismo nivel mínimo
+    (investigador) que técnico. Esta vista es para mirar y filtrar rápido
+    sin salir de `/interno`.
+    """
+    column_list = [
+        "tipo_producto", "marca", "modelo", "tienda", "precio_mxn",
+        "en_peninsula", "envia_zona_rural", "producto_relacionado_id",
+        "estado", "encontrado_en",
+    ]
+    column_searchable_list = ["marca", "modelo", "titulo_pagina", "tienda", "url"]
+    column_filters = ["tipo_producto", "estado", "en_peninsula", "envia_zona_rural"]
+    column_default_sort = ("encontrado_en", True)
+    column_labels = {
+        "tipo_producto": "Tipo",
+        "precio_mxn": "Precio (MXN)",
+        "en_peninsula": "¿Península?",
+        "envia_zona_rural": "¿Envía zona rural?",
+        "producto_relacionado_id": "Posible actualización de",
+        "señas_ubicacion": "Señas de ubicación",
+        "consulta_busqueda": "Consulta que lo encontró",
+        "encontrado_en": "Encontrado",
+    }
+
+
 class ParcelaAdminView(_AccesoMixin, ModelView):
     """Parcelas trazadas por los usuarios.
 
@@ -810,7 +847,7 @@ def init_admin_panel(app):
     from app.calculos.modelos_parametro import ParametroIngenieria
     from app.catalogo.models import (
         Bomba, PanelSolar, Controlador, Tuberia, HistorialPrecio,
-        EnlaceProducto, VersionProducto,
+        EnlaceProducto, VersionProducto, ProductoCandidato,
     )
     from app.parcelas.models import (
         Cultivo, MetodoRiego, Parcela, ParcelaCultivo)
@@ -835,6 +872,7 @@ def init_admin_panel(app):
     admin.add_view(TuberiaAdminView(Tuberia, db.session, name="Tuberías y cinta", category="Catálogo"))
     admin.add_view(EnlaceProductoAdminView(EnlaceProducto, db.session, name="Tiendas", category="Catálogo"))
     admin.add_view(HistorialPrecioAdminView(HistorialPrecio, db.session, name="Historial de precios", category="Catálogo"))
+    admin.add_view(ProductoCandidatoAdminView(ProductoCandidato, db.session, name="Candidatos (web)", category="Catálogo"))
 
     # Salir, a la vista. Un admin ya no entra a la app Ionic (App.jsx lo
     # trae aquí antes de montar nada), así que sin este enlace el único

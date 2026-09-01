@@ -21,16 +21,22 @@ ion-tab-button ion-icon {
     font-size: 1.5rem;
 }
 
-/* Texto en negrita: refuerza el peso del texto de la interfaz. */
-.ax-bold ion-label,
-.ax-bold ion-note,
-.ax-bold ion-title,
-.ax-bold ion-card-title,
-.ax-bold ion-card-subtitle,
-.ax-bold ion-select,
-.ax-bold p,
-.ax-bold h1,
-.ax-bold h2,
-.ax-bold h3 {
+/* Texto en negrita: refuerza el peso de TODO el texto de la interfaz, no
+   solo una lista curada de etiquetas — reportado que dejaba fuera botones,
+   ion-item, chips y cualquier texto propio de la app (spans/divs con clase
+   propia) que no fuera exactamente ion-label/ion-note/ion-title/párrafo o
+   encabezado.
+
+   `.ax-bold *` SÍ le llega a los componentes de Ionic pese al Shadow DOM:
+   el texto que se ve dentro de un `<ion-button>`/`<ion-item>`/etc. sigue
+   viviendo en el DOM CLARO (Ionic solo lo POSICIONA con un `<slot>` de su
+   Shadow DOM interno) y hereda estilos de sus ancestros reales en ese DOM
+   claro — que es justo lo que este selector recorre. Por eso un selector
+   amplio basta y no hace falta ir componente por componente con `::part()`.
+
+   `ion-icon` no necesita excluirse: son SVG (rutas `data:image/svg+xml`),
+   `font-weight` no les hace nada. */
+.ax-bold,
+.ax-bold * {
     font-weight: 700 !important;
 }

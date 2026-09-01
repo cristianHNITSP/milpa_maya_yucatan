@@ -1,7 +1,8 @@
 import { useRef, useEffect, useState } from 'react';
 import { IonButton, IonIcon, IonNote, useIonActionSheet } from '@ionic/react';
 import {
-    arrowUndoOutline, checkmarkCircleOutline, closeOutline, gridOutline, moveOutline, warningOutline,
+    arrowUndoOutline, arrowRedoOutline, checkmarkCircleOutline, closeOutline, gridOutline, moveOutline,
+    warningOutline,
 } from 'ionicons/icons';
 import {
     areaPoligonoM2, textoMecates, textoArea, mecatesDe, MECATE_LADO_M, MAX_MECATES_PARCELA,
@@ -31,6 +32,11 @@ import './TrazadoPanel.css';
 // vez de reconstruir esa cuenta a ciegas.
 const TrazadoPanel = ({
     vertices, cerrado, invalido, onDeshacer, onCerrar, onCancelar, onTopeCambia,
+    // Deshacer/Rehacer del trazado — pila de verdad en MapPage.jsx, así que
+    // la visibilidad depende de si hay algo en cada pila, no de
+    // `vertices.length`: cubre también deshacer hasta vacío (Deshacer
+    // desaparece, Rehacer aparece) o mover el trazo (también apila).
+    puedeDeshacer = false, puedeRehacer = false, onRehacer,
     // Mover el trazo YA cerrado (traslación rígida, sin cambiar la forma) —
     // independiente de si se usaron presets de mecates o no, eso vive en el
     // paso de reparto (PintorMecates.jsx) y no tiene ningún cruce con esto.
@@ -233,17 +239,22 @@ const TrazadoPanel = ({
                         Tamaño
                     </IonButton>
                 )}
-                {/* Oculto (no solo deshabilitado) sin nada que deshacer: sin
-                    esquinas todavía, la fila ya tiene "Salir"+"Tamaño"+"Unir
-                    el trazo" — meter un cuarto botón sin ninguna acción
-                    posible era puro peso muerto compitiendo por el mismo
-                    ancho angosto de un teléfono. */}
-                {vertices.length > 0 && (
+                {/* Oculto (no solo deshabilitado) sin nada que deshacer: la
+                    visibilidad sigue a la PILA de MapPage.jsx
+                    (`puedeDeshacer`), no a `vertices.length` — cubre
+                    también el caso de deshacer hasta vacío, donde este
+                    botón tiene que desaparecer aunque Rehacer aparezca.
+                    Solo-icono SIEMPRE (no solo en pantalla angosta,
+                    `.trazado-panel__accion-icono`): con hasta 5 acciones
+                    posibles a la vez (Salir/Deshacer/Rehacer/Mover/
+                    Dimensionar), mantenerlas compactas de forma constante
+                    es más predecible que alternar por ancho de pantalla. */}
+                {puedeDeshacer && (
                     <IonButton
                         fill="clear"
                         size="small"
                         color="medium"
-                        className="trazado-panel__accion-compacta"
+                        className="trazado-panel__accion-icono"
                         // Deshabilitado también mientras se está MOVIENDO: sobre un
                         // trazo ya cerrado, Deshacer quita la última esquina y
                         // REABRE el trazo (ver MapPage.jsx) — si eso disparara a
@@ -254,7 +265,19 @@ const TrazadoPanel = ({
                         aria-label="Deshacer"
                     >
                         <IonIcon slot="start" icon={arrowUndoOutline} />
-                        <span className="trazado-panel__accion-texto">Deshacer</span>
+                    </IonButton>
+                )}
+                {puedeRehacer && (
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        color="medium"
+                        className="trazado-panel__accion-icono"
+                        disabled={moviendo}
+                        onClick={onRehacer}
+                        aria-label="Rehacer"
+                    >
+                        <IonIcon slot="start" icon={arrowRedoOutline} />
                     </IonButton>
                 )}
                 {/* Mover el trazo entero: solo tiene sentido sobre un contorno

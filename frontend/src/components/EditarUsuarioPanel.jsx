@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { forwardRef, useImperativeHandle, useState, useMemo } from 'react';
 import { IonButton, IonInput, IonSelect, IonSelectOption, IonNote, IonIcon } from '@ionic/react';
 import { alertCircle, closeOutline, createOutline } from 'ionicons/icons';
 import './EditarUsuarioPanel.css';
@@ -30,14 +30,14 @@ import { confirmarDescarte } from '../utils/confirmarDescarte';
  * no viaja, así que no dispara la comprobación de duplicado ni queda en
  * auditoría como si hubiera cambiado.
  */
-const EditarUsuarioPanel = ({
+const EditarUsuarioPanel = forwardRef(({
     usuario,
     rolesAsignables,
     puedeAsignarAdmin,
     onGuardar,
     onCerrar,
     error,
-}) => {
+}, ref) => {
     // El formulario nace con los valores de quien se está editando, con un
     // inicializador perezoso — SIN copiar props a estado en un efecto, que es el
     // patrón que React desaconseja (`react-hooks/set-state-in-effect`).
@@ -72,6 +72,14 @@ const EditarUsuarioPanel = ({
         if (hayCambios && !(await confirmarDescarte())) return;
         onCerrar();
     };
+
+    // Le da a quien montó este panel una forma de cerrarlo que SÍ pasa por
+    // el aviso de descartar — reportado: volver a tocar la fila para
+    // cerrarla (AdminResumenPage.jsx::alternarUsuario) cerraba DIRECTO,
+    // saltándose este mismo aviso que si usan la X y "Cerrar" de aquí
+    // adentro. Con esto, ese camino externo puede pedir lo mismo en vez de
+    // tener el suyo propio (y distinto).
+    useImperativeHandle(ref, () => ({ cerrar: cerrarConAviso }));
 
     // MODO LECTURA por defecto, igual que en el catálogo
     // (CatalogoItemPanel.jsx): los campos se ven pero no se tocan hasta dar
@@ -222,6 +230,8 @@ const EditarUsuarioPanel = ({
             </div>
         </div>
     );
-};
+});
+
+EditarUsuarioPanel.displayName = 'EditarUsuarioPanel';
 
 export default EditarUsuarioPanel;

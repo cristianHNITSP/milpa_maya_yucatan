@@ -1158,3 +1158,118 @@ def restaurar_version(tipo_producto: str, producto, version: "VersionProducto",
         if campo.endswith("_at") or campo.endswith("_en"):
             continue
         setattr(producto, campo, valor)
+
+
+# ─────────────────────────────────────────────────────────────
+# catalogo.producto_candidato
+# ─────────────────────────────────────────────────────────────
+#
+# Lo que `descubrir_productos_candidatos` (app/tasks.py) encuentra buscando
+# en la web abierta (ddgs) por especificación — NO es lo mismo que
+# `EnlaceProducto`, que es una tienda MÁS para un producto que YA está en
+# el catálogo. Un candidato puede no corresponder a ningún producto
+# existente: puede ser un modelo nuevo que nadie había registrado.
+#
+# Se queda en 'pendiente' hasta que alguien lo revise — nunca se promueve
+# solo a Bomba/PanelSolar/Controlador. Los datos de este catálogo alimentan
+# el motor de dimensionamiento (app/calculos), que le dice a una persona
+# real cuánta bomba y cuántos paneles necesita para su parcela: una
+# especificación mal leída de una página ahí no es un dato de catálogo
+# equivocado, es un sistema mal dimensionado en tierra. Lo que raspa un bot
+# necesita ojos humanos antes de contar como catálogo de verdad.
+class ProductoCandidato(db.Model):
+    __tablename__ = "producto_candidato"
+    __table_args__ = (
+        db.CheckConstraint(
+            "tipo_producto IN ('bomba','panel_solar','controlador','tuberia')",
+            name="ck_producto_candidato_tipo_producto",
+        ),
+        db.CheckConstraint(
+            "estado IN ('pendiente','aprobado','descartado')",
+            name="ck_producto_candidato_estado",
+        ),
+        # La misma URL para el mismo tipo de producto no se vuelve a
+        # insertar en cada corrida — se actualiza (ver upsert en
+        # descubrir_productos_candidatos). Sin esto cada corrida mensual
+        # duplicaría todo lo que ya se había encontrado y no se había
+        # revisado todavía.
+        db.UniqueConstraint("tipo_producto", "url", name="uq_producto_candidato_url"),
+        db.Index("ix_producto_candidato_estado", "estado"),
+        {"schema": "catalogo"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    tipo_producto = db.Column(db.String(20), nullable=False)
+    # Texto tal cual salió de la búsqueda/página — no se fuerza a los
+    # campos exactos de Bomba/PanelSolar/Controlador porque en este punto
+    # todavía no se sabe si es un modelo real ni si sus specs son
+    # correctas; eso lo decide quien revisa.
+    marca = db.Column(db.String(120), nullable=True)
+    modelo = db.Column(db.String(200), nullable=True)
+    titulo_pagina = db.Column(db.String(300), nullable=True)
+    # Specs sueltas que sí se pudieron leer del título/cuerpo de la
+    # búsqueda (potencia, voltaje...) — libres a propósito, JSONB y no
+    # columnas: varían por tipo_producto y no hay forma fiable de
+    # parsearlas todas desde una página ajena.
+    specs_detectadas = db.Column(JSONB, nullable=True)
+    tienda = db.Column(db.String(200), nullable=True)
+    url = db.Column(db.String(500), nullable=False)
+    precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+    # Si `descubrir_productos_candidatos` reconoció marca+modelo contra un
+    # producto YA existente del mismo tipo, va aquí — no hay FK real
+    # (mismo motivo que tipo_producto/producto_id en EnlaceProducto: la
+    # tabla destino cambia según `tipo_producto`, y una sola columna no
+    # puede apuntar a tres tablas distintas). NULL = de verdad parece un
+    # producto nuevo, no visto antes.
+    #
+    # Es la diferencia entre lo que el técnico ve como "esto ACTUALIZA la
+    # ficha de la Bomba #12" (con lo que cambiaría, para comparar antes de
+    # aprobar) contra "esto sería un producto NUEVO en el catálogo" — dos
+    # decisiones distintas que no deberían verse igual en la revisión.
+    producto_relacionado_id = db.Column(db.Integer, nullable=True)
+    # Lo que se pudo inferir de dónde despacha esta tienda — ver
+    # `app/scraping/busqueda_abierta.py::clasificar_ubicacion`. Ninguno de
+    # los dos es un hecho comprobado, es lo que el texto de la página deja
+    # entender; por eso el candidato de todas formas espera revisión.
+    en_peninsula = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+    envia_zona_rural = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+    señas_ubicacion = db.Column(db.String(300), nullable=True)
+    consulta_busqueda = db.Column(db.String(200), nullable=True)
+    estado = db.Column(db.String(20), nullable=False, default="pendiente", server_default="pendiente")
+    revisado_por = db.Column(db.Integer, nullable=True)
+    revisado_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    nota_revision = db.Column(db.String(300), nullable=True)
+    encontrado_en = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    actualizado_en = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "tipo_producto": self.tipo_producto,
+            "marca": self.marca,
+            "modelo": self.modelo,
+            "titulo_pagina": self.titulo_pagina,
+            "specs_detectadas": self.specs_detectadas,
+            "tienda": self.tienda,
+            "url": self.url,
+            "precio_mxn": float(self.precio_mxn) if self.precio_mxn is not None else None,
+            "producto_relacionado_id": self.producto_relacionado_id,
+            "en_peninsula": self.en_peninsula,
+            "envia_zona_rural": self.envia_zona_rural,
+            "señas_ubicacion": self.señas_ubicacion,
+            "consulta_busqueda": self.consulta_busqueda,
+            "estado": self.estado,
+            "nota_revision": self.nota_revision,
+            "encontrado_en": self.encontrado_en.isoformat() if self.encontrado_en else None,
+            "actualizado_en": self.actualizado_en.isoformat() if self.actualizado_en else None,
+        }
+
+    def __repr__(self):
+        return f"<ProductoCandidato {self.tipo_producto} '{self.modelo}' ({self.estado})>"

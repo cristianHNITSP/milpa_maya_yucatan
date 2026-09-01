@@ -5,6 +5,7 @@ Incluye el proceso ETL de actualización climática optimizado y escalable.
 
 import os
 import logging
+import re
 import time
 from celery import Celery, group, chord
 from celery.schedules import crontab
@@ -1020,6 +1021,16 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=0, hour=6, day_of_week=0),
         "kwargs": {"solo_sin_enlaces": False},
     },
+    # Mensual y no semanal como la de arriba: esta busca en TODA la web
+    # (ddgs), no solo en las tiendas ya conocidas — más lenta y más ruido
+    # que filtrar. Un modelo nuevo de bomba/panel/controlador no aparece
+    # en el mercado todas las semanas. Día 1, 07:00 — después de la
+    # actualización climática (00:00, el mismo día) para no competir por
+    # los 2 vCPU del servidor con ella a la vez.
+    "descubrimiento-candidatos-mensual": {
+        "task": "descubrir_productos_candidatos",
+        "schedule": crontab(minute=0, hour=7, day_of_month="1"),
+    },
     # Cada cinco minutos: la mitad del plazo que considera colgado un
     # documento, para que ninguno espere mucho más de ese plazo. Es barata
     # —una consulta indexada por estado que casi siempre devuelve cero— y lo
@@ -1208,6 +1219,190 @@ def _señas_de_tuberia(t) -> list[str]:
     if t.clase_presion:
         señas.append(t.clase_presion)
     return señas
+
+
+@celery_app.task(name="descubrir_productos_candidatos")
+def descubrir_productos_candidatos():
+    """Busca en la web ABIERTA (no solo las tiendas conocidas) productos
+    que ni siquiera están en el catálogo todavía — bombas/paneles/
+    controladores que nadie había registrado, por categoría y ubicación
+    (Península de Yucatán, o fuera de ella si declara envíos amplios/zona
+    rural). Ver app/scraping/busqueda_abierta.py para el cómo y el porqué
+    de no meterlos directo al catálogo real.
+
+    Distinta de `buscar_tiendas_catalogo`: esa verifica tiendas para
+    productos que YA existen en Bomba/PanelSolar/Controlador; esta
+    descubre productos que podrían no existir todavía — pero SI reconoce
+    marca+modelo de un producto que ya está en el catálogo, no lo trata
+    como "nuevo": lo enlaza (`producto_relacionado_id`) para que la
+    revisión sea "¿actualizo la ficha de esto?" y no "¿doy de alta un
+    duplicado?".
+    """
+    from app.catalogo.models import (
+        Bomba, Controlador, EnlaceProducto, PanelSolar, ProductoCandidato, Tuberia, enlaces_de,
+    )
+    from app.scraping.busqueda_abierta import CONSULTAS_POR_TIPO, buscar_candidatos
+    from app.scraping.tiendas import _normalizar
+
+    MODELOS_POR_TIPO = {
+        "bomba": Bomba, "panel_solar": PanelSolar, "controlador": Controlador, "tuberia": Tuberia,
+    }
+
+    def _producto_relacionado(tipo_producto: str, candidato: dict) -> int | None:
+        """¿El título de la página menciona el modelo de un producto que
+        ya está en el catálogo? Coincidencia de TEXTO, no de significado
+        — es una seña para el técnico, no un veredicto: sigue quedando en
+        'pendiente' de todas formas."""
+        texto = _normalizar(
+            f"{candidato.get('titulo_pagina') or ''} {candidato.get('modelo') or ''}"
+        )
+        if not texto:
+            return None
+        Modelo = MODELOS_POR_TIPO.get(tipo_producto)
+        if Modelo is None:
+            return None
+        for producto in Modelo.query.filter(Modelo.deleted_at.is_(None)).all():
+            modelo_norm = _normalizar(producto.modelo or "")
+            # Mínimo 4 caracteres: por debajo de eso cualquier modelo
+            # corto ("V80", "S4") aparecería dentro de textos que no
+            # tienen nada que ver, y el "posible duplicado" dejaría de
+            # significar algo.
+            if len(modelo_norm) >= 4 and modelo_norm in texto:
+                return producto.id
+        return None
+
+    app = create_app()
+    with app.app_context():
+        nuevos = 0
+        actualizados = 0
+        omitidos_conocidos = 0
+
+        for tipo_producto in CONSULTAS_POR_TIPO:
+            for candidato in buscar_candidatos(tipo_producto):
+                url = candidato["url"]
+
+                # Ya es un enlace de un producto que SÍ está en el
+                # catálogo — no es un candidato nuevo, es justo lo que
+                # `buscar_tiendas_catalogo` ya mantiene al día.
+                if EnlaceProducto.query.filter_by(url=url).first():
+                    omitidos_conocidos += 1
+                    continue
+
+                candidato["producto_relacionado_id"] = _producto_relacionado(
+                    tipo_producto, candidato,
+                )
+
+                existente = ProductoCandidato.query.filter_by(
+                    tipo_producto=tipo_producto, url=url,
+                ).first()
+                if existente:
+                    # No se toca uno ya revisado ('aprobado'/'descartado')
+                    # con datos nuevos de la misma URL — quien lo revisó
+                    # ya se quedó con lo que necesitaba, y reabrir su
+                    # estado a 'pendiente' solo por una nueva pasada del
+                    # bot desharía esa revisión.
+                    if existente.estado != "pendiente":
+                        continue
+                    for campo in ("marca", "modelo", "titulo_pagina", "specs_detectadas",
+                                  "tienda", "precio_mxn", "producto_relacionado_id",
+                                  "en_peninsula", "envia_zona_rural", "señas_ubicacion",
+                                  "consulta_busqueda"):
+                        setattr(existente, campo, candidato.get(campo))
+                    actualizados += 1
+                    continue
+
+                db.session.add(ProductoCandidato(tipo_producto=tipo_producto, **candidato))
+                nuevos += 1
+
+            db.session.commit()
+
+        # ── Segunda pasada: fichas técnicas que faltan ──────────────────
+        # Distinto de lo de arriba: aquí no se busca un producto NUEVO, se
+        # completa un dato que falta de uno que YA se sabe que existe. No
+        # importa de qué sitio salga el PDF —fabricante, distribuidor, un
+        # foro— solo tenerlo (ver buscar_ficha_tecnica). Se ofrece como el
+        # MISMO tipo de candidato (con `producto_relacionado_id` puesto),
+        # así que pasa por la misma revisión del técnico, no por un
+        # camino aparte.
+        fichas_encontradas = 0
+        from app.scraping.busqueda_abierta import buscar_ficha_tecnica
+        for tipo_producto, Modelo in MODELOS_POR_TIPO.items():
+            sin_ficha = Modelo.query.filter(
+                Modelo.deleted_at.is_(None),
+                Modelo.descontinuado.is_(False),
+                Modelo.ficha_tecnica_url.is_(None),
+            ).all()
+            for producto in sin_ficha:
+                hallazgo = buscar_ficha_tecnica(producto.marca, producto.modelo, tipo_producto)
+                if not hallazgo:
+                    continue
+                url = hallazgo["url"]
+                # Misma clave única (tipo_producto, url) que el resto —
+                # si la propia ficha ya se había sugerido antes (para
+                # OTRO producto, o en una corrida anterior sin resolver),
+                # no se duplica.
+                if ProductoCandidato.query.filter_by(tipo_producto=tipo_producto, url=url).first():
+                    continue
+                # `ficha_tecnica_url` SIEMPRE va (es lo mínimo que se
+                # encontró); lo que `hallazgo["specs"]` haya podido leer
+                # de adentro se suma — así el técnico ve la URL Y, si se
+                # pudo, la potencia/carga/etc. ya rellenas, no solo el link.
+                db.session.add(ProductoCandidato(
+                    tipo_producto=tipo_producto,
+                    marca=producto.marca,
+                    modelo=producto.modelo,
+                    titulo_pagina=f"Ficha técnica sugerida para {producto.marca or ''} {producto.modelo}".strip(),
+                    tienda=re.sub(r"^https?://(www\.)?", "", url).split("/")[0],
+                    url=url,
+                    producto_relacionado_id=producto.id,
+                    specs_detectadas={"ficha_tecnica_url": url, **hallazgo["specs"]},
+                    consulta_busqueda="ficha técnica",
+                ))
+                fichas_encontradas += 1
+            db.session.commit()
+
+        # ── Tercera pasada: más tiendas para productos que YA existen ───
+        # `buscar_tiendas_catalogo` ya hace esto, pero solo contra
+        # `tiendas.py::TIENDAS` (una lista fija) — aquí es la web abierta,
+        # así que cubre tiendas que esa lista no tiene motivo para
+        # conocer. Dirigido por producto (marca+modelo exactos), no por
+        # categoría — es la diferencia con la primera pasada de arriba.
+        #
+        # Priorizados los que MENOS tiendas tienen (mismo criterio que
+        # `solo_sin_enlaces` de buscar_tiendas_catalogo: un producto con
+        # una sola tienda no tiene con qué comparar precio) y acotado a
+        # LIMITE_POR_TIPO productos por tipo — no todo el catálogo en una
+        # sola corrida, mismo motivo de siempre: el servidor tiene 2 vCPU.
+        tiendas_encontradas = 0
+        from app.scraping.busqueda_abierta import buscar_mas_tiendas
+        for tipo_producto, Modelo in MODELOS_POR_TIPO.items():
+            productos = (Modelo.query
+                        .filter(Modelo.deleted_at.is_(None), Modelo.descontinuado.is_(False))
+                        .all())
+            # Ordenados por cuántos enlaces YA tienen (los que tienen
+            # menos, primero) — se calcula en Python y no en SQL: son
+            # pocos productos por tipo (decenas, no miles) y hacerlo aquí
+            # evita un JOIN/subconsulta más solo para ordenar.
+            productos.sort(key=lambda p: len(enlaces_de(tipo_producto, p.id)))
+            for producto in productos[:LIMITE_POR_TIPO]:
+                for candidato in buscar_mas_tiendas(producto.marca, producto.modelo, tipo_producto):
+                    url = candidato["url"]
+                    if EnlaceProducto.query.filter_by(url=url).first():
+                        continue
+                    if ProductoCandidato.query.filter_by(tipo_producto=tipo_producto, url=url).first():
+                        continue
+                    candidato["producto_relacionado_id"] = producto.id
+                    db.session.add(ProductoCandidato(tipo_producto=tipo_producto, **candidato))
+                    tiendas_encontradas += 1
+            db.session.commit()
+
+        logger.info(
+            "Descubrimiento de candidatos: %d nuevos, %d actualizados, %d ya en catálogo, "
+            "%d fichas técnicas sugeridas, %d tiendas nuevas sugeridas",
+            nuevos, actualizados, omitidos_conocidos, fichas_encontradas, tiendas_encontradas,
+        )
+        return {"nuevos": nuevos, "actualizados": actualizados, "fichas_encontradas": fichas_encontradas,
+                "tiendas_encontradas": tiendas_encontradas, "omitidos_conocidos": omitidos_conocidos}
 
 
 @celery_app.task(name="buscar_tiendas_catalogo")

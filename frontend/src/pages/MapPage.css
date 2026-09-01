@@ -96,6 +96,14 @@
    para que se sienta parte de la misma familia visual. */
 .denue-cargando-chip {
     position: absolute;
+    /* Este `top` fijo es solo el ARRANQUE — antes de que
+       CoordinateChips.jsx mida su propio borde inferior (ResizeObserver,
+       ver `onBordeCambia` en MapPage.jsx) y lo pise con un `style` en
+       línea. Sin el pisado, un desplazamiento fijo se desincroniza en
+       cuanto la fila de chips cambia de alto (con/sin `readout`, texto que
+       envuelve distinto) y el chip terminaba montado encima de ella
+       (reportado con captura). En móvil no hace falta: ahí este chip vive
+       en el PIE, ver la regla de más abajo, lejos de los chips. */
     top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
     /* Centrado por CAJA, no con `translateX(-50%)` (§1.4): anclado a los dos
        lados con ancho ajustado al contenido, el margen automático lo centra

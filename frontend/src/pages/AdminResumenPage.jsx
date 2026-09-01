@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ListaVacia from '../components/ListaVacia';
 import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
 import { AMBITOS, leerAccion, TONO_CHIP } from './data/auditoria.data';
@@ -21,7 +21,6 @@ import {
     IonBadge,
     IonButton,
     IonButtons,
-    IonAlert,
     IonCheckbox,
     useIonActionSheet,
     IonToolbar,
@@ -55,6 +54,8 @@ import {
     eyeOffOutline,
     storefrontOutline,
     checkmarkDoneOutline,
+    searchOutline,
+    closeOutline,
 } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
@@ -69,10 +70,12 @@ import { avisarResultadoMasivo } from '../utils/accionMasiva';
 import { BarrasCategoria, Dona, Tendencia, Dispersion, EsqueletoGrafica } from '../components/graficas/Graficas';
 import { ROLES, ROLES_ASIGNABLES } from './data/perfil.data';
 import EditarUsuarioPanel from '../components/EditarUsuarioPanel';
+import NuevoUsuarioPanel from '../components/NuevoUsuarioPanel';
 import { RECURSOS_CATALOGO, recursosDe, primerRecursoDe } from './data/catalogoCampos.data';
 import { retrasoEntrada } from '../utils/entradaEscalonada';
 import PanelDeSegmento from '../components/PanelDeSegmento';
 import CatalogoItemPanel from '../components/CatalogoItemPanel';
+import CandidatosPanel from '../components/CandidatosPanel';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
 import EnlacesProducto from '../components/EnlacesProducto';
@@ -314,15 +317,28 @@ const AdminResumenPage = () => {
     // registros exige verlos a la vez. Con un id, abrir uno cerraba el otro y
     // había que ir y volver recordando de memoria lo que decía el primero.
     const [editando, setEditando] = useState(() => new Set());
+    // Un EditarUsuarioPanel por fila abierta — para poder pedirle a CADA
+    // uno que se cierre por su cuenta (con su propio aviso de descartar),
+    // no solo apagar la fila desde aquí a ciegas. Ver el `ref` en el JSX
+    // más abajo y el useImperativeHandle de EditarUsuarioPanel.jsx.
+    const panelesUsuarioRef = useRef(new Map());
     // Alternar, no abrir: volver a tocar la fila cierra su panel. Lo contrario
     // obligaba a bajar hasta el final del formulario para dar a "Cerrar", que
     // en una ficha larga son varias pantallas de scroll.
-    const alternarUsuario = (id) => setEditando((prev) => {
-        const siguiente = new Set(prev);
-        if (siguiente.has(id)) siguiente.delete(id);
-        else siguiente.add(id);
-        return siguiente;
-    });
+    //
+    // Cerrar por AQUÍ (re-tocar una fila ya abierta) pasaba por encima del
+    // panel — apagaba la fila directo, sin el aviso de "¿descartar
+    // cambios?" que sí dan la X y "Cerrar" de adentro. Reportado tal cual.
+    // Ahora, si la fila YA está abierta, se delega el cierre al panel
+    // mismo (que decide si hace falta preguntar); solo abrir de cero sigue
+    // siendo directo, porque abrir nunca pierde nada.
+    const alternarUsuario = (id) => {
+        if (editando.has(id)) {
+            panelesUsuarioRef.current.get(id)?.cerrar();
+            return;
+        }
+        setEditando((prev) => new Set(prev).add(id));
+    };
     const cerrarUsuario = (id) => setEditando((prev) => {
         const siguiente = new Set(prev);
         siguiente.delete(id);
@@ -338,6 +354,9 @@ const AdminResumenPage = () => {
     // el servidor le va a rechazar de todos modos.
     const esAdminReal = rol === 'admin';
     const [mostrarAlta, setMostrarAlta] = useState(false);
+    // Mismo motivo que altaPanelRef (Catálogo, más abajo): que "Dar de
+    // alta" pueda cerrar pasando por el aviso de descartar cambios.
+    const altaUsuarioPanelRef = useRef(null);
     const [segmento, setSegmento] = useState('operacion');
     // ¿Se está VIENDO esta pantalla? Ionic mantiene montadas las páginas de
     // las otras pestañas, así que sin esto el panel pedía sus estadísticas y
@@ -474,13 +493,24 @@ const AdminResumenPage = () => {
         return () => { vivo = false; };
     }, [visible, segmento, ambitoAuditoria, paginaAuditoria]);
     const [altaCatalogoAbierta, setAltaCatalogoAbierta] = useState(false);
+    // Para que el botón "Nuevo" pueda cerrar el panel PASANDO por su aviso
+    // de descartar cambios (ver CatalogoItemPanel.jsx::useImperativeHandle)
+    // — sin esto, el botón solo podía apagar `altaCatalogoAbierta` a ciegas,
+    // sin enterarse de si había algo sin guardar adentro.
+    const altaPanelRef = useRef(null);
     const [itemsCatalogoAbiertos, setItemsCatalogoAbiertos] = useState(() => new Set());
-    const alternarItemCatalogo = (id) => setItemsCatalogoAbiertos((prev) => {
-        const siguiente = new Set(prev);
-        if (siguiente.has(id)) siguiente.delete(id);
-        else siguiente.add(id);
-        return siguiente;
-    });
+    // Un CatalogoItemPanel por fila abierta — mismo motivo que
+    // panelesUsuarioRef más arriba: re-tocar la fila para cerrarla se
+    // saltaba el aviso de descartar cambios que sí dan la X y "Cerrar" de
+    // adentro del panel. Reportado tal cual.
+    const panelesCatalogoRef = useRef(new Map());
+    const alternarItemCatalogo = (id) => {
+        if (itemsCatalogoAbiertos.has(id)) {
+            panelesCatalogoRef.current.get(id)?.cerrar();
+            return;
+        }
+        setItemsCatalogoAbiertos((prev) => new Set(prev).add(id));
+    };
     const cerrarItemCatalogo = (id) => setItemsCatalogoAbiertos((prev) => {
         const siguiente = new Set(prev);
         siguiente.delete(id);
@@ -508,6 +538,11 @@ const AdminResumenPage = () => {
             ? [
                 { value: 'usuarios', label: 'Usuarios', icon: peopleOutline },
                 { value: 'catalogo', label: 'Catálogo', icon: cubeOutline },
+                // Candidatos: lo que la búsqueda en la web abierta encontró
+                // (descubrir_productos_candidatos, app/tasks.py), pendiente
+                // de que admin o técnico lo revise — mismo nivel que el
+                // resto del catálogo, así que entra aquí también.
+                { value: 'candidatos', label: 'Candidatos', icon: searchOutline },
                 // Agronomía SEPARADA del catálogo. Vivía dentro como dos
                 // píldoras más, y no es lo mismo: el catálogo son productos que
                 // se compran y esto son los parámetros del cálculo (Kc de cada
@@ -909,13 +944,18 @@ const AdminResumenPage = () => {
         });
     };
 
-    // Alta de un usuario nuevo desde el prompt. El rol es texto libre en el
-    // IonAlert (no soporta un select validado) — se normaliza contra los
-    // roles reales antes de mandar, con el mismo fallback de antes si no
-    // calza con ninguno.
+    // Alta de un usuario nuevo desde NuevoUsuarioPanel.jsx. El rol ya llega
+    // validado (es un IonSelect sobre ROLES_ASIGNABLES, no texto libre como
+    // en el IonAlert de antes) — se vuelve a normalizar de todas formas
+    // como red de seguridad, con el mismo fallback a 'agricultor' de antes.
+    // Devuelve la promesa (antes no la devolvía: NuevoUsuarioPanel.jsx
+    // necesita poder `await`-arla para saber si limpiar el formulario o
+    // dejar lo escrito — con el IonAlert anterior nadie esperaba nada,
+    // el propio Alert se cerraba solo al tocar el botón sin importar el
+    // resultado.
     const altaUsuario = ({ nombre, apellidoPaterno, apellidoMaterno, email, password, rol }) => {
         const nombreLimpio = (nombre || '').trim();
-        if (!nombreLimpio) return;
+        if (!nombreLimpio) return Promise.resolve();
         const rolLimpio = ROLES_ASIGNABLES.includes((rol || '').trim().toLowerCase())
             ? rol.trim().toLowerCase()
             : 'agricultor';
@@ -924,10 +964,10 @@ const AdminResumenPage = () => {
         // mensaje al instante sin ir y volver al servidor.
         if (rolLimpio === 'admin' && !esAdminReal) {
             setErrorAlta('Solo un administrador puede dar de alta a otro administrador.');
-            return;
+            return Promise.reject(new Error('rol no permitido'));
         }
         setErrorAlta(null);
-        apiFetch('/api/auth/admin/usuarios', {
+        return apiFetch('/api/auth/admin/usuarios', {
             method: 'POST',
             body: JSON.stringify({
                 nombre: nombreLimpio,
@@ -938,11 +978,16 @@ const AdminResumenPage = () => {
                 rol: rolLimpio,
             }),
         })
-            .then(() => cargarUsuarios())
+            .then(() => {
+                cargarUsuarios();
+                setMostrarAlta(false);
+                avisoOk('Usuario dado de alta.');
+            })
             .catch((err) => {
                 setErrorAlta(err.status === 409
                     ? 'Ese correo ya tiene una cuenta.'
                     : (err.data?.detalle && Object.values(err.data.detalle)[0]?.[0]) || 'No se pudo dar de alta.');
+                throw err;
             });
     };
 
@@ -1331,16 +1376,41 @@ const AdminResumenPage = () => {
                                     <IonIcon slot="start" icon={eyeOffOutline} />
                                     Eliminados
                                 </IonButton>
-                                <IonButton onClick={() => setMostrarAlta(true)}>
-                                    <IonIcon slot="start" icon={personAddOutline} />
-                                    Dar de alta
+                                {/* Cambia de contexto al abrirse, mismo criterio que
+                                    "Nuevo" en Catálogo: "Dar de alta" pasa a "Cerrar",
+                                    y las dos formas de cerrar (este botón y "Cancelar"
+                                    dentro del panel) pasan por el mismo aviso de
+                                    descartar cambios. */}
+                                <IonButton
+                                    onClick={(e) => {
+                                        if (mostrarAlta) { altaUsuarioPanelRef.current?.cerrar(); return; }
+                                        setMostrarAlta(true);
+                                        // Sobre el propio botón, no sobre el panel: es
+                                        // un DOM ya pintado en el momento del clic (un
+                                        // gesto real del usuario), así que no hay
+                                        // temporización que adivinar — nada de efectos
+                                        // ni refs al hijo, que fue justo donde fallaron
+                                        // los intentos anteriores.
+                                        e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                    }}
+                                >
+                                    <IonIcon slot="start" icon={mostrarAlta ? closeOutline : personAddOutline} />
+                                    {mostrarAlta ? 'Cerrar' : 'Dar de alta'}
                                 </IonButton>
                             </IonListHeader>
-                            {errorAlta && (
-                                <IonItem lines="full">
-                                    <IonNote color="danger">{errorAlta}</IonNote>
-                                </IonItem>
-                            )}
+                            {/* Junto al botón que lo abre, no al final del listado
+                                (reportado: "en usuario ahí sí es un modal culero,
+                                usa el panel") — mismo acordeón que EditarUsuarioPanel,
+                                ya no el IonAlert de antes. */}
+                            <NuevoUsuarioPanel
+                                ref={altaUsuarioPanelRef}
+                                abierto={mostrarAlta}
+                                rolesAsignables={ROLES_ASIGNABLES}
+                                puedeAsignarAdmin={esAdminReal}
+                                onGuardar={altaUsuario}
+                                onCerrar={() => setMostrarAlta(false)}
+                                error={errorAlta}
+                            />
                             <IonItem lines="full">
                                 {/* Sin separadores decorativos (§3): cada dato es su
                                     propio chip, con el número en mono. */}
@@ -1374,10 +1444,17 @@ const AdminResumenPage = () => {
                                         // hay nada que tocar.
                                         button={!esUnoMismo && !fueraDeAlcance}
                                         detail={false}
-                                        onClick={() => {
+                                        onClick={(e) => {
                                             if (esUnoMismo || fueraDeAlcance) return;
                                             setErrorAlta(null);
+                                            // Se lleva a la FILA, no al panel que se
+                                            // despliega debajo — la fila ya tiene su
+                                            // tamaño final en este mismo clic, así que
+                                            // no depende de que el panel termine de
+                                            // animarse para medir bien.
+                                            const abriendo = !editando.has(u.id);
                                             alternarUsuario(u.id);
+                                            if (abriendo) e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                         }}
                                     >
                                         {!esUnoMismo && !fueraDeAlcance && (
@@ -1461,6 +1538,10 @@ const AdminResumenPage = () => {
                                         con los valores de quien tocaste. */}
                                     <EditarUsuarioPanel
                                         key={`panel-${u.id}-${editando.has(u.id) ? 'abierto' : 'cerrado'}`}
+                                        ref={(el) => {
+                                            if (el) panelesUsuarioRef.current.set(u.id, el);
+                                            else panelesUsuarioRef.current.delete(u.id);
+                                        }}
                                         usuario={editando.has(u.id) ? u : null}
                                         rolesAsignables={ROLES_ASIGNABLES}
                                         puedeAsignarAdmin={esAdminReal}
@@ -1570,12 +1651,57 @@ const AdminResumenPage = () => {
                                         </IonButton>
                                     )}
                                     {!verEliminadosCatalogo && sePuedeCrear(catalogoRecurso) && (
-                                        <IonButton onClick={() => setAltaCatalogoAbierta(true)}>
-                                            <IonIcon slot="start" icon={addOutline} />
-                                            Nuevo
+                                        // Cambia de contexto al abrirse: "Nuevo" pasa
+                                        // a "Cerrar", y cerrar por aquí pasa por el
+                                        // MISMO aviso de descartar cambios que la X y
+                                        // "Cancelar" de adentro del panel (ver
+                                        // CatalogoItemPanel.jsx::useImperativeHandle)
+                                        // — dos caminos para cerrar, un solo criterio.
+                                        <IonButton
+                                            onClick={(e) => {
+                                                if (altaCatalogoAbierta) { altaPanelRef.current?.cerrar(); return; }
+                                                setAltaCatalogoAbierta(true);
+                                                // Sobre el botón mismo — ver el mismo
+                                                // comentario en el de Usuarios más arriba.
+                                                e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                            }}
+                                        >
+                                            <IonIcon slot="start" icon={altaCatalogoAbierta ? closeOutline : addOutline} />
+                                            {altaCatalogoAbierta ? 'Cerrar' : 'Nuevo'}
                                         </IonButton>
                                     )}
                                 </IonListHeader>
+                                {/* Junto al botón que lo abre, no al final del
+                                    listado — reportado: "las otras secciones
+                                    [a diferencia de Usuarios] abren hasta bien
+                                    abajo, no abajo del botón". Antes vivía al
+                                    final (para "adelantar" dónde iba a aparecer
+                                    el ítem nuevo), pero con una lista larga eso
+                                    era abrir un formulario fuera de la pantalla. */}
+                                {!verEliminadosCatalogo && sePuedeCrear(catalogoRecurso) && (
+                                    <CatalogoItemPanel
+                                        // Sin el sufijo abierto/cerrado que traía
+                                        // antes: cambiar el key en cada apertura
+                                        // REMONTABA el panel entero (nodo nuevo, sin
+                                        // "antes" del que animar) — la transición
+                                        // CSS de abrir/cerrar no se veía nunca.
+                                        // CatalogoItemPanel.jsx ya resetea el
+                                        // formulario a mano al cerrar/guardar, así
+                                        // que no hace falta el remonte para partir
+                                        // limpio la próxima vez.
+                                        key={`alta-${recursoActivo}`}
+                                        ref={altaPanelRef}
+                                        abierto={altaCatalogoAbierta}
+                                        titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
+                                        // Solo el alta de Parámetros pide más campos que su
+                                        // edición (clave/escenario/unidad, la identidad que
+                                        // nace aquí) — ver catalogoCampos.data.js.
+                                        campos={RECURSOS_CATALOGO[recursoActivo].camposAlta ?? RECURSOS_CATALOGO[recursoActivo].campos}
+                                        item={null}
+                                        onGuardar={(datos) => guardarItemCatalogo(datos, null)}
+                                        onCerrar={() => setAltaCatalogoAbierta(false)}
+                                    />
+                                )}
                                 {catalogoItems.length === 0 && (
                                     <IonItem lines="none">
                                         <IonNote>
@@ -1591,9 +1717,15 @@ const AdminResumenPage = () => {
                                         lines={i === catalogoItems.length - 1 ? 'none' : 'full'}
                                         button={!verEliminadosCatalogo}
                                         detail={false}
-                                        onClick={() => {
+                                        onClick={(e) => {
                                             if (verEliminadosCatalogo) return;
+                                            // Se lleva a la FILA, no al panel que se
+                                            // despliega debajo — mismo motivo que en
+                                            // Usuarios: la fila ya tiene su tamaño
+                                            // final en este clic.
+                                            const abriendo = !itemsCatalogoAbiertos.has(item.id);
                                             alternarItemCatalogo(item.id);
+                                            if (abriendo) e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                         }}
                                     >
                                         <IonCheckbox
@@ -1709,7 +1841,14 @@ const AdminResumenPage = () => {
                                         modal y tapaba el listado para editar una de
                                         sus filas. */}
                                     <CatalogoItemPanel
-                                        key={`cat-${recursoActivo}-${item.id}-${itemsCatalogoAbiertos.has(item.id) ? 'abierto' : 'cerrado'}`}
+                                        // Mismo motivo que el panel de alta más
+                                        // arriba: sin el sufijo abierto/cerrado, para
+                                        // que la animación de abrir/cerrar sí se vea.
+                                        key={`cat-${recursoActivo}-${item.id}`}
+                                        ref={(el) => {
+                                            if (el) panelesCatalogoRef.current.set(item.id, el);
+                                            else panelesCatalogoRef.current.delete(item.id);
+                                        }}
                                         abierto={itemsCatalogoAbiertos.has(item.id)}
                                         titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
                                         campos={RECURSOS_CATALOGO[recursoActivo].campos}
@@ -1756,27 +1895,15 @@ const AdminResumenPage = () => {
                                 }]}
                             />
                         )}
-
-                        {/* Panel de ALTA. El de edición va dentro de la lista,
-                            bajo la fila que se está editando (más arriba): un
-                            formulario de edición tiene que abrirse donde está el
-                            dato, no en una capa encima. El alta no tiene fila
-                            propia todavía, así que se despliega al final del
-                            listado, que es donde aparecerá el ítem nuevo. */}
-                        <CatalogoItemPanel
-                            key={`alta-${recursoActivo}-${altaCatalogoAbierta ? 'abierto' : 'cerrado'}`}
-                            abierto={altaCatalogoAbierta}
-                            titulo={RECURSOS_CATALOGO[recursoActivo].titulo}
-                            // Solo el alta de Parámetros pide más campos que su
-                            // edición (clave/escenario/unidad, la identidad que
-                            // nace aquí) — ver catalogoCampos.data.js.
-                            campos={RECURSOS_CATALOGO[recursoActivo].camposAlta ?? RECURSOS_CATALOGO[recursoActivo].campos}
-                            item={null}
-                            onGuardar={(datos) => guardarItemCatalogo(datos, null)}
-                            onCerrar={() => setAltaCatalogoAbierta(false)}
-                        />
                     </>
                 )}
+
+                {/* Candidatos — lo que la búsqueda en la web abierta encontró,
+                    pendiente de revisión. Panel autocontenido (carga y estado
+                    propios) y no parte del sistema genérico de recurso/campos
+                    de arriba: su flujo (aprobar/descartar, con dos formas de
+                    aprobar) no es un CRUD como el resto. */}
+                {segmento === 'candidatos' && puedeAdministrar && <CandidatosPanel />}
 
                 {/* Auditoría reciente (solo admin) */}
                 {segmento === 'auditoria' && puedeAdministrar && (
@@ -1927,27 +2054,6 @@ const AdminResumenPage = () => {
                     )
                 )}
             </PanelDeSegmento>
-
-            <IonAlert
-                isOpen={mostrarAlta}
-                onDidDismiss={() => setMostrarAlta(false)}
-                header="Dar de alta usuario"
-                // Mismos topes que el backend (auth/schemas.py) — un IonAlert
-                // no valida nada solo, así que sin `attributes.maxlength` no
-                // había ningún límite hasta que el servidor lo rechazaba.
-                inputs={[
-                    { name: 'nombre', type: 'text', placeholder: 'Nombre', attributes: { maxlength: 150 } },
-                    { name: 'apellidoPaterno', type: 'text', placeholder: 'Apellido paterno', attributes: { maxlength: 100 } },
-                    { name: 'apellidoMaterno', type: 'text', placeholder: 'Apellido materno', attributes: { maxlength: 100 } },
-                    { name: 'email', type: 'email', placeholder: 'Correo', attributes: { maxlength: 254 } },
-                    { name: 'password', type: 'password', placeholder: 'Contraseña (mín. 8 caracteres)', attributes: { maxlength: 128 } },
-                    { name: 'rol', type: 'text', placeholder: 'Rol: admin, tecnico o agricultor', attributes: { maxlength: 50 } },
-                ]}
-                buttons={[
-                    { text: 'Cancelar', role: 'cancel' },
-                    { text: 'Dar de alta', handler: (data) => altaUsuario(data) },
-                ]}
-            />
         </AppLayout>
     );
 };
