@@ -194,6 +194,16 @@
         margin: 0;
         font-size: 0.875rem;
     }
+
+    /* Con un solo método hay una sola frase: la rejilla de dos columnas
+       la dejaría pegada a la izquierda con un hueco vacío al lado, que se
+       lee como un error de maquetado y no como una decisión. Una columna,
+       y topada en ancho para que la línea no crezca sin límite en una
+       pantalla grande (regla de tipografía del sistema: ~65 caracteres). */
+    .dr-pies.dr-pies--solo {
+        grid-template-columns: 1fr;
+        max-width: 34rem;
+    }
 }
 
 @media (min-width: 62rem) {

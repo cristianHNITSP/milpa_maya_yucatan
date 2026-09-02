@@ -48,6 +48,24 @@
  *   frases van en HTML debajo, atadas por el número.
  * · **Los colores salen de tokens**, nunca escritos a mano (§1 del sistema de
  *   diseño), así que funciona en claro, oscuro y alto contraste sin tocarlo.
+ *
+ * ── Cuando la parcela ya tiene UN solo método ───────────────────────────────
+ *
+ * La comparación de arriba tiene sentido mientras se está ELIGIENDO —o si de
+ * verdad hay reparto mixto, un cultivo por aspersión y otro por goteo—. Pero
+ * si toda la parcela ya riega igual, partir la escena a la mitad y dejar la
+ * otra mitad en gris apagado es mostrar la mitad del dibujo por algo que no
+ * existe en esa parcela: no hay ningún goteo que comparar si todo es
+ * aspersión.
+ *
+ * Con `metodo` en `'aspersion'` o `'goteo'` (no `null`), la escena entera se
+ * dibuja con ESE método —mismo trazado, misma matemática, solo que el rango
+ * horizontal es la parcela completa en vez de una mitad—, sin la línea
+ * divisoria ni el realce (no hay nada que distinguir de nada). El pie baja a
+ * una sola entrada. `metodo=null` sigue siendo la comparación de dos mitades:
+ * la usa el paso de elegir método (antes de decidir, `NuevaParcelaModal.jsx`)
+ * y la parcela con reparto de verdad mixto (`MecateDetalleModal.jsx`, cuando
+ * `metodosEnUso.size > 1` — ahí SÍ hay dos cosas que comparar).
  */
 import { useEffect, useRef, useState } from 'react';
 
@@ -106,6 +124,50 @@ const PARTES = [
     },
 ];
 
+/** Los centros de una rejilla de aspersores dentro de [xDesde, xHasta].
+ *
+ * Parametrizado por rango horizontal y no por "la mitad izquierda" a
+ * propósito: es el mismo cálculo tanto si el aspersor ocupa medio dibujo
+ * (reparto mixto o sin decidir) como si ocupa el dibujo entero (parcela con
+ * un solo método) — la única diferencia es cuánto ancho hay para repartir.
+ *
+ * El radio es mayor que medio paso: así los círculos se encinan y no quedan
+ * esquinas secas, que es justo la razón de que el marco de un aspersor sea
+ * MENOR que su alcance.
+ */
+function rejillaAspersion(xDesde, xHasta, alto) {
+    const aspPaso = alto / 2;
+    const aspRadio = aspPaso * 0.74;
+    const anchoDisponible = xHasta - xDesde;
+    const columnas = Math.max(2, Math.round(anchoDisponible / aspPaso));
+    const centros = [];
+    for (let f = 0; f < 2; f += 1) {
+        for (let c = 0; c < columnas; c += 1) {
+            centros.push([
+                xDesde + ((c + 0.5) * anchoDisponible) / columnas,
+                SUELO_ARRIBA + aspPaso * (f + 0.5),
+            ]);
+        }
+    }
+    return { centros, radio: aspRadio };
+}
+
+/** Las cinco cintas de goteo dentro de [xDesde, xHasta].
+ *
+ * La franja mojada es menos de la mitad del hueco entre cintas: el seco que
+ * queda en medio es el dato, no un descuido del dibujo. Igual que la
+ * aspersión, se parametriza por rango horizontal para servir tanto a la
+ * mitad del dibujo como al dibujo entero.
+ */
+function cintasGoteo(xDesde, xHasta, alto) {
+    const gotN = 5;
+    const gotPaso = alto / gotN;
+    const franja = gotPaso * 0.4;
+    const lineas = Array.from({ length: gotN }, (_, i) => SUELO_ARRIBA + gotPaso * (i + 0.5));
+    const emisores = [0.14, 0.32, 0.5, 0.68, 0.86];
+    return { lineas, franja, emisores, xDesde, xHasta };
+}
+
 const DiagramaRiego = ({ metodo = null }) => {
     const svgRef = useRef(null);
     const ancho = useAnchoEscena(svgRef, ALTO, 420);
@@ -113,36 +175,21 @@ const DiagramaRiego = ({ metodo = null }) => {
     const mitad = ancho / 2;
     const alto = SUELO_ABAJO - SUELO_ARRIBA;
 
-    // ── Aspersión, en la mitad izquierda ────────────────────────────────
-    //
-    // El radio es mayor que medio paso a propósito: así los círculos se
-    // encinan y no quedan esquinas secas, que es justo la razón de que el
-    // marco de un aspersor sea MENOR que su alcance.
-    const aspPaso = alto / 2;
-    const aspRadio = aspPaso * 0.74;
-    const aspColumnas = Math.max(2, Math.round((mitad - MARGEN) / aspPaso));
-    const aspCentros = [];
-    for (let f = 0; f < 2; f += 1) {
-        for (let c = 0; c < aspColumnas; c += 1) {
-            aspCentros.push([
-                MARGEN + ((c + 0.5) * (mitad - MARGEN)) / aspColumnas,
-                SUELO_ARRIBA + aspPaso * (f + 0.5),
-            ]);
-        }
-    }
+    // Un solo método real (no la comparación de "elegir" ni un reparto mixto
+    // de verdad): la escena entera es ESE método. Ver el comentario grande de
+    // cabecera, "Cuando la parcela ya tiene UN solo método".
+    const soloUno = metodo === 'aspersion' || metodo === 'goteo';
 
-    // ── Goteo, en la mitad derecha ──────────────────────────────────────
-    //
-    // La franja mojada es menos de la mitad del hueco entre cintas: el seco
-    // que queda en medio es el dato, no un descuido del dibujo.
-    const gotN = 5;
-    const gotPaso = alto / gotN;
-    const gotFranja = gotPaso * 0.4;
-    const gotLineas = Array.from({ length: gotN }, (_, i) =>
-        SUELO_ARRIBA + gotPaso * (i + 0.5));
-    const gotEmisores = [0.14, 0.32, 0.5, 0.68, 0.86];
+    const asp = soloUno && metodo === 'aspersion'
+        ? rejillaAspersion(MARGEN, ancho - MARGEN, alto)
+        : rejillaAspersion(MARGEN, mitad, alto);
+    const got = soloUno && metodo === 'goteo'
+        ? cintasGoteo(MARGEN, ancho - MARGEN, alto)
+        : cintasGoteo(mitad, ancho - MARGEN, alto);
 
-    const clase = (clave) => `dr-zona${metodo === clave ? ' dr-zona--activa' : ''}`;
+    // Con un solo método no hay nada que distinguir de nada: ni realce (ya
+    // ES toda la escena) ni línea divisoria (no hay dónde dividir).
+    const clase = (clave) => `dr-zona${!soloUno && metodo === clave ? ' dr-zona--activa' : ''}`;
 
     return (
         <figure className="dr">
@@ -151,16 +198,25 @@ const DiagramaRiego = ({ metodo = null }) => {
                 className="dr-svg"
                 viewBox={`0 0 ${ancho} ${ALTO}`}
                 role="img"
-                aria-label="Aspersión y goteo sobre la misma parcela"
+                aria-label={soloUno
+                    ? `Cómo riega esta parcela: ${metodo === 'aspersion' ? 'aspersión' : 'goteo'}`
+                    : 'Aspersión y goteo sobre la misma parcela'}
                 aria-describedby="dr-desc"
                 preserveAspectRatio="xMidYMid meet"
             >
+                {/* El texto describe lo que de verdad se dibuja: partido en
+                    dos para comparar, o la parcela entera con su único
+                    método — decirle a quien no ve el dibujo que hay "dos
+                    mitades" cuando sólo hay una sería describir un dibujo
+                    distinto del que está mirando. */}
                 <desc id="dr-desc">
-                    Una misma parcela partida por la mitad. En la izquierda,
-                    aspersores repartidos en cuadro: cada uno moja un círculo y
-                    los círculos se encinan, así que se moja toda la tierra. En
-                    la derecha, mangueras tendidas a lo largo: cada una moja una
-                    franja angosta y entre franja y franja la tierra queda seca.
+                    {soloUno ? (
+                        metodo === 'aspersion'
+                            ? 'Aspersores repartidos en cuadro sobre toda la parcela: cada uno moja un círculo, y los círculos se encinan para que no queden esquinas secas.'
+                            : 'Mangueras tendidas a lo largo de toda la parcela: cada una moja una franja angosta, y entre franja y franja la tierra queda seca.'
+                    ) : (
+                        'Una misma parcela partida por la mitad. En la izquierda, aspersores repartidos en cuadro: cada uno moja un círculo y los círculos se encinan, así que se moja toda la tierra. En la derecha, mangueras tendidas a lo largo: cada una moja una franja angosta y entre franja y franja la tierra queda seca.'
+                    )}
                 </desc>
 
                 {/* La tierra, de un lado al otro. Es UNA sola: que la parcela
@@ -173,8 +229,10 @@ const DiagramaRiego = ({ metodo = null }) => {
                 />
 
                 {/* Realce de la mitad que corresponde al método de la parcela.
-                    Va DEBAJO del agua para no teñirla. */}
-                {metodo && (
+                    Va DEBAJO del agua para no teñirla. Sólo tiene sentido
+                    partiendo la escena en dos — con un solo método, la escena
+                    ENTERA ya es ese método, y no hay "mitad que resaltar". */}
+                {!soloUno && metodo && (
                     <rect
                         className="dr-realce"
                         x={metodo === 'goteo' ? mitad : MARGEN}
@@ -183,62 +241,78 @@ const DiagramaRiego = ({ metodo = null }) => {
                     />
                 )}
 
-                <g className={clase('aspersion')}>
-                    {aspCentros.map(([cx, cy]) => (
-                        <circle key={`a-${cx}-${cy}`} className="dr-mojado-asp"
-                                cx={cx} cy={cy} r={aspRadio} />
-                    ))}
-                    {aspCentros.map(([cx, cy]) => (
-                        <circle key={`e-${cx}-${cy}`} className="dr-emisor"
-                                cx={cx} cy={cy} r="2.6" />
-                    ))}
-                </g>
+                {(soloUno ? metodo === 'aspersion' : true) && (
+                    <g className={clase('aspersion')}>
+                        {asp.centros.map(([cx, cy]) => (
+                            <circle key={`a-${cx}-${cy}`} className="dr-mojado-asp"
+                                    cx={cx} cy={cy} r={asp.radio} />
+                        ))}
+                        {asp.centros.map(([cx, cy]) => (
+                            <circle key={`e-${cx}-${cy}`} className="dr-emisor"
+                                    cx={cx} cy={cy} r="2.6" />
+                        ))}
+                    </g>
+                )}
 
-                <g className={clase('goteo')}>
-                    {gotLineas.map((y) => (
-                        <rect key={`f-${y}`} className="dr-mojado-goteo"
-                              x={mitad} y={y - gotFranja / 2}
-                              width={ancho - MARGEN - mitad} height={gotFranja}
-                              rx={gotFranja / 2} />
-                    ))}
-                    {gotLineas.map((y) => (
-                        <line key={`c-${y}`} className="dr-cinta"
-                              x1={mitad} y1={y} x2={ancho - MARGEN} y2={y} />
-                    ))}
-                    {gotLineas.map((y) => gotEmisores.map((t) => (
-                        <circle key={`g-${y}-${t}`} className="dr-emisor"
-                                cx={mitad + (ancho - MARGEN - mitad) * t}
-                                cy={y} r="1.7" />
-                    )))}
-                </g>
+                {(soloUno ? metodo === 'goteo' : true) && (
+                    <g className={clase('goteo')}>
+                        {got.lineas.map((y) => (
+                            <rect key={`f-${y}`} className="dr-mojado-goteo"
+                                  x={got.xDesde} y={y - got.franja / 2}
+                                  width={got.xHasta - got.xDesde} height={got.franja}
+                                  rx={got.franja / 2} />
+                        ))}
+                        {got.lineas.map((y) => (
+                            <line key={`c-${y}`} className="dr-cinta"
+                                  x1={got.xDesde} y1={y} x2={got.xHasta} y2={y} />
+                        ))}
+                        {got.lineas.map((y) => got.emisores.map((t) => (
+                            <circle key={`g-${y}-${t}`} className="dr-emisor"
+                                    cx={got.xDesde + (got.xHasta - got.xDesde) * t}
+                                    cy={y} r="1.7" />
+                        )))}
+                    </g>
+                )}
 
-                {/* La linde entre las dos mitades. Encima del agua: si fuera
-                    debajo, los círculos de la aspersión la taparían justo
-                    donde hay que ver dónde acaba un método y empieza el otro. */}
-                <line className="dr-linde" x1={mitad} y1={SUELO_ARRIBA}
-                      x2={mitad} y2={SUELO_ABAJO} />
+                {/* La linde entre las dos mitades. Sólo existe si hay dos
+                    mitades. Encima del agua: si fuera debajo, los círculos de
+                    la aspersión la taparían justo donde hay que ver dónde
+                    acaba un método y empieza el otro. */}
+                {!soloUno && (
+                    <line className="dr-linde" x1={mitad} y1={SUELO_ARRIBA}
+                          x2={mitad} y2={SUELO_ABAJO} />
+                )}
 
-                {/* Los números, atando cada mitad con su frase de abajo. Van
-                    encima de todo para que ningún trazo los cruce. */}
-                <g className="dr-numero">
-                    <circle cx={MARGEN + 16} cy={SUELO_ARRIBA + 16} r={RADIO_NUMERO} />
-                    <text x={MARGEN + 16} y={SUELO_ARRIBA + 21}>1</text>
-                </g>
-                <g className="dr-numero">
-                    <circle cx={mitad + 16} cy={SUELO_ARRIBA + 16} r={RADIO_NUMERO} />
-                    <text x={mitad + 16} y={SUELO_ARRIBA + 21}>2</text>
-                </g>
+                {/* El número, atando el dibujo con su frase de abajo. Con un
+                    solo método sólo hace falta uno, en la esquina de una
+                    escena que ya no está partida. */}
+                {(soloUno ? metodo === 'aspersion' : true) && (
+                    <g className="dr-numero">
+                        <circle cx={MARGEN + 16} cy={SUELO_ARRIBA + 16} r={RADIO_NUMERO} />
+                        <text x={MARGEN + 16} y={SUELO_ARRIBA + 21}>1</text>
+                    </g>
+                )}
+                {(soloUno ? metodo === 'goteo' : true) && (
+                    <g className="dr-numero">
+                        <circle cx={(soloUno ? MARGEN : mitad) + 16} cy={SUELO_ARRIBA + 16} r={RADIO_NUMERO} />
+                        <text x={(soloUno ? MARGEN : mitad) + 16} y={SUELO_ARRIBA + 21}>
+                            {soloUno ? '1' : '2'}
+                        </text>
+                    </g>
+                )}
             </svg>
 
             {/* Las frases. `aria-hidden`: el `<desc>` del SVG ya cuenta lo
-                mismo seguido, y un lector de pantalla lo diría dos veces. */}
-            <figcaption className="dr-pies" aria-hidden="true">
-                {PARTES.map(({ n, clave, titulo, frase }) => (
-                    <p
-                        key={clave}
-                        className={`dr-pie${metodo === clave ? ' dr-pie--activo' : ''}`}
-                    >
-                        <span className="dr-n">{n}</span>
+                mismo seguido, y un lector de pantalla lo diría dos veces.
+                Con un solo método, sólo su entrada — no tiene sentido
+                mostrar (y hacer sitio para) la frase de un método que esta
+                parcela no usa. */}
+            <figcaption className={`dr-pies${soloUno ? ' dr-pies--solo' : ''}`} aria-hidden="true">
+                {PARTES.filter(({ clave }) => !soloUno || clave === metodo).map(({ n, clave, titulo, frase }) => (
+                    // Activa siempre que sea la única (soloUno) o cuando
+                    // coincide con el método resaltado en el dibujo partido.
+                    <p key={clave} className={`dr-pie${soloUno || metodo === clave ? ' dr-pie--activo' : ''}`}>
+                        <span className="dr-n">{soloUno ? 1 : n}</span>
                         <span>
                             <b>{titulo}.</b> {frase}
                         </span>
