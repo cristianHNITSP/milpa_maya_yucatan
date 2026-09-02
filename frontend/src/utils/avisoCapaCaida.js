@@ -31,6 +31,11 @@ function nombreDeArchivo(url) {
     return NOMBRES_CAPA[clave] ?? 'una capa del mapa';
 }
 
+// Las capas de las que depende visualmente la base "Ciudad 3D" (ver los
+// `visibility: vis(BASE_LAYERS.CIUDAD3D)` en MapView.jsx) — si CUALQUIERA de
+// estas cayó, esa base entera queda incompleta, no solo un detalle suelto.
+const CAPAS_DE_CIUDAD3D = ['Calles', 'Agua', 'Humedales', 'Mar abierto', 'Rótulos', 'Puntos de interés', 'Edificios'];
+
 const avisadas = new Set();
 const oyentes = new Set();
 
@@ -56,6 +61,26 @@ export function avisarCapaCaida(urlOClave) {
     avisadas.add(nombre);
     avisoInfo(`"${nombre}" no está disponible ahora mismo. El resto del mapa sigue funcionando.`);
     oyentes.forEach((cb) => cb(nombre));
+}
+
+/** Si esta capa concreta (ya con nombre traducido) falló en esta visita. */
+export function capaEstaCaida(nombre) {
+    return avisadas.has(nombre);
+}
+
+/**
+ * Si la base "Ciudad 3D" tiene algún dato roto — para deshabilitar la
+ * opción en vez de dejarla elegible y rota. Reportado: "invalida las
+ * opciones que no pueden entrar, déjalas disabled [...] y que no se puedan
+ * forzar mediante herramientas dev".
+ */
+export function ciudad3DEstaCaida() {
+    return CAPAS_DE_CIUDAD3D.some((n) => avisadas.has(n));
+}
+
+/** Si el dato de vegetación (dosel) falló — deshabilita los estilos que lo necesitan. */
+export function doselEstaCaido() {
+    return avisadas.has('Vegetación');
 }
 
 // Se reinicia junto con el resto del progreso de carga (ver

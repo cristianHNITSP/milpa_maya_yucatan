@@ -39,6 +39,7 @@ import { esArmazonAncho, onCambioArmazon } from '../utils/armazon';
 import { ENTORNO } from '../utils/entorno';
 import { perf, iniciarPulso } from '../utils/perfLog';
 import { estadoDelPool } from '../utils/arbolesWorkerPool';
+import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 
 registrarProtocoloHibrido();
 registrarProtocoloDoselColor();
@@ -1061,7 +1062,16 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                 // "no cargan". Una sola constante para pedir y para pintar.
                 minzoom: ZOOM_MIN_NEGOCIOS,
                 layout: {
-                    visibility: vis(BASE_LAYERS.CIUDAD3D),
+                    // SIEMPRE visible, en las tres bases — a diferencia de
+                    // las capas de OSM (`ciudad3d-*`, `aplicarPoiOsm`), esta
+                    // NO depende del PMTiles de Ciudad 3D: es un GeoJSON que
+                    // se llena en caliente desde el registro real de DENUE/
+                    // INEGI (utils/denueDatos.js), así que funciona igual
+                    // sobre satélite o topográfico. Reportado tal cual: "la
+                    // capa de negocios [...] ahora solo Ciudad 3D tiene para
+                    // ver los negocios y referencias" — era una limitación
+                    // de estilo, no de datos.
+                    visibility: 'visible',
                     'icon-image': ICONO_DENUE_EXPR,
                     'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.17, 18, 0.26],
                     // SIN 'symbol-sort-key'. Se probó uno por categoría
@@ -1094,7 +1104,9 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                 // íconos: a 12.5 serían miles de textos encimados.
                 minzoom: 15.5,
                 layout: {
-                    visibility: vis(BASE_LAYERS.CIUDAD3D),
+                    // Ver el comentario de 'denue-poi-iconos': siempre
+                    // visible, no atada a la base activa.
+                    visibility: 'visible',
                     'text-field': ['get', 'nombre'],
                     'text-font': ['Noto Sans Regular'],
                     'text-size': 11,
@@ -1182,6 +1194,11 @@ class BaseLayerControl {
         this._container.appendChild(this._satBtn);
         this._container.appendChild(this._topoBtn);
         this._container.appendChild(this._ciudadBtn);
+        // Si Ciudad 3D ya estaba caída ANTES de que este control se montara
+        // (se volvió a entrar al mapa tras un fallo reciente, sin recargar
+        // la pestaña), se refleja de entrada — no solo ante un fallo nuevo.
+        this._actualizarDisponibilidad();
+        this._unsubCaida = onCapaCaida(() => this._actualizarDisponibilidad());
         this.update();
         return this._container;
     }
@@ -1191,8 +1208,25 @@ class BaseLayerControl {
         btn.title = title;
         btn.setAttribute('aria-label', title);
         btn.innerHTML = svg;
-        btn.addEventListener('click', () => this._onSelect(value));
+        btn.addEventListener('click', () => {
+            // No solo un estilo apagado: si Ciudad 3D no tiene datos, el
+            // clic no hace nada — ni forzando el atributo `disabled` a mano
+            // desde las herramientas de desarrollador, porque la
+            // comprobación real vive aquí, no en el HTML. Reportado: "que
+            // no se pueda forzar mediante herramientas dev".
+            if (value === BASE_LAYERS.CIUDAD3D && ciudad3DEstaCaida()) return;
+            this._onSelect(value);
+        });
         return btn;
+    }
+    _actualizarDisponibilidad() {
+        const caida = ciudad3DEstaCaida();
+        this._ciudadBtn.disabled = caida;
+        this._ciudadBtn.setAttribute('aria-disabled', String(caida));
+        this._ciudadBtn.title = caida
+            ? 'Ver ciudad 3D (no disponible: el servidor no tiene estos datos ahora mismo)'
+            : 'Ver ciudad 3D';
+        this._ciudadBtn.classList.toggle('base-layer-btn--caido', caida);
     }
     update() {
         const active = this._getBase();
@@ -1208,6 +1242,7 @@ class BaseLayerControl {
         setActive(this._ciudadBtn, active === BASE_LAYERS.CIUDAD3D);
     }
     onRemove() {
+        this._unsubCaida?.();
         this._container?.remove();
     }
 }
@@ -2715,14 +2750,19 @@ const MapView = ({
         const pedirDenue = async () => {
             const fuente = map.getSource('denue-poi');
             if (!fuente) return;
-            // Solo con Ciudad 3D activa y a un zoom donde los íconos de
-            // OSM ya se muestran (ZOOM_MIN_NEGOCIOS, el mismo minzoom que
-            // 'ciudad3d-poi-iconos') — pedirlo a cualquier zoom/base sería
-            // trabajo tirado, nadie lo vería.
-            if (baseLayerRef.current !== BASE_LAYERS.CIUDAD3D || map.getZoom() < ZOOM_MIN_NEGOCIOS) {
+            // Ya NO depende de la base activa —los negocios de DENUE se ven
+            // en satélite, topográfico y Ciudad 3D por igual (ver
+            // 'denue-poi-iconos' más arriba). Solo importa el zoom: por
+            // debajo de ZOOM_MIN_NEGOCIOS (el mismo con el que se PINTAN)
+            // pedirlo sería trabajo tirado, nadie lo vería.
+            if (map.getZoom() < ZOOM_MIN_NEGOCIOS) {
                 fuente.setData({ type: 'FeatureCollection', features: [] });
                 denueConDatosRef.current = false;
-                aplicarPoiOsm(map, baseLayerRef.current === BASE_LAYERS.CIUDAD3D);
+                // El respaldo de OSM sí sigue siendo exclusivo de Ciudad 3D
+                // (depende de su PMTiles y de su estilo) — apagarlo aquí es
+                // correcto tanto si el motivo fue el zoom como si fue otra
+                // base.
+                aplicarPoiOsm(map, false);
                 onCargandoDenueRef.current?.(false);
                 return;
             }
@@ -2743,7 +2783,12 @@ const MapView = ({
                 map.getSource('denue-poi')?.setData(acumulado);
                 const hay = acumulado.features.length > 0;
                 denueConDatosRef.current = hay;
-                aplicarPoiOsm(map, !hay);
+                // El respaldo de OSM solo tiene sentido (y solo existe
+                // visualmente) dentro de Ciudad 3D — en satélite/topográfico
+                // sin negocios de DENUE simplemente no se muestra ninguno,
+                // no se enciende un respaldo que no está pensado para esas
+                // bases.
+                aplicarPoiOsm(map, baseLayerRef.current === BASE_LAYERS.CIUDAD3D && !hay);
             };
             pintarLoQueHay();
 

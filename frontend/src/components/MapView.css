@@ -163,6 +163,21 @@ html.ios:not(.armazon-ancho) {
     }
 }
 
+/* Botón de una base del mapa sin datos que mostrarle (ver
+   MapView.jsx::BaseLayerControl) — deshabilitado de verdad (el `disabled`
+   del elemento ya bloquea el clic y lo saca del orden de tabulación); esto
+   es solo la señal VISUAL de por qué no responde, para no dejarlo con el
+   mismo aspecto que uno que sí funciona. */
+.base-layer-btn--caido {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.base-layer-btn--caido:hover,
+.base-layer-btn--caido:active {
+    background-color: transparent;
+}
+
 /* Los glifos de MapLibre son SVG negros incrustados como background-image, no
    iconos con `color`: en superficie oscura desaparecían. No hay forma de
    recolorearlos desde fuera, así que se invierten. Acotado a la paleta oscura

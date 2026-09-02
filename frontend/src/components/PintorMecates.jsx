@@ -8,6 +8,7 @@ import {
     arrowUndoOutline, arrowRedoOutline,
 } from 'ionicons/icons';
 import { BASE_LAYERS } from './mapBaseLayers';
+import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 import {
     celdasMecate, claveDeCelda, segmentosRejilla, microceldasBorde, hojasVisibles, subdividirCelda,
     PRESETS_PARTICION,
@@ -390,6 +391,12 @@ const PintorMecates = ({
     // Se reposicionan al mover el mapa, igual que la ficha de medidas: sin
     // esto se quedarían clavados en píxeles mientras el terreno se mueve
     // debajo.
+    // Mismo respaldo que el control de base del mapa principal
+    // (MapView.jsx::BaseLayerControl): si Ciudad 3D no tiene datos, este
+    // botón deja de poder llevar ahí.
+    const [ciudad3dCaida, setCiudad3dCaida] = useState(ciudad3DEstaCaida);
+    useEffect(() => onCapaCaida(() => setCiudad3dCaida(ciudad3DEstaCaida())), []);
+
     const [posRiego, setPosRiego] = useState([]);
     useEffect(() => {
         if (!mapa || !anclasRiego.length) { setPosRiego([]); return undefined; }
@@ -1295,9 +1302,19 @@ const PintorMecates = ({
                             className="pintor__control pintor__control--capa"
                             aria-pressed={baseLayerActual === BASE_LAYERS.SATELITE}
                             aria-label={baseLayerActual === BASE_LAYERS.CIUDAD3D ? 'Ver foto satelital' : 'Ver edificios 3D'}
-                            onClick={() => onCambiarBaseLayer?.(
-                                baseLayerActual === BASE_LAYERS.CIUDAD3D ? BASE_LAYERS.SATELITE : BASE_LAYERS.CIUDAD3D,
-                            )}
+                            // Ir A Ciudad 3D es lo único que se bloquea —salir
+                            // de ahí (hacia satélite) siempre es seguro, no
+                            // depende de estos datos.
+                            disabled={baseLayerActual !== BASE_LAYERS.CIUDAD3D && ciudad3dCaida}
+                            title={baseLayerActual !== BASE_LAYERS.CIUDAD3D && ciudad3dCaida
+                                ? 'No disponible: el servidor no tiene estos datos ahora mismo'
+                                : undefined}
+                            onClick={() => {
+                                if (baseLayerActual !== BASE_LAYERS.CIUDAD3D && ciudad3dCaida) return;
+                                onCambiarBaseLayer?.(
+                                    baseLayerActual === BASE_LAYERS.CIUDAD3D ? BASE_LAYERS.SATELITE : BASE_LAYERS.CIUDAD3D,
+                                );
+                            }}
                         >
                             <IonIcon icon={baseLayerActual === BASE_LAYERS.CIUDAD3D ? imageOutline : cubeOutline} aria-hidden="true" />
                         </button>

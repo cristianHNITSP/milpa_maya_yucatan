@@ -78,6 +78,40 @@ export const AVISO_DESCARTABLE = {
     buttons: [CERRAR],
 };
 
+// ── Uno a la vez, no amontonados ────────────────────────────────────────────
+//
+// `position: 'top'` en IonToast no apila: cada aviso es su PROPIO overlay a
+// pantalla completa con el mismo `top: 0` fijo por dentro, así que dos que
+// coinciden —dos capas del mapa caídas casi a la vez, por ejemplo— caen uno
+// ENCIMA del otro en vez de uno arriba y el siguiente debajo. Reportado tal
+// cual, con captura: se leía el texto de uno asomando detrás del otro.
+//
+// Ionic no expone ninguna variable CSS para desplazar un aviso del
+// siguiente (no hay `--offset-top`, y el `top: 0` vive en el Shadow DOM del
+// propio componente, no en algo que se pueda pisar desde fuera sin
+// adivinarle la altura). La solución robusta no es una: es NINGUNA a la vez
+// salvo la que se está leyendo — se ENCOLAN, y el siguiente se presenta en
+// cuanto el anterior termina de irse (`onDidDismiss`), no antes. Un aviso
+// que espera su turno un segundo sigue siendo información a tiempo; dos
+// pisándose no se pueden leer ninguno de los dos.
+let colaAvisos = Promise.resolve();
+
+/** Encola la creación+presentación de un toast para que nunca coincida con
+ *  otro en pantalla. `opciones` es lo mismo que se le pasaría a
+ *  `toastController.create()`. */
+function encolarAviso(opciones) {
+    const turno = colaAvisos.then(async () => {
+        const t = await toastController.create(opciones);
+        await t.present();
+        await t.onDidDismiss();
+    });
+    // Seguir encolando aunque este turno falle (p. ej. el propio `create`
+    // rechaza): un aviso roto no debe dejar a todos los que vengan después
+    // esperando para siempre.
+    colaAvisos = turno.catch(() => {});
+    return turno;
+}
+
 /**
  * Traduce el fallo a una frase que dice QUÉ hacer.
  *
@@ -165,7 +199,7 @@ export async function avisoOk(mensaje, accion = null) {
     // acabaría habiendo dos duraciones distintas para lo mismo y un botón
     // que desaparece antes de que dé tiempo a leerlo. Con acción el aviso
     // dura más —hay algo que decidir, no solo que leer.
-    const t = await toastController.create({
+    await encolarAviso({
         message: mensaje,
         duration: accion ? DURACION_OK * 2 : DURACION_OK,
         position: 'top',
@@ -180,7 +214,6 @@ export async function avisoOk(mensaje, accion = null) {
             CERRAR,
         ],
     });
-    await t.present();
 }
 
 /**
@@ -200,7 +233,7 @@ export async function avisoError(
     respaldo = 'No se pudo completar la acción.',
     accion = null,
 ) {
-    const t = await toastController.create({
+    await encolarAviso({
         message: mensajeDeError(err, respaldo),
         duration: accion ? DURACION_ERROR * 2 : DURACION_ERROR,
         position: 'top',
@@ -213,16 +246,14 @@ export async function avisoError(
             CERRAR,
         ],
     });
-    await t.present();
 }
 
 /** Ni éxito ni fallo: algo que conviene saber (sin conexión, modo invitado). */
 export async function avisoInfo(mensaje) {
-    const t = await toastController.create({
+    await encolarAviso({
         message: mensaje,
         duration: DURACION_OK,
         position: 'top',
         ...AVISO_DESCARTABLE,
     });
-    await t.present();
 }

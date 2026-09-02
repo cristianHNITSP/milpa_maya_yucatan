@@ -14,6 +14,7 @@
 // exactamente la misma para los dos.
 import maplibregl from 'maplibre-gl';
 import { registrarSolicitud, registrarResuelto, registrarFallido } from './progresoCarga';
+import { avisarCapaCaida } from './avisoCapaCaida';
 import { doselPM, decodeAltura, SIN_DATO, metrosPorPixel } from './doselSuperficie';
 // La superficie procesada SÍ va por la vía compartida (arbolesWorkerPool.js,
 // enrutado estable por tesela) — no directo a doselSuperficie.js, para
@@ -264,6 +265,7 @@ export function registrarProtocoloDoselColor() {
             return { data };
         } catch (err) {
             registrarFallido();
+            avisarCapaCaida('31_dosel.pmtiles');
             throw err;
         } finally {
             registrarResuelto(bytes);

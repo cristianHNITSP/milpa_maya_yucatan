@@ -30,6 +30,7 @@ import {
 } from '../utils/rasterCapaEstilo';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva, onCambioLluviaActiva } from '../utils/lluviaEstilo';
 import { MODOS_LLUVIA, obtenerLluviaModo, establecerLluviaModo, onCambioLluviaModo } from '../utils/lluviaModo';
+import { doselEstaCaido, onCapaCaida } from '../utils/avisoCapaCaida';
 import './PreferenciasMenu.css';
 
 // Etiquetas del selector de modo — ver utils/lluviaModo.js para qué
@@ -82,6 +83,15 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
     const [lluviaModo, setLluviaModo] = useState(obtenerLluviaModo);
     useEffect(() => onCambioLluviaModo(setLluviaModo), []);
 
+    // Los tres estilos de vegetación salen del MISMO archivo
+    // (`31_dosel.pmtiles`, ver utils/dosel.js) — si no responde, ninguno de
+    // los tres funciona, así que se deshabilitan los tres en vez de dejar
+    // elegible una opción que se sabe de antemano que no va a cargar.
+    // Reportado tal cual: "invalida las opciones que no pueden entrar,
+    // déjalas disabled [...] y que no se puedan forzar".
+    const [doselCaido, setDoselCaido] = useState(doselEstaCaido);
+    useEffect(() => onCapaCaida(() => setDoselCaido(doselEstaCaido())), []);
+
     return (
         <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
             <IonHeader>
@@ -100,16 +110,24 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                 {/* ── Vegetación (mapa) ───────────────────────────────── */}
                 <IonList inset>
                     <IonListHeader>
-                        <IonLabel>Vegetación en el mapa</IonLabel>
+                        <IonLabel>
+                            Vegetación en el mapa
+                            {doselCaido && (
+                                <IonNote className="prefs-hint" color="danger">
+                                    No disponible ahora mismo — el servidor no tiene este dato.
+                                </IonNote>
+                            )}
+                        </IonLabel>
                     </IonListHeader>
 
                     {ESTILOS_DOSEL.map((e, i) => (
                         <IonItem
                             key={e.valor}
-                            button
+                            button={!doselCaido}
+                            disabled={doselCaido}
                             detail={false}
                             lines={i === ESTILOS_DOSEL.length - 1 ? 'none' : 'full'}
-                            onClick={() => establecerEstiloDosel(e.valor)}
+                            onClick={() => { if (!doselCaido) establecerEstiloDosel(e.valor); }}
                         >
                             <IonIcon
                                 slot="start"
