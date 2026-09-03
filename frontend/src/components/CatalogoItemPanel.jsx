@@ -53,19 +53,29 @@ const MOTIVO_VERSION = {
  * siendo nativos (el `IonInput` que escribe, el `IonSelect` que despliega); lo
  * que cambia es cómo se presenta la información alrededor.
  */
-const CatalogoItemPanel = forwardRef(({ abierto, titulo, tituloEditar, campos, item, recurso, onGuardar, onCerrar, onRestaurado }, ref) => {
+const CatalogoItemPanel = forwardRef(({
+    abierto, titulo, tituloEditar, campos, item, prefill, recurso, onGuardar, onCerrar, onRestaurado,
+}, ref) => {
     // El formulario nace con los valores del ítem, con inicializador perezoso.
     // Que cambie de ítem lo resuelve el `key` con el que la página monta este
     // componente — sin copiar props a estado en un efecto, que es el patrón que
     // React desaconseja y que dejaba lo escrito del ítem anterior.
+    //
+    // `prefill` es para un alta que YA trae algo escrito de antemano (el
+    // candidato descubierto en la web, ver CandidatosPanel.jsx) SIN ser un
+    // ítem real: si eso se pasara como `item`, todo lo de abajo (modo
+    // lectura, el título "Editar…", el botón de historial con un `id` que
+    // no existe) trataría el alta como si fuera la edición de un producto
+    // que ya existe. Reportado tal cual: "no se puede editar ahí mismo" —
+    // el formulario nacía en modo lectura porque `item` no era `null`.
     const inicial = useMemo(() => {
         const base = {};
         for (const { clave, tipo } of campos) {
-            const valor = item ? item[clave] : undefined;
+            const valor = item ? item[clave] : prefill?.[clave];
             base[clave] = tipo === 'toggle' ? (valor ?? false) : (valor ?? '');
         }
         return base;
-    }, [campos, item]);
+    }, [campos, item, prefill]);
     const [form, setForm] = useState(inicial);
 
     // Si de verdad cambió algo. Comparar contra los valores DE ARRANQUE y no
@@ -75,6 +85,17 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, tituloEditar, campos, i
     // no sirve el día que sí hay algo que perder.
     const hayCambios = useMemo(
         () => campos.some(({ clave }) => String(form[clave] ?? '') !== String(inicial[clave] ?? '')),
+        [campos, form, inicial],
+    );
+
+    // Mismo cálculo, pero solo sobre los campos `siempreEditable` — para
+    // saber si hay algo que guardar SIN pasar por "Editar" (ver el botón
+    // de abajo, en el pie de modo lectura). Reportado: "posteriormente si
+    // quiero anexar un link se anexa [...] ahí ya puedo meter los links
+    // que yo quiera".
+    const hayCambiosSiempreEditable = useMemo(
+        () => campos.some(({ clave, siempreEditable }) =>
+            siempreEditable && String(form[clave] ?? '') !== String(inicial[clave] ?? '')),
         [campos, form, inicial],
     );
 
@@ -150,7 +171,30 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, tituloEditar, campos, i
     const [error, setError] = useState(null);
     const soloLectura = !editando;
 
-    const set = (clave) => (e) => setForm((f) => ({ ...f, [clave]: e.detail.value }));
+    // Vista previa de un campo `derivado` (hoy solo `clave`, de Cultivo) —
+    // minúsculas, sin acentos, solo [a-z0-9_]. Tiene que leerse igual que
+    // lo que de verdad va a quedar (app/parcelas/routes.py::_clave_de),
+    // aunque la autoridad real es esa función del backend, no esto: si
+    // algún día divergen, gana el backend.
+    const derivarSlug = (texto) => (texto || '')
+        .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+
+    const set = (clave) => (e) => {
+        const valor = e.detail.value;
+        setForm((f) => {
+            const siguiente = { ...f, [clave]: valor };
+            // Cualquier campo `derivado` que dependa de este se recalcula
+            // en el mismo golpe — así el usuario ve la clave cambiar
+            // mientras escribe el nombre, no en un segundo paso.
+            for (const c of campos) {
+                if (c.tipo === 'derivado' && c.derivarDe === clave) {
+                    siguiente[c.clave] = derivarSlug(valor);
+                }
+            }
+            return siguiente;
+        });
+    };
     const setToggle = (clave) => (e) => setForm((f) => ({ ...f, [clave]: e.detail.checked }));
 
     const requeridosVacios = campos
@@ -181,8 +225,17 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, tituloEditar, campos, i
             // próxima vez que se abra (mismo "Nuevo", ítem ya editado)
             // seguiría enseñando lo recién guardado en vez de partir limpia.
             setForm(inicial);
-            if (item) setEditando(false);
-            onCerrar();
+            // El botón "Agregar" (modo lectura, solo campos
+            // `siempreEditable`) NO pasa por aquí siendo `editando` —
+            // guarda y se queda ABIERTO, listo para el siguiente enlace,
+            // en vez de cerrarse como el "Guardar" normal. Reportado:
+            // "si quiero anexar un link se anexa [...] ahí ya puedo meter
+            // los links que yo quiera" — uno detrás de otro, sin reabrir
+            // el panel cada vez.
+            if (editando) {
+                if (item) setEditando(false);
+                onCerrar();
+            }
         } catch (err) {
             setError(err.data?.detalle
                 ? Object.values(err.data.detalle).flat().map((t) => String(t).replace(/\.$/, '')).join('. ')
@@ -192,7 +245,7 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, tituloEditar, campos, i
         }
     };
 
-    const campo = ({ clave, label, tipo, opciones, requerido, ayuda, placeholder }) => {
+    const campo = ({ clave, label, tipo, opciones, requerido, ayuda, placeholder, siempreEditable }) => {
         const etiqueta = (
             <span className="campo__etiqueta">
                 {label}{requerido && <span className="campo__req" aria-hidden="true"> *</span>}
@@ -238,7 +291,20 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, tituloEditar, campos, i
                     <IonInput
                         type={tipo === 'numero' ? 'number' : 'text'}
                         inputmode={tipo === 'numero' ? 'decimal' : undefined}
-                        disabled={soloLectura}
+                        // Un campo `derivado` (hoy: `clave` de Cultivo) no se
+                        // toca NUNCA a mano, ni siquiera en modo Editar — su
+                        // valor lo pone `set()` solo, cuando cambia el campo
+                        // del que depende. Reportado: "debe estar disable".
+                        //
+                        // `siempreEditable` es lo contrario: un campo que NO
+                        // espera al botón "Editar" (hoy: agregar un enlace a
+                        // un candidato, ver CandidatosPanel.jsx) — es
+                        // ADITIVO, no corrige un dato que ya estaba bien, así
+                        // que exigir el mismo paso extra que editar marca o
+                        // precio era fricción sin nada que proteger.
+                        // Reportado: "no necesariamente debo darle a editar
+                        // con solo presionarlo [debería poder usarse]".
+                        disabled={(soloLectura && !siempreEditable) || tipo === 'derivado'}
                         value={form[clave] ?? ''}
                         onIonInput={set(clave)}
                     />
@@ -247,7 +313,11 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, tituloEditar, campos, i
                     existía en catalogoCampos.data.js (se agregó para
                     Tubería) pero este componente nunca la pintaba — se
                     quedaba solo en los datos. */}
-                {ayuda && <IonNote className="campo__ayuda">{ayuda}</IonNote>}
+                {(ayuda || tipo === 'derivado') && (
+                    <IonNote className="campo__ayuda">
+                        {ayuda ?? 'Se genera solo, a partir de lo que escribas arriba.'}
+                    </IonNote>
+                )}
             </label>
         );
     };
@@ -324,6 +394,16 @@ const CatalogoItemPanel = forwardRef(({ abierto, titulo, tituloEditar, campos, i
                                             <IonButton fill="clear" size="small" onClick={abrirHistorial}>
                                                 <IonIcon slot="start" icon={timeOutline} />
                                                 {versiones ? 'Ocultar historial' : 'Historial'}
+                                            </IonButton>
+                                        )}
+                                        {/* Guarda SOLO lo `siempreEditable` (hoy:
+                                            un enlace nuevo de candidato) sin pasar
+                                            por "Editar" — ese botón sigue abriendo
+                                            el resto del formulario para quien sí
+                                            quiera corregir marca/modelo/precio. */}
+                                        {hayCambiosSiempreEditable && (
+                                            <IonButton size="small" disabled={guardando} onClick={guardar}>
+                                                {guardando ? 'Agregando…' : 'Agregar'}
                                             </IonButton>
                                         )}
                                         <IonButton size="small" onClick={() => setEditando(true)}>

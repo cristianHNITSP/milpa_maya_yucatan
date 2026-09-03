@@ -1,21 +1,29 @@
-import { useEffect, useState, useCallback } from 'react';
+import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
 import {
-    IonList, IonItem, IonLabel, IonBadge, IonButton, IonIcon, IonNote,
+    IonList, IonItem, IonLabel, IonBadge, IonButton, IonIcon, IonNote, IonCheckbox,
+    IonSelect, IonSelectOption, IonListHeader,
     useIonAlert,
 } from '@ionic/react';
 import {
-    checkmarkCircleOutline, closeCircleOutline, locationOutline,
-    linkOutline, pricetagOutline, alertCircleOutline,
+    checkmarkCircleOutline, checkmarkDoneOutline, closeCircleOutline, locationOutline,
+    pricetagOutline, alertCircleOutline, refreshOutline, openOutline, searchOutline,
+    timeOutline, warningOutline,
 } from 'ionicons/icons';
 import { SkeletonList } from './LoadingSkeletons';
 import ListaVacia from './ListaVacia';
 import Paginador from './Paginador';
+import BarraSeleccionMasiva from './BarraSeleccionMasiva';
+import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
 import './CandidatosPanel.css';
 import CatalogoItemPanel from './CatalogoItemPanel';
+import EnlacesCandidato from './EnlacesCandidato';
+import HistorialCandidato from './HistorialCandidato';
 import {
-    listarCandidatos, descartarCandidato, aprobarCandidato, listarCatalogo,
+    listarCandidatos, descartarCandidato, descartarVariosCandidatos, aprobarCandidato,
+    editarCandidato, listarCatalogo, buscarMasTiendasCandidato,
 } from '../utils/catalogoAdmin';
 import { RECURSOS_CATALOGO } from '../pages/data/catalogoCampos.data';
+import { avisarResultadoMasivo } from '../utils/accionMasiva';
 import { avisoOk, avisoError } from '../utils/avisos';
 
 // tipo_producto (backend, singular) → recurso (frontend, plural) — mismo
@@ -25,9 +33,88 @@ const RECURSO_DE_TIPO = {
     bomba: 'bombas', panel_solar: 'paneles', controlador: 'controladores', tuberia: 'tuberias',
 };
 
+// "Hace 2 días" — mismo formateador que ya usa MiResumenPage.jsx/ProfilePage.jsx.
+const FORMATO_RELATIVO = new Intl.RelativeTimeFormat('es-MX', { numeric: 'auto' });
+function relativo(iso) {
+    if (!iso) return '';
+    const diffMs = new Date(iso).getTime() - Date.now();
+    const dias = Math.round(diffMs / 86_400_000);
+    if (dias === 0) return 'hoy';
+    if (Math.abs(dias) < 30) return FORMATO_RELATIVO.format(dias, 'day');
+    const meses = Math.round(dias / 30);
+    return FORMATO_RELATIVO.format(meses, 'month');
+}
+
 const ETIQUETA_TIPO = {
     bomba: 'Bomba', panel_solar: 'Panel solar', controlador: 'Controlador', tuberia: 'Tubería/manguera',
 };
+
+/**
+ * Qué le falta a un candidato para poder aprobarse tal cual está —
+ * cruzando los campos OBLIGATORIOS del recurso real (los mismos que exige
+ * el formulario de alta) contra lo que ya trae: marca/modelo/precio_mxn de
+ * la fila, el resto en `specs_detectadas`. Aparte del componente para que
+ * la insignia de cada tarjeta y el filtro "Listos para aprobar" (que va al
+ * servidor, ver `_condicion_candidato_completo` en catalogo/routes.py)
+ * describan el mismo criterio, aunque uno viva en Python y este en JS.
+ */
+function camposFaltantes(c) {
+    const recurso = RECURSO_DE_TIPO[c.tipo_producto];
+    const campos = RECURSOS_CATALOGO[recurso]?.campos ?? [];
+    const enFila = { marca: c.marca, modelo: c.modelo, precio_mxn: c.precio_mxn };
+    return campos
+        .filter((campo) => campo.requerido)
+        .filter((campo) => {
+            const valor = campo.clave in enFila ? enFila[campo.clave] : c.specs_detectadas?.[campo.clave];
+            return valor === undefined || valor === null || valor === '';
+        })
+        .map((campo) => campo.label);
+}
+
+// Campos del panel "Completar" — mismo componente (CatalogoItemPanel) y
+// misma mecánica que el resto de Administración: acordeón bajo la fila,
+// modo lectura hasta dar "Editar", aviso de descartar cambios al cerrar.
+// Reportado: "usar el panel que ya usamos en todas las secciones [...]
+// misma funcionalidad". NO es el alta/edición del catálogo real —
+// `onGuardar` va a `editarCandidato` (PATCH), que deja el candidato
+// 'pendiente'.
+// Los enlaces (el que trajo el bot + los que se agreguen a mano) viven
+// ahora en su propio botón "Tiendas (N)", con el mismo trato que Catálogo
+// (ver EnlacesCandidato.jsx) — no aquí. Reportado: "de las tiendas también
+// va aparte, como en el otro".
+const CAMPOS_BASE_CANDIDATO = [
+    { clave: 'marca', label: 'Marca', tipo: 'texto' },
+    { clave: 'modelo', label: 'Modelo', tipo: 'texto' },
+    { clave: 'precio_mxn', label: 'Precio (MXN)', tipo: 'numero' },
+    { clave: 'tienda', label: 'Tienda', tipo: 'texto' },
+    { clave: 'nota_revision', label: 'Nota para quien lo revise', tipo: 'textarea' },
+];
+const _CLAVES_BASE = new Set(CAMPOS_BASE_CANDIDATO.map((c) => c.clave));
+
+// Reportado: "si es tubería en el candidato debo poder modificar el
+// diámetro, costo [...] todo esto yo manualmente" — antes solo se podían
+// tocar los cinco campos de arriba, y cualquier dato propio del catálogo
+// real (diámetro, potencia, voltaje MPP…) había que esperar hasta el
+// modal final de "Revisar y aprobar". Ahora se agregan aquí, tomados de
+// la MISMA lista `RECURSOS_CATALOGO[recurso].campos` que ya usa
+// `camposFaltantes()` para el badge "Faltan N datos" — lo que el badge
+// dice que falta es exactamente lo que se puede rellenar aquí.
+//
+// Se excluyen tres tipos de campo que no aplican a algo que todavía NO es
+// un producto real: `clave` (derivada al aprobar, exigirla aquí dejaría
+// TODO candidato sin poder completarse — mismo motivo que
+// `_CAMPOS_OBLIGATORIOS_CANDIDATO` en catalogo/routes.py la deja fuera),
+// los campos `derivado` (dependen de otro que no está en este formulario)
+// y los `toggle` de ciclo de vida del catálogo real (activo/descontinuado/
+// riesgo de acabarse) — no significan nada antes de que el candidato sea
+// un producto de verdad.
+function camposEditarCandidato(tipoProducto) {
+    const recurso = RECURSO_DE_TIPO[tipoProducto];
+    const extra = (RECURSOS_CATALOGO[recurso]?.campos ?? [])
+        .filter((c) => !_CLAVES_BASE.has(c.clave))
+        .filter((c) => c.clave !== 'clave' && c.tipo !== 'derivado' && c.tipo !== 'toggle');
+    return [...CAMPOS_BASE_CANDIDATO, ...extra];
+}
 
 /**
  * Revisión de candidatos — lo que `descubrir_productos_candidatos`
@@ -37,20 +124,38 @@ const ETIQUETA_TIPO = {
  * ese panel es solo de consulta — ver admin_panel.py).
  *
  * Reutiliza CatalogoItemPanel (el MISMO formulario que ya usa el alta/
- * edición manual del catálogo) en dos modos:
- *   · Sin `producto_relacionado_id`: se abre como alta NUEVA, prellenada
- *     con lo que el candidato trajo — el técnico completa lo que falte
- *     (clave, alimentación...) y confirma.
- *   · Con `producto_relacionado_id`: se abre en modo EDICIÓN sobre el
- *     producto real ya existente — es "¿aplico este cambio de ficha?",
- *     no un alta.
+ * edición manual del catálogo) en TRES modos:
+ *   · Revisar y aprobar, sin `producto_relacionado_id`: alta NUEVA,
+ *     prellenada con lo que el candidato trajo.
+ *   · Revisar y aprobar, con `producto_relacionado_id`: EDICIÓN sobre el
+ *     producto real ya existente — "¿aplico este cambio de ficha?".
+ *   · Completar (sin aprobar): edita el CANDIDATO mismo (marca/modelo/
+ *     precio/enlaces), se queda 'pendiente'.
  */
-const CandidatosPanel = () => {
+const CandidatosPanel = ({ onCambio } = {}) => {
     const [candidatos, setCandidatos] = useState([]);
     const [meta, setMeta] = useState(null);
     const [pagina, setPagina] = useState(1);
+    // Filtros — reportado tal cual: "no me muestra filtros de candidatos".
+    // Los tres van al SERVIDOR (ver `cargar` más abajo), no recortan en
+    // memoria lo que ya se había cargado — con paginado de 10 en 10, un
+    // filtro de cliente solo ve los diez de la página actual. Reportado
+    // tal cual: "el filtrado es a nivel frontend y no backend [...]
+    // páginas de 10 en 10 los resultados filtrados".
+    const [tipoFiltro, setTipoFiltro] = useState('');
+    const [soloPeninsula, setSoloPeninsula] = useState(false);
+    const [soloListos, setSoloListos] = useState(false);
+    const [soloVariasTiendas, setSoloVariasTiendas] = useState(false);
     const [cargando, setCargando] = useState(true);
-    const [enRevision, setEnRevision] = useState(null); // { candidato, item, modo, recurso }
+    const [enRevision, setEnRevision] = useState(null); // { candidato, item, prefill, modo, recurso }
+    // id (del producto real) → producto, SOLO para los candidatos de la
+    // página actual que sugieren una actualización. No es un veredicto —
+    // el propio `_producto_relacionado` del backend ya avisa que es una
+    // seña de texto, no una certeza (ver su docstring) — es lo que
+    // permite mostrar "$actual → $candidato" en la tarjeta en vez de que
+    // el técnico tenga que abrir la revisión solo para enterarse de si
+    // el precio nuevo conviene.
+    const [productosRelacionados, setProductosRelacionados] = useState({});
     const [presentAlert] = useIonAlert();
 
     // `Promise.resolve().then(...)` antes del primer `setState`: difiere la
@@ -67,12 +172,84 @@ const CandidatosPanel = () => {
     // viejo, para poder recargar la MISMA página tras aprobar/descartar.
     const cargar = useCallback((p = pagina) =>
         Promise.resolve().then(() => setCargando(true))
-            .then(() => listarCandidatos({ estado: 'pendiente', pagina: p }))
+            .then(() => listarCandidatos({
+                estado: 'pendiente', pagina: p,
+                tipoProducto: tipoFiltro || null,
+                enPeninsula: soloPeninsula,
+                completo: soloListos,
+                masDeUnaTienda: soloVariasTiendas,
+            }))
             .then(({ candidatos: filas, meta: m }) => { setCandidatos(filas); setMeta(m); })
             .catch((err) => avisoError(err, 'No se pudieron cargar los candidatos.'))
-            .finally(() => setCargando(false)), [pagina]);
+            .finally(() => setCargando(false)), [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas]);
 
-    useEffect(() => { cargar(pagina); }, [pagina]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { cargar(pagina); }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Cambiar un filtro y quedarse en la página 3 de un resultado que ya
+    // no existe deja la lista vacía sin explicación — se vuelve a la 1.
+    const cambiarTipoFiltro = (v) => { setTipoFiltro(v); setPagina(1); };
+    const alternarPeninsula = () => { setSoloPeninsula((v) => !v); setPagina(1); };
+    const alternarListos = () => { setSoloListos((v) => !v); setPagina(1); };
+    const alternarVariasTiendas = () => { setSoloVariasTiendas((v) => !v); setPagina(1); };
+
+    // Un `listarCatalogo` por RECURSO presente en esta página (no por
+    // candidato — varios candidatos del mismo tipo comparten la misma
+    // lista), solo cuando de verdad hay algún `producto_relacionado_id`
+    // que mostrar. Se descarta al cambiar de página: son datos de
+    // consulta, no hace falta acumularlos.
+    useEffect(() => {
+        const tipos = [...new Set(
+            candidatos.filter((c) => c.producto_relacionado_id).map((c) => c.tipo_producto),
+        )];
+        if (tipos.length === 0) {
+            Promise.resolve().then(() => setProductosRelacionados({}));
+            return;
+        }
+        let cancelado = false;
+        Promise.all(tipos.map((tipo) =>
+            listarCatalogo(RECURSO_DE_TIPO[tipo]).then(({ items }) => [tipo, items])))
+            .then((pares) => {
+                if (cancelado) return;
+                // Clave compuesta `tipo:id` — Bomba #5 y PanelSolar #5 son
+                // productos DISTINTOS con el mismo id (cada tabla tiene su
+                // propia secuencia); un mapa plano por id los pisaría entre
+                // sí.
+                const porClave = {};
+                for (const [tipo, items] of pares) {
+                    for (const it of items) porClave[`${tipo}:${it.id}`] = it;
+                }
+                setProductosRelacionados(porClave);
+            })
+            .catch(() => {}); // silencioso: es un dato EXTRA (comparación de precio), no bloquea la revisión
+        return () => { cancelado = true; };
+    }, [candidatos]);
+
+    // Selección masiva — misma pieza que Catálogo (checkbox por fila,
+    // barra de acciones al pie). Se vacía sola al cambiar de página o de
+    // filtro, igual que `selCatalogo` en AdminResumenPage.jsx: marcado que
+    // ya no está a la vista no debería seguir "descartándose".
+    const selCandidatos = useSeleccionMasiva(`${pagina}-${tipoFiltro}-${soloPeninsula}-${soloListos}-${soloVariasTiendas}`);
+
+    const descartarSeleccionMasiva = () => presentAlert({
+        header: `Descartar ${selCandidatos.cantidad} candidato${selCandidatos.cantidad === 1 ? '' : 's'}`,
+        message: 'No se van a agregar al catálogo.',
+        inputs: [{ name: 'nota', type: 'text', placeholder: 'Motivo (opcional, se aplica a todos)' }],
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            {
+                text: 'Descartar',
+                role: 'destructive',
+                handler: async ({ nota }) => {
+                    const ids = [...selCandidatos.seleccion];
+                    const resultado = await descartarVariosCandidatos(ids, nota || '');
+                    selCandidatos.limpiar();
+                    avisarResultadoMasivo(resultado, 'descartados');
+                    cargar(pagina);
+                    onCambio?.();
+                },
+            },
+        ],
+    });
 
     const confirmarDescarte = (candidato) => presentAlert({
         header: 'Descartar candidato',
@@ -93,6 +270,7 @@ const CandidatosPanel = () => {
                         // y, si era el último de esta página, una fila de
                         // menos en vez de traer la que sigue de la próxima.
                         cargar(pagina);
+                        onCambio?.();
                     } catch (err) {
                         avisoError(err, 'No se pudo descartar.');
                     }
@@ -100,6 +278,103 @@ const CandidatosPanel = () => {
             },
         ],
     });
+
+    // Completar un candidato a mano —típicamente un enlace que el bot no
+    // encontró (ficha técnica, otra tienda)— SIN aprobarlo. Se guarda y
+    // se queda 'pendiente', para revisar y aprobar después con más
+    // información. Reportado: "los candidatos no pueden modificarse ahí
+    // mismo [...] proporcionar links que se pueden traer y completar
+    // [...] se guarda y ya luego se pasa para aprobarlos" — y, tras un
+    // primer intento con un `IonAlert`: "usar el panel que ya usamos en
+    // todas las secciones [...] misma funcionalidad". `idsCompletar` es
+    // un Set (no un solo id) por el mismo motivo que el resto de
+    // Administración: nada impide tener más de una fila desplegada a la
+    // vez. `panelesCompletarRef` deja que el botón de "Completar" cierre
+    // por el mismo camino de confirmar-si-hay-cambios que ya usa la X de
+    // dentro del panel, en vez de cerrarlo a ciegas por fuera.
+    const [idsCompletar, setIdsCompletar] = useState(() => new Set());
+    const panelesCompletarRef = useRef(new Map());
+
+    const alternarCompletar = (id) => {
+        if (idsCompletar.has(id)) {
+            panelesCompletarRef.current.get(id)?.cerrar();
+        } else {
+            setIdsCompletar((s) => new Set(s).add(id));
+        }
+    };
+    const cerrarCompletar = (id) => setIdsCompletar((s) => {
+        const siguiente = new Set(s);
+        siguiente.delete(id);
+        return siguiente;
+    });
+
+    const guardarCompletar = async (candidato, datos) => {
+        // `CatalogoItemPanel` manda TODOS sus campos en un solo objeto
+        // plano, sin distinguir cuáles son columnas reales de
+        // `ProductoCandidato` y cuáles son specs propias del catálogo
+        // (diámetro, potencia…) — el backend solo entiende las primeras
+        // como campos de nivel superior; el resto va dentro de
+        // `specs_detectadas` (ver `_CAMPOS_COLUMNA_CANDIDATO` en
+        // catalogo/routes.py).
+        const base = {};
+        const specs = {};
+        for (const [clave, valor] of Object.entries(datos)) {
+            if (_CLAVES_BASE.has(clave)) base[clave] = valor;
+            else specs[clave] = valor;
+        }
+        const payload = Object.keys(specs).length ? { ...base, specs_detectadas: specs } : base;
+        await editarCandidato(candidato.id, payload);
+        avisoOk('Candidato actualizado. Sigue pendiente de revisión.');
+        cargar(pagina);
+    };
+
+    // "Tiendas (N)" — mismo patrón que Catálogo (`alternarEnlaces` en
+    // AdminResumenPage.jsx): un id a la vez por fila, se despliega FUERA
+    // del IonItem porque su shadow DOM con flex recorta cualquier bloque
+    // que crezca más de una línea.
+    const [enlacesAbiertos, setEnlacesAbiertos] = useState(() => new Set());
+    const alternarEnlaces = (id) => setEnlacesAbiertos((s) => {
+        const siguiente = new Set(s);
+        if (siguiente.has(id)) siguiente.delete(id);
+        else siguiente.add(id);
+        return siguiente;
+    });
+
+    // "Historial" — eventos del candidato (HistorialCandidato.jsx), aparte
+    // de "Tiendas" (que es el historial de PRECIOS por fuente, ya existía).
+    const [historialAbiertos, setHistorialAbiertos] = useState(() => new Set());
+    const alternarHistorial = (id) => setHistorialAbiertos((s) => {
+        const siguiente = new Set(s);
+        if (siguiente.has(id)) siguiente.delete(id);
+        else siguiente.add(id);
+        return siguiente;
+    });
+
+    // "Buscar más tiendas" a demanda — reportado: "no insiste en buscar
+    // más links de un mismo producto". Es una búsqueda real (segundos,
+    // no instantánea), por eso el estado de carga por fila y no un
+    // spinner global: el resto de la lista sigue usándose mientras esta
+    // fila busca.
+    const [buscandoTiendas, setBuscandoTiendas] = useState(() => new Set());
+    const buscarMasTiendas = async (c) => {
+        if (buscandoTiendas.has(c.id)) return;
+        setBuscandoTiendas((s) => new Set(s).add(c.id));
+        try {
+            const { fuentes_agregadas: agregadas } = await buscarMasTiendasCandidato(c.id);
+            avisoOk(agregadas > 0
+                ? `Se encontraron ${agregadas} tienda${agregadas === 1 ? '' : 's'} nueva${agregadas === 1 ? '' : 's'}.`
+                : 'No se encontraron tiendas nuevas esta vez.');
+            cargar(pagina);
+        } catch (err) {
+            avisoError(err, 'No se pudo buscar más tiendas.');
+        } finally {
+            setBuscandoTiendas((s) => {
+                const siguiente = new Set(s);
+                siguiente.delete(c.id);
+                return siguiente;
+            });
+        }
+    };
 
     const abrirRevision = async (candidato) => {
         const recurso = RECURSO_DE_TIPO[candidato.tipo_producto];
@@ -130,24 +405,61 @@ const CandidatosPanel = () => {
             return;
         }
 
-        // Alta nueva, prellenada con lo poco que el candidato ya trae.
-        // Los demás campos (clave, alimentación, tipo_motor...) los
-        // completa el técnico — el candidato no los conoce, y son
-        // justo los que el motor de dimensionamiento necesita ciertos.
+        // Alta nueva, prellenada con lo que el candidato ya trae —
+        // `specs_detectadas` incluido (lo que la extracción sí pudo leer
+        // de la página: diámetro, potencia, lo que sea según el tipo),
+        // no solo marca/modelo/precio. Lo demás (clave, alimentación,
+        // tipo_motor…) lo completa el técnico — el candidato no lo sabe,
+        // y son justo los que el motor de dimensionamiento necesita.
+        //
+        // `prefill`, NO `item`: esto no es un producto que ya exista, es
+        // un formulario en blanco con algo ya escrito. Pasarlo como
+        // `item` hacía que CatalogoItemPanel naciera en modo LECTURA
+        // (mismo trato que editar un producto real) — reportado: "no se
+        // puede editar ahí mismo".
         setEnRevision({
             candidato,
-            item: {
+            prefill: {
                 marca: candidato.marca || '',
                 modelo: candidato.modelo || candidato.titulo_pagina || '',
                 precio_mxn: candidato.precio_mxn ?? '',
+                ...(candidato.specs_detectadas || {}),
             },
             modo: 'nuevo',
             recurso,
         });
     };
 
+    // Mismo criterio que `confirmarDescarte`: aprobar TAMBIÉN es una
+    // decisión que no se deshace tan fácil (crea un producto real, o
+    // cambia la ficha de uno que ya está en uso) — merece su propio "¿de
+    // verdad?", no solo el clic en "Guardar" del formulario. Reportado:
+    // "la aprobación necesita confirmación adicional como estar seguro si
+    // agregarlo o descartarlo".
+    const confirmarAprobacion = (modo) => new Promise((resolve) => {
+        presentAlert({
+            header: modo === 'nuevo' ? 'Agregar al catálogo' : 'Actualizar producto real',
+            message: modo === 'nuevo'
+                ? 'Este producto va a quedar en el catálogo real y va a poder proponerse en dimensionamientos nuevos.'
+                : 'La ficha de un producto que ya está en uso va a cambiar con estos datos.',
+            buttons: [
+                { text: 'Seguir revisando', role: 'cancel', handler: () => resolve(false) },
+                { text: 'Confirmar', handler: () => resolve(true) },
+            ],
+        });
+    });
+
     const guardarRevision = async (datos) => {
         const { candidato, modo, item } = enRevision;
+        if (!(await confirmarAprobacion(modo))) {
+            // El panel de CatalogoItemPanel solo sabe cerrar (éxito) o
+            // mostrar un error (se queda abierto, sin perder lo escrito)
+            // — no existe un tercer estado de "cancelado, sigue aquí". Se
+            // usa el segundo camino a propósito: lo que importa es que NO
+            // se pierda la edición, el texto en rojo es el costo de no
+            // tocar ese componente compartido por esto.
+            throw new Error('Aprobación cancelada. Ajusta lo que haga falta y confirma cuando quieras guardar.');
+        }
         if (modo === 'nuevo') {
             await aprobarCandidato(candidato.id, { modo: 'nuevo', datos });
         } else {
@@ -159,9 +471,65 @@ const CandidatosPanel = () => {
         // Ver el comentario en `confirmarDescarte`: recarga la página en vez
         // de recortar la lista en memoria.
         cargar(pagina);
+        onCambio?.();
     };
 
-    if (cargando) return <SkeletonList title="Candidatos" rows={3} icono chip />;
+    // Siempre visibles, incluso cargando o vacío — si un filtro deja la
+    // lista en cero, tiene que quedar a la mano para quitarlo, no
+    // desaparecer junto con la lista. Reportado: "no me muestra filtros
+    // de candidatos".
+    const filtros = (
+        <IonList inset>
+            <IonListHeader>
+                <IonLabel>Filtros</IonLabel>
+            </IonListHeader>
+            <IonItem lines="none">
+                <IonSelect
+                    label="Tipo de producto"
+                    labelPlacement="start"
+                    interface="action-sheet"
+                    cancelText="Cancelar"
+                    value={tipoFiltro}
+                    placeholder="Todos"
+                    onIonChange={(e) => cambiarTipoFiltro(e.detail.value)}
+                >
+                    <IonSelectOption value="">Todos</IonSelectOption>
+                    {Object.entries(ETIQUETA_TIPO).map(([valor, etiqueta]) => (
+                        <IonSelectOption key={valor} value={valor}>{etiqueta}</IonSelectOption>
+                    ))}
+                </IonSelect>
+            </IonItem>
+            <IonItem lines="none" button detail={false} onClick={alternarPeninsula}>
+                <IonIcon slot="start" icon={locationOutline} color={soloPeninsula ? 'success' : 'medium'} />
+                <IonLabel>Solo Península de Yucatán</IonLabel>
+                {soloPeninsula && <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />}
+            </IonItem>
+            <IonItem lines="none" button detail={false} onClick={alternarListos}>
+                <IonIcon slot="start" icon={checkmarkCircleOutline} color={soloListos ? 'success' : 'medium'} />
+                <IonLabel>
+                    Listos para aprobar
+                    <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                        Ya traen todos los datos obligatorios, sin nada que completar a mano.
+                    </IonNote>
+                </IonLabel>
+                {soloListos && <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />}
+            </IonItem>
+            <IonItem lines="none" button detail={false} onClick={alternarVariasTiendas}>
+                <IonIcon slot="start" icon={pricetagOutline} color={soloVariasTiendas ? 'success' : 'medium'} />
+                <IonLabel>
+                    Vistos en más de una tienda
+                    <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                        Tienen al menos un enlace agregado además del que encontró la búsqueda automática.
+                    </IonNote>
+                </IonLabel>
+                {soloVariasTiendas && <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />}
+            </IonItem>
+        </IonList>
+    );
+
+    if (cargando) {
+        return (<>{filtros}<SkeletonList title="Candidatos pendientes" rows={3} icono chip /></>);
+    }
 
     if (candidatos.length === 0) {
         // Mismo patrón que el resto de Administración (usuarios eliminados,
@@ -170,30 +538,154 @@ const CandidatosPanel = () => {
         // veía diminuto junto al resto de pestañas, que sí tienen el alto y
         // el margen propios de una lista. Reportado tal cual, con captura.
         return (
-            <IonList inset>
-                <ListaVacia icono={checkmarkCircleOutline} className="candidatos-vacio">
-                    No hay candidatos pendientes de revisión.
-                </ListaVacia>
-            </IonList>
+            <>
+                {filtros}
+                <IonList inset>
+                    <ListaVacia icono={checkmarkCircleOutline} className="candidatos-vacio">
+                        {tipoFiltro || soloPeninsula || soloListos || soloVariasTiendas
+                            ? 'Ningún candidato pendiente cumple estos filtros.'
+                            : 'No hay candidatos pendientes de revisión.'}
+                    </ListaVacia>
+                </IonList>
+            </>
         );
     }
 
     return (
         <>
+            {filtros}
             <IonList inset>
-                {candidatos.map((c) => (
-                    <IonItem key={c.id} lines="full">
+                <IonListHeader>
+                    <IonLabel>Candidatos pendientes</IonLabel>
+                    {candidatos.length > 0 && (
+                        <IonButton onClick={() => selCandidatos.alternarTodos(candidatos.map((c) => c.id))}>
+                            <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                            {selCandidatos.cantidad === candidatos.length ? 'Ninguno' : 'Todos'}
+                        </IonButton>
+                    )}
+                </IonListHeader>
+                {candidatos.map((c) => {
+                    const faltantes = camposFaltantes(c);
+                    // Un enlace a PDF es casi siempre la ficha técnica del
+                    // fabricante, no una tienda — no tiene precio propio ni
+                    // motivo para declarar a qué región envía nadie. Mismo
+                    // criterio que las consultas "... ficha técnica pdf" en
+                    // buscar_candidatos() (backend/app/scraping/busqueda_abierta.py).
+                    const esFichaTecnica = (c.url || '').toLowerCase().split('?')[0].endsWith('.pdf');
+                    return (
+                    <Fragment key={c.id}>
+                    {/* Mismo patrón que la fila de Catálogo (AdminResumenPage.jsx):
+                        casilla de selección, título en h3, un renglón "chain" con
+                        los datos cortos (precio/tienda/región), y la fila entera
+                        es el botón que despliega el panel de edición — no hace
+                        falta un ícono de lápiz aparte para eso. */}
+                    <IonItem
+                        lines="full"
+                        button
+                        detail={false}
+                        onClick={() => alternarCompletar(c.id)}
+                    >
+                        <IonCheckbox
+                            slot="start"
+                            checked={selCandidatos.estaMarcado(c.id)}
+                            onIonChange={(e) => { e.stopPropagation(); selCandidatos.alternar(c.id); }}
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label={`Seleccionar ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}
+                        />
                         <IonLabel className="ion-text-wrap">
-                            <h2>
-                                <IonBadge color="medium">{ETIQUETA_TIPO[c.tipo_producto] || c.tipo_producto}</IonBadge>
-                                {' '}
-                                {c.marca ? `${c.marca} — ` : ''}{c.modelo || c.titulo_pagina || 'Sin título'}
-                            </h2>
-                            <p>
-                                <IonIcon icon={pricetagOutline} style={{ verticalAlign: 'middle' }} />{' '}
-                                {c.tienda}
-                                {c.precio_mxn != null && ` — $${c.precio_mxn.toLocaleString('es-MX')} MXN`}
+                            <h3 style={{ fontWeight: 600 }}>
+                                {c.marca ? `${c.marca} ` : ''}{c.modelo || c.titulo_pagina || 'Sin título'}
+                                {c.reingresado && (
+                                    <IonBadge color="tertiary" style={{ marginLeft: '0.4em' }}>
+                                        <IonIcon icon={refreshOutline} style={{ verticalAlign: 'middle' }} /> Reingresado
+                                    </IonBadge>
+                                )}
+                            </h3>
+                            {/* Dos fechas distintas, dos etiquetas distintas — no
+                                confundir "cambió un dato" con "se confirmó que el
+                                enlace sigue vivo". Reportado: "no veo ninguna
+                                actualización o una etiqueta que diga producto
+                                actualizado con fecha". */}
+                            <p style={{ margin: '2px 0 0' }}>
+                                <IonNote color="medium" style={{ fontSize: '0.75rem' }}>
+                                    Actualizado {relativo(c.actualizado_en)}
+                                    {c.enlace_verificado_en && <> · Verificado {relativo(c.enlace_verificado_en)}</>}
+                                </IonNote>
                             </p>
+                            {/* Reportado: "veo muchos que tienen el link, pero
+                                está muerto, de dónde sacaste la info si el link
+                                está caído" — visible en la fila, no escondido
+                                dentro de "Tiendas". */}
+                            {c.enlace_activo === false && (
+                                <p style={{ margin: '2px 0 0' }}>
+                                    <IonIcon icon={warningOutline} color="danger" style={{ verticalAlign: 'middle' }} />{' '}
+                                    <IonNote color="danger">
+                                        El enlace de origen no responde desde {relativo(c.enlace_verificado_en)}
+                                    </IonNote>
+                                </p>
+                            )}
+                            {c.descuento_pct != null && (
+                                <p style={{ margin: '2px 0 0' }}>
+                                    <IonBadge color="success">
+                                        -{c.descuento_pct}%
+                                    </IonBadge>
+                                    {' '}
+                                    <IonNote color="medium" style={{ fontSize: '0.75rem' }}>
+                                        {c.descuento_precio_antes_mxn != null && (
+                                            <>antes ${c.descuento_precio_antes_mxn.toLocaleString('es-MX')} MXN</>
+                                        )}
+                                        {c.descuento_vigente_hasta && <> · hasta {c.descuento_vigente_hasta}</>}
+                                    </IonNote>
+                                </p>
+                            )}
+                            {/* El enlace de origen, directo desde la fila: antes había
+                                que abrir "Tiendas" para llegar a él. `stopPropagation`
+                                para no disparar el toggle de "Completar" de la fila
+                                entera (mismo patrón que la casilla de arriba). */}
+                            {c.url && (
+                                <a
+                                    href={c.url}
+                                    target="_blank"
+                                    rel="noreferrer noopener"
+                                    onClick={(e) => e.stopPropagation()}
+                                    style={{
+                                        display: 'inline-flex', alignItems: 'center', gap: 4,
+                                        fontSize: '0.8125rem', color: 'var(--ion-color-primary)',
+                                    }}
+                                >
+                                    <IonIcon icon={openOutline} style={{ fontSize: '0.9em' }} />
+                                    {c.tienda || 'Abrir enlace'}
+                                </a>
+                            )}
+                            <div className="chain" style={{ marginTop: 2 }}>
+                                <span className="chain__seg">{ETIQUETA_TIPO[c.tipo_producto] || c.tipo_producto}</span>
+                                {esFichaTecnica ? (
+                                    <span className="chain__seg">Ficha técnica: {c.tienda}</span>
+                                ) : (
+                                    <span className="chain__seg">
+                                        {c.tienda}
+                                        {c.precio_mxn != null && (
+                                            <>
+                                                &nbsp;<span className="mono" style={{ fontWeight: 700 }}>
+                                                    ${c.precio_mxn.toLocaleString('es-MX')} MXN
+                                                </span>
+                                            </>
+                                        )}
+                                    </span>
+                                )}
+                                {c.en_peninsula && (
+                                    <span className="chain__seg" style={{ color: 'var(--ion-color-success-shade)' }}>Península</span>
+                                )}
+                                {c.envia_zona_rural && (
+                                    <span className="chain__seg" style={{ color: 'var(--ion-color-tertiary-shade)' }}>Envía zona rural</span>
+                                )}
+                                <span
+                                    className="chain__seg"
+                                    style={{ color: `var(--ion-color-${faltantes.length ? 'danger' : 'success'}-shade)` }}
+                                >
+                                    {faltantes.length ? `Faltan ${faltantes.length} dato${faltantes.length === 1 ? '' : 's'}` : 'Listo para aprobar'}
+                                </span>
+                            </div>
                             {c.specs_detectadas?.precio_referencia_por_metro_mxn != null && (
                                 <p>
                                     <IonNote color="warning">
@@ -203,61 +695,195 @@ const CandidatosPanel = () => {
                                         {c.specs_detectadas?.precio_calculado_de_por_metro
                                             ? <> El precio de arriba (${c.precio_mxn?.toLocaleString('es-MX')} MXN) es un
                                                 <strong> estimado calculado</strong> (precio/m × {c.specs_detectadas.longitud_tramo_m} m del
-                                                rollo) — verifica que el rollo real sea de ese largo antes de aprobar.</>
+                                                rollo), verifica que el rollo real sea de ese largo antes de aprobar.</>
                                             : <> No se pudo calcular el total: la página no dice de cuántos metros es el rollo,
                                                 así que no se puso ningún precio en el enlace a propósito.</>}
                                     </IonNote>
                                 </p>
                             )}
-                            <p>
-                                <IonIcon icon={locationOutline} style={{ verticalAlign: 'middle' }} />{' '}
-                                {c.en_peninsula && <IonBadge color="success">Península</IonBadge>}{' '}
-                                {c.envia_zona_rural && <IonBadge color="tertiary">Envía zona rural</IonBadge>}
-                                {!c.en_peninsula && !c.envia_zona_rural && (
-                                    <IonNote color="medium">Sin señas de envío a la región</IonNote>
-                                )}
-                            </p>
-                            {c.producto_relacionado_id && (
+                            {esFichaTecnica ? (
                                 <p>
-                                    <IonIcon icon={alertCircleOutline} color="warning" style={{ verticalAlign: 'middle' }} />{' '}
-                                    <IonNote color="warning">
-                                        {c.consulta_busqueda === 'ficha técnica'
-                                            ? `Ficha técnica sugerida para el producto #${c.producto_relacionado_id}`
-                                            : `Posible actualización del producto #${c.producto_relacionado_id}`}
+                                    <IonNote color="medium">
+                                        Es la ficha técnica del fabricante, no una tienda.
+                                        Útil para las especificaciones, no dice dónde
+                                        comprarlo. Si otra fuente lo vende, aparece
+                                        también en "Tiendas".
+                                    </IonNote>
+                                </p>
+                            ) : !c.en_peninsula && !c.envia_zona_rural && (
+                                // Ausencia de señal, NO señal de "es extranjera" —
+                                // clasificar_ubicacion() solo marca lo que la
+                                // página SÍ dice; no decir nada no confirma lo
+                                // contrario. Reportado: "tampoco me indica si se
+                                // consigue en la península o no, si es extranjero".
+                                <p>
+                                    <IonIcon icon={locationOutline} style={{ verticalAlign: 'middle' }} />{' '}
+                                    <IonNote color="medium">
+                                        Sin confirmar: la página no menciona la región ni
+                                        declara envíos amplios, podría ser una tienda de
+                                        fuera, o simplemente no lo dice.
                                     </IonNote>
                                 </p>
                             )}
-                            <p>
-                                <a href={c.url} target="_blank" rel="noreferrer noopener">
-                                    <IonIcon icon={linkOutline} style={{ verticalAlign: 'middle' }} /> Ver página
-                                </a>
-                                {c.consulta_busqueda && (
-                                    <IonNote color="medium"> — encontrado buscando "{c.consulta_busqueda}"</IonNote>
-                                )}
-                            </p>
+                            {c.señas_ubicacion && (
+                                <p>
+                                    <IonNote color="medium" className="ion-text-wrap">
+                                        {c.señas_ubicacion}
+                                    </IonNote>
+                                </p>
+                            )}
+                            {faltantes.length > 0 && (
+                                <p>
+                                    <IonIcon icon={alertCircleOutline} color="danger" style={{ verticalAlign: 'middle' }} />{' '}
+                                    <IonNote color="danger">
+                                        Faltan datos obligatorios para aprobarlo: {faltantes.join(', ')}.
+                                    </IonNote>
+                                </p>
+                            )}
+                            {c.producto_relacionado_id && (() => {
+                                const relacionado = productosRelacionados[`${c.tipo_producto}:${c.producto_relacionado_id}`];
+                                const precioActual = relacionado?.precio_mxn;
+                                // Comparación, no veredicto — mismo criterio que
+                                // el propio backend (`_producto_relacionado` no
+                                // decide, solo señala). Aquí solo se AÑADE el
+                                // dato que faltaba (cuánto cuesta hoy lo que ya
+                                // está en el catálogo) para que esa señal sea
+                                // accionable sin abrir la revisión primero.
+                                const hayComparacion = precioActual != null && c.precio_mxn != null;
+                                return (
+                                    <p>
+                                        <IonIcon icon={alertCircleOutline} color="warning" style={{ verticalAlign: 'middle' }} />{' '}
+                                        <IonNote color="warning">
+                                            {c.consulta_busqueda === 'ficha técnica'
+                                                ? `Ficha técnica sugerida para el producto #${c.producto_relacionado_id}`
+                                                : `Posible actualización del producto #${c.producto_relacionado_id}`}
+                                            {relacionado ? ` (${relacionado.marca ?? ''} ${relacionado.modelo ?? ''}`.trim() + ')' : ''}
+                                        </IonNote>
+                                        {hayComparacion && (
+                                            <>
+                                                {'. '}
+                                                <IonNote color={c.precio_mxn < precioActual ? 'success' : 'medium'}>
+                                                    Catálogo ${precioActual.toLocaleString('es-MX')} MXN, candidato $
+                                                    {c.precio_mxn.toLocaleString('es-MX')} MXN
+                                                    {c.precio_mxn < precioActual && ', más barato'}
+                                                </IonNote>
+                                            </>
+                                        )}
+                                    </p>
+                                );
+                            })()}
+                            {c.consulta_busqueda && (
+                                <p>
+                                    <IonNote color="medium">Encontrado buscando "{c.consulta_busqueda}"</IonNote>
+                                </p>
+                            )}
                         </IonLabel>
+                        <IonButton
+                            slot="end" fill="clear"
+                            onClick={(e) => { e.stopPropagation(); alternarEnlaces(c.id); }}
+                            aria-label={`Tiendas de ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}
+                        >
+                            <IonIcon slot="start" icon={pricetagOutline} />
+                            Tiendas ({1 + (c.fuentes_adicionales?.filter((f) => f.activo !== false).length ?? 0)})
+                        </IonButton>
+                        <IonButton
+                            slot="end" fill="clear"
+                            onClick={(e) => { e.stopPropagation(); alternarHistorial(c.id); }}
+                            aria-label={`Historial de ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}
+                        >
+                            <IonIcon slot="start" icon={timeOutline} />
+                            Historial
+                        </IonButton>
+                        <IonButton
+                            slot="end" fill="clear"
+                            disabled={buscandoTiendas.has(c.id) || !c.marca || !c.modelo}
+                            onClick={(e) => { e.stopPropagation(); buscarMasTiendas(c); }}
+                            title={!c.marca || !c.modelo ? 'Completa marca y modelo primero' : undefined}
+                            aria-label={`Buscar más tiendas de ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}
+                        >
+                            <IonIcon slot="start" icon={searchOutline} />
+                            {buscandoTiendas.has(c.id) ? 'Buscando…' : 'Buscar más tiendas'}
+                        </IonButton>
                         <IonButton slot="end" fill="clear" color="danger"
-                            onClick={() => confirmarDescarte(c)} aria-label="Descartar">
+                            onClick={(e) => { e.stopPropagation(); confirmarDescarte(c); }} aria-label="Descartar">
                             <IonIcon icon={closeCircleOutline} slot="icon-only" />
                         </IonButton>
                         <IonButton slot="end" fill="clear" color="success"
-                            onClick={() => abrirRevision(c)} aria-label="Revisar y aprobar">
+                            onClick={(e) => { e.stopPropagation(); abrirRevision(c); }} aria-label="Revisar y aprobar">
                             <IonIcon icon={checkmarkCircleOutline} slot="icon-only" />
                         </IonButton>
                     </IonItem>
-                ))}
+                    {enlacesAbiertos.has(c.id) && (
+                        <div className="catalogo-enlaces-fila">
+                            <EnlacesCandidato candidato={c} onCambio={() => cargar(pagina)} />
+                        </div>
+                    )}
+                    {historialAbiertos.has(c.id) && (
+                        <div className="catalogo-enlaces-fila">
+                            <HistorialCandidato candidatoId={c.id} />
+                        </div>
+                    )}
+                    <CatalogoItemPanel
+                        ref={(el) => {
+                            if (el) panelesCompletarRef.current.set(c.id, el);
+                            else panelesCompletarRef.current.delete(c.id);
+                        }}
+                        abierto={idsCompletar.has(c.id)}
+                        // `item` siempre trae algo (es un candidato que YA
+                        // existe, no un alta) — el título real que se ve es
+                        // `tituloEditar`, no `titulo` (ver el contrato en
+                        // CatalogoItemPanel.jsx: usa uno u otro según si
+                        // `item` es null).
+                        tituloEditar={`Completar: ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}
+                        campos={camposEditarCandidato(c.tipo_producto)}
+                        // Specs propias del catálogo (diámetro, potencia…)
+                        // viven en `c.specs_detectadas`, no a nivel
+                        // superior del candidato — `CatalogoItemPanel` lee
+                        // `item[clave]` tal cual, así que se aplanan aquí
+                        // para que el formulario nazca con lo que el bot
+                        // ya detectó.
+                        item={{ ...c, ...(c.specs_detectadas || {}) }}
+                        recurso="candidatos"
+                        onGuardar={(datos) => guardarCompletar(c, datos)}
+                        onCerrar={() => cerrarCompletar(c.id)}
+                    />
+                    </Fragment>
+                    );
+                })}
                 <Paginador meta={meta} onPagina={setPagina} etiqueta="candidatos" />
             </IonList>
+
+            {selCandidatos.cantidad > 0 && (
+                <BarraSeleccionMasiva
+                    cantidad={selCandidatos.cantidad}
+                    onCancelar={selCandidatos.limpiar}
+                    acciones={[
+                        {
+                            clave: 'descartar',
+                            etiqueta: `Descartar (${selCandidatos.cantidad})`,
+                            icono: closeCircleOutline,
+                            color: 'danger',
+                            onClick: descartarSeleccionMasiva,
+                        },
+                    ]}
+                />
+            )}
 
             {enRevision && (
                 <CatalogoItemPanel
                     key={`candidato-${enRevision.candidato.id}`}
                     abierto
-                    titulo={enRevision.modo === 'nuevo'
-                        ? `Nuevo — ${RECURSOS_CATALOGO[enRevision.recurso].titulo}`
-                        : `Actualizar ficha — ${RECURSOS_CATALOGO[enRevision.recurso].titulo}`}
+                    // `titulo` se usa cuando `item` es null (alta, modo
+                    // 'nuevo'); `tituloEditar` cuando hay un producto real
+                    // de por medio (modo 'actualizar_ficha') — ver el
+                    // contrato en CatalogoItemPanel.jsx.
+                    titulo={RECURSOS_CATALOGO[enRevision.recurso].nuevoTitulo}
+                    tituloEditar={enRevision.modo === 'actualizar_ficha'
+                        ? `Actualizar ficha: ${RECURSOS_CATALOGO[enRevision.recurso].tituloItem(enRevision.item)}`
+                        : undefined}
                     campos={RECURSOS_CATALOGO[enRevision.recurso].campos}
-                    item={enRevision.item}
+                    item={enRevision.modo === 'actualizar_ficha' ? enRevision.item : null}
+                    prefill={enRevision.prefill}
                     recurso={enRevision.recurso}
                     onGuardar={guardarRevision}
                     onCerrar={() => setEnRevision(null)}

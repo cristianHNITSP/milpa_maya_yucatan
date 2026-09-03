@@ -295,6 +295,27 @@ def dimensionar():
             area_ha = area_ha or de_parcela["area_ha"]
             kc = kc or de_parcela["kc"]
             tipo_riego = tipo_riego or de_parcela["tipo_riego"]
+            # ── Sobre una parcela REAL no se inventa el método ────────────
+            #
+            # `or "goteo"` (abajo) valía para las dos ramas, así que una
+            # parcela guardada sin método elegido se dimensionaba como goteo
+            # sin decirlo. No fallaba: contestaba. Y goteo y aspersión no
+            # comparten ni aprovechamiento ni presión, así que la respuesta
+            # era otra bomba y otros paneles — los del sistema que el usuario
+            # no eligió. Se prefiere el fallo seguro, igual que ya se hace
+            # tres líneas más abajo con `kc`/`area_ha`.
+            #
+            # El respaldo se queda SOLO para la simulación suelta (sin
+            # `parcela_id`), donde quien llama trae `area_ha` y `kc` a mano y
+            # está simulando a propósito — mismo criterio que ya rige para el
+            # `kc` explícito unas líneas más abajo, y el que documenta el
+            # `default: goteo` de esta ruta.
+            if not tipo_riego:
+                return jsonify({
+                    "error": "La parcela no tiene método de riego. "
+                             "Elígelo en «Cómo riegas» antes de calcular.",
+                    "falta": "metodo_riego",
+                }), 400
         tipo_riego = tipo_riego or "goteo"
         # Escenario de supuestos: 'neutro' (prudente, el de omisión) o
         # 'estudio' (los del informe de Valladolid). Ver calculos/parametros.py.
@@ -364,6 +385,19 @@ def dimensionar():
 
         # Validación mínima
         if not area_ha or not kc:
+            # Sobre una parcela real el que falta casi siempre es el Kc, y
+            # falta por una razón concreta: no hay ningún mecate con cultivo
+            # asignado, así que `reparto_por_cultivo` viene vacío y no hay de
+            # dónde sacarlo. Decirlo en los términos de la pantalla, no en
+            # los de la query string: "Falta area_ha, y kc o cultivo_id para
+            # resolverlo" es correcto y no le sirve a nadie que no esté
+            # leyendo este archivo.
+            if de_parcela and not kc:
+                return jsonify({
+                    "error": "La parcela no tiene ningún cultivo asignado. "
+                             "Dile qué siembras en «Qué siembras» antes de calcular.",
+                    "falta": "cultivo",
+                }), 400
             return jsonify({
                 "error": "Falta area_ha, y kc o cultivo_id para resolverlo",
             }), 400
@@ -384,6 +418,7 @@ def dimensionar():
             fecha_siembra=fecha_siembra,
             etapas_cultivo=etapas_cultivo,
             longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
+            origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
             diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
             accesorios=de_parcela.get("accesorios"),
             # La geometría del goteo que la parcela declara. Se producía en
@@ -409,6 +444,7 @@ def dimensionar():
                 escenario=contrario, fraccion_riego=fraccion_riego,
                 fecha_siembra=fecha_siembra, etapas_cultivo=etapas_cultivo,
                 longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
+                origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
                 diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
                 accesorios=de_parcela.get("accesorios"),
                 # También aquí: si el alterno corriera con otra geometría
@@ -606,9 +642,12 @@ def guardar_proyecto():
     claims = get_jwt()
 
     parcela_id = data.get("parcela_id")
-    resultado = data.get("resultado") # El objeto 'propuesta' y 'agronomia' retornado por /dimensionar
+    # Se sigue exigiendo en el cuerpo (compatibilidad con el frontend
+    # actual, que manda el resultado de su última llamada a /dimensionar),
+    # pero ver más abajo: NO es lo que se persiste.
+    resultado_cliente = data.get("resultado")
 
-    if not all([parcela_id, resultado]):
+    if not all([parcela_id, resultado_cliente]):
         return jsonify({"error": "parcela_id y el resultado del cálculo son requeridos"}), 400
 
     # Validar Parcela y Permisos
@@ -626,6 +665,68 @@ def guardar_proyecto():
     tope = _tope_de_proyectos(parcela.usuario_id, parcela_id)
     if tope is not None:
         return tope
+
+    # ── El resultado que se GUARDA no sale del cliente ───────────────────
+    #
+    # Hasta aquí, `resultado_cliente` era justo eso: se tomaba el objeto que
+    # mandó el cuerpo de la petición y se escribía en la BD tal cual —
+    # costo, potencia, bomba, todo. `/dimensionar` (arriba) valida permisos
+    # y cupo pero NO persiste nada; este es el único endpoint que sí
+    # escribe, y aceptar cualquier JSON con esa forma como si viniera del
+    # motor es dejar que quien tenga el JWT de un usuario (el frontend, un
+    # script, una petición repetida a mano) guarde la propuesta que se le
+    # ocurra, sin que el servidor la haya calculado nunca.
+    #
+    # Se recalcula aquí, con el MISMO motor y el MISMO contexto que usaría
+    # `/dimensionar?parcela_id=...` — la fuente de verdad es la parcela
+    # guardada (su reparto, su clima, su método de riego, su tubería), no
+    # el cuerpo de esta petición. `resultado_cliente` ya cumplió su función
+    # (obligar a que el frontend haya llamado a /dimensionar antes) y de
+    # aquí en adelante se ignora.
+    from app.calculos.desde_parcela import contexto as contexto_parcela
+    de_parcela = contexto_parcela(parcela)
+    if not de_parcela.get("area_ha") or not de_parcela.get("kc"):
+        return jsonify({
+            "error": "La parcela no tiene superficie o cultivo suficiente para dimensionar",
+        }), 422
+    if not de_parcela.get("municipio_id") and (
+        de_parcela.get("lat") is None or de_parcela.get("lng") is None
+    ):
+        return jsonify({"error": "La parcela no tiene municipio ni coordenadas"}), 422
+    # Mismo criterio que en /dimensionar, y aquí importa el doble: esto
+    # PERSISTE. Guardar un proyecto calculado como goteo para una parcela
+    # cuyo método nadie eligió deja el dato inventado escrito en la base, y
+    # a partir de ahí ya no se distingue de uno que el usuario sí decidió.
+    if not de_parcela.get("tipo_riego"):
+        return jsonify({
+            "error": "La parcela no tiene método de riego. "
+                     "Elígelo en «Cómo riegas» antes de guardar.",
+            "falta": "metodo_riego",
+        }), 422
+
+    try:
+        resultado = dimensionar_proyecto(
+            municipio_id=de_parcela["municipio_id"],
+            lat=de_parcela["lat"], lng=de_parcela["lng"],
+            kc=de_parcela["kc"], area_ha=de_parcela["area_ha"],
+            tipo_riego=de_parcela["tipo_riego"],
+            # El neutro (prudente): el mismo por omisión que /dimensionar
+            # sin `escenario` en la query. Guardar la propuesta optimista
+            # por accidente costaría un margen que nadie eligió a propósito.
+            escenario=None,
+            fraccion_riego=de_parcela.get("fraccion_riego", 1.0),
+            fecha_siembra=de_parcela.get("fecha_siembra"),
+            etapas_cultivo=de_parcela.get("etapas_cultivo"),
+            longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
+            origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
+            diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
+            accesorios=de_parcela.get("accesorios"),
+            separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
+            reparto=de_parcela.get("reparto"),
+            parcela_obj=parcela,
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 422
 
     try:
         # Extraer datos del resultado para persistir

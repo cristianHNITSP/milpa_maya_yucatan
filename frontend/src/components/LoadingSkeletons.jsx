@@ -130,6 +130,30 @@ export const SkeletonCard = ({ animated = true }) => (
 );
 
 
+// Grid de datos con esqueleto (mismo layout que DatoProyecto —
+// components/DatoProyecto.jsx: IonCol → IonItem con icono + dos líneas,
+// NO la tarjeta de KpiCard). Lo usa MecateDetalleModal.jsx mientras se
+// calcula/recalcula el dimensionamiento, para que la rejilla de resultados
+// no se quede en blanco (primer cálculo) ni con cifras VIEJAS sin avisar
+// (recálculo) mientras llega la respuesta.
+export const SkeletonDatosProyecto = ({ count = 5 }) => (
+    <IonGrid style={kpiGridStyle}>
+        <IonRow>
+            {Array.from({ length: count }).map((_, i) => (
+                <IonCol size="6" key={i} style={kpiColStyle}>
+                    <IonItem lines="none" className="ion-no-padding">
+                        <IonSkeletonText slot="start" animated style={{ width: 22, height: 22, borderRadius: '50%' }} />
+                        <IonLabel>
+                            <IonSkeletonText animated style={{ width: '60%', height: 12 }} />
+                            <IonSkeletonText animated style={{ width: '40%', height: 18, marginTop: 4 }} />
+                        </IonLabel>
+                    </IonItem>
+                </IonCol>
+            ))}
+        </IonRow>
+    </IonGrid>
+);
+
 // Grid de tarjetas KPI con esqueleto (mismo layout que KpiCard).
 export const SkeletonKpis = ({ count = 4, size = '6' }) => (
     <IonGrid style={kpiGridStyle}>

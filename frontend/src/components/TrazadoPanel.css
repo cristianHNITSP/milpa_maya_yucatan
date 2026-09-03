@@ -22,11 +22,18 @@
        que es lo que convierte el salto en algo intencionado. */
     width: fit-content;
     /* 32rem: de sobra incluso para el peor caso, hasta CINCO acciones a la
-       vez sobre un trazo cerrado (Salir, Deshacer, Rehacer, Mover,
-       Dimensionar) — "Deshacer"/"Rehacer" son SIEMPRE solo-icono
-       (`.trazado-panel__accion-icono`) y "Mover" se compacta a solo icono
-       en pantalla angosta (`.trazado-panel__accion-compacta`, más abajo),
-       así que los dos que SIEMPRE llevan texto —"Salir" y la acción
+       vez sobre un trazo cerrado. Dos estados posibles, nunca más de 5:
+         · Sin ningún modo armado: Salir, Deshacer, Rehacer, Mover-o-Rotar-
+           o-Ajustar-rejilla (los tres son mutuamente excluyentes), Dimensionar.
+         · Con "Ajustar rejilla" armado: Salir, (Ajustar rejilla) Listo,
+           Automático, Aleatorio, Dimensionar — Deshacer/Rehacer se OCULTAN
+           mientras cualquiera de los tres modos está armado (antes se
+           quedaban visibles-pero-deshabilitados y, sumados a Automático/
+           Aleatorio con etiqueta, desbordaban la fila — reportado con el
+           HTML de la barra armada).
+       Deshacer/Rehacer/Mover/Rotar/Ajustar-rejilla/Automático/Aleatorio son
+       SIEMPRE solo-icono (`.trazado-panel__accion-icono`, más abajo), así
+       que los dos que SIEMPRE llevan texto —"Salir" y la acción
        principal— nunca tienen que disputárselo con más de tres iconos
        sueltos. */
     max-width: min(32rem, calc(100% - 2 * (var(--map-ctrl-size) + 1.5rem)));
@@ -157,31 +164,6 @@
         left: 0.75rem;
         right: 0.75rem;
         margin-inline: 0;
-    }
-
-    /* "Mover" se queda en solo icono aquí — "Deshacer"/"Rehacer" ya lo son
-       SIEMPRE (`.trazado-panel__accion-icono`, arriba), así que en un
-       teléfono solo falta compactar este para que "Salir" y la acción
-       principal ("Unir el trazo"/"Dimensionar") —las dos que SIEMPRE
-       llevan texto— no se lo disputen con más de tres iconos sueltos
-       (reportado con capturas). El nombre sigue disponible para lectores
-       de pantalla por `aria-label`. */
-    .trazado-panel__accion-compacta .trazado-panel__accion-texto {
-        display: none;
-    }
-
-    /* Mismo motivo que `.trazado-panel__accion-icono` (arriba): ocultar el
-       texto no centra el icono solo, hay que igualar el relleno y quitarle
-       el margen asimétrico que Ionic le pone a un icono `slot="start"`. */
-    .trazado-panel__accion-compacta {
-        --padding-start: 0.5rem;
-        --padding-end: 0.5rem;
-        min-width: 2.3em;
-    }
-
-    .trazado-panel__accion-compacta ion-icon[slot="start"] {
-        margin-inline-start: 0;
-        margin-inline-end: 0;
     }
 }
 

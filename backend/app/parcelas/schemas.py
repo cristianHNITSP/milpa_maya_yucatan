@@ -26,7 +26,12 @@ _RANGO_KC = validate.Range(min=0, max=3)
 
 
 class CultivoCreateSchema(Schema):
-    clave = fields.Str(required=True, validate=_LARGO_CLAVE)
+    # `clave` NO es un campo de este esquema — se deriva del `nombre` en la
+    # propia ruta (`_clave_de`, app/parcelas/routes.py), nunca del cliente.
+    # Si el cuerpo trae una, Marshmallow la descarta sola (comportamiento
+    # por defecto ante campos desconocidos: EXCLUDE). Reportado tal cual:
+    # "la clave interna se genera sola [...] y si se intenta bypasear aun
+    # así se valida y entra bien en el backend como dicta el nombre".
     nombre = fields.Str(required=True, validate=_LARGO_NOMBRE)
     nombre_cientifico = fields.Str(validate=validate.Length(max=120), allow_none=True)
     # `kc_medio` es el que consume el cálculo; inicial y final quedan para
@@ -50,8 +55,7 @@ class CultivoCreateSchema(Schema):
 
 class CultivoUpdateSchema(CultivoCreateSchema):
     # Mismo esquema pero sin obligatorios: una edición parcial manda solo lo
-    # que cambia, y exigir `clave` obligaría a reenviarla en cada guardado.
-    clave = fields.Str(validate=_LARGO_CLAVE)
+    # que cambia.
     nombre = fields.Str(validate=_LARGO_NOMBRE)
 
 

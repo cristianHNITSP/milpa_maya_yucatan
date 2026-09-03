@@ -177,23 +177,54 @@ export const CAMPOS_TUBERIA = [
 // paneles y el costo de la propuesta que se le entrega a alguien. Por eso
 // cada uno lleva escrito qué es y en qué unidad, en vez de solo su nombre
 // de columna.
+// Auditado campo por campo contra app/calculos/ (motor real): `nombre_cientifico`,
+// `profundidad_raiz_m` y `ciclo_dias` NUNCA se leen ahí — solo vivían en el
+// modelo, el schema de validación y esta lista del admin. Se quitan del
+// formulario, no de la base (los datos que ya tenga alguien no se pierden,
+// simplemente no se piden ni se muestran más aquí, para no fingir que
+// afectan el dimensionamiento cuando no hacen nada). Reportado tal cual:
+// "no tiene caso mantener algo que no se usa".
 const CAMPOS_CULTIVO = [
-    { clave: 'clave', label: 'Clave interna (sin espacios)', tipo: 'texto', requerido: true },
+    // Ya NO es de texto libre: el backend la genera del nombre y descarta
+    // cualquier valor que llegue del cliente (app/parcelas/routes.py::
+    // _clave_de) — esto es solo la VISTA PREVIA de lo que va a quedar, no
+    // el dato real. Reportado tal cual: "la clave interna se genera sola
+    // por lo tanto debe estar disable y si se intenta bypasear aun así se
+    // valida y entra bien en el backend como dicta el nombre".
+    { clave: 'clave', label: 'Clave interna (se genera del nombre)', tipo: 'derivado', derivarDe: 'nombre' },
     { clave: 'nombre', label: 'Nombre', tipo: 'texto', requerido: true },
-    { clave: 'nombre_cientifico', label: 'Nombre científico', tipo: 'texto' },
     { clave: 'kc_medio', label: 'Kc medio (el que usa el dimensionamiento)', tipo: 'numero' },
-    { clave: 'kc_inicial', label: 'Kc inicial (arranque del ciclo)', tipo: 'numero' },
-    { clave: 'kc_final', label: 'Kc final (maduración)', tipo: 'numero' },
-    { clave: 'profundidad_raiz_m', label: 'Profundidad de raíz (m)', tipo: 'numero' },
-    { clave: 'ciclo_dias', label: 'Ciclo (días)', tipo: 'numero' },
+    {
+        clave: 'kc_inicial', label: 'Kc inicial (arranque del ciclo)', tipo: 'numero',
+        ayuda: 'Solo se usa si las 4 etapas de abajo están completas Y la parcela tiene fecha de siembra — si falta una, el motor cae al Kc medio de arriba sin avisar.',
+    },
+    {
+        clave: 'kc_final', label: 'Kc final (maduración)', tipo: 'numero',
+        ayuda: 'Mismo requisito que Kc inicial: las 4 etapas completas, si no, no se usa.',
+    },
     // Las cuatro etapas de FAO-56. Con ellas y la fecha de siembra de la
     // parcela, el Kc deja de ser el medio los doce meses y sigue la curva
     // del cultivo — que es la diferencia entre regar de junio a octubre y
-    // regar todo el año un maíz que no está sembrado.
-    { clave: 'dias_inicial', label: 'Etapa inicial (días)', tipo: 'numero' },
-    { clave: 'dias_desarrollo', label: 'Etapa de desarrollo (días)', tipo: 'numero' },
-    { clave: 'dias_media', label: 'Etapa media (días)', tipo: 'numero' },
-    { clave: 'dias_final', label: 'Etapa final (días)', tipo: 'numero' },
+    // regar todo el año un maíz que no está sembrado. TODO O NADA: si
+    // falta una sola de las cuatro, engine.py cae al Kc medio plano sin
+    // ningún aviso — de ahí el `ayuda` en cada una. Reportado: "debe
+    // avisar cuando se usa, nada silencioso".
+    {
+        clave: 'dias_inicial', label: 'Etapa inicial (días)', tipo: 'numero',
+        ayuda: 'Las 4 etapas (inicial/desarrollo/media/final) son TODO O NADA: si falta una, no hay curva Kc, se usa el Kc medio los 12 meses sin aviso.',
+    },
+    {
+        clave: 'dias_desarrollo', label: 'Etapa de desarrollo (días)', tipo: 'numero',
+        ayuda: 'Parte del mismo grupo de 4 — ver Etapa inicial.',
+    },
+    {
+        clave: 'dias_media', label: 'Etapa media (días)', tipo: 'numero',
+        ayuda: 'Parte del mismo grupo de 4 — ver Etapa inicial.',
+    },
+    {
+        clave: 'dias_final', label: 'Etapa final (días)', tipo: 'numero',
+        ayuda: 'Parte del mismo grupo de 4 — ver Etapa inicial.',
+    },
     { clave: 'descripcion', label: 'Descripción', tipo: 'texto' },
     { clave: 'activo', label: 'Se ofrece al trazar una parcela', tipo: 'toggle' },
 ];

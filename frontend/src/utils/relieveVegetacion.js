@@ -63,9 +63,25 @@ export function registrarProtocoloFusion() {
             // que usan los árboles: si ambos piden la misma tesela, la
             // segunda pasada la sirve la caché del worker dueño de esa
             // tesela en vez de bajarla y procesarla otra vez.
+            //
+            // `.catch(() => null)` en el dosel, NO en el DEM: si falta la
+            // copa, hay TERRENO DESNUDO que enseñar (el mismo bulto que ya
+            // pinta el modo sin árboles) — pero si falta el DEM no hay nada
+            // que fusionar, ahí sí tiene que fallar la tesela entera.
+            //
+            // Sin este `.catch`, un dosel caído (`31_dosel.pmtiles` con 404,
+            // el caso real en producción) tumbaba el `Promise.all` COMPLETO
+            // aunque el DEM sí hubiera llegado bien — y la excepción salía
+            // sin atrapar del protocolo `relieve-veg://`. MapLibre no la
+            // trataba como "sin tesela": el buffer de esa tesela quedaba en
+            // el valor con el que arranca el decode (`BASE = -10000` en
+            // decodeMapbox de 0,0,0), un abismo de -10000m pegado a teselas
+            // vecinas con datos reales — el "pico" vertical reportado con
+            // capturas. Reproducido en vivo: solo pasaba en modo Árboles 3D
+            // (el único que pasa por esta fusión) y solo con el dosel caído.
             const [demBuf, sup] = await Promise.all([
                 resolverTileElevacion(z, x, y),
-                superficieDoselCompartida(z, x, y),
+                superficieDoselCompartida(z, x, y).catch(() => null),
             ]);
             if (!demBuf) return { data: null };
 

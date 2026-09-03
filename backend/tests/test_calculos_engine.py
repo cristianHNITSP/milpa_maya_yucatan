@@ -781,9 +781,9 @@ def test_los_mecates_en_barbecho_no_piden_agua(app):
     # Trazo de 0.8 ha con 0.6 sembradas: 25 % en barbecho.
     reparto = [
         CultivoEnParcela(cultivo_id=1, clave="maiz", nombre="Maíz",
-                         area_ha=0.4, kc_medio=1.2),
+                         area_ha=0.4, kc_medio=1.2, metodo_riego_clave="goteo"),
         CultivoEnParcela(cultivo_id=6, clave="calabaza", nombre="Calabaza",
-                         area_ha=0.2, kc_medio=1.0),
+                         area_ha=0.2, kc_medio=1.0, metodo_riego_clave="goteo"),
     ]
     kc_pond = (1.2 * 0.4 + 1.0 * 0.2) / 0.6
 
@@ -829,9 +829,9 @@ def test_con_ciclos_disjuntos_el_mes_critico_se_mueve(app):
     # Maíz en junio (temporal) y calabaza en enero (la seca, con riego).
     reparto = [
         CultivoEnParcela(1, "maiz", "Maíz", 0.5, 1.2, etapas=MAIZ,
-                         fecha_siembra=date(2026, 6, 15)),
+                         fecha_siembra=date(2026, 6, 15), metodo_riego_clave="goteo"),
         CultivoEnParcela(6, "calabaza", "Calabaza", 0.5, 1.0, etapas=CALA,
-                         fecha_siembra=date(2026, 1, 15)),
+                         fecha_siembra=date(2026, 1, 15), metodo_riego_clave="goteo"),
     ]
     comun = dict(municipio_id=102, area_ha=1.0, tipo_riego="goteo",
                  escenario="neutro", fecha_siembra=date(2026, 6, 15))

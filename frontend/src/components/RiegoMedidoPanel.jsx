@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import {
     IonList, IonListHeader, IonLabel, IonItem, IonInput, IonNote,
-    IonIcon, IonButton, IonSpinner, IonRadioGroup, IonRadio, IonText,
+    IonIcon, IonButton, IonSpinner, IonRadioGroup, IonRadio,
 } from '@ionic/react';
 import {
     waterOutline, resizeOutline, informationCircleOutline, createOutline,
@@ -10,6 +10,7 @@ import {
 import { avisoOk, avisoError } from '../utils/avisos';
 import { actualizarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { texturasSuelo } from '../utils/texturasSuelo';
+import { separacionesPreset } from '../utils/separacionesPreset';
 import { cultivoPorId } from '../utils/cultivos';
 import AjusteAsentado from './AjusteAsentado';
 
@@ -67,20 +68,24 @@ const RiegoMedidoPanel = forwardRef(({
     const [ancho, setAncho] = useState('');
     const [textura, setTextura] = useState(null);
     const [texturas, setTexturas] = useState([]);
+    const [separacionPreset, setSeparacionPreset] = useState(null);
+    const [separacionesDisponibles, setSeparacionesDisponibles] = useState([]);
     const [midiendo, setMidiendo] = useState(false);
     const [guardando, setGuardando] = useState(false);
 
     useEffect(() => { texturasSuelo().then(setTexturas).catch(() => setTexturas([])); }, []);
+    useEffect(() => { separacionesPreset().then(setSeparacionesDisponibles).catch(() => setSeparacionesDisponibles([])); }, []);
 
     useEffect(() => {
         setSeparacion(parcela?.separacion_cintas_m ?? '');
         setAncho(parcela?.ancho_mojado_m ?? '');
         setTextura(parcela?.textura_suelo_id ?? null);
+        setSeparacionPreset(parcela?.separacion_preset_id ?? null);
         // Si ya midió, se entra en modo medida: es su dato y manda.
         setMidiendo(parcela?.separacion_cintas_m != null
             || parcela?.ancho_mojado_m != null);
     }, [parcela?.id, parcela?.separacion_cintas_m, parcela?.ancho_mojado_m,
-        parcela?.textura_suelo_id]);
+        parcela?.textura_suelo_id, parcela?.separacion_preset_id]);
 
     // Solo aplica al goteo: en aspersión no hay bandas, se moja todo.
     // El corte por método NO va aquí: salir antes de los hooks los deja de
@@ -107,9 +112,13 @@ const RiegoMedidoPanel = forwardRef(({
         ?? parcela?.cultivo_id);
     const sepSugerida = dominante?.separacion_cintas_sugerida_m ?? null;
     const anchoSugerido = texturas.find((t) => t.id === textura)?.ancho_mojado_m ?? null;
+    // Sin cultivo que sugiera una separación, el preset elegido es lo que
+    // hay — mismo respaldo que ya usa `textura` para el ancho mojado.
+    const sepPresetM = separacionesDisponibles.find((s) => s.id === separacionPreset)?.separacion_m ?? null;
+    const sepEstimada = sepSugerida ?? sepPresetM;
 
     const fwMedida = fraccionMojada(separacion, ancho);
-    const fwEstimada = fraccionMojada(sepSugerida, anchoSugerido);
+    const fwEstimada = fraccionMojada(sepEstimada, anchoSugerido);
     const fw = midiendo ? fwMedida : fwEstimada;
 
     const guardar = async () => {
@@ -127,6 +136,7 @@ const RiegoMedidoPanel = forwardRef(({
                     // no queden mandando por detrás de una pantalla que ya no
                     // las enseña.
                     textura_suelo_id: textura,
+                    separacion_preset_id: separacionPreset,
                     separacion_cintas_m: null,
                     ancho_mojado_m: null,
                 });
@@ -146,7 +156,8 @@ const RiegoMedidoPanel = forwardRef(({
     const hayCambio = midiendo
         ? (comoTexto(separacion) !== comoTexto(parcela?.separacion_cintas_m)
             || comoTexto(ancho) !== comoTexto(parcela?.ancho_mojado_m))
-        : (textura ?? null) !== (parcela?.textura_suelo_id ?? null);
+        : (textura ?? null) !== (parcela?.textura_suelo_id ?? null)
+            || (separacionPreset ?? null) !== (parcela?.separacion_preset_id ?? null);
 
     const bloqueado = asentado && !abierto;
 
@@ -166,7 +177,7 @@ const RiegoMedidoPanel = forwardRef(({
         // Se compara con lo que tiene la parcela, que es lo guardado.
         hayQueGuardar: !bloqueado && hayCambio,
         guardar,
-    }), [bloqueado, midiendo, textura, separacion, ancho]);
+    }), [bloqueado, midiendo, textura, separacionPreset, separacion, ancho]);
 
     // Lo que el usuario decidió, dicho como lo decidió. NO es lo mismo haber
     // elegido un tipo de suelo —una estimación nuestra a partir de su
@@ -288,6 +299,53 @@ const RiegoMedidoPanel = forwardRef(({
                         </IonRadioGroup>
                     )}
 
+                    {/* Sin cultivo que sugiera una separación, se ofrece el
+                        mismo tipo de preset que la textura de arriba — antes
+                        no había NADA que elegir en ese caso, y el resumen de
+                        abajo decía la frase vacía "la separación de tu
+                        cultivo" aunque no hubiera ningún cultivo diciendo
+                        nada. */}
+                    {sepSugerida == null && (
+                        <>
+                            <IonItem lines="none">
+                                <IonLabel className="ion-text-wrap">
+                                    <h3>¿Qué tan juntas van tus hileras?</h3>
+                                    <IonNote>
+                                        De esto depende cuánta cinta hace falta.
+                                    </IonNote>
+                                </IonLabel>
+                            </IonItem>
+                            {separacionesDisponibles.length === 0 ? (
+                                <IonItem lines="none">
+                                    <IonSpinner name="dots" slot="start" />
+                                    <IonNote>Cargando…</IonNote>
+                                </IonItem>
+                            ) : (
+                                <IonRadioGroup
+                                    key={`separacion-${separacionesDisponibles.length}-${separacionPreset ?? 'sin'}`}
+                                    value={separacionPreset}
+                                    onIonChange={(e) => setSeparacionPreset(e.detail.value)}
+                                >
+                                    {separacionesDisponibles.map((s) => (
+                                        <IonItem key={s.id}>
+                                            <IonRadio
+                                                value={s.id}
+                                                labelPlacement="end"
+                                                justify="start"
+                                                className="ion-text-wrap"
+                                            >
+                                                <IonLabel className="ion-text-wrap">
+                                                    <h3>{s.nombre}</h3>
+                                                    <IonNote>{s.como_se_reconoce}</IonNote>
+                                                </IonLabel>
+                                            </IonRadio>
+                                        </IonItem>
+                                    ))}
+                                </IonRadioGroup>
+                            )}
+                        </>
+                    )}
+
                     {/* Lo que se va a usar, dicho con todas sus letras: es una
                         estimación, y de dónde sale cada mitad. */}
                     {textura != null && (
@@ -300,9 +358,9 @@ const RiegoMedidoPanel = forwardRef(({
                                         falta la cifra se dice que falta. */}
                                     Con eso el cálculo usa mangueras cada{' '}
                                     <strong>
-                                        {sepSugerida != null
-                                            ? `${sepSugerida} m`
-                                            : 'la separación de tu cultivo'}
+                                        {sepEstimada != null
+                                            ? `${sepEstimada} m`
+                                            : 'elige abajo qué tan juntas van tus hileras'}
                                     </strong> y una franja mojada de{' '}
                                     <strong>
                                         {anchoSugerido != null
@@ -317,7 +375,9 @@ const RiegoMedidoPanel = forwardRef(({
                                 </p>
                                 <IonNote>
                                     {dominante?.marco_siembra_nota
-                                        ?? 'La separación sale del marco de siembra de tu cultivo.'}
+                                        ?? (sepSugerida != null
+                                            ? 'La separación sale del marco de siembra de tu cultivo.'
+                                            : 'La separación sale de lo que elegiste arriba.')}
                                     {' '}Es una estimación: si ya tienes el riego
                                     puesto, medirlo da un número mejor.
                                 </IonNote>

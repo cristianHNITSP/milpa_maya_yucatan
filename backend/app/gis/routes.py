@@ -410,7 +410,12 @@ def crear_parcela():
         # Nace 'borrador': existe el terreno, pero nadie ha corrido aún el
         # cálculo del sistema de riego (ver ProyectoDimensionamiento).
         estado_parcela=data.get("estado_parcela", "borrador"),
-        rejilla_meta={"expandidas": data.get("expandidas", [])},
+        # "angulo": giro de la rejilla en radianes (0 = alineada norte-sur,
+        # de siempre) — puesto por "Rotar el trazo" en el frontend (ver
+        # utils/rejillaMecates.js::fabricarConversion). Sin guardarlo, al
+        # reabrir la parcela la rejilla se reconstruiría sin girar y ya no
+        # coincidiría con los mecates reales de `celdas`.
+        rejilla_meta={"expandidas": data.get("expandidas", []), "angulo": data.get("angulo", 0)},
     )
     db.session.add(parcela)
     db.session.flush()  # necesita parcela.id para las celdas
@@ -531,7 +536,7 @@ def actualizar_parcela(parcela_id: int):
         parcela.centroide = f"SRID=4326;{forma.centroid.wkt}"
         area_ha = calcular_area_ha(nueva_geom)
         parcela.area_m2 = round(area_ha * 10_000, 2)
-        parcela.rejilla_meta = {"expandidas": data.get("expandidas", [])}
+        parcela.rejilla_meta = {"expandidas": data.get("expandidas", []), "angulo": data.get("angulo", 0)}
         trazo_cambio = True
 
         # Las celdas que ya no caben. Se comparan por GEOMETRÍA —su
@@ -642,6 +647,20 @@ def actualizar_parcela(parcela_id: int):
                 return jsonify({"error": f"textura_suelo_id {tid} no existe"}), 400
             parcela.textura_suelo_id = fila.id
 
+    if "separacion_preset_id" in data:
+        # Respaldo de `separacion_cintas_m` cuando ni el cultivo sugiere
+        # una ni hay medida — mismo criterio que `textura_suelo_id`
+        # arriba. Se admite `null` para volver a "no lo sé".
+        sid = data.get("separacion_preset_id")
+        if sid is None:
+            parcela.separacion_preset_id = None
+        else:
+            from app.parcelas.models import SeparacionCintaPreset
+            fila = SeparacionCintaPreset.query.filter_by(id=int(sid), activo=True).first()
+            if fila is None:
+                return jsonify({"error": f"separacion_preset_id {sid} no existe"}), 400
+            parcela.separacion_preset_id = fila.id
+
     for campo, etiqueta in (("separacion_cintas_m", "separación entre cintas"),
                             ("ancho_mojado_m", "ancho de la banda húmeda")):
         if campo in data:
@@ -741,7 +760,15 @@ def actualizar_parcela(parcela_id: int):
                     "error": "La cantidad de cada accesorio es un número entero",
                 }), 400
     if "expandidas" in data:
-        parcela.rejilla_meta = {"expandidas": data.get("expandidas", [])}
+        # "angulo" no viaja siempre en este PATCH (parcial, solo reparto) —
+        # si no viene, se conserva el que ya tenía la parcela en vez de
+        # pisarlo con 0, o un simple guardado de reparto borraría el giro
+        # de la rejilla que puso "Rotar el trazo".
+        angulo_previo = (parcela.rejilla_meta or {}).get("angulo", 0)
+        parcela.rejilla_meta = {
+            "expandidas": data.get("expandidas", []),
+            "angulo": data.get("angulo", angulo_previo),
+        }
 
     # El reparto se reemplaza completo, no se parchea celda por celda: es
     # justo como el frontend lo maneja (todo el objeto `celdas` a la vez,

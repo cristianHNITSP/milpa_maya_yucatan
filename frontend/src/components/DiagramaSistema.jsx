@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import useBreakpoint from '../hooks/useBreakpoint';
 import './DiagramaSistema.css';
 import QueEsEsto from './QueEsEsto';
@@ -128,19 +128,36 @@ const PANORAMICA = {
  * Se mide la caja REAL y no se calcula desde `rem`: la escala de tipografía del
  * sistema cambia cuánto mide un `rem`, y con un valor supuesto la lámina
  * volvería a descuadrarse en cuanto alguien suba el tamaño de letra.
+ *
+ * `useLayoutEffect` y NO `useEffect`, mismo motivo que `DiagramaRiego.jsx`:
+ * con `useEffect` el primer pintado sale con `porDefecto` y un instante
+ * después la geometría entera se recalcula al ancho real, así que el dibujo
+ * se ve "teletransportarse" a otro tamaño. Midiendo antes de pintar, el caso
+ * normal (la caja ya tiene su tamaño final por CSS al montar) no llega a
+ * mostrar el valor de arranque.
+ *
+ * Y por lo mismo `ancho` arranca en `null` ("todavía no se sabe"), no en
+ * `porDefecto`: una caja de 0 px durante una transición SÍ ocurre (el
+ * comentario de `medir()` ya lo decía), y en ese instante no hay forma
+ * síncrona de conocer el ancho real — `useLayoutEffect` no ayuda si lo que
+ * hay que medir todavía no tiene tamaño. Devolver `porDefecto` ahí dibujaba
+ * la escena a un ancho que no era, y el `ResizeObserver` (asíncrono por
+ * naturaleza) la corregía un fotograma después: el mismo salto que en
+ * `DiagramaRiego.jsx`. Con `null`, quien use el hook sabe que toca esperar
+ * en vez de dibujar con un valor inventado — ver el `if (ancho == null)` en
+ * `DiagramaSistema` más abajo.
  */
 const useAnchoEscena = (ref, alto, porDefecto) => {
-    const [ancho, setAncho] = useState(porDefecto);
+    const [ancho, setAncho] = useState(null);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!ref.current) return undefined;
         const el = ref.current;
         const medir = () => {
             const { width, height } = el.getBoundingClientRect();
-            if (height <= 0) return;
+            if (height <= 0 || width <= 0) return;
             // Suelo de seguridad: por debajo de la escena base el dibujo se
-            // apretaría hasta solaparse. Nunca debería pasar en escritorio,
-            // pero una caja de 0 px durante una transición sí ocurre.
+            // apretaría hasta solaparse.
             setAncho(Math.max(porDefecto, Math.round(alto * (width / height))));
         };
         medir();
@@ -163,6 +180,19 @@ const DiagramaSistema = () => {
     // El ancho del dibujo lo manda la caja, en TODOS los tamaños. El alto no se
     // mueve: lo fija el CSS.
     const ancho = useAnchoEscena(svgRef, alto, escena.ancho);
+
+    // Todavía sin medida real (ver el porqué en `useAnchoEscena`, "una caja
+    // de 0 px durante una transición sí ocurre"): se reserva el hueco con el
+    // MISMO `<svg className="diagrama__svg">` —mismo alto fijo por CSS—
+    // pero sin geometría. Dibujar con `ancho` inventado es justo lo que
+    // causaba que la escena se viera "teletransportarse" a otro tamaño.
+    if (ancho == null) {
+        return (
+            <figure className="diagrama">
+                <svg ref={svgRef} className="diagrama__svg" aria-hidden="true" />
+            </figure>
+        );
+    }
 
     // Tantas matas como quepan hasta cerca del borde derecho.
     //

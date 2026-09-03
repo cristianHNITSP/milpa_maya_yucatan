@@ -100,6 +100,11 @@
     background: transparent;
     border-color: var(--ion-color-warning);
     color: var(--ion-color-warning-shade, var(--ion-color-warning));
+    /* Es un <button> (toca para mover el equipo), no un rótulo suelto —
+       sin esto heredaba la tipografía y el cursor por defecto del
+       navegador, que no combinan con el resto de chips. */
+    font: inherit;
+    cursor: pointer;
 }
 
 /* El mapa, A RAS del encabezado y de los lados.

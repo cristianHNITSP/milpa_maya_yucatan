@@ -66,6 +66,14 @@ const NuevaParcelaModal = ({
     // rejilla — solo al precargar nombre/reparto/riego y al decidir a quién
     // avisarle el resultado (MapPage.jsx hace POST o PATCH según corresponda).
     parcelaExistente,
+    // Giro de la rejilla en radianes, con el que se armó el trazo — puesto
+    // por "Rotar el trazo" en MapPage.jsx, ANTES de llegar a este modal (el
+    // gesto vive en el mapa grande, no aquí). Para una parcela NUEVA es el
+    // valor con el que se cerró el trazo; al EDITAR una ya guardada se
+    // ignora y se precarga de `parcelaExistente.rejilla_meta.angulo` (ver
+    // el efecto de precarga, más abajo) — es el mismo criterio que ya usa
+    // `expandidas`.
+    anguloRejilla = 0,
 }) => {
     // ── Etapas ──────────────────────────────────────────────────────────────
     //
@@ -122,6 +130,12 @@ const NuevaParcelaModal = ({
     // el que se partió (cuadrantes/mitadH/mitadV/franjasH/franjasV), lo que
     // hace falta para reconstruir la MISMA forma al reabrir la parcela.
     const [expandidas, setExpandidas] = useState({});
+    // Giro de la rejilla (radianes) — arranca con lo que trajo "Rotar el
+    // trazo" (prop `anguloRejilla`) y, si se está EDITANDO, se pisa con lo
+    // guardado (ver el efecto de precarga, más abajo). No tiene su propio
+    // deshacer/rehacer: el gesto de rotar vive en MapPage.jsx, antes de
+    // llegar aquí, y ese ya tiene el suyo.
+    const [angulo, setAngulo] = useState(anguloRejilla);
     // Deshacer/rehacer del REPARTO (celdas + expandidas) — pintar, partir,
     // borrar. No cubre nombre/municipio/paso del asistente/método de riego:
     // eso queda fuera a propósito, es un historial de EDICIÓN DEL MAPA, no
@@ -208,9 +222,9 @@ const NuevaParcelaModal = ({
     // no con un cuadro de 400 m² asumido).
     const celdasParcela = vertices.length >= 3
         ? (() => {
-            const completas = celdasMecate(vertices, vertices[0]);
+            const completas = celdasMecate(vertices, vertices[0], angulo);
             const clavesCompletas = new Set(completas.map((c) => c.clave));
-            const base = [...completas, ...microceldasBorde(vertices, vertices[0], clavesCompletas)];
+            const base = [...completas, ...microceldasBorde(vertices, vertices[0], clavesCompletas, angulo)];
             return hojasVisibles(base, expandidas);
         })()
         : [];
@@ -265,6 +279,7 @@ const NuevaParcelaModal = ({
             setMetodoRiegoId(parcelaExistente.metodo_riego_id ?? null);
             setMunicipio(parcelaExistente.municipio ?? '');
             setExpandidas(normalizarExpandidas(parcelaExistente.rejilla_meta?.expandidas));
+            setAngulo(parcelaExistente.rejilla_meta?.angulo ?? 0);
             setCeldas(Object.fromEntries(
                 Object.entries(parcelaExistente.celdas ?? {}).map(([clave, c]) => [
                     clave,
@@ -274,6 +289,38 @@ const NuevaParcelaModal = ({
             // El historial de deshacer no sobrevive a cambiar de parcela.
             setPilaDeshacer([]);
             setPilaRehacer([]);
+            // Editar es sobre el REPARTO, no sobre el trazo ("El trazo no
+            // se toca", ver MecateCard.jsx::editar) — el paso 1 ("Lo que
+            // marcaste") es la explicación de la parcela recién trazada,
+            // que aquí no aplica: ya se sabe qué se marcó, se saltaba a
+            // mano cada vez. Directo a "Qué siembras".
+            setPaso(2);
+        } else if (isOpen) {
+            // Parcela NUEVA: el ángulo lo trae "Rotar el trazo"
+            // (MapPage.jsx) por la prop — este componente vive montado
+            // entre una parcela y la siguiente, así que el valor inicial
+            // de `useState` ya no sirve pasada la primera vez.
+            setAngulo(anguloRejilla);
+            // El resto de `limpiar()` (paso, nombre, celdas...) vive AQUÍ,
+            // al volver a abrirse, y no al guardar. Antes `guardarDeVerdad`
+            // llamaba a `limpiar()` justo después de disparar `onGuardar`
+            // —que es asíncrono (`handleGuardarParcela` en MapPage.jsx
+            // espera la respuesta del backend antes de cerrar el modal)—,
+            // así que el paso volvía a 1 ("Lo que marcaste") CON EL MODAL
+            // TODAVÍA ABIERTO, visible unos instantes antes de que el
+            // padre por fin lo cerrara. Reportado tal cual: "en vez de
+            // cerrarse se va al inicio". Reiniciar aquí, al reabrir para
+            // la SIGUIENTE parcela, evita esa carrera sin perder el "listo
+            // para la siguiente" que `limpiar()` ya daba.
+            setPaso(1);
+            setNombre('');
+            setCeldas({});
+            setRiegoPorCultivo({});
+            setExpandidas({});
+            setPilaDeshacer([]);
+            setPilaRehacer([]);
+            setMetodoRiegoId(null); // el efecto de arriba vuelve a preseleccionar "Goteo"
+            setMunicipio(null);
         }
     }
 
@@ -286,35 +333,71 @@ const NuevaParcelaModal = ({
         setCeldas({});
         setRiegoPorCultivo({});
         setExpandidas({});
+        setAngulo(0);
         setPilaDeshacer([]);
         setPilaRehacer([]);
         setMetodoRiegoId(null); // el efecto de arriba vuelve a preseleccionar "Goteo"
         setMunicipio(null);
     };
 
-    const guardarDeVerdad = () => {
+    const guardarDeVerdad = async () => {
         // `celdas` (estado local) es `{clave: nombreCultivo}` — el backend
         // quiere `{clave: {cultivo_id, esquinas}}` (ParcelaCelda.geom se
         // arma con las esquinas reales, no con un cuadro de 400 m² asumido;
         // ver Parcela/ParcelaCelda en backend/app/parcelas/models.py). Los
         // vértices salen de `porClaveGuardado` (arriba) — el mismo cómputo
         // de rejilla que ya usa PintorMecates.jsx puertas adentro.
+        // Recorre `porClaveGuardado` (la rejilla REAL, completa) y no
+        // `celdas` (solo lo que se llegó a pintar): con "Guardar así" tras
+        // el aviso de "quedan mecates sin repartir" (ver `guardar`), los
+        // que nunca se tocaron no tenían entrada en `celdas`, así que
+        // `Object.entries(celdas)` los saltaba enteros — no llegaban al
+        // backend NI como cultivo NI como "Sin usar", sencillamente no
+        // existían. Un mecate sin fila en `ParcelaCelda` no es lo mismo
+        // que uno con `cultivo_id: null`: el primero desaparece de
+        // cualquier cuenta de área (ni se sembró, ni consta como libre) y
+        // al reabrir la parcela vuelve a verse en blanco, como si nunca se
+        // hubiera decidido — que es justo lo que "Guardar así" decía que
+        // NO iba a pasar ("repártelos más tarde", no "se olvidan").
+        // Ahora, lo que no se pintó se manda explícito como SIN_USAR
+        // (`cultivo_id: null`), que es como el propio backend documenta un
+        // mecate sin usar (ver `_construir_celdas` en gis/routes.py).
         const celdasPayload = Object.fromEntries(
-            Object.entries(celdas)
-                .filter(([clave]) => porClaveGuardado.has(clave))
-                .map(([clave, nombreCultivo]) => [clave, {
+            [...porClaveGuardado].map(([clave, datosCelda]) => {
+                const nombreCultivo = celdas[clave] ?? SIN_USAR;
+                return [clave, {
                     cultivo_id: nombreCultivo === SIN_USAR ? null : (cultivoPorNombre(nombreCultivo)?.id ?? null),
-                    esquinas: porClaveGuardado.get(clave).esquinas,
-                }]),
+                    esquinas: datosCelda.esquinas,
+                }];
+            }),
         );
 
-        onGuardar({
+        // `onGuardar` (handleGuardarParcela en MapPage.jsx) ahora devuelve
+        // si el guardado de verdad cuajó — `true` en éxito, `false` si el
+        // backend falló (ahí ya muestra su propio aviso y no cierra nada).
+        // Solo con éxito se marca la MISMA salida confirmada que ya usa
+        // `salir()`: `canDismiss` se consulta TAMBIÉN cuando el padre pone
+        // `isOpen` a `false` (ver el comentario de `confirmarSalida`), y
+        // sin esta marca guardar con éxito hacía que ESE cierre preguntara
+        // "¿Descartar esta parcela?" sobre algo que JUSTO se acababa de
+        // guardar — reportado tal cual: "¿cómo le voy a dar descartar a
+        // algo que ya terminé el proceso y ya se guardó?". Si el backend
+        // falla, el modal se queda abierto con trabajo de verdad sin
+        // guardar, así que ahí SÍ debe seguir preguntando si el usuario
+        // intenta salir después.
+        const guardadoOk = await onGuardar({
             nombre: nombre.trim(),
             celdas: celdasPayload,
             // Igual que `celdas`: sin esto, al reabrir la parcela los mecates
             // que se partieron a mano volverían a verse como un solo cuadro
             // de 20×20 (ver Parcela.rejilla_meta en el backend).
             expandidas,
+            // El giro con el que se armó la rejilla ("Rotar el trazo",
+            // MapPage.jsx) — sin guardarlo, reabrir la parcela reconstruiría
+            // la rejilla alineada norte-sur y ya no coincidiría con los
+            // mecates que de verdad se guardaron en `celdas` (ver
+            // Parcela.rejilla_meta en el backend).
+            angulo,
             // Geometría en GeoJSON — es lo que espera `POST /api/gis/parcelas`
             // (ver crear_parcela() en backend/app/gis/routes.py). El ancla de
             // la rejilla ya no hace falta mandarla aparte: es el primer
@@ -327,14 +410,22 @@ const NuevaParcelaModal = ({
                 ? cultivoPorNombre(grupos.reduce((a, b) => (b.mecates > a.mecates ? b : a)).cultivo)?.id ?? null
                 : null,
             metodo_riego_id: metodoRiegoId,
-            // El riego de los cultivos que NO usan el de la parcela. Se
-            // manda con el alta y no en un PATCH aparte: es una entrada
-            // del cálculo, y una parcela guardada a medias dimensionaría
-            // con supuestos que el agricultor ya había corregido.
+            // El riego de CADA cultivo, explícito — TODOS, no solo los que
+            // se apartan del de la parcela. Antes se omitía el que
+            // coincidía con `metodoRiegoId` (optimización: "no hace falta
+            // guardarlo si ya lo hereda"), pero un método de riego no está
+            // atado a la parcela — cada cultivo trae el suyo desde que se
+            // pinta (mismo criterio que `MetodoPorCultivoPanel.jsx`, que
+            // ya no ofrece "heredar" como opción). Omitirlo aquí dejaba
+            // ese cultivo sin fila en `parcela_cultivo`, y el cálculo
+            // (calculos/brain.py) ahora exige que CADA cultivo del reparto
+            // traiga el suyo — sin esto, cualquier parcela nueva con el
+            // atajo "mismo para todos" fallaría al dimensionar.
             overrides_cultivo: Object.fromEntries(
-                Object.entries(riegoPorCultivo)
-                    .filter(([, metodo]) => metodo != null && metodo !== metodoRiegoId)
-                    .map(([cultivoId, metodo]) => [cultivoId, { metodo_riego_id: metodo }]),
+                grupos
+                    .map((g) => cultivoPorNombre(g.cultivo)?.id)
+                    .filter((id) => id != null)
+                    .map((id) => [id, { metodo_riego_id: riegoPorCultivo[id] ?? metodoRiegoId }]),
             ),
             // Antes iba `municipio || 'Yucatán'`. Yucatán es el ESTADO, no un
             // municipio: nunca casaba contra gis.municipio y la parcela se
@@ -343,7 +434,15 @@ const NuevaParcelaModal = ({
             // mandar nada y que el backend lo resuelva por las coordenadas.
             municipio: municipio?.trim() || null,
         });
-        limpiar();
+        if (guardadoOk) saliendoRef.current = true;
+        // NO se llama `limpiar()` aquí: `onGuardar` (handleGuardarParcela en
+        // MapPage.jsx) es asíncrono y el modal sigue ABIERTO mientras
+        // espera al backend. Reiniciar el paso a 1 en este momento hacía
+        // que, con el modal todavía visible, la pantalla saltara de vuelta
+        // a "Lo que marcaste" antes de que el padre por fin lo cerrara —
+        // reportado tal cual: "en vez de cerrarse se va al inicio". El
+        // reinicio real vive en el efecto de arriba, al volver a abrirse
+        // para la SIGUIENTE parcela.
     };
 
     // Con mecates a medio repartir, se confirma antes de guardar en vez de
@@ -387,7 +486,17 @@ const NuevaParcelaModal = ({
             const ids = grupos
                 .map((g) => cultivoPorNombre(g.cultivo)?.id)
                 .filter((id) => id != null);
-            return ids.length > 0 && ids.every((id) => riegoPorCultivo[id] != null);
+            // Con el MISMO respaldo que `PasoRiegoCultivos.jsx` ya usa para
+            // PINTAR el segmento de cada cultivo (`porCultivo[id] ??
+            // metodoParcelaId`): sin tocar nada, el segmento ya se ve
+            // marcado en el método de la parcela — no en blanco — así que
+            // exigir aquí el valor EXPLÍCITO por cultivo bloqueaba
+            // "Continuar" aunque los tres cultivos ya mostraran su método
+            // elegido, y solo se destrababa tocando cada segmento a mano
+            // uno por uno. Reportado tal cual: "tengo que moverlos yo
+            // manualmente para que se actualice".
+            return ids.length > 0
+                && ids.every((id) => (riegoPorCultivo[id] ?? metodoRiegoId) != null);
         }
         return nombre.trim().length > 0;
     })();
@@ -442,6 +551,26 @@ const NuevaParcelaModal = ({
     const esUltimo = paso === PASOS.length;
     const avanzar = () => {
         if (esUltimo) { guardar(); return; }
+        // Del riego a la última etapa, con una pausa a propósito: es el
+        // único paso donde "Continuar" ya no vuelve a pasar por aquí —de
+        // "Datos de la parcela" se va directo a "Guardar", que tiene su
+        // propia confirmación si quedan mecates sueltos (ver `guardar`)—,
+        // así que es la última oportunidad cómoda de revisar el riego de
+        // cada cultivo antes de dimensionar con él. Pedido explícito.
+        if (paso === 3) {
+            presentAlert({
+                header: '¿Ya terminaste de elegir el riego?',
+                message: 'Revisa que cada cultivo tenga el método que de verdad quieres. Con eso se calcula la presión y el equipo.',
+                buttons: [
+                    { text: 'Revisar de nuevo', role: 'cancel' },
+                    {
+                        text: 'Sí, continuar',
+                        handler: () => { setSentido('adelante'); setPaso(paso + 1); },
+                    },
+                ],
+            });
+            return;
+        }
         setSentido('adelante');
         setPaso(paso + 1);
     };
@@ -625,6 +754,8 @@ const NuevaParcelaModal = ({
                         {!pasoAsentado && <div className="alta-parcela__reserva" aria-hidden="true" />}
                         {pasoAsentado && <PintorMecates
                             vertices={vertices}
+                            angulo={angulo}
+                            onCambiarAngulo={setAngulo}
                             celdas={celdas}
                             onCambio={setCeldas}
                             expandidas={expandidas}
@@ -769,10 +900,6 @@ const NuevaParcelaModal = ({
                                 />
                             </IonItem>
                             <IonItem lines="none">
-                                {/* Se rellena solo con el poblado más cercano, pero
-                                    queda editable: la geocodificación inversa acierta
-                                    el poblado, no siempre el municipio, y quien
-                                    siembra ahí lo sabe mejor. */}
                                 {/* SOLO LECTURA: sale de la geocodificación inversa
                                     sobre las coordenadas que se acaban de
                                     trazar, así que ya está resuelto y no hay

@@ -526,6 +526,65 @@ html.ios .vertice-rotulo__pie {
     to { opacity: 1; }
 }
 
+/* ── Rótulo del LADO (cuánto mide, a escala real) ─────────────────────────
+   Mismo material que `.vertice-rotulo` —píldora clara, texto oscuro, sombra
+   corta, probada sobre foto satelital de cualquier color— pero más discreto:
+   es un dato de apoyo, no una manija con la que se interactúa, así que va
+   más chico y sin el número/pie en dos líneas. Sin animación de entrada a
+   propósito: los números de esquina cuajan porque marcan un evento (se
+   acaba de tocar ahí); un lado no es un evento, solo una medida que
+   siempre estuvo. */
+.arista-rotulo {
+    padding: 0.1rem 0.4rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
+    pointer-events: none;
+    user-select: none;
+    white-space: nowrap;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: #3c3c43;
+    line-height: 1.2;
+}
+
+html.ios .arista-rotulo {
+    background: var(--surface-glass);
+    backdrop-filter: var(--fx-lente);
+    -webkit-backdrop-filter: var(--fx-lente);
+    box-shadow:
+        inset 0 0 0 0.5px rgb(255 255 255 / 60%),
+        0 1px 3px rgb(0 0 0 / 22%);
+}
+
+/* ── Chip de grados de "Ajustar rejilla" (pages/MapPage.jsx) ─────────────────
+   Mismo material que el rótulo de vértice (`.vertice-rotulo`, entra con
+   `.vertice-rotulo--entra`/`vertice-rotulo-cuaja` de arriba, tal cual) —
+   aquí solo hace falta la SALIDA, que los rótulos de vértice no necesitan
+   (se destruyen sin animar al repintar). Más corta y directa que la
+   entrada, como pide toda salida liquid glass (§1 de
+   docs/LIQUID_GLASS_ANIMATIONS-REFERENCIA.md). */
+.rejilla-angulo {
+    min-width: 2.75rem;
+    justify-content: center;
+}
+
+.rejilla-angulo--sale {
+    transform-origin: bottom center;
+    animation: rejilla-angulo-disuelve 0.22s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@keyframes rejilla-angulo-disuelve {
+    from { opacity: 1; transform: scale(1); }
+    to   { opacity: 0; transform: scale(0.88); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .rejilla-angulo--sale {
+        animation: vertice-rotulo-fundido 120ms ease reverse both;
+    }
+}
+
 /* ── Pantalla BAJA (el teléfono tumbado): la columna se vuelve fila ──────────
    Reportado con captura: en horizontal los controles del mapa "se sobreponen
    entre todos". Es el mismo problema de fondo que la barra de navegación

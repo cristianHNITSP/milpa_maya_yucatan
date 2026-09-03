@@ -7,6 +7,7 @@ import os
 import logging
 import re
 import time
+import uuid
 from celery import Celery, group, chord
 from celery.schedules import crontab
 from sqlalchemy import text
@@ -952,6 +953,181 @@ def verificar_precios_catalogo():
             "agotados": agotados,
             "sin_cobertura_peninsula": sin_cobertura,
         }
+@celery_app.task(name="verificar_candidatos_pendientes")
+def verificar_candidatos_pendientes():
+    """Vuelve a comprobar los candidatos 'pendiente': ¿el link sigue vivo?
+    ¿cambió el precio? ¿la tienda anuncia un descuento?
+
+    `descubrir_productos_candidatos` solo comprueba una URL UNA vez, al
+    momento de encontrarla — igual que pasaba con `EnlaceProducto` antes de
+    que existiera `verificar_precios_catalogo`. Reportado tal cual: "veo
+    muchos que tienen el link, pero está muerto, de dónde sacaste la info si
+    el link está caído". La tienda pudo cerrar meses después de que el bot
+    lo encontró; sin esta tarea, nadie se entera hasta que alguien hace clic
+    a mano.
+
+    Mismas funciones de extracción que ya usa `verificar_precios_catalogo`
+    — no hay mecanismo nuevo que inventar, solo aplicarlo también aquí.
+
+    NO auto-descarta nada: un humano ya tiene este candidato en su cola de
+    revisión. Un enlace que dejó de responder se marca (`enlace_activo =
+    False`) para que se vea en la lista, no para que desaparezca solo.
+
+    Solo candidatos 'pendiente' — los aprobados ya los cubre
+    `verificar_precios_catalogo` (se volvieron `EnlaceProducto`), y los
+    descartados no le importan a nadie. Semanal, no diaria: un link no se
+    cae de un día para otro, y cada corrida es tráfico de salida contra
+    sitios de terceros.
+    """
+    app = create_app()
+    with app.app_context():
+        from app.catalogo.models import ProductoCandidato, registrar_evento_candidato
+        from app.scraping.cliente import obtener_html
+        from app.scraping.divisas import a_pesos
+        from app.scraping.extractor import (
+            extraer_precio_con_moneda, precio_de_lista, puntaje_pagina_producto,
+            vigencia_de_oferta,
+        )
+
+        inicio_total = datetime.now(timezone.utc)
+        # Tope por corrida — mismo espíritu que `LIMITE_POR_TIPO` en
+        # busqueda_abierta.py: los candidatos con verificación más antigua
+        # (o nunca verificados, `enlace_verificado_en IS NULL` primero) se
+        # atienden antes, así que con el tiempo la tarea alcanza a todos en
+        # vez de repetir siempre los mismos primeros de la lista.
+        TOPE_POR_CORRIDA = 80
+        candidatos = (
+            ProductoCandidato.query
+            .filter_by(estado="pendiente")
+            .order_by(ProductoCandidato.enlace_verificado_en.asc().nulls_first())
+            .limit(TOPE_POR_CORRIDA)
+            .all()
+        )
+
+        total_vivos = 0
+        total_muertos = 0
+        total_descuentos = 0
+        nuevos_muertos: list[str] = []
+
+        def _verificar_url(url: str) -> dict:
+            """Re-fetch de una URL — misma extracción que usa
+            `verificar_precios_catalogo`, pero devuelta como dict porque
+            aquí se llama tanto para el origen del candidato como para cada
+            fuente de `fuentes_adicionales`."""
+            html, error = obtener_html(url)
+            if not html:
+                return {"activo": False, "error": error}
+            puntaje = puntaje_pagina_producto(html, url)
+            bruto, moneda_pag, _metodo = extraer_precio_con_moneda(html, url)
+            precio_mxn = None
+            if bruto is not None and moneda_pag:
+                precio_mxn, _cambio, _fecha = a_pesos(bruto, moneda_pag)
+            precio_lista_pub, metodo_lista = (None, None)
+            if precio_mxn is not None:
+                precio_lista_pub, metodo_lista = precio_de_lista(html, precio_mxn)
+            vigencia = vigencia_de_oferta(html) if precio_lista_pub else None
+            return {
+                "activo": True, "puntaje": puntaje, "precio_mxn": precio_mxn,
+                "precio_lista_pub": precio_lista_pub, "metodo_lista": metodo_lista,
+                "vigencia": vigencia,
+            }
+
+        for candidato in candidatos:
+            # Se guarda ANTES de sobreescribir — el historial de eventos
+            # (`registrar_evento_candidato`) solo tiene sentido para
+            # TRANSICIONES ("pasó de vivo a muerto"), no para repetir "sigue
+            # muerto" cada semana que la tarea lo revisita.
+            activo_antes = candidato.enlace_activo
+            tenia_descuento_antes = candidato.descuento_pct is not None
+
+            resultado = _verificar_url(candidato.url)
+            candidato.enlace_verificado_en = datetime.now(timezone.utc)
+            candidato.enlace_activo = resultado["activo"]
+
+            if not resultado["activo"]:
+                total_muertos += 1
+                nuevos_muertos.append(f"{candidato.tipo_producto}#{candidato.id}: {candidato.url}")
+                logger.info(
+                    "Candidato #%s (%s) enlace muerto: %s — %s",
+                    candidato.id, candidato.tipo_producto, candidato.url, resultado.get("error"),
+                )
+                if activo_antes is not False:
+                    registrar_evento_candidato(
+                        candidato.id, "enlace_muerto",
+                        f"El enlace de origen dejó de responder: {resultado.get('error') or 'sin detalle'}",
+                    )
+            else:
+                total_vivos += 1
+                if activo_antes is False:
+                    registrar_evento_candidato(candidato.id, "enlace_recuperado",
+                                                "El enlace de origen volvió a responder.")
+                if resultado.get("puntaje", 0) < 2:
+                    logger.info(
+                        "Candidato #%s (%s) sigue vivo pero ya no parece ficha de "
+                        "producto (puntaje %s): %s",
+                        candidato.id, candidato.tipo_producto, resultado["puntaje"], candidato.url,
+                    )
+                if resultado.get("precio_lista_pub"):
+                    candidato.descuento_precio_antes_mxn = resultado["precio_lista_pub"]
+                    candidato.descuento_metodo = resultado["metodo_lista"]
+                    candidato.descuento_pct = round(
+                        (1 - resultado["precio_mxn"] / resultado["precio_lista_pub"]) * 100, 2)
+                    if resultado.get("vigencia"):
+                        try:
+                            candidato.descuento_vigente_hasta = date.fromisoformat(resultado["vigencia"])
+                        except ValueError:
+                            pass
+                    total_descuentos += 1
+                    logger.info(
+                        "Descuento publicado en candidato #%s (%s): de $%.2f a $%.2f (%s%%, %s)",
+                        candidato.id, candidato.tipo_producto, resultado["precio_lista_pub"],
+                        resultado["precio_mxn"], candidato.descuento_pct, resultado["metodo_lista"],
+                    )
+                    if not tenia_descuento_antes:
+                        registrar_evento_candidato(
+                            candidato.id, "descuento_detectado",
+                            f"{candidato.tienda}: de ${resultado['precio_lista_pub']:.2f} a "
+                            f"${resultado['precio_mxn']:.2f} ({candidato.descuento_pct}%).",
+                        )
+
+            # Cada fuente activa (no borrada por un humano) se re-verifica
+            # igual — es la misma promesa que el origen: si se enseña un
+            # link, tiene que seguir llevando a algún lado.
+            fuentes = candidato.fuentes_adicionales or []
+            cambiaron_fuentes = False
+            for fuente in fuentes:
+                if fuente.get("activo") is False:
+                    continue
+                resultado_fuente = _verificar_url(fuente.get("url") or "")
+                fuente["verificado_en"] = datetime.now(timezone.utc).isoformat()
+                if resultado_fuente["activo"]:
+                    fuente.pop("enlace_muerto_en", None)
+                else:
+                    fuente["enlace_muerto_en"] = date.today().isoformat()
+                cambiaron_fuentes = True
+            if cambiaron_fuentes:
+                # JSONB: hay que reasignar la lista entera para que
+                # SQLAlchemy detecte el cambio (mismo patrón que los
+                # endpoints de enlaces en catalogo/routes.py).
+                candidato.fuentes_adicionales = fuentes
+
+            db.session.commit()
+
+        duracion_total_s = (datetime.now(timezone.utc) - inicio_total).total_seconds()
+        logger.info(
+            "verificar_candidatos_pendientes terminó en %.1fs — %s de %s vivos, "
+            "%s muertos, %s descuentos detectados",
+            duracion_total_s, total_vivos, len(candidatos), total_muertos, total_descuentos,
+        )
+        if nuevos_muertos:
+            logger.warning("Candidatos con enlace muerto: %s", "; ".join(nuevos_muertos[:20]))
+        return {
+            "duracion_s": duracion_total_s,
+            "revisados": len(candidatos),
+            "vivos": total_vivos,
+            "muertos": total_muertos,
+            "descuentos": total_descuentos,
+        }
 
 
 # Configuración de Celery Beat — horarios en hora de Mérida/Yucatán
@@ -1020,6 +1196,16 @@ celery_app.conf.beat_schedule = {
         "task": "buscar_tiendas_catalogo",
         "schedule": crontab(minute=0, hour=6, day_of_week=0),
         "kwargs": {"solo_sin_enlaces": False},
+    },
+    # Semanal, justo después de la búsqueda de tiendas (06:00 el mismo
+    # domingo) para no competir por los 2 vCPU del servidor con ella a la
+    # vez — mismo criterio de secuenciar tareas semanales que el resto de
+    # este bloque. Un candidato 'pendiente' puede llevar meses sin que
+    # nadie lo revise; sin esto, su link nunca se vuelve a comprobar desde
+    # el día en que el bot lo encontró.
+    "verificacion-candidatos-semanal": {
+        "task": "verificar_candidatos_pendientes",
+        "schedule": crontab(minute=30, hour=6, day_of_week=0),
     },
     # Mensual y no semanal como la de arriba: esta busca en TODA la web
     # (ddgs), no solo en las tiendas ya conocidas — más lenta y más ruido
@@ -1240,6 +1426,7 @@ def descubrir_productos_candidatos():
     """
     from app.catalogo.models import (
         Bomba, Controlador, EnlaceProducto, PanelSolar, ProductoCandidato, Tuberia, enlaces_de,
+        registrar_evento_candidato,
     )
     from app.scraping.busqueda_abierta import CONSULTAS_POR_TIPO, buscar_candidatos
     from app.scraping.tiendas import _normalizar
@@ -1271,11 +1458,68 @@ def descubrir_productos_candidatos():
                 return producto.id
         return None
 
+    def _completitud(c) -> int:
+        """Cuántos de los datos que de verdad importan trae un candidato —
+        sirve tanto para un dict recién encontrado como para una fila ya
+        en la base. Más alto = más útil para decidir sin salir a la
+        página. Se usa para reabrir un DESCARTADO: si una corrida
+        posterior lo encuentra con más de esto que cuando se descartó, sí
+        merece revisión otra vez."""
+        val = (lambda campo: c.get(campo)) if isinstance(c, dict) else (lambda campo: getattr(c, campo, None))
+        puntos = sum(1 for campo in ("marca", "modelo", "precio_mxn") if val(campo))
+        puntos += len(val("specs_detectadas") or {})
+        return puntos
+
+    def _candidato_hermano(tipo_producto: str, candidato: dict):
+        """Un candidato PENDIENTE del mismo tipo con la MISMA marca+modelo
+        (no la misma URL) — es el mismo producto encontrado en otra
+        tienda, no uno nuevo. Coincidencia estricta (las dos normalizadas
+        e IGUALES, no solo una contenida en la otra) para no fundir
+        productos distintos que comparten marca — a diferencia de
+        `_producto_relacionado`, que sí admite coincidencia parcial
+        porque ahí el texto de origen es una página entera, no un campo
+        `modelo` ya extraído."""
+        marca_norm = _normalizar(candidato.get("marca") or "")
+        modelo_norm = _normalizar(candidato.get("modelo") or "")
+        if len(modelo_norm) < 4 or not marca_norm:
+            return None
+        for c in ProductoCandidato.query.filter_by(
+            tipo_producto=tipo_producto, estado="pendiente",
+        ).all():
+            if _normalizar(c.modelo or "") == modelo_norm and _normalizar(c.marca or "") == marca_norm:
+                return c
+        return None
+
+    def _como_fuente(url_, tienda_, precio_, encontrado_en_):
+        # `id` propio (no la URL): permite deshabilitar/eliminar una
+        # fuente sin depender de que la URL sea única entre entradas, y
+        # es lo que usan los endpoints de enlaces del candidato (ver
+        # `_fuente_de` en catalogo/routes.py). `activo` en `True` porque
+        # esto es lo que la rutina acaba de encontrar, todavía sin que
+        # nadie la revise.
+        return {
+            "id": uuid.uuid4().hex,
+            "url": url_, "tienda": tienda_,
+            "precio_mxn": float(precio_) if precio_ is not None else None,
+            "encontrado_en": encontrado_en_.isoformat() if hasattr(encontrado_en_, "isoformat") else encontrado_en_,
+            "agregado_a_mano": False,
+            "activo": True,
+        }
+
     app = create_app()
     with app.app_context():
         nuevos = 0
         actualizados = 0
         omitidos_conocidos = 0
+        # Reportado: "si encuentra un candidato y luego vuelve, solo suma
+        # otra fuente y no crea otro candidato" — cuenta las veces que el
+        # MISMO producto (marca+modelo) apareció en una tienda nueva, sin
+        # abrir una fila aparte para revisar. Ver `_candidato_hermano`.
+        fuentes_sumadas = 0
+        # Reportado: "si descarto debe guardarse [...] si en una segunda
+        # ronda encuentra el producto con todas las características que
+        # se quiere, lo dirá como etiqueta (reingresado)".
+        reingresados = 0
 
         for tipo_producto in CONSULTAS_POR_TIPO:
             for candidato in buscar_candidatos(tipo_producto):
@@ -1296,11 +1540,33 @@ def descubrir_productos_candidatos():
                     tipo_producto=tipo_producto, url=url,
                 ).first()
                 if existente:
-                    # No se toca uno ya revisado ('aprobado'/'descartado')
-                    # con datos nuevos de la misma URL — quien lo revisó
-                    # ya se quedó con lo que necesitaba, y reabrir su
-                    # estado a 'pendiente' solo por una nueva pasada del
-                    # bot desharía esa revisión.
+                    # Uno 'aprobado' no se toca nunca por aquí: ya se
+                    # integró al catálogo real, revisitarlo no tiene caso.
+                    #
+                    # Uno 'descartado' se REABRE si esta pasada trae más
+                    # datos que los que había cuando se descartó — la
+                    # persona lo rechazó por incompleto o dudoso, no
+                    # porque el producto en sí estuviera mal, y con más
+                    # con qué decidir merece que se le vuelva a preguntar.
+                    # `nota_revision` (el motivo del descarte original) NO
+                    # se toca, así queda como historial junto al aviso de
+                    # "reingresado". Si NO trae más, se deja tal cual —
+                    # reabrir sin nada nuevo sería la misma pregunta ya
+                    # contestada.
+                    if existente.estado == "descartado" and _completitud(candidato) > _completitud(existente):
+                        for campo in ("marca", "modelo", "titulo_pagina", "specs_detectadas",
+                                      "tienda", "precio_mxn", "producto_relacionado_id",
+                                      "en_peninsula", "envia_zona_rural", "señas_ubicacion",
+                                      "consulta_busqueda"):
+                            setattr(existente, campo, candidato.get(campo))
+                        existente.estado = "pendiente"
+                        existente.reingresado = True
+                        reingresados += 1
+                        registrar_evento_candidato(
+                            existente.id, "reingresado",
+                            "Se volvió a encontrar con más datos que cuando se descartó.",
+                        )
+                        continue
                     if existente.estado != "pendiente":
                         continue
                     for campo in ("marca", "modelo", "titulo_pagina", "specs_detectadas",
@@ -1309,6 +1575,45 @@ def descubrir_productos_candidatos():
                                   "consulta_busqueda"):
                         setattr(existente, campo, candidato.get(campo))
                     actualizados += 1
+                    continue
+
+                # ── ¿Ya es candidato, pero en otra tienda? ───────────────
+                # Mismo producto, URL nueva: no abre un candidato aparte
+                # (eso obligaría a revisar dos veces lo mismo) — se suma
+                # como fuente. Gana como fila PRINCIPAL el precio más
+                # bajo conocido (así el técnico ve de entrada la mejor
+                # opción, no la que llegó primero); la que pierde queda
+                # archivada en `fuentes_adicionales`, no se descarta.
+                hermano = _candidato_hermano(tipo_producto, candidato)
+                if hermano:
+                    precio_nuevo = candidato.get("precio_mxn")
+                    precio_actual = float(hermano.precio_mxn) if hermano.precio_mxn is not None else None
+                    gana_el_nuevo = precio_nuevo is not None and (
+                        precio_actual is None or precio_nuevo < precio_actual
+                    )
+                    fuentes = list(hermano.fuentes_adicionales or [])
+                    if gana_el_nuevo:
+                        fuentes.append(_como_fuente(
+                            hermano.url, hermano.tienda, hermano.precio_mxn, hermano.encontrado_en,
+                        ))
+                        for campo in ("marca", "modelo", "titulo_pagina", "specs_detectadas",
+                                      "tienda", "url", "precio_mxn", "producto_relacionado_id",
+                                      "en_peninsula", "envia_zona_rural", "señas_ubicacion",
+                                      "consulta_busqueda"):
+                            setattr(hermano, campo, candidato.get(campo))
+                    elif not any(f.get("url") == url for f in fuentes):
+                        # No duplicar la misma URL si ya se había archivado
+                        # en una corrida anterior.
+                        fuentes.append(_como_fuente(
+                            url, candidato.get("tienda"), candidato.get("precio_mxn"),
+                            datetime.now(timezone.utc),
+                        ))
+                    hermano.fuentes_adicionales = fuentes
+                    fuentes_sumadas += 1
+                    registrar_evento_candidato(
+                        hermano.id, "fuente_agregada",
+                        f"Se volvió a encontrar en {candidato.get('tienda') or 'otra tienda'}.",
+                    )
                     continue
 
                 db.session.add(ProductoCandidato(tipo_producto=tipo_producto, **candidato))
@@ -1373,6 +1678,15 @@ def descubrir_productos_candidatos():
         # una sola tienda no tiene con qué comparar precio) y acotado a
         # LIMITE_POR_TIPO productos por tipo — no todo el catálogo en una
         # sola corrida, mismo motivo de siempre: el servidor tiene 2 vCPU.
+        # Nunca se llegó a declarar pese a que el comentario de arriba ya
+        # explicaba por qué hacía falta — la tercera pasada tronaba con
+        # `NameError: name 'LIMITE_POR_TIPO' is not defined` en cuanto
+        # llegaba aquí (confirmado en vivo contra producción: las dos
+        # primeras pasadas corrían completas —88 candidatos guardados— y
+        # la tarea entera se marcaba FAILURE justo en este punto). 5 por
+        # tipo × 4 tipos = 20 productos como máximo por corrida, mismo
+        # criterio de "no todo el catálogo de una vez" del comentario.
+        LIMITE_POR_TIPO = 5
         tiendas_encontradas = 0
         from app.scraping.busqueda_abierta import buscar_mas_tiendas
         for tipo_producto, Modelo in MODELOS_POR_TIPO.items():
@@ -1397,12 +1711,16 @@ def descubrir_productos_candidatos():
             db.session.commit()
 
         logger.info(
-            "Descubrimiento de candidatos: %d nuevos, %d actualizados, %d ya en catálogo, "
-            "%d fichas técnicas sugeridas, %d tiendas nuevas sugeridas",
-            nuevos, actualizados, omitidos_conocidos, fichas_encontradas, tiendas_encontradas,
+            "Descubrimiento de candidatos: %d nuevos, %d actualizados, %d fuentes sumadas a "
+            "candidatos existentes, %d reingresados (descartados con más datos), %d ya en "
+            "catálogo, %d fichas técnicas sugeridas, %d tiendas nuevas sugeridas",
+            nuevos, actualizados, fuentes_sumadas, reingresados, omitidos_conocidos,
+            fichas_encontradas, tiendas_encontradas,
         )
-        return {"nuevos": nuevos, "actualizados": actualizados, "fichas_encontradas": fichas_encontradas,
-                "tiendas_encontradas": tiendas_encontradas, "omitidos_conocidos": omitidos_conocidos}
+        return {"nuevos": nuevos, "actualizados": actualizados, "fuentes_sumadas": fuentes_sumadas,
+                "reingresados": reingresados,
+                "fichas_encontradas": fichas_encontradas, "tiendas_encontradas": tiendas_encontradas,
+                "omitidos_conocidos": omitidos_conocidos}
 
 
 @celery_app.task(name="buscar_tiendas_catalogo")

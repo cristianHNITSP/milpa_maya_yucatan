@@ -683,6 +683,80 @@ html.md ion-toolbar.toolbar-segment ion-segment-button ion-label {
 **No** se recortan las etiquetas a mano en el `.data.js`: el texto es contenido,
 el ancho es presentación.
 
+**a.3) Insignia de "pendientes" en una pestaña — usar `.seg-icono`/`.seg-insignia`, NUNCA un `IonBadge` suelto o colgado de la esquina del icono.**
+
+La tentación natural es un `IonBadge` posicionado absoluto sobre la esquina del
+icono (igual que la campana de avisos en `AppHeader.jsx`). **En un
+`IonSegmentButton` eso siempre queda recortado**, y no por un solo motivo: toda
+la cadena recorta a la vez —
+
+  · `ion-segment-button::part(native)` → `overflow: hidden` + `contain: content`
+  · `ion-segment`                      → `contain: paint` en su propio `:host`
+  · `ion-toolbar`                      → `contain: content`, y su
+    `.toolbar-container` interno ni siquiera expone `part`, así que ESE no se
+    alcanza desde fuera **nunca**.
+
+`overflow: visible` solo no arregla nada: `contain` implica `paint`, que
+recorta el pintado a la caja pase lo que pase con el overflow. Y aunque se
+destapen los dos en los elementos que sí exponen `part`/aceptan selector
+externo, el `.toolbar-container` sin `part` sigue comiéndose la insignia por
+arriba. Se probó live (capturas: la insignia salía "comida por arriba" o de
+plano invisible) antes de encontrar la causa completa — no es un bug de un
+solo `overflow` olvidado, es que la campana de avisos y un `IonSegmentButton`
+NO comparten la misma cadena de contención.
+
+La solución de verdad no pelea el recorte: **reserva el hueco** para que la
+insignia quepa DENTRO de la caja del icono (nunca se sale por arriba) y solo
+usa un refuerzo lateral acotado con `:has()` para el pequeño desborde al
+costado. Ya está escrita **una sola vez, global**, en `index.css` — no hay que
+reinventarla por pestaña:
+
+```css
+/* index.css */
+.seg-icono {
+  position: relative;
+  display: inline-flex;
+  padding-top: 5px; /* el hueco ES la insignia */
+}
+.seg-insignia {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 100%;
+  transform: translateX(-40%);
+  min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ion-color-danger);
+  color: var(--ion-color-danger-contrast, #fff);
+  font-size: 0.65rem; font-weight: 700; line-height: 16px; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* Refuerzo lateral, acotado a lo que DE VERDAD lleva contador (`:has`) —
+   el resto conserva su recorte y con él el confinamiento del ripple. */
+ion-toolbar:has(.seg-insignia),
+ion-segment:has(.seg-insignia),
+ion-segment-button:has(.seg-insignia)::part(native) {
+  overflow: visible;
+  contain: none;
+}
+```
+
+Uso en cualquier pestaña con contador (`MiResumenPage.jsx`,
+`AdminResumenPage.jsx`):
+
+```jsx
+<IonSegmentButton value={s.value}>
+  <span className="seg-icono">
+    <IonIcon icon={s.icon} />
+    {s.insignia > 0 && <span className="seg-insignia">{s.insignia}</span>}
+  </span>
+  <IonLabel>{s.label}</IonLabel>
+</IonSegmentButton>
+```
+
+Nada de estilos inline por pestaña: es la MISMA clase en todas partes, y si
+algún día la insignia necesita otro tratamiento, se cambia una vez en
+`index.css` y todas las pestañas lo heredan.
+
 **b) El grid de tarjetas KPI justo debajo — la matemática del margen:**
 
 ```jsx

@@ -73,6 +73,7 @@ import math
 
 from app import data as _d
 from app.calculos import estimacion
+from app.calculos.electrico import rango_voltaje_de, series_compatibles
 from app.data import NUM_PANELES_MAX
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -690,6 +691,34 @@ def equipo_que_cumple(
             "mensaje": (f"Ninguna bomba del catálogo cubre {carga_requerida_m:.1f} m "
                         f"de carga con {caudal_requerido_m3h:.2f} m3/h."),
         })
+
+    # Compatibilidad eléctrica MPPT — el catálogo trae los números
+    # (PanelSolar.voltaje_oc_v, Controlador.voltaje_entrada_v) pero nadie
+    # los cruzaba: un controlador se emparejaba con una bomba solo por la
+    # FK fija de esta (`Bomba.controlador_id`), sin comprobar si el
+    # arreglo de paneles que de verdad se propuso entra en su ventana de
+    # voltaje. Solo avisa, no descarta nada — ver electrico.py sobre por
+    # qué (el texto del rango viene de scraping y a veces no se puede
+    # leer, y "no se pudo leer" no es lo mismo que "es incompatible").
+    vocs_panel = [float(p["voltaje_oc_v"]) for p in opciones_panel if p.get("voltaje_oc_v")]
+    if vocs_panel:
+        for c in opciones_controlador:
+            if c.get("tipo") != "mppt":
+                continue
+            rango = rango_voltaje_de(c.get("voltaje_entrada_v"))
+            if rango is None:
+                continue
+            if not any(series_compatibles(voc, rango) for voc in vocs_panel):
+                avisos.append({
+                    "codigo": "mppt_incompatible",
+                    "mensaje": (
+                        f"El controlador {c.get('marca') or ''} {c.get('modelo') or ''} "
+                        f"(entrada {c.get('voltaje_entrada_v')}) no tiene ninguna cantidad "
+                        "de paneles en serie de los que cumplen que caiga en su ventana "
+                        "de voltaje."
+                    ).replace("  ", " "),
+                    "controlador_id": c.get("id"),
+                })
 
     return {
         "avisos": avisos,

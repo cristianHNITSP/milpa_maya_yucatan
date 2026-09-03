@@ -15,8 +15,11 @@ calculos/routes.py):
   DELETE /<recurso>/<id>/permanente  — hard delete real; exige que ya
                                         esté soft-eliminado
 """
+import uuid
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
+import sqlalchemy as sa
 from flask import Blueprint, jsonify, request
 from marshmallow import ValidationError
 from flask_jwt_extended import get_jwt_identity, jwt_required
@@ -26,7 +29,7 @@ from app.catalogo.models import (
     HistorialPrecio,
     Bomba, PanelSolar, Controlador, Tuberia, EnlaceProducto, ProductoCandidato,
     enlaces_de, enlaces_por_producto, guardar_version, restaurar_version,
-    VersionProducto,
+    VersionProducto, CandidatoEvento, registrar_evento_candidato,
 )
 from app.catalogo.schemas import (
     BombaCreateSchema, BombaUpdateSchema,
@@ -1330,6 +1333,69 @@ def _enlace_del_candidato(candidato: ProductoCandidato) -> dict:
     }
 
 
+# Campos OBLIGATORIOS de cada tipo, según sus propios esquemas de alta
+# (CreateSchema, más arriba) — la misma fuente de verdad que ya usa el
+# backend para decidir si un alta manual pasa o no, no una lista aparte
+# inventada aquí. `clave` de bomba se queda fuera a propósito: ninguna
+# página web declara la clave interna con la que un técnico va a nombrar
+# el producto en ESTE catálogo, así que exigirla dejaría a TODA bomba sin
+# poder marcarse "completa" jamás — es un dato que nace en la revisión,
+# no uno que la búsqueda pueda encontrar.
+_CAMPOS_OBLIGATORIOS_CANDIDATO = {
+    "bomba": ("marca", "modelo", "alimentacion", "tipo_motor"),
+    "panel_solar": ("marca", "modelo", "potencia_w"),
+    "controlador": ("modelo", "tipo"),
+    "tuberia": ("modelo", "material", "diametro_interior_mm"),
+}
+# Cuáles de esos campos SÍ son columnas reales de ProductoCandidato — el
+# resto solo puede venir en `specs_detectadas` (JSONB), que es donde cae
+# todo lo que no tiene su propia columna en la tabla de candidatos.
+_CAMPOS_COLUMNA_CANDIDATO = frozenset({"marca", "modelo", "precio_mxn"})
+
+
+def _condicion_candidato_completo():
+    """Un candidato está "completo" si ya trae, PARA SU PROPIO TIPO, todos
+    los campos que `_CAMPOS_OBLIGATORIOS_CANDIDATO` marca — sin eso no se
+    puede aprobar tal cual, hay que completarlo a mano primero. Se arma
+    como filtro SQL (no en Python después de paginar) para que "Listos
+    para aprobar" pagine de verdad sobre el total que cumple, no solo
+    sobre los diez que ya se habían cargado. Reportado tal cual: "el
+    filtrado es a nivel frontend y no backend [...] y adicionalmente
+    páginas de 10 en 10 los resultados filtrados".
+    """
+    ramas = []
+    for tipo, campos in _CAMPOS_OBLIGATORIOS_CANDIDATO.items():
+        condiciones = [ProductoCandidato.tipo_producto == tipo]
+        for campo in campos:
+            if campo in _CAMPOS_COLUMNA_CANDIDATO:
+                columna = getattr(ProductoCandidato, campo)
+                condiciones.append(columna.isnot(None))
+                condiciones.append(columna != "")
+            else:
+                condiciones.append(ProductoCandidato.specs_detectadas.has_key(campo))
+        ramas.append(sa.and_(*condiciones))
+    return sa.or_(*ramas)
+
+
+def _condicion_mas_de_una_tienda():
+    """Hay ACTIVA al menos una fuente en `fuentes_adicionales` — el
+    candidato ya se vio en más de una tienda (la de origen, más esta).
+    Solo cuenta las activas: una fuente eliminada (ver
+    `eliminar_fuente_candidato`) no debería hacer que el candidato
+    aparezca aquí, igual que ya no cuenta en el badge "Tiendas (N)" del
+    frontend. `jsonb_array_elements` como tabla derivada para poder
+    filtrar en SQL (mismo motivo que `_condicion_candidato_completo`: que
+    el paginado sea sobre el total real, no sobre los diez ya cargados).
+    """
+    elemento = sa.func.jsonb_array_elements(
+        ProductoCandidato.fuentes_adicionales,
+    ).table_valued("value").render_derived()
+    return sa.exists(
+        sa.select(1).select_from(elemento)
+        .where(sa.text("(value->>'activo') IS DISTINCT FROM 'false'")),
+    )
+
+
 @catalogo_bp.get("/candidatos")
 @jwt_required()
 @investigador_required
@@ -1341,15 +1407,67 @@ def listar_candidatos():
     tipo_producto = request.args.get("tipo_producto")
     if tipo_producto in _ESQUEMAS_POR_TIPO:
         query = query.filter_by(tipo_producto=tipo_producto)
+    if request.args.get("completo") == "1":
+        query = query.filter(_condicion_candidato_completo())
+    # Reportado: "no me indica si se consigue en la península o no" — ya
+    # se guardaba (`en_peninsula`/`envia_zona_rural`), pero no había forma
+    # de filtrar por eso, solo de leerlo fila por fila.
+    if request.args.get("en_peninsula") == "1":
+        query = query.filter_by(en_peninsula=True)
+    if request.args.get("envia_zona_rural") == "1":
+        query = query.filter_by(envia_zona_rural=True)
+    if request.args.get("reingresado") == "1":
+        query = query.filter_by(reingresado=True)
+    if request.args.get("mas_de_una_tienda") == "1":
+        query = query.filter(_condicion_mas_de_una_tienda())
     query = query.order_by(ProductoCandidato.encontrado_en.desc())
     filas, meta = paginar(query)
     return jsonify({"candidatos": [c.to_dict() for c in filas], "meta": meta}), 200
 
 
-@catalogo_bp.post("/candidatos/<int:candidato_id>/descartar")
+def _normalizar_url(texto: str) -> str | None:
+    """Un enlace escrito a mano casi nunca trae "https://" — la gente lo
+    omite al escribir a ojo, no solo al copiar de la barra de direcciones.
+    Sin esquema, `<a href="solarbex.com/...">` es una URL RELATIVA: el
+    navegador la resuelve contra el dominio de ESTA app, no contra el
+    sitio de verdad. Reportado tal cual (y comprobado contra la fila real
+    en la base): "puse un link y por alguna razón no envió correctamente,
+    sino que subió con la URL de la aplicación" — no era un fallo al
+    guardar, era esto: se guardó tal cual se escribió, y al abrirlo,
+    "sadasdsadasd" (o cualquier texto sin esquema) se resuelve como una
+    ruta dentro de simdes-mx-cicy.duckdns.org.
+
+    Devuelve `None` si ni con "https://" al frente parece un dominio real
+    (sin punto en el netloc) — así no se archiva un enlace que de todos
+    modos nunca va a llevar a ningún lado.
+    """
+    texto = (texto or "").strip()
+    if not texto:
+        return None
+    if not texto.lower().startswith(("http://", "https://")):
+        texto = f"https://{texto}"
+    partes = urlparse(texto)
+    if not partes.netloc or "." not in partes.netloc:
+        return None
+    return texto[:500]
+
+
+@catalogo_bp.patch("/candidatos/<int:candidato_id>")
 @jwt_required()
 @investigador_required
-def descartar_candidato(candidato_id: int):
+def editar_candidato(candidato_id: int):
+    """Completa un candidato PENDIENTE a mano —típicamente un enlace que el
+    técnico sí encontró y el bot no (ficha técnica, otra tienda)— sin
+    aprobarlo ni descartarlo todavía. Reportado tal cual: "los candidatos
+    no pueden modificarse ahí mismo [...] proporcionar links que se pueden
+    traer y completar por si tú mismo no lo pudiste encontrar, se guarda y
+    ya luego se pasa para aprobarlos".
+
+    Solo toca lo que manda el cliente — un PATCH parcial de verdad, no
+    reemplaza el candidato entero. `specs_detectadas` se FUSIONA (no se
+    sobrescribe): lo que ya detectó el bot no se pierde porque el técnico
+    solo quería agregar un dato más.
+    """
     candidato = db.session.get(ProductoCandidato, candidato_id)
     if not candidato:
         return jsonify({"error": "Candidato no encontrado"}), 404
@@ -1357,8 +1475,199 @@ def descartar_candidato(candidato_id: int):
         return jsonify({"error": f"Este candidato ya está '{candidato.estado}'"}), 409
 
     data = request.get_json(silent=True) or {}
+    antes = candidato.to_dict()
+
+    campos_editados = [c for c in ("marca", "modelo", "precio_mxn", "tienda") if c in data]
+    for campo in campos_editados:
+        setattr(candidato, campo, data[campo])
+    if "nota_revision" in data:
+        candidato.nota_revision = (data.get("nota_revision") or "").strip()[:300] or None
+    if isinstance(data.get("specs_detectadas"), dict) and data["specs_detectadas"]:
+        candidato.specs_detectadas = {
+            **(candidato.specs_detectadas or {}), **data["specs_detectadas"],
+        }
+        campos_editados.append("specs")
+    if campos_editados:
+        registrar_evento_candidato(
+            candidato.id, "specs_actualizadas",
+            f"Editado a mano: {', '.join(campos_editados)}.",
+        )
+    # Un enlace nuevo (ficha técnica, otra tienda…) que el técnico
+    # encontró a mano — se archiva como fuente, MISMO lugar que usa el
+    # upsert por marca+modelo del bot (ver tasks.py::_candidato_hermano),
+    # así el panel no necesita dos secciones distintas para "fuentes que
+    # trajo el bot" y "fuentes que agregó una persona".
+    nueva_fuente = data.get("nueva_fuente") or {}
+    if nueva_fuente.get("url"):
+        url_normalizada = _normalizar_url(nueva_fuente["url"])
+        if url_normalizada is None:
+            return jsonify({
+                "error": "Datos inválidos",
+                "detalle": {"nueva_fuente": ["Ese enlace no parece un dominio válido."]},
+            }), 400
+        fuentes = list(candidato.fuentes_adicionales or [])
+        fuentes.append({
+            "id": uuid.uuid4().hex,
+            "url": url_normalizada,
+            "tienda": (nueva_fuente.get("tienda") or "").strip()[:200] or None,
+            "etiqueta": (nueva_fuente.get("etiqueta") or "").strip()[:100] or None,
+            "encontrado_en": datetime.now(timezone.utc).isoformat(),
+            "agregado_a_mano": True,
+            "activo": True,
+        })
+        candidato.fuentes_adicionales = fuentes
+        registrar_evento_candidato(
+            candidato.id, "fuente_agregada", f"Agregada a mano: {nueva_fuente.get('tienda') or url_normalizada}.",
+        )
+
+    log_accion(
+        accion="CATALOGO_CANDIDATO_EDITAR", tabla_afectada="catalogo.producto_candidato",
+        registro_id=candidato.id, usuario_id=int(get_jwt_identity()),
+        datos_antes=antes, datos_despues=candidato.to_dict(),
+    )
+    db.session.commit()
+    return jsonify({"candidato": candidato.to_dict()}), 200
+
+
+@catalogo_bp.get("/candidatos/<int:candidato_id>/historial")
+@jwt_required()
+@investigador_required
+def historial_candidato(candidato_id: int):
+    """Eventos de este candidato, más reciente primero, paginado de 10 en
+    10 por defecto (`paginar()`, mismo criterio que el resto de la app).
+    Reportado tal cual: "no veo ninguna actualización [...] estaría cool
+    tenerlos y organizarlo, nuevamente paginado de 10 en 10 [...] con
+    fecha". No exige que el candidato siga existiendo — los eventos son un
+    registro histórico por su cuenta (ver `CandidatoEvento`)."""
+    query = (
+        CandidatoEvento.query
+        .filter_by(candidato_id=candidato_id)
+        .order_by(CandidatoEvento.creado_en.desc())
+    )
+    eventos, meta = paginar(query, serializar=lambda e: e.to_dict())
+    return jsonify({"eventos": eventos, "meta": meta}), 200
+
+
+def _candidato_y_fuente(candidato_id: int, fuente_id: str):
+    """El candidato y el ÍNDICE de una de sus `fuentes_adicionales` — no
+    el dict directo, porque `fuentes_adicionales` es JSONB: mutar el dict
+    que ya está en memoria no hace que SQLAlchemy note el cambio, hay que
+    reasignar la lista entera a la columna (mismo patrón que el resto de
+    esta ruta al agregar una fuente).
+
+    El enlace de ORIGEN del candidato (`candidato.url`/`tienda`) no vive
+    en esta lista — es la propia identidad del candidato, no un enlace
+    que se pueda deshabilitar sin deshabilitar el candidato entero — así
+    que estos tres endpoints solo tocan `fuentes_adicionales`.
+    """
+    candidato = db.session.get(ProductoCandidato, candidato_id)
+    if not candidato:
+        return None, None, (jsonify({"error": "Candidato no encontrado"}), 404)
+    if candidato.estado != "pendiente":
+        return None, None, (jsonify({"error": f"Este candidato ya está '{candidato.estado}'"}), 409)
+    fuentes = list(candidato.fuentes_adicionales or [])
+    idx = next((i for i, f in enumerate(fuentes) if f.get("id") == fuente_id), None)
+    if idx is None:
+        return None, None, (jsonify({"error": "Enlace no encontrado"}), 404)
+    return candidato, fuentes, None
+
+
+@catalogo_bp.post("/candidatos/<int:candidato_id>/enlaces/<fuente_id>/eliminar")
+@jwt_required()
+@investigador_required
+def eliminar_fuente_candidato(candidato_id: int, fuente_id: str):
+    """Baja REVERSIBLE de una fuente agregada al candidato — mismo trato
+    que `eliminarEnlace` en el catálogo real: no se borra, se marca
+    inactiva y se puede restaurar. Reportado: "falta el sistema para
+    deshabilitar enlaces o eliminar [...] como básicamente hace el
+    catálogo"."""
+    candidato, fuentes, error = _candidato_y_fuente(candidato_id, fuente_id)
+    if error:
+        return error
+    idx = next(i for i, f in enumerate(fuentes) if f.get("id") == fuente_id)
+    fuentes[idx] = {
+        **fuentes[idx], "activo": False,
+        "eliminado_en": datetime.now(timezone.utc).isoformat(),
+    }
+    candidato.fuentes_adicionales = fuentes
+    log_accion(
+        accion="CATALOGO_CANDIDATO_ENLACE_ELIMINAR", tabla_afectada="catalogo.producto_candidato",
+        registro_id=candidato.id, usuario_id=int(get_jwt_identity()),
+        datos_despues={"fuente_id": fuente_id},
+    )
+    db.session.commit()
+    return jsonify({"candidato": candidato.to_dict()}), 200
+
+
+@catalogo_bp.post("/candidatos/<int:candidato_id>/enlaces/<fuente_id>/restaurar")
+@jwt_required()
+@investigador_required
+def restaurar_fuente_candidato(candidato_id: int, fuente_id: str):
+    candidato, fuentes, error = _candidato_y_fuente(candidato_id, fuente_id)
+    if error:
+        return error
+    idx = next(i for i, f in enumerate(fuentes) if f.get("id") == fuente_id)
+    fuentes[idx] = {**fuentes[idx], "activo": True, "eliminado_en": None}
+    candidato.fuentes_adicionales = fuentes
+    log_accion(
+        accion="CATALOGO_CANDIDATO_ENLACE_RESTAURAR", tabla_afectada="catalogo.producto_candidato",
+        registro_id=candidato.id, usuario_id=int(get_jwt_identity()),
+        datos_despues={"fuente_id": fuente_id},
+    )
+    db.session.commit()
+    return jsonify({"candidato": candidato.to_dict()}), 200
+
+
+@catalogo_bp.delete("/candidatos/<int:candidato_id>/enlaces/<fuente_id>/permanente")
+@jwt_required()
+@investigador_required
+def eliminar_fuente_candidato_permanente(candidato_id: int, fuente_id: str):
+    """Irreversible, y solo sobre una fuente ya dada de baja — mismo
+    requisito que `eliminarEnlacePermanente` del catálogo: no se puede
+    llegar aquí sin pasar por el paso reversible primero."""
+    candidato, fuentes, error = _candidato_y_fuente(candidato_id, fuente_id)
+    if error:
+        return error
+    idx = next(i for i, f in enumerate(fuentes) if f.get("id") == fuente_id)
+    if fuentes[idx].get("activo", True):
+        return jsonify({"error": "Primero hay que eliminar el enlace (reversible) antes de borrarlo para siempre"}), 409
+    fuentes.pop(idx)
+    candidato.fuentes_adicionales = fuentes
+    log_accion(
+        accion="CATALOGO_CANDIDATO_ENLACE_PURGAR", tabla_afectada="catalogo.producto_candidato",
+        registro_id=candidato.id, usuario_id=int(get_jwt_identity()),
+        datos_despues={"fuente_id": fuente_id},
+    )
+    db.session.commit()
+    return jsonify({"candidato": candidato.to_dict()}), 200
+
+
+@catalogo_bp.post("/candidatos/<int:candidato_id>/descartar")
+@jwt_required()
+@investigador_required
+def descartar_candidato(candidato_id: int):
+    data = request.get_json(silent=True) or {}
+    try:
+        candidato = _descartar_candidato_fila(candidato_id, data.get("nota"))
+    except ErrorFila as e:
+        return jsonify({"error": str(e)}), e.status
+    db.session.commit()
+    return jsonify({"candidato": candidato.to_dict()}), 200
+
+
+def _descartar_candidato_fila(candidato_id: int, nota: str | None) -> ProductoCandidato:
+    """La regla de negocio de un descarte, sin el `commit` — compartida
+    entre el descarte de uno solo y el masivo (ver `common/masivo.py`),
+    para que las dos rutas exijan exactamente lo mismo (pendiente, no otra
+    cosa) letra por letra."""
+    candidato = db.session.get(ProductoCandidato, candidato_id)
+    if not candidato:
+        raise ErrorFila("Candidato no encontrado", status=404)
+    if candidato.estado != "pendiente":
+        raise ErrorFila(f"Este candidato ya está '{candidato.estado}'", status=409)
+
     candidato.estado = "descartado"
-    candidato.nota_revision = (data.get("nota") or "").strip()[:300] or None
+    candidato.nota_revision = (nota or "").strip()[:300] or None
     candidato.revisado_por = int(get_jwt_identity())
     candidato.revisado_en = datetime.now(timezone.utc)
     log_accion(
@@ -1366,8 +1675,140 @@ def descartar_candidato(candidato_id: int):
         registro_id=candidato.id, usuario_id=int(get_jwt_identity()),
         datos_despues=candidato.to_dict(),
     )
+    return candidato
+
+
+@catalogo_bp.post("/candidatos/descartar-varios")
+@jwt_required()
+@investigador_required
+def descartar_varios_candidatos():
+    ids = ids_del_cuerpo()
+    if ids is None:
+        return jsonify({"error": "Se esperaba 'ids': [int, ...]"}), 400
+    nota = (request.get_json(silent=True) or {}).get("nota")
+    resultado = ejecutar_masivo(ids, lambda i: _descartar_candidato_fila(i, nota))
+    return jsonify(resultado), 200
+
+
+# ─────────────────────────────────────────────────────────────
+# Buscar más tiendas, A DEMANDA
+# ─────────────────────────────────────────────────────────────
+#
+# Reportado tal cual: "no insiste en buscar más links de un mismo
+# producto [...] no busca correctamente con productos del catálogo que ya
+# hay para buscar otras alternativas de tienda". El bot ya hace esto solo,
+# pero pasivamente (la "tercera pasada" mensual de `descubrir_productos_
+# candidatos`, o el reencuentro casual de un "hermano" en el barrido) — un
+# reviewer que quiere insistir AHORA, sobre ESTE producto puntual, no tenía
+# forma de pedirlo. Dos rutas gemelas, una por lado del catálogo:
+#
+#   /candidatos/<id>/buscar-mas-tiendas   → nuevas fuentes del MISMO candidato
+#   /<recurso>/<id>/buscar-mas-tiendas    → candidatos NUEVOS de un producto YA aprobado
+#
+# Las dos son síncronas (segundos, no una tarea de Celery) porque son un
+# click deliberado de un humano, acotadas a `LIMITE_TIENDAS_POR_PRODUCTO`
+# resultados — el mismo tope que ya usa la tercera pasada del bot.
+_ESPERA_BUSQUEDA_MANUAL_S = 3600  # 1 hora — no evita el uso, evita mashear el botón
+
+
+@catalogo_bp.post("/candidatos/<int:candidato_id>/buscar-mas-tiendas")
+@jwt_required()
+@investigador_required
+def buscar_mas_tiendas_candidato(candidato_id: int):
+    candidato = db.session.get(ProductoCandidato, candidato_id)
+    if not candidato:
+        return jsonify({"error": "Candidato no encontrado"}), 404
+    if candidato.estado != "pendiente":
+        return jsonify({"error": f"Este candidato ya está '{candidato.estado}'"}), 409
+    if not candidato.marca or not candidato.modelo:
+        return jsonify({
+            "error": "Completa marca y modelo antes de buscar más tiendas",
+            "detalle": {"marca": ["Hace falta marca y modelo para buscar dirigido a este producto."]},
+        }), 400
+
+    ahora = datetime.now(timezone.utc)
+    if candidato.ultima_busqueda_manual_en:
+        espera = ahora - candidato.ultima_busqueda_manual_en
+        if espera.total_seconds() < _ESPERA_BUSQUEDA_MANUAL_S:
+            restante = int((_ESPERA_BUSQUEDA_MANUAL_S - espera.total_seconds()) / 60) + 1
+            return jsonify({
+                "error": f"Ya se buscó hace poco para este candidato, vuelve a intentar en {restante} min",
+            }), 429
+
+    from app.scraping.busqueda_abierta import buscar_mas_tiendas
+
+    urls_conocidas = {candidato.url} | {
+        f.get("url") for f in (candidato.fuentes_adicionales or []) if f.get("url")
+    }
+    encontrados = buscar_mas_tiendas(candidato.marca, candidato.modelo, candidato.tipo_producto)
+
+    fuentes = list(candidato.fuentes_adicionales or [])
+    agregadas = 0
+    for hallazgo in encontrados:
+        url = hallazgo.get("url")
+        if not url or url in urls_conocidas:
+            continue
+        urls_conocidas.add(url)
+        fuentes.append({
+            "id": uuid.uuid4().hex,
+            "url": url,
+            "tienda": hallazgo.get("tienda"),
+            "precio_mxn": hallazgo.get("precio_mxn"),
+            "encontrado_en": ahora.isoformat(),
+            "agregado_a_mano": False,
+            "activo": True,
+        })
+        agregadas += 1
+
+    candidato.fuentes_adicionales = fuentes
+    candidato.ultima_busqueda_manual_en = ahora
     db.session.commit()
-    return jsonify({"candidato": candidato.to_dict()}), 200
+    return jsonify({"candidato": candidato.to_dict(), "fuentes_agregadas": agregadas}), 200
+
+
+@catalogo_bp.post("/<recurso>/<int:producto_id>/buscar-mas-tiendas")
+@jwt_required()
+@investigador_required
+def buscar_mas_tiendas_producto(recurso: str, producto_id: int):
+    tipo_producto, producto = _resolver_producto(recurso, producto_id)
+    if tipo_producto is None:
+        return jsonify({"error": "Recurso desconocido"}), 404
+    if producto is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+    if not producto.modelo:
+        return jsonify({"error": "Este producto no tiene modelo con qué buscar"}), 400
+
+    from app.scraping.busqueda_abierta import buscar_mas_tiendas
+
+    urls_conocidas = {
+        e.url for e in EnlaceProducto.query.filter_by(
+            tipo_producto=tipo_producto, producto_id=producto.id,
+        ).all() if e.url
+    } | {
+        c.url for c in ProductoCandidato.query.filter_by(
+            tipo_producto=tipo_producto, producto_relacionado_id=producto.id,
+        ).all()
+    }
+
+    encontrados = buscar_mas_tiendas(producto.marca, producto.modelo, tipo_producto)
+    nuevos = 0
+    for hallazgo in encontrados:
+        url = hallazgo.get("url")
+        if not url or url in urls_conocidas:
+            continue
+        urls_conocidas.add(url)
+        # Mismo tratamiento que la "tercera pasada" del bot mensual
+        # (tasks.py::descubrir_productos_candidatos): va a revisión
+        # humana como candidato nuevo, ligado a este producto — no se
+        # escribe directo a EnlaceProducto, a diferencia de
+        # `buscar_tiendas_catalogo`, que sí puede porque su lista de
+        # tiendas está pre-vetada y esta búsqueda es la web abierta.
+        hallazgo["producto_relacionado_id"] = producto.id
+        db.session.add(ProductoCandidato(tipo_producto=tipo_producto, **hallazgo))
+        nuevos += 1
+
+    db.session.commit()
+    return jsonify({"candidatos_nuevos": nuevos}), 200
 
 
 @catalogo_bp.post("/candidatos/<int:candidato_id>/aprobar")

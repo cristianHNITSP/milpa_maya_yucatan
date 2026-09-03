@@ -19,9 +19,10 @@ export function etiquetasDeMecates(parcela, vertices) {
     if (!Array.isArray(vertices) || vertices.length < 3) return null;
 
     const origen = vertices[0];
-    const completas = celdasMecate(vertices, origen);
+    const angulo = parcela.rejilla_meta?.angulo ?? 0;
+    const completas = celdasMecate(vertices, origen, angulo);
     const clavesCompletas = new Set(completas.map((c) => c.clave));
-    const base = [...completas, ...microceldasBorde(vertices, origen, clavesCompletas)];
+    const base = [...completas, ...microceldasBorde(vertices, origen, clavesCompletas, angulo)];
     const hojas = hojasVisibles(base, parcela.rejilla_meta?.expandidas);
     const porClave = new Map(hojas.map((c) => [c.clave, c]));
 

@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app import db
+from app.scraping.extractor import MARCAS_BUSQUEDA, MARCAS_LISTADO, url_es_ficha
 
 
 # ─────────────────────────────────────────────────────────────
@@ -251,6 +252,8 @@ class Controlador(db.Model):
             "marca": self.marca,
             "modelo": self.modelo,
             "tipo": self.tipo,
+            "voltaje_entrada_v": self.voltaje_entrada_v,
+            "voltaje_salida_v": self.voltaje_salida_v,
             "potencia_max_w": self.potencia_max_w,
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
             "proveedor": self.proveedor,
@@ -479,6 +482,10 @@ class PanelSolar(db.Model):
             "modelo": self.modelo,
             "potencia_w": self.potencia_w,
             "tipo_celda": self.tipo_celda,
+            "voltaje_mpp_v": float(self.voltaje_mpp_v) if self.voltaje_mpp_v is not None else None,
+            "corriente_mpp_a": float(self.corriente_mpp_a) if self.corriente_mpp_a is not None else None,
+            "voltaje_oc_v": float(self.voltaje_oc_v) if self.voltaje_oc_v is not None else None,
+            "corriente_sc_a": float(self.corriente_sc_a) if self.corriente_sc_a is not None else None,
             "eficiencia_pct": float(self.eficiencia_pct) if self.eficiencia_pct else None,
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
             "proveedor": self.proveedor,
@@ -777,9 +784,11 @@ class EnlaceProducto(db.Model):
     # falta — buscar marcas de "ficha" daba falsos positivos con tiendas
     # que cuelgan el producto de la raíz, como tmsmx.com, cuya ficha sí
     # trae precio y especificaciones completas.
-    _MARCAS_BUSQUEDA = ("?s=", "?k=", "?q=", "/s?", "/search", "/buscar")
-    _MARCAS_LISTADO = ("/collections/", "/catalogo/", "/categoria/",
-                       "/category/", "/marcas", "/c/", "/tienda/categoria")
+    # Las marcas viven en `app.scraping.extractor` — de ahí también las lee
+    # `puntaje_pagina_producto`, así que hay una sola lista, no dos que se
+    # puedan desincronizar.
+    _MARCAS_BUSQUEDA = MARCAS_BUSQUEDA
+    _MARCAS_LISTADO = MARCAS_LISTADO
 
     def enlace_es_ficha(self) -> bool:
         """¿La URL lleva al producto, o a una lista donde hay que buscarlo?
@@ -790,18 +799,7 @@ class EnlaceProducto(db.Model):
         """
         if self.es_ficha is not None:
             return self.es_ficha
-        url = (self.url or "").lower().rstrip("/")
-        if not url:
-            return False
-        if any(m in url for m in self._MARCAS_BUSQUEDA):
-            return False
-        if any(m in url for m in self._MARCAS_LISTADO):
-            # Salvo que además traiga la ficha colgando del listado.
-            if "/product" not in url and "/producto" not in url:
-                return False
-        # Solo el dominio: la portada de la tienda.
-        camino = url.split("://", 1)[-1].split("/", 1)
-        return len(camino) > 1 and bool(camino[1])
+        return url_es_ficha(self.url)
 
     def calidad_precio(self) -> str:
         """De cuánto se puede fiar uno de este precio.
@@ -1227,6 +1225,14 @@ class ProductoCandidato(db.Model):
     # aprobar) contra "esto sería un producto NUEVO en el catálogo" — dos
     # decisiones distintas que no deberían verse igual en la revisión.
     producto_relacionado_id = db.Column(db.Integer, nullable=True)
+    # Otras tiendas donde se encontró EL MISMO producto (marca+modelo
+    # coinciden, distinta URL) — lista de {url, tienda, precio_mxn,
+    # encontrado_en}. La fila principal (marca/modelo/tienda/url/
+    # precio_mxn de arriba) es la de MEJOR precio conocido hasta ahora;
+    # las demás quedan aquí para que el técnico compare sin que cada
+    # tienda nueva del mismo producto abra un candidato aparte. Ver el
+    # upsert por marca+modelo en app/tasks.py::descubrir_productos_candidatos.
+    fuentes_adicionales = db.Column(JSONB, nullable=False, default=list, server_default="[]")
     # Lo que se pudo inferir de dónde despacha esta tienda — ver
     # `app/scraping/busqueda_abierta.py::clasificar_ubicacion`. Ninguno de
     # los dos es un hecho comprobado, es lo que el texto de la página deja
@@ -1239,6 +1245,13 @@ class ProductoCandidato(db.Model):
     revisado_por = db.Column(db.Integer, nullable=True)
     revisado_en = db.Column(db.DateTime(timezone=True), nullable=True)
     nota_revision = db.Column(db.String(300), nullable=True)
+    # Se descartó antes y una corrida POSTERIOR de
+    # `descubrir_productos_candidatos` lo volvió a encontrar con más datos
+    # (más campos capturados que cuando se descartó) — vuelve a 'pendiente'
+    # con esto en `true`, y `nota_revision` conserva el motivo del descarte
+    # original para que quien revise vea las dos cosas. Ver el upsert en
+    # app/tasks.py.
+    reingresado = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
     encontrado_en = db.Column(
         db.DateTime(timezone=True), nullable=False,
         default=lambda: datetime.now(timezone.utc),
@@ -1248,6 +1261,35 @@ class ProductoCandidato(db.Model):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+    # ── Verificación periódica (tarea `verificar_candidatos_pendientes`) ──
+    #
+    # A diferencia de `EnlaceProducto`, un candidato solo se comprobaba UNA
+    # vez, al momento de encontrarlo — nunca después. Reportado tal cual:
+    # "veo muchos que tienen el link, pero está muerto, de dónde sacaste la
+    # info si el link está caído". La tienda pudo cerrar meses después de
+    # que el bot la encontró; sin re-chequeo, nadie se entera.
+    #
+    # `enlace_activo` distingue tres estados, no dos: `None` = nunca se
+    # volvió a comprobar desde que se creó (la mayoría de candidatos viejos,
+    # hasta que la tarea semanal los alcance); `True`/`False` = resultado
+    # del último chequeo. NO se usa para auto-descartar: un humano ya tiene
+    # este candidato en su cola de revisión, y descartarlo por su cuenta
+    # sería sorprenderlo con una decisión que no tomó.
+    enlace_verificado_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    enlace_activo = db.Column(db.Boolean, nullable=True)
+    # Mismos campos y mismo criterio que `EnlaceProducto.descuento_*` (ver
+    # ahí el porqué: solo datos ESTRUCTURADOS publicados por la tienda,
+    # nunca comparar contra lo que nosotros teníamos guardado antes).
+    descuento_pct = db.Column(db.Numeric(5, 2), nullable=True)
+    descuento_precio_antes_mxn = db.Column(db.Numeric(10, 2), nullable=True)
+    descuento_metodo = db.Column(db.String(20), nullable=True)
+    descuento_vigente_hasta = db.Column(db.Date, nullable=True)
+    # Última vez que un humano pidió "buscar más tiendas" a demanda para
+    # ESTE candidato (ver `POST /candidatos/<id>/buscar-mas-tiendas`,
+    # catalogo/routes.py) — el freno contra mashear el botón: cada click
+    # es una búsqueda real contra los motores de `scraping/motores.py`, no
+    # instantánea.
+    ultima_busqueda_manual_en = db.Column(db.DateTime(timezone=True), nullable=True)
 
     def to_dict(self) -> dict:
         return {
@@ -1261,15 +1303,117 @@ class ProductoCandidato(db.Model):
             "url": self.url,
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn is not None else None,
             "producto_relacionado_id": self.producto_relacionado_id,
+            "fuentes_adicionales": self.fuentes_adicionales or [],
             "en_peninsula": self.en_peninsula,
             "envia_zona_rural": self.envia_zona_rural,
             "señas_ubicacion": self.señas_ubicacion,
             "consulta_busqueda": self.consulta_busqueda,
             "estado": self.estado,
+            "reingresado": self.reingresado,
             "nota_revision": self.nota_revision,
             "encontrado_en": self.encontrado_en.isoformat() if self.encontrado_en else None,
             "actualizado_en": self.actualizado_en.isoformat() if self.actualizado_en else None,
+            "enlace_verificado_en": self.enlace_verificado_en.isoformat() if self.enlace_verificado_en else None,
+            "enlace_activo": self.enlace_activo,
+            "descuento_pct": float(self.descuento_pct) if self.descuento_pct is not None else None,
+            "descuento_precio_antes_mxn": (
+                float(self.descuento_precio_antes_mxn)
+                if self.descuento_precio_antes_mxn is not None else None
+            ),
+            "descuento_metodo": self.descuento_metodo,
+            "descuento_vigente_hasta": (
+                self.descuento_vigente_hasta.isoformat() if self.descuento_vigente_hasta else None
+            ),
+            "ultima_busqueda_manual_en": (
+                self.ultima_busqueda_manual_en.isoformat() if self.ultima_busqueda_manual_en else None
+            ),
         }
 
     def __repr__(self):
         return f"<ProductoCandidato {self.tipo_producto} '{self.modelo}' ({self.estado})>"
+
+
+class MotorBusquedaEstado(db.Model):
+    """Cuánto se le puede pedir HOY a cada motor de búsqueda del bot de
+    candidatos (`app/scraping/motores.py`), sin adivinar un número fijo.
+
+    Antes de esto, subir `LIMITE_POR_TIPO`/`max_resultados` era elegir un
+    número a mano y no volver a tocarlo — arriesgando bloqueo por exceso de
+    consultas si se pone alto, o dejando candidatos sin encontrar si se
+    pone bajo por seguridad. Ahora cada motor EMPIEZA en un límite base y
+    se ajusta solo: un fallo de tipo rate-limit lo reduce a la mitad para
+    lo que quede de esa corrida (y lo deja guardado para la siguiente);
+    una corrida sin fallos lo sube de a poco, hasta el techo configurado
+    en `motores.py`. El balance real lo encuentra el uso, no una
+    suposición de antemano.
+    """
+    __tablename__ = "motor_busqueda_estado"
+    __table_args__ = {"schema": "catalogo"}
+
+    motor = db.Column(db.String(30), primary_key=True)
+    limite_actual = db.Column(db.SmallInteger, nullable=False)
+    actualizado_en = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    def __repr__(self):
+        return f"<MotorBusquedaEstado {self.motor}={self.limite_actual}>"
+
+
+class CandidatoEvento(db.Model):
+    """Historial de eventos de UN candidato — cuándo el bot (o una
+    persona) cambió algo que vale la pena poder ver después.
+
+    Reportado tal cual: "no veo ninguna actualización o una entiqueta que
+    diga producto actualizado con fecha en caso de que se buscó más
+    información de uno ya existente [...] estaría cool tenerlos y
+    organizarlo, nuevamente paginado de 10 en 10 para estas
+    actualizaciones con fecha". `ProductoCandidato.actualizado_en` ya
+    decía CUÁNDO cambió algo, pero no QUÉ cambió ni había forma de ver
+    una lista de esos cambios — esta tabla es esa lista.
+
+    Tabla real y no otra lista JSONB (a diferencia de `fuentes_adicionales`):
+    aquí sí hace falta paginar/ordenar por fecha con eficiencia, y el
+    volumen crece indefinidamente mientras el candidato siga pendiente.
+    """
+    __tablename__ = "candidato_evento"
+    __table_args__ = (
+        db.Index("ix_candidato_evento_candidato_id", "candidato_id"),
+        {"schema": "catalogo"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    # Sin FK real declarada a propósito, mismo criterio que
+    # `fuentes_adicionales`/`producto_relacionado_id`: si el candidato se
+    # aprueba o se borra, el evento queda como registro histórico de lo
+    # que pasó, no depende de que la fila siga existiendo.
+    candidato_id = db.Column(db.Integer, nullable=False)
+    # 'precio_actualizado' | 'fuente_agregada' | 'enlace_muerto' |
+    # 'enlace_recuperado' | 'descuento_detectado' | 'specs_actualizadas' |
+    # 'reingresado'
+    tipo = db.Column(db.String(30), nullable=False)
+    detalle = db.Column(db.String(300), nullable=True)
+    creado_en = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "tipo": self.tipo,
+            "detalle": self.detalle,
+            "creado_en": self.creado_en.isoformat() if self.creado_en else None,
+        }
+
+    def __repr__(self):
+        return f"<CandidatoEvento {self.candidato_id} {self.tipo}>"
+
+
+def registrar_evento_candidato(candidato_id: int, tipo: str, detalle: str | None = None) -> None:
+    """Un evento más en el historial de este candidato. No hace `commit`
+    — se agrega a la sesión igual que el resto del cambio que lo motivó,
+    para que las dos cosas queden en la misma transacción."""
+    db.session.add(CandidatoEvento(candidato_id=candidato_id, tipo=tipo, detalle=(detalle or "")[:300] or None))

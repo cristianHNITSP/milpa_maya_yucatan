@@ -228,36 +228,63 @@ def fraccion_mojada_ponderada(reparto: list[CultivoEnParcela],
 # que poder con el turno más exigente.
 # ─────────────────────────────────────────────────────────────
 
-def metodos_presentes(reparto: list[CultivoEnParcela],
-                      metodo_parcela: str | None) -> list[str]:
-    """Las claves de método que de verdad se usan, sin repetir."""
-    claves = {c.metodo_riego_clave or metodo_parcela for c in reparto}
-    claves.discard(None)
-    return sorted(claves)
+def metodos_presentes(reparto: list[CultivoEnParcela]) -> list[str]:
+    """Las claves de método que de verdad se usan, sin repetir.
+
+    Cada cultivo trae SU propio método — ya no hay `metodo_parcela` de
+    respaldo. Quien llama (`brain.py`) valida antes de entrar aquí que
+    ningún cultivo del reparto se quedó sin el suyo; un `None` colándose
+    hasta acá sería ese guardia fallando, no un caso normal a resolver
+    en silencio.
+    """
+    return sorted({c.metodo_riego_clave for c in reparto if c.metodo_riego_clave})
 
 
-def es_mixta(reparto: list[CultivoEnParcela],
-             metodo_parcela: str | None) -> bool:
+def es_mixta(reparto: list[CultivoEnParcela]) -> bool:
     """¿Hay más de un método en la misma parcela?"""
-    return len(metodos_presentes(reparto, metodo_parcela)) > 1
+    return len(metodos_presentes(reparto)) > 1
 
 
-def area_por_metodo(reparto: list[CultivoEnParcela],
-                    metodo_parcela: str | None) -> dict[str, float]:
+def area_por_metodo(reparto: list[CultivoEnParcela]) -> dict[str, float]:
     """Cuánta superficie riega cada método. La cinta y los aspersores se
     cotizan contra esto, no contra el área total: comprar cinta para lo
     que va por aspersión sería pagar dos veces la misma superficie."""
     areas: dict[str, float] = {}
     for c in reparto:
-        clave = c.metodo_riego_clave or metodo_parcela
+        clave = c.metodo_riego_clave
         if clave is None:
             continue
         areas[clave] = round(areas.get(clave, 0.0) + c.area_ha, 6)
     return areas
 
 
+def separaciones_por_metodo(reparto: list[CultivoEnParcela]) -> dict[str, float]:
+    """La separación de cintas de cada método, pesada por superficie —
+    SOLO entre los cultivos que traen su propio override
+    (`ParcelaCultivo.separacion_cintas_m`).
+
+    Existía el dato pero se perdía: `area_por_metodo` (arriba) alimenta
+    `tuberia.distribucion_mixta`, y solo suma área — la separación de
+    cada cultivo nunca llegaba hasta la cotización de cinta, así que dos
+    cultivos del mismo método con distinta separación medida cotizaban
+    igual, con el número de la parcela entera (o el de respaldo).
+
+    Sin ningún cultivo de ese método con override, la clave no aparece —
+    `distribucion_mixta` se queda con el escalar de siempre para ese
+    método, que sigue siendo el comportamiento de hoy.
+    """
+    suma_area: dict[str, float] = {}
+    suma_ponderada: dict[str, float] = {}
+    for c in reparto:
+        clave = c.metodo_riego_clave
+        if clave is None or c.separacion_cintas_m is None or c.area_ha <= 0:
+            continue
+        suma_area[clave] = suma_area.get(clave, 0.0) + c.area_ha
+        suma_ponderada[clave] = suma_ponderada.get(clave, 0.0) + c.area_ha * c.separacion_cintas_m
+    return {clave: round(suma_ponderada[clave] / suma_area[clave], 4) for clave in suma_area}
+
+
 def eficiencia_ponderada(reparto: list[CultivoEnParcela],
-                         metodo_parcela: str | None,
                          aprovechamiento: dict[str, float]) -> float | None:
     """La eficiencia de riego pesada por superficie.
 
@@ -270,16 +297,14 @@ def eficiencia_ponderada(reparto: list[CultivoEnParcela],
         return None
     acumulado = 0.0
     for c in reparto:
-        clave = c.metodo_riego_clave or metodo_parcela
-        eta = aprovechamiento.get(clave) if clave else None
+        eta = aprovechamiento.get(c.metodo_riego_clave) if c.metodo_riego_clave else None
         if eta is None:
             return None
         acumulado += c.area_ha * float(eta)
     return round(acumulado / total, 6)
 
 
-def avisos_de_metodo(reparto: list[CultivoEnParcela],
-                     metodo_parcela: str | None) -> list[dict]:
+def avisos_de_metodo(reparto: list[CultivoEnParcela]) -> list[dict]:
     """Dónde el método elegido no le conviene al cultivo.
 
     Solo habla cuando el catálogo tiene una sugerencia Y difiere de lo que
@@ -292,7 +317,7 @@ def avisos_de_metodo(reparto: list[CultivoEnParcela],
     """
     avisos = []
     for c in reparto:
-        usado = c.metodo_riego_clave or metodo_parcela
+        usado = c.metodo_riego_clave
         if not c.metodo_sugerido_clave or not usado:
             continue
         if c.metodo_sugerido_clave == usado:

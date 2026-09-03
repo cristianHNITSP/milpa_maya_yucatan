@@ -1,8 +1,8 @@
 import { useRef, useEffect, useState } from 'react';
 import { IonButton, IonIcon, IonNote, useIonActionSheet } from '@ionic/react';
 import {
-    arrowUndoOutline, arrowRedoOutline, checkmarkCircleOutline, closeOutline, gridOutline, moveOutline,
-    warningOutline,
+    arrowUndoOutline, arrowRedoOutline, checkmarkCircleOutline, closeOutline, compassOutline, gridOutline,
+    moveOutline, shuffleOutline, syncOutline, warningOutline,
 } from 'ionicons/icons';
 import {
     areaPoligonoM2, textoMecates, textoArea, mecatesDe, MECATE_LADO_M, MAX_MECATES_PARCELA,
@@ -41,6 +41,18 @@ const TrazadoPanel = ({
     // independiente de si se usaron presets de mecates o no, eso vive en el
     // paso de reparto (PintorMecates.jsx) y no tiene ningún cruce con esto.
     moviendo = false, onAlternarMover,
+    // Girar el trazo YA cerrado alrededor de su propio centro — mismo
+    // espíritu que "Mover", mutuamente excluyente con él (armar uno
+    // desarma el otro, ver MapPage.jsx).
+    rotando = false, onAlternarRotar,
+    // Girar SOLO la rejilla interior, dejando el contorno quieto — distinto
+    // de "Rotar" de arriba. Mutuamente excluyente con Mover Y Rotar (ver
+    // MapPage.jsx). Mientras está armado aparecen dos acciones más:
+    // "Automático" (ángulo dominante del contorno, ver
+    // utils/mecates.js::anguloDominante) y "Aleatorio" (experimental,
+    // pedido explícito para probar distribuciones — un ángulo al azar por
+    // toque, puede que no llegue a producción).
+    ajustandoRejilla = false, onAlternarAjustarRejilla, onAjusteAutomatico, onAjusteAleatorio,
     // Colocar la parcela de un toque, por tamaño en mecates (1/2/4/6/8/10/16,
     // ver PRESETS_TAMANO_PARCELA) en vez de trazarla esquina por esquina.
     // `presetElegido` es el objeto {mecates, cols, filas} armado, o `null`
@@ -239,41 +251,37 @@ const TrazadoPanel = ({
                         Tamaño
                     </IonButton>
                 )}
-                {/* Oculto (no solo deshabilitado) sin nada que deshacer: la
-                    visibilidad sigue a la PILA de MapPage.jsx
-                    (`puedeDeshacer`), no a `vertices.length` — cubre
-                    también el caso de deshacer hasta vacío, donde este
-                    botón tiene que desaparecer aunque Rehacer aparezca.
+                {/* Oculto (no solo deshabilitado) sin nada que deshacer NI
+                    mientras Mover/Rotar/Ajustar rejilla está armado — antes
+                    se quedaba visible-pero-gris en esos tres modos, y sumado
+                    a "Automático"/"Aleatorio" desbordaba la fila (reportado
+                    con el HTML: hasta 6 acciones a la vez). Mismo criterio
+                    que ya se aplicaba a Mover/Rotar entre sí: un botón
+                    inerte solo ocupa sitio sin decir nada útil.
                     Solo-icono SIEMPRE (no solo en pantalla angosta,
                     `.trazado-panel__accion-icono`): con hasta 5 acciones
-                    posibles a la vez (Salir/Deshacer/Rehacer/Mover/
-                    Dimensionar), mantenerlas compactas de forma constante
-                    es más predecible que alternar por ancho de pantalla. */}
-                {puedeDeshacer && (
+                    posibles a la vez (Salir/Deshacer/Rehacer/Mover o
+                    Rotar/Dimensionar), mantenerlas compactas de forma
+                    constante es más predecible que alternar por ancho de
+                    pantalla. */}
+                {puedeDeshacer && !moviendo && !rotando && !ajustandoRejilla && (
                     <IonButton
                         fill="clear"
                         size="small"
                         color="medium"
                         className="trazado-panel__accion-icono"
-                        // Deshabilitado también mientras se está MOVIENDO: sobre un
-                        // trazo ya cerrado, Deshacer quita la última esquina y
-                        // REABRE el trazo (ver MapPage.jsx) — si eso disparara a
-                        // mitad de un arrastre, "Mover" quedaría arrastrando un
-                        // trazo que ya no está cerrado.
-                        disabled={moviendo}
                         onClick={onDeshacer}
                         aria-label="Deshacer"
                     >
                         <IonIcon slot="start" icon={arrowUndoOutline} />
                     </IonButton>
                 )}
-                {puedeRehacer && (
+                {puedeRehacer && !moviendo && !rotando && !ajustandoRejilla && (
                     <IonButton
                         fill="clear"
                         size="small"
                         color="medium"
                         className="trazado-panel__accion-icono"
-                        disabled={moviendo}
                         onClick={onRehacer}
                         aria-label="Rehacer"
                     >
@@ -284,20 +292,124 @@ const TrazadoPanel = ({
                     YA cerrado y válido — abierto o cruzado no hay nada que
                     trasladar todavía. El propio botón alterna el modo (armar/
                     desarmar); el arrastre en sí lo maneja MapPage.jsx sobre el
-                    lienzo del mapa. */}
-                {cerrado && (
+                    lienzo del mapa.
+
+                    Oculto (no solo deshabilitado) mientras se está ROTANDO:
+                    los dos modos son mutuamente excluyentes (ver
+                    MapPage.jsx) y un botón inerte aquí solo ocuparía sitio
+                    sin decir nada útil — mismo criterio que Deshacer/
+                    Rehacer, que también desaparecen en vez de quedarse
+                    deshabilitados.
+
+                    ── Tres botones sueltos, o uno con menú ────────────────
+                    Mover/Rotar/Ajustar rejilla son tres modos mutuamente
+                    excluyentes. Mientras NINGUNO está armado, mostrar los
+                    tres a la vez llevaba la fila a 6 acciones — más de las
+                    5 que el panel tiene presupuestadas (ver el comentario
+                    de ancho en TrazadoPanel.css) y se desbordaba, sobre
+                    todo notorio durante la animación de ajuste del ancho
+                    (reportado con el HTML de la barra: 6 botones a la vez).
+                    Con NINGUNO armado se colapsan en UN botón que abre un
+                    menú (mismo `presentActionSheet` que ya usa "Tamaño"
+                    más arriba) — la fila vuelve a las 5 de siempre. En
+                    cuanto se arma uno, ese botón se PARTE en su versión
+                    "Listo" propia (mismo patrón visual de antes), porque
+                    ahí ya no hace falta el menú — solo terminar el que está
+                    activo. */}
+                {cerrado && !moviendo && !rotando && !ajustandoRejilla && (
                     <IonButton
                         fill="clear"
                         size="small"
                         color="medium"
-                        className="trazado-panel__accion-compacta"
+                        className="trazado-panel__accion-icono"
                         disabled={!puedeCerrar}
-                        onClick={onAlternarMover}
-                        aria-pressed={moviendo}
-                        aria-label={moviendo ? 'Listo' : 'Mover'}
+                        aria-label="Editar el trazo: mover, rotar o ajustar la rejilla"
+                        onClick={() => presentActionSheet({
+                            header: 'Editar el trazo',
+                            buttons: [
+                                { text: 'Mover', icon: moveOutline, handler: onAlternarMover },
+                                { text: 'Rotar', icon: syncOutline, handler: onAlternarRotar },
+                                { text: 'Ajustar rejilla', icon: compassOutline, handler: onAlternarAjustarRejilla },
+                                { text: 'Cancelar', role: 'cancel' },
+                            ],
+                        })}
                     >
                         <IonIcon slot="start" icon={moveOutline} />
-                        <span className="trazado-panel__accion-texto">{moviendo ? 'Listo' : 'Mover'}</span>
+                    </IonButton>
+                )}
+                {moviendo && (
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        color="primary"
+                        className="trazado-panel__accion-icono"
+                        onClick={onAlternarMover}
+                        aria-pressed="true"
+                        aria-label="Listo, terminar de mover"
+                    >
+                        <IonIcon slot="start" icon={checkmarkCircleOutline} />
+                    </IonButton>
+                )}
+                {rotando && (
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        color="primary"
+                        className="trazado-panel__accion-icono"
+                        onClick={onAlternarRotar}
+                        aria-pressed="true"
+                        aria-label="Listo, terminar de rotar"
+                    >
+                        <IonIcon slot="start" icon={checkmarkCircleOutline} />
+                    </IonButton>
+                )}
+                {ajustandoRejilla && (
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        color="primary"
+                        className="trazado-panel__accion-icono"
+                        onClick={onAlternarAjustarRejilla}
+                        aria-pressed="true"
+                        aria-label="Listo, terminar de ajustar la rejilla"
+                    >
+                        <IonIcon slot="start" icon={checkmarkCircleOutline} />
+                    </IonButton>
+                )}
+                {/* Acciones de un solo toque, SOLO mientras "Ajustar
+                    rejilla" está armado: no hace falta arrastrar para
+                    llegar a un ángulo razonable. Solo-icono, NO con texto:
+                    con Salir + estas dos + Ajustar rejilla (Listo) +
+                    Dimensionar ya son 5 acciones a la vez, y con etiqueta
+                    completa desbordaban la fila (reportado con el HTML de
+                    la barra armada). Mismo criterio de compactación que
+                    Deshacer/Rehacer/Mover/Rotar — el nombre sigue
+                    disponible por `aria-label`. */}
+                {ajustandoRejilla && (
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        color="medium"
+                        className="trazado-panel__accion-icono"
+                        onClick={onAjusteAutomatico}
+                        aria-label="Ajuste automático de la rejilla"
+                    >
+                        <IonIcon slot="start" icon={syncOutline} />
+                    </IonButton>
+                )}
+                {ajustandoRejilla && (
+                    <IonButton
+                        fill="clear"
+                        size="small"
+                        color="medium"
+                        className="trazado-panel__accion-icono"
+                        onClick={onAjusteAleatorio}
+                        aria-label="Ángulo aleatorio (experimental)"
+                        // Experimental — pedido explícito para probar, no
+                        // una promesa de que se quede tal cual.
+                        title="Experimental: prueba un ángulo al azar"
+                    >
+                        <IonIcon slot="start" icon={shuffleOutline} />
                     </IonButton>
                 )}
                 {/* `fill` según la piel: en iOS un botón de barra es texto en

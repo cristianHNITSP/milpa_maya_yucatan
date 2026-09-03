@@ -1,3 +1,5 @@
+import re
+import unicodedata
 from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request
@@ -22,6 +24,23 @@ _metodo_create = MetodoRiegoCreateSchema()
 _metodo_update = MetodoRiegoUpdateSchema()
 
 parcelas_bp = Blueprint("parcelas", __name__)
+
+
+def _clave_de(nombre: str) -> str:
+    """La `clave` interna de un cultivo (o método de riego) sale SIEMPRE del
+    nombre, nunca de lo que mande el cliente — reportado tal cual: "la clave
+    interna se genera sola [...] y si se intenta bypasear aun así se valida
+    y entra bien en el backend como dicta el nombre". El frontend la
+    deshabilita y la enseña como vista previa (ver CatalogoItemPanel.jsx),
+    pero la verdad vive aquí: nada de lo que llegue en `data['clave']` se
+    usa jamás para crear o editar un cultivo.
+
+    `engine.py::cargar()` y el resto del motor buscan por esta clave, así
+    que tiene que quedar sin espacios ni acentos — minúsculas, guion bajo,
+    solo [a-z0-9_].
+    """
+    sin_acentos = unicodedata.normalize("NFKD", nombre or "").encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", sin_acentos.lower())).strip("_")
 
 
 # ---------------------------------------------------------------------------
@@ -208,6 +227,26 @@ def listar_texturas_suelo():
     return jsonify({"texturas": [t.to_dict() for t in filas]}), 200
 
 
+@parcelas_bp.get("/separaciones-preset")
+def listar_separaciones_preset():
+    """
+    Separaciones de cinta de respaldo, para cuando ni el cultivo sugiere
+    una ni hay medida a mano. Ver `SeparacionCintaPreset` en
+    parcelas/models.py.
+    ---
+    get:
+      summary: Lista presets de separación de cintas
+      tags: [Parcelas]
+      responses:
+        '200':
+          description: OK
+    """
+    from app.parcelas.models import SeparacionCintaPreset
+    filas = (SeparacionCintaPreset.query.filter_by(activo=True)
+             .order_by(SeparacionCintaPreset.orden).all())
+    return jsonify({"separaciones": [s.to_dict() for s in filas]}), 200
+
+
 @parcelas_bp.get("/metodos-riego")
 def listar_metodos_riego():
     """
@@ -262,6 +301,13 @@ def editar_cultivo(cultivo_id: int):
     except ValidationError as err:
         return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
 
+    # La identidad no se toca al editar — mismo motivo que `clave`/`escenario`
+    # en ParametroIngenieria: el motor busca cultivos por esta clave, y
+    # renombrarla desde aquí lo dejaría cayendo a un cultivo distinto (o a
+    # ninguno) en silencio. Se descarta lo que mande el cliente, se ignore
+    # o no en el formulario.
+    data.pop("clave", None)
+
     antes = cultivo.to_dict()
     for campo, valor in data.items():
         setattr(cultivo, campo, valor)
@@ -283,6 +329,10 @@ def crear_cultivo():
         data = _cultivo_create.load(data)
     except ValidationError as err:
         return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
+    # Lo que mande el cliente en `clave` no se usa NUNCA — se deriva del
+    # nombre aquí mismo, así que da igual si el formulario la deshabilitó
+    # o si alguien la fuerza a mano.
+    data["clave"] = _clave_de(data["nombre"])
     existente = Cultivo.query.filter_by(clave=data["clave"]).first()
     if existente is not None:
         return jsonify({"error": (

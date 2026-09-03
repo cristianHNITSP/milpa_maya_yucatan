@@ -69,6 +69,30 @@ const metrosPorPixel = (zoom, lat) =>
 // las pendientes fuertes; como no hay prueba de profundidad, no hace falta más.
 const ALZADO_M = 0.4;
 
+// Hasta cuánto cambio de altura (metros ya exagerados) se ANIMA la transición
+// en vez de saltar. Ver el porqué completo junto a `_animarElevacion`, en
+// corto: animar sirve para el afinado fino —el DEM gana resolución al acercar
+// el zoom y la cota se corrige unos pocos metros—, no para un cambio de estado
+// del propio terreno.
+const SALTO_ANIMABLE_M = 10;
+
+/**
+ * El mayor cambio de altura entre dos muestreos con la MISMA estructura de
+ * nudos. Se mira solo el contorno: la rejilla se apoya en el mismo suelo, así
+ * que mide lo mismo y recorrerla sería trabajo de más.
+ */
+function saltoDeAltura(desde, hasta) {
+    if (!desde) return Infinity;
+    let max = 0;
+    for (let i = 0; i < hasta.length; i++) {
+        for (let j = 0; j < hasta[i].length; j++) {
+            const d = Math.abs(hasta[i][j].y - desde[i][j].y);
+            if (d > max) max = d;
+        }
+    }
+    return max;
+}
+
 export class CapaTrazado3D {
     constructor() {
         this.id = 'trazado-3d';
@@ -90,6 +114,11 @@ export class CapaTrazado3D {
         this._rejillaObjetivo = null;
         this._animId = null;
         this._zoomMallas = null;
+        // Verdadero mientras `datos.enGesto` (Mover/Rotar arrastrando, ver
+        // MapPage.jsx/MapView.jsx) o `_enMovimiento` (cámara, ver
+        // _onMoveStart/_onMoveEnd) piden ocultar la rejilla. Se consulta en
+        // render(), no se recalcula ahí — ver `actualizar()`.
+        this._ocultarRejilla = false;
     }
 
     onAdd(map, gl) {
@@ -107,6 +136,29 @@ export class CapaTrazado3D {
         };
         canvas.addEventListener('webglcontextlost', this._onLost, false);
         canvas.addEventListener('webglcontextrestored', this._onRestored, false);
+
+        // ── Oculta la REJILLA durante el gesto, no el contorno ──────────────
+        //
+        // En una parcela grande (cientos de mecates, cientos de tramos de
+        // rejilla) redibujar la rejilla puede pesar lo suficiente para que
+        // el navegador pierda cuadros DURANTE un pan/zoom/giro. El
+        // contorno (4-20 lados, siempre pocos) no pesa nada en comparación
+        // — igual de barato que los números de vértice (maplibregl.Marker,
+        // DOM, atados directo al 'move' nativo del mapa), que se siguen
+        // moviendo al instante.
+        //
+        // Por eso solo la rejilla se oculta mientras dura el gesto (ver
+        // `_mallaRejilla.visible` en `render()`): el contorno se sigue
+        // dibujando y sigue en sincronía con los marcadores de vértice en
+        // todo momento. Ocultar TODA la capa —contorno incluido— fue un
+        // error de una vuelta anterior: además de esconder de más (los
+        // lados y vértices desaparecían con cada zoom/giro de cámara, no
+        // solo la rejilla), reportado con capturas.
+        this._enMovimiento = false;
+        this._onMoveStart = () => { this._enMovimiento = true; this.map?.triggerRepaint(); };
+        this._onMoveEnd = () => { this._enMovimiento = false; this.map?.triggerRepaint(); };
+        map.on('movestart', this._onMoveStart);
+        map.on('moveend', this._onMoveEnd);
     }
 
     onRemove() {
@@ -116,6 +168,8 @@ export class CapaTrazado3D {
             canvas.removeEventListener('webglcontextrestored', this._onRestored);
         }
         this.map?.off('zoom', this._onZoom);
+        this.map?.off('movestart', this._onMoveStart);
+        this.map?.off('moveend', this._onMoveEnd);
         cancelAnimationFrame(this._animId);
         this._limpiarMallas();
         this._material?.dispose();
@@ -183,8 +237,8 @@ export class CapaTrazado3D {
         this.map.on('zoom', this._onZoom);
     }
 
-    _limpiarMallas() {
-        for (const clave of ['_malla', '_mallaRejilla']) {
+    _limpiarMallas(claves = ['_malla', '_mallaRejilla']) {
+        for (const clave of claves) {
             const m = this[clave];
             if (!m) continue;
             this.scene.remove(m);
@@ -202,7 +256,16 @@ export class CapaTrazado3D {
         this._datos = datos;
         if (!this.scene) return true;
 
-        const { vertices, cerrado, color, rejilla } = datos;
+        const { vertices, cerrado, color, rejilla, angulo = 0, enGesto = false, mostrarRejillaEnGesto = false } = datos;
+        // Mover/Rotar EL TRAZO cambian la POSICIÓN del contorno; la rejilla
+        // solo los sigue rígida, así que ocultarla y posponer su rebuild
+        // hasta soltar no pierde nada que el usuario necesite ver EN VIVO.
+        // "Ajustar rejilla" es distinto: el ÁNGULO de la rejilla es lo único
+        // que cambia y es justo lo que el usuario está mirando para saber
+        // cuándo soltar — ocultarla ahí deja el gesto literalmente a
+        // ciegas (reportado: "ni siquiera puedo verla"). `mostrarRejillaEnGesto`
+        // es cómo quien llama (MapView.jsx) distingue un caso del otro.
+        this._ocultarRejilla = enGesto && !mostrarRejillaEnGesto;
         // Se arma en variables LOCALES, no directo en `this._lados`/
         // `this._rejilla` — esos representan lo que hay EN PANTALLA ahora
         // mismo (puede ser un fotograma a medio animar, ver
@@ -270,13 +333,36 @@ export class CapaTrazado3D {
         // distintas, que es como se desalineó la rejilla en su día.
         //
         // El respaldo a `segmentosRejilla` se queda para quien use la capa sin
-        // pasar rejilla (el mapa grande al trazar, donde aún no hay reparto).
-        if (cerrado && vertices.length >= 3) {
-            for (const [a, b] of (rejilla ?? segmentosRejilla(vertices))) {
+        // pasar rejilla (el mapa grande al trazar, donde aún no hay reparto)
+        // — con el MISMO `angulo` que "Rotar el trazo" (MapPage.jsx) ya
+        // aplicó al contorno, o la vista previa dejaría de coincidir con
+        // él en cuanto se rota.
+        //
+        // MIENTRAS SE ARRASTRA Y ADEMÁS ESTÁ OCULTA (Mover/Rotar EL TRAZO):
+        // se salta este muestreo — es el caro, cientos de consultas de
+        // elevación por fotograma para una parcela grande — y se conserva
+        // el último objetivo tal cual. No importa que quede desactualizado:
+        // `_ocultarRejilla` (arriba) hace que `render()` no la dibuje
+        // mientras tanto, y en cuanto el arrastre termina esta función se
+        // vuelve a llamar con `enGesto: false` y aquí se recalcula de una
+        // vez, ya en su posición final.
+        //
+        // Si en cambio SÍ se está mostrando en vivo (`mostrarRejillaEnGesto`
+        // — "Ajustar rejilla"), no hay atajo posible: el ángulo es
+        // justo lo que cambia cada fotograma, así que se muestrea de
+        // verdad en cada uno, con el costo que eso tenga.
+        let rejillaLista;
+        if (this._ocultarRejilla && this._rejillaObjetivo) {
+            rejillaLista = this._rejillaObjetivo;
+        } else if (cerrado && vertices.length >= 3) {
+            for (const [a, b] of (rejilla ?? segmentosRejilla(vertices, undefined, angulo))) {
                 const r = this._muestrear(a, b);
                 faltaTerreno = faltaTerreno || r.falta;
                 rejillaNueva.push(r.puntos);
             }
+            rejillaLista = rejillaNueva;
+        } else {
+            rejillaLista = rejillaNueva; // vacía: sin cerrar no hay rejilla que dibujar
         }
 
         // ── ¿Salta o anima la transición? ────────────────────────────────
@@ -300,24 +386,75 @@ export class CapaTrazado3D {
         const ladosAnteriores = this._ladosObjetivo;
         const rejillaAnterior = this._rejillaObjetivo;
         this._ladosObjetivo = ladosNuevos;
-        this._rejillaObjetivo = rejillaNueva;
+        this._rejillaObjetivo = rejillaLista;
 
         const mismaEstructura = !!ladosAnteriores
             && ladosAnteriores.length === ladosNuevos.length
             && ladosAnteriores.every((lado, i) => lado.length === ladosNuevos[i].length)
-            && (rejillaAnterior?.length ?? 0) === rejillaNueva.length
-            && (rejillaAnterior ?? []).every((r, i) => r.length === rejillaNueva[i].length);
+            && (rejillaAnterior?.length ?? 0) === rejillaLista.length
+            && (rejillaAnterior ?? []).every((r, i) => r.length === rejillaLista[i].length);
 
-        if (mismaEstructura) {
-            this._animarElevacion(ladosAnteriores, rejillaAnterior, ladosNuevos, rejillaNueva);
+        // "Mover"/"Rotar el trazo" (MapPage.jsx) mandan la MISMA estructura
+        // en cada fotograma del arrastre — mismo número de vértices, solo
+        // que TRASLADADOS o GIRADOS. Antes esto se distinguía comparando el
+        // ORIGEN (centro) contra la llamada anterior, pero un giro
+        // alrededor de su propio centro deja el centro matemáticamente
+        // INVARIANTE — así que durante "Rotar" ese chequeo daba "no se
+        // movió" en todos los fotogramas, tomaba el camino animado de abajo
+        // (pensado solo para "cambió la ALTURA, no la posición": ver
+        // _animarElevacion) y el bucle de rAF de 500 ms que dispara, con
+        // cada fotograma del arrastre cancelando al anterior a medias, es
+        // justo el "desaparece y espera" reportado.
+        //
+        // Ahora `enGesto` (arriba, ver MapView.jsx) es una señal EXPLÍCITA
+        // del propio gesto de arrastre — no algo que haya que inferir
+        // comparando geometría — así que basta con excluirlo aquí: nunca
+        // animar mientras se está arrastrando, sea traslación o giro.
+        //
+        // ── Y solo si el salto de altura es CHICO ────────────────────────
+        //
+        // Animar se pensó para el afinado fino: al acercar el zoom llegan
+        // teselas de DEM más finas y la cota se corrige unos metros, que sin
+        // transición se ve como un tirón. Pero el MISMO camino se tomaba al
+        // prender o apagar el relieve, y ahí el cambio no es de metros: en
+        // relieve de verdad (la sierra de Campeche, Quintana Roo) son
+        // decenas o cientos de golpe. Medio segundo animando ESO es el trazo
+        // cayendo del cielo, o saliendo de debajo de la tierra —reportado
+        // tal cual: "no se deforma en tiempo real [...] es incómodo y
+        // raro"—, porque el suelo ya cambió de sitio en el acto y la malla
+        // se queda viajando por su cuenta, despegada de él.
+        //
+        // Con un cambio grande, pegarse al suelo ES la transición: el
+        // relieve que se está levantando (o aplanando) bajo la malla es lo
+        // que se ve moverse, y la malla encima, siempre en su sitio.
+        const animable = mismaEstructura && !enGesto
+            && saltoDeAltura(ladosAnteriores, ladosNuevos) <= SALTO_ANIMABLE_M;
+        if (animable) {
+            this._animarElevacion(ladosAnteriores, rejillaAnterior, ladosNuevos, rejillaLista);
         } else {
             cancelAnimationFrame(this._animId);
             this._animId = null;
             this._lados = ladosNuevos;
-            this._rejilla = rejillaNueva;
+            this._rejilla = rejillaLista;
             this._reconstruirMallas();
         }
-        return !faltaTerreno;
+        // `faltaTerreno` distingue "todavía no cargó" de "no hay terreno que
+        // cargar". `queryTerrainElevation` devuelve `null` en los dos casos
+        // por igual, y antes se trataban como el mismo: quien llama
+        // (MapView.jsx) reintenta cada 400 ms mientras `listo` sea `false`.
+        // Con el terreno APAGADO por el botón nativo (`map.getTerrain()`
+        // vuelve `null`) esa condición nunca se resuelve sola — cada
+        // elevación sigue faltando en TODOS los muestreos, para siempre—,
+        // así que el reintento no paraba nunca: cada 400 ms se volvía a
+        // llamar `actualizar()`, que —con la MISMA estructura de nudos—
+        // entraba por `_animarElevacion` de arriba y relanzaba la animación
+        // de "subir del suelo" una y otra vez sin que nada hubiera cambiado
+        // en realidad. Eso es el parpadeo/glitch reportado con el terreno
+        // apagado. Sin terreno activo, la altura 0 (`suelo ?? 0` en
+        // `_muestrear`) YA es la respuesta final, no un valor a medias
+        // mientras se espera algo que nunca va a llegar — así que se cuenta
+        // como lista.
+        return this.map.getTerrain() ? !faltaTerreno : true;
     }
 
     /**
@@ -392,9 +529,20 @@ export class CapaTrazado3D {
         return { puntos, falta };
     }
 
-    /** Rehace los tubos con el grosor que toca al zoom actual. */
+    /**
+     * Rehace los tubos con el grosor que toca al zoom actual.
+     *
+     * Mientras `_ocultarRejilla` está encendido (arrastre de Mover/Rotar en
+     * curso, ver `enGesto` en `actualizar()`) se salta POR COMPLETO la
+     * rejilla — ni se limpia ni se reconstruye, se deja la malla vieja tal
+     * cual en la escena, oculta por `render()`. Reconstruir geometría que
+     * no se va a dibujar ese fotograma sería trabajo tirado; el contorno
+     * (`_malla`, siempre barato) sí se rehace, para seguir el arrastre en
+     * vivo.
+     */
     _reconstruirMallas() {
-        this._limpiarMallas();
+        const claves = this._ocultarRejilla ? ['_malla'] : ['_malla', '_mallaRejilla'];
+        this._limpiarMallas(claves);
         if (!this._lados.length) { this.map?.triggerRepaint(); return; }
 
         const zoom = this.map.getZoom();
@@ -402,14 +550,16 @@ export class CapaTrazado3D {
         const mpp = metrosPorPixel(zoom, this._latRef);
 
         this._malla = this._tubos(this._lados, (GROSOR_PX / 2) * mpp, this._material, 999);
-        this._mallaRejilla = this._tubos(
-            this._rejilla,
-            (GROSOR_REJILLA_PX / 2) * mpp,
-            this._materialRejilla,
-            // Por DEBAJO del contorno: donde una línea de rejilla cae sobre el
-            // borde de la parcela, manda el contorno.
-            998,
-        );
+        if (!this._ocultarRejilla) {
+            this._mallaRejilla = this._tubos(
+                this._rejilla,
+                (GROSOR_REJILLA_PX / 2) * mpp,
+                this._materialRejilla,
+                // Por DEBAJO del contorno: donde una línea de rejilla cae sobre
+                // el borde de la parcela, manda el contorno.
+                998,
+            );
+        }
 
         this.map?.triggerRepaint();
     }
@@ -438,6 +588,16 @@ export class CapaTrazado3D {
 
     render(gl, options) {
         if (!this.renderer || !this._origen || !this._malla) return;
+        // Solo la rejilla se apaga mientras dura un gesto — es la parte
+        // cara. El contorno (`_malla`) se sigue dibujando siempre, para no
+        // competir por el presupuesto de cuadro sin perder de vista lo que
+        // el usuario delimitó, que es justo lo que no debe desaparecer. Dos
+        // fuentes posibles de "hay un gesto en curso", cualquiera de las
+        // dos oculta: `_enMovimiento` es la CÁMARA (ver `_onMoveStart`/
+        // `_onMoveEnd` en onAdd()); `_ocultarRejilla` es Mover/Rotar EL
+        // TRAZO (ver `enGesto` en actualizar()) — son gestos distintos y
+        // pueden coincidir o no, pero el efecto que se quiere es el mismo.
+        if (this._mallaRejilla) this._mallaRejilla.visible = !this._enMovimiento && !this._ocultarRejilla;
         const esc = this._escala;
         this.camera.projectionMatrix = new THREE.Matrix4()
             .fromArray(options.defaultProjectionData.mainMatrix)

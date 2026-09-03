@@ -17,7 +17,10 @@ import {
     IonSegment,
     IonSegmentButton,
     IonChip,
-
+    IonInput,
+    IonGrid,
+    IonRow,
+    IonCol,
     IonToggle,
     IonSpinner,
     IonFooter,
@@ -49,9 +52,13 @@ import MapView from './MapView';
 import RiegoMedidoPanel from './RiegoMedidoPanel';
 import LimiteDeError from './LimiteDeError';
 import QueEsEsto from './QueEsEsto';
+import DatoProyecto from './DatoProyecto';
+import { SkeletonDatosProyecto } from './LoadingSkeletons';
+import { kpiGridStyle } from '../utils/rejillaKpis';
 import { colorDeCultivoId } from '../utils/cultivos';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
 import { etiquetasDeMecates } from '../utils/etiquetasMecates';
+import { obtenerCatalogos } from '../utils/catalogos';
 import './MecateDetalleModal.css';
 import { pausarFabrica, reanudarFabrica } from '../utils/miniaturasParcela';
 import {
@@ -65,6 +72,7 @@ import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva } from '../utils/lluviaEstilo';
 import {
     puedeDimensionar,
+    datosFaltantes,
     dimensionarParcela,
     guardarProyecto,
     limiteProyectos,
@@ -260,7 +268,13 @@ const EXPLICACION_ESCENARIO = {
         + 'paneles limpios. Sale más barato, y deja menos margen.',
 };
 
-const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
+// `autoCalcular`: MecateCard.jsx lo enciende cuando el atajo "Calcular" del
+// menú de tres puntos abre este modal — evita el rodeo de entrar solo a
+// mirar y tener que tocar otra vez "Calcular" aquí dentro. Mismas
+// condiciones que ya tiene ESE botón (ver más abajo, el pie): no dispara si
+// hay algo sin guardar, si no se puede dimensionar o si no queda cupo — el
+// atajo no se salta ninguna de esas reglas, solo ahorra el toque.
+const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcular = false }) => {
     const [presentAlert] = useIonAlert();
     // Las piezas del equipo, que el mapa entrega en vez de escribirlas
     // encima del terreno. Ver `onResumenEquipo` en MapView.
@@ -277,6 +291,20 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     // botón, anclado abajo y siempre visible, que los ejecuta en orden.
     const refSuelo = useRef(null);
     const refRiego = useRef(null);
+    // Distancia de tubería medida a mano — campo aparte y no otro panel
+    // más: es UN solo número, sin más ajustes alrededor (a diferencia de
+    // separación/ancho mojado, que sí traen su propio estimado/medido con
+    // varias piezas). Vacío = "editar", con valor = "guardar este".
+    const [editandoTuberia, setEditandoTuberia] = useState(false);
+    const [valorTuberia, setValorTuberia] = useState('');
+    const [guardandoTuberia, setGuardandoTuberia] = useState(false);
+    // Arrastrar el equipo en el mapa para decir dónde está el pozo de
+    // verdad — ver MapView.jsx (`moviendoEquipo`/`onMoverEquipo`) y el
+    // redondeo a 45° en trazado.py::_direccion_hacia_fuera. Reportado tal
+    // cual: "se ve muy diagonal y artificial [...] podría generarse un
+    // área que puedo mover por todo el mapa [...] tipo mapa conceptual
+    // cuadrado".
+    const [moviendoEquipo, setMoviendoEquipo] = useState(false);
     const [guardandoTodo, setGuardandoTodo] = useState(false);
     // Si algún panel tiene algo sin guardar. Se relee en cada render: los
     // paneles actualizan su referencia cuando cambia lo suyo, y el pie tiene
@@ -371,6 +399,76 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
         return () => reanudarFabrica();
     }, [isOpen]);
 
+    // `sinCupo`/`calcular`/`hayQueCalcular` viven AQUÍ —antes del
+    // `if (!parcela) return null;` de abajo— y no en su sitio natural más
+    // abajo junto al resto de derivados de la propuesta, porque el atajo
+    // "Calcular" de MecateCard.jsx (el efecto justo después) los necesita,
+    // y un hook no puede vivir después de una salida condicional. Los tres
+    // son igual de válidos aquí: solo leen `cupo`/`resultadoCrudo` (estado,
+    // ya declarado arriba) y `parcela?.propuesta`/`parcela?.estado_proyecto`
+    // con paso opcional, por si este render todavía no tiene parcela.
+    //
+    // Sin cupo SOLO si esta parcela no tiene ya el suyo: redimensionar
+    // reemplaza el proyecto existente, no crea uno nuevo, así que el tope
+    // no debe estorbar a quien solo quiere recalcular lo que ya tenía.
+    const sinCupo = cupo != null && cupo.restantes <= 0 && !parcela?.propuesta;
+
+    // Qué le falta a la parcela para que el número signifique algo (cultivo,
+    // método de riego). Vive aquí arriba por lo mismo que `sinCupo`: el
+    // efecto de `autoCalcular`, que está justo debajo, lo necesita, y los
+    // hooks no pueden ir después del `if (!parcela) return null`.
+    const faltantes = datosFaltantes(parcela);
+
+    const calcular = async () => {
+        // Puerta de verdad y no solo un botón apagado: al cálculo se llega
+        // desde tres sitios (el botón del pie, "Recalcular" y el atajo
+        // `autoCalcular` del menú de la tarjeta), y las tres tienen que
+        // respetar lo mismo. Ver `datosFaltantes` para el porqué de cada uno.
+        if (faltantes.length > 0) return;
+        setError(null);
+        setCalculando(true);
+        try {
+            const resultado = await dimensionarParcela(parcela);
+            setResultadoCrudo(resultado);
+            // Vuelta al escenario por omisión: el que se estaba mirando
+            // pertenecía al cálculo anterior y puede ni existir en el nuevo.
+            setEscenarioVisto(null);
+            setGuardado(false);
+        } catch (err) {
+            setError(err.data?.error || err.message || 'No se pudo calcular el dimensionamiento.');
+        } finally {
+            setCalculando(false);
+        }
+    };
+
+    // ¿Falta calcular? Sin propuesta, o con una que ya no vale porque el
+    // trazo o los ajustes cambiaron después.
+    const hayQueCalcular = !resultadoCrudo && (
+        !parcela?.propuesta || parcela.propuesta.obsoleta
+        || parcela?.estado_proyecto === 'obsoleto'
+    );
+
+    // El atajo "Calcular" de MecateCard.jsx (prop `autoCalcular`): dispara
+    // el cálculo apenas abre, sin que el usuario tenga que tocar el botón
+    // otra vez adentro. Mismas condiciones que bloquean el botón "Calcular"
+    // del pie (más abajo en el JSX) — el atajo no se salta ninguna regla,
+    // solo ahorra el toque.
+    const autoCalcularHechoRef = useRef(false);
+    useEffect(() => {
+        if (!isOpen) { autoCalcularHechoRef.current = false; return; }
+        if (!parcela || !autoCalcular || autoCalcularHechoRef.current) return;
+        if (calculando || !puedeDimensionar(parcela) || sinCupo
+            || hayCambiosPendientes || !hayQueCalcular) return;
+        // Con datos faltantes el atajo se queda en abrir el modal, que es
+        // justo donde se dice qué falta y dónde se arregla (más abajo, en la
+        // lista "Antes de calcular"). Calcular igual daría un número que no
+        // es de esta parcela, y sin avisar de nada.
+        if (faltantes.length > 0) return;
+        autoCalcularHechoRef.current = true;
+        calcular();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, autoCalcular]);
+
     if (!parcela) return null;
     // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
     // El resultado que se está MIRANDO. Con `escenarioVisto` puesto se
@@ -393,40 +491,32 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
         ?? crudoVisto?.supuestos?.escenario
         ?? escenariosDisponibles[0];
 
+    // De dónde salió el Kc de CADA cultivo en el último cálculo real —
+    // 'curva' (FAO-56, con las 4 etapas) o 'kc_medio' (el plano, cuando
+    // falta alguna etapa o la parcela no tiene fecha de siembra). Ya lo
+    // calculaba el motor (engine.py/brain.py::resumen_cultivos) y ya
+    // viajaba en la respuesta — nadie lo leía en el frontend. Reportado:
+    // "al dimensionar debe regresar al frontend esos valores [...] nada
+    // silencioso". Se usa el crudo si hay uno recién calculado en esta
+    // sesión; si no, el de la última propuesta guardada.
+    const origenKcPorCultivo = Object.fromEntries(
+        (crudoVisto?.agronomia?.reparto ?? parcela.propuesta?.agronomia?.reparto ?? [])
+            .map((r) => [r.cultivo_id, r.origen_kc]),
+    );
+
     // Lo que el mapa necesita para dibujar la parcela. Mismos helpers que
     // la miniatura: si se calcularan aparte, el recuadro de la lista y el
     // mapa de aquí podrían enseñar cosas distintas de la misma parcela.
     const vertices = parcela.vertices ?? null;
+    const anguloRejilla = parcela.rejilla_meta?.angulo ?? 0;
     const celdasPintadas = vertices
         ? mecatesPintados(vertices, parcela.celdas,
-                          parcela.rejilla_meta?.expandidas, colorDeCultivoId)
+                          parcela.rejilla_meta?.expandidas, colorDeCultivoId, anguloRejilla)
         : null;
     const rejillaMecates = vertices && vertices.length >= 3
-        ? segmentosRejilla(vertices, vertices[0])
+        ? segmentosRejilla(vertices, vertices[0], anguloRejilla)
         : null;
     const etiquetas = vertices ? etiquetasDeMecates(parcela, vertices) : null;
-
-    // Sin cupo SOLO si esta parcela no tiene ya el suyo: redimensionar
-    // reemplaza el proyecto existente, no crea uno nuevo, así que el tope
-    // no debe estorbar a quien solo quiere recalcular lo que ya tenía.
-    const sinCupo = cupo != null && cupo.restantes <= 0 && !parcela.propuesta;
-
-    const calcular = async () => {
-        setError(null);
-        setCalculando(true);
-        try {
-            const resultado = await dimensionarParcela(parcela);
-            setResultadoCrudo(resultado);
-            // Vuelta al escenario por omisión: el que se estaba mirando
-            // pertenecía al cálculo anterior y puede ni existir en el nuevo.
-            setEscenarioVisto(null);
-            setGuardado(false);
-        } catch (err) {
-            setError(err.data?.error || err.message || 'No se pudo calcular el dimensionamiento.');
-        } finally {
-            setCalculando(false);
-        }
-    };
 
     const guardar = async () => {
         if (!resultadoCrudo) return;
@@ -454,6 +544,45 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
             setError(err.data?.error || err.message || 'No se pudo guardar la propuesta.');
         } finally {
             setGuardando(false);
+        }
+    };
+
+    // Guarda la distancia de tubería medida a mano — o, si se vacía el
+    // campo, vuelve a estimarla de la geometría real (o al respaldo fijo
+    // si tampoco hay pozo marcado). Mismo endpoint que ya usa
+    // RiegoMedidoPanel.jsx, un solo campo a la vez.
+    const guardarTuberia = async () => {
+        setGuardandoTuberia(true);
+        try {
+            const idNumerico = Number(parcela.id.split('-')[1]);
+            await actualizarParcelaTrazada(idNumerico, {
+                longitud_tuberia_m: valorTuberia === '' ? null : Number(valorTuberia),
+            });
+            avisoOk(valorTuberia === '' ? 'Se vuelve a estimar de tu trazo.' : 'Distancia guardada.');
+            setEditandoTuberia(false);
+            setResultadoCrudo(null);
+            setGuardado(false);
+        } catch (err) {
+            avisoError(err, 'No se pudo guardar la distancia.');
+        } finally {
+            setGuardandoTuberia(false);
+        }
+    };
+
+    // Guarda dónde quedó el equipo tras arrastrarlo — mismo PATCH que ya
+    // acepta `punto_equipo` (app/gis/routes.py). Recalcula: el trazado
+    // que se ve (bomba, paneles, controlador) sale de ese punto, y con
+    // uno nuevo el dibujo anterior ya no corresponde.
+    const guardarPuntoEquipo = async (lngLat) => {
+        setMoviendoEquipo(false);
+        try {
+            const idNumerico = Number(parcela.id.split('-')[1]);
+            await actualizarParcelaTrazada(idNumerico, { punto_equipo: lngLat });
+            avisoOk('Equipo reubicado.');
+            setResultadoCrudo(null);
+            setGuardado(false);
+        } catch (err) {
+            avisoError(err, 'No se pudo guardar la nueva posición.');
         }
     };
 
@@ -495,13 +624,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     //
     // `resultadoCrudo` cuenta también: un cálculo recién hecho en esta misma
     // pantalla es tan vigente como uno guardado.
-    // ¿Falta calcular? Sin propuesta, o con una que ya no vale porque el
-    // trazo o los ajustes cambiaron después.
-    const hayQueCalcular = !resultadoCrudo && (
-        !parcela.propuesta || parcela.propuesta.obsoleta
-        || parcela.estado_proyecto === 'obsoleto'
-    );
-
     const ajustesAsentados = Boolean(
         (parcela.propuesta && !parcela.propuesta.obsoleta) || resultadoCrudo,
     );
@@ -509,14 +631,79 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
     // Cuántas piezas de riego y cuántos turnos. El dibujo se lee de un
     // vistazo pero no dice cuántos turnos son, y eso cambia la faena
     // diaria.
+    // La CLAVE ('goteo'/'aspersion') del método que lleva la parcela
+    // cuando ningún cultivo lo pisa. `parcela.metodo_riego` es el NOMBRE
+    // para pantalla ("Aspersión", con tilde — ver
+    // `Parcela.to_dict` en parcelas/models.py) y no la clave; comparar por
+    // clave hace falta más abajo (`metodosEnUso.has('aspersion')`, sin
+    // tilde), así que sale por `metodo_riego_id` contra el catálogo y no
+    // de un `.toLowerCase()` del nombre, que además de casos rompe con la
+    // tilde de "Aspersión"/"Microaspersión".
+    const claveMetodoParcela = obtenerCatalogos().metodosRiego
+        ?.find((m) => m.id === parcela.metodo_riego_id)?.clave ?? null;
+
     // Con qué se riega en esta parcela, para saber qué explicar en la
     // leyenda. Sale del reparto —lo que el usuario eligió— y no del trazado,
     // que puede no estar todavía.
     const metodosEnUso = new Set(
         (parcela.reparto ?? [])
-            .map((c) => c.metodo_riego_clave)
+            // El campo del backend es `metodo_riego` (ver
+            // `_reparto_serializable` en parcelas/models.py) — no
+            // `metodo_riego_clave`, que es el nombre del atributo interno
+            // de ANTES de serializar. Con el nombre que no existe en el
+            // JSON esto leía `undefined` en cada fila y `metodosEnUso`
+            // quedaba siempre vacío, así que la leyenda nunca resaltaba
+            // goteo/aspersión aunque la parcela sí los usara.
+            //
+            // `metodo_riego` sale null en el caso NORMAL: es el campo del
+            // override por cultivo (`ParcelaCultivo`), que solo existe
+            // cuando ESE cultivo se riega distinto al resto — ver
+            // `CultivoEnParcela.metodo_riego_clave` en calculos/reparto.py
+            // ("None hereda el de la parcela"). Sin este
+            // `?? claveMetodoParcela`, un cultivo que hereda el método de
+            // la parcela (el caso de casi todos) se caía del set entero:
+            // con reparto mixto solo sobrevivía el cultivo con override
+            // explícito y la parcela se veía "de un solo método" aunque
+            // llevara los dos; con un único método y ningún override,
+            // TODOS caían y el diagrama no se dibujaba.
+            .map((c) => c.metodo_riego ?? claveMetodoParcela)
             .filter(Boolean),
     );
+
+    // El nombre para PERSONAS del método de riego de un cultivo — `clave`
+    // ('goteo'/'aspersion') es para lógica (iconos, sets), no para
+    // enseñarla tal cual en una pantalla.
+    const nombreDeMetodo = (idMetodo, claveRespaldo) => {
+        const metodos = obtenerCatalogos().metodosRiego ?? [];
+        return metodos.find((m) => m.id === idMetodo)?.nombre
+            ?? metodos.find((m) => m.clave === claveRespaldo)?.nombre
+            ?? null;
+    };
+
+    // Cuántos mecates lleva cada cultivo, y de qué tamaño promedio —
+    // sale de `parcela.celdas` (un mecate real puede medir menos de
+    // 400 m² si toca el borde de la parcela, ver
+    // utils/rejillaMecates.js::microceldasBorde, así que "20×20 m" para
+    // todos sería falso en el borde). Reportado tal cual: "en Cultivos
+    // únicamente va el tipo, cuánto Kc dicho cultivo, cuántos mecates y
+    // dimensión de esos mecates y el ha" — el método de riego NO va aquí.
+    const mecatesPorCultivo = (() => {
+        const porCultivo = {};
+        for (const celda of Object.values(parcela.celdas ?? {})) {
+            if (celda.cultivo_id == null) continue;
+            if (!porCultivo[celda.cultivo_id]) {
+                porCultivo[celda.cultivo_id] = { cantidad: 0, areaTotal_m2: 0 };
+            }
+            porCultivo[celda.cultivo_id].cantidad += 1;
+            porCultivo[celda.cultivo_id].areaTotal_m2 += celda.area_m2 ?? 0;
+        }
+        return porCultivo;
+    })();
+
+    // El Kc (coeficiente de cultivo) sale del mismo catálogo que ya usa
+    // el pintor — no es una elección de la parcela, es del cultivo en sí.
+    const kcDeCultivo = (cultivoId) =>
+        (obtenerCatalogos().cultivos ?? []).find((c) => c.id === cultivoId)?.kc ?? null;
 
     const resumenEmisores = (() => {
         const r = resultadoCrudo?.trazado?.emisores?.resumen;
@@ -660,6 +847,8 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         // Qué piezas hay, para enseñarlas DEBAJO del mapa.
                         // El mapa ya no las escribe encima de sí mismo.
                         onResumenEquipo={setResumenEquipo}
+                        moviendoEquipo={moviendoEquipo}
+                        onMoverEquipo={guardarPuntoEquipo}
                         onReady={() => setMapaListo(true)}
                         // Con el detalle cerrado el mapa sigue montado pero
                         // no trabaja. Ver `keepContentsMounted` arriba.
@@ -730,57 +919,105 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                 {p.n > 1 ? `${p.nombre} x${p.n}` : p.nombre}
                             </span>
                         ))}
-                        {/* "Posición supuesta" no lo entendía nadie, y con
-                            razón: no dice QUÉ está supuesto ni por qué.
-                            Lo que pasa es que nadie ha marcado dónde está
-                            el pozo, así que el equipo se dibuja en la
-                            esquina más a mano — que es donde suele ir,
-                            pero es una suposición nuestra, no un dato del
-                            terreno. */}
-                        {resumenEquipo?.supuesto && (
-                            <span className="chip-mapa chip-mapa--aviso">
-                                No sabemos dónde está tu pozo: el equipo se
-                                dibuja en la esquina más cercana al centro
+                        {resumenEquipo && !moviendoEquipo && (
+                            <button
+                                type="button"
+                                className="chip-mapa chip-mapa--aviso"
+                                onClick={() => setMoviendoEquipo(true)}
+                            >
+                                {/* "Posición supuesta" no lo entendía nadie,
+                                    y con razón: no decía QUÉ estaba
+                                    supuesto ni qué se podía hacer al
+                                    respecto. Ahora el propio chip es el
+                                    botón para corregirlo — arrastrando,
+                                    no describiendo el problema y dejando
+                                    la solución en otro lado. Reportado tal
+                                    cual: "se ve muy diagonal y artificial". */}
+                                {resumenEquipo.supuesto
+                                    ? 'No sabemos dónde está tu pozo. Toca para marcarlo'
+                                    : 'Mover el equipo'}
+                            </button>
+                        )}
+                        {moviendoEquipo && (
+                            <span className="chip-mapa chip-mapa--dato">
+                                Arrastra el marcador rojo del mapa hasta tu pozo
                             </span>
                         )}
                     </div>
                 )}
 
-                {/* Parcela */}
+                {/* Cultivos, en su PROPIA lista con su propio encabezado —
+                    no un renglón disfrazado de encabezado dentro de la
+                    lista de "Parcela". Antes el "Cultivos" solo lo llevaba
+                    la primera fila (`i === 0 ? 'Cultivos' : NBSP`, un
+                    espacio-no-separable) y las demás quedaban con la
+                    etiqueta en blanco y el nombre del cultivo metido en la
+                    nota chica en vez de ser la etiqueta principal — se
+                    leía como un renglón roto, no como una sección.
+                    Reportado tal cual, con el HTML de la lista: "no
+                    muestra correctamente los apartados divididos como
+                    cultivos".
+
+                    TODOS los cultivos, con su superficie y su riego. Antes
+                    decía `parcela.cultivo`, que es solo el DOMINANTE —el
+                    de más mecates, guardado para las vistas que enseñan
+                    uno—: una parcela con maíz, frijol y calabaza decía
+                    "Maíz / Milpa" y no había forma de saber que había más.
+                    En el detalle, que es donde se va a mirar, eso es
+                    esconder la mitad.
+
+                    Sin reparto (parcela sin mecates pintados) se cae al
+                    dominante, que es lo único que hay. */}
                 <IonList inset>
                     <IonListHeader>
-                        <IonLabel>Parcela</IonLabel>
+                        <IonLabel>Cultivos</IonLabel>
                     </IonListHeader>
-                    {/* TODOS los cultivos, con su superficie y su riego.
-                        Antes decía `parcela.cultivo`, que es solo el
-                        DOMINANTE —el de más mecates, guardado para las
-                        vistas que enseñan uno—: una parcela con maíz,
-                        frijol y calabaza decía "Maíz / Milpa" y no había
-                        forma de saber que había más. En el detalle, que es
-                        donde se va a mirar, eso es esconder la mitad.
-
-                        Sin reparto (parcela sin mecates pintados) se cae al
-                        dominante, que es lo único que hay. */}
                     {(parcela.reparto?.length ?? 0) > 0 ? (
-                        parcela.reparto.map((c, i) => (
-                            <IonItem key={c.cultivo_id}>
-                                <IonIcon
-                                    slot="start"
-                                    icon={leafOutline}
-                                    style={{ color: colorDeCultivoId(c.cultivo_id) }}
-                                />
-                                <IonLabel className="ion-text-wrap">
-                                    {i === 0 ? 'Cultivos' : '\u00A0'}
-                                    <IonNote> {c.nombre}</IonNote>
-                                </IonLabel>
-                                <IonNote slot="end">
-                                    {c.area_ha != null ? `${c.area_ha.toFixed(3)} ha` : ''}
-                                    {/* Coma: "0.080 ha, aspersión" es una
-                                        frase. §3.1. */}
-                                    {c.metodo_riego ? `, ${c.metodo_riego}` : ''}
-                                </IonNote>
-                            </IonItem>
-                        ))
+                        parcela.reparto.map((c) => {
+                            // El método de riego NO va aquí — esto es
+                            // sobre el CULTIVO (qué es, cuánto rinde, en
+                            // cuántos mecates y cuánto mide cada uno), no
+                            // sobre cómo se riega, que ya tiene su propia
+                            // fila en "Parcela". Reportado tal cual.
+                            const kc = kcDeCultivo(c.cultivo_id);
+                            const mecates = mecatesPorCultivo[c.cultivo_id];
+                            const m2Promedio = mecates?.cantidad
+                                ? Math.round(mecates.areaTotal_m2 / mecates.cantidad)
+                                : null;
+                            // 'kc_medio' = el último cálculo usó el Kc plano
+                            // para ESTE cultivo, no la curva por etapas —
+                            // falta alguna etapa, o la parcela no tiene
+                            // fecha de siembra. undefined = no hay cálculo
+                            // reciente que mirar todavía.
+                            const usaKcPlano = origenKcPorCultivo[c.cultivo_id] === 'kc_medio';
+                            return (
+                                <IonItem key={c.cultivo_id}>
+                                    <IonIcon
+                                        slot="start"
+                                        icon={leafOutline}
+                                        style={{ color: colorDeCultivoId(c.cultivo_id) }}
+                                    />
+                                    <IonLabel>
+                                        {c.nombre}
+                                        <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                                            {kc != null && `Kc ${kc}`}
+                                            {mecates && (kc != null ? ', ' : '')}
+                                            {mecates && `${mecates.cantidad} mecate${mecates.cantidad === 1 ? '' : 's'}`}
+                                            {mecates && m2Promedio != null && ` (~${m2Promedio} m² c/u)`}
+                                        </IonNote>
+                                        {usaKcPlano && (
+                                            <IonNote className="ion-text-wrap" color="warning" style={{ display: 'block' }}>
+                                                Kc plano todo el año, faltan etapas o fecha de siembra
+                                                para usar la curva real de este cultivo.
+                                            </IonNote>
+                                        )}
+                                    </IonLabel>
+                                    <IonNote slot="end">
+                                        {c.area_ha != null ? `${c.area_ha.toFixed(3)} ha` : ''}
+                                    </IonNote>
+                                </IonItem>
+                            );
+                        })
                     ) : (
                         <IonItem>
                             <IonIcon slot="start" icon={leafOutline} color="success" />
@@ -788,6 +1025,13 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                             <IonNote slot="end">{parcela.cultivo}</IonNote>
                         </IonItem>
                     )}
+                </IonList>
+
+                {/* Parcela */}
+                <IonList inset>
+                    <IonListHeader>
+                        <IonLabel>Parcela</IonLabel>
+                    </IonListHeader>
                     <IonItem>
                         <IonIcon slot="start" icon={locationOutline} color="primary" />
                         <IonLabel>Municipio</IonLabel>
@@ -801,7 +1045,57 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                     <IonItem>
                         <IonIcon slot="start" icon={waterOutline} color="primary" />
                         <IonLabel>Riego</IonLabel>
-                        <IonNote slot="end">{parcela.cicloRiego}</IonNote>
+                        {/* Antes decía un único método (`parcela.cicloRiego`,
+                            el de la parcela entera) aunque un cultivo tenga
+                            su propio método distinto (`riegoPorCultivo`,
+                            ver NuevaParcelaModal.jsx) — con reparto mixto
+                            esa fila mentía. `metodosEnUso` ya suma los
+                            métodos REALES de cada cultivo del reparto;
+                            solo se cae al de la parcela cuando todavía no
+                            hay reparto que mirar (mecates sin pintar).
+                            Reportado tal cual. */}
+                        <IonNote slot="end" className="ion-text-wrap">
+                            {metodosEnUso.size > 0
+                                ? [...metodosEnUso].map((clave) => nombreDeMetodo(null, clave) ?? clave).join(', ')
+                                : parcela.cicloRiego}
+                        </IonNote>
+                    </IonItem>
+                    <IonItem lines="none">
+                        <IonIcon slot="start" icon={resizeOutline} color="primary" />
+                        {editandoTuberia ? (
+                            <>
+                                <IonInput
+                                    label="Tubería al pozo"
+                                    labelPlacement="stacked"
+                                    type="number" inputMode="decimal" min="0" max="2000"
+                                    placeholder={p?.longitudConduccionM != null ? `${p.longitudConduccionM}` : ''}
+                                    value={valorTuberia}
+                                    onIonInput={(e) => setValorTuberia(e.detail.value)}
+                                />
+                                <IonButton slot="end" fill="clear" size="small"
+                                    disabled={guardandoTuberia} onClick={guardarTuberia}>
+                                    {guardandoTuberia ? <IonSpinner name="dots" /> : <IonIcon icon={checkmarkCircle} slot="icon-only" />}
+                                </IonButton>
+                                <IonButton slot="end" fill="clear" size="small"
+                                    disabled={guardandoTuberia} onClick={() => setEditandoTuberia(false)}>
+                                    Cancelar
+                                </IonButton>
+                            </>
+                        ) : (
+                            <>
+                                <IonLabel>Tubería al pozo</IonLabel>
+                                <IonNote slot="end">
+                                    {p?.longitudConduccionM != null ? `${p.longitudConduccionM} m` : 'Sin dato'}
+                                </IonNote>
+                                <IonButton slot="end" fill="clear" size="small" aria-label="Editar distancia de tubería"
+                                    onClick={() => {
+                                        setValorTuberia(parcela.longitud_tuberia_m != null ? String(parcela.longitud_tuberia_m) : '');
+                                        setEditandoTuberia(true);
+                                    }}>
+                                    <IonIcon icon={createOutline} slot="icon-only" />
+                                </IonButton>
+                            </>
+                        )}
                     </IonItem>
                     <IonItem lines="none">
                         <IonLabel>Estado del proyecto</IonLabel>
@@ -874,7 +1168,17 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                         a pelo y abrir una parcela así reventaba el modal entero.
                         Ahora se dice lo que pasa —que falta dimensionar— en vez de
                         enseñar ceros, que se leerían como un resultado real. */}
-                    {p ? (
+                    {calculando ? (
+                        // Mientras se calcula/recalcula: ni las cifras VIEJAS
+                        // se quedan a la vista sin avisar (recálculo sobre un
+                        // `p` que ya existía), ni la pantalla se queda en
+                        // blanco (primer cálculo). Nada de porcentaje aquí:
+                        // /dimensionar es una simulación al vuelo, sin etapas
+                        // reales que reportar — un progreso fabricado por
+                        // tiempo mentiría igual que las cifras viejas. Ver el
+                        // plan de esta vuelta para el porqué completo.
+                        <SkeletonDatosProyecto />
+                    ) : p ? (
                         <IonList inset>
                             <IonListHeader>
                                 <IonLabel>Propuesta de dimensionamiento</IonLabel>
@@ -909,35 +1213,85 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                     </IonItem>
                                 </>
                             )}
-                            <IonItem>
-                                <IonIcon slot="start" icon={waterOutline} color="primary" />
-                                <IonLabel>Déficit hídrico</IonLabel>
-                                <QueEsEsto clave="demanda" />
-                                <IonNote slot="end">{p.deficitM3Dia} m³/día</IonNote>
-                            </IonItem>
-                            <IonItem>
-                                <IonIcon slot="start" icon={trendingUpOutline} color="medium" />
-                                <IonLabel>Carga dinámica total (CDT)</IonLabel>
-                                <QueEsEsto clave="cdt" />
-                                <IonNote slot="end">{p.cdtM} m</IonNote>
-                            </IonItem>
-                            <IonItem>
-                                <IonIcon slot="start" icon={sunnyOutline} color="warning" />
-                                <IonLabel>HSP promedio</IonLabel>
-                                <QueEsEsto clave="hsp" />
-                                <IonNote slot="end">{(hspCalculado ?? parcela.hsp) != null ? `${hspCalculado ?? parcela.hsp} h/día` : 'Sin dato'}</IonNote>
-                            </IonItem>
-                            {/* Precipitación de temporada de lluvias — el mismo dato
-                                que ya usa el backend para calcular el déficit
-                                hídrico de arriba (interpolar_precipitacion, ver
-                                app/gis/interpolacion.py), pero mostrado tal cual:
-                                pedido explícito, "que el usuario vea qué tanto
-                                llueve en su zona", no solo el resultado derivado. */}
-                            <IonItem>
-                                <IonIcon slot="start" icon={rainyOutline} color="primary" />
-                                <IonLabel>Precipitación</IonLabel>
-                                <IonNote slot="end">{(precipitacionCalculada ?? parcela.precipitacionMm) != null ? `${precipitacionCalculada ?? parcela.precipitacionMm} mm/mes` : 'Sin dato'}</IonNote>
-                            </IonItem>
+                            {/* Los DATOS simples (icono + etiqueta + valor) en
+                                una rejilla — 2 columnas en móvil, 3 desde
+                                tablet, con el mismo `DatoProyecto` que ya usa
+                                Mi Resumen para estos MISMOS campos del
+                                último proyecto. Lo que no es un dato suelto
+                                (el desglose de presión, la tubería, la
+                                lluvia, los avisos, "lo que la bomba tiene
+                                que dar") sigue como renglón de lista, debajo
+                                de la rejilla — pedido explícito: columnas
+                                con espacio para mostrarlas, filas en móvil. */}
+                            <IonGrid style={kpiGridStyle}>
+                                <IonRow className="lq-stagger">
+                                    <DatoProyecto
+                                        sizeMd="4"
+                                        icon={waterOutline} color="primary"
+                                        label={<>Déficit hídrico <QueEsEsto clave="demanda" /></>}
+                                        value={p.deficitM3Dia} unit="m³/día"
+                                    />
+                                    <DatoProyecto
+                                        sizeMd="4"
+                                        icon={trendingUpOutline} color="medium"
+                                        label={<>Carga dinámica total (CDT) <QueEsEsto clave="cdt" /></>}
+                                        value={p.cdtM} unit="m"
+                                    />
+                                    <DatoProyecto
+                                        sizeMd="4"
+                                        icon={sunnyOutline} color="warning"
+                                        label={<>HSP promedio <QueEsEsto clave="hsp" /></>}
+                                        value={hspCalculado ?? parcela.hsp} unit="h/día"
+                                    />
+                                    <DatoProyecto
+                                        sizeMd="4"
+                                        icon={rainyOutline} color="primary"
+                                        label="Precipitación"
+                                        value={precipitacionCalculada ?? parcela.precipitacionMm} unit="mm/mes"
+                                    />
+                                    <DatoProyecto
+                                        sizeMd="4"
+                                        icon={flashOutline} color="warning"
+                                        label={<>Potencia fotovoltaica <QueEsEsto clave="kwp" /></>}
+                                        value={p.potenciaFvKwp} unit="kWp"
+                                    />
+                                </IonRow>
+                            </IonGrid>
+                            {/* De qué se compone la presión de riego dentro del
+                                CDT — emisor, filtrado, distribución. Los tres YA
+                                están sumados en el CDT de arriba, esto solo
+                                explica el número, no cambia nada. */}
+                            {p.presionRiegoM != null && (
+                                <IonItem lines="none">
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote>
+                                            Presión de riego: <strong>{p.presionRiegoM} m</strong>
+                                            {p.desglosePresion && (
+                                                <> (emisor {p.desglosePresion.emisor_m} m, filtrado{' '}
+                                                    {p.desglosePresion.filtrado_m} m, distribución{' '}
+                                                    {p.desglosePresion.distribucion_m} m)</>
+                                            )}
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            )}
+                            {/* Cuánta tubería de conducción (pozo→parcela) entra
+                                en el CDT de arriba, y de dónde salió: de tu
+                                trazo real (con el pozo marcado en el mapa), lo
+                                que capturaste a mano, o el valor fijo de
+                                siempre porque no hay ninguno de los dos. */}
+                            {p.longitudConduccionM != null && (
+                                <IonItem lines="none">
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote>
+                                            Tubería de conducción: <strong>{p.longitudConduccionM} m</strong>
+                                            {p.origenLongitudConduccion === 'marcado' && ', de tu trazo (pozo marcado en el mapa)'}
+                                            {p.origenLongitudConduccion === 'medido' && ', medida a mano'}
+                                            {p.origenLongitudConduccion === 'respaldo' && ', valor por defecto (marca el pozo en el mapa para uno real)'}
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            )}
                             {/* Descartada — LLUVIA_HABILITADA en utils/lluviaEstilo.js.
                                 Era un adorno (no dato), y tras varias rondas de
                                 rediseño no convenció; el interruptor desaparece
@@ -970,12 +1324,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                     </IonLabel>
                                 </IonItem>
                             ))}
-                            <IonItem>
-                                <IonIcon slot="start" icon={flashOutline} color="warning" />
-                                <IonLabel>Potencia fotovoltaica</IonLabel>
-                                <QueEsEsto clave="kwp" />
-                                <IonNote slot="end">{p.potenciaFvKwp} kWp</IonNote>
-                            </IonItem>
                             <IonItem lines={resultadoCrudo ? 'full' : 'none'}>
                                 <IonIcon slot="start" icon={gridOutline} color="primary" />
                                 {/* Aquí decía "N paneles". Ese número depende de
@@ -1014,19 +1362,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                     <IonNote> Ya tienes el terreno; falta calcular el sistema de riego.</IonNote>
                                 </IonLabel>
                             </IonItem>
-                            <IonItem lines="none">
-                                <IonButton
-                                    slot="end"
-                                    fill="solid"
-                                    size="small"
-                                    disabled={calculando || !puedeDimensionar(parcela)
-                                        || sinCupo}
-                                    onClick={calcular}
-                                >
-                                    <IonIcon slot="start" icon={calculatorOutline} />
-                                    {calculando ? <IonSpinner name="dots" /> : 'Dimensionar'}
-                                </IonButton>
-                            </IonItem>
+                            {/* El botón vive en el pie, junto a "Guardar" —
+                                dos columnas, ver el pie más abajo. Aquí ya
+                                no hace falta un segundo disparador para la
+                                misma acción. */}
                             {sinCupo && (
                                 <IonItem lines="none">
                                     <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
@@ -1049,6 +1388,52 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
                                     <IonNote className="ion-text-wrap">
                                         Falta superficie o ubicación para poder calcular.
                                     </IonNote>
+                                </IonItem>
+                            )}
+                        </IonList>
+                    )}
+
+                    {/* ── Antes de calcular: qué falta y DÓNDE ─────────────
+                        El caso normal es un borrador recién trazado: nace sin
+                        cultivo y sin método de riego. Antes, tocar "Calcular"
+                        —aquí o en el atajo del menú de la tarjeta— corría el
+                        motor igual, con el Kc en blanco y el método cayendo a
+                        goteo por respaldo, y devolvía una propuesta de otra
+                        parcela sin decir una palabra.
+
+                        Se dice el DÓNDE y no solo el qué: los dos datos se
+                        arreglan en el asistente de "Editar la parcela", y el
+                        botón de abajo lleva ahí directo — el mismo "Editar"
+                        del lápiz de la cabecera. */}
+                    {faltantes.length > 0 && (
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Antes de calcular</IonLabel>
+                            </IonListHeader>
+                            {faltantes.map((f, i) => (
+                                <IonItem
+                                    key={f.clave}
+                                    lines={i === faltantes.length - 1 && !onEditar ? 'none' : 'full'}
+                                >
+                                    <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>{f.que}</h3>
+                                        <p>{f.donde}</p>
+                                        <IonNote>{f.porque}</IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            ))}
+                            {onEditar && (
+                                <IonItem lines="none">
+                                    <IonButton
+                                        expand="block"
+                                        fill="outline"
+                                        style={{ width: '100%' }}
+                                        onClick={onEditar}
+                                    >
+                                        <IonIcon slot="start" icon={createOutline} />
+                                        Editar la parcela
+                                    </IonButton>
                                 </IonItem>
                             )}
                         </IonList>
@@ -1395,33 +1780,65 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar }) => {
               || (resultadoCrudo && !guardado)) && (
                 <IonFooter className="modal-parcela__pie">
                     <IonToolbar>
-                        {/* Un solo botón, el del paso que toca. Con el
-                            cálculo hecho y sin guardar, guardarlo: es la
-                            acción que escribe en la base y encola el
-                            documento, y estaba al final de una lista larga,
-                            fuera de la pantalla, igual que estaban los de
-                            guardar. */}
-                        {hayCambiosPendientes ? (
-                            <IonButton
-                                expand="block"
-                                disabled={guardandoTodo}
-                                onClick={guardarTodo}
-                            >
-                                {guardandoTodo
-                                    ? <IonSpinner name="dots" />
-                                    : 'Guardar los cambios'}
-                            </IonButton>
-                        ) : hayQueCalcular ? (
-                            <IonButton
-                                expand="block"
-                                disabled={calculando || !puedeDimensionar(parcela)}
-                                onClick={calcular}
-                            >
-                                {calculando
-                                    ? <IonSpinner name="dots" />
-                                    : 'Calcular el sistema de riego'}
-                            </IonButton>
-                        ) : (
+                        {/* Guardar y Calcular, las DOS columnas, siempre las
+                            dos a la vista — no un botón que se sustituye por
+                            otro. Se pidió así explícito: se ve el paso que
+                            falta y el que ya no hace falta, en vez de tener
+                            que adivinar por qué el botón de antes desapareció.
+
+                            Columnas de VERDAD: `IonGrid`/`IonRow`/`IonCol`
+                            con breakpoint (`size="12" sizeMd="6"`), no
+                            `flex:1` a mano — un `IonButton` con
+                            `expand="block"` es `display:block; width:100%`
+                            por su cuenta, y sin un contenedor flex real
+                            alrededor esos dos "100%" se apilan uno debajo
+                            del otro (reportado con captura: exactamente
+                            eso). El breakpoint es la parte que se pidió
+                            explícita: en fila completa en pantallas
+                            angostas —donde dos columnas quedarían
+                            apretadas—, en columnas desde `md` en adelante.
+
+                            Se EXCLUYEN por estado, no por elección: con algo
+                            sin guardar, "Guardar" es el único que sirve —
+                            calcular ahí correría el motor sobre los datos
+                            VIEJOS que todavía tiene el backend, no sobre lo
+                            que se ve en pantalla, y el resultado mentiría sin
+                            avisar. En cuanto se guarda, dejar de tener algo
+                            que guardar es justo la razón por la que "Guardar"
+                            se apaga: no hay bypass posible desde aquí, y el
+                            backend (guardar_proyecto, POST
+                            /calculos/proyectos/guardar) además recalcula por
+                            su cuenta en vez de confiar en lo que mande el
+                            cliente — ver el comentario ahí. */}
+                        {(hayCambiosPendientes || hayQueCalcular) && (
+                            <IonGrid className="ion-no-padding" style={{ width: '100%' }}>
+                                <IonRow>
+                                    <IonCol size="12" sizeMd="6">
+                                        <IonButton
+                                            expand="block"
+                                            disabled={guardandoTodo || !hayCambiosPendientes}
+                                            onClick={guardarTodo}
+                                        >
+                                            <IonIcon slot="start" icon={saveOutline} />
+                                            {guardandoTodo ? <IonSpinner name="dots" /> : 'Guardar'}
+                                        </IonButton>
+                                    </IonCol>
+                                    <IonCol size="12" sizeMd="6">
+                                        <IonButton
+                                            expand="block"
+                                            disabled={calculando || !puedeDimensionar(parcela)
+                                                || sinCupo || hayCambiosPendientes || !hayQueCalcular
+                                                || faltantes.length > 0}
+                                            onClick={calcular}
+                                        >
+                                            <IonIcon slot="start" icon={calculatorOutline} />
+                                            {calculando ? <IonSpinner name="dots" /> : 'Calcular'}
+                                        </IonButton>
+                                    </IonCol>
+                                </IonRow>
+                            </IonGrid>
+                        )}
+                        {!hayCambiosPendientes && !hayQueCalcular && (
                             <IonButton
                                 expand="block"
                                 color={guardado ? 'success' : 'primary'}

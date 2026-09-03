@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import maplibregl from 'maplibre-gl';
 import { IonSpinner, IonFab, IonFabButton, IonButton, IonIcon, useIonToast, useIonActionSheet, useIonViewWillEnter } from '@ionic/react';
 import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
@@ -21,6 +22,7 @@ import '../components/TrazadoPanel.css';
 import NuevaParcelaModal from '../components/NuevaParcelaModal';
 import {
     seCruza, areaPoligonoM2, mecatesDe, MAX_MECATES_PARCELA, MECATE_LADO_M, rectanguloDesdeCentro,
+    centroDe, rotarVertices, metrosPorGradoLat, metrosPorGradoLng, anguloDominante,
 } from '../utils/mecates';
 import { useIonRouter } from '@ionic/react';
 import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, pedirAbrirDetalle } from '../utils/parcelasGuardadas';
@@ -31,7 +33,7 @@ import { useBreakpoint } from '../hooks/useBreakpoint';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
 import { reactivarDescargasLocales, obtenerMunicipiosActivos } from '../utils/relieveOffline';
 import { onProgresoCarga, reiniciarProgreso } from '../utils/progresoCarga';
-import { reiniciarAvisosCapaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
+import { reiniciarAvisosCapaCaida, onCapaCaida, doselEstaCaido } from '../utils/avisoCapaCaida';
 import { alturaDoselEn } from '../utils/dosel';
 import { lugarCercano } from '../utils/lugarCercano';
 import { esModoIOS } from '../utils/platform';
@@ -192,6 +194,13 @@ const MapPage = () => {
     // defecto (ver components/dosel.js); el usuario la puede apagar con el
     // botón de la hoja si prefiere ver el satélite sin el tinte.
     const [mostrarDosel, setMostrarDosel] = useState(true);
+    // Mismo respaldo que la base "Ciudad 3D" (ver el efecto de arriba): si
+    // el dosel no tiene datos, el botón de la hoja se deshabilita en vez de
+    // quedar prendido sobre un mapa sin nada que mostrar. Reportado tal
+    // cual: "los hubs [...] deberían decir disable [...] como en este caso
+    // la vegetación [...] porque aún no corremos los workers".
+    const [doselCaido, setDoselCaido] = useState(doselEstaCaido);
+    useEffect(() => onCapaCaida(() => setDoselCaido(doselEstaCaido())), []);
 
     // ── Foto realista: se apaga lo que la tapa ──────────────────────────
     //
@@ -285,6 +294,47 @@ const MapPage = () => {
     // "Mover" de TrazadoPanel.jsx; el arrastre en sí se maneja en el efecto
     // de más abajo, sobre el lienzo del mapa.
     const [moviendoTrazo, setMoviendoTrazo] = useState(false);
+    // Girar el trazo YA cerrado, entero, alrededor de su propio centro —
+    // mismo espíritu que "Mover" (traslación), pero rotación. Mutuamente
+    // excluyente con Mover: no tiene sentido trasladar y girar en el mismo
+    // gesto, y las dos comparten la misma pila de deshacer
+    // (`registrarEstadoAnteriorTrazo`), que se confundiría con los dos
+    // modos armados a la vez.
+    const [rotandoTrazo, setRotandoTrazo] = useState(false);
+    // Girar SOLO la rejilla (el ángulo interior de los mecates), dejando el
+    // contorno quieto — distinto de "Rotar" de arriba, que mueve las dos
+    // cosas como una sola pieza. Pedido explícito: el contorno puede ya
+    // estar perfecto (hasta un rectángulo exacto) y lo que falta ajustar es
+    // solo con qué ángulo se reparte por dentro, para que el borde no
+    // termine con mecates de sobra por una inclinación de unos grados.
+    // Mutuamente excluyente con Mover Y con Rotar, mismo motivo de siempre
+    // (comparten `registrarEstadoAnteriorTrazo`).
+    const [ajustandoRejilla, setAjustandoRejilla] = useState(false);
+    // Verdadero SOLO mientras hay un dedo/puntero abajo arrastrando el trazo
+    // (Mover, Rotar o Ajustar rejilla) — no mientras el modo está armado sin
+    // arrastrar todavía.
+    // Se manda a MapView como `arrastrandoTrazo` para que trazadoCapa3d.js
+    // sepa con CERTEZA, sin tener que inferirlo comparando geometría entre
+    // llamadas, cuándo ocultar la rejilla (cara) y saltar el rebuild en cada
+    // fotograma del arrastre — mismo espíritu que ocultarla durante un
+    // pan/zoom de CÁMARA, pero para el arrastre que hacemos nosotros.
+    const [arrastrandoTrazo, setArrastrandoTrazo] = useState(false);
+    // Giro ACUMULADO de la rejilla de mecates, en radianes — la contraparte
+    // de `rotarVertices` (que gira el CONTORNO) para la malla interior:
+    // ver utils/rejillaMecates.js::fabricarConversion. Sube por el MISMO
+    // delta que el gesto ya aplica a `vertices` en cada fotograma, así que
+    // el contorno y la rejilla giran como una sola pieza rígida alrededor
+    // del mismo pivote (demostrable: con origen = vertices[0] rotando
+    // igual que el resto, la esquina de cualquier celda resulta ser
+    // exactamente la rotación de la celda sin girar alrededor del mismo
+    // centro del gesto).
+    const [anguloRejillaTrazo, setAnguloRejillaTrazo] = useState(0);
+    // Mismo motivo que `verticesRef`: el efecto de "Rotar" de más abajo
+    // solo depende de [rotandoTrazo, mapaListo], así que un SEGUNDO
+    // arrastre (sin rearmar "Rotar" entre uno y otro) necesita leer el
+    // ángulo acumulado del primero, no el de cuando se armó el modo.
+    const anguloRejillaTrazoRef = useRef(anguloRejillaTrazo);
+    useEffect(() => { anguloRejillaTrazoRef.current = anguloRejillaTrazo; }, [anguloRejillaTrazo]);
     // Tamaño elegido en TrazadoPanel.jsx ("Elegir tamaño") para colocar la
     // parcela de un solo toque — {mecates, cols, filas} o `null` (trazado a
     // mano, el de siempre). Se consume en `handleClick`, más abajo.
@@ -404,6 +454,9 @@ const MapPage = () => {
                 setVertices([]);
                 setDibujoCerrado(false);
                 setMoviendoTrazo(false);
+                setRotandoTrazo(false);
+                setAjustandoRejilla(false);
+                setAnguloRejillaTrazo(0);
                 setPresetElegido(null);
                 setPilaDeshacerTrazo([]);
                 setPilaRehacerTrazo([]);
@@ -420,6 +473,9 @@ const MapPage = () => {
             setVertices(parcela.vertices ?? []);
             setDibujoCerrado(true);
             setMoviendoTrazo(false);
+            setRotandoTrazo(false);
+            setAjustandoRejilla(false);
+            setAnguloRejillaTrazo(0);
             setPresetElegido(null);
             setPilaDeshacerTrazo([]);
             setPilaRehacerTrazo([]);
@@ -435,6 +491,9 @@ const MapPage = () => {
         setVertices([]);
         setDibujoCerrado(false);
         setMoviendoTrazo(false);
+        setRotandoTrazo(false);
+        setAjustandoRejilla(false);
+        setAnguloRejillaTrazo(0);
         setPresetElegido(null);
         setPilaDeshacerTrazo([]);
         setPilaRehacerTrazo([]);
@@ -456,6 +515,9 @@ const MapPage = () => {
         setVertices([]);
         setDibujoCerrado(false);
         setMoviendoTrazo(false);
+        setRotandoTrazo(false);
+        setAjustandoRejilla(false);
+        setAnguloRejillaTrazo(0);
         setPresetElegido(null);
         setPilaDeshacerTrazo([]);
         setPilaRehacerTrazo([]);
@@ -566,6 +628,10 @@ const MapPage = () => {
                     ],
                 });
             }
+            // Le dice a NuevaParcelaModal.jsx que este guardado sí cuajó —
+            // lo usa para no preguntar "¿Descartar esta parcela?" cuando
+            // `salirDeDibujo()` (arriba) cierra el modal a continuación.
+            return true;
         } catch (err) {
             // No se sale del modo dibujo: el usuario sigue viendo su
             // trazado y el formulario, y puede reintentar sin perder nada.
@@ -576,6 +642,7 @@ const MapPage = () => {
                 color: 'danger',
                 ...AVISO_DESCARTABLE,
             });
+            return false;
         }
     };
 
@@ -791,7 +858,24 @@ const MapPage = () => {
                 setTerrainReady(true);
                 return;
             }
-            const e = map.queryTerrainElevation(map.getCenter(), { exaggerated: false });
+            // `queryTerrainElevation` puede LANZAR (no solo devolver null) si
+            // se le pregunta justo en el instante en que la fuente de
+            // terreno se está reemplazando — cambiar de fuente de relieve
+            // (local↔remota, con/sin dosel fusionado) exige quitar y volver
+            // a poner `terrain` entero, no admite cambiarse en caliente (ver
+            // el efecto de más abajo). Sin este `try/catch`, esa excepción
+            // moría aquí y se llevaba con ella el `setTimeout` que sigue —
+            // la cadena de reintentos se cortaba para siempre, ANTES de
+            // llegar a los 60 intentos que iban a desbloquear el mapa de
+            // todos modos. Reportado tal cual: se queda pegado en el
+            // "Cargando terreno…" pase lo que pase, y solo se destraba si
+            // algo AJENO obliga a un `resize` del mapa (pantalla completa) —
+            // que de rebote deja el terreno en un estado consistente de
+            // nuevo. Una excepción aquí es tan "todavía no" como un null.
+            let e = null;
+            try {
+                e = map.queryTerrainElevation(map.getCenter(), { exaggerated: false });
+            } catch { /* todavía no — se reintenta abajo */ }
             // Techo de ~30 s: si el DEM no llega (sin red, fuente caída), es
             // preferible desbloquear el mapa a dejarlo inutilizable. El
             // readout ya tolera una elevación nula.
@@ -929,11 +1013,24 @@ const MapPage = () => {
         // Altura de dosel: consulta aparte (lee el pixel del PMTiles, ver
         // utils/dosel.js), no bloquea el resto del readout. `toqueIdRef`
         // evita que un toque viejo (más lento) pise el readout de uno nuevo.
+        //
+        // Con la capa APAGADA (el usuario la quitó con el botón, o cayó —
+        // `doselCaido`) ni se consulta: antes se pedía igual y el chip
+        // mostraba un dato real (o "Sin dato"/"Sin vegetación") como si la
+        // capa estuviera prendida y de verdad se hubiera mirado ese punto
+        // — engañoso, porque no se miró nada. `false` (ni número, ni
+        // `null`, ni `undefined`) es la señal de "no se consultó porque la
+        // capa no está activa", y el chip la distingue de las demás (ver
+        // ChipDosel en CoordinateChips.jsx). Reportado tal cual.
         const idToque = ++toqueIdRef.current;
-        alturaDoselEn(lng, lat).then((dosel) => {
-            if (toqueIdRef.current !== idToque) return;
-            setReadout((r) => (r ? { ...r, dosel } : r));
-        });
+        if (mostrarDosel && !doselCaido) {
+            alturaDoselEn(lng, lat).then((dosel) => {
+                if (toqueIdRef.current !== idToque) return;
+                setReadout((r) => (r ? { ...r, dosel } : r));
+            });
+        } else {
+            setReadout((r) => (r ? { ...r, dosel: false } : r));
+        }
 
         // Nombre del poblado más cercano (utils/lugarCercano.js, Nominatim).
         // Aparte de la elevación/dosel: cancela la petición anterior si el
@@ -960,13 +1057,45 @@ const MapPage = () => {
     // LADOS entre vértices no se comprueban, igual que hoy tampoco se
     // comprueba el lado recién trazado al ir poniendo esquinas una a una: no
     // es una limitación nueva de "mover", es la misma que ya tiene el trazado.
-    const verticesValidos = (map, verts) => verts.every(([lng, lat]) => {
+    // `completo = false` se salta SOLO la parte cara: `clasificarPunto`
+    // pregunta a MapLibre con `queryRenderedFeatures` (utils/aguaEnMapa.js),
+    // que camina el índice de rasgos renderizados y no es barato —documentado
+    // como tal en la propia librería—, y aquí se llamaba UNA VEZ POR VÉRTICE
+    // EN CADA FOTOGRAMA del arrastre de "Mover"/"Rotar el trazo" (más
+    // `queryTerrainElevation`, más barato pero tampoco gratis). Con una
+    // parcela de una docena de esquinas eso es más de una decena de
+    // consultas nativas por cuadro, 60 veces por segundo, y competía por el
+    // mismo hilo principal que ya está pintando el arrastre — el "delay" que
+    // se reportó sobrevivía al cambio a `useLayoutEffect` (MapView.jsx)
+    // precisamente porque el cuello de botella no estaba ahí, estaba aquí.
+    //
+    // La frontera de Yucatán (`pointInFeature`) se queda SIEMPRE, en todos
+    // los fotogramas: es una comprobación en JS puro sobre coordenadas ya en
+    // memoria, no una consulta al mapa, y es justo la que da el freno duro
+    // más visible (el borde del estado). Quien llama decide con qué
+    // frecuencia pedir la parte cara — ver `K_VALIDACION_COMPLETA` más abajo.
+    const verticesValidos = (map, verts, { completo = true } = {}) => verts.every(([lng, lat]) => {
         if (!pointInFeature(lng, lat, yucatanFrontera)) return false;
+        if (!completo) return true;
         const elevation = map.queryTerrainElevation({ lng, lat }, { exaggerated: false });
         const punto = map.project([lng, lat]);
         const { tipo } = clasificarPunto(map, { lng, lat }, elevation, punto);
         return !impideMarcar(tipo);
     });
+
+    // Cada cuántos fotogramas se repite la consulta cara (agua/manglar/
+    // ciénaga) durante un arrastre en curso. 1 de cada 3 a 60 fps son
+    // ~20 consultas/seg en vez de 60 — de sobra para que un dedo real no
+    // pueda cruzar de tierra firme a la laguna sin que se note dentro de los
+    // ~50 ms que tarda en volver a tocar. Dos cosas cierran el hueco que este
+    // ahorro abre: (1) un rechazo completo BLOQUEA los cuadros baratos
+    // siguientes, para que no vuelvan a sacar el trazo a un sitio que ya se
+    // rechazó (ver `paso()` en "Mover"); (2) al SOLTAR se comprueba completo
+    // el sitio donde quedó (ver `alSoltar`), porque soltar en uno de los 2 de
+    // cada 3 cuadros baratos dejaba committed una posición nunca comprobada
+    // del todo. La frontera de Yucatán no espera:
+    // sigue frenando en el 100% de los fotogramas porque es la parte barata.
+    const K_VALIDACION_COMPLETA = 3;
 
     // Mismo aviso que ya conoce el usuario de una esquina rechazada — pero
     // evaluado sobre el PRIMER vértice que de verdad falla, no sobre el
@@ -1018,7 +1147,7 @@ const MapPage = () => {
         // de ver más mapa es el auto-paneo de borde de aquí abajo.
         mapa.dragPan.disable();
 
-        let gesto = null; // { pointerId, lngInicio, latInicio, verticesBase, clientX, clientY }
+        let gesto = null; // { pointerId, lngInicio, latInicio, verticesBase, clientX, clientY, frame }
         let rafId = null;
         const BORDE_PX = 32; // qué tan cerca del borde dispara el auto-paneo
         const VELOCIDAD_PX = 10; // paneo por cuadro pegado al borde
@@ -1046,10 +1175,65 @@ const MapPage = () => {
             const dLng = lng - gesto.lngInicio;
             const dLat = lat - gesto.latInicio;
             const candidato = gesto.verticesBase.map(([vLng, vLat]) => [vLng + dLng, vLat + dLat]);
-            if (verticesValidos(mapa, candidato)) setVertices(candidato);
-            // Inválido: el trazo se queda pegado en la última posición válida
-            // y se avisa por qué — mismo aviso que ya usa una esquina rechazada.
-            else avisarPorQueInvalido(mapa, candidato);
+            // Agua/manglar/ciénaga solo 1 de cada `K_VALIDACION_COMPLETA`
+            // fotogramas — ver el porqué junto a `verticesValidos`. La
+            // frontera de Yucatán sigue corriendo en el 100%.
+            const completo = gesto.frame % K_VALIDACION_COMPLETA === 0;
+            gesto.frame += 1;
+            // ── El rechazo es PEGAJOSO ──────────────────────────────────
+            //
+            // Sin esto, con el dedo parado sobre el agua el trazo hacía
+            // esto 60 veces por segundo: el cuadro completo lo rechaza y
+            // lo devuelve a tierra, los dos cuadros baratos siguientes
+            // solo miran la frontera del estado —que el agua de la costa
+            // sí pasa— y lo vuelven a sacar. Tierra, agua, agua, tierra,
+            // agua, agua... Es el "empieza a parpadear" reportado, y
+            // también el "se sigue pudiendo sacar": 2 de cada 3 cuadros
+            // el trazo estaba de verdad en el mar.
+            //
+            // Una vez que una consulta COMPLETA dice que no, solo otra
+            // consulta COMPLETA puede volver a decir que sí. Los cuadros
+            // baratos de en medio no tocan nada: el trazo se queda quieto
+            // donde estaba. El bloqueo dura como mucho
+            // `K_VALIDACION_COMPLETA` cuadros (~50 ms), así que en cuanto
+            // el dedo vuelve a tierra el trazo lo sigue sin retraso que se
+            // note.
+            if (completo || !gesto.bloqueado) {
+                if (verticesValidos(mapa, candidato, { completo })) {
+                    gesto.bloqueado = false;
+                    setVertices(candidato);
+                    // Qué posición está PUESTA ahora mismo. La necesita el
+                    // cierre del gesto (`alSoltar`) para poder comprobarla
+                    // completa antes de darla por buena.
+                    gesto.aplicado = candidato;
+                    // Solo se guarda como "confirmado" cuando pasó la consulta
+                    // CARA — un fotograma barato que solo comprobó la frontera
+                    // no dice nada de agua/manglar, y si se guardara como
+                    // confirmado un rebote más tarde (ver la rama de abajo)
+                    // podría volver a un punto que en realidad nunca se llegó
+                    // a comprobar del todo.
+                    if (completo) gesto.ultimoConfirmado = candidato;
+                } else {
+                    // Inválido: NO se congela en el candidato actual —ese pudo
+                    // haber quedado puesto por un fotograma barato de hace un
+                    // instante que nunca comprobó agua/manglar—, se vuelve al
+                    // último punto que sí pasó la consulta completa. Mismo
+                    // efecto de siempre ("el trazo se queda pegado en la última
+                    // posición válida"), pero con "válida" queriendo decir lo
+                    // mismo que antes de este cambio.
+                    //
+                    // El aviso se da UNA vez por incursión, al entrar: antes
+                    // se llamaba en cada cuadro completo fallido, o sea ~20
+                    // `setAviso` por segundo mientras el dedo siguiera sobre
+                    // el agua. Si el dedo vuelve a tierra y sale otra vez, eso
+                    // es otra incursión y sí vuelve a avisar.
+                    const primerRechazo = !gesto.bloqueado;
+                    gesto.bloqueado = true;
+                    setVertices(gesto.ultimoConfirmado);
+                    gesto.aplicado = gesto.ultimoConfirmado;
+                    if (primerRechazo) avisarPorQueInvalido(mapa, candidato);
+                }
+            }
 
             rafId = requestAnimationFrame(paso);
         };
@@ -1068,7 +1252,17 @@ const MapPage = () => {
             gesto = {
                 pointerId: ev.pointerId, lngInicio: lng, latInicio: lat,
                 verticesBase: verticesRef.current, clientX: ev.clientX, clientY: ev.clientY,
+                frame: 0,
+                // El trazo YA COMMITTED con el que se arranca es la única
+                // posición de la que se puede estar seguro sin volver a
+                // preguntar: existía antes de tocar "Mover", así que ya pasó
+                // esta misma validación en su momento.
+                ultimoConfirmado: verticesRef.current,
+                aplicado: verticesRef.current,
+                // Ver el bloque del rechazo pegajoso en `paso()`.
+                bloqueado: false,
             };
+            setArrastrandoTrazo(true);
             ev.preventDefault();
             rafId = requestAnimationFrame(paso);
         };
@@ -1085,7 +1279,26 @@ const MapPage = () => {
         const alSoltar = (ev) => {
             if (!gesto || ev.pointerId !== gesto.pointerId) return;
             lienzo.releasePointerCapture?.(ev.pointerId);
+            // ── El último fotograma también se comprueba COMPLETO ──────
+            //
+            // Solo 1 de cada `K_VALIDACION_COMPLETA` cuadros pregunta por
+            // agua/manglar; los otros dos únicamente miran la frontera del
+            // estado. Soltar el dedo justo en uno de esos cuadros baratos
+            // dejaba el trazo COMMITTED en una posición que nadie llegó a
+            // comprobar del todo — y como el arrastre no vuelve a correr,
+            // ahí se quedaba. Es el "si insisto puedo sacar el mecate de
+            // tierra firme" reportado: no hacía falta ser rápido, solo
+            // caer 2 de cada 3 veces en el cuadro que no preguntaba.
+            //
+            // Aquí se paga UNA consulta cara al soltar —una por gesto, no
+            // una por cuadro— y, si no pasa, se vuelve al último sitio que
+            // sí pasó la completa, con el mismo aviso de siempre.
+            if (gesto.aplicado && !verticesValidos(mapa, gesto.aplicado, { completo: true })) {
+                setVertices(gesto.ultimoConfirmado);
+                avisarPorQueInvalido(mapa, gesto.aplicado);
+            }
             gesto = null;
+            setArrastrandoTrazo(false);
         };
 
         lienzo.addEventListener('pointerdown', alBajar);
@@ -1103,8 +1316,336 @@ const MapPage = () => {
             lienzo.removeEventListener('pointermove', alMover);
             window.removeEventListener('pointerup', alSoltar, true);
             window.removeEventListener('pointercancel', alSoltar, true);
+            // Por si el modo se desarma con un arrastre a medias (se soltó
+            // "Mover" sin soltar el dedo primero): no dejar la rejilla
+            // oculta para siempre.
+            setArrastrandoTrazo(false);
         };
     }, [moviendoTrazo, mapaListo]);
+
+    // ── Rotar el trazo entero, alrededor de su propio centro ────────────────
+    //
+    // Mismo mecanismo que "Mover" de arriba (rAF, auto-paneo de borde,
+    // Pointer Events en window/lienzo, `verticesRef`, `verticesValidos`/
+    // `avisarPorQueInvalido` sin cambios) — lo único distinto es el cálculo
+    // del candidato: en vez de una traslación (delta de lng/lat), es un
+    // giro alrededor de `centroDe(verticesBase)`, medido en METROS locales
+    // (`rotarVertices`, utils/mecates.js) para que el ángulo sea geométrico
+    // de verdad y no se distorsione por la diferencia entre grados de
+    // longitud y de latitud a esta latitud.
+    useEffect(() => {
+        if (!rotandoTrazo || !mapaListo) return undefined;
+        const mapa = mapaListo;
+        const lienzo = mapa.getCanvas();
+        // Igual que "Mover": el paneo nativo se apaga para que no compita
+        // con el gesto. Aquí ADEMÁS se apaga la ROTACIÓN nativa de la
+        // cámara (botón derecho / dos dedos girando) — sin esto, ese mismo
+        // gesto rotaría la cámara A LA VEZ que el trazo, y no habría forma
+        // de saber cuál de las dos cosas se está viendo girar. El zoom con
+        // pellizco se deja vivo (`disableRotation`, no `disable()` entero
+        // de `touchZoomRotate`).
+        mapa.dragPan.disable();
+        mapa.dragRotate.disable();
+        mapa.touchZoomRotate.disableRotation();
+
+        // Ángulo de un punto respecto al centro, en metros locales — misma
+        // conversión que usa `rotarVertices` para que el ángulo tenga
+        // sentido geométrico real.
+        const angulo = ([lng, lat], [lngC, latC], mLng, mLat) =>
+            Math.atan2((lat - latC) * mLat, (lng - lngC) * mLng);
+
+        let gesto = null; // { pointerId, centro, mLng, mLat, anguloInicio, verticesBase, clientX, clientY }
+        let rafId = null;
+        const BORDE_PX = 32;
+        const VELOCIDAD_PX = 10;
+
+        const paso = () => {
+            if (!gesto) { rafId = null; return; }
+            const rect = lienzo.getBoundingClientRect();
+            let dx = 0, dy = 0;
+            if (gesto.clientX - rect.left < BORDE_PX) dx = -VELOCIDAD_PX;
+            else if (rect.right - gesto.clientX < BORDE_PX) dx = VELOCIDAD_PX;
+            if (gesto.clientY - rect.top < BORDE_PX) dy = -VELOCIDAD_PX;
+            else if (rect.bottom - gesto.clientY < BORDE_PX) dy = VELOCIDAD_PX;
+            if (dx || dy) mapa.panBy([dx, dy], { duration: 0 });
+
+            const { lng, lat } = mapa.unproject([gesto.clientX - rect.left, gesto.clientY - rect.top]);
+            const anguloActual = angulo([lng, lat], gesto.centro, gesto.mLng, gesto.mLat);
+            // Delta SIEMPRE respecto al ángulo de inicio del gesto (no
+            // incremental entre cuadros), mismo motivo que "Mover": una
+            // incursión inválida momentánea no desplaza el ancla.
+            const deltaAngulo = anguloActual - gesto.anguloInicio;
+            const candidato = rotarVertices(gesto.verticesBase, gesto.centro, deltaAngulo);
+            // Agua/manglar/ciénaga solo 1 de cada `K_VALIDACION_COMPLETA`
+            // fotogramas — mismo motivo y mismo mecanismo que "Mover", ver
+            // los comentarios junto a `verticesValidos`.
+            const completo = gesto.frame % K_VALIDACION_COMPLETA === 0;
+            gesto.frame += 1;
+            // Rechazo pegajoso y aviso una vez por incursión — mismo motivo
+            // y mismo mecanismo que en "Mover", donde está explicado a fondo:
+            // sin esto, girar contra el agua alternaba tierra/agua/agua a 60
+            // fps (el parpadeo reportado) y 2 de cada 3 cuadros el trazo
+            // estaba de verdad fuera de tierra firme.
+            if (completo || !gesto.bloqueado) {
+                if (verticesValidos(mapa, candidato, { completo })) {
+                    gesto.bloqueado = false;
+                    setVertices(candidato);
+                    // La rejilla gira con el MISMO delta, para que quede como
+                    // una sola pieza rígida con el contorno — ver el
+                    // comentario junto a `anguloRejillaTrazo`.
+                    setAnguloRejillaTrazo(gesto.anguloRejillaBase + deltaAngulo);
+                    // Lo que está PUESTO ahora — lo comprueba completo el cierre
+                    // del gesto (`alSoltar`), igual que en "Mover".
+                    gesto.aplicado = candidato;
+                    if (completo) {
+                        gesto.ultimoConfirmado = candidato;
+                        gesto.anguloConfirmado = gesto.anguloRejillaBase + deltaAngulo;
+                    }
+                } else {
+                    // Mismo criterio que "Mover": vuelve al último ÁNGULO Y
+                    // TRAZO que de verdad pasaron la consulta completa, no al
+                    // candidato de un fotograma barato que solo comprobó la
+                    // frontera.
+                    const primerRechazo = !gesto.bloqueado;
+                    gesto.bloqueado = true;
+                    setVertices(gesto.ultimoConfirmado);
+                    setAnguloRejillaTrazo(gesto.anguloConfirmado);
+                    gesto.aplicado = gesto.ultimoConfirmado;
+                    if (primerRechazo) avisarPorQueInvalido(mapa, candidato);
+                }
+            }
+
+            rafId = requestAnimationFrame(paso);
+        };
+
+        const alBajar = (ev) => {
+            if (gesto) return;
+            const rect = lienzo.getBoundingClientRect();
+            const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
+            if (!pointInRing(lng, lat, verticesRef.current)) return;
+            lienzo.setPointerCapture?.(ev.pointerId);
+            registrarEstadoAnteriorTrazo();
+            const centro = centroDe(verticesRef.current);
+            const mLat = metrosPorGradoLat(centro[1]);
+            const mLng = metrosPorGradoLng(centro[1]);
+            gesto = {
+                pointerId: ev.pointerId,
+                centro,
+                mLng,
+                mLat,
+                anguloInicio: angulo([lng, lat], centro, mLng, mLat),
+                anguloRejillaBase: anguloRejillaTrazoRef.current,
+                verticesBase: verticesRef.current,
+                clientX: ev.clientX,
+                clientY: ev.clientY,
+                frame: 0,
+                ultimoConfirmado: verticesRef.current,
+                anguloConfirmado: anguloRejillaTrazoRef.current,
+                aplicado: verticesRef.current,
+                // Ver el bloque del rechazo pegajoso en `paso()` de "Mover".
+                bloqueado: false,
+            };
+            setArrastrandoTrazo(true);
+            ev.preventDefault();
+            rafId = requestAnimationFrame(paso);
+        };
+
+        const alMover = (ev) => {
+            if (!gesto || ev.pointerId !== gesto.pointerId) return;
+            gesto.clientX = ev.clientX;
+            gesto.clientY = ev.clientY;
+        };
+
+        const alSoltar = (ev) => {
+            if (!gesto || ev.pointerId !== gesto.pointerId) return;
+            lienzo.releasePointerCapture?.(ev.pointerId);
+            // El último fotograma, comprobado COMPLETO — mismo motivo y
+            // mismo arreglo que en "Mover"; aquí además se restaura el
+            // ángulo, que gira junto con el trazo.
+            if (gesto.aplicado && !verticesValidos(mapa, gesto.aplicado, { completo: true })) {
+                setVertices(gesto.ultimoConfirmado);
+                setAnguloRejillaTrazo(gesto.anguloConfirmado);
+                avisarPorQueInvalido(mapa, gesto.aplicado);
+            }
+            gesto = null;
+            setArrastrandoTrazo(false);
+        };
+
+        lienzo.addEventListener('pointerdown', alBajar);
+        lienzo.addEventListener('pointermove', alMover);
+        window.addEventListener('pointerup', alSoltar, true);
+        window.addEventListener('pointercancel', alSoltar, true);
+
+        return () => {
+            mapa.dragPan.enable();
+            mapa.dragRotate.enable();
+            mapa.touchZoomRotate.enableRotation();
+            if (rafId) cancelAnimationFrame(rafId);
+            lienzo.removeEventListener('pointerdown', alBajar);
+            lienzo.removeEventListener('pointermove', alMover);
+            window.removeEventListener('pointerup', alSoltar, true);
+            window.removeEventListener('pointercancel', alSoltar, true);
+            setArrastrandoTrazo(false);
+        };
+    }, [rotandoTrazo, mapaListo]);
+
+    // ── Ajustar SOLO la rejilla, sin mover el contorno ───────────────────────
+    //
+    // Distinto de "Rotar" de arriba: ahí el candidato es el CONTORNO girado
+    // (y la rejilla lo sigue como efecto secundario, `verticesValidos` de
+    // por medio). Aquí el contorno no se toca en absoluto — nada que
+    // validar, un ángulo de rejilla no puede ser "inválido" — así que el
+    // gesto es más simple: solo lee el ángulo del puntero respecto al
+    // centro y lo aplica directo a `anguloRejillaTrazo`.
+    // Chip de grados que acompaña el arrastre — ver `chipGradosRef` más
+    // abajo. Guarda { marcador, numero, salidaId } o null cuando no hay uno
+    // puesto.
+    const chipGradosRef = useRef(null);
+    useEffect(() => {
+        if (!ajustandoRejilla || !mapaListo) return undefined;
+        const mapa = mapaListo;
+        const lienzo = mapa.getCanvas();
+        // Igual que "Rotar": apaga el paneo y el giro NATIVOS de cámara
+        // mientras dura, para que el mismo gesto (arrastrar/girar dos
+        // dedos) no compita con "qué se está viendo girar".
+        mapa.dragPan.disable();
+        mapa.dragRotate.disable();
+        mapa.touchZoomRotate.disableRotation();
+
+        const angulo = ([lng, lat], [lngC, latC], mLng, mLat) =>
+            Math.atan2((lat - latC) * mLat, (lng - lngC) * mLng);
+
+        // ── Chip de grados: marcador DOM, mismo patrón que los rótulos de
+        // vértice de MapView.jsx (ancla + pastilla, la pastilla es la que
+        // se anima — ver MapView.css). Anclado al PRIMER vértice, quieto
+        // toda la duración del gesto (el contorno no se mueve aquí).
+        const quitarChip = () => {
+            const chip = chipGradosRef.current;
+            if (!chip) return;
+            chipGradosRef.current = null;
+            chip.pastilla.classList.remove('vertice-rotulo--entra');
+            chip.pastilla.classList.add('rejilla-angulo--sale');
+            setTimeout(() => chip.marcador.remove(), 220);
+        };
+        const crearChip = () => {
+            quitarChip();
+            const el = document.createElement('div');
+            el.className = 'vertice-rotulo-ancla';
+            const pastilla = document.createElement('div');
+            pastilla.className = 'vertice-rotulo rejilla-angulo vertice-rotulo--entra';
+            el.appendChild(pastilla);
+            const numero = document.createElement('span');
+            numero.className = 'vertice-rotulo__n';
+            pastilla.appendChild(numero);
+            const marcador = new maplibregl.Marker({
+                element: el,
+                anchor: 'bottom',
+                // Más arriba que el rótulo del vértice 1 ("1 / Aquí
+                // empecé", offset -10, hasta ~42px de alto) — con -10 el
+                // chip salía apilado encima de ese rótulo, tapándolo
+                // (reportado con captura). -52 lo deja por encima con un
+                // hueco.
+                offset: [0, -52],
+                opacityWhenCovered: '1',
+                pitchAlignment: 'viewport',
+            }).setLngLat(verticesRef.current[0]).addTo(mapa);
+            chipGradosRef.current = { marcador, pastilla, numero };
+        };
+        const actualizarChip = (anguloRad) => {
+            const chip = chipGradosRef.current;
+            if (!chip) return;
+            // Normalizado a [0, 360): `%` de JS puede devolver negativo
+            // (un giro antihorario acumulado da grados negativos), y
+            // "-283°" no dice nada de un vistazo — se ve el resto que
+            // corresponde a la misma vuelta, siempre positivo.
+            const grados = Math.round((((anguloRad * 180) / Math.PI) % 360 + 360) % 360);
+            chip.numero.textContent = `${grados}°`;
+        };
+
+        let gesto = null; // { pointerId, centro, mLng, mLat, anguloInicio, anguloBase, clientX, clientY }
+        let rafId = null;
+        const BORDE_PX = 32;
+        const VELOCIDAD_PX = 10;
+
+        const paso = () => {
+            if (!gesto) { rafId = null; return; }
+            const rect = lienzo.getBoundingClientRect();
+            let dx = 0, dy = 0;
+            if (gesto.clientX - rect.left < BORDE_PX) dx = -VELOCIDAD_PX;
+            else if (rect.right - gesto.clientX < BORDE_PX) dx = VELOCIDAD_PX;
+            if (gesto.clientY - rect.top < BORDE_PX) dy = -VELOCIDAD_PX;
+            else if (rect.bottom - gesto.clientY < BORDE_PX) dy = VELOCIDAD_PX;
+            if (dx || dy) mapa.panBy([dx, dy], { duration: 0 });
+
+            const { lng, lat } = mapa.unproject([gesto.clientX - rect.left, gesto.clientY - rect.top]);
+            const anguloActual = angulo([lng, lat], gesto.centro, gesto.mLng, gesto.mLat);
+            const deltaAngulo = anguloActual - gesto.anguloInicio;
+            const anguloNuevo = gesto.anguloBase + deltaAngulo;
+            setAnguloRejillaTrazo(anguloNuevo);
+            actualizarChip(anguloNuevo);
+
+            rafId = requestAnimationFrame(paso);
+        };
+
+        const alBajar = (ev) => {
+            if (gesto) return;
+            const rect = lienzo.getBoundingClientRect();
+            const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
+            if (!pointInRing(lng, lat, verticesRef.current)) return;
+            lienzo.setPointerCapture?.(ev.pointerId);
+            registrarEstadoAnteriorTrazo();
+            const centro = centroDe(verticesRef.current);
+            const mLat = metrosPorGradoLat(centro[1]);
+            const mLng = metrosPorGradoLng(centro[1]);
+            gesto = {
+                pointerId: ev.pointerId,
+                centro,
+                mLng,
+                mLat,
+                anguloInicio: angulo([lng, lat], centro, mLng, mLat),
+                anguloBase: anguloRejillaTrazoRef.current,
+                clientX: ev.clientX,
+                clientY: ev.clientY,
+            };
+            setArrastrandoTrazo(true);
+            crearChip();
+            actualizarChip(gesto.anguloBase);
+            ev.preventDefault();
+            rafId = requestAnimationFrame(paso);
+        };
+
+        const alMover = (ev) => {
+            if (!gesto || ev.pointerId !== gesto.pointerId) return;
+            gesto.clientX = ev.clientX;
+            gesto.clientY = ev.clientY;
+        };
+
+        const alSoltar = (ev) => {
+            if (!gesto || ev.pointerId !== gesto.pointerId) return;
+            lienzo.releasePointerCapture?.(ev.pointerId);
+            gesto = null;
+            quitarChip();
+            setArrastrandoTrazo(false);
+        };
+
+        lienzo.addEventListener('pointerdown', alBajar);
+        lienzo.addEventListener('pointermove', alMover);
+        window.addEventListener('pointerup', alSoltar, true);
+        window.addEventListener('pointercancel', alSoltar, true);
+
+        return () => {
+            mapa.dragPan.enable();
+            mapa.dragRotate.enable();
+            mapa.touchZoomRotate.enableRotation();
+            if (rafId) cancelAnimationFrame(rafId);
+            lienzo.removeEventListener('pointerdown', alBajar);
+            lienzo.removeEventListener('pointermove', alMover);
+            window.removeEventListener('pointerup', alSoltar, true);
+            window.removeEventListener('pointercancel', alSoltar, true);
+            quitarChip();
+            setArrastrandoTrazo(false);
+        };
+    }, [ajustandoRejilla, mapaListo]);
 
     // "Copiar" del chip de acción (CoordinateChips.jsx): TODO lo que muestran
     // los chips, no solo las coordenadas — antes copiaba nada más "lat, lng"
@@ -1123,7 +1664,10 @@ const MapPage = () => {
         if (readout.lugar) lineas.push(readout.lugar);
         lineas.push(`${readout.y.toFixed(6)}, ${readout.x.toFixed(6)}`);
         if (readout.elev != null) lineas.push(`${readout.elev.toFixed(2)} m s.n.m.`);
-        if (readout.dosel != null) {
+        // `false` = capa apagada, no un dato real — no suma línea, igual
+        // que `undefined`/`null` (ver el porqué junto a `dosel: false` más
+        // arriba).
+        if (typeof readout.dosel === 'number') {
             lineas.push(readout.dosel > 0 ? `${readout.dosel.toFixed(1)} m de dosel` : 'Sin vegetación');
         }
         const texto = lineas.join('\n');
@@ -1309,6 +1853,21 @@ const MapPage = () => {
                 // el mapa normal no tiene reparto de mecates que pintar.
                 celdasPintadas={destinoPintor ? (capasPintor?.celdasPintadas ?? null) : null}
                 rejilla={destinoPintor ? (capasPintor?.rejilla ?? null) : null}
+                // Respaldo de trazadoCapa3d.js MIENTRAS se traza (antes de
+                // llegar al reparto, cuando `rejilla` de arriba todavía es
+                // null) — una vez hay `rejilla` de verdad, este valor no se
+                // llega a usar.
+                anguloRejilla={anguloRejillaTrazo}
+                // Verdadero SOLO mientras hay un arrastre de Mover/Rotar/
+                // Ajustar rejilla en curso (ver el estado más arriba) —
+                // trazadoCapa3d.js lo usa para nunca animar el gesto por el
+                // camino de `_animarElevacion`, sin tener que inferirlo
+                // comparando geometría entre llamadas.
+                arrastrandoTrazo={arrastrandoTrazo}
+                // Verdadero SOLO durante el arrastre de "Ajustar rejilla"
+                // en concreto (no Mover/Rotar) — ese gesto SÍ necesita ver
+                // la rejilla en vivo, es lo que está cambiando.
+                mostrarRejillaEnGesto={arrastrandoTrazo && ajustandoRejilla}
                 celdaResaltada={destinoPintor ? (capasPintor?.celdaResaltada ?? null) : null}
                 edificiosTenues={destinoPintor ? (capasPintor?.edificiosTenues ?? false) : false}
             />
@@ -1370,13 +1929,37 @@ const MapPage = () => {
                             return;
                         }
                         setMoviendoTrazo(false);
+                        setRotandoTrazo(false);
+                        setAjustandoRejilla(false);
                         setPresetElegido(null);
                         setFormAbierto(true);
                     }}
                     onCancelar={salirDeDibujo}
                     onTopeCambia={setTopeTrazado}
                     moviendo={moviendoTrazo}
-                    onAlternarMover={() => setMoviendoTrazo((m) => !m)}
+                    // Al armar uno se desarman los otros dos: no tiene
+                    // sentido trasladar/girar/ajustar la rejilla en el
+                    // mismo gesto, y las tres comparten la misma pila de
+                    // deshacer (`registrarEstadoAnteriorTrazo`).
+                    onAlternarMover={() => {
+                        setRotandoTrazo(false);
+                        setAjustandoRejilla(false);
+                        setMoviendoTrazo((m) => !m);
+                    }}
+                    rotando={rotandoTrazo}
+                    onAlternarRotar={() => {
+                        setMoviendoTrazo(false);
+                        setAjustandoRejilla(false);
+                        setRotandoTrazo((r) => !r);
+                    }}
+                    ajustandoRejilla={ajustandoRejilla}
+                    onAlternarAjustarRejilla={() => {
+                        setMoviendoTrazo(false);
+                        setRotandoTrazo(false);
+                        setAjustandoRejilla((a) => !a);
+                    }}
+                    onAjusteAutomatico={() => setAnguloRejillaTrazo(anguloDominante(verticesRef.current))}
+                    onAjusteAleatorio={() => setAnguloRejillaTrazo(Math.random() * (Math.PI / 2))}
                     presetElegido={presetElegido}
                     onElegirPreset={setPresetElegido}
                 />
@@ -1385,6 +1968,7 @@ const MapPage = () => {
             <NuevaParcelaModal
                 isOpen={formAbierto}
                 vertices={vertices}
+                anguloRejilla={anguloRejillaTrazo}
                 parcelaExistente={parcelaEnEdicion}
                 onGuardar={handleGuardarParcela}
                 // Cancelar el formulario NO tira el trazado: se vuelve al mapa
@@ -1461,10 +2045,15 @@ const MapPage = () => {
                 style={{ display: limpiarEnDibujo ? 'none' : undefined }}
             >
                 <IonFabButton
-                    className={mostrarDosel ? 'map-ctrl--activo' : undefined}
-                    onClick={() => setMostrarDosel((v) => !v)}
-                    aria-label={mostrarDosel ? 'Ocultar vegetación' : 'Mostrar vegetación'}
-                    title={mostrarDosel ? 'Ocultar vegetación' : 'Mostrar vegetación'}
+                    className={mostrarDosel && !doselCaido ? 'map-ctrl--activo' : undefined}
+                    disabled={doselCaido}
+                    onClick={() => { if (!doselCaido) setMostrarDosel((v) => !v); }}
+                    aria-label={doselCaido
+                        ? 'Vegetación no disponible: el servidor no tiene este dato ahora mismo'
+                        : (mostrarDosel ? 'Ocultar vegetación' : 'Mostrar vegetación')}
+                    title={doselCaido
+                        ? 'Vegetación no disponible: el servidor no tiene este dato ahora mismo'
+                        : (mostrarDosel ? 'Ocultar vegetación' : 'Mostrar vegetación')}
                 >
                     <IonIcon icon={leafOutline} />
                 </IonFabButton>

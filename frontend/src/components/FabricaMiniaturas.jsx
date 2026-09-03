@@ -296,12 +296,13 @@ const FabricaMiniaturas = () => {
 
     const parcela = encargo?.parcela ?? null;
     const vertices = parcela?.vertices ?? null;
+    const angulo = parcela?.rejilla_meta?.angulo ?? 0;
     const celdas = vertices
         ? mecatesPintados(vertices, parcela.celdas,
-                          parcela.rejilla_meta?.expandidas, colorDeCultivoId)
+                          parcela.rejilla_meta?.expandidas, colorDeCultivoId, angulo)
         : null;
     const rejilla = vertices && vertices.length >= 3
-        ? segmentosRejilla(vertices, vertices[0])
+        ? segmentosRejilla(vertices, vertices[0], angulo)
         : null;
     const etiquetas = vertices ? etiquetasDeMecates(parcela, vertices) : null;
 

@@ -88,6 +88,20 @@ def caracteristicas_riego(clave: str) -> dict:
                 float(fila.presion_m) if fila.presion_m is not None
                 else _RESPALDO_METODO.get(clave, {}).get("presion_m", 10.0)
             ),
+            # El desglose de ESE total — emisor, filtrado, distribución.
+            # `None` si a la fila le falta alguno: mejor no mostrar un
+            # desglose a medias que uno que no suma el total de arriba.
+            "desglose_presion": (
+                {
+                    "emisor_m": float(fila.presion_emisor_m),
+                    "filtrado_m": float(fila.perdida_filtrado_m),
+                    "distribucion_m": float(fila.perdida_distribucion_m),
+                }
+                if fila.presion_emisor_m is not None
+                and fila.perdida_filtrado_m is not None
+                and fila.perdida_distribucion_m is not None
+                else None
+            ),
             "nombre": fila.nombre,
             # La clave viaja dentro: quien recibe la ficha la necesita para
             # comparar métodos entre sí (una parcela puede tener dos) y
@@ -160,6 +174,13 @@ def dimensionar_proyecto(
     escenario: Optional[str] = None,
     fraccion_riego: float = 1.0,
     longitud_tuberia_m: Optional[float] = None,
+    # De dónde salió `longitud_tuberia_m`: 'medido' (lo capturó una
+    # persona), 'marcado'/'supuesto' (se calculó de la geometría real —
+    # ver `desde_parcela._longitud_conduccion_real`), o `None` cuando
+    # `longitud_tuberia_m` también es `None` y el cálculo va a caer al
+    # respaldo fijo de siempre. Solo para que la respuesta pueda decirlo;
+    # no cambia ningún número.
+    origen_longitud_tuberia: Optional[str] = None,
     diametro_tuberia_pulg: Optional[float] = None,
     accesorios: Optional[dict] = None,
     separacion_cintas_m: Optional[float] = None,
@@ -245,18 +266,41 @@ def dimensionar_proyecto(
     # al sectorizar por caudal.
     metodos_de_la_parcela = [metodo["clave"]]
     presion_riego_m = metodo["presion_m"]
+    # De qué se compone esa presión (emisor + filtrado + distribución) —
+    # sigue al MISMO método que decide `presion_riego_m` arriba, para que
+    # nunca cuenten dos historias distintas.
+    desglose_presion = metodo.get("desglose_presion")
     avisos_metodo: list[dict] = []
     # {clave: aprovechamiento} de los métodos presentes. `None` mientras no
     # haya reparto: entonces hay una sola técnica y la eficiencia global
     # basta, que es el camino de siempre.
     eficiencia_por_metodo: dict | None = None
     if reparto:
+        # Cada cultivo pintado en mecates tiene que traer SU PROPIO
+        # método — ya no se cae al de la parcela en silencio. Antes un
+        # cultivo sin override heredaba de `parcela.metodo_riego_id`, que
+        # ni siquiera existe en 3 de 7 parcelas activas (comprobado
+        # contra la base), y encima esa parcela no tiene por qué tener
+        # UN método propio: puede sembrar dos cultivos con dos métodos
+        # distintos desde el principio. Reportado tal cual: "no hay un
+        # método base por parcela [...] un método de riego no está
+        # asociado a una parcela". Se valida aquí y no antes porque es
+        # el primer punto donde `reparto` (la lista real de cultivos
+        # pintados) ya está disponible.
+        sin_metodo = [c.nombre for c in reparto if not c.metodo_riego_clave]
+        if sin_metodo:
+            raise ValueError(
+                "Falta el método de riego de: " + ", ".join(sin_metodo)
+                + ". Asígnalo por cultivo antes de dimensionar."
+            )
         from app.calculos.reparto import (
             avisos_de_metodo, eficiencia_ponderada, metodos_presentes)
-        metodos_de_la_parcela = metodos_presentes(reparto, metodo["clave"])
+        metodos_de_la_parcela = metodos_presentes(reparto)
         fichas = {clave: caracteristicas_riego(clave)
                   for clave in metodos_de_la_parcela}
-        presion_riego_m = max(f["presion_m"] for f in fichas.values())
+        ficha_mayor_presion = max(fichas.values(), key=lambda f: f["presion_m"])
+        presion_riego_m = ficha_mayor_presion["presion_m"]
+        desglose_presion = ficha_mayor_presion.get("desglose_presion")
         # `not`, no `is None`: el escenario neutro guarda 0.00 para decir
         # "no la impongo" —así lo lee la línea de arriba con su `or`— y
         # comparar contra None dejaba fuera justo el caso normal.
@@ -269,8 +313,7 @@ def dimensionar_proyecto(
             # justo el defecto—, pero "¿con qué eficiencia se calculó
             # esto?" necesita una respuesta y esta es la honesta.
             eta_mezcla = eficiencia_ponderada(
-                reparto, metodo["clave"],
-                {k: f["aprovechamiento"] for k, f in fichas.items()})
+                reparto, {k: f["aprovechamiento"] for k, f in fichas.items()})
             if eta_mezcla is not None:
                 eficiencia_riego = eta_mezcla
         # Con el escenario imponiendo la eficiencia (el del estudio pone
@@ -282,7 +325,7 @@ def dimensionar_proyecto(
         # Dónde el método usado no le conviene al cultivo. No bloquea ni
         # cambia el cálculo: el agricultor sabe de su tierra más que la
         # tabla. Es para que la decisión sea suya y esté tomada a sabiendas.
-        avisos_metodo = avisos_de_metodo(reparto, metodo["clave"])
+        avisos_metodo = avisos_de_metodo(reparto)
 
     if profundidad_pozo_m is None:
         # Último recurso: ni pozos en el municipio ni vecinos que interpolar.
@@ -325,6 +368,10 @@ def dimensionar_proyecto(
     longitud_conduccion_m = (
         longitud_tuberia_m if longitud_tuberia_m is not None
         else float(parametros.get("longitud_tuberia_m") or LONGITUD_TUBERIA_DEFECTO))
+    # Si `longitud_tuberia_m` venía en None, ninguno de los dos orígenes
+    # reales (medido/marcado/supuesto) aplicó — cayó al respaldo fijo.
+    origen_longitud_conduccion = (
+        origen_longitud_tuberia if longitud_tuberia_m is not None else "respaldo")
     diametro_supuesto_pulg = (
         diametro_tuberia_pulg if diametro_tuberia_pulg is not None
         else float(parametros.get("diametro_tuberia_pulg")
@@ -613,14 +660,15 @@ def dimensionar_proyecto(
         # Cada método contra SU propia superficie. Cotizar los dos contra
         # el área entera sería pagar dos veces la misma tierra: cinta para
         # lo que va por aspersión y aspersores para lo que va por goteo.
-        from app.calculos.reparto import area_por_metodo
+        from app.calculos.reparto import area_por_metodo, separaciones_por_metodo
         from app.calculos.tuberia import distribucion_mixta
         reparto_riego = distribucion_mixta(
             tuberias,
-            areas_por_metodo=area_por_metodo(reparto, metodo.get("clave")),
+            areas_por_metodo=area_por_metodo(reparto),
             separacion_cintas_m=separacion,
             caudal_bomba_m3h=res_critico["caudal_m3_h"],
-            traslape=traslape_asp)
+            traslape=traslape_asp,
+            separaciones_por_metodo=separaciones_por_metodo(reparto))
     else:
         reparto_riego = calcular_distribucion(
             # La cinta se compra para lo SEMBRADO, no para el barbecho.
@@ -733,10 +781,18 @@ def dimensionar_proyecto(
             "origen_profundidad": origen_profundidad,
             "abatimiento_m": parametros["abatimiento_pozo_m"],
             "presion_riego_m": presion_riego_m,
+            # De qué se compone `presion_riego_m` — emisor, filtrado,
+            # distribución (parcelas.metodo_riego) — o `None` si a ese
+            # método le falta alguno de los tres en la base. Informativo:
+            # los tres YA suman `presion_riego_m`, no cambia ningún número
+            # del cálculo, solo lo explica.
+            "desglose_presion": desglose_presion,
             "perdidas": res_critico["perdidas"],
             "caudal_diseno_m3h": res_critico["caudal_m3_h"],
             "caudal_diseno_lpm": round(res_critico["caudal_m3_h"] * 1000 / 60, 2),
             "tipo_riego": tipo_riego,
+            "longitud_conduccion_m": longitud_conduccion_m,
+            "origen_longitud_conduccion": origen_longitud_conduccion,
         },
         "agronomia": {
             "mes_critico": mes_critico._asdict(),

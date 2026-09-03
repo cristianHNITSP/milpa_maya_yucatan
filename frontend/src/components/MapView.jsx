@@ -40,6 +40,7 @@ import { ENTORNO } from '../utils/entorno';
 import { perf, iniciarPulso } from '../utils/perfLog';
 import { estadoDelPool } from '../utils/arbolesWorkerPool';
 import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
+import { distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng } from '../utils/mecates';
 
 registrarProtocoloHibrido();
 registrarProtocoloDoselColor();
@@ -1373,6 +1374,49 @@ const cuandoEstiloUsable = (map, fn) => {
  */
 const mapaVivo = (map) => Boolean(map && map.style);
 
+/**
+ * El punto sobre el BORDE del polígono de la parcela más cercano a
+ * `(lng, lat)` — para que arrastrar el equipo lo deje siempre pegado al
+ * trazo real (`Parcela.geom`, el mismo `dibujo` que ya pinta el
+ * contorno), no suelto en cualquier parte del mapa.
+ *
+ * En metros locales (no en grados tal cual): un grado de longitud mide
+ * menos que uno de latitud a esta latitud, así que comparar distancias
+ * en grados sesgaría hacia el eje este-oeste. Aproximado (111 320 m/°,
+ * ajustado por `cos(lat)` para la longitud) — de sobra para "a qué
+ * punto del perímetro se pegó el dedo", no para facturar terreno.
+ */
+function puntoMasCercanoEnBorde(lng, lat, vertices) {
+    if (!vertices || vertices.length < 2) return [lng, lat];
+    const primero = vertices[0];
+    const ultimo = vertices[vertices.length - 1];
+    const anillo = (primero[0] === ultimo[0] && primero[1] === ultimo[1])
+        ? vertices : [...vertices, primero];
+
+    const mLat = 111320;
+    const mLng = 111320 * Math.cos((lat * Math.PI) / 180);
+    const px = lng * mLng;
+    const py = lat * mLat;
+
+    let mejor = null;
+    for (let i = 0; i < anillo.length - 1; i += 1) {
+        const [axG, ayG] = anillo[i];
+        const [bxG, byG] = anillo[i + 1];
+        const ax = axG * mLng; const ay = ayG * mLat;
+        const bx = bxG * mLng; const by = byG * mLat;
+        const ex = bx - ax; const ey = by - ay;
+        const largo2 = (ex * ex) + (ey * ey);
+        let t = largo2 > 1e-9 ? (((px - ax) * ex) + ((py - ay) * ey)) / largo2 : 0;
+        t = Math.max(0, Math.min(1, t));
+        const cx = ax + (t * ex); const cy = ay + (t * ey);
+        const d2 = ((px - cx) ** 2) + ((py - cy) ** 2);
+        if (!mejor || d2 < mejor.d2) {
+            mejor = { d2, lng: cx / mLng, lat: cy / mLat };
+        }
+    }
+    return mejor ? [mejor.lng, mejor.lat] : [lng, lat];
+}
+
 const MapView = ({
     center,
     zoom = 8,
@@ -1452,6 +1496,15 @@ const MapView = ({
     // esa lista —en el detalle son chips debajo—, que es una decisión de
     // pantalla y no del mapa.
     onResumenEquipo = null,
+    // Mientras es `true`, se muestra un marcador ARRASTRABLE sobre la
+    // posición actual del equipo (bomba) — el usuario lo mueve a donde
+    // sabe que va de verdad el pozo. Al soltarlo se llama `onMoverEquipo`
+    // con `[lng, lat]` y quien montó el mapa decide qué hacer con eso
+    // (guardar `punto_equipo`, recalcular). El mapa no guarda nada por su
+    // cuenta. Reportado: "se ve muy diagonal y artificial [...] podría
+    // generarse un área que puedo mover por todo el mapa".
+    moviendoEquipo = false,
+    onMoverEquipo = null,
     // Se llama con el motivo cuando este navegador NO puede dibujar mapas.
     // Quien lo monta necesita saberlo para no quedarse esperando un `onReady`
     // que no va a llegar.
@@ -1534,6 +1587,26 @@ const MapView = ({
     // calcula quien llama (utils/rejillaMecates.js) — MapView solo la pinta.
     // En mapas CON relieve la dibuja la capa 3D; esto es para los planos.
     rejilla = null,
+    // Giro de la rejilla en radianes (ver "Rotar el trazo",
+    // utils/rejillaMecates.js::fabricarConversion) — solo hace falta
+    // cuando NO llega `rejilla` ya calculada: es lo que usa el respaldo
+    // `segmentosRejilla` de CapaTrazado3D mientras se está trazando, antes
+    // de llegar al reparto (ver trazadoCapa3d.js).
+    anguloRejilla = 0,
+    // Verdadero mientras pages/MapPage.jsx tiene un arrastre de Mover/Rotar/
+    // Ajustar rejilla en curso — se lo pasa tal cual a
+    // trazadoCapa3d.js::actualizar() como señal EXPLÍCITA (no inferida) de
+    // que el gesto no debe animarse (nunca por el camino de
+    // `_animarElevacion`). Ver el comentario junto al estado
+    // `arrastrandoTrazo` en MapPage.jsx.
+    arrastrandoTrazo = false,
+    // Verdadero SOLO durante el arrastre de "Ajustar rejilla" — a
+    // diferencia de Mover/Rotar (que ocultan la rejilla mientras arrastran,
+    // porque solo cambia de POSICIÓN y verla a medio camino no aporta),
+    // aquí lo que cambia es el propio ÁNGULO, que es justo lo que el
+    // usuario necesita ver en vivo para saber cuándo soltar — ocultarla
+    // dejaría el gesto a ciegas (reportado: "ni siquiera puedo verla").
+    mostrarRejillaEnGesto = false,
     // Esquinas del mecate señalado (puntero encima o recién tocado). Se dibuja
     // con un contorno marcado — es el "estás apuntando a este" del reparto.
     celdaResaltada = null,
@@ -1855,6 +1928,9 @@ const MapView = ({
     // Rótulos de las esquinas del trazado. Son marcadores DOM y no una capa
     // `symbol`, por el motivo largo que está junto a `pintarRotulosVertices`.
     const rotulosVerticeRef = useRef([]);
+    // Rótulos de los LADOS del trazado (cuánto mide cada uno) — mismo
+    // mecanismo que `rotulosVerticeRef`, ver `pintarRotulosAristas`.
+    const rotulosAristaRef = useRef([]);
     // Qué polígono se encuadró ya, para no repetirlo en cada render.
     const encuadradoRef = useRef(null);
 
@@ -2945,7 +3021,23 @@ const MapView = ({
     //
     // Por eso mismo se re-crea dentro de `cuandoEstiloUsable`: tras un swap,
     // las capas del trazado ya no existen y hay que volver a ponerlas.
-    useEffect(() => {
+    //
+    // `useLayoutEffect` y NO `useEffect`: "Mover"/"Rotar el trazo"
+    // (MapPage.jsx) cambian `dibujo` una vez por fotograma de
+    // `requestAnimationFrame`, arrastrando el trazo a mano. Un `useEffect`
+    // corre DESPUÉS de que el navegador ya pintó ese fotograma —es pasivo a
+    // propósito, para no bloquear pintura— así que el relleno/contorno/
+    // vértices que arma este efecto siempre llegaban un fotograma (o más,
+    // bajo carga) por detrás del dedo/puntero: el fondo satelital lo mueve
+    // MapLibre por su cuenta sin pasar por React, pero el trazo sí, y el
+    // desfase entre los dos es justo el delay reportado ("se mueve con
+    // demasiado delay... no se mueve con el objeto"). `useLayoutEffect`
+    // corre SÍNCRONO justo después de confirmar el cambio y ANTES de que el
+    // navegador pinte, así que el trazo llega al mismo fotograma que el
+    // resto. Es seguro aquí: todo lo que hace este efecto son llamadas
+    // síncronas a la API de MapLibre/Three (setData, setLngLat,
+    // setPaintProperty, addLayer) — nada async que bloquear.
+    useLayoutEffect(() => {
         const map = mapRef.current;
         if (!map) return;
 
@@ -2962,6 +3054,8 @@ const MapView = ({
             if (!mapaVivo(map)) return;
             for (const m of rotulosVerticeRef.current) m.remove();
             rotulosVerticeRef.current = [];
+            for (const m of rotulosAristaRef.current) m.remove();
+            rotulosAristaRef.current = [];
             for (const id of IDS) if (map.getLayer(id)) map.removeLayer(id);
             if (map.getSource('dibujo')) map.removeSource('dibujo');
             if (capaTrazadoRef.current) {
@@ -3133,14 +3227,116 @@ const MapView = ({
                 });
             };
 
-            // En modo "solo área" no hay rótulos: se limpian los que
-            // hubiera (el mapa se reutiliza entre modos) y no se pinta ninguno.
+            // ── Rótulos de los LADOS ─────────────────────────────────────
+            //
+            // Cuánto mide cada lado, a escala real — pedido explícito: "que
+            // las aristas digan metros a escala", en TODOS los sitios donde
+            // aparece este polígono (aquí es donde aparece: MapPage.jsx,
+            // los pasos de NuevaParcelaModal.jsx y el mapa de
+            // MecateDetalleModal.jsx comparten este mismo componente). SÍ
+            // se pintan en modo "solo área" (`dibujoSoloArea`) a propósito
+            // —a diferencia de los números de esquina de arriba—: ahí es
+            // justo donde vive "Ver detalles", y es información, no una
+            // manija de edición que no aplica en modo ver.
+            //
+            // No salen en la miniatura de la tarjeta (FabricaMiniaturas.jsx):
+            // esa se genera con `canvas.toDataURL()` (ver ese archivo), que
+            // captura solo el lienzo WebGL — un marcador DOM, como este o
+            // los de arriba, nunca queda en esa foto. No hace falta
+            // apagarlos a mano para esa pantalla.
+            const pintarRotulosAristas = () => {
+                const pares = [];
+                for (let i = 0; i < dibujo.length - 1; i++) pares.push([dibujo[i], dibujo[i + 1]]);
+                // El lado que cierra el anillo, solo cuando el trazo ya
+                // cerró — mientras se van tocando esquinas ese lado todavía
+                // no existe.
+                if (dibujoCerrado && dibujo.length >= 3) pares.push([dibujo[dibujo.length - 1], dibujo[0]]);
+
+                if (pares.length === 0) {
+                    for (const m of rotulosAristaRef.current) m.remove();
+                    rotulosAristaRef.current = [];
+                    return;
+                }
+
+                // Centro de las esquinas ya puestas — sirve de "adentro" del
+                // trazo incluso mientras todavía no cierra, no hace falta
+                // esperar a tener un polígono de verdad.
+                const centro = centroDe(dibujo);
+
+                // Dónde poner el rótulo y qué decir. En METROS y no en
+                // lng/lat crudos, mismo motivo de siempre (cabecera de
+                // utils/mecates.js): a esta latitud un grado de longitud no
+                // mide lo mismo que uno de latitud, y sin convertir el
+                // empuje hacia afuera saldría torcido.
+                const NUDGE_M = 2.5; // qué tan lejos de la línea, a escala real
+                const posicionYTexto = ([a, b]) => {
+                    const medioLng = (a[0] + b[0]) / 2;
+                    const medioLat = (a[1] + b[1]) / 2;
+                    const mLat = metrosPorGradoLat(medioLat);
+                    const mLng = metrosPorGradoLng(medioLat);
+                    const dxM = (b[0] - a[0]) * mLng;
+                    const dyM = (b[1] - a[1]) * mLat;
+                    const largoM = Math.hypot(dxM, dyM) || 1;
+                    // Las dos normales del lado; se queda con la que se
+                    // aleja del centro, para no montarse sobre la rejilla,
+                    // los distintivos de riego o el equipo — todo eso vive
+                    // ADENTRO del trazo.
+                    let nx = -dyM / largoM;
+                    let ny = dxM / largoM;
+                    const haciaFueraM = [(medioLng - centro[0]) * mLng, (medioLat - centro[1]) * mLat];
+                    if (nx * haciaFueraM[0] + ny * haciaFueraM[1] < 0) { nx = -nx; ny = -ny; }
+                    const lng = medioLng + (nx * NUDGE_M) / mLng;
+                    const lat = medioLat + (ny * NUDGE_M) / mLat;
+                    const metros = distanciaM(a, b);
+                    const texto = `${Number.isInteger(metros) ? metros : metros.toFixed(1)} m`;
+                    return { lngLat: [lng, lat], texto };
+                };
+
+                // MISMA optimización que `pintarRotulosVertices`: con la
+                // MISMA cantidad de lados que la pasada anterior —un
+                // arrastre de "Mover"/"Rotar el trazo" traslada o gira,
+                // nunca añade ni quita esquinas— se reposicionan los
+                // marcadores que YA existen; solo se recrean cuando cambia
+                // la cantidad (se cierra el trazo, se añade o se quita una
+                // esquina). Recrear el elemento DOM entero a 60 cuadros por
+                // segundo es el mismo rezago que ya se reportó una vez con
+                // los números de esquina.
+                if (rotulosAristaRef.current.length === pares.length) {
+                    rotulosAristaRef.current.forEach((m, i) => {
+                        const { lngLat, texto } = posicionYTexto(pares[i]);
+                        m.setLngLat(lngLat);
+                        if (m.getElement().textContent !== texto) m.getElement().textContent = texto;
+                    });
+                    return;
+                }
+                for (const m of rotulosAristaRef.current) m.remove();
+                rotulosAristaRef.current = pares.map((par) => {
+                    const { lngLat, texto } = posicionYTexto(par);
+                    const el = document.createElement('div');
+                    el.className = 'arista-rotulo';
+                    el.textContent = texto;
+                    return new maplibregl.Marker({
+                        element: el,
+                        anchor: 'center',
+                        opacityWhenCovered: '1',
+                        // No roba el toque, igual que el rótulo de esquina.
+                        pitchAlignment: 'viewport',
+                    }).setLngLat(lngLat).addTo(map);
+                });
+            };
+
+            // En modo "solo área" no hay NÚMEROS de esquina —son una
+            // manija de edición que no aplica en modo ver—: se limpian los
+            // que hubiera (el mapa se reutiliza entre modos) y no se pinta
+            // ninguno. Los rótulos de LADO sí se pintan en los dos modos,
+            // ver el porqué junto a `pintarRotulosAristas`.
             if (dibujoSoloArea) {
                 for (const m of rotulosVerticeRef.current) m.remove();
                 rotulosVerticeRef.current = [];
             } else {
                 pintarRotulosVertices();
             }
+            pintarRotulosAristas();
 
             const fuente = map.getSource('dibujo');
             if (fuente) {
@@ -3272,6 +3468,24 @@ const MapView = ({
                 } else {
                     map.setPaintProperty('dibujo-linea-plana', 'line-color', color);
                 }
+                // Simétrico al `if (terrain) { quitar(); ... }` de la rejilla
+                // plana más abajo, pero para el caso inverso: si el trazo
+                // arrancó CON terreno, `capaTrazadoRef` (CapaTrazado3D, el
+                // contorno+malla 3D) ya existe sobre el mapa. Apagar el
+                // terreno solo hacía que este bloque dejara de LLAMAR a su
+                // `actualizar()` — la capa Three.js se quedaba puesta,
+                // pintando cada fotograma con el último contorno/altura que
+                // conoce, mientras esta capa PLANA nueva dibuja el mismo
+                // trazo encima a ras de suelo. Dos geometrías del mismo
+                // trazo, una viva y otra congelada, compitiendo por el mismo
+                // sitio en cada fotograma: eso es el parpadeo/glitch
+                // reportado ("empieza a parpadear y buguearse") al apagar el
+                // relieve. Se quita igual que hace `quitar()` al vaciar el
+                // trazo.
+                if (capaTrazadoRef.current) {
+                    if (map.getLayer('trazado-3d')) map.removeLayer('trazado-3d');
+                    capaTrazadoRef.current = null;
+                }
                 return;
             }
 
@@ -3294,6 +3508,9 @@ const MapView = ({
                     // incluidas. Si no viene, la capa la calcula sola con la
                     // malla base (ver trazadoCapa3d.js).
                     rejilla,
+                    angulo: anguloRejilla,
+                    enGesto: arrastrandoTrazo,
+                    mostrarRejillaEnGesto,
                 });
                 if (listo === false) setTimeout(pintarTrazado, 400);
             };
@@ -3423,20 +3640,48 @@ const MapView = ({
         // apenas cambia, así que basta con escucharlo igual que 'zoomend'.
         map.on('terrain', pintar);
 
+        // Y cuando de verdad LLEGA la elevación — mismo patrón que
+        // `agregarCapaVegetacion` (más arriba) para los árboles, con el
+        // mismo motivo: `queryTerrainElevation` (trazadoCapa3d.js::
+        // _muestrear) NO devuelve `null` mientras una tesela del DEM está
+        // cargando — MapLibre entrega una elevación 0 de relleno ("flat dem
+        // object") hasta que la tesela real llega (ver
+        // Terrain.getTerrainData en maplibre-gl). Solo devuelve `null`
+        // cuando el terreno está DESACTIVADO del todo. Por eso el único
+        // evento 'terrain' de arriba no bastaba para "reactivar el relieve
+        // vuelve a deformar la malla": ese evento se dispara UNA vez, en el
+        // instante del toggle, con las teselas del DEM todavía sin llegar
+        // —la capa se pinta con esa elevación 0 de relleno y se queda así
+        // para siempre, porque nada vuelve a avisar cuando la tesela de
+        // verdad aparece (reportado: "si lo activo, lo plano no agarra
+        // profundidad"). Escuchar 'sourcedata' de la fuente 'terrain' es
+        // enterarse de eso mismo, dirigido por lo que pasa y no por una
+        // adivinanza de tiempo. Con rebote: llegan varias teselas seguidas
+        // y cada una dispara su propio evento.
+        let reboteTerreno = null;
+        const alLlegarDatosTerreno = (e) => {
+            if (e.sourceId !== 'terrain' || !e.isSourceLoaded) return;
+            clearTimeout(reboteTerreno);
+            reboteTerreno = setTimeout(pintar, 250);
+        };
+        map.on('sourcedata', alLlegarDatosTerreno);
+
         if (cerrable) map.on('mousemove', alMover);
         return () => {
             // El pulso puede quedar a medias si se sale del modo dibujo justo
             // al colocar una esquina; sin cancelarlo seguiría tocando una capa
             // que ya no existe.
             if (rafPulso != null) cancelAnimationFrame(rafPulso);
+            clearTimeout(reboteTerreno);
             map.off('zoomend', pintar);
             map.off('terrain', pintar);
+            map.off('sourcedata', alLlegarDatosTerreno);
             map.off('mousemove', alMover);
             // El cursor es del canvas, no de la capa: si no se restaura al
             // salir del modo, la mano se queda pegada por todo el mapa.
             if (map.getCanvas()) map.getCanvas().style.cursor = '';
         };
-    }, [dibujo, dibujoCerrado, dibujoInvalido, dibujoCerrable, dibujoSoloArea, terrain, rejilla]);
+    }, [dibujo, dibujoCerrado, dibujoInvalido, dibujoCerrable, dibujoSoloArea, terrain, rejilla, anguloRejilla, arrastrandoTrazo, mostrarRejillaEnGesto]);
 
     // ── Rejilla de mecates (mapas SIN relieve) ──────────────────────────────
     //
@@ -3724,6 +3969,7 @@ const MapView = ({
         const IDS = ['riego-lineas-halo', 'riego-lineas',
                      'riego-zona-equipo', 'riego-zona-equipo-filo',
                      'riego-cableado-halo', 'riego-cableado', 'riego-tuberia',
+                     'riego-tuberia-etiqueta',
                      'riego-gotas-lejos', 'riego-gotas', 'riego-emisores-lejos',
                      'riego-emisores', 'riego-equipo'];
         const quitar = () => {
@@ -4032,6 +4278,29 @@ const MapView = ({
                     'line-width': ['interpolate', ['linear'], ['zoom'],
                                    14, 2.0, 19, 5.0],
                     'line-opacity': 0.95,
+                },
+            });
+            // El metraje sobre la propia zanja: es lo que se compra por
+            // metro, y hasta ahora había que abrir el detalle de la
+            // parcela para verlo. `symbol-placement: line-center` lo
+            // centra en el trazo aunque el codo lo quiebre en dos tramos.
+            map.addLayer({
+                id: 'riego-tuberia-etiqueta', type: 'symbol', source: 'riego-equipo-src',
+                filter: ['==', ['get', 'tipo'], 'tuberia'],
+                layout: {
+                    'symbol-placement': 'line-center',
+                    'text-field': ['concat', ['get', 'longitud_m'], ' m'],
+                    'text-size': 12,
+                    'text-font': ['Noto Sans Regular'],
+                    'text-pitch-alignment': 'viewport',
+                    'text-rotation-alignment': 'viewport',
+                    'text-offset': [0, -0.9],
+                    'text-allow-overlap': false,
+                },
+                paint: {
+                    'text-color': RIEGO_AGUA,
+                    'text-halo-color': '#ffffff',
+                    'text-halo-width': 1.5,
                 },
             });
             map.addLayer({
@@ -4520,7 +4789,16 @@ const MapView = ({
     // molesta —en el detalle de la parcela, como chips debajo del mapa—.
     // El mapa sabe qué piezas hay; dónde ponerlas en la pantalla es
     // decisión de quien lo monta, no suya.
-    useEffect(() => {
+    //
+    // `useLayoutEffect`, no `useEffect`: el dato (`trazadoRiego`) ya está
+    // disponible en el primer render, así que el cálculo también lo está.
+    // Con `useEffect` normal, `onResumenEquipo` se dispara DESPUÉS de que
+    // el navegador pinta ese primer render —con `resumenEquipo` aún en
+    // `null` en quien lo monta— y solo en el segundo repintado llegan las
+    // piezas: la leyenda de abajo crece de golpe (2 renglones → 5) y eso
+    // se ve como un parpadeo. `useLayoutEffect` corre antes de pintar, así
+    // que el estado del padre ya está actualizado en el primer pintado.
+    useLayoutEffect(() => {
         const avisar = onResumenEquipo;
         if (!avisar) return;
 
@@ -4554,6 +4832,59 @@ const MapView = ({
             supuesto: ordenadas[0]?.properties?.origen_punto === 'supuesto',
         });
     }, [trazadoRiego, onResumenEquipo]);
+
+    // ── Arrastrar el equipo para reubicarlo ─────────────────────────────
+    //
+    // Un `maplibregl.Marker` de verdad (no un feature de la capa
+    // `riego-equipo`): su arrastre —mousedown/mousemove/mouseup y los
+    // equivalentes táctiles— ya está resuelto por la librería, así que
+    // esto no reinventa esa parte. Se posiciona sobre la bomba actual
+    // (marcada o supuesta, lo que `trazadoRiego` ya esté usando) y, al
+    // soltar, entrega la coordenada nueva — no mueve nada por su cuenta:
+    // quien montó el mapa decide si la guarda (`punto_equipo`) y cuándo
+    // recalcular. El arreglo completo (paneles, controlador) se redibuja
+    // solo cuando llega un `trazadoRiego` nuevo con la posición ya
+    // guardada, ángulo recto incluido — ver `_direccion_hacia_fuera`
+    // (backend/app/calculos/trazado.py), no aquí.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !moviendoEquipo) return undefined;
+
+        const bomba = (trazadoRiego?.equipo?.features ?? [])
+            .find((f) => f?.properties?.tipo === 'bomba');
+        if (!bomba?.geometry?.coordinates) return undefined;
+
+        const marcador = new maplibregl.Marker({ draggable: true, color: '#e63946' })
+            .setLngLat(bomba.geometry.coordinates)
+            .addTo(map);
+
+        // Pegado al borde del trazo (`dibujo` = `Parcela.geom`, NO los
+        // mecates) mientras se arrastra — el equipo no puede quedar
+        // suelto en mitad del campo ni fuera de cualquier lado real.
+        // `'drag'` dispara en cada cuadro del gesto; `setLngLat` aquí
+        // hace que el marcador "resbale" sobre el perímetro en vez de
+        // seguir al dedo/cursor tal cual. Reportado: "poder moverlo
+        // siempre pegado a dicho polígono".
+        const alArrastrar = () => {
+            if (!dibujo || dibujo.length < 2) return;
+            const { lng, lat } = marcador.getLngLat();
+            const [pLng, pLat] = puntoMasCercanoEnBorde(lng, lat, dibujo);
+            marcador.setLngLat([pLng, pLat]);
+        };
+        marcador.on('drag', alArrastrar);
+
+        const alSoltar = () => {
+            const { lng, lat } = marcador.getLngLat();
+            onMoverEquipo?.([lng, lat]);
+        };
+        marcador.on('dragend', alSoltar);
+
+        return () => {
+            marcador.off('drag', alArrastrar);
+            marcador.off('dragend', alSoltar);
+            marcador.remove();
+        };
+    }, [moviendoEquipo, trazadoRiego, onMoverEquipo, dibujo]);
 
     // ── Encuadrar a un polígono ────────────────────────────────────────────
     //

@@ -32,6 +32,7 @@ import {
     createOutline,
     resizeOutline,
     trashOutline,
+    calculatorOutline,
 } from 'ionicons/icons';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
 import useFirmaVista from '../hooks/useFirmaVista';
@@ -40,6 +41,7 @@ import { colorDeCultivoId } from '../utils/cultivos';
 import MecateDetalleModal from './MecateDetalleModal';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
+import { puedeDimensionar } from '../utils/dimensionamiento';
 import {
     pedirModoEdicion, pedirModoRedimensionar, borrarParcelaTrazada, restaurarParcelaTrazada,
     recargarParcelasTrazadas,
@@ -129,6 +131,15 @@ const MecateCard = ({
         // Y se avisa arriba para que la petición no vuelva a abrirla en el
         // siguiente render.
         if (!v) onDetalleCerrado?.();
+    };
+    // El atajo "Calcular" del menú: recalcula sin pasar por Editar/
+    // Redimensionar (que llevan al mapa) — se prende justo antes de abrir
+    // el detalle y el propio modal lo consume una vez (ver `autoCalcular`
+    // en MecateDetalleModal.jsx) para disparar el cálculo apenas abre.
+    const [autoCalcular, setAutoCalcular] = useState(false);
+    const calcularAhora = () => {
+        setAutoCalcular(true);
+        setDetalleAbierto(true);
     };
     const [presentActionSheet] = useIonActionSheet();
     const [presentAlert] = useIonAlert();
@@ -272,6 +283,20 @@ const MecateCard = ({
         presentActionSheet({
             header: parcela.nombre,
             buttons: [
+                // Recalcular sin pasar por Editar (reparto) ni Redimensionar
+                // (trazo) — pedido explícito: "que no tengamos que pasar por
+                // editar o dimensionar". Abre el detalle ya calculando.
+                //
+                // Deshabilitado si la parcela no tiene ni superficie ni
+                // ubicación con qué calcular (`puedeDimensionar`, MISMA
+                // función que ya bloquea el botón "Calcular" dentro del
+                // detalle) — pedido explícito: "debe salir disable... no
+                // podría bypasearse". Sin esto, tocar el atajo abría el
+                // modal y no pasaba nada, sin decir por qué.
+                {
+                    text: 'Calcular', icon: calculatorOutline,
+                    disabled: !puedeDimensionar(parcela), handler: calcularAhora,
+                },
                 { text: 'Editar', icon: createOutline, handler: editar },
                 { text: 'Redimensionar', icon: resizeOutline, handler: redimensionar },
                 { text: 'Eliminar', icon: trashOutline, role: 'destructive', handler: eliminar },
@@ -535,7 +560,8 @@ const MecateCard = ({
             <MecateDetalleModal
                 parcela={parcela}
                 isOpen={detalleAbierto}
-                onDidDismiss={() => setDetalleAbierto(false)}
+                autoCalcular={autoCalcular}
+                onDidDismiss={() => { setDetalleAbierto(false); setAutoCalcular(false); }}
                 // El MISMO editar del menú de tres puntos, confirmación
                 // incluida. Estando dentro del detalle —que es donde se ve
                 // lo que hay que cambiar— había que cerrar, buscar la

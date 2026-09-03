@@ -484,7 +484,8 @@ def distribucion_mixta(componentes: list[dict],
                        separacion_cintas_m: float,
                        caudal_bomba_m3h: float | None = None,
                        caudal_cinta_lph_m: float = CAUDAL_CINTA_DEFECTO_LPH_M,
-                       traslape: float = _d.TRASLAPE_DEFECTO) -> dict | None:
+                       traslape: float = _d.TRASLAPE_DEFECTO,
+                       separaciones_por_metodo: dict[str, float] | None = None) -> dict | None:
     """Lo que hay que comprar cuando la parcela no se riega toda igual.
 
     Se cotiza CADA MÉTODO CONTRA SU PROPIA SUPERFICIE y se suma. Cotizar
@@ -500,16 +501,24 @@ def distribucion_mixta(componentes: list[dict],
 
     Con un solo método devuelve exactamente lo que devolvería
     `distribucion`, para que nada cambie en el caso normal.
+
+    `separaciones_por_metodo`: la separación de CADA método, cuando algún
+    cultivo la trae medida (ver `reparto.separaciones_por_metodo`) — sin
+    esto, un cultivo con la cinta medida a mano cotizaba con el número de
+    toda la parcela (o el de respaldo), como si nadie la hubiera medido.
+    Para el método que no aparece ahí, se usa `separacion_cintas_m` de
+    siempre.
     """
     presentes = {k: v for k, v in (areas_por_metodo or {}).items() if v and v > 0}
     if not presentes:
         return None
 
+    separaciones = separaciones_por_metodo or {}
     partes: dict[str, dict] = {}
     for clave, area_ha in presentes.items():
         parte = distribucion(
             componentes, area_ha=area_ha,
-            separacion_cintas_m=separacion_cintas_m,
+            separacion_cintas_m=separaciones.get(clave, separacion_cintas_m),
             caudal_bomba_m3h=caudal_bomba_m3h,
             caudal_cinta_lph_m=caudal_cinta_lph_m,
             metodo_riego=clave, traslape=traslape)

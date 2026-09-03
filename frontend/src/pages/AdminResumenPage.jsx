@@ -81,6 +81,7 @@ import { usePaginaLocal } from '../utils/paginarLocal';
 import EnlacesProducto from '../components/EnlacesProducto';
 import {
     listarCatalogo,
+    listarCandidatos,
     crearItemCatalogo,
     actualizarItemCatalogo,
     eliminarItemCatalogo,
@@ -92,6 +93,7 @@ import {
     tieneCicloDeBaja,
     sePuedeDesactivar,
     sePuedeCrear,
+    buscarMasTiendasProducto,
 } from '../utils/catalogoAdmin';
 
 // Un icono POR RECURSO. Faltaban dos —`tuberias` y `parametros`—, y un
@@ -441,6 +443,17 @@ const AdminResumenPage = () => {
     const [catalogoItems, setCatalogoItems] = useState([]);
     const [cargandoCatalogo, setCargandoCatalogo] = useState(true);
     const [verEliminadosCatalogo, setVerEliminadosCatalogo] = useState(false);
+    // Qué combinaciones (recurso + eliminados + página) ya se pidieron al
+    // menos una vez en esta visita a la pantalla. Mismo criterio que
+    // `useEstadisticasPanel` (utils/panelDatos.js) para las gráficas de
+    // Operación: la primera vez que se ve una lista es carga de verdad y
+    // enseña el esqueleto; las siguientes son revalidación silenciosa. Sin
+    // esto, cambiar de "Bombas" a "Paneles", ir y volver de "Catálogo", o
+    // marcar/desmarcar "Eliminados" repetía el esqueleto entero cada vez,
+    // aunque fuera la MISMA lista que ya se había visto segundos antes
+    // (reportado: "no entiendo por qué este componente tendría un
+    // esqueleto, pasa en todas las vistas de administrador").
+    const catalogoVistoRef = useRef(new Set());
     // El alta va aparte de las ediciones: no es una fila del listado, es un
     // panel al final. Mezclarlos en un solo estado ("abierto" + "cuál") era lo
     // que impedía tener varios abiertos.
@@ -526,6 +539,32 @@ const AdminResumenPage = () => {
         return siguiente;
     });
 
+    // "Buscar más tiendas" a demanda sobre un producto YA en el catálogo
+    // real — los hallazgos entran como candidatos nuevos para revisión
+    // (pestaña Candidatos), no directo a sus enlaces. Reportado: "no
+    // busca correctamente con [...] los existentes [para] buscar otras
+    // alternativas de tienda". Búsqueda real (segundos), por eso el
+    // estado de carga es por producto y no un spinner global.
+    const [buscandoTiendasProducto, setBuscandoTiendasProducto] = useState(() => new Set());
+    const buscarMasTiendasDeProducto = async (recurso, item) => {
+        if (buscandoTiendasProducto.has(item.id)) return;
+        setBuscandoTiendasProducto((s) => new Set(s).add(item.id));
+        try {
+            const { candidatos_nuevos: nuevos } = await buscarMasTiendasProducto(recurso, item.id);
+            avisoOk(nuevos > 0
+                ? `Se encontraron ${nuevos} candidato${nuevos === 1 ? '' : 's'} nuevo${nuevos === 1 ? '' : 's'}. Revísalos en Candidatos.`
+                : 'No se encontraron tiendas nuevas esta vez.');
+        } catch (err) {
+            avisoError(err, 'No se pudo buscar más tiendas.');
+        } finally {
+            setBuscandoTiendasProducto((s) => {
+                const siguiente = new Set(s);
+                siguiente.delete(item.id);
+                return siguiente;
+            });
+        }
+    };
+
     // Usuarios y auditoría: admin Y técnico entran (puedeAdministrar cubre
     // ambos) — lo que cambia es el permiso DENTRO de la pestaña, no si se
     // ve o no. Un técnico puede dar de alta/gestionar técnicos y
@@ -557,6 +596,33 @@ const AdminResumenPage = () => {
     // El orden sale de los propios SEGMENTOS para que no puedan discrepar de
     // lo que se ve en pantalla.
     const ordenSegmentos = useMemo(() => SEGMENTOS.map((x) => x.value), [SEGMENTOS]);
+
+    // Candidatos pendientes, para el badge de la pestaña — así se sabe de
+    // un vistazo cuántos hay sin abrir la pestaña. `null` mientras no se
+    // sabe todavía (primer render, o sin permiso): el badge no se pinta
+    // con un 0 que podría ser mentira.
+    const [totalCandidatosPendientes, setTotalCandidatosPendientes] = useState(null);
+    // Sin filtros — es el TOTAL pendiente, no lo que quede tras aplicar los
+    // filtros de la propia pestaña (que cambian solo lo que se ve ahí
+    // dentro). `recargarTotalCandidatos` queda expuesto para que
+    // CandidatosPanel lo llame después de aprobar/descartar, y el badge
+    // se actualice sin esperar a salir y volver a entrar a la pestaña.
+    const recargarTotalCandidatos = useCallback(() => {
+        if (!puedeAdministrar) { setTotalCandidatosPendientes(null); return; }
+        listarCandidatos({ estado: 'pendiente', pagina: 1 })
+            .then(({ meta }) => setTotalCandidatosPendientes(meta?.total ?? 0))
+            .catch(() => {}); // silencioso: es un dato EXTRA (el badge), no bloquea la pantalla
+    }, [puedeAdministrar]);
+    useEffect(() => {
+        // Se relee cada vez que se entra o se sale de la pestaña de
+        // Candidatos: es cuando el número puede haber cambiado sin que
+        // este efecto se haya enterado por otro lado. Diferido a un
+        // microtask (mismo patrón que `cargarCatalogo`): `recargarTotalCandidatos`
+        // puede hacer un `setState` SÍNCRONO cuando `!puedeAdministrar`, y
+        // llamarlo directo en el cuerpo del efecto es lo que el lint
+        // marca como riesgo de cascada.
+        Promise.resolve().then(recargarTotalCandidatos);
+    }, [recargarTotalCandidatos, segmento]);
 
     // No pone `cargandoUsuarios` en `true` aquí: el estado ya arranca en
     // `true` (useState de arriba) para la carga inicial. Recargas
@@ -723,8 +789,17 @@ const AdminResumenPage = () => {
     // — ver utils/catalogoAdmin.js.
     // Mismo motivo que cargarUsuariosElim arriba: setState diferido para no
     // dispararse síncrono desde el cuerpo del efecto.
-    const cargarCatalogo = (pagina = paginaCatalogo) =>
-        Promise.resolve().then(() => setCargandoCatalogo(true))
+    const cargarCatalogo = (pagina = paginaCatalogo) => {
+        // La CLAVE es recurso+eliminados+página porque eso es justo lo que
+        // decide qué lista sale: la misma combinación es la misma petición,
+        // vista antes o no. Se marca ANTES de pedir (no en `.then`) para que
+        // dos cambios rápidos de pestaña sobre la misma combinación —el
+        // segundo mientras el primero sigue en vuelo— no vean ambos
+        // `yaVista = false` y muestren el esqueleto dos veces.
+        const clave = `${recursoActivo}|${verEliminadosCatalogo}|${pagina}`;
+        const yaVista = catalogoVistoRef.current.has(clave);
+        catalogoVistoRef.current.add(clave);
+        return Promise.resolve().then(() => { if (!yaVista) setCargandoCatalogo(true); })
             .then(() => listarCatalogo(recursoActivo, {
                 eliminados: verEliminadosCatalogo,
                 pagina,
@@ -735,8 +810,14 @@ const AdminResumenPage = () => {
                 todos: sePuedeDesactivar(recursoActivo),
             }))
             .then(({ items, meta }) => { setCatalogoItems(items); setMetaCatalogo(meta); })
-            .catch(() => { setCatalogoItems([]); setMetaCatalogo(null); })
+            .catch(() => {
+                // Solo se vacía si esta combinación no se había visto: un
+                // fallo de red al revalidar una lista que ya se veía bien no
+                // debe borrarla, igual que en `useEstadisticasPanel`.
+                if (!yaVista) { setCatalogoItems([]); setMetaCatalogo(null); }
+            })
             .finally(() => setCargandoCatalogo(false));
+    };
 
     useEffect(() => {
         if (visible && (segmento === 'catalogo' || segmento === 'agronomia')) cargarCatalogo(paginaCatalogo);
@@ -1121,7 +1202,25 @@ const AdminResumenPage = () => {
                 >
                     {SEGMENTOS.map((s) => (
                         <IonSegmentButton key={s.value} value={s.value}>
-                            <IonIcon icon={s.icon} />
+                            {/* Cuántos candidatos hay pendientes de revisar,
+                                sin tener que abrir la pestaña para
+                                enterarse. Ver el efecto que lo calcula, más
+                                arriba.
+
+                                `.seg-icono`/`.seg-insignia` (index.css): la
+                                MISMA insignia de pestaña que ya usa
+                                MiResumenPage.jsx — ahí está documentado por
+                                qué no puede ser un `IonBadge` colgado de la
+                                esquina como la campana de avisos
+                                (AppHeader.jsx): `ion-segment` recorta con
+                                `contain: paint` en su propio `:host` y ese
+                                recorte no se destapa desde fuera del todo. */}
+                            <span className="seg-icono">
+                                <IonIcon icon={s.icon} />
+                                {s.value === 'candidatos' && totalCandidatosPendientes > 0 && (
+                                    <span className="seg-insignia">{totalCandidatosPendientes}</span>
+                                )}
+                            </span>
                             <IonLabel>{s.label}</IonLabel>
                         </IonSegmentButton>
                     ))}
@@ -1261,12 +1360,22 @@ const AdminResumenPage = () => {
                         <IonList inset>
                             <IonListHeader>
                                 <IonLabel>Usuarios eliminados</IonLabel>
-                                {paginaUsuariosElim.items.length > 0 && (
-                                    <IonButton onClick={() => selUsuariosElim.alternarTodos(paginaUsuariosElim.items.map((u) => u.id))}>
-                                        <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                        {selUsuariosElim.cantidad === paginaUsuariosElim.items.length ? 'Ninguno' : 'Todos'}
-                                    </IonButton>
-                                )}
+                                {/* SIEMPRE en el árbol, deshabilitado si no hay nada
+                                    que marcar — no condicionado a que existan filas.
+                                    Antes el botón entraba y salía del header según
+                                    `items.length`, y ese hijo de más o de menos
+                                    reacomodaba el flex del header entero: la
+                                    etiqueta ("Usuarios eliminados") se veía saltar
+                                    de sitio justo cuando llegaban los datos.
+                                    Reportado tal cual: "el layout o el contenido se
+                                    mueve... solo con los que tienen [este] panel". */}
+                                <IonButton
+                                    disabled={paginaUsuariosElim.items.length === 0}
+                                    onClick={() => selUsuariosElim.alternarTodos(paginaUsuariosElim.items.map((u) => u.id))}
+                                >
+                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                    {paginaUsuariosElim.items.length > 0 && selUsuariosElim.cantidad === paginaUsuariosElim.items.length ? 'Ninguno' : 'Todos'}
+                                </IonButton>
                                 <IonButton onClick={() => setVerEliminadosUsuarios(false)}>
                                     <IonIcon slot="start" icon={eyeOutline} />
                                     Ver activos
@@ -1366,12 +1475,17 @@ const AdminResumenPage = () => {
                         <IonList inset>
                             <IonListHeader>
                                 <IonLabel>Usuarios</IonLabel>
-                                {usuariosSeleccionables.length > 0 && (
-                                    <IonButton onClick={() => selUsuarios.alternarTodos(usuariosSeleccionables)}>
-                                        <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                        {selUsuarios.cantidad === usuariosSeleccionables.length ? 'Ninguno' : 'Todos'}
-                                    </IonButton>
-                                )}
+                                {/* Siempre presente, deshabilitado sin nada que
+                                    marcar — ver el comentario gemelo en "Usuarios
+                                    eliminados": un botón que entra y sale del header
+                                    reacomoda el flex y mueve la etiqueta. */}
+                                <IonButton
+                                    disabled={usuariosSeleccionables.length === 0}
+                                    onClick={() => selUsuarios.alternarTodos(usuariosSeleccionables)}
+                                >
+                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                    {usuariosSeleccionables.length > 0 && selUsuarios.cantidad === usuariosSeleccionables.length ? 'Ninguno' : 'Todos'}
+                                </IonButton>
                                 <IonButton onClick={() => setVerEliminadosUsuarios(true)}>
                                     <IonIcon slot="start" icon={eyeOffOutline} />
                                     Eliminados
@@ -1638,12 +1752,25 @@ const AdminResumenPage = () => {
                                         desactivarlos los saca del selector sin
                                         moverlos de sitio, y eso vive en el panel de
                                         cada uno. */}
-                                    {catalogoItems.length > 0 && (
-                                        <IonButton onClick={() => selCatalogo.alternarTodos(catalogoItems.map((it) => it.id))}>
-                                            <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                            {selCatalogo.cantidad === catalogoItems.length ? 'Ninguno' : 'Todos'}
-                                        </IonButton>
-                                    )}
+                                    {/* SIEMPRE presente, deshabilitado sin filas que
+                                        marcar — no condicionado a `catalogoItems.
+                                        length`. Este es el header que MÁS cambia de
+                                        recurso por sesión (Bombas/Paneles/
+                                        Controladores/cada parámetro agronómico), y
+                                        cada cambio pasa un instante por lista vacía
+                                        antes de llenarse: con el botón entrando y
+                                        saliendo del header en cada uno, el flex se
+                                        reacomodaba y la etiqueta ("Cultivos y Kc",
+                                        etc.) se veía saltar de sitio — justo lo
+                                        reportado. Ver el mismo criterio en los
+                                        headers de "Usuarios"/"Usuarios eliminados". */}
+                                    <IonButton
+                                        disabled={catalogoItems.length === 0}
+                                        onClick={() => selCatalogo.alternarTodos(catalogoItems.map((it) => it.id))}
+                                    >
+                                        <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                                        {catalogoItems.length > 0 && selCatalogo.cantidad === catalogoItems.length ? 'Ninguno' : 'Todos'}
+                                    </IonButton>
                                     {tieneCicloDeBaja(recursoActivo) && (
                                         <IonButton onClick={() => { setVerEliminadosCatalogo((v) => !v); setPaginaCatalogo(1); }}>
                                             <IonIcon slot="start" icon={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} />
@@ -1817,6 +1944,19 @@ const AdminResumenPage = () => {
                                                 <IonButton
                                                     slot="end"
                                                     fill="clear"
+                                                    disabled={buscandoTiendasProducto.has(item.id) || !item.modelo}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        buscarMasTiendasDeProducto(recursoActivo, item);
+                                                    }}
+                                                    aria-label={`Buscar más tiendas de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
+                                                >
+                                                    <IonIcon slot="start" icon={searchOutline} />
+                                                    {buscandoTiendasProducto.has(item.id) ? 'Buscando…' : 'Buscar más tiendas'}
+                                                </IonButton>
+                                                <IonButton
+                                                    slot="end"
+                                                    fill="clear"
                                                     color="danger"
                                                     onClick={(e) => { e.stopPropagation(); eliminarCatalogoItem(item); }}
                                                     aria-label="Eliminar"
@@ -1916,7 +2056,8 @@ const AdminResumenPage = () => {
                     propios) y no parte del sistema genérico de recurso/campos
                     de arriba: su flujo (aprobar/descartar, con dos formas de
                     aprobar) no es un CRUD como el resto. */}
-                {segmento === 'candidatos' && puedeAdministrar && <CandidatosPanel />}
+                {segmento === 'candidatos' && puedeAdministrar
+                    && <CandidatosPanel onCambio={recargarTotalCandidatos} />}
 
                 {/* Auditoría reciente (solo admin) */}
                 {segmento === 'auditoria' && puedeAdministrar && (

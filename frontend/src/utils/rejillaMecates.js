@@ -44,6 +44,38 @@ const metrosPorGradoLng = (lat) => {
     return 111412.84 * Math.cos(r) - 93.5 * Math.cos(3 * r) + 0.118 * Math.cos(5 * r);
 };
 
+// ── Grados ↔ metros LOCALES de la rejilla, con GIRO ─────────────────────────
+//
+// Toda la aritmética de barrido/columna/fila de este archivo (más abajo) está
+// escrita en un plano cartesiano de toda la vida: eje X = este, eje Y = norte.
+// Girar la rejilla no significa reescribir esa aritmética — significa que el
+// plano en el que vive YA NO coincide con el este/norte real, sino que está
+// `angulo` radianes girado respecto a él.
+//
+// `aLocal` deshace ese giro al entrar (mundo real → plano de la rejilla, sin
+// rotar) y `aMundo` lo aplica al salir (plano de la rejilla → mundo real). Con
+// eso, TODO lo que hay entre una llamada y otra —columnas, filas, la propia
+// clave "col,fila"— sigue siendo exactamente el código de siempre, ajeno a
+// que exista un ángulo: la clave sigue nombrando una celda del plano LOCAL,
+// nunca una posición del mundo. `angulo = 0` dobla a la identidad — ninguna
+// parcela existente nota el cambio.
+function fabricarConversion(lngO, latO, mLng, mLat, angulo) {
+    const cos = Math.cos(angulo), sin = Math.sin(angulo);
+    const aLocal = ([lng, lat]) => {
+        const x = (lng - lngO) * mLng;
+        const y = (lat - latO) * mLat;
+        // Rotación inversa (-angulo): del mundo real al plano sin girar.
+        return [x * cos + y * sin, -x * sin + y * cos];
+    };
+    const aMundo = (x, y) => {
+        // Rotación directa (+angulo): del plano sin girar al mundo real.
+        const xr = x * cos - y * sin;
+        const yr = x * sin + y * cos;
+        return [lngO + xr / mLng, latO + yr / mLat];
+    };
+    return { aLocal, aMundo };
+}
+
 /**
  * Segmentos de la rejilla de mecates, en [lng, lat].
  *
@@ -57,11 +89,14 @@ const metrosPorGradoLng = (lat) => {
  *        verdad se pintaba al tocar quedaban desalineadas — reportado con
  *        capturas ("no coincide con la rejilla"). Compartir ancla es lo que
  *        hace que sean la MISMA rejilla, no dos parecidas.
+ * @param {number} [angulo]  giro de la rejilla en RADIANES respecto al norte,
+ *        alrededor de `origen` — ver `aLocal`/`aMundo` más abajo. 0 por
+ *        defecto: toda parcela existente sigue exactamente igual.
  * @returns {Array<[[number, number], [number, number]]>} lista de segmentos, o
  *          [] si la parcela es demasiado grande para que la rejilla signifique
  *          algo (ver MAX_LINEAS_REJILLA)
  */
-export function segmentosRejilla(anillo, origen) {
+export function segmentosRejilla(anillo, origen, angulo = 0) {
     if (!Array.isArray(anillo) || anillo.length < 3) return [];
 
     // Se trabaja en METROS planos respecto al ORIGEN (no al centroide del
@@ -73,8 +108,9 @@ export function segmentosRejilla(anillo, origen) {
     const mLat = metrosPorGradoLat(latO);
     const mLng = metrosPorGradoLng(latO);
 
-    const aMetros = ([lng, lat]) => [(lng - lngO) * mLng, (lat - latO) * mLat];
-    const aGrados = ([x, y]) => [lngO + x / mLng, latO + y / mLat];
+    const { aLocal, aMundo } = fabricarConversion(lngO, latO, mLng, mLat, angulo);
+    const aMetros = aLocal;
+    const aGrados = aMundo;
 
     const poli = anillo.map(aMetros);
 
@@ -130,8 +166,8 @@ export function segmentosRejilla(anillo, origen) {
                 // como puntos sueltos pegados al contorno.
                 if (e - d < 0.5) continue;
                 segmentos.push(horizontal
-                    ? [aGrados([d, c]), aGrados([e, c])]
-                    : [aGrados([c, d]), aGrados([c, e])]);
+                    ? [aGrados(d, c), aGrados(e, c)]
+                    : [aGrados(c, d), aGrados(c, e)]);
             }
         }
     }
@@ -172,9 +208,11 @@ export function segmentosRejilla(anillo, origen) {
  * @param {Array<[number, number]>} anillo  vértices [lng, lat]
  * @param {[number, number]} [origen]  ancla de la rejilla; por defecto el primer
  *        vértice. Guárdalo junto a la parcela y vuelve a pasarlo al reabrirla.
+ * @param {number} [angulo]  giro de la rejilla en radianes — ver
+ *        `fabricarConversion` más arriba. 0 por defecto.
  * @returns {Array<{clave: string, centro: [number, number], esquinas: Array<[number, number]>}>}
  */
-export function celdasMecate(anillo, origen) {
+export function celdasMecate(anillo, origen, angulo = 0) {
     if (!Array.isArray(anillo) || anillo.length < 3) return [];
     const [lngO, latO] = origen ?? anillo[0];
 
@@ -182,8 +220,7 @@ export function celdasMecate(anillo, origen) {
     // depende del ancla, que es fija.
     const mLat = metrosPorGradoLat(latO);
     const mLng = metrosPorGradoLng(latO);
-    const aMetros = ([lng, lat]) => [(lng - lngO) * mLng, (lat - latO) * mLat];
-    const aGrados = (x, y) => [lngO + x / mLng, latO + y / mLat];
+    const { aLocal: aMetros, aMundo: aGrados } = fabricarConversion(lngO, latO, mLng, mLat, angulo);
 
     const L = MECATE_LADO_M;
     let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
@@ -234,11 +271,15 @@ export function celdasMecate(anillo, origen) {
  *
  * OJO: devuelve la celda de la rejilla infinita, sin comprobar si pertenece a la
  * parcela. Quien pinta debe contrastarla con las claves de `celdasMecate`.
+ *
+ * @param {number} [angulo]  MISMO ángulo con el que se armó la rejilla que se
+ *        está tocando (ver `fabricarConversion`) — si no coincide, el toque
+ *        resuelve contra una rejilla girada distinta de la que se ve pintada.
  */
-export function claveDeCelda([lng, lat], origen) {
+export function claveDeCelda([lng, lat], origen, angulo = 0) {
     const [lngO, latO] = origen;
-    const x = (lng - lngO) * metrosPorGradoLng(latO);
-    const y = (lat - latO) * metrosPorGradoLat(latO);
+    const { aLocal } = fabricarConversion(lngO, latO, metrosPorGradoLng(latO), metrosPorGradoLat(latO), angulo);
+    const [x, y] = aLocal([lng, lat]);
     return `${Math.floor(x / MECATE_LADO_M)},${Math.floor(y / MECATE_LADO_M)}`;
 }
 
@@ -264,7 +305,15 @@ export function claveDeCelda([lng, lat], origen) {
 // profundidad de clave sigue ofreciendo "Expandir" a mano — las dos usan la
 // misma función de cuadrantes, así que el límite es solo "cuántas veces se
 // llama", no una regla aparte.
-const PROFUNDIDAD_MAX_BORDE = 2; // 20 m → 10 m → 5 m, y ahí se para
+//
+// Al llegar al tope todavía puede quedar un cuadrante MIXTO (ni todo dentro
+// ni todo fuera) — antes eso era "área muerta" y se descartaba entero. Ahora
+// se ACEPTA el CUADRADO tal cual, aunque se desborde un poco del contorno:
+// un mini-mecate más chico en vez de nada. A propósito NO se recorta a la
+// forma exacta del contorno (triángulo, lo que toque) — un mecate sigue
+// siendo un cuadrado que alguien puede replantear con cinta en el terreno,
+// no una figura irregular con la que no se puede trabajar.
+const PROFUNDIDAD_MAX_BORDE = 3; // 20 m → 10 m → 5 m → 2.5 m, y ahí se acepta tal cual
 
 const centroDeEsquinas = (esquinas) => {
     let sx = 0, sy = 0;
@@ -388,15 +437,16 @@ export function normalizarExpandidas(valor) {
  * @param {[number, number]} origen  MISMO ancla que `celdasMecate`
  * @param {Set<string>} clavesCompletas  claves que YA cubre `celdasMecate` —
  *        se saltan, no hace falta rellenarlas.
+ * @param {number} [angulo]  MISMO ángulo que `celdasMecate`/`segmentosRejilla`
+ *        para esta parcela (ver `fabricarConversion`).
  * @returns {Array<{clave, centro, esquinas}>}
  */
-export function microceldasBorde(anillo, origen, clavesCompletas) {
+export function microceldasBorde(anillo, origen, clavesCompletas, angulo = 0) {
     if (!Array.isArray(anillo) || anillo.length < 3) return [];
     const [lngO, latO] = origen ?? anillo[0];
     const mLat = metrosPorGradoLat(latO);
     const mLng = metrosPorGradoLng(latO);
-    const aMetros = ([lng, lat]) => [(lng - lngO) * mLng, (lat - latO) * mLat];
-    const aGrados = (x, y) => [lngO + x / mLng, latO + y / mLat];
+    const { aLocal: aMetros, aMundo: aGrados } = fabricarConversion(lngO, latO, mLng, mLat, angulo);
 
     const L = MECATE_LADO_M;
     let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
@@ -441,17 +491,28 @@ function subdividirParaBorde(claveBase, esquinas, anillo, profundidad, salida) {
     cuadrantes(esquinas).forEach((esq, i) => {
         const centro = centroDeEsquinas(esq);
         const clave = `${claveBase}:${i}`;
-        if (pointInRing(centro[0], centro[1], anillo)) {
-            salida.push({ clave, centro, esquinas: esq });
+        const centroDentro = pointInRing(centro[0], centro[1], anillo);
+
+        // Centro dentro (caso normal), o ya se llegó al tope de profundidad:
+        // se acepta el CUADRADO tal cual, sin recortarlo a la forma exacta
+        // del contorno — puede desbordarse un poco, pero sigue siendo un
+        // mecate cuadrado, medible con cinta, no una figura irregular.
+        if (centroDentro || profundidad + 1 >= PROFUNDIDAD_MAX_BORDE) {
+            // Con el centro afuera Y ya en el tope, solo vale la pena si el
+            // cuadrado todavía toca tierra real — si no, es área muerta de
+            // a de veras y no hay nada que rescatar.
+            if (centroDentro || esq.some(([lng, lat]) => pointInRing(lng, lat, anillo))) {
+                salida.push({ clave, centro, esquinas: esq });
+            }
             return;
         }
-        // Ni el centro cae dentro: se intenta un nivel más fino, salvo que ya
-        // se llegó al tope o que este cuadrante ya no toca tierra de verdad
-        // (ninguna esquina dentro) — ahí sí es "área muerta" de a de veras,
-        // demasiado angosta para representarla con un cuadro.
-        if (profundidad + 1 < PROFUNDIDAD_MAX_BORDE && esq.some(([lng, lat]) => pointInRing(lng, lat, anillo))) {
-            subdividirParaBorde(clave, esq, anillo, profundidad + 1, salida);
-        }
+
+        // Ni el centro cae dentro. Si ninguna esquina toca tierra tampoco,
+        // esto sí es área muerta de a de veras — nada que rescatar, ni
+        // vale la pena bajar más fino aquí.
+        if (!esq.some(([lng, lat]) => pointInRing(lng, lat, anillo))) return;
+
+        subdividirParaBorde(clave, esq, anillo, profundidad + 1, salida);
     });
 }
 
@@ -503,13 +564,15 @@ export function hojasVisibles(celdasBase, expandidas) {
  * @param celdas    {clave: cultivoId} — lo que devuelve la API
  * @param expandidas claves partidas a mano (rejilla_meta.expandidas)
  * @param colorDe   (cultivoId) => color; quien llama decide la paleta
+ * @param angulo    giro de la rejilla en radianes (rejilla_meta.angulo,
+ *        puesto al "Rotar el trazo" — ver MapPage.jsx). 0 por defecto.
  */
-export function mecatesPintados(vertices, celdas, expandidas, colorDe) {
+export function mecatesPintados(vertices, celdas, expandidas, colorDe, angulo = 0) {
     if (!Array.isArray(vertices) || vertices.length < 3) return [];
     const origen = vertices[0];
-    const completas = celdasMecate(vertices, origen);
+    const completas = celdasMecate(vertices, origen, angulo);
     const clavesCompletas = new Set(completas.map((c) => c.clave));
-    const base = [...completas, ...microceldasBorde(vertices, origen, clavesCompletas)];
+    const base = [...completas, ...microceldasBorde(vertices, origen, clavesCompletas, angulo)];
     const hojas = hojasVisibles(base, expandidas);
     const porClave = new Map(hojas.map((c) => [c.clave, c]));
 

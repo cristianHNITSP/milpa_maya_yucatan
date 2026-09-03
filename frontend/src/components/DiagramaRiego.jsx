@@ -67,7 +67,7 @@
  * y la parcela con reparto de verdad mixto (`MecateDetalleModal.jsx`, cuando
  * `metodosEnUso.size > 1` — ahí SÍ hay dos cosas que comparar).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import './DiagramaRiego.css';
 
@@ -81,19 +81,60 @@ const SUELO_ABAJO = ALTO - MARGEN - 8;
 const RADIO_NUMERO = 11;
 
 /** Mismo mecanismo que `DiagramaSistema.jsx`: el ancho del `viewBox` sale de
- *  la proporción real de la caja, para que el dibujo la llene sin estirarse. */
+ *  la proporción real de la caja, para que el dibujo la llene sin estirarse.
+ *
+ * `useLayoutEffect` y NO `useEffect`: con `useEffect` el PRIMER pintado salía
+ * con `porDefecto` (420) porque el efecto que mide la caja de verdad corre
+ * DESPUÉS de que el navegador ya pintó ese primer fotograma. Un instante
+ * después el efecto por fin corría, `setAncho` cambiaba el `viewBox` al
+ * ancho real —734, 550, lo que fuera la caja— y como TODA la geometría del
+ * dibujo (radios, columnas, separación de cintas) se calcula a partir de
+ * `ancho`, la escena entera se recalculaba de golpe: mismo ancho de caja en
+ * pantalla, pero de repente representando un número de unidades SVG
+ * distinto, así que los círculos y cintas se veían saltar de tamaño y
+ * posición — "empieza chido y luego de la nada se expande en el horizontal,
+ * casi teletransportándose". `useLayoutEffect` mide la caja ANTES de que el
+ * navegador pinte, así que en el caso normal (la caja ya tiene su tamaño
+ * final por CSS/flex desde el montaje) el primer pintado ya sale con el
+ * ancho correcto y no hay nada que corregir después.
+ *
+ * ── Y por qué eso NO basta dentro de `MecateDetalleModal` ────────────────
+ *
+ * Ese modal usa `keepContentsMounted`: el diagrama no se desmonta entre una
+ * apertura y la siguiente, sigue vivo (y su contenedor mide 0×0) mientras el
+ * modal está CERRADO. `useLayoutEffect` solo corre al MONTAR o cuando
+ * cambian sus dependencias — abrir el modal no es ninguna de las dos cosas,
+ * es solo un cambio de visibilidad. Así que la medida síncrona de arriba se
+ * hizo una vez, con la caja en 0, `medir()` la descartó (`height <= 0`) y
+ * `ancho` se quedó en `porDefecto`. Recién cuando el `ResizeObserver` —que
+ * es asíncrono por naturaleza, no hay forma de que corra sincronizado con un
+ * pintado— nota que la caja pasó de 0 a su tamaño real, se dispara
+ * `setAncho` con el valor correcto: un fotograma (o más) DESPUÉS de que el
+ * modal ya pintó la versión con `porDefecto`. Mismo salto, ahora en CADA
+ * apertura y no solo en el primer montaje.
+ *
+ * La solución no puede ser "medir antes" —no hay forma síncrona de saberlo
+ * mientras la caja mide 0—, así que es no ENSEÑAR nada hasta tener una
+ * medida de verdad: `ancho` empieza en `null` ("todavía no se sabe") en vez
+ * de en `porDefecto`, y quien use el hook debe tratar `null` como "no
+ * dibujar todavía, pero sí reservar el hueco" — ver `DiagramaRiego` más
+ * abajo. Así nunca hay un fotograma con la escena calculada al ancho que
+ * NO es, que es lo único que de verdad evita el salto.
+ */
 const useAnchoEscena = (ref, alto, porDefecto) => {
-    const [ancho, setAncho] = useState(porDefecto);
+    const [ancho, setAncho] = useState(null);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!ref.current) return undefined;
         const el = ref.current;
         const medir = () => {
             const { width, height } = el.getBoundingClientRect();
-            if (height <= 0) return;
+            // Caja sin tamaño real todavía (el modal sigue cerrado, una
+            // transición a medias): no hay nada honesto que medir, se deja
+            // `ancho` como estaba en vez de inventar un valor con un 0.
+            if (height <= 0 || width <= 0) return;
             // Suelo de seguridad: por debajo de la escena base los emisores se
-            // apretarían hasta solaparse. Una caja de 0 px durante una
-            // transición sí ocurre.
+            // apretarían hasta solaparse.
             setAncho(Math.max(porDefecto, Math.round(alto * (width / height))));
         };
         medir();
@@ -171,6 +212,23 @@ function cintasGoteo(xDesde, xHasta, alto) {
 const DiagramaRiego = ({ metodo = null }) => {
     const svgRef = useRef(null);
     const ancho = useAnchoEscena(svgRef, ALTO, 420);
+
+    // Todavía sin medida real (la caja mide 0 — el caso típico es este
+    // diagrama viviendo, sin desmontarse, dentro de un
+    // `MecateDetalleModal` con `keepContentsMounted` mientras el modal está
+    // cerrado; ver el porqué en `useAnchoEscena`). Se reserva el hueco con
+    // el MISMO `<svg className="dr-svg">` —mismo alto fijo por CSS— pero
+    // sin geometría: dibujar con un ancho inventado es exactamente lo que
+    // causaba el salto que se reportó. `aria-hidden`: no hay nada que
+    // describir todavía, y en cuanto se mida el `<desc>` de verdad toma su
+    // lugar.
+    if (ancho == null) {
+        return (
+            <figure className="dr">
+                <svg ref={svgRef} className="dr-svg" aria-hidden="true" />
+            </figure>
+        );
+    }
 
     const mitad = ancho / 2;
     const alto = SUELO_ABAJO - SUELO_ARRIBA;

@@ -31,12 +31,16 @@
 // Metros por grado en el elipsoide WGS84, en función de la latitud. Es el
 // desarrollo en serie estándar; los términos que se omiten valen menos de un
 // milímetro por grado.
-const metrosPorGradoLat = (lat) => {
+// Exportadas (antes privadas): las necesita también MapPage.jsx para medir
+// el ÁNGULO del gesto de "Rotar el trazo" en metros reales — duplicar esta
+// fórmula ahí sería la misma clase de error que ya costó caro con el Kc
+// ponderado (dos sitios calculando lo mismo, que un día divergen).
+export const metrosPorGradoLat = (lat) => {
     const r = aRadianes(lat);
     return 111132.92 - 559.82 * Math.cos(2 * r) + 1.175 * Math.cos(4 * r) - 0.0023 * Math.cos(6 * r);
 };
 
-const metrosPorGradoLng = (lat) => {
+export const metrosPorGradoLng = (lat) => {
     const r = aRadianes(lat);
     return 111412.84 * Math.cos(r) - 93.5 * Math.cos(3 * r) + 0.118 * Math.cos(5 * r);
 };
@@ -251,4 +255,72 @@ export function centroDe(anillo) {
     let sx = 0, sy = 0;
     for (const [lng, lat] of anillo) { sx += lng; sy += lat; }
     return [sx / anillo.length, sy / anillo.length];
+}
+
+/**
+ * Gira el anillo `anguloRad` (sentido antihorario) alrededor de `centro`.
+ *
+ * En METROS locales, no en grados: rotar directo sobre lng/lat distorsiona
+ * (un grado de longitud no mide lo mismo que uno de latitud a esta
+ * latitud — mismo motivo que ya documenta la cabecera de este archivo
+ * sobre `areaPoligonoM2`), así que un cuadrado saldría con las esquinas
+ * desiguales. Usado por "Rotar el trazo" en MapPage.jsx.
+ */
+export function rotarVertices(anillo, [lngC, latC], anguloRad) {
+    const mLat = metrosPorGradoLat(latC);
+    const mLng = metrosPorGradoLng(latC);
+    const cos = Math.cos(anguloRad);
+    const sin = Math.sin(anguloRad);
+    return anillo.map(([lng, lat]) => {
+        const x = (lng - lngC) * mLng;
+        const y = (lat - latC) * mLat;
+        const xr = x * cos - y * sin;
+        const yr = x * sin + y * cos;
+        return [lngC + xr / mLng, latC + yr / mLat];
+    });
+}
+
+/**
+ * Ángulo (radianes) al que conviene poner la rejilla para que sus cuadros
+ * queden lo más paralelos posible a los LADOS del trazo — "ajuste
+ * automático" de la rejilla (ver "Ajustar rejilla" en MapPage.jsx/
+ * PintorMecates.jsx). Cada lado aporta su bearing en METROS locales
+ * (mismo motivo que `rotarVertices`: grados de longitud y latitud no miden
+ * lo mismo a esta latitud), pesado por su longitud — los lados largos
+ * pesan más que un tramo corto de un borde irregular.
+ *
+ * El ángulo se DOBLA (×4) antes de promediar y se deshace (÷4) al final:
+ * una rejilla cuadrada es igual de válida a θ que a θ+90° (es la MISMA
+ * rejilla, solo cambian los nombres de columna/fila), así que un lado
+ * horizontal y uno vertical —que para alinear la rejilla dicen lo
+ * mismo— no deben cancelarse entre sí en un promedio normal de ángulos.
+ * Multiplicar por 4 convierte esa periodicidad de 90° en una de 360°
+ * antes de promediar vectores (mismo truco que promediar orientaciones de
+ * líneas sin sentido, que tienen periodicidad de 180° y se resuelven
+ * doblando ×2) — así el promedio no se cancela por simetría.
+ *
+ * @param {Array<[number, number]>} anillo  vértices [lng, lat]
+ * @returns {number} radianes; 0 si el anillo no tiene lados que aporten
+ *          (menos de 3 vértices, o todos de longitud ~0)
+ */
+export function anguloDominante(anillo) {
+    if (!Array.isArray(anillo) || anillo.length < 3) return 0;
+    const [, latC] = centroDe(anillo);
+    const mLat = metrosPorGradoLat(latC);
+    const mLng = metrosPorGradoLng(latC);
+
+    let sx = 0, sy = 0;
+    for (let i = 0; i < anillo.length; i++) {
+        const [lngA, latA] = anillo[i];
+        const [lngB, latB] = anillo[(i + 1) % anillo.length];
+        const dx = (lngB - lngA) * mLng;
+        const dy = (latB - latA) * mLat;
+        const longitud = Math.hypot(dx, dy);
+        if (longitud < 1e-6) continue; // lado degenerado: no aporta dirección
+        const bearing = Math.atan2(dy, dx);
+        sx += longitud * Math.cos(4 * bearing);
+        sy += longitud * Math.sin(4 * bearing);
+    }
+    if (Math.abs(sx) < 1e-9 && Math.abs(sy) < 1e-9) return 0;
+    return Math.atan2(sy, sx) / 4;
 }

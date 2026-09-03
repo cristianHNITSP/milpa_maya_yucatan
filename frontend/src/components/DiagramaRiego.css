@@ -18,7 +18,7 @@
    márgenes y talle a propósito — son el mismo tipo de pieza y no tendrían por
    qué mirarse distinto. */
 .dr {
-    margin: 0.75rem 1rem 0;
+    margin: 0.75rem 1rem;
     padding: 0;
 }
 

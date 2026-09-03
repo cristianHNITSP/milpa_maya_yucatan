@@ -56,13 +56,25 @@ const ChipLectura = ({ icono, tono, valor, unidad }) => (
 
 // Altura de dosel: undefined = todavía consultando (ver utils/dosel.js, es
 // async, aparte del resto del readout que ya está listo); 0 = sin copa de
-// árbol en ese punto (milpa, potrero, urbano) — un dato real, no "sin dato".
+// árbol en ese punto (milpa, potrero, urbano) — un dato real, no "sin dato";
+// false = la capa de vegetación está APAGADA (el usuario la quitó, o cayó),
+// así que ni se consultó — no es lo mismo que "se consultó y no hay dato"
+// (`null`), y decirlo así confundía: se leía como que el punto no tenía
+// vegetación cuando en realidad no se había mirado. Reportado tal cual.
 const ChipDosel = ({ altura }) => {
     if (altura === undefined) {
         return (
             <IonChip className="map-chip">
                 <IonIcon icon={leafOutline} className="map-chip__ic map-chip__ic--medium" aria-hidden="true" />
                 <IonLabel><span className="map-chip__unit">Vegetación…</span></IonLabel>
+            </IonChip>
+        );
+    }
+    if (altura === false) {
+        return (
+            <IonChip className="map-chip">
+                <IonIcon icon={leafOutline} className="map-chip__ic map-chip__ic--medium" aria-hidden="true" />
+                <IonLabel><span className="map-chip__unit">Capa no activada</span></IonLabel>
             </IonChip>
         );
     }

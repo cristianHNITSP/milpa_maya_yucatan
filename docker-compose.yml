@@ -86,6 +86,8 @@ services:
       CELERY_RESULT_BACKEND: redis://simdes-redis:6379/0
       FLASK_APP: run.py
       TZ: America/Merida
+      # Nombre del servicio en la red `internal` — ver app/scraping/motores.py.
+      SEARXNG_URL: http://simdes-searxng:8080
     # Sin bind-mount del código: en producción lo que corre es la imagen.
     # El montaje de `./backend` sobre /app vive en docker-compose.override.yml
     # (solo desarrollo), igual que el del frontend y por el mismo motivo.
@@ -177,6 +179,7 @@ services:
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
       CELERY_RESULT_BACKEND: redis://simdes-redis:6379/0
       TZ: America/Merida
+      SEARXNG_URL: http://simdes-searxng:8080
     volumes:
       # Quien ESCRIBE los PDF (la generación corre aquí, no en el API).
       - reportes_data:/var/lib/simdes/reportes
@@ -190,6 +193,31 @@ services:
         condition: service_healthy
       simdes-redis:
         condition: service_healthy
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # SearXNG — metabuscador autohospedado, solo para el bot de candidatos
+  # ────────────────────────────────────────────────────────────────────────────
+  # DuckDuckGo (vía `ddgs`) es la única fuente hoy, y es gratis pero limitada:
+  # pocos resultados por consulta, riesgo de bloqueo si se sube el volumen.
+  # SearXNG agrega resultados de VARIOS motores (Google, Bing, Brave, Qwant…)
+  # sin pedir una API key ni pagar por consulta — es meta, no un motor propio,
+  # así que lo que trae es tan bueno como los motores que agrega por debajo.
+  # Solo lo consulta `simdes-worker` (nunca el navegador): sin puertos
+  # publicados al host, sin exponer a internet. Ver app/scraping/motores.py.
+  simdes-searxng:
+    container_name: simdes-searxng
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    volumes:
+      - ./backend/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks:
+      - internal
+    healthcheck:
+      test: [ "CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')\"" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
 
   # ────────────────────────────────────────────────────────────────────────────
   # Hub de WebSockets — avisos en vivo al navegador

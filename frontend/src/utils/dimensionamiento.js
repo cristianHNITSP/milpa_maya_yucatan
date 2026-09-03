@@ -29,9 +29,22 @@ function tipoRiegoDe(parcela) {
     // Ya no hace falta: el motor lee `parcelas.metodo_riego` (aprovechamiento
     // y presion_m), así que soporta los cuatro y cualquiera que se dé de
     // alta después funciona sin tocar este archivo.
+    // ── Sin método elegido no se manda ninguno ───────────────────────────
+    //
+    // Aquí había `?? 'goteo'`. Ese respaldo hacía que una parcela sin método
+    // se calculara como goteo, y encima IMPEDÍA que el backend se diera
+    // cuenta: le llegaba un `tipo_riego` explícito, así que su propia
+    // comprobación no tenía nada que ver. La respuesta salía completa, con
+    // otra presión y otro aprovechamiento — la de un sistema que el usuario
+    // no eligió.
+    //
+    // Devolviendo `null` el parámetro se omite (ver `dimensionarParcela`) y
+    // manda el backend: sobre una parcela real contesta 400 diciendo qué
+    // falta, y en una simulación suelta aplica su `default: goteo`
+    // documentado. Un dato que el usuario no dio no se inventa en el camino.
     const { metodosRiego } = obtenerCatalogos();
     const metodo = metodosRiego.find((m) => m.id === parcela.metodo_riego_id);
-    return metodo?.clave ?? 'goteo';
+    return metodo?.clave ?? null;
 }
 
 /** Si la parcela tiene lo mínimo para poder dimensionarse (superficie y
@@ -43,10 +56,78 @@ export function puedeDimensionar(parcela) {
     );
 }
 
+/** Lo que le falta a la parcela para que el resultado SIGNIFIQUE algo, con
+ * el sitio exacto donde se arregla. Lista vacía = no falta nada.
+ *
+ * ── Por qué esto no lo cubría `puedeDimensionar` ─────────────────────────
+ *
+ * Esa función mira si el cálculo puede CORRER (hay superficie y hay dónde
+ * pedir el clima). Estos dos datos son distintos: sin ellos el cálculo
+ * corre igual, pero contesta sobre una parcela que no es la del usuario, y
+ * lo hace en silencio. Pasa siempre con un borrador recién trazado, que
+ * nace sin cultivo y sin método — reportado tal cual.
+ *
+ *   · Sin cultivo, `reparto_por_cultivo` devuelve vacío y el motor se cae
+ *     al `cultivo_id` de la parcela entera (backend, desde_parcela.py::
+ *     kc_ponderado); si tampoco lo hay, se queda sin Kc, que es lo que
+ *     traduce el clima a litros. No es un detalle fino: es el cálculo.
+ *   · Sin método de riego, `tipoRiegoDe` (aquí arriba) devuelve 'goteo'
+ *     como respaldo. Ese respaldo existe para que la petición no reviente,
+ *     no para decidir por el usuario: goteo y aspersión no comparten ni
+ *     aprovechamiento ni presión, así que la propuesta sale distinta —
+ *     otra bomba, otros paneles— sin que nada lo diga.
+ *
+ * Se devuelve el DÓNDE junto al qué a propósito: decir "faltan datos" y
+ * dejar al usuario buscarlos es la mitad del aviso. Los dos se arreglan en
+ * "Editar la parcela", que es el asistente de cuatro pasos de
+ * NuevaParcelaModal.jsx — de ahí salen los nombres de los pasos.
+ */
+export function datosFaltantes(parcela) {
+    if (!parcela) return [];
+    const faltan = [];
+
+    // `reparto` viene del backend ya filtrado a mecates CON cultivo
+    // (reparto.py::reparto_por_cultivo excluye los `cultivo_id IS NULL`),
+    // así que una lista no vacía ya significa "hay algo sembrado" — no hay
+    // que volver a filtrar aquí.
+    const hayCultivo = (parcela.reparto?.length ?? 0) > 0 || parcela.cultivo_id != null;
+    if (!hayCultivo) {
+        faltan.push({
+            clave: 'cultivo',
+            que: 'Falta decir qué siembras',
+            donde: 'Editar la parcela → paso 2, «Qué siembras»',
+            porque: 'El cultivo es de donde sale el Kc, y el Kc es lo que '
+                + 'convierte el clima en litros de agua.',
+        });
+    }
+
+    // El método puede venir de la parcela entera o de cada cultivo por
+    // separado (los mecates de maíz por goteo y los de calabaza a manguera
+    // es un caso real, ver `overrides_cultivo`). Basta con que alguno de
+    // los dos lo diga.
+    const hayMetodo = parcela.metodo_riego_id != null
+        || (parcela.reparto ?? []).some((c) => c.metodo_riego_id != null);
+    if (!hayMetodo) {
+        faltan.push({
+            clave: 'metodo_riego',
+            que: 'Falta el método de riego',
+            donde: 'Editar la parcela → paso 3, «Cómo riegas»',
+            porque: 'De él salen el aprovechamiento del agua y la presión que '
+                + 'hay que vencer. Sin elegirlo se calcularía como goteo.',
+        });
+    }
+
+    return faltan;
+}
+
 /** Simulación al vuelo — no persiste nada (ver docstring de la ruta en el
  * backend). Puede llamarse tantas veces como se quiera. */
 export async function dimensionarParcela(parcela) {
-    const params = new URLSearchParams({ tipo_riego: tipoRiegoDe(parcela) });
+    const params = new URLSearchParams();
+    // Solo si la parcela lo tiene de verdad — ver `tipoRiegoDe`. Omitirlo es
+    // lo que deja al backend distinguir "no lo eligió" de "eligió goteo".
+    const tipoRiego = tipoRiegoDe(parcela);
+    if (tipoRiego) params.set('tipo_riego', tipoRiego);
 
     // ── Ni `kc` ni `area_ha` cuando hay parcela_id ──────────────────────
     //
@@ -124,6 +205,11 @@ export function resultadoAPropuesta(resultado) {
     return {
         deficitM3Dia: ingenieria?.demanda_max_m3_dia ?? 0,
         cdtM: hidraulica?.cdt_calculada_m ?? 0,
+        presionRiegoM: hidraulica?.presion_riego_m ?? null,
+        // Emisor + filtrado + distribución — de qué se compone
+        // `presionRiegoM`. `null` cuando al método le falta alguno de los
+        // tres en la base (no se inventa un reparto a medias).
+        desglosePresion: hidraulica?.desglose_presion ?? null,
         potenciaFvKwp: ingenieria?.potencia_fv_kwp ?? 0,
         // ── Aquí había `numPaneles` y `bomba` ────────────────────────────
         //
@@ -142,6 +228,11 @@ export function resultadoAPropuesta(resultado) {
         potenciaAlternaKwp: comparacion?.potencia_fv_kwp ?? null,
         costoAlternoMxn: comparacion?.costo_estimado?.total_mxn ?? null,
         origenProfundidad: hidraulica?.origen_profundidad ?? null,
+        longitudConduccionM: hidraulica?.longitud_conduccion_m ?? null,
+        // 'marcado' (de tu trazo, con el pozo marcado en el mapa),
+        // 'medido' (lo capturaste a mano) o 'respaldo' (ninguno de los
+        // dos, se usó el valor fijo de siempre).
+        origenLongitudConduccion: hidraulica?.origen_longitud_conduccion ?? null,
         // La MEDIANA del sistema completo, con su rango y el desglose por
         // categoría. Ver backend/app/calculos/estimacion.py para por qué no
         // es un promedio.

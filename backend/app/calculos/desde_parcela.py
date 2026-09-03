@@ -176,6 +176,44 @@ def _separacion_sugerida(parcela):
         return None
 
 
+def _longitud_conduccion_real(parcela: Parcela) -> tuple[float | None, str | None]:
+    """Distancia real del equipo al borde de la parcela, en metros.
+
+    El sistema YA sabe dónde está el equipo (`punto_equipo`, si se marcó
+    en el mapa) y el polígono trazado — solo faltaba cruzarlos. Antes
+    esto era SIEMPRE el respaldo fijo de 24 m (`LONGITUD_TUBERIA_DEFECTO`,
+    el mismo número del estudio de Valladolid), sin importar qué tan
+    grande o lejos estuviera la parcela de verdad.
+
+    SOLO se calcula con `punto_equipo` marcado — no con el respaldo de
+    dibujo (`trazado.py::_esquina_para_el_equipo`, el vértice más cercano
+    al centro): un vértice del polígono está, por construcción, SIEMPRE
+    sobre su propio borde, así que esa distancia daría 0.00 m siempre,
+    no porque el pozo esté ahí de verdad sino por geometría pura.
+    Comprobado en vivo con una parcela real. Sin `punto_equipo`, mejor
+    devolver `None` y dejar que caiga al respaldo fijo de siempre —
+    "no lo sé" en vez de "cero metros", que sería peor.
+
+    `::geography` en los dos lados, mismo patrón que ya usa
+    `app/gis/analisis.py::parcelas_cerca_pozos` para distancias reales en
+    metros (un `ST_Distance` entre `geometry` en SRID 4326 da GRADOS, no
+    metros).
+
+    Devuelve `(distancia_m, 'marcado')`, o `(None, None)` si no hay
+    `punto_equipo` o la parcela no tiene polígono.
+    """
+    from sqlalchemy import text
+
+    fila = db.session.execute(text("""
+        SELECT ST_Distance(punto_equipo::geography, ST_Boundary(geom::geometry)::geography)
+          FROM parcelas.parcela
+         WHERE id = :id AND punto_equipo IS NOT NULL
+    """), {"id": parcela.id}).first()
+    if not fila or fila[0] is None:
+        return None, None
+    return round(float(fila[0]), 2), "marcado"
+
+
 def contexto(parcela: Parcela) -> dict:
     """Todo lo que el motor puede sacar de la parcela, ya resuelto.
 
@@ -258,6 +296,31 @@ def contexto(parcela: Parcela) -> dict:
         if punto and punto.lat is not None:
             lat, lng = float(punto.lat), float(punto.lon)
 
+    # Separación de cinta: medida a mano manda; sin medida, el preset que
+    # se haya elegido (`SeparacionCintaPreset`, cuando ni el cultivo trae
+    # una sugerida — ver `separaciones_por_metodo` en reparto.py para el
+    # caso CON cultivo); sin ninguno de los dos, `None` cae al respaldo
+    # fijo de siempre (`parametros.separacion_cintas_defecto_m`) en
+    # `brain.py`, mismo comportamiento que antes de este preset.
+    if parcela.separacion_cintas_m is not None:
+        separacion_cintas_m = float(parcela.separacion_cintas_m)
+    elif parcela.separacion_preset_id is not None:
+        separacion_cintas_m = (
+            float(parcela.separacion_preset.separacion_m)
+            if parcela.separacion_preset else None)
+    else:
+        separacion_cintas_m = None
+
+    # Medida a mano SIEMPRE manda — el tendido real rara vez es línea
+    # recta (rodea un camino, un cerco), así que nunca se sobreescribe con
+    # el estimado. Sin medida, se calcula de la geometría real en vez de
+    # caer directo al respaldo fijo de siempre.
+    if parcela.longitud_tuberia_m is not None:
+        longitud_tuberia_m = float(parcela.longitud_tuberia_m)
+        origen_longitud_tuberia = "medido"
+    else:
+        longitud_tuberia_m, origen_longitud_tuberia = _longitud_conduccion_real(parcela)
+
     return {
         "lat": lat,
         "lng": lng,
@@ -280,12 +343,11 @@ def contexto(parcela: Parcela) -> dict:
         # un número estimado se lee como un número medido.
         "origen_fraccion_mojada": origen_mojada,
         "fraccion_auxilio": auxilio,
-        "separacion_cintas_m": (float(parcela.separacion_cintas_m)
-                                if parcela.separacion_cintas_m else None),
+        "separacion_cintas_m": separacion_cintas_m,
         "ancho_mojado_m": (float(parcela.ancho_mojado_m)
                            if parcela.ancho_mojado_m else None),
-        "longitud_tuberia_m": (float(parcela.longitud_tuberia_m)
-                               if parcela.longitud_tuberia_m else None),
+        "longitud_tuberia_m": longitud_tuberia_m,
+        "origen_longitud_tuberia": origen_longitud_tuberia,
         "diametro_tuberia_pulg": (float(parcela.diametro_tuberia_pulg)
                                   if parcela.diametro_tuberia_pulg else None),
         "accesorios": parcela.accesorios or None,
@@ -294,7 +356,6 @@ def contexto(parcela: Parcela) -> dict:
             "parcela_id": parcela.id,
             "cultivo_dominante": dominante.clave if dominante else None,
             "criterio_riego": parcela.criterio_riego,
-            "conduccion": ("parcela" if parcela.longitud_tuberia_m
-                           else "valores por omisión"),
+            "conduccion": origen_longitud_tuberia or "valores por omisión",
         },
     }

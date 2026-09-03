@@ -1,0 +1,37 @@
+# SearXNG — solo interno, para el bot de candidatos (ver
+# backend/app/scraping/motores.py). NO expuesto a internet: solo la red
+# `internal` de docker-compose lo alcanza, así que la protección
+# anti-bot/límite de tasa que trae SearXNG por defecto (pensada para un
+# buscador público) aquí solo estorbaría a nuestro propio worker.
+#
+# `use_default_settings: true` hereda TODO lo demás (motores, idiomas,
+# etc.) del settings.yml de la imagen oficial — esto solo sobreescribe lo
+# mínimo que hace falta para uso interno vía JSON.
+use_default_settings: true
+
+general:
+  instance_name: "SIMDES búsqueda interna"
+
+search:
+  # Sin "json" aquí, /search?format=json responde 403 — es lo único que
+  # este archivo existe para habilitar.
+  formats:
+    - html
+    - json
+
+server:
+  # Autogenerada al construir la imagen si se deja vacía, pero entonces
+  # cambia en cada reinicio del contenedor e invalida cualquier sesión.
+  # Sin usuarios de verdad (nadie navega este SearXNG, solo lo consulta el
+  # worker por HTTP), un valor fijo de desarrollo es suficiente.
+  secret_key: "simdes-searxng-interno-dev"
+  limiter: false
+  image_proxy: false
+
+botdetection:
+  ip_limit:
+    # Sin límite de tasa por IP: la única IP que le habla es el worker de
+    # Celery, dentro de la red `internal` — un límite pensado para tráfico
+    # público solo bloquearía nuestras propias búsquedas.
+    filter_link_local: false
+    link_token: false

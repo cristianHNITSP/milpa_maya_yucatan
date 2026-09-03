@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
+import DatoProyecto from '../components/DatoProyecto';
 import { avisoOk, avisoError } from '../utils/avisos';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal, POR_PAGINA } from '../utils/paginarLocal';
@@ -148,28 +149,6 @@ const KpiCard = ({ icon, color, value, unit, label }) => (
             <IonText color="medium"><p className="ion-no-margin" style={kpiLabel}>{label}</p></IonText>
         </IonCardContent>
     </IonCard>
-);
-
-// Métrica compacta del detalle de dimensionamiento. Sin dato, un "—" a secas
-// no dice nada (reportado: "no me dice nada") — cada llamada explica POR QUÉ
-// falta ese dato en concreto (`sinDato`), con un texto genérico solo como
-// último recurso si a alguna no se le pasó uno específico.
-const DatoProyecto = ({ icon, color, label, value, unit, sinDato = 'Sin dato disponible' }) => (
-    <IonCol size="6">
-        <IonItem lines="none" className="ion-no-padding">
-            <IonIcon slot="start" icon={icon} color={color} />
-            <IonLabel>
-                <IonNote>{label}</IonNote>
-                {value != null ? (
-                    <h3 style={{ fontWeight: 600 }}>{value}{unit && <IonText color="medium"> {unit}</IonText>}</h3>
-                ) : (
-                    <p className="ion-text-wrap" style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                        {sinDato}
-                    </p>
-                )}
-            </IonLabel>
-        </IonItem>
-    </IonCol>
 );
 
 /** ¿El sistema pidió menos movimiento? Se consulta en cada uso y no una sola

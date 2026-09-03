@@ -180,7 +180,17 @@ export function registrarProtocoloDoselColor() {
             // geometría. Por la vía compartida (ver el import de arriba):
             // si el terreno o los árboles ya pidieron esta tesela, se sirve
             // de esa misma caché en vez de bajarla otra vez.
-            const sup = await superficieDoselCompartida(z, x, y);
+            //
+            // Un dosel roto (404) cae en la MISMA rama que "no hay dato de
+            // dosel aquí" — transparente, sin tinte — en vez de tumbar la
+            // tesela entera con un rechazo sin atrapar. El aviso/contador de
+            // fallo se dispara aquí mismo (no en el catch general de abajo,
+            // que ahora nunca lo vería) para no perder esa señal.
+            const sup = await superficieDoselCompartida(z, x, y).catch(() => {
+                registrarFallido();
+                avisarCapaCaida('31_dosel.pmtiles');
+                return null;
+            });
             if (!sup) {
                 const data = await pngTransparente();
                 bytes = data.byteLength;

@@ -120,10 +120,12 @@
     cursor: grabbing;
 }
 
-/* Aviso de estado (guía inicial / "faltan N por repartir"), arriba de la
-   paleta. `color="warning"` de Ionic ya trae buen contraste texto/fondo por
-   sí solo — aquí solo se ajusta el tamaño de caja para que se lea como una
-   franja de aviso, no como un chip suelto más de la paleta de abajo. */
+/* Aviso de estado (guía inicial / "faltan N por repartir" / "ya
+   repartiste todo"), arriba de la paleta — SIEMPRE alguno de los tres, ver
+   PintorMecates.jsx. `color="warning"`/`color="success"` de Ionic ya traen
+   buen contraste texto/fondo por sí solos — aquí solo se ajusta el tamaño
+   de caja para que se lea como una franja de aviso, no como un chip suelto
+   más de la paleta de abajo. */
 .pintor__aviso {
     display: flex;
     width: 100%;
@@ -388,6 +390,37 @@
 @media (prefers-reduced-motion: reduce) {
     .pintor__pincel--activo {
         animation: none;
+    }
+}
+
+/* ── Resalte del botón "terminar de ajustar la rejilla" ──────────────────────
+   Al tocar un mecate CON el ajuste de rejilla activo, ese toque ya no pinta
+   —lo toma el gesto de girar—, y antes no se decía por qué (reportado: "no
+   es intuitivo que hay que darle al check para seguir pintando"). Junto al
+   aviso (PintorMecates.jsx, `avisoInfo`) el BOTÓN entero —no solo el icono de
+   dentro: se probó así primero y no se notaba, reportado como "no se remarca
+   el botón"— saca un anillo de color y pulsa, para que la mirada sepa dónde
+   ir sin tener que leer el aviso hasta el final.
+
+   El anillo se queda plano entre pulso y pulso (no vuelve a `box-shadow:
+   none`): un botón que "respira" con color se lee como señalado; uno que
+   parpadea del todo a nada y vuelta se lee como un error o una alerta, que
+   no es lo que esto es. */
+@keyframes pintor-control-resalta {
+    0%, 100% { box-shadow: var(--shadow-sm), 0 0 0 2px var(--ion-color-primary, #3880ff); transform: scale(1); }
+    50% { box-shadow: var(--shadow-sm), 0 0 0 5px var(--ion-color-primary, #3880ff); transform: scale(1.1); }
+}
+
+.pintor__control--resalta {
+    animation: pintor-control-resalta 0.6s ease-in-out 3;
+    /* Por si el halo se recorta contra el control vecino de la misma barra. */
+    z-index: 6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pintor__control--resalta {
+        animation: none;
+        box-shadow: var(--shadow-sm), 0 0 0 3px var(--ion-color-primary, #3880ff);
     }
 }
 

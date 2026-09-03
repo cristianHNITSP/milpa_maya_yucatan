@@ -3,12 +3,15 @@ import {
     IonLabel, IonIcon, IonChip, IonSpinner, IonSkeletonText, useIonActionSheet,
 } from '@ionic/react';
 import {
-    closeCircleOutline, closeOutline, informationCircleOutline, cubeOutline, imageOutline, gridOutline,
+    closeCircleOutline, closeOutline, informationCircleOutline, checkmarkCircleOutline,
+    cubeOutline, imageOutline, gridOutline,
     waterOutline, sunnyOutline, swapVerticalOutline, swapHorizontalOutline, appsOutline,
-    arrowUndoOutline, arrowRedoOutline,
+    arrowUndoOutline, arrowRedoOutline, compassOutline, syncOutline, shuffleOutline,
 } from 'ionicons/icons';
+import maplibregl from 'maplibre-gl';
 import { BASE_LAYERS } from './mapBaseLayers';
 import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
+import { avisoInfo } from '../utils/avisos';
 import {
     celdasMecate, claveDeCelda, segmentosRejilla, microceldasBorde, hojasVisibles, subdividirCelda,
     PRESETS_PARTICION,
@@ -18,7 +21,9 @@ import {
     cultivoPorNombre,
 } from '../utils/cultivos';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
-import { areaPoligonoM2, MECATE_M2, distanciaM } from '../utils/mecates';
+import {
+    areaPoligonoM2, MECATE_M2, distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng, anguloDominante,
+} from '../utils/mecates';
 import { pointInRing } from '../utils/geo';
 import './PintorMecates.css';
 
@@ -96,8 +101,37 @@ const PintorMecates = ({
     // flotante de cada cultivo. `null` = no enseñar ninguno.
     riegoPorCultivo = null,
     metodoParcelaId = null,
+    // Giro de la rejilla en radianes (rejilla_meta.angulo, puesto al
+    // "Rotar el trazo" en MapPage.jsx) — 0 por defecto, retrocompatible
+    // con toda parcela existente. Ver `fabricarConversion` en
+    // utils/rejillaMecates.js: la clave de cada celda sigue significando
+    // lo mismo de siempre, es puramente geométrico.
+    angulo = 0,
+    // Sube un ángulo nuevo cuando se ajusta la rejilla AQUÍ (ver más abajo,
+    // "Ajustar rejilla" de este paso) — quien llama (NuevaParcelaModal.jsx)
+    // lo guarda en el mismo estado que ya alimenta `angulo` arriba, así que
+    // no hace falta ida y vuelta al backend: viaja igual que el resto del
+    // reparto, hasta que se completa el modal y se guarda todo junto.
+    onCambiarAngulo,
 }) => {
     const [presentActionSheet] = useIonActionSheet();
+    // Armado/desarmado independiente del pincel: mientras está activo, un
+    // arrastre gira SOLO el ángulo de la rejilla (ver el efecto de gesto
+    // más abajo) — el pincel se desarma mientras dura, mismo criterio que
+    // ya separa "pintar" de "mover la cámara" en este mismo componente.
+    const [ajustandoRejilla, setAjustandoRejilla] = useState(false);
+    // Mientras se ajusta la rejilla, tocar un mecate ya no lo pinta —lo toma
+    // el gesto de girar (ver el efecto más abajo)—, y antes no se decía por
+    // qué: reportado tal cual, "no es intuitivo que hay que darle al check
+    // para seguir pintando". `ultimoAvisoAjusteRef` guarda CUÁNDO (no un
+    // sí/no de una sola vez): con un simple booleano, la primera vez que se
+    // reportó esto el aviso solo llegó a salir una vez en toda la sesión y
+    // "si lo vuelvo a intentar no sale" — un vencimiento por TIEMPO se
+    // repite solo, sin depender de acertar el momento exacto en que se
+    // entra o se sale del modo. `resaltarConfirmar` señala el botón que hay
+    // que tocar para terminar (ver su JSX, más abajo).
+    const ultimoAvisoAjusteRef = useRef(0);
+    const [resaltarConfirmar, setResaltarConfirmar] = useState(false);
     // Arranca SIN cultivo elegido. Preseleccionar maíz hacía que el primer
     // roce sobre el mapa pintara algo que nadie había pedido, y además quitaba
     // el estado "solo mirar" —que es donde se inspeccionan medidas y se parten
@@ -196,11 +230,11 @@ const PintorMecates = ({
     // pintarse. `hojasVisibles` aplica, además, las expansiones MANUALES
     // ("Expandir" sobre un mecate ya elegido, más abajo): la celda expandida
     // desaparece de la lista y en su lugar aparecen sus 4 hijos.
-    const celdasCompletas = useMemo(() => celdasMecate(vertices, origen), [vertices, origen]);
+    const celdasCompletas = useMemo(() => celdasMecate(vertices, origen, angulo), [vertices, origen, angulo]);
     const clavesCompletas = useMemo(() => new Set(celdasCompletas.map((c) => c.clave)), [celdasCompletas]);
     const microBorde = useMemo(
-        () => microceldasBorde(vertices, origen, clavesCompletas),
-        [vertices, origen, clavesCompletas],
+        () => microceldasBorde(vertices, origen, clavesCompletas, angulo),
+        [vertices, origen, clavesCompletas, angulo],
     );
     const celdasBase = useMemo(() => [...celdasCompletas, ...microBorde], [celdasCompletas, microBorde]);
     const celdasParcela = useMemo(
@@ -251,7 +285,7 @@ const PintorMecates = ({
         c.esquinas.map((v, i) => [v, c.esquinas[(i + 1) % c.esquinas.length]])
     )), [candidatosChicos]);
     const rejilla = useMemo(() => {
-        const base = segmentosRejilla(vertices, origen);
+        const base = segmentosRejilla(vertices, origen, angulo);
         // `segmentosRejilla` solo conoce la rejilla de 20×20: barre múltiplos
         // del lado del mecate. Un cuadro PARTIDO no está en esa rejilla, así
         // que sus divisiones no se dibujaban — se partía en cuatro y en
@@ -278,7 +312,7 @@ const PintorMecates = ({
             .filter((c) => c.clave.includes(':'))
             .flatMap((c) => c.esquinas.map((punto, i) => [punto, c.esquinas[(i + 1) % c.esquinas.length]]));
         return [...base, ...segmentosMicro, ...partidos];
-    }, [vertices, origen, celdasParcela, segmentosMicro]);
+    }, [vertices, origen, angulo, celdasParcela, segmentosMicro]);
 
     const grupos = useMemo(() => gruposDeCultivo(celdas), [celdas]);
     const sinUsar = contarSinUsar(celdas);
@@ -490,14 +524,14 @@ const PintorMecates = ({
         const rect = mapa.getCanvas().getBoundingClientRect();
         const lngLat = mapa.unproject([clienteX - rect.left, clienteY - rect.top]);
         const punto = [lngLat.lng, lngLat.lat];
-        const clave = claveDeCelda(punto, origen);
+        const clave = claveDeCelda(punto, origen, angulo);
         if (clavesValidas.has(clave)) return clave;
         // Rejilla partida: se busca por punto-en-polígono SOLO entre los
         // micromecates, nunca entre los 2500 posibles — a 60 fps mientras se
         // arrastra esto tiene que seguir siendo barato.
         const chica = candidatosChicosRef.current.find((c) => pointInRing(punto[0], punto[1], c.esquinas));
         return chica ? chica.clave : null;
-    }, [mapa, origen, clavesValidas]);
+    }, [mapa, origen, angulo, clavesValidas]);
 
     // ── El cursor dice qué hará el siguiente gesto ──────────────────────────
     //
@@ -678,7 +712,12 @@ const PintorMecates = ({
     }, []);
 
     useEffect(() => {
-        if (!mapa) return;
+        // Mientras se ajusta la rejilla, este gesto entero (pintar/mover
+        // cámara/rueda) se apaga — el otro efecto, más abajo, toma el
+        // lienzo para girar el ángulo en su lugar. Son mutuamente
+        // excluyentes por completo, no solo "sin pincel": aquí no hace
+        // falta ni siquiera montar los manejadores.
+        if (!mapa || ajustandoRejilla) return;
         const lienzo = mapa.getCanvas();
         // Milisegundos sostenido sin moverse para pasar a "mover", y píxeles
         // de margen antes de decidir que fue un arrastre franco (pintar) y
@@ -958,7 +997,123 @@ const PintorMecates = ({
             window.removeEventListener('pointerup', alSubir, true);
             window.removeEventListener('pointercancel', alSubir, true);
         };
-    }, [mapa, celdaEnPunto]);
+    }, [mapa, celdaEnPunto, ajustandoRejilla]);
+
+    // ── Ajustar SOLO la rejilla, sin mover el contorno ───────────────────────
+    //
+    // Mismo mecanismo que "Ajustar rejilla" en pages/MapPage.jsx (mismo
+    // cálculo de ángulo por `atan2`, mismo chip de grados) — la diferencia
+    // es que ahí escribe `anguloRejillaTrazo`, aquí sube el cambio con
+    // `onCambiarAngulo` a NuevaParcelaModal.jsx, que es quien de verdad
+    // posee `angulo` en este paso.
+    const anguloRef = useRef(angulo);
+    useEffect(() => { anguloRef.current = angulo; }, [angulo]);
+    useEffect(() => {
+        if (!mapa || !ajustandoRejilla) return undefined;
+        const lienzo = mapa.getCanvas();
+        mapa.dragPan.disable();
+
+        const anguloDe = ([lng, lat], [lngC, latC], mLng, mLat) =>
+            Math.atan2((lat - latC) * mLat, (lng - lngC) * mLng);
+
+        let chip = null;
+        const quitarChip = () => {
+            if (!chip) return;
+            const actual = chip;
+            chip = null;
+            actual.pastilla.classList.remove('vertice-rotulo--entra');
+            actual.pastilla.classList.add('rejilla-angulo--sale');
+            setTimeout(() => actual.marcador.remove(), 220);
+        };
+        const crearChip = () => {
+            quitarChip();
+            const el = document.createElement('div');
+            el.className = 'vertice-rotulo-ancla';
+            const pastilla = document.createElement('div');
+            pastilla.className = 'vertice-rotulo rejilla-angulo vertice-rotulo--entra';
+            el.appendChild(pastilla);
+            const numero = document.createElement('span');
+            numero.className = 'vertice-rotulo__n';
+            pastilla.appendChild(numero);
+            const marcador = new maplibregl.Marker({
+                element: el, anchor: 'bottom',
+                // Mismo ajuste que en MapPage.jsx: más arriba para no
+                // quedar pegado justo sobre el vértice.
+                offset: [0, -52],
+                opacityWhenCovered: '1', pitchAlignment: 'viewport',
+            }).setLngLat(vertices[0]).addTo(mapa);
+            chip = { marcador, pastilla, numero };
+        };
+        const actualizarChip = (anguloRad) => {
+            if (!chip) return;
+            // Normalizado a [0, 360) — ver el mismo ajuste en MapPage.jsx.
+            const grados = Math.round((((anguloRad * 180) / Math.PI) % 360 + 360) % 360);
+            chip.numero.textContent = `${grados}°`;
+        };
+
+        let gesto = null; // { pointerId, centro, mLng, mLat, anguloInicio, anguloBase }
+        const alBajar = (ev) => {
+            if (gesto) return;
+            const rect = lienzo.getBoundingClientRect();
+            const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
+            if (!pointInRing(lng, lat, vertices)) return;
+            // Ver el porqué junto a `ultimoAvisoAjusteRef`, arriba. 5 s: ni
+            // en cada toque de una misma sesión de arrastre (sería spam),
+            // ni una única vez en toda la pantalla (que fue lo reportado).
+            const AVISO_COOLDOWN_MS = 5000;
+            if (Date.now() - ultimoAvisoAjusteRef.current > AVISO_COOLDOWN_MS) {
+                ultimoAvisoAjusteRef.current = Date.now();
+                avisoInfo('Termina de ajustar la rejilla para poder seguir pintando.');
+                setResaltarConfirmar(true);
+                setTimeout(() => setResaltarConfirmar(false), 1800);
+            }
+            lienzo.setPointerCapture?.(ev.pointerId);
+            gestoActivoRef.current = true;
+            const centro = centroDe(vertices);
+            const mLat = metrosPorGradoLat(centro[1]);
+            const mLng = metrosPorGradoLng(centro[1]);
+            gesto = {
+                pointerId: ev.pointerId,
+                centro, mLng, mLat,
+                anguloInicio: anguloDe([lng, lat], centro, mLng, mLat),
+                anguloBase: anguloRef.current,
+            };
+            crearChip();
+            actualizarChip(gesto.anguloBase);
+            ev.preventDefault();
+        };
+        const alMover = (ev) => {
+            if (!gesto || ev.pointerId !== gesto.pointerId) return;
+            const rect = lienzo.getBoundingClientRect();
+            const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
+            const anguloActual = anguloDe([lng, lat], gesto.centro, gesto.mLng, gesto.mLat);
+            const anguloNuevo = gesto.anguloBase + (anguloActual - gesto.anguloInicio);
+            onCambiarAngulo?.(anguloNuevo);
+            actualizarChip(anguloNuevo);
+        };
+        const alSoltar = (ev) => {
+            if (!gesto || ev.pointerId !== gesto.pointerId) return;
+            lienzo.releasePointerCapture?.(ev.pointerId);
+            gesto = null;
+            gestoActivoRef.current = false;
+            quitarChip();
+        };
+
+        lienzo.addEventListener('pointerdown', alBajar);
+        lienzo.addEventListener('pointermove', alMover);
+        window.addEventListener('pointerup', alSoltar, true);
+        window.addEventListener('pointercancel', alSoltar, true);
+
+        return () => {
+            mapa.dragPan.enable();
+            lienzo.removeEventListener('pointerdown', alBajar);
+            lienzo.removeEventListener('pointermove', alMover);
+            window.removeEventListener('pointerup', alSoltar, true);
+            window.removeEventListener('pointercancel', alSoltar, true);
+            gestoActivoRef.current = false;
+            quitarChip();
+        };
+    }, [mapa, ajustandoRejilla, vertices, onCambiarAngulo]);
 
     // ── Remedir al cambiar de tamaño ────────────────────────────────────────
     //
@@ -1345,6 +1500,46 @@ const PintorMecates = ({
                         >
                             <IonIcon icon={arrowRedoOutline} aria-hidden="true" />
                         </button>
+                        {/* Ajustar SOLO el ángulo de la rejilla, sin mover el
+                            contorno — mismo control que en el trazado
+                            (pages/MapPage.jsx/TrazadoPanel.jsx), disponible
+                            AQUÍ TAMBIÉN por si el ajuste de allá no bastó
+                            para una parcela más irregular: acá ya se ven
+                            los mecates reales que genera cada ángulo. */}
+                        <button
+                            type="button"
+                            className={'pintor__control pintor__control--capa'
+                                + (resaltarConfirmar ? ' pintor__control--resalta' : '')}
+                            aria-pressed={ajustandoRejilla}
+                            aria-label={ajustandoRejilla ? 'Listo, terminar de ajustar la rejilla' : 'Ajustar rejilla'}
+                            onClick={() => {
+                                setPincel(null);
+                                setAjustandoRejilla((a) => !a);
+                            }}
+                        >
+                            <IonIcon icon={ajustandoRejilla ? checkmarkCircleOutline : compassOutline} aria-hidden="true" />
+                        </button>
+                        {ajustandoRejilla && (
+                            <button
+                                type="button"
+                                className="pintor__control pintor__control--capa"
+                                aria-label="Ajuste automático de la rejilla"
+                                onClick={() => onCambiarAngulo?.(anguloDominante(vertices))}
+                            >
+                                <IonIcon icon={syncOutline} aria-hidden="true" />
+                            </button>
+                        )}
+                        {ajustandoRejilla && (
+                            <button
+                                type="button"
+                                className="pintor__control pintor__control--capa"
+                                aria-label="Ángulo aleatorio (experimental)"
+                                title="Experimental: prueba un ángulo al azar"
+                                onClick={() => onCambiarAngulo?.(Math.random() * (Math.PI / 2))}
+                            >
+                                <IonIcon icon={shuffleOutline} aria-hidden="true" />
+                            </button>
+                        )}
                     </div>
                 )}
 
@@ -1458,14 +1653,31 @@ const PintorMecates = ({
                 `IonChip color="warning"` en vez de texto suelto: color e
                 icono reales de estado, no un tono gris que hay que leer con
                 atención para notar que importa. */}
-            {(sinAsignar > 0 || (grupos.length === 0 && sinUsar === 0)) && (
+            {/* SIEMPRE hay un aviso de estado, nunca silencio: antes, en
+                cuanto se terminaba de repartir, este bloque desaparecía sin
+                dejar nada en su lugar — y "no sale ningún aviso" se leía
+                igual tanto si de verdad ya estaba todo repartido como si
+                algo se había quedado a medias sin que se notara. Reportado
+                tal cual: "ya no veo feedback si reparti correctamente
+                todos los cultivos o si hay algunos sin repartir". Ahora el
+                caso COMPLETO también dice algo, en verde, en vez de dejar
+                que la ausencia del aviso haga de confirmación. */}
+            {grupos.length === 0 && sinUsar === 0 ? (
                 <IonChip color="warning" className="pintor__aviso">
                     <IonIcon icon={informationCircleOutline} aria-hidden="true" />
                     <IonLabel>
-                        {grupos.length === 0 && sinUsar === 0
-                            ? 'Elige un cultivo abajo y toca o arrastra sobre los cuadros para pintarlo'
-                            : `Faltan ${sinAsignar} mecates por repartir`}
+                        Elige un cultivo abajo y toca o arrastra sobre los cuadros para pintarlo
                     </IonLabel>
+                </IonChip>
+            ) : sinAsignar > 0 ? (
+                <IonChip color="warning" className="pintor__aviso">
+                    <IonIcon icon={informationCircleOutline} aria-hidden="true" />
+                    <IonLabel>{`Faltan ${sinAsignar} mecates por repartir`}</IonLabel>
+                </IonChip>
+            ) : (
+                <IonChip color="success" className="pintor__aviso">
+                    <IonIcon icon={checkmarkCircleOutline} aria-hidden="true" />
+                    <IonLabel>Ya repartiste todos los mecates de tu parcela</IonLabel>
                 </IonChip>
             )}
 

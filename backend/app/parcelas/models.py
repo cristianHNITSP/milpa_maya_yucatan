@@ -242,6 +242,11 @@ class Parcela(db.Model):
     # banda de un sistema que no existe, pero sí sabe si su tierra encharca.
     textura_suelo_id = db.Column(
         db.Integer, db.ForeignKey("parcelas.textura_suelo.id"), nullable=True)
+    # Separación de cintas de RESPALDO, cuando ni el cultivo sugiere una
+    # (`Cultivo.separacion_cintas_sugerida_m`) ni hay medida a mano
+    # (`separacion_cintas_m`, abajo). Mismo criterio que `textura_suelo_id`.
+    separacion_preset_id = db.Column(
+        db.Integer, db.ForeignKey("parcelas.separacion_cinta_preset.id"), nullable=True)
     # ── La conducción de ESTA parcela ───────────────────────────────────
     # Darcy-Weisbach calculaba todas con los mismos 24 m de 2" y una "Te",
     # que son los de la instalación de Valladolid porque es la única
@@ -304,6 +309,7 @@ class Parcela(db.Model):
     cultivo = db.relationship("Cultivo", back_populates="parcelas")
     metodo_riego = db.relationship("MetodoRiego", back_populates="parcelas")
     textura_suelo = db.relationship("TexturaSuelo")
+    separacion_preset = db.relationship("SeparacionCintaPreset")
     estado = db.relationship("Estado", foreign_keys=[estado_id])
     municipio = db.relationship("Municipio", foreign_keys=[municipio_id])
     pozo = db.relationship("Pozo", foreign_keys=[pozo_id])
@@ -372,6 +378,8 @@ class Parcela(db.Model):
             "separacion_cintas_m": _num(self.separacion_cintas_m),
             "ancho_mojado_m": _num(self.ancho_mojado_m),
             "textura_suelo_id": self.textura_suelo_id,
+            "separacion_preset_id": self.separacion_preset_id,
+            "separacion_preset": self.separacion_preset.nombre if self.separacion_preset else None,
             "textura_suelo": self.textura_suelo.nombre if self.textura_suelo else None,
             "longitud_tuberia_m": _num(self.longitud_tuberia_m),
             "diametro_tuberia_pulg": _num(self.diametro_tuberia_pulg),
@@ -541,6 +549,40 @@ class TexturaSuelo(db.Model):
             "nombre": self.nombre,
             "como_se_reconoce": self.como_se_reconoce,
             "ancho_mojado_m": _num(self.ancho_mojado_m),
+        }
+
+
+class SeparacionCintaPreset(db.Model):
+    """De cuánto en cuánto va la cinta de goteo, cuando nadie la midió NI
+    el cultivo trae una sugerida (`Cultivo.separacion_cintas_sugerida_m`).
+
+    Antes ese caso caía siempre a un `0.75` fijo
+    (`parametros.separacion_cintas_defecto_m`), sin ninguna opción — un
+    solo número para cualquier siembra, cualquier textura de suelo.
+    Mismo patrón que `TexturaSuelo`: presets en lenguaje llano, con la
+    opción de medir a mano siempre disponible por encima (ver
+    `RiegoMedidoPanel.jsx`/`ParcelaCultivo.separacion_cintas_m`) — esto
+    es solo el ÚLTIMO respaldo, no una fuente por encima del cultivo o de
+    la medida real.
+    """
+    __tablename__ = "separacion_cinta_preset"
+    __table_args__ = {"schema": "parcelas"}
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(30), unique=True, nullable=False)
+    nombre = db.Column(db.String(80), nullable=False)
+    como_se_reconoce = db.Column(db.String(300), nullable=True)
+    separacion_m = db.Column(db.Numeric(5, 3), nullable=False)
+    orden = db.Column(db.SmallInteger, nullable=False, default=0)
+    activo = db.Column(db.Boolean, nullable=False, default=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "clave": self.clave,
+            "nombre": self.nombre,
+            "como_se_reconoce": self.como_se_reconoce,
+            "separacion_m": _num(self.separacion_m),
         }
 
 

@@ -67,9 +67,17 @@ const MetodoPorCultivoPanel = forwardRef(({
     // Lo guardado, para poder detectar si hubo cambio.
     const guardadoActual = parcela?.overrides_cultivo ?? {};
     const metodoParcelaId = parcela?.metodo_riego_id ?? null;
-    const nombreMetodo = (id) =>
-        metodosRiego.find((m) => m.id === id)?.nombre ?? 'el método de la parcela';
-    const nombreMetodoParcela = nombreMetodo(metodoParcelaId).toLowerCase();
+    // `null` es un caso REAL, no solo "todavía no cargó el catálogo": una
+    // parcela puede no tener método de riego asignado (comprobado contra
+    // la base: 3 de 7 parcelas activas no lo tienen). Antes el respaldo de
+    // `nombreMetodo` era el texto genérico 'el método de la parcela', así
+    // que sin id terminaba mostrando "El mismo de la parcela: el método de
+    // la parcela" — una frase que se explica a sí misma con la misma
+    // frase. Reportado tal cual, con la opción del selector.
+    const nombreMetodo = (id) => metodosRiego.find((m) => m.id === id)?.nombre ?? null;
+    const nombreMetodoParcela = metodoParcelaId != null
+        ? nombreMetodo(metodoParcelaId)?.toLowerCase() ?? null
+        : null;
 
     useEffect(() => {
         const inicial = {};
@@ -93,7 +101,24 @@ const MetodoPorCultivoPanel = forwardRef(({
         return (porCultivo[String(c.cultivo_id)] ?? null) !== antes;
     });
 
+    // Sin fallback a la parcela: solo lo que cada cultivo trae puesto.
+    // `null` (sin elegir todavía) no cuenta como "un método más" — se
+    // descarta, no inflaría `esMixta` con algo que no es real.
+    const usados = new Set(
+        cultivos.map((c) => porCultivo[String(c.cultivo_id)] ?? null).filter((v) => v != null),
+    );
+    const esMixta = usados.size > 1;
+    const faltanPorElegir = cultivos.some((c) => (porCultivo[String(c.cultivo_id)] ?? null) == null);
+
     const guardar = async () => {
+        // Sin fallback a la parcela ya no hay "lo que no se elige, se
+        // hereda" — guardar un cultivo sin método dejaría el mismo hueco
+        // que antes se llenaba solo, y el cálculo lo rechazaría después
+        // con un error menos claro que este. Mejor pararlo aquí.
+        if (faltanPorElegir) {
+            avisoError('Falta elegir el método de riego de algún cultivo.');
+            return;
+        }
         setGuardando(true);
         try {
             const idNumerico = Number(String(parcela.id).split('-').pop());
@@ -124,10 +149,6 @@ const MetodoPorCultivoPanel = forwardRef(({
         }
     };
 
-    const usados = new Set(cultivos.map(
-        (c) => porCultivo[String(c.cultivo_id)] ?? metodoParcelaId));
-    const esMixta = usados.size > 1;
-
     const bloqueado = asentado && !abierto;
 
     // El estado vacío va DESPUÉS de los hooks: salir antes deja de llamarlos
@@ -137,19 +158,32 @@ const MetodoPorCultivoPanel = forwardRef(({
     // Lo que el pie del modal puede pedirle. Ver RiegoMedidoPanel.
     useImperativeHandle(ref, () => ({
         nombre: 'Riego por cultivo',
-        hayQueGuardar: !bloqueado && hayCambio,
+        // `|| faltanPorElegir`: un cultivo recién pintado, sin elegir
+        // todavía, no aparece como "cambio" en `hayCambio` (null contra
+        // null no difiere) — sin esto el pie saltaba directo a "Calcular"
+        // en vez de pedir primero "Guardar los cambios", y el cultivo se
+        // quedaba sin método sin que nadie lo notara hasta que el cálculo
+        // (o el guardado de OTRO panel, con reemplazo total) lo dejara
+        // fuera. Reportado tal cual: "seleccioné dos cultivos [...] llegó
+        // el de maíz, pero no el del frijol".
+        hayQueGuardar: !bloqueado && (hayCambio || faltanPorElegir),
         guardar,
-    }), [bloqueado, hayCambio, porCultivo]);
+    }), [bloqueado, hayCambio, faltanPorElegir, porCultivo]);
+
+    // Nombre para mostrar de un método por id, con un texto honesto (no
+    // uno que se cite a sí mismo) cuando no hay ninguno que resolver —
+    // pasa de verdad: 3 de 7 parcelas activas no tienen `metodo_riego_id`.
+    const nombreOSinDefinir = (id) => (id == null ? null : nombreMetodo(id)?.toLowerCase())
+        ?? 'sin método definido';
 
     // Lo decidido, en una frase. Bloquear un campo sin decir qué valor tiene
     // dentro solo estorba: hay que poder leerlo sin desbloquear nada.
-    const resumenElegido = esMixta
+    const resumenElegido = (esMixta || faltanPorElegir)
         ? cultivos
             .map((c) => `${c.nombre}: `
-                + nombreMetodo(porCultivo[String(c.cultivo_id)] ?? metodoParcelaId)
-                    .toLowerCase())
+                + nombreOSinDefinir(porCultivo[String(c.cultivo_id)] ?? null))
             .join('. ')
-        : `Todo por ${nombreMetodoParcela}`;
+        : `Todo por ${nombreOSinDefinir([...usados][0] ?? null)}`;
 
     // falta para poder usarlo. Se queda, y dice qué falta.
     if (!cultivos.length) {
@@ -161,7 +195,12 @@ const MetodoPorCultivoPanel = forwardRef(({
                 <IonItem lines="none">
                     <IonIcon slot="start" icon={waterOutline} color="medium" />
                     <IonLabel className="ion-text-wrap">
-                        <p>Toda la parcela se riega por {nombreMetodoParcela}.</p>
+                        <p>
+                            {nombreMetodoParcela != null
+                                ? `Toda la parcela se riega por ${nombreMetodoParcela}.`
+                                : 'Tu parcela todavía no tiene un método de riego asignado. '
+                                  + 'Edítala para elegir uno.'}
+                        </p>
                         <IonNote>
                             Para regar cada cultivo distinto —por ejemplo el maíz
                             por aspersión y la calabaza por goteo— primero hay
@@ -190,14 +229,13 @@ const MetodoPorCultivoPanel = forwardRef(({
             <IonItem lines="none">
                 <IonLabel className="ion-text-wrap">
                     <IonNote>
-                        Tu parcela se riega por{' '}
-                        <strong>{nombreMetodoParcela}</strong>. Aquí puedes
-                        poner otro método a un cultivo concreto —el maíz por
-                        aspersión y la calabaza por goteo, por ejemplo— sin
-                        dejar de ser un solo sistema: se riega por turnos y
-                        cada turno usa un método, así que la bomba entrega la
-                        presión que toca en cada uno.
+                        Cada cultivo tiene su propio método de riego, el maíz
+                        por aspersión y la calabaza por goteo, por ejemplo,
+                        sin dejar de ser un solo sistema: se riega por
+                        turnos y cada turno usa un método, así que la bomba
+                        entrega la presión que toca en cada uno.
                         {esMixta && ' Regar por turnos separados tarda más.'}
+                        {faltanPorElegir && ' Falta elegir el método de algún cultivo.'}
                     </IonNote>
                 </IonLabel>
             </IonItem>
@@ -219,6 +257,13 @@ const MetodoPorCultivoPanel = forwardRef(({
 
             {cultivos.map((c) => {
                 const clave = String(c.cultivo_id);
+                // Ya no hay "heredar de la parcela": un método de riego no
+                // está atado a la parcela, cada cultivo trae el suyo desde
+                // que se pinta. Reportado tal cual: "no hay un método base
+                // por parcela [...] un método de riego no está asociado a
+                // una parcela". `null` aquí es SIN ELEGIR TODAVÍA, no un
+                // valor válido — por eso no aparece como opción en la
+                // lista, y `guardar()` bloquea si se queda así.
                 const elegido = porCultivo[clave] ?? null;
                 return (
                     <IonItem key={clave}>
@@ -227,16 +272,7 @@ const MetodoPorCultivoPanel = forwardRef(({
                             label={c.nombre}
                             labelPlacement="stacked"
                             disabled={bloqueado}
-                            /* El valor nulo NO es "sin riego": es "el mismo
-                               que el resto de la parcela".
-
-                               Decía "Como la parcela (Goteo)", y así no se
-                               entiende: parece que "la parcela" sea una
-                               opción más y el paréntesis, una aclaración de
-                               qué es. Se dice entero — "El mismo de la
-                               parcela: goteo" — que es una frase, no una
-                               etiqueta con una nota al margen. */
-                            placeholder={`El mismo de la parcela: ${nombreMetodoParcela}`}
+                            placeholder="Elige un método para este cultivo"
                             cancelText="Cancelar"
                             okText="Aceptar"
                             value={elegido}
@@ -244,9 +280,6 @@ const MetodoPorCultivoPanel = forwardRef(({
                                 ...p, [clave]: e.detail.value,
                             }))}
                         >
-                            <IonSelectOption value={null}>
-                                El mismo de la parcela: {nombreMetodoParcela}
-                            </IonSelectOption>
                             {metodosRiego.map((m) => (
                                 <IonSelectOption key={m.id} value={m.id}>
                                     {m.nombre}

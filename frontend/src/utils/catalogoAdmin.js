@@ -223,17 +223,112 @@ export async function restaurarVersion(recurso, productoId, version) {
 /** `estado` por defecto 'pendiente' — es lo único que de verdad hace falta
  *  revisar; 'aprobado'/'descartado' quedan disponibles para auditar qué se
  *  decidió antes. */
-export async function listarCandidatos({ estado = 'pendiente', tipoProducto = null, pagina = 1 } = {}) {
+export async function listarCandidatos({
+    estado = 'pendiente', tipoProducto = null, enPeninsula = false, completo = false,
+    masDeUnaTienda = false, pagina = 1,
+} = {}) {
     const params = new URLSearchParams({ estado, pagina });
     if (tipoProducto) params.set('tipo_producto', tipoProducto);
+    if (enPeninsula) params.set('en_peninsula', '1');
+    // Filtrado en el SERVIDOR, no recortando en memoria lo que ya se
+    // había cargado — con paginado de 10 en 10, filtrar del lado del
+    // cliente solo ve los diez de la página actual. Reportado tal cual:
+    // "el filtrado es a nivel frontend y no backend [...] páginas de 10
+    // en 10 los resultados filtrados".
+    if (completo) params.set('completo', '1');
+    if (masDeUnaTienda) params.set('mas_de_una_tienda', '1');
     const { candidatos, meta } = await apiFetch(`/api/catalogo/candidatos?${params}`);
     return { candidatos, meta };
+}
+
+/**
+ * Completa un candidato PENDIENTE a mano —un enlace que el técnico
+ * encontró y el bot no, o corregir marca/modelo/precio— sin aprobarlo ni
+ * descartarlo. `cambios` es lo que de verdad cambió, no el candidato
+ * entero (PATCH real). Reportado: "los candidatos no pueden modificarse
+ * ahí mismo [...] se guarda y ya luego se pasa para aprobarlos".
+ */
+export async function editarCandidato(id, cambios) {
+    return apiFetch(`/api/catalogo/candidatos/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(cambios),
+    });
 }
 
 export async function descartarCandidato(id, nota = '') {
     return apiFetch(`/api/catalogo/candidatos/${id}/descartar`, {
         method: 'POST',
         body: JSON.stringify({ nota }),
+    });
+}
+
+/** Descarte de VARIOS candidatos de una sola vez — misma mecánica que
+ *  `eliminarVariosCatalogo`: una petición, el backend corre la baja fila
+ *  por fila y dice cuáles sí y cuáles no. Ver `utils/accionMasiva.js`. */
+export async function descartarVariosCandidatos(ids, nota = '') {
+    return apiFetch('/api/catalogo/candidatos/descartar-varios', {
+        method: 'POST',
+        body: JSON.stringify({ ids, nota }),
+    });
+}
+
+/**
+ * "Buscar más tiendas" A DEMANDA para ESTE candidato puntual — no esperar
+ * a que el barrido mensual lo vuelva a encontrar por casualidad.
+ * Reportado tal cual: "no insiste en buscar más links de un mismo
+ * producto". Es una búsqueda real (segundos, no instantánea) — devuelve
+ * cuántas fuentes nuevas encontró.
+ */
+export async function buscarMasTiendasCandidato(id) {
+    return apiFetch(`/api/catalogo/candidatos/${id}/buscar-mas-tiendas`, { method: 'POST' });
+}
+
+/**
+ * Mismo botón, para un producto YA aprobado del catálogo real — busca
+ * más tiendas en la web abierta (no solo la lista fija de `tiendas.py`) y
+ * los hallazgos entran como candidatos nuevos para revisión, ligados a
+ * este producto. `recurso` en plural ('bombas'/'paneles'/'controladores'/
+ * 'tuberias'), mismo que el resto de esta API.
+ */
+export async function buscarMasTiendasProducto(recurso, id) {
+    return apiFetch(`/api/catalogo/${recurso}/${id}/buscar-mas-tiendas`, { method: 'POST' });
+}
+
+/**
+ * Historial de eventos de un candidato, paginado de 10 en 10 por
+ * defecto — cuándo se marcó vivo/muerto, se agregó una fuente, se
+ * detectó un descuento, se editó a mano, etc. Reportado tal cual:
+ * "estaría cool tenerlos y organizarlo, nuevamente paginado de 10 en 10
+ * para estas actualizaciones con fecha".
+ */
+export async function historialCandidato(id, pagina = 1) {
+    return apiFetch(`/api/catalogo/candidatos/${id}/historial?pagina=${pagina}`);
+}
+
+// ── Enlaces de un candidato (fuentes_adicionales) ───────────────────────────
+//
+// Mismo ciclo reversible que las tiendas del catálogo real (ver
+// `eliminarEnlace`/`restaurarEnlace`/`eliminarEnlacePermanente` más arriba),
+// pero sobre la lista JSONB del candidato — no hay una tabla EnlaceProducto
+// mientras el candidato no se aprueba. El enlace de ORIGEN (el que trajo la
+// búsqueda automática, en `candidato.url`) no pasa por aquí: es la identidad
+// del candidato, no una fuente de la lista.
+
+export async function eliminarFuenteCandidato(candidatoId, fuenteId) {
+    return apiFetch(`/api/catalogo/candidatos/${candidatoId}/enlaces/${fuenteId}/eliminar`, {
+        method: 'POST',
+    });
+}
+
+export async function restaurarFuenteCandidato(candidatoId, fuenteId) {
+    return apiFetch(`/api/catalogo/candidatos/${candidatoId}/enlaces/${fuenteId}/restaurar`, {
+        method: 'POST',
+    });
+}
+
+export async function eliminarFuenteCandidatoPermanente(candidatoId, fuenteId) {
+    return apiFetch(`/api/catalogo/candidatos/${candidatoId}/enlaces/${fuenteId}/permanente`, {
+        method: 'DELETE',
     });
 }
 

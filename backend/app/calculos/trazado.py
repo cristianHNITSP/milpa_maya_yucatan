@@ -35,7 +35,8 @@ from __future__ import annotations
 
 import math
 
-from shapely.geometry import LineString, MultiPolygon, Point, box, mapping
+from shapely import affinity
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box, mapping
 from shapely.ops import unary_union
 
 from app import db
@@ -72,11 +73,25 @@ def _union_por_cultivo(parcela_id: int) -> dict[int, object]:
     return {f.cultivo_id: wkb.loads(bytes(f.geom)) for f in filas if f.geom}
 
 
-def _lineas_de_cinta(superficie, separacion_m: float, lat: float) -> list:
-    """Cintas paralelas cada `separacion_m`, recortadas a la superficie."""
+def _lineas_de_cinta(superficie, separacion_m: float, lat: float,
+                     angulo: float = 0.0) -> list:
+    """Cintas paralelas cada `separacion_m`, recortadas a la superficie.
+
+    `angulo` (radianes) es el giro de la rejilla — "Rotar el trazo" en el
+    frontend (ver utils/rejillaMecates.js::fabricarConversion). Con la
+    rejilla girada, "paralelo a los mecates" deja de ser "latitud
+    constante" — así que, en vez de reescribir el barrido, se rota la
+    superficie al marco SIN GIRAR (mismo truco que el frontend: deshacer
+    el giro al entrar, aplicarlo de vuelta a la salida), se barre exacto
+    como siempre, y las líneas resultantes se rotan de vuelta al final.
+    `angulo=0` (el caso de siempre) no rota nada.
+    """
     m_lat, _ = metros_por_grado(lat)
     paso = separacion_m / m_lat
-    minx, miny, maxx, maxy = superficie.bounds
+    pivote = superficie.centroid
+    plano = (affinity.rotate(superficie, -angulo, origin=pivote, use_radians=True)
+              if angulo else superficie)
+    minx, miny, maxx, maxy = plano.bounds
     if paso <= 0 or maxy <= miny:
         return []
 
@@ -85,15 +100,24 @@ def _lineas_de_cinta(superficie, separacion_m: float, lat: float) -> list:
     # límite regaría medio ancho fuera de la parcela.
     y = miny + paso / 2.0
     while y < maxy:
-        corte = LineString([(minx - paso, y), (maxx + paso, y)]).intersection(superficie)
+        corte = LineString([(minx - paso, y), (maxx + paso, y)]).intersection(plano)
         if not corte.is_empty:
             lineas.append(corte)
         y += paso
+    if angulo:
+        lineas = [affinity.rotate(l, angulo, origin=pivote, use_radians=True) for l in lineas]
     return lineas
 
 
-def _puntos_de_aspersor(superficie, marco_m: float, lat: float) -> list:
+def _puntos_de_aspersor(superficie, marco_m: float, lat: float,
+                        angulo: float = 0.0) -> list:
     """Aspersores en marco cuadrado, pieza por pieza.
+
+    `angulo` (radianes): mismo giro de rejilla y mismo truco de
+    rotar-al-entrar/rotar-al-salir que `_lineas_de_cinta` — el marco
+    cuadrado tiene que quedar alineado con los LADOS de cada mecate, no
+    con la latitud, en cuanto la rejilla está girada. `angulo=0` no rota
+    nada.
 
     ── Por qué cada PIEZA por separado ─────────────────────────────────
 
@@ -123,8 +147,12 @@ def _puntos_de_aspersor(superficie, marco_m: float, lat: float) -> list:
     if paso_x <= 0 or paso_y <= 0:
         return []
 
+    pivote = superficie.centroid
+    plano = (affinity.rotate(superficie, -angulo, origin=pivote, use_radians=True)
+              if angulo else superficie)
+
     puntos = []
-    partes = getattr(superficie, "geoms", None) or [superficie]
+    partes = getattr(plano, "geoms", None) or [plano]
     for parte in partes:
         if parte.is_empty:
             continue
@@ -169,6 +197,8 @@ def _puntos_de_aspersor(superficie, marco_m: float, lat: float) -> list:
                 continue
         puntos.extend(de_la_pieza)
 
+    if angulo:
+        puntos = [affinity.rotate(p, angulo, origin=pivote, use_radians=True) for p in puntos]
     return puntos
 
 
@@ -212,6 +242,13 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
     if lat is None:
         return None
 
+    # Giro de la rejilla ("Rotar el trazo" en el frontend, ver
+    # utils/rejillaMecates.js) — sin esto, cintas y aspersores se trazaban
+    # a latitud constante sin importar cómo estuviera girada la rejilla de
+    # verdad, cruzando los mecates en diagonal (ver `_lineas_de_cinta`/
+    # `_puntos_de_aspersor`).
+    angulo = float((parcela.rejilla_meta or {}).get("angulo") or 0.0)
+
     nombres = {c.cultivo_id: c.nombre for c in reparto}
     overrides = {c.cultivo_id: c.separacion_cintas_m for c in reparto}
     piezas: list[tuple] = []           # (cultivo_id, geometría, tipo)
@@ -245,7 +282,7 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
                 or separacion_parcela_m
             if not sep:
                 continue
-            for linea in _lineas_de_cinta(superficie, float(sep), lat):
+            for linea in _lineas_de_cinta(superficie, float(sep), lat, angulo):
                 piezas.append((cultivo_id, linea, "cinta"))
             # Cada cinta entrega su caudal por metro; el sector se corta por
             # longitud, no por número de líneas.
@@ -255,7 +292,7 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
             marco = float(parte.get("marco_m") or 0)
             if marco <= 0:
                 continue
-            for punto in _puntos_de_aspersor(superficie, marco, lat):
+            for punto in _puntos_de_aspersor(superficie, marco, lat, angulo):
                 piezas.append((cultivo_id, punto, "aspersor"))
             caudal_por_pieza["aspersor"] = (
                 float(parte.get("caudal_emisor_lph") or 0) / 1000.0)
@@ -389,33 +426,64 @@ def _punto_de_entrada(parcela, lng: float, lat: float):
 def _direccion_hacia_fuera(parcela, lng: float, lat: float):
     """Hacia dónde se aleja del terreno, desde un punto de su borde.
 
-    Un vector unitario que apunta del centroide al punto: siguiéndolo se sale
-    de la parcela. Sirve para plantar el equipo FUERA, que es donde va.
+    Un vector unitario PERPENDICULAR A LA ARISTA del polígono más cercana
+    al punto, apuntando afuera — el equipo queda pegado al lado del
+    terreno más próximo, en escuadra con ÉL (no con el norte). Antes era
+    la dirección centro→punto redondeada al múltiplo de 45° más cercano,
+    que sí salía en un ángulo "limpio" pero sin relación con la forma
+    real de la parcela — para un polígono girado, un múltiplo de 45°
+    tampoco cae pegado a ningún lado suyo. Reportado tal cual: "no
+    debería ser 45 [...] debería ir pegado al polígono".
     """
+    import json
+
     from sqlalchemy import text
+
     fila = db.session.execute(text(
-        "SELECT ST_X(c), ST_Y(c) FROM ("
-        "  SELECT ST_Centroid(geom::geometry) AS c"
-        "    FROM parcelas.parcela WHERE id = :i) q"), {"i": parcela.id}).first()
-    if not fila or fila[0] is None:
+        "SELECT ST_AsGeoJSON(geom::geometry) FROM parcelas.parcela WHERE id = :i"),
+        {"i": parcela.id}).first()
+    if not fila or not fila[0]:
         return 1.0, 0.0
-    # En METROS, no en grados. Normalizar la diferencia de grados tal cual
-    # daba una dirección TORCIDA: un grado de longitud mide menos que uno de
-    # latitud (a la latitud de Yucatán, unos 107 km contra 111), así que el
-    # vector salía inclinado de más hacia el este-oeste. Daba igual mientras
-    # solo se usara para alejarse en línea recta —cualquier dirección hacia
-    # fuera servía—, pero en cuanto hay que trazar una PERPENDICULAR (el
-    # cableado en ángulo recto) una base torcida deja los ángulos abiertos o
-    # cerrados y el dibujo deja de leerse como un plano.
+    try:
+        poligono = Polygon(json.loads(fila[0])["coordinates"][0])
+    except (ValueError, KeyError, IndexError):
+        return 1.0, 0.0
+    borde = poligono.exterior
+    if borde.length < 1e-9:
+        return 1.0, 0.0
+
+    # El punto sobre el borde más cercano al punto dado, y un vecino un
+    # paso más adelante EN EL PROPIO BORDE — la diferencia entre los dos
+    # da la dirección de ESA arista en concreto, sin tener que decidir a
+    # mano en cuál de los N lados del polígono cayó.
+    d = borde.project(Point(lng, lat))
+    paso = min(1e-6, borde.length / 4)  # ~0.1 m; acotado para polígonos diminutos
+    p0 = borde.interpolate(d)
+    p1 = borde.interpolate(min(d + paso, borde.length))
+    if p1.distance(p0) < 1e-12:
+        p1 = borde.interpolate(max(d - paso, 0))
+
+    # A METROS antes de sacar la perpendicular — mezclar grados de
+    # longitud y de latitud tal cual da una base torcida (a la latitud de
+    # Yucatán, un grado de longitud mide menos que uno de latitud), y eso
+    # deja la escuadra abierta o cerrada en vez de recta.
     m_lat, m_lng = metros_por_grado(lat)
     m_lat = m_lat or 111_320.0
-    dx = (lng - float(fila[0])) * m_lng
-    dy = (lat - float(fila[1])) * m_lat
-    largo = math.hypot(dx, dy)
-    # Punto y centroide coincidentes: no hay dirección, se usa el este.
-    if largo < 1e-12:
+    ex = (p1.x - p0.x) * m_lng
+    ey = (p1.y - p0.y) * m_lat
+    largo = math.hypot(ex, ey)
+    if largo < 1e-9:
         return 1.0, 0.0
-    return dx / largo, dy / largo
+
+    # Perpendicular a la arista; de las dos direcciones posibles, la que
+    # se aleja del CENTRO del polígono es "afuera".
+    nx, ny = ey / largo, -ex / largo
+    centro = poligono.centroid
+    hacia_x = (lng - centro.x) * m_lng
+    hacia_y = (lat - centro.y) * m_lat
+    if nx * hacia_x + ny * hacia_y < 0:
+        nx, ny = -nx, -ny
+    return nx, ny
 
 
 def _esquina_para_el_equipo(parcela):
@@ -734,7 +802,13 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
                                                  (a_ent, 0.0),
                                                  (a_ent, b_ent)])},
             "properties": {"tipo": "tuberia",
-                           "etiqueta": "Tubería de la bomba a la parcela"},
+                           "etiqueta": "Tubería de la bomba a la parcela",
+                           # `a_ent`/`b_ent` YA están en metros (se sacaron
+                           # de `dx`/`dy` convertidos arriba) — el largo
+                           # del quiebro es la suma de sus dos tramos
+                           # rectos, sin volver a convertir nada. Para
+                           # mostrarlo sobre la línea en el mapa.
+                           "longitud_m": round(abs(a_ent) + abs(b_ent), 1)},
         })
 
     # ── La ZONA del equipo ──────────────────────────────────────────────
