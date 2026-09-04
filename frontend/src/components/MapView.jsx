@@ -38,6 +38,7 @@ import { celdasDeVista, celdaCargada, cargarCelda, negociosAcumulados, enEspera 
 import { esArmazonAncho, onCambioArmazon } from '../utils/armazon';
 import { ENTORNO } from '../utils/entorno';
 import { perf, iniciarPulso } from '../utils/perfLog';
+import { mapaVivo } from '../utils/mapaVivo';
 import { estadoDelPool } from '../utils/arbolesWorkerPool';
 import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 import { distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng } from '../utils/mecates';
@@ -57,6 +58,45 @@ registrarProtocoloRasterColor();
 // consulta SIN exageración, así que este número es solo visual y nunca
 // contamina el dato que ve el usuario.
 const TERRAIN_EXAGGERATION = 1.3;
+
+// ── Exageración según el zoom (opcional) ─────────────────────────────────
+//
+// Yucatán es casi plano salvo el sur (colinas Puuc): al alejar la cámara
+// para ver la región entera, la exageración fija de arriba apenas se nota
+// frente a la escala del encuadre. Al acercarse a una parcela, esa MISMA
+// exageración deforma el terreno bajo la rejilla de mecates —que sí es
+// una medida real y exacta—, y cuanto más cerca, más se nota el desajuste.
+// Pedido explícito: más exageración alejado, a escala real (1×) acercado.
+//
+// ── Por qué son ESCALONES y no una rampa continua ────────────────────────
+// `map.setTerrain()` vuelve a teselar la malla del relieve cada vez que se
+// llama —no es gratis—, y todo lo que se apoya sobre el terreno con
+// `{ exaggerated: true }` (el trazo 3D, los árboles, la lluvia) necesita
+// reconsultar su altura y reposicionarse cuando este número cambia.
+// Ligarlo a CADA fotograma de un pellizco de zoom sería redibujar todo eso
+// muchas veces por segundo —en una GPU débil (el mismo entorno donde ya se
+// vio perderse el contexto WebGL) es precisamente el tipo de carga que lo
+// dispara—, así que el número se recalcula SOLO al SOLTAR el gesto
+// (`zoomend`, nunca en `zoom`) y en pocos tramos fijos, no en una curva.
+// Mismo criterio que ya usa el resto del mapa para todo lo que es caro de
+// repetir (`moveend` para guardar la vista, `sourcedata` con espera para
+// el dosel): recalcular en el punto de control, nunca por fotograma.
+//
+// `EXAGERACION_DINAMICA` en `false` apaga esto entero y deja
+// `TERRAIN_EXAGGERATION` fijo, como estaba antes — el respaldo pedido "por
+// si deja de gustar", un solo booleano que tocar aquí, sin buscar en el
+// resto del archivo.
+const EXAGERACION_DINAMICA = true;
+const TRAMOS_EXAGERACION = [
+    { hastaZoom: 12, exaggeration: 2.0 }, // vista regional/estatal: realzado
+    { hastaZoom: 16, exaggeration: 1.6 }, // el valor de siempre
+    { hastaZoom: Infinity, exaggeration: 1.0 }, // sobre una parcela: a escala real
+];
+const exageracionParaZoom = (zoom) => {
+    if (!EXAGERACION_DINAMICA) return TERRAIN_EXAGGERATION;
+    return (TRAMOS_EXAGERACION.find((t) => zoom < t.hastaZoom) ?? {}).exaggeration
+        ?? TERRAIN_EXAGGERATION;
+};
 
 // Referencia ESTABLE (módulo, no un literal en cada render): el div que
 // lleva `containerRef` monta el mapa real de MapLibre — si este objeto
@@ -97,7 +137,7 @@ const mapColors = () => ({
     // dibuja SOBRE la foto satelital y sobre el tinte verde del dosel, y tiene
     // que leerse encima de los dos. El ámbar es el único de la paleta que
     // contrasta con el verde oscuro de selva y con el claro de milpa.
-    dibujo: token('--map-dibujo', '#e8a33d'),
+    dibujo: token('--map-dibujo', '#2c7da0'),
     dibujoInvalido: token('--ion-color-danger', '#c5271d'),
     // Tercera base ("Ciudad 3D"): paleta propia, ver variables.css.
     ciudadFondo: token('--map-ciudad-fondo', '#ece6d8'),
@@ -1358,21 +1398,11 @@ const cuandoEstiloUsable = (map, fn) => {
  * onReady(map) y onClick(e, map) entregan la instancia del mapa para que
  * el consumidor haga consultas (elevación, etc.) o gestione marcadores.
  */
-/**
- * ¿Sigue vivo el mapa como para tocarle capas?
- *
- * Un mapa al que se le perdió el contexto WebGL —o que ya se destruyó— se queda
- * SIN `style`, y a partir de ahí cualquier `getLayer`/`getSource` lanza
- * "can't access property getLayer, this.style is undefined". El problema es que
- * las limpiezas de los efectos corren JUSTO en ese momento: React desmonta,
- * llama al cleanup, y el cleanup se encuentra un mapa que ya no existe. La
- * excepción sube y se lleva por delante el componente entero — el mapa se
- * quedaba en gris y no se podía entrar.
- *
- * Se mira `style` y no `isStyleLoaded()`: ese método también entra en el estilo
- * y lanza igual. La propiedad simplemente sale `undefined`.
- */
-const mapaVivo = (map) => Boolean(map && map.style);
+// `mapaVivo` (¿sigue el mapa como para tocarle capas tras perder el
+// contexto WebGL?) vive en utils/mapaVivo.js — lo necesitan también
+// MapPage.jsx y CuadriculaPozo.jsx, y una segunda definición aquí es
+// justo el riesgo de que las dos copias se desincronicen. Ver ese
+// archivo para el porqué completo.
 
 /**
  * El punto sobre el BORDE del polígono de la parcela más cercano a
@@ -1758,10 +1788,19 @@ const MapView = ({
     // controles sobre el mismo mapa son dos hubs, y el usuario los ve como lo
     // que son. Enfrente, a la izquierda, va la capa base — así los dos
     // arrancan a la misma altura y no hay ningún hueco que medir a mano.
-    const esquinaDelNav = () => {
-        if (portalDestinoRef.current) return 'top-right';
-        return controles === 'completos' ? 'bottom-right' : 'top-right';
-    };
+    // ── SIEMPRE abajo a la derecha ──────────────────────────────────────
+    //
+    // Antes esta esquina dependía del juego de controles: el mapa grande
+    // abajo y todos los demás (mini-mapa del pintor, "Marca tu pozo", el
+    // mapa del detalle de la parcela) arriba. Arriba es justo donde viven
+    // la regla graduada del paso del pozo y los rótulos de las esquinas del
+    // trazo, así que el hub se les encimaba — reportado con capturas varias
+    // veces, y con razón: "todo debe ir abajo, esquina inferior derecha".
+    //
+    // Se deja UNA sola respuesta en vez de tres casos: la posición del hub
+    // no es una decisión por pantalla, es una convención de la app. Y abajo
+    // queda además en la zona del pulgar (§10.1).
+    const esquinaDelNav = () => 'bottom-right';
 
     // Y la mudanza, cuando el lienzo cambia de casa. `removeControl` +
     // `addControl` sobre la MISMA instancia: MapLibre la desengancha y la
@@ -2110,8 +2149,11 @@ const MapView = ({
                     () => baseLayerRef.current,
                     (value) => onBaseLayerChangeRef.current?.(value),
                 );
-                map.addControl(baseCtrlRef.current,
-                               juegoCompleto ? 'bottom-right' : 'top-left');
+                // Misma esquina que el navegador, por lo mismo: el hub no
+                // se reparte por pantalla. Estaba en `top-left` para el
+                // juego básico y quedaba enfrente de la regla del paso del
+                // pozo.
+                map.addControl(baseCtrlRef.current, 'bottom-right');
             }
             navCtrlRef.current = new maplibregl.NavigationControl({ visualizePitch: true });
             map.addControl(navCtrlRef.current, esquinaDelNav());
@@ -2147,7 +2189,15 @@ const MapView = ({
             }), 'bottom-right');
             if (terrain) {
                 map.addControl(
-                    new maplibregl.TerrainControl({ source: 'terrain', exaggeration: TERRAIN_EXAGGERATION }),
+                    // El valor de este control nativo (el botón de montaña)
+                    // se fija UNA vez, al crearlo — MapLibre no deja
+                    // cambiarlo después. Si el usuario lo apaga y lo
+                    // vuelve a prender con la cámara en otro tramo de
+                    // zoom, queda con este valor hasta el siguiente
+                    // `zoomend`, que lo corrige solo (ver el listener más
+                    // abajo). Se parte del zoom inicial y no del fijo de
+                    // siempre para que el primer prendido ya acierte.
+                    new maplibregl.TerrainControl({ source: 'terrain', exaggeration: exageracionParaZoom(zoom) }),
                     'bottom-right',
                 );
             }
@@ -2312,7 +2362,7 @@ const MapView = ({
             perf(`[perf][montaje] evento 'load'=${(performance.now() - tPerfMontaje).toFixed(1)}ms desde new Map`);
             if (terrain) {
                 const tPerfTerreno = performance.now();
-                map.setTerrain({ source: 'terrain', exaggeration: TERRAIN_EXAGGERATION });
+                map.setTerrain({ source: 'terrain', exaggeration: exageracionParaZoom(map.getZoom()) });
                 perf(`[perf][montaje] setTerrain=${(performance.now() - tPerfTerreno).toFixed(1)}ms`);
             }
             agregarCapasCustom();
@@ -2365,6 +2415,28 @@ const MapView = ({
             // (`hasImage`), así que si ya estaban no hace nada de más.
             registrarIconosPoi(map, mapColors().ciudadPoi, mapColors().ciudadCalle);
             capaTrazadoRef.current = null;
+        });
+
+        // ── Exageración del relieve por tramo de zoom ────────────────────
+        //
+        // Solo en 'zoomend' (el gesto YA terminó), nunca en 'zoom' — ver el
+        // porqué completo junto a `TRAMOS_EXAGERACION`, arriba. Y solo si
+        // el tramo de verdad CAMBIÓ: sin esto, cada `zoomend` dentro del
+        // mismo tramo (p. ej. moverse de zoom 17 a 18, ambos "a escala
+        // real") volvería a llamar `setTerrain` —con su reteselado— para
+        // pedir exactamente el mismo número que ya estaba puesto.
+        // Variable de cierre normal, no un ref de React: esta misma
+        // función de efecto ya se vuelve a montar entera (y con ella este
+        // valor) cada vez que cambia algo de lo que depende crear el mapa,
+        // así que no hace falta más que eso para que el `zoomend` de un
+        // mapa viejo no pise el de uno nuevo.
+        let ultimoTramoAplicado = terrain ? exageracionParaZoom(zoom) : null;
+        map.on('zoomend', () => {
+            if (!terrain || !EXAGERACION_DINAMICA || !mapaVivo(map)) return;
+            const tramo = exageracionParaZoom(map.getZoom());
+            if (tramo === ultimoTramoAplicado) return;
+            ultimoTramoAplicado = tramo;
+            map.setTerrain({ source: 'terrain', exaggeration: tramo });
         });
 
         map.on('click', (e) => onClickRef.current?.(e, map));
@@ -2977,7 +3049,7 @@ const MapView = ({
                     'hillshade-accent-color': c.shade,
                 },
             }, map.getLayer('dosel') ? 'dosel' : undefined);
-            map.setTerrain({ source: 'terrain', exaggeration: TERRAIN_EXAGGERATION });
+            map.setTerrain({ source: 'terrain', exaggeration: exageracionParaZoom(map.getZoom()) });
             // El hillshade se acaba de recrear con el paint por defecto de
             // buildStyle: sin esto, cualquier swap de terreno tiraba el
             // sombreado del modo detallado y el mapa volvía a verse plano.
@@ -3341,6 +3413,22 @@ const MapView = ({
             const fuente = map.getSource('dibujo');
             if (fuente) {
                 fuente.setData(datos);
+                // `setData` marca la fuente como sucia, pero si el mapa está
+                // QUIETO —cámara sin moverse, solo el TRAZO cambiando de
+                // sitio, que es justo lo que pasa arrastrando con "Mover"/
+                // "Rotar el trazo"— MapLibre puede no llegar a repintar ese
+                // cuadro. Mismo fallo, mismo arreglo que ya lleva
+                // `rejilla-mecates` unas líneas más abajo en este archivo
+                // ("parece ser que sí se actualiza, pero cuando muevo el
+                // zoom"): sin esto, con terreno activo el contorno se veía
+                // fluido —lo dibuja la capa 3D propia (trazadoCapa3d.js),
+                // que se repinta sola en cada fotograma de MapLibre— pero
+                // los círculos de vértice y el relleno, que viven en ESTA
+                // fuente GeoJSON, se quedaban rezagados detrás del trazo
+                // real hasta que algo MÁS forzaba un repintado. Reportado
+                // con captura: "todo se mueve fluido menos los vértices y
+                // el área de la geometría".
+                map.triggerRepaint();
             } else {
                 map.addSource('dibujo', { type: 'geojson', data: datos });
                 map.addLayer({
@@ -3503,7 +3591,7 @@ const MapView = ({
                 const listo = capaTrazadoRef.current?.actualizar({
                     vertices: dibujo,
                     cerrado: dibujoCerrado,
-                    color: Number.isNaN(colorHex) ? 0xe8a33d : colorHex,
+                    color: Number.isNaN(colorHex) ? 0x2c7da0 : colorHex,
                     // La rejilla YA calculada por quien nos usa, subdivisiones
                     // incluidas. Si no viene, la capa la calcula sola con la
                     // malla base (ver trazadoCapa3d.js).
@@ -4239,18 +4327,27 @@ const MapView = ({
                 id: 'riego-zona-equipo', type: 'fill', source: 'riego-equipo-src',
                 filter: ['==', ['get', 'tipo'], 'zona_equipo'],
                 paint: {
-                    'fill-color': RIEGO_TINTA,
-                    'fill-opacity': 0.14,
+                    // Terracota (`--map-equipo`) y no el gris metal del
+                    // diagrama: sobre foto satelital el gris y el azul se
+                    // apagan contra el verde de selva y el pardo de milpa,
+                    // y el recinto se perdía — reportado: "se ve un grid
+                    // demasiado pálido [...] en el azul no contrasta, se
+                    // opaca o se pierde con el fondo". Mismo criterio que
+                    // §10 ya fija para el marcador, y el MISMO color que la
+                    // vista previa de CuadriculaPozo.jsx, para que marcar
+                    // el pozo y ver el resultado hablen el mismo idioma.
+                    'fill-color': token('--map-equipo', '#a33c1f'),
+                    'fill-opacity': 0.3,
                 },
             });
             map.addLayer({
                 id: 'riego-zona-equipo-filo', type: 'line', source: 'riego-equipo-src',
                 filter: ['==', ['get', 'tipo'], 'zona_equipo'],
                 paint: {
-                    'line-color': RIEGO_TINTA,
-                    'line-width': 1.6,
+                    'line-color': token('--map-equipo', '#a33c1f'),
+                    'line-width': 2.2,
                     'line-dasharray': [3, 2.5],
-                    'line-opacity': 0.75,
+                    'line-opacity': 0.95,
                 },
             });
 
@@ -4286,9 +4383,12 @@ const MapView = ({
             // centra en el trazo aunque el codo lo quiebre en dos tramos.
             map.addLayer({
                 id: 'riego-tuberia-etiqueta', type: 'symbol', source: 'riego-equipo-src',
-                filter: ['==', ['get', 'tipo'], 'tuberia'],
+                // Del PUNTO `tuberia_total`, no de la línea: la conducción
+                // es una red ramificada (ver `ruta_de_conduccion`), y
+                // `line-center` repetiría el total sobre cada ramal — cuatro
+                // veces "101.5 m" se lee como cuatro tuberías de 101 m.
+                filter: ['==', ['get', 'tipo'], 'tuberia_total'],
                 layout: {
-                    'symbol-placement': 'line-center',
                     'text-field': ['concat', ['get', 'longitud_m'], ' m'],
                     'text-size': 12,
                     'text-font': ['Noto Sans Regular'],

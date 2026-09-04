@@ -123,6 +123,96 @@
     max-width: none;
 }
 
+/* ── Fila con un botón de icono pegado al campo (el ojo de la contraseña) ────
+   `.campo` no es un `IonItem` (ver la cabecera del archivo), así que no hay
+   distribución por `slot` que valga — se arma la fila a mano. Mismo criterio
+   que `.login__campo`/`.login__ojo` de LoginPage.css: el filo de abajo lo
+   lleva la FILA entera, no el input solo, para que el botón se lea cosido al
+   campo y no como un control aparte flotando al lado. */
+.campo__fila {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.campo__fila ion-input {
+    flex: 1;
+    min-width: 0;
+    border-bottom: none;
+}
+
+/* Anulan el filo que `.campo ion-input`/`.has-focus`/`.ion-invalid` ya le
+   ponen al INPUT (arriba, ~línea 96): dentro de `.campo__fila` el filo lo
+   lleva la FILA entera (declarado justo debajo), y sin esto quedaban DOS —
+   uno en el input y otro en la fila — ligeramente desalineados. */
+.campo__fila ion-input.has-focus,
+.campo__fila ion-input.ion-invalid.ion-touched {
+    border-bottom: none;
+}
+
+.campo__fila {
+    border-bottom: 1px solid var(--id-filo, var(--border-light));
+}
+
+.campo__fila:has(ion-input.has-focus) {
+    border-bottom: 2px solid var(--ion-color-primary);
+}
+
+.campo__fila:has(ion-input.ion-invalid.ion-touched) {
+    border-bottom-color: var(--ion-color-danger);
+}
+
+.campo__boton-icono {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    padding: 0;
+    margin-bottom: 0.3rem;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 1.05rem;
+    cursor: pointer;
+}
+
+.campo__boton-icono:hover {
+    color: var(--text-strong);
+}
+
+/* "Generar segura" / "Copiar" — enlaces de texto chicos, no botones de
+   verdad: son un atajo sobre el campo de arriba, no una acción al nivel de
+   "Cancelar"/"Dar de alta" del pie. */
+.campo__acciones-secundarias {
+    display: flex;
+    gap: 1rem;
+    margin-top: 0.4rem;
+}
+
+.campo__enlace {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--ion-color-primary);
+    cursor: pointer;
+}
+
+.campo__enlace ion-icon {
+    font-size: 0.85rem;
+}
+
+.campo__enlace:disabled {
+    color: var(--text-muted);
+    cursor: default;
+}
+
 /* ── Errores y pie ───────────────────────────────────────────────────────── */
 
 .panel-edicion__error {

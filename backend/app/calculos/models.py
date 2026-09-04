@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app import db
+from app.calculos.modelos_parametro import VERSION_CAPACIDADES_ACTUAL
 
 
 # ─────────────────────────────────────────────────────────────
@@ -47,6 +48,11 @@ class ProyectoDimensionamiento(db.Model):
     potencia_hidraulica_w = db.Column(db.Numeric(8, 2), nullable=True)
     potencia_fv_kwp = db.Column(db.Numeric(6, 2), nullable=True)
     hsp_promedio = db.Column(db.Numeric(4, 2), nullable=True)
+    # Mismo criterio que `hsp_promedio`: el promedio de los 12 meses del
+    # cálculo, guardado para poder mostrarlo al reabrir la parcela sin
+    # tener el desglose mensual completo en memoria (ver
+    # `campos_de_resultado` en calculos/routes.py).
+    precipitacion_mm_promedio = db.Column(db.Numeric(7, 2), nullable=True)
     # ── Aquí vivían `num_paneles`, `bomba_id`, `panel_id` y
     #    `controlador_id`: el equipo que el sistema elegía ──────────────
     #
@@ -96,13 +102,14 @@ class ProyectoDimensionamiento(db.Model):
     # trazado con los precios y el catálogo de hoy, no el del proyecto que
     # el agricultor guardó.
     trazado = db.Column(JSONB, nullable=True)
-    # Con qué supuestos se calculó esto ('neutro' | 'estudio'), y qué daría
-    # el otro. Un dimensionamiento no es un número: es un número BAJO UNOS
-    # SUPUESTOS, y sin decir cuáles el documento no se puede juzgar.
-    #
-    # `comparacion` es un resumen —kWp, paneles, costo— y no el cálculo
-    # entero: para contrastar bastan tres cifras, y guardar dos resultados
-    # completos por proyecto es pagar disco por algo que nadie lee.
+    # Con qué supuestos se calculó esto ('neutro' | 'estudio'). Un
+    # dimensionamiento no es un número: es un número BAJO UNOS SUPUESTOS, y
+    # sin decir cuáles el documento no se puede juzgar. Este SIEMPRE es
+    # 'neutro' en la práctica (`guardar_proyecto` lo fuerza así — "guardar
+    # la propuesta optimista por accidente costaría un margen que nadie
+    # eligió a propósito"), porque es el escenario que cuentan las
+    # estadísticas del panel: con exactamente un valor posible aquí, esas
+    # sumas nunca cuentan la misma parcela dos veces.
     escenario = db.Column(db.String(20), nullable=True)
     # Lo hondo que está el agua, y de dónde salió ese número. Casi nunca se
     # mide: se interpola de los pozos de CONAGUA cercanos. Un dato y su
@@ -111,7 +118,30 @@ class ProyectoDimensionamiento(db.Model):
     # confianza, y quien va a comprarla tiene que poder distinguirlo.
     profundidad_pozo_m = db.Column(db.Numeric(6, 2), nullable=True)
     origen_profundidad = db.Column(db.String(20), nullable=True)
-    comparacion = db.Column(JSONB, nullable=True)
+    # Los escenarios que NO quedaron en las columnas de arriba (que son
+    # siempre 'neutro'), completos — no un resumen. `{clave: dict}`, uno
+    # por cada escenario extra que se pidió al guardar (hoy en la práctica
+    # solo 'estudio', pero la forma no asume que sean exactamente dos: el
+    # día que `ESCENARIOS` crezca, este mapa admite esa clave más sin
+    # migración nueva). Cada valor es el dict ENTERO que devuelve
+    # `dimensionar_proyecto()` para esa clave — con eso alcanza para armar
+    # su propio PDF sin recalcular nada al pedirlo (ver
+    # `tasks.py::_generar_reporte`).
+    #
+    # Reemplaza a un campo `comparacion` que llegó a existir con este
+    # mismo propósito (un resumen del escenario alterno) pero nunca tuvo
+    # un dato real adentro: `guardar_proyecto` leía `resultado.get(
+    # "comparacion")`, y `dimensionar_proyecto()` —de donde sale
+    # `resultado`— nunca calculó ni devolvió esa clave. Comprobado contra
+    # los proyectos reales de la base: siempre `None`. No había nada que
+    # migrar.
+    escenarios_calculados = db.Column(JSONB, nullable=True)
+    # Ver `modelos_parametro.VERSION_CAPACIDADES_ACTUAL`. Sella con qué
+    # versión del motor se guardó ESTE proyecto — server_default=1 para que
+    # todo lo que ya existía en la base, de antes de que este campo
+    # existiera, quede automáticamente por debajo de la versión actual sin
+    # necesitar un UPDATE aparte.
+    version_capacidades = db.Column(db.SmallInteger, nullable=False, server_default="1")
     # De qué se compone el total: bomba, paneles, controlador, conducción,
     # emisores y estructura. Se guarda el DESGLOSE y no solo la suma porque
     # una cifra sola no se puede juzgar — y porque sin él el documento no
@@ -132,9 +162,23 @@ class ProyectoDimensionamiento(db.Model):
         cascade="all, delete-orphan", lazy="selectin")
 
     resultados = db.relationship("ResultadoCalculo", back_populates="proyecto")
+    # Referencia completa hacia los documentos: mandar el proyecto a la
+    # papelera no se los lleva (ver `_dar_de_baja_proyecto` en
+    # calculos/routes.py — un reporte es lo que el agricultor SE LLEVÓ, y
+    # sobrevive con su estado propio), pero desde el proyecto sigue
+    # siendo visible cuáles tiene, vivos o en papelera.
+    reportes = db.relationship("Reporte", back_populates="proyecto",
+                               lazy="select")
 
-    def to_dict(self) -> dict:
-        return {
+    def to_dict(self, *, incluir_reportes: bool = False) -> dict:
+        """`incluir_reportes=True` dispara una consulta MÁS por proyecto
+        (la relación es `lazy="select"`) — se deja apagado por omisión
+        porque `listar_proyectos` llama esto una vez POR FILA de una
+        página entera, y un proyecto puede acumular decenas de reportes
+        con cada recálculo (comprobado en la base: uno real llega a 44).
+        Encenderlo solo en el detalle de UN proyecto (`obtener_proyecto`),
+        donde una consulta más no se nota."""
+        base = {
             "id": self.id,
             "uuid": str(self.uuid),
             "parcela_id": self.parcela_id,
@@ -152,10 +196,65 @@ class ProyectoDimensionamiento(db.Model):
             # necesita cargar setenta productos por fila.
             "cumplen_n": self.cuenta_por_categoria(),
             "hsp_promedio": float(self.hsp_promedio) if self.hsp_promedio else None,
+            "precipitacion_mm_promedio": (
+                float(self.precipitacion_mm_promedio) if self.precipitacion_mm_promedio else None
+            ),
             "costo_total_mxn": float(self.costo_total_mxn) if self.costo_total_mxn else None,
             "estado_proyecto": self.estado_proyecto,
+            # Con qué supuestos quedaron las columnas de arriba (siempre
+            # 'neutro' en la práctica) — base, no detrás de
+            # `incluir_reportes`: cualquier pantalla que liste proyectos
+            # (MiResumenPage, AdminResumenPage) necesita saber cuál vista
+            # tiene delante para poder alternarla.
+            "escenario": self.escenario,
+            "escenarios_calculados": self.escenarios_calculados,
+            # Estas cuatro se guardaban (`campos_de_resultado`, calculos/
+            # routes.py) pero nunca salían de aquí — cualquier pantalla que
+            # lee `parcela.propuesta` para un proyecto YA GUARDADO (a
+            # diferencia de uno recién calculado en la misma sesión, que
+            # lee el `resultado` crudo de `/dimensionar` completo) se
+            # quedaba sin ellas. Reportado tal cual: "Tubería al pozo: Sin
+            # dato" en un proyecto donde el pozo sí estaba marcado — el
+            # dato existía en la fila (`materiales.conduccion.metros`),
+            # simplemente nunca viajaba al frontend.
+            "materiales": self.materiales,
+            "trazado": self.trazado,
+            "profundidad_pozo_m": (
+                float(self.profundidad_pozo_m) if self.profundidad_pozo_m is not None else None
+            ),
+            "origen_profundidad": self.origen_profundidad,
+            "costos": self.costos,
             "created_at": self.created_at.isoformat(),
+            # DERIVADO, no guardado: se compara contra la versión actual en
+            # el momento de leer, así que nunca hay que migrar datos cuando
+            # el motor gane una capacidad — solo subir
+            # `VERSION_CAPACIDADES_ACTUAL` en el código. Distinto de
+            # `estado_proyecto == 'obsoleto'` (que ya existe, y ya lo pone
+            # `gis/routes.py` cuando cambia el TRAZO): una causa es
+            # geometría, la otra es capacidades del motor, y conviene poder
+            # decir cuál es cuál en pantalla.
+            "desactualizado": (
+                (self.version_capacidades or 0) < VERSION_CAPACIDADES_ACTUAL
+            ),
         }
+        if incluir_reportes:
+            # Referencia completa hacia sus documentos, con el estado de
+            # CADA uno — no solo un conteo. Un reporte no muere con el
+            # proyecto (ver `reportes/models.py::Reporte`, `SET NULL`), así
+            # que esta lista puede traer reportes en papelera junto a los
+            # vivos; el estado de cada fila dice cuál es cuál.
+            base["reportes"] = [
+                {
+                    "id": r.id,
+                    "tipo": r.tipo,
+                    "estado": r.estado,
+                    "titulo": r.titulo,
+                    "created_at": r.created_at.isoformat(),
+                    "deleted_at": r.deleted_at.isoformat() if r.deleted_at else None,
+                }
+                for r in sorted(self.reportes, key=lambda r: r.created_at, reverse=True)
+            ]
+        return base
 
     def cuenta_por_categoria(self) -> dict:
         """Cuántos productos cumplen en cada categoría.

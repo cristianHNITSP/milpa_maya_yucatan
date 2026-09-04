@@ -74,6 +74,8 @@ import { useAuth } from '../context/AuthContext';
 import AvatarImg from '../components/ui/AvatarImg';
 import { SkeletonKpis, SkeletonList } from '../components/LoadingSkeletons';
 import { apiFetch } from '../utils/apiCliente';
+import { vistaDeProyectoRaw } from '../utils/escenarios';
+import { useEscenario } from '../context/EscenarioContext.jsx';
 import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
     recargarParcelasTrazadas, pedirAbrirDetalle, consumirSenalarProyecto,
@@ -809,8 +811,18 @@ const MiResumenPage = () => {
     // Indicadores derivados de las parcelas + proyectos reales del usuario.
     const totalParcelas = parcelas.length;
     const superficieHa = useMemo(() => parcelas.reduce((s, p) => s + (p.areaM2 || 0), 0) / 10000, [parcelas]);
-    const potenciaTotal = useMemo(() => proyectos.reduce((s, p) => s + (p.potencia_fv_kwp || 0), 0), [proyectos]);
-    const inversionTotal = useMemo(() => proyectos.reduce((s, p) => s + (p.costo_total_mxn || 0), 0), [proyectos]);
+    // Con la vista de escenario activa (preferencia global) — cada proyecto
+    // se lee con SU propia vista antes de sumar, nunca mezclando el número
+    // neutro de uno con el optimista de otro dentro de la misma suma. Uno
+    // sin esa vista guardada no aporta nada a la suma (no se cae a su
+    // neutro en silencio, que sería mentir sobre qué se está sumando).
+    const { escenario: vistaEscenario } = useEscenario() ?? {};
+    const potenciaTotal = useMemo(() => proyectos.reduce(
+        (s, p) => s + (vistaDeProyectoRaw(p, vistaEscenario)?.potencia_fv_kwp || 0), 0,
+    ), [proyectos, vistaEscenario]);
+    const inversionTotal = useMemo(() => proyectos.reduce(
+        (s, p) => s + (vistaDeProyectoRaw(p, vistaEscenario)?.costo_total_mxn || 0), 0,
+    ), [proyectos, vistaEscenario]);
 
     // Conteo por estado de PARCELA (Borrador/Revisión/Dimensionado/Inactivo)
     // para la barra de progreso — mismo vocabulario que Mis Parcelas.
@@ -822,6 +834,12 @@ const MiResumenPage = () => {
     // fecha, más reciente primero) + la parcela a la que pertenece, para
     // mostrar cultivo/municipio junto al detalle técnico.
     const ultimoProyecto = proyectos[0] ?? null;
+    // Mismo criterio que las sumas de arriba: los números que cambian con
+    // la vista se leen de ahí, no directo de `ultimoProyecto`.
+    const vistaUltimo = useMemo(
+        () => vistaDeProyectoRaw(ultimoProyecto, vistaEscenario),
+        [ultimoProyecto, vistaEscenario],
+    );
     const parcelaDelUltimo = useMemo(() => {
         if (!ultimoProyecto) return null;
         return parcelas.find((p) => Number(p.id.split('-')[1]) === ultimoProyecto.parcela_id) ?? null;
@@ -1189,17 +1207,17 @@ const MiResumenPage = () => {
                                         <IonRow>
                                             <DatoProyecto
                                                 icon={waterOutline} color="primary" label="Déficit hídrico"
-                                                value={ultimoProyecto.deficit_m3_dia} unit="m³/día"
+                                                value={vistaUltimo?.deficit_m3_dia} unit="m³/día"
                                                 sinDato="No se pudo calcular el déficit hídrico de este proyecto"
                                             />
                                             <DatoProyecto
                                                 icon={layersOutline} color="medium" label="CDT"
-                                                value={ultimoProyecto.cdt_m} unit="m"
+                                                value={vistaUltimo?.cdt_m} unit="m"
                                                 sinDato="No se pudo calcular la carga dinámica total"
                                             />
                                             <DatoProyecto
                                                 icon={flashOutline} color="warning" label="Potencia FV"
-                                                value={ultimoProyecto.potencia_fv_kwp} unit="kWp"
+                                                value={vistaUltimo?.potencia_fv_kwp} unit="kWp"
                                                 sinDato="No se pudo calcular la potencia fotovoltaica"
                                             />
                                             {/* Cuántos equipos del catálogo cumplen, no
@@ -1218,7 +1236,7 @@ const MiResumenPage = () => {
                                             />
                                             <DatoProyecto
                                                 icon={cashOutline} color="success" label="Costo estimado"
-                                                value={ultimoProyecto.costo_total_mxn != null ? `$${ultimoProyecto.costo_total_mxn.toLocaleString('es-MX')} aprox.` : null}
+                                                value={vistaUltimo?.costo_total_mxn != null ? `$${vistaUltimo.costo_total_mxn.toLocaleString('es-MX')} aprox.` : null}
                                                 sinDato="No hay equipo en el catálogo que cumpla, así que no hay costo que estimar"
                                             />
                                         </IonRow>
@@ -1517,6 +1535,23 @@ const MiResumenPage = () => {
                                     />
                                 </IonRow>
                             </IonGrid>
+                            {/* Una profundidad medida y una interpolada de pozos
+                                vecinos valen distinto — mismo criterio que ya usa
+                                el resto de la app (`origen_profundidad`,
+                                ProyectoDimensionamiento) para no presentar un
+                                respaldo como si fuera un dato medido en el sitio. */}
+                            {clima.nivel_freatico_m != null && clima.origen_nivel_freatico === 'interpolado' && (
+                                <IonItem lines="none">
+                                    <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote>
+                                            Este municipio no tiene pozos de CONAGUA con
+                                            mediciones propias — el nivel freático es un
+                                            estimado interpolado de los pozos más cercanos.
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            )}
                         </IonList>
                     ) : (
                         <IonList inset>

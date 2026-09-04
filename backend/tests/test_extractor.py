@@ -2,7 +2,8 @@
 from bs4 import BeautifulSoup
 
 from app.scraping.extractor import (
-    enlaces_relacionados, nombre_marca_desde_jsonld, puntaje_pagina_producto, url_es_ficha,
+    enlaces_relacionados, nombre_marca_desde_jsonld, parece_perfil_metalico_con_precio,
+    puntaje_pagina_producto, url_es_ficha,
 )
 
 _HTML_FICHA_JSONLD = """
@@ -123,3 +124,39 @@ def test_enlaces_relacionados_ignora_otro_dominio():
 def test_enlaces_relacionados_sin_seccion_no_falla():
     html = "<html><body><p>Nada por aquí</p></body></html>"
     assert enlaces_relacionados(html, "https://tienda.mx/producto/x") == []
+
+
+# ─────────────────────────────────────────────────────────────
+# `parece_perfil_metalico_con_precio` — la vía alterna de 'estructura'
+#
+# El perfil metálico se compra en una ferretería de barrio o un grupo de
+# compraventa, no en una tienda que se declara `Product` — así que aquí
+# el criterio no es la estructura de la página, es que el texto junte
+# precio, término de perfil y unidad de largo.
+# ─────────────────────────────────────────────────────────────
+
+def test_precio_perfil_y_largo_juntos_pasa():
+    texto = "Vendo PTR 2x2 pulgadas, tramo de 6 m, $850 cada uno. Entrega en Mérida."
+    assert parece_perfil_metalico_con_precio(texto, 850)
+
+
+def test_sin_termino_de_perfil_no_pasa_aunque_haya_precio_y_largo():
+    texto = "Vendo tinaco de 1100 litros, tramo de manguera de 6 m incluido, $850."
+    assert not parece_perfil_metalico_con_precio(texto, 850)
+
+
+def test_sin_unidad_de_largo_no_pasa_aunque_mencione_perfil_y_precio():
+    texto = "Vendemos ángulo de acero de varias medidas, pregunte precios."
+    assert not parece_perfil_metalico_con_precio(texto, 300)
+
+
+def test_sin_precio_extraido_no_pasa_aunque_el_texto_sea_perfecto():
+    texto = "PTR 2x2, tramo de 6 m, precio a consultar por WhatsApp."
+    assert not parece_perfil_metalico_con_precio(texto, None)
+
+
+def test_reconoce_varias_formas_de_perfil():
+    for frase in ["ángulo de acero estructural", "canal estructural de acero",
+                  "solera de acero", "tubo cuadrado de acero"]:
+        texto = f"Vendo {frase}, tramo de 6 m, $500."
+        assert parece_perfil_metalico_con_precio(texto, 500), frase

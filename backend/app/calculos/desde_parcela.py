@@ -194,24 +194,86 @@ def _longitud_conduccion_real(parcela: Parcela) -> tuple[float | None, str | Non
     devolver `None` y dejar que caiga al respaldo fijo de siempre —
     "no lo sé" en vez de "cero metros", que sería peor.
 
-    `::geography` en los dos lados, mismo patrón que ya usa
-    `app/gis/analisis.py::parcelas_cerca_pozos` para distancias reales en
-    metros (un `ST_Distance` entre `geometry` en SRID 4326 da GRADOS, no
-    metros).
+    ── En ESCUADRA, no en línea recta ──────────────────────────────────
+
+    Esto medía `ST_Distance`, o sea la diagonal del pozo al borde. Pero la
+    tubería no se tiende en diagonal: se abre recta y se gira en la
+    esquina, y así es como el plano la DIBUJA y la rotula
+    (`trazado.py::sprites_equipo`). Los dos números salían de la misma
+    parcela y nunca coincidían — el mapa decía una cosa y la bomba se
+    dimensionaba con otra, siempre menor, porque la diagonal es el camino
+    más corto entre esos dos puntos.
+
+    Quedarse corto de longitud es quedarse corto de fricción, y eso es
+    quedarse corto de bomba. Ahora las dos salen del mismo sitio
+    (`longitud_tuberia_en_escuadra`), así que lo que se compra, lo que se
+    dibuja y lo que aguanta la bomba hablan del mismo tendido.
 
     Devuelve `(distancia_m, 'marcado')`, o `(None, None)` si no hay
     `punto_equipo` o la parcela no tiene polígono.
     """
-    from sqlalchemy import text
+    from app.calculos.trazado import longitud_tuberia_en_escuadra
 
-    fila = db.session.execute(text("""
-        SELECT ST_Distance(punto_equipo::geography, ST_Boundary(geom::geometry)::geography)
-          FROM parcelas.parcela
-         WHERE id = :id AND punto_equipo IS NOT NULL
-    """), {"id": parcela.id}).first()
-    if not fila or fila[0] is None:
+    metros = longitud_tuberia_en_escuadra(parcela)
+    if metros is None:
         return None, None
-    return round(float(fila[0]), 2), "marcado"
+    return metros, "marcado"
+
+
+def _metodo_de(reparto) -> tuple[str | None, bool]:
+    """(Método de riego representativo, si hay goteo entre los cultivos).
+
+    ── El método es del MECATE, no de la parcela ───────────────────────
+
+    Una parcela es geometría: una delimitación del terreno. No siembra
+    nada por sí misma, así que no puede tener un método de riego. Quien
+    lo tiene es el mecate, por el cultivo que lleva pintado
+    (`ParcelaCultivo.metodo_riego_id`). Reportado más de una vez, con
+    estas palabras: "una parcela no puede tener un método de cultivo
+    porque solo es geometría, una delimitación; el que está arraigado es
+    básicamente el mecate".
+
+    Por eso el método sale SOLO del reparto. `Parcela.metodo_riego_id`
+    llegó a existir como atajo de "regar todos los cultivos igual" y
+    acabó compitiendo con el reparto real: una parcela con el atajo viejo
+    en 'goteo' y sus mecates en aspersión se calculaba como goteo. Ya no
+    existe (ver la migración que la quita); el atajo escribe los
+    overrides de cada cultivo, que es lo que siempre debió hacer.
+    `brain.py` ya resolvía así la presión y la eficiencia (ver
+    `metodos_presentes`/`ficha_mayor_presion`); esto deja el resto del
+    contexto con el mismo criterio.
+
+    ── Con dos métodos gana EL MÁS EXIGENTE ────────────────────────────
+
+    No el de más superficie. La parcela es UN sistema con UNA bomba, y la
+    bomba tiene que poder con el turno que pide más presión: si sobra
+    para ese, sobra para los demás. Dimensionar por el dominante dejaría
+    corta la bomba en cuanto el método exigente fuera el del pedazo
+    chico. Es el mismo criterio con el que `brain.py` elige
+    `ficha_mayor_presion`, leído de la misma tabla (`parcelas.
+    metodo_riego`, vía `caracteristicas_riego`) para que no puedan
+    discrepar.
+
+    Sin mecates pintados no hay de dónde sacarlo y se devuelve `None`:
+    quien llama corta con "falta decir con qué se riega cada cultivo", que
+    es exactamente lo que falta. Antes se caía a la parcela, y eso dejaba
+    calcular con un método que nadie había elegido para ningún cultivo.
+    """
+    claves = [c.metodo_riego_clave for c in reparto if c.metodo_riego_clave]
+    if claves:
+        # Import tardío: `brain` importa medio motor y a nivel de módulo
+        # cerraría un ciclo con quien importa este archivo.
+        from app.calculos.brain import caracteristicas_riego
+
+        def _presion(clave):
+            # Un método retirado devuelve {} y se queda sin presión; que
+            # pese 0 y no gane es justo lo correcto, porque no debería
+            # estar dimensionando nada.
+            return (caracteristicas_riego(clave) or {}).get("presion_m") or 0.0
+
+        return max(claves, key=_presion), ("goteo" in claves)
+
+    return None, False
 
 
 def contexto(parcela: Parcela) -> dict:
@@ -242,7 +304,10 @@ def contexto(parcela: Parcela) -> dict:
     # Estaban en un solo campo y condicionadas a `criterio_riego ==
     # 'auxilio'`, así que el caso más común —reposición total en goteo—
     # ignoraba la geometría medida y capturarla no servía de nada.
-    clave_riego = parcela.metodo_riego.clave if parcela.metodo_riego else None
+    # El método puede estar solo en los cultivos, no en la parcela. Ver
+    # `_metodo_de`: `hay_goteo` es lo que decide si aplica lo de abajo,
+    # porque con reparto mixto la parcela no tiene UNA clave.
+    clave_riego, hay_goteo = _metodo_de(reparto)
 
     # Solo en GOTEO: en aspersión no hay bandas, se moja todo.
     #
@@ -251,7 +316,7 @@ def contexto(parcela: Parcela) -> dict:
     # geometría de la parcela entera, como siempre.
     mojada = None
     origen_mojada = "sin_dato"
-    if clave_riego == "goteo":
+    if hay_goteo:
         if reparto:
             from app.calculos.reparto import fraccion_mojada_ponderada
             mojada = fraccion_mojada_ponderada(
@@ -276,7 +341,9 @@ def contexto(parcela: Parcela) -> dict:
         "auxilio" if auxilio < 1.0 else None,
     ])) or "reposicion_total"
 
-    metodo = parcela.metodo_riego.clave if parcela.metodo_riego else None
+    # Mismo criterio que arriba, no una segunda lectura que se pueda
+    # desincronizar: `clave_riego` ya resolvió parcela o cultivos.
+    metodo = clave_riego
 
     # Coordenadas del centroide, porque `municipio_id` viene vacío en las
     # parcelas: `gis.municipio.geom` está NULO en los 106 municipios, así
@@ -350,7 +417,15 @@ def contexto(parcela: Parcela) -> dict:
         "origen_longitud_tuberia": origen_longitud_tuberia,
         "diametro_tuberia_pulg": (float(parcela.diametro_tuberia_pulg)
                                   if parcela.diametro_tuberia_pulg else None),
-        "accesorios": parcela.accesorios or None,
+        # Listados a mano si los hay; si no, el preset elegido
+        # (`AccesoriosPreset`, en los términos del agricultor: si la
+        # tubería va derecha o da vueltas). `None` cae al supuesto fijo de
+        # `brain.py`, que es lo que pasaba siempre antes del preset.
+        # Misma precedencia que la separación de cinta, unas líneas arriba.
+        "accesorios": (parcela.accesorios
+                       or (parcela.accesorios_preset.accesorios
+                           if parcela.accesorios_preset else None)
+                       or None),
         # Para que la respuesta pueda decir de dónde salió cada cosa.
         "_origen": {
             "parcela_id": parcela.id,
@@ -359,3 +434,37 @@ def contexto(parcela: Parcela) -> dict:
             "conduccion": origen_longitud_tuberia or "valores por omisión",
         },
     }
+
+
+def calcular_escenario(escenario: str, *, municipio_id, lat, lng, kc, area_ha,
+                       tipo_riego, fraccion_riego, fecha_siembra, etapas_cultivo,
+                       de_parcela: dict, reparto, parcela_obj=None) -> dict:
+    """`dimensionar_proyecto()` para UN escenario, con el resto de los
+    argumentos ya armados — el mismo bloque de kwargs que antes vivía
+    escrito DOS VECES en `calculos/routes.py` (una para el escenario
+    pedido, otra para su "contrario"), y una tercera vez, ligeramente
+    distinta, en `guardar_proyecto`.
+
+    Esa duplicación es justo cómo `comparacion` se quedó rota sin que
+    nadie lo notara: dos caminos que debían decir lo mismo dejaron de
+    estar sincronizados, y ninguna prueba lo notó porque los dos
+    COMPILABAN. Un solo sitio no puede desincronizarse de sí mismo.
+
+    No sabe de "el contrario" ni de un binario neutro/estudio — solo
+    calcula la clave que se le pida. Quien llama decide cuántas veces
+    llamarlo y con qué claves (ver `/dimensionar` y `guardar_proyecto`).
+    """
+    from app.calculos.brain import dimensionar_proyecto
+
+    return dimensionar_proyecto(
+        municipio_id=municipio_id, lat=lat, lng=lng, kc=kc, area_ha=area_ha,
+        tipo_riego=tipo_riego, escenario=escenario,
+        fraccion_riego=fraccion_riego, fecha_siembra=fecha_siembra,
+        etapas_cultivo=etapas_cultivo,
+        longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
+        origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
+        diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
+        accesorios=de_parcela.get("accesorios"),
+        separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
+        reparto=reparto, parcela_obj=parcela_obj,
+    )

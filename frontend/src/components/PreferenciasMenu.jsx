@@ -50,6 +50,7 @@ import { PALETAS } from '../context/themeOptions';
 import { useAccessibility, ESCALA_MIN, ESCALA_MAX, ESCALA_PASO } from '../context/AccessibilityContext';
 import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { useBreakpoint } from '../hooks/useBreakpoint';
+import { mapaEstaAbierto, onCambioMapaAbierto } from '../utils/mapaAbierto';
 import { ROLES } from '../pages/data/perfil.data';
 import { useAuth } from '../context/AuthContext';
 import AcercaDeModal from './AcercaDeModal';
@@ -61,6 +62,15 @@ import './PreferenciasMenu.css';
 import './AvisoUbicacion.css';
 
 const STORAGE_GENERAL = 'prefs-general';
+
+// Margen del gesto nativo de IonMenu (`maxEdgeStart` más abajo). Ionic ya
+// resuelve el arrastre-abre-el-panel — reinventarlo a mano (createGesture o
+// Pointer Events propios) es reconstruir algo que el componente ya hace
+// bien. Lo único que hacía falta ajustar es DESDE DÓNDE puede arrancar:
+// pegado al borde exacto compite con el gesto nativo de "atrás" del
+// sistema y ese se lo gana, mandando para atrás en vez de abrir el panel.
+// Con más margen, hay que arrancar más adentro, lejos de esa franja.
+const MAX_EDGE_START_PX = 180;
 
 const IDIOMAS = [
     { valor: 'es-MX', label: 'Español' },
@@ -113,6 +123,14 @@ const PreferenciasMenu = ({ type = 'push' }) => {
         localStorage.setItem(STORAGE_GENERAL, JSON.stringify(general));
     }, [general]);
 
+    // El mapa (MapPage.jsx) y los modales con su propio mapa interactivo
+    // (MecateDetalleModal.jsx) tienen gestos horizontales propios —
+    // arrastrar el trazo, la cámara, el pintor de mecates. El gesto nativo
+    // de abajo se apaga por completo mientras cualquiera de los dos esté
+    // montado, para no competir con ninguno. Ver utils/mapaAbierto.js.
+    const [mapaAbierto, setMapaAbierto] = useState(mapaEstaAbierto);
+    useEffect(() => onCambioMapaAbierto(setMapaAbierto), []);
+
     const { esInvitado, perfil } = useAuth();
     const rol = perfil ? (ROLES[perfil.rol] ?? { label: perfil.rol, tono: 'medium' }) : null;
     const mostrarRol = perfil && perfil.rol !== 'agricultor';
@@ -155,6 +173,29 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             contentId="main-content"
             type={type}
             side="start"
+            // En escritorio el arrastre no tiene sentido —el mouse/trackpad
+            // no tiene "borde de pantalla" que deslizar, y ahí ya está el
+            // rail lateral propio— y quedaba ARMADO igual: un arrastre
+            // horizontal cualquiera (dentro de un mapa, un carrusel, lo que
+            // fuera) podía abrir el menú sin que el usuario lo buscara.
+            // Reportado tal cual: "en desktop con mouse y mousepad queda
+            // completamente deshabilitado ese gesto".
+            //
+            // Mientras hay un mapa interactivo montado (el grande o el de un
+            // modal, ver utils/mapaAbierto.js) también se apaga: ahí el
+            // arrastre horizontal ya significa otra cosa (mover la cámara,
+            // el trazo, el pintor de mecates) y compite con eso.
+            //
+            // El botón de abrir (menuController.open) sigue funcionando
+            // siempre en los dos casos — esto solo apaga el ARRASTRE.
+            swipeGesture={!isDesktop && !mapaAbierto}
+            // El borde por defecto de Ionic (`maxEdgeStart`, 50 px) es justo
+            // la franja que en muchos teléfonos reclama el gesto nativo de
+            // "atrás" del sistema — empezar el arrastre AHÍ manda para atrás
+            // en vez de abrir el menú, reportado tal cual. Con más margen
+            // (subido de 100 a 130), el gesto arranca más adentro, lejos de
+            // esa franja, y además hace falta acertar menos el borde exacto.
+            maxEdgeStart={MAX_EDGE_START_PX}
         >
             <IonHeader>
                 <IonToolbar>

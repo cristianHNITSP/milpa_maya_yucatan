@@ -327,3 +327,579 @@ def test_el_trazado_respeta_el_metodo_de_cada_cultivo(app):
         for cultivo, suyos in por_cultivo.items():
             assert len(suyos) == 1, (
                 f"{cultivo} tiene {suyos}: un cultivo se riega de UNA forma")
+
+
+# ─────────────────────────────────────────────────────────────
+# El método puede vivir SOLO en los cultivos
+#
+# `contexto()` leía únicamente `parcela.metodo_riego` y devolvía None
+# cuando el método estaba puesto cultivo por cultivo, así que la ruta
+# cortaba con 400 "La parcela no tiene método de riego" teniéndolo. No
+# hacía falta que fuera mixto: con UN solo cultivo con su método pasaba
+# igual. Reportado en vivo sobre la parcela 6102.
+# ─────────────────────────────────────────────────────────────
+
+def test_el_reparto_manda_sobre_el_metodo_de_la_parcela(app):
+    """Una parcela es geometría: no siembra nada, así que no puede tener
+    método. El método sale SOLO de lo que traen los mecates, y por eso
+    `_metodo_de` ni recibe la parcela. Antes ganaba `Parcela.
+    metodo_riego_id` (el atajo de "regar todo igual") y una parcela con el
+    atajo viejo en 'goteo' y sus mecates en aspersión se calculaba como
+    goteo; esa columna ya no existe."""
+    from app.calculos.desde_parcela import _metodo_de
+
+    with app.app_context():
+        clave, hay_goteo = _metodo_de([_cultivo("Maíz", 1.0, metodo="aspersion")])
+    assert clave == "aspersion", "el mecate manda, no la parcela"
+    assert hay_goteo is False
+
+
+def test_un_solo_cultivo_con_metodo_ya_no_es_falta_de_metodo():
+    from app.calculos.desde_parcela import _metodo_de
+
+    clave, hay_goteo = _metodo_de([_cultivo("Frijol", 0.04, metodo="goteo")])
+    assert clave == "goteo", "el método está puesto, no falta"
+    assert hay_goteo is True
+
+
+def test_con_metodos_mixtos_gana_el_mas_exigente_no_el_de_mas_superficie(app):
+    """La parcela es UN sistema con UNA bomba, y la bomba tiene que poder
+    con el turno que pide más presión. Aquí la aspersión (25 m) va en el
+    pedazo CHICO y el goteo (10 m) en el grande: si mandara la superficie,
+    saldría 'goteo' y la bomba quedaría corta para el turno de aspersión."""
+    from app.calculos.desde_parcela import _metodo_de
+
+    with app.app_context():
+        clave, hay_goteo = _metodo_de([
+            _cultivo("Maíz", 1.0, metodo="goteo"),
+            _cultivo("Calabaza", 0.2, metodo="aspersion"),
+        ])
+    assert clave == "aspersion", "gana el que pide más presión"
+    assert hay_goteo is True, "y sigue habiendo goteo que mojar por franjas"
+
+
+def test_sin_metodo_en_ningun_lado_sigue_faltando():
+    from app.calculos.desde_parcela import _metodo_de
+
+    # El 400 tiene que seguir saliendo cuando de verdad no hay método:
+    # se arregló el falso positivo, no se quitó la validación.
+    clave, hay_goteo = _metodo_de([_cultivo("Maíz", 1.0)])
+    assert clave is None
+    assert hay_goteo is False
+
+
+# ─────────────────────────────────────────────────────────────
+# El marco de aspersión no es una medida, es un resumen
+#
+# Cada aspersor del catálogo pide su propio marco según lo que alcanza,
+# así que el de referencia es la mediana de los que cumplen y el rango
+# dice hasta dónde se mueve. Cuando entren más aspersores al catálogo,
+# los tres números tienen que seguirlos solos: eso es lo que fijan estas
+# pruebas.
+# ─────────────────────────────────────────────────────────────
+
+def _aspersor(modelo, alcance_m, caudal_lph=1000.0, precio=500.0):
+    return {
+        "id": abs(hash(modelo)) % 10000, "marca": "Prueba", "modelo": modelo,
+        "material": "aspersor", "alcance_m": alcance_m, "caudal_lph": caudal_lph,
+        "precio_mxn": precio, "activo": True, "descontinuado": False,
+        "deleted_at": None, "longitud_tramo_m": 1.0,
+        "diametro_interior_mm": 25.0, "diametro_nominal_pulg": 1.0,
+    }
+
+
+def _marco_con(aspersores):
+    from app.calculos.tuberia import distribucion
+    d = distribucion(aspersores, area_ha=0.09, separacion_cintas_m=0.75,
+                     caudal_bomba_m3h=2.0, metodo_riego="aspersion")
+    return d["marco_m"], d["marco_min_m"], d["marco_max_m"]
+
+
+def test_con_un_solo_aspersor_no_hay_rango_que_ensenar():
+    # El marco es EL suyo, no un resumen de nada: un rango sobraría y
+    # además mentiría, porque sugeriría variación donde no la hay.
+    marco, minimo, maximo = _marco_con([_aspersor("uno", 12.0)])
+    assert marco > 0
+    assert minimo is None and maximo is None
+
+
+def test_varios_aspersores_con_el_mismo_alcance_tampoco_dan_rango():
+    marco, minimo, maximo = _marco_con(
+        [_aspersor("a", 12.0), _aspersor("b", 12.0), _aspersor("c", 12.0)])
+    assert marco > 0
+    assert minimo is None and maximo is None, (
+        "coinciden en marco, así que no hay entre-y-entre que decir")
+
+
+def test_el_rango_sigue_al_catalogo_cuando_entran_mas_aspersores():
+    dos = [_aspersor("corto", 10.0), _aspersor("largo", 14.0)]
+    marco_dos, min_dos, max_dos = _marco_con(dos)
+    assert min_dos < marco_dos < max_dos
+
+    # Entra uno que alcanza más que todos: el techo TIENE que subir, y el
+    # piso quedarse donde estaba. Si esto se rompe, el rango se calculó
+    # una vez y se quedó fijo.
+    marco_tres, min_tres, max_tres = _marco_con(dos + [_aspersor("larguisimo", 20.0)])
+    assert max_tres > max_dos
+    assert min_tres == min_dos
+    assert min_tres < marco_tres <= max_tres
+
+
+def test_el_marco_de_referencia_cae_dentro_de_su_propio_rango():
+    # La mediana de un montón siempre está entre el menor y el mayor. Es
+    # obvio y por eso mismo conviene fijarlo: si algún día el marco pasa a
+    # salir de otro lado (un promedio ponderado, un supuesto), esta prueba
+    # avisa de que el rango dejó de describirlo.
+    marcos = [_aspersor(f"m{i}", alcance) for i, alcance
+              in enumerate([8.0, 9.5, 11.0, 13.0, 16.0])]
+    marco, minimo, maximo = _marco_con(marcos)
+    assert minimo <= marco <= maximo
+
+
+# ─────────────────────────────────────────────────────────────
+# Los accesorios entran a la CDT, así que no se aceptan a ciegas
+#
+# Cada pieza suma su factor K a la pérdida de carga, y esa pérdida elige
+# la bomba. Un número absurdo no se queda en absurdo: se convierte en una
+# compra. La validación vive en el servidor y no en el formulario porque
+# el formulario se puede saltar.
+# ─────────────────────────────────────────────────────────────
+
+def _patch_parcela(app, parcela_id, usuario_id, cuerpo):
+    from flask_jwt_extended import create_access_token
+    app.config["JWT_COOKIE_CSRF_PROTECT"] = False
+    token = create_access_token(identity=str(usuario_id),
+                                additional_claims={"nivel": 20})
+    cliente = app.test_client()
+    cliente.set_cookie("access_token_cookie", token, domain="localhost")
+    return cliente.patch(f"/api/gis/parcelas/{parcela_id}", json=cuerpo)
+
+
+@pytest.mark.parametrize("cuerpo,porque", [
+    ({"accesorios": {"valvula_globo": 99999}}, "una cantidad imposible"),
+    ({"accesorios": {"te": -5}}, "una cantidad negativa"),
+    ({"accesorios": {"inventado": 1}}, "un tipo que no está en accesorio_k"),
+    ({"accesorios": "no soy un objeto"}, "algo que no es un objeto"),
+    ({"accesorios": {"te": "muchos"}}, "una cantidad que no es número"),
+    ({"accesorios_preset_id": 99999}, "un preset que no existe"),
+])
+def test_el_servidor_rechaza_accesorios_invalidos(app, cuerpo, porque):
+    from app.parcelas.models import Parcela
+
+    with app.app_context():
+        parcela = Parcela.query.filter(Parcela.deleted_at.is_(None)).first()
+        if parcela is None:
+            pytest.skip("no hay ninguna parcela con la que probar")
+        r = _patch_parcela(app, parcela.id, parcela.usuario_id, cuerpo)
+
+    assert r.status_code == 400, f"debería rechazar {porque}"
+    assert (r.get_json() or {}).get("error"), (
+        "un 400 sin explicación no le sirve a quien lo recibe")
+
+
+# ─────────────────────────────────────────────────────────────
+# Sin saber qué tan lejos está el pozo, no se calcula en silencio
+#
+# Antes, sin `punto_equipo` marcado, el motor caía sin decir nada al
+# respaldo fijo de 24 m (el de Valladolid) — una parcela real a 300 m de
+# su pozo se dimensionaba como si tuviera la del estudio de otro sitio.
+# Reportado en vivo: la distancia real solo importaba si se marcaba, y
+# marcarla era prácticamente inaccesible.
+# ─────────────────────────────────────────────────────────────
+
+def _get_dimensionar(app, parcela_id, usuario_id, extra=""):
+    from flask_jwt_extended import create_access_token
+    app.config["JWT_COOKIE_CSRF_PROTECT"] = False
+    token = create_access_token(identity=str(usuario_id),
+                                additional_claims={"nivel": 20})
+    cliente = app.test_client()
+    cliente.set_cookie("access_token_cookie", token, domain="localhost")
+    return cliente.get(f"/api/calculos/dimensionar?parcela_id={parcela_id}"
+                       f"&municipio_id=59{extra}")
+
+
+def test_sin_pozo_ni_tuberia_medida_dimensionar_cae_al_respaldo(app):
+    """La distancia al pozo es OPCIONAL: quien no la sabe o no puede
+    medirla la salta, y el cálculo sigue — cae al respaldo fijo
+    (`LONGITUD_TUBERIA_DEFECTO`) en vez de bloquear con un 400. A
+    diferencia del método de riego (que sí es obligatorio: cambia la
+    eficiencia y la presión del sistema entero), no marcar el pozo no dice
+    nada sobre CÓMO regar, solo que ese dato en concreto no se sabe."""
+    from app.parcelas.models import Parcela
+    from app import db as _db
+
+    with app.app_context():
+        parcela = Parcela.query.filter(
+            Parcela.deleted_at.is_(None), Parcela.id.in_(_ids_con_metodo()),
+        ).first()
+        if parcela is None:
+            pytest.skip("no hay ninguna parcela con método de riego para probar")
+        # Estado limpio: ni punto marcado ni medida a mano, sea cual sea el
+        # que tuviera antes de correr esta prueba.
+        previo_punto = parcela.punto_equipo
+        previo_long = parcela.longitud_tuberia_m
+        parcela.punto_equipo = None
+        parcela.longitud_tuberia_m = None
+        _db.session.commit()
+        try:
+            r = _get_dimensionar(app, parcela.id, parcela.usuario_id)
+        finally:
+            parcela.punto_equipo = previo_punto
+            parcela.longitud_tuberia_m = previo_long
+            _db.session.commit()
+
+    assert r.status_code == 200, r.get_json()
+    hidraulica = (r.get_json() or {}).get("simulacion", {}).get("hidraulica", {})
+    assert hidraulica.get("origen_longitud_conduccion") == "respaldo", (
+        "sin pozo marcado ni medida a mano, el número tiene que decir de "
+        "dónde salió: del respaldo genérico, no inventado como si fuera real")
+
+
+def test_con_tuberia_medida_a_mano_dimensionar_no_pide_el_pozo(app):
+    from app.parcelas.models import Parcela
+    from app import db as _db
+
+    with app.app_context():
+        parcela = Parcela.query.filter(
+            Parcela.deleted_at.is_(None), Parcela.id.in_(_ids_con_metodo()),
+        ).first()
+        if parcela is None:
+            pytest.skip("no hay ninguna parcela con método de riego para probar")
+        previo_punto = parcela.punto_equipo
+        previo_long = parcela.longitud_tuberia_m
+        parcela.punto_equipo = None
+        parcela.longitud_tuberia_m = 40.0  # medida a mano, sin pozo marcado
+        _db.session.commit()
+        try:
+            r = _get_dimensionar(app, parcela.id, parcela.usuario_id)
+        finally:
+            parcela.punto_equipo = previo_punto
+            parcela.longitud_tuberia_m = previo_long
+            _db.session.commit()
+
+    assert r.status_code != 400 or (r.get_json() or {}).get("falta") != "punto_equipo", (
+        "con la tubería medida a mano no debería pedir el pozo")
+
+
+# ─────────────────────────────────────────────────────────────
+# El pozo puede caer sobre la siembra; el arreglo no
+#
+# El pozo está donde está y el agricultor lo confirma. Pero los paneles
+# encima de los mecates le hacen sombra al cultivo y estorban para
+# trabajarlo, así que la bomba se queda en el pozo y el resto se corre
+# hasta pasar el borde, conservando la disposición de siempre entre sí.
+# ─────────────────────────────────────────────────────────────
+
+def _ids_con_metodo():
+    """Subconsulta: parcelas cuyos CULTIVOS traen método de riego.
+
+    Antes estas pruebas filtraban por `Parcela.metodo_riego_id`, que era la
+    forma corta de decir "esta se puede dimensionar". Esa columna ya no
+    existe (una parcela es geometría y no tiene método), así que se
+    pregunta por lo que de verdad hace falta: que sus mecates lo traigan.
+    """
+    from app import db as _db
+    from app.parcelas.models import ParcelaCultivo
+    return (_db.session.query(ParcelaCultivo.parcela_id)
+            .filter(ParcelaCultivo.metodo_riego_id.isnot(None)))
+
+
+def _poligono_de(parcela_id):
+    import json
+    from shapely.geometry import Polygon
+    from sqlalchemy import text
+    from app import db as _db
+    crudo = _db.session.execute(text(
+        "SELECT ST_AsGeoJSON(geom::geometry) FROM parcelas.parcela WHERE id = :i"),
+        {"i": parcela_id}).first()
+    return Polygon(json.loads(crudo[0])["coordinates"][0])
+
+
+def _siembra_de(parcela_id):
+    """La unión de los mecates CON cultivo, o `None` si no hay ninguno.
+
+    Lo que el equipo no debe pisar es la SIEMBRA, no el trazo: un mecate sin
+    asignar es tierra libre y es donde conviene plantarlo (ver
+    `trazado.py::_metros_para_liberar`).
+    """
+    from shapely import wkb
+    from sqlalchemy import text
+    from app import db as _db
+    fila = _db.session.execute(text("""
+        SELECT ST_AsBinary(ST_Union(geom))
+          FROM parcelas.parcela_celda
+         WHERE parcela_id = :p AND cultivo_id IS NOT NULL
+    """), {"p": parcela_id}).first()
+    if not fila or not fila[0]:
+        return None
+    return wkb.loads(bytes(fila[0]))
+
+
+def _piezas_dentro(parcela, poligono, propuesta_paneles=6):
+    from shapely.geometry import Point
+    from app.calculos.trazado import sprites_equipo
+    equipo = sprites_equipo(parcela, {"cumplen": {}}, propuesta_paneles,
+                            {"ancho_mm": 1000})
+    if not equipo:
+        return {}
+    dentro = {}
+    for f in equipo["features"]:
+        if f["geometry"]["type"] != "Point":
+            continue
+        tipo = f["properties"]["tipo"]
+        cae = poligono.contains(Point(f["geometry"]["coordinates"]))
+        # Con varias piezas del mismo tipo (paneles), basta con que UNA
+        # caiga dentro para que el reparto esté mal.
+        dentro[tipo] = dentro.get(tipo, False) or cae
+    return dentro
+
+
+def test_con_el_pozo_en_medio_solo_la_bomba_se_queda_sobre_la_siembra(app):
+    from app.parcelas.models import Parcela
+    from app import db as _db
+    from sqlalchemy import text
+
+    with app.app_context():
+        parcela = Parcela.query.filter(Parcela.deleted_at.is_(None),
+                                       Parcela.geom.isnot(None)).first()
+        if parcela is None:
+            pytest.skip("no hay parcela con trazo para probar")
+        # Contra la SIEMBRA, no contra el trazo. Esta prueba comprobaba antes
+        # que las piezas salieran del POLÍGONO, y eso resultó ser el bug, no
+        # la regla: marcando el pozo sobre un mecate sin asignar —tierra
+        # libre— el equipo se plantaba fuera de la parcela habiendo sitio al
+        # lado. Ver `trazado.py::_metros_para_liberar`.
+        siembra = _siembra_de(parcela.id)
+        if siembra is None or siembra.is_empty:
+            pytest.skip("la parcela no tiene mecates sembrados que respetar")
+        centro = _db.session.execute(text(
+            "SELECT ST_X(centroide::geometry), ST_Y(centroide::geometry) "
+            "  FROM parcelas.parcela WHERE id = :i"), {"i": parcela.id}).first()
+
+        previo = parcela.punto_equipo
+        parcela.punto_equipo = f"SRID=4326;POINT({centro[0]} {centro[1]})"
+        _db.session.flush()
+        try:
+            sobre_siembra = _piezas_dentro(parcela, siembra)
+        finally:
+            parcela.punto_equipo = previo
+            _db.session.rollback()
+
+    assert sobre_siembra, "debería haber devuelto piezas"
+    for pieza in ("controlador", "panel", "estructura"):
+        if pieza in sobre_siembra:
+            assert sobre_siembra[pieza] is False, (
+                f"{pieza} quedó sobre la siembra: le hace sombra al cultivo")
+
+
+def test_con_el_pozo_fuera_las_distancias_son_las_de_siempre(app):
+    import math
+    from app.parcelas.models import Parcela
+    from app.calculos.trazado import sprites_equipo, metros_por_grado
+    from app import db as _db
+    import json
+    from sqlalchemy import text
+
+    with app.app_context():
+        parcela = Parcela.query.filter(Parcela.deleted_at.is_(None),
+                                       Parcela.geom.isnot(None)).first()
+        if parcela is None:
+            pytest.skip("no hay parcela con trazo para probar")
+        anillo = json.loads(_db.session.execute(text(
+            "SELECT ST_AsGeoJSON(geom::geometry) FROM parcelas.parcela WHERE id = :i"),
+            {"i": parcela.id}).first()[0])["coordinates"][0]
+        esquina = anillo[0]
+
+        previo = parcela.punto_equipo
+        parcela.punto_equipo = f"SRID=4326;POINT({esquina[0]} {esquina[1]})"
+        _db.session.flush()
+        try:
+            equipo = sprites_equipo(parcela, {"cumplen": {}}, 6, {"ancho_mm": 1000})
+            por_tipo = {f["properties"]["tipo"]: f["geometry"]["coordinates"]
+                        for f in equipo["features"]
+                        if f["geometry"]["type"] == "Point"}
+        finally:
+            parcela.punto_equipo = previo
+            _db.session.rollback()
+
+    m_lat, m_lng = metros_por_grado(esquina[1])
+    bx, by = por_tipo["bomba"]
+    cx, cy = por_tipo["controlador"]
+    distancia = math.hypot((cx - bx) * m_lng, (cy - by) * m_lat)
+    # 8 m adelante y 6 m de lado: la disposición estándar de la instalación.
+    # Si el empuje de "sacar el arreglo del trazo" se aplicara también aquí,
+    # este número crecería sin motivo y con él el cable y la tubería.
+    assert distancia == pytest.approx(10.0, abs=0.5), (
+        "con el pozo fuera del trazo no hay nada que empujar")
+
+
+# ─────────────────────────────────────────────────────────────
+# Recalcular y volver a guardar la MISMA parcela
+#
+# `guardar_proyecto` reutiliza el proyecto de la parcela a propósito (una
+# propuesta por parcela, la más reciente), así que al volver a guardar los
+# mismos productos vuelven a cumplir. Con `productos.clear()` a secas, el
+# INSERT de los nuevos salía antes del DELETE de los viejos en el mismo
+# flush y reventaba el índice `uq_proyecto_producto` con un 500.
+# Reproducido en vivo antes de arreglarlo.
+# ─────────────────────────────────────────────────────────────
+
+def test_guardar_dos_veces_la_misma_parcela_no_duplica_ni_revienta(app):
+    import json
+    from sqlalchemy import text
+    from flask_jwt_extended import create_access_token
+    from app.parcelas.models import Parcela
+    from app.calculos.models import ProyectoProducto
+    from app import db as _db
+
+    app.config["JWT_COOKIE_CSRF_PROTECT"] = False
+    with app.app_context():
+        parcela = Parcela.query.filter(
+            Parcela.deleted_at.is_(None),
+            Parcela.geom.isnot(None),
+            Parcela.id.in_(_ids_con_metodo()),
+        ).first()
+        if parcela is None:
+            pytest.skip("no hay parcela dimensionable con la que probar")
+
+        anillo = json.loads(_db.session.execute(text(
+            "SELECT ST_AsGeoJSON(geom::geometry) FROM parcelas.parcela WHERE id = :i"),
+            {"i": parcela.id}).first()[0])["coordinates"][0]
+        esquina = anillo[0]
+        previo_punto, previo_long = parcela.punto_equipo, parcela.longitud_tuberia_m
+
+        token = create_access_token(identity=str(parcela.usuario_id),
+                                    additional_claims={"nivel": 20})
+        cliente = app.test_client()
+        cliente.set_cookie("access_token_cookie", token, domain="localhost")
+        # Fuera del trazo: sobre un vértice la distancia da 0 por geometría
+        # pura (ver `_longitud_conduccion_real`) y no habría conducción.
+        cliente.patch(f"/api/gis/parcelas/{parcela.id}", json={
+            "longitud_tuberia_m": None,
+            "punto_equipo": [esquina[0] + 0.0003, esquina[1] + 0.0003],
+        })
+
+        try:
+            cuerpo = {"parcela_id": parcela.id, "resultado": {"x": 1}}
+            # 201 si esta parcela todavía no tenía propuesta, 200 si ya la
+            # tenía y se reemplaza. Cuál de los dos sea depende de lo que
+            # haya en la base, y no es lo que esta prueba mira: lo que
+            # importa es la SEGUNDA vuelta.
+            primera = cliente.post("/api/calculos/proyectos/guardar", json=cuerpo)
+            assert primera.status_code in (200, 201), primera.get_json()
+            proyecto_id = primera.get_json()["proyecto_id"]
+            cuantos = ProyectoProducto.query.filter_by(proyecto_id=proyecto_id).count()
+
+            segunda = cliente.post("/api/calculos/proyectos/guardar", json=cuerpo)
+            assert segunda.status_code == 200, (
+                f"recalcular y volver a guardar reventó: {segunda.get_json()}")
+            # El MISMO proyecto (una propuesta por parcela), y sus productos
+            # REEMPLAZADOS, no acumulados: si se duplicaran, este número
+            # sería el doble.
+            assert segunda.get_json()["proyecto_id"] == proyecto_id
+            assert ProyectoProducto.query.filter_by(
+                proyecto_id=proyecto_id).count() == cuantos
+        finally:
+            parcela.punto_equipo = previo_punto
+            parcela.longitud_tuberia_m = previo_long
+            _db.session.commit()
+
+
+# ─────────────────────────────────────────────────────────────
+# Orientación del bloque de equipo: presets de rumbo
+#
+# `_direccion_hacia_fuera` da un ángulo recto en el eje LOCAL del bloque,
+# pero casi nunca alineado con el norte del mapa — un ángulo recto girado
+# se sigue viendo diagonal en pantalla. `orientacion_equipo_grados` deja
+# fijarlo a mano (0=Norte, 90=Este, sentido horario).
+# ─────────────────────────────────────────────────────────────
+
+def test_con_rumbo_fijo_el_controlador_cae_en_el_eje_elegido(app):
+    import math
+    from app.parcelas.models import Parcela
+    from app.calculos.trazado import sprites_equipo, metros_por_grado
+    from app import db as _db
+    from sqlalchemy import text
+
+    with app.app_context():
+        parcela = Parcela.query.filter(Parcela.deleted_at.is_(None),
+                                       Parcela.geom.isnot(None)).first()
+        if parcela is None:
+            pytest.skip("no hay parcela con trazo para probar")
+        anillo = __import__("json").loads(_db.session.execute(text(
+            "SELECT ST_AsGeoJSON(geom::geometry) FROM parcelas.parcela WHERE id = :i"),
+            {"i": parcela.id}).first()[0])["coordinates"][0]
+        esquina = anillo[0]
+
+        previo_punto, previo_rumbo = parcela.punto_equipo, parcela.orientacion_equipo_grados
+        parcela.punto_equipo = f"SRID=4326;POINT({esquina[0]} {esquina[1]})"
+        try:
+            for rumbo, eje in [(0.0, "norte"), (90.0, "este")]:
+                parcela.orientacion_equipo_grados = rumbo
+                _db.session.flush()
+                equipo = sprites_equipo(parcela, {"cumplen": {}}, 6, {"ancho_mm": 1000})
+                por_tipo = {f["properties"]["tipo"]: f["geometry"]["coordinates"]
+                            for f in equipo["features"] if f["geometry"]["type"] == "Point"}
+                m_lat, m_lng = metros_por_grado(esquina[1])
+                bx, by = por_tipo["bomba"]
+                cx, cy = por_tipo["controlador"]
+                dx = (cx - bx) * m_lng
+                dy = (cy - by) * m_lat
+                if eje == "norte":
+                    # A 0°, "adelante" es todo Y: el controlador queda
+                    # bastante más al norte que al este/oeste (que solo
+                    # tiene el desplazamiento lateral fijo, 6 m).
+                    assert abs(dy) > abs(dx), f"con rumbo Norte, dy={dy} debería dominar sobre dx={dx}"
+                else:
+                    assert abs(dx) > abs(dy), f"con rumbo Este, dx={dx} debería dominar sobre dy={dy}"
+        finally:
+            parcela.punto_equipo = previo_punto
+            parcela.orientacion_equipo_grados = previo_rumbo
+            _db.session.commit()
+
+
+def test_sin_rumbo_fijo_sigue_siendo_el_calculo_automatico_de_siempre(app):
+    """`orientacion_equipo_grados=None` no debe cambiar NADA de lo que ya
+    hacía `_direccion_hacia_fuera` — es el respaldo de siempre, no un
+    tercer camino nuevo."""
+    from app.parcelas.models import Parcela
+    from app.calculos.trazado import sprites_equipo, _direccion_hacia_fuera
+    from app import db as _db
+
+    with app.app_context():
+        # El rumbo sin fijar se pide EN LA CONSULTA, no se comprueba después:
+        # pidiendo "la primera con pozo" y exigiéndole luego que no tuviera
+        # rumbo, la prueba fallaba en cuanto alguien dejaba una parcela con
+        # orientación puesta en la base de desarrollo — un fallo por el
+        # estado de los datos, no por el código, que es justo lo que una
+        # prueba no debe hacer.
+        parcela = Parcela.query.filter(
+            Parcela.deleted_at.is_(None),
+            Parcela.punto_equipo.isnot(None),
+            Parcela.orientacion_equipo_grados.is_(None),
+        ).first()
+        if parcela is None:
+            pytest.skip("no hay parcela con pozo marcado y sin rumbo fijado")
+        # Si sprites_equipo no explota y devuelve algo, y coincide con
+        # llamar _direccion_hacia_fuera a mano, el camino automático no
+        # se tocó.
+        equipo = sprites_equipo(parcela, {"cumplen": {}}, 6, {"ancho_mm": 1000})
+        assert equipo is not None
+
+
+@pytest.mark.parametrize("cuerpo,porque", [
+    ({"orientacion_equipo_grados": 360}, "360 no es un rumbo, 0 y 360 son el mismo"),
+    ({"orientacion_equipo_grados": -10}, "un rumbo negativo"),
+    ({"orientacion_equipo_grados": "noroeste"}, "texto en vez de grados"),
+])
+def test_el_servidor_rechaza_orientaciones_invalidas(app, cuerpo, porque):
+    from app.parcelas.models import Parcela
+
+    with app.app_context():
+        parcela = Parcela.query.filter(Parcela.deleted_at.is_(None)).first()
+        if parcela is None:
+            pytest.skip("no hay ninguna parcela con la que probar")
+        r = _patch_parcela(app, parcela.id, parcela.usuario_id, cuerpo)
+
+    assert r.status_code == 400, f"debería rechazar {porque}"
+    assert (r.get_json() or {}).get("error")

@@ -7,7 +7,9 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from marshmallow import ValidationError
 
 from app import db
-from app.parcelas.models import Cultivo, MetodoRiego, Parcela, ParcelaCelda
+from app.parcelas.models import (
+    Cultivo, MetodoRiego, Parcela, ParcelaCelda, ParcelaCultivo,
+)
 from app.parcelas.schemas import (
     CultivoCreateSchema, CultivoUpdateSchema,
     MetodoRiegoCreateSchema, MetodoRiegoUpdateSchema,
@@ -79,7 +81,13 @@ def _referencias_de(modelo, registro_id: int) -> int:
     if modelo is Cultivo:
         return (Parcela.query.filter_by(cultivo_id=registro_id).count()
                 + ParcelaCelda.query.filter_by(cultivo_id=registro_id).count())
-    return Parcela.query.filter_by(metodo_riego_id=registro_id).count()
+    # Un método de riego lo usa el CULTIVO de la parcela, no la parcela: una
+    # parcela es geometría y no siembra nada. Antes se contaba
+    # `Parcela.metodo_riego_id`, que ya no existe — y mientras existió, esta
+    # cuenta daba 0 para un método usado por todos los mecates de una
+    # parcela que no tuviera puesto el atajo de "regar todo igual", así que
+    # dejaba borrar un método que sí estaba en uso.
+    return ParcelaCultivo.query.filter_by(metodo_riego_id=registro_id).count()
 
 
 def _a_papelera(modelo, registro_id, clave_json, accion, tabla):
@@ -245,6 +253,25 @@ def listar_separaciones_preset():
     filas = (SeparacionCintaPreset.query.filter_by(activo=True)
              .order_by(SeparacionCintaPreset.orden).all())
     return jsonify({"separaciones": [s.to_dict() for s in filas]}), 200
+
+
+@parcelas_bp.get("/accesorios-preset")
+def listar_accesorios_preset():
+    """
+    Accesorios de la conducción de respaldo, para cuando la parcela no
+    los lista a mano. Ver `AccesoriosPreset` en parcelas/models.py.
+    ---
+    get:
+      summary: Lista presets de accesorios de la conducción
+      tags: [Parcelas]
+      responses:
+        '200':
+          description: OK
+    """
+    from app.parcelas.models import AccesoriosPreset
+    filas = (AccesoriosPreset.query.filter_by(activo=True)
+             .order_by(AccesoriosPreset.orden).all())
+    return jsonify({"accesorios": [a.to_dict() for a in filas]}), 200
 
 
 @parcelas_bp.get("/metodos-riego")

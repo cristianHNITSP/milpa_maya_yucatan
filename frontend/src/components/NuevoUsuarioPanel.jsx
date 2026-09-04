@@ -1,8 +1,13 @@
 import { forwardRef, useImperativeHandle, useState } from 'react';
 import { IonButton, IonInput, IonSelect, IonSelectOption, IonNote, IonIcon } from '@ionic/react';
-import { alertCircle, closeOutline, personAddOutline } from 'ionicons/icons';
+import {
+    alertCircle, closeOutline, personAddOutline,
+    eyeOutline, eyeOffOutline, copyOutline, refreshOutline,
+} from 'ionicons/icons';
 import './EditarUsuarioPanel.css';
 import { confirmarDescarte } from '../utils/confirmarDescarte';
+import { generarContrasenaSegura } from '../utils/contrasena';
+import { avisoOk, avisoError } from '../utils/avisos';
 
 /**
  * Dar de alta un usuario, DESPLEGADO en la propia lista — mismo patrón que
@@ -25,6 +30,10 @@ const NuevoUsuarioPanel = forwardRef(({ abierto, rolesAsignables, puedeAsignarAd
     const vacio = { nombre: '', apellidoPaterno: '', apellidoMaterno: '', email: '', password: '', rol: '' };
     const [form, setForm] = useState(vacio);
     const [guardando, setGuardando] = useState(false);
+    // Reportado tal cual: el campo no dejaba ver lo que se estaba
+    // tecleando — sin ojo no hay forma de comprobar un error de dedo antes
+    // de dar de alta la cuenta con una contraseña que nadie llegó a leer.
+    const [verPassword, setVerPassword] = useState(false);
 
     const hayCambios = Object.values(form).some((v) => v.trim() !== '');
 
@@ -41,6 +50,29 @@ const NuevoUsuarioPanel = forwardRef(({ abierto, rolesAsignables, puedeAsignarAd
     useImperativeHandle(ref, () => ({ cerrar: cerrarConAviso }));
 
     const set = (clave) => (e) => setForm((f) => ({ ...f, [clave]: e.detail.value ?? '' }));
+
+    // Genera una y la deja a la vista de una vez (`setVerPassword(true)`):
+    // si se quedara oculta detrás de puntos, la única forma de comprobar
+    // que se copió bien sería copiarla igual — mostrarla es lo que hace
+    // útil al botón de al lado.
+    const generarPassword = () => {
+        setForm((f) => ({ ...f, password: generarContrasenaSegura() }));
+        setVerPassword(true);
+    };
+
+    const copiarPassword = async () => {
+        if (!form.password) return;
+        try {
+            await navigator.clipboard.writeText(form.password);
+            avisoOk('Contraseña copiada.');
+        } catch (err) {
+            // La Clipboard API puede fallar por permisos (sobre todo fuera
+            // de un gesto directo del usuario, o sin TLS) — se avisa en vez
+            // de fallar en silencio; con el ojo abierto la contraseña sigue
+            // ahí para copiarla a mano.
+            avisoError(err, 'No se pudo copiar. Cópiala a mano del campo.');
+        }
+    };
 
     const nombreVacio = !form.nombre.trim();
     const emailVacio = !form.email.trim();
@@ -115,13 +147,49 @@ const NuevoUsuarioPanel = forwardRef(({ abierto, rolesAsignables, puedeAsignarAd
 
                             <label className="campo">
                                 <span className="campo__etiqueta">Contraseña (mín. 8 caracteres)<span aria-hidden="true"> *</span></span>
-                                <IonInput
-                                    type="password"
-                                    value={form.password}
-                                    maxlength={128}
-                                    onIonInput={set('password')}
-                                    className={passwordVacia || passwordCorta ? 'ion-invalid ion-touched' : ''}
-                                />
+                                <div className="campo__fila">
+                                    <IonInput
+                                        type={verPassword ? 'text' : 'password'}
+                                        autocomplete="new-password"
+                                        value={form.password}
+                                        maxlength={128}
+                                        onIonInput={set('password')}
+                                        className={passwordVacia || passwordCorta ? 'ion-invalid ion-touched' : ''}
+                                    />
+                                    {/* Botón nativo y no IonButton, mismo motivo que
+                                        LoginPage.jsx: IonButton mete su propia caja
+                                        de 44px y desalinea el campo. */}
+                                    <button
+                                        type="button"
+                                        className="campo__boton-icono"
+                                        onClick={() => setVerPassword((v) => !v)}
+                                        aria-label={verPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                                    >
+                                        <IonIcon icon={verPassword ? eyeOffOutline : eyeOutline} aria-hidden="true" />
+                                    </button>
+                                </div>
+                                {/* Generar y copiar, uno al lado del otro: pedido
+                                    explícito — "que el sistema genere
+                                    automáticamente una contraseña segura y poder
+                                    copiarla... con un botón". Generar además
+                                    DESTAPA el campo (ver `generarPassword`): no
+                                    tendría sentido generar algo que se queda oculto
+                                    detrás de puntos. */}
+                                <div className="campo__acciones-secundarias">
+                                    <button type="button" className="campo__enlace" onClick={generarPassword}>
+                                        <IonIcon icon={refreshOutline} aria-hidden="true" />
+                                        Generar segura
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="campo__enlace"
+                                        onClick={copiarPassword}
+                                        disabled={!form.password}
+                                    >
+                                        <IonIcon icon={copyOutline} aria-hidden="true" />
+                                        Copiar
+                                    </button>
+                                </div>
                             </label>
 
                             <label className="campo campo--select">

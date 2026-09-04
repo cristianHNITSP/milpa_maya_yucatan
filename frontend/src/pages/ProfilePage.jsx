@@ -41,6 +41,8 @@ import {
     createOutline,
     chevronDownOutline,
     locateOutline,
+    eyeOutline,
+    eyeOffOutline,
 } from 'ionicons/icons';
 
 import AppLayout from '../components/AppLayout';
@@ -165,6 +167,13 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
     const [tocado, setTocado] = useState(false);
     const [guardando, setGuardando] = useState(false);
     const [error, setError] = useState(null);
+    // Los tres campos ocultos y sin forma de comprobar lo que se tecleó —
+    // reportado tal cual. Un solo interruptor para los tres, no uno por
+    // campo: mismo criterio que ya usa RegistroPage.jsx para su par
+    // contraseña/repite — dos ojos independientes invitan a dejar uno
+    // visible y otro no, justo cuando se cuelan las erratas que este juego
+    // de campos existe para atrapar.
+    const [verPassword, setVerPassword] = useState(false);
     const [presentToast] = useIonToast();
 
     const errores = {
@@ -222,10 +231,13 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
         }
     };
 
-    const campo = (clave, label, autocomplete) => (
+    // `conOjo` solo en el PRIMER campo del grupo: el botón alterna los tres
+    // a la vez (mismo `verPassword`), así que repetirlo en cada fila no
+    // sumaría nada más que ruido — ver el comentario junto a `verPassword`.
+    const campo = (clave, label, autocomplete, conOjo = false) => (
         <IonItem>
             <IonInput
-                type="password"
+                type={verPassword ? 'text' : 'password'}
                 label={label}
                 labelPlacement="floating"
                 autocomplete={autocomplete}
@@ -235,6 +247,17 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
                 errorText={tocado ? errores[clave] ?? undefined : undefined}
                 onIonInput={(e) => setForm((f) => ({ ...f, [clave]: e.detail.value }))}
             />
+            {conOjo && (
+                <IonButton
+                    slot="end"
+                    fill="clear"
+                    size="small"
+                    onClick={() => setVerPassword((v) => !v)}
+                    aria-label={verPassword ? 'Ocultar las contraseñas' : 'Mostrar las contraseñas'}
+                >
+                    <IonIcon slot="icon-only" icon={verPassword ? eyeOffOutline : eyeOutline} />
+                </IonButton>
+            )}
         </IonItem>
     );
 
@@ -274,7 +297,7 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
             <IonContent>
                 <div className="lq-stagger">
                     <IonList inset>
-                        {campo('actual', 'Contraseña actual', 'current-password')}
+                        {campo('actual', 'Contraseña actual', 'current-password', true)}
                         {campo('nueva', 'Nueva contraseña', 'new-password')}
                         {campo('confirma', 'Confirmar nueva contraseña', 'new-password')}
                     </IonList>

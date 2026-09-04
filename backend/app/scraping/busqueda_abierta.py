@@ -58,6 +58,20 @@ CONSULTAS_POR_TIPO = {
         "cinta de goteo riego agrícola",
         "poliducto riego agrícola",
     ],
+    # 'estructura' es donde va montado el arreglo de paneles —
+    # `calculos/tuberia.py::estructura()` ya calcula cuánto hace falta
+    # desde la geometría real del panel, pero el catálogo casi no tiene
+    # perfiles con precio (ver el comentario grande en tasks.py sobre por
+    # qué este tipo NO pasa por la cola de revisión de candidatos). Las
+    # consultas apuntan a lo que de verdad se consigue en la península —
+    # perfil de ferretería/herrería, no rieles solares de marca — y no a
+    # "riel de montaje solar", que casi nadie vende aquí.
+    "estructura": [
+        "PTR perfil tubular precio Mérida Yucatán",
+        "ángulo de acero estructural precio por tramo",
+        "perfil metálico acero precio ferretería Yucatán",
+        "canal estructural acero precio Mérida",
+    ],
 }
 
 # Cuántos candidatos como mucho se procesan por tipo en una corrida — no
@@ -147,6 +161,12 @@ def _marcas_conocidas(tipo_producto: str | None) -> list[str]:
         _MODELOS_POR_TIPO = {
             "bomba": Bomba, "panel_solar": PanelSolar,
             "controlador": Controlador, "tuberia": Tuberia,
+            # Mismo modelo que 'tuberia' (Tuberia, distinguido por
+            # `material`), no una tabla aparte. La lista de marcas sale
+            # de TODO Tuberia y no solo de `material='estructura'` —
+            # aceptable: solo decide si una marca "suena" conocida, no
+            # el resultado final.
+            "estructura": Tuberia,
         }
     Modelo = _MODELOS_POR_TIPO.get(tipo_producto)
     if Modelo is None:
@@ -379,7 +399,8 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
     from app.scraping.cliente import obtener_html
     from app.scraping.extraccion_specs import _precio_es_por_metro, extraer_specs
     from app.scraping.extractor import (
-        enlaces_relacionados, extraer_precio, nombre_marca_desde_jsonld, puntaje_pagina_producto,
+        enlaces_relacionados, extraer_precio, nombre_marca_desde_jsonld,
+        parece_perfil_metalico_con_precio, puntaje_pagina_producto,
     )
 
     es_pdf = url.lower().split("?")[0].endswith(".pdf")
@@ -438,7 +459,25 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         # entrando; una página de categoría con un precio suelto y
         # ninguna otra seña, ya no.
         puntaje = puntaje_pagina_producto(html, url)
-        if not (puntaje >= 2 or (precio is not None and puntaje >= 1)):
+        pasa_filtro_normal = puntaje >= 2 or (precio is not None and puntaje >= 1)
+
+        # ── Vía alterna, SOLO para estructura ────────────────────────
+        #
+        # El perfil metálico de una parcela se compra en una ferretería
+        # de barrio, un grupo de compraventa o un hilo de foro — ninguno
+        # se declara `Product` ni trae botón de "agregar al carrito", así
+        # que el filtro normal los descarta siempre. Aquí basta con que
+        # el texto traiga, a la vez, un precio, un término de perfil
+        # metálico y una unidad de largo — ver el porqué en
+        # `extractor.py::parece_perfil_metalico_con_precio`.
+        vino_por_via_alterna = False
+        if not pasa_filtro_normal and tipo_producto == "estructura":
+            if parece_perfil_metalico_con_precio(_texto_visible(html), precio):
+                vino_por_via_alterna = True
+            else:
+                logger.info("Candidato de estructura descartado (sin precio+perfil+largo): %s", url)
+                return None
+        elif not pasa_filtro_normal:
             logger.info("Candidato descartado (puntaje %s, no parece ficha de un producto): %s",
                         puntaje, url)
             return None
@@ -467,7 +506,7 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         cerca = None
         if tipo_producto:
             texto_pagina = _texto_visible(html)
-            if puntaje >= 2:
+            if puntaje >= 2 or vino_por_via_alterna:
                 # La página se declara Product Y trae otra seña más
                 # (botón de compra o URL de ficha): es la ficha de UN
                 # solo producto, sin la ambigüedad de una página de
@@ -476,6 +515,12 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
                 # página completa en vez de solo la ventana de ±1500
                 # caracteres alrededor del modelo. Recupera specs que
                 # antes se perdían por estar más lejos en la página.
+                #
+                # `vino_por_via_alterna` entra por el mismo camino:
+                # `parece_perfil_metalico_con_precio` ya exigió precio +
+                # término de perfil + unidad de largo juntos, que es
+                # tanta certeza sobre "esta página es de ESTE perfil"
+                # como el marcado `Product` de cualquier otra.
                 specs = extraer_specs(texto_pagina, tipo_producto)
             else:
                 # Ancla: el modelo EXACTO si se conoce de antemano, si
@@ -495,7 +540,10 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         # (con frecuencia 50-100×). Se detecta y se manda como
         # sugerencia aparte, no como el precio del enlace — ver
         # _precio_es_por_metro.
-        if tipo_producto == "tuberia" and _precio_es_por_metro(_texto_visible(html), precio):
+        # Mismo caso en 'estructura': una ferretería vende perfil por
+        # metro casi siempre ("$45/m"), y `Tuberia.precio_mxn` significa
+        # lo mismo para las dos: el TRAMO completo.
+        if tipo_producto in ("tuberia", "estructura") and _precio_es_por_metro(_texto_visible(html), precio):
             specs = {**specs, "precio_referencia_por_metro_mxn": precio}
             tramo = specs.get("longitud_tramo_m")
             if tramo:

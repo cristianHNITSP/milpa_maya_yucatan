@@ -55,8 +55,15 @@ class Tuberia(db.Model):
     """
     __tablename__ = "tuberia"
     __table_args__ = (
+        # 'aspersor' y 'estructura' los agregó una migración posterior a
+        # esta declaración, y la BD real ya los acepta — este `IN` se
+        # había quedado con los 5 originales, desincronizado de la BD.
+        # Sin arreglarlo, un `flask db migrate` autogenerado intentaría
+        # "corregir" la BD de vuelta a solo 5 valores, rompiendo cualquier
+        # fila de aspersor/estructura ya cargada.
         db.CheckConstraint(
-            "material IN ('pvc','pead','poliducto','manguera','cinta_goteo')",
+            "material IN ('pvc','pead','poliducto','manguera','cinta_goteo',"
+            "'aspersor','estructura')",
             name="ck_tuberia_material",
         ),
         db.CheckConstraint("diametro_interior_mm > 0", name="ck_tuberia_diametro"),

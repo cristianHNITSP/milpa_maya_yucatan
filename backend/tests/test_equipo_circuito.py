@@ -40,7 +40,11 @@ def test_dos_paneles_se_dibujan_dos(app):
 
 
 def test_el_circuito_esta_completo(app):
-    """Cada módulo al controlador, el controlador a la bomba, la bomba al terreno."""
+    """Cada módulo al controlador, el controlador a la bomba, la bomba a la
+    SIEMBRA (no a la linde: ver `trazado.py::ruta_de_conduccion`)."""
+    from sqlalchemy import text
+    from app import db as _db
+
     with app.app_context():
         p = Parcela.query.filter(Parcela.deleted_at.is_(None)).first()
         if p is None:
@@ -48,7 +52,22 @@ def test_el_circuito_esta_completo(app):
         t = _tipos(sprites_equipo(p, SELECCION, 2, PANEL))
         assert t["cable_cc"] == 2, "un cable por módulo hasta el controlador"
         assert t["cable_bomba"] == 1
-        assert t["tuberia"] == 1, "sin esto, la bomba no va conectada a nada"
+
+        # La tubería existe siempre que HAYA a dónde llevar el agua. Antes
+        # esta prueba la exigía incondicionalmente y eso escondió dos bugs
+        # seguidos: primero se dibujaba hacia el borde más cercano (o sea
+        # hacia AFUERA, alejándose del cultivo, con el pozo dentro del
+        # trazo), y después, al arreglarlo a medias, desaparecía del todo en
+        # ese caso. Lo correcto es que llegue a los MECATES, con el pozo
+        # dentro o fuera; lo que no puede haber es tubería sin siembra a la
+        # que llegar.
+        sembrados = _db.session.execute(text(
+            "SELECT count(*) FROM parcelas.parcela_celda"
+            " WHERE parcela_id = :i AND cultivo_id IS NOT NULL"), {"i": p.id}).scalar()
+        if sembrados:
+            assert t["tuberia"] == 1, "el agua tiene que llegar a los mecates"
+        else:
+            assert t.get("tuberia", 0) == 0, "sin siembra no hay a dónde conducir"
 
 
 def test_las_piezas_no_se_amontonan(app):

@@ -49,32 +49,67 @@ gis_bp = Blueprint("gis", __name__)
 # CRUD de parcelas
 # ---------------------------------------------------------------------------
 
-def _construir_celdas(parcela_id: int, celdas_payload: dict) -> list[ParcelaCelda]:
+def _construir_celdas(parcela_id: int, celdas_payload: dict):
     """Arma las filas `ParcelaCelda` a partir de `{clave: {cultivo_id, esquinas}}`.
 
     `esquinas` son los vértices reales que YA calcula el frontend
     (celdasMecate/microceldasBorde en rejillaMecates.js) — este backend no
     recalcula geometría de rejilla, solo la persiste tal cual llega. Un
     mecate "sin usar" manda `cultivo_id: null`.
+
+    Devuelve `(filas, error)` — mismo protocolo que `_punto_equipo_wkt`:
+    `error` ya viene armado como `(jsonify(...), 400)`, quien llama solo
+    hace `return error`. Antes `cultivo_id` se guardaba tal cual llegara,
+    sin comprobar que existiera: con una parcela de cien mecates pintados,
+    un solo `cultivo_id` inventado (o de un catálogo viejo, ya borrado)
+    hacía fallar el COMMIT entero con un IntegrityError — perdiendo el
+    reparto completo por un solo dato malo, con un 500 que no decía cuál.
+    Se valida en LOTE (un `IN` por los ids distintos, no una consulta por
+    celda) porque una parcela grande repite el mismo puñado de cultivos en
+    decenas de mecates.
     """
     from shapely.geometry import shape as shapely_shape
+    from app.parcelas.models import Cultivo
+
+    payload = celdas_payload or {}
+    ids_pedidos = {
+        info.get("cultivo_id") for info in payload.values()
+        if info.get("cultivo_id") is not None
+    }
+    ids_validos = set()
+    if ids_pedidos:
+        try:
+            ids_normalizados = {int(cid) for cid in ids_pedidos}
+        except (TypeError, ValueError):
+            return None, (jsonify({
+                "error": "cultivo_id debe ser un número entero",
+            }), 400)
+        ids_validos = {
+            row.id for row in Cultivo.query.filter(Cultivo.id.in_(ids_normalizados)).all()
+        }
+        faltantes = ids_normalizados - ids_validos
+        if faltantes:
+            return None, (jsonify({
+                "error": f"cultivo_id inexistente: {sorted(faltantes)}",
+            }), 400)
 
     filas = []
-    for clave, info in (celdas_payload or {}).items():
+    for clave, info in payload.items():
         esquinas = info.get("esquinas")
         if not esquinas or len(esquinas) < 3:
             continue
         anillo = [*esquinas, esquinas[0]]  # GeoJSON exige el anillo cerrado
         geom_wkt = shapely_shape({"type": "Polygon", "coordinates": [anillo]}).wkt
         area_ha = calcular_area_ha({"type": "Polygon", "coordinates": [anillo]})
+        cultivo_id = info.get("cultivo_id")
         filas.append(ParcelaCelda(
             parcela_id=parcela_id,
             clave_celda=str(clave),
-            cultivo_id=info.get("cultivo_id"),
+            cultivo_id=int(cultivo_id) if cultivo_id is not None else None,
             geom=f"SRID=4326;{geom_wkt}",
             area_m2=round(area_ha * 10_000, 2),
         ))
-    return filas
+    return filas, None
 
 
 # Radio máximo para atribuir un municipio a un punto. Fuera de eso no se
@@ -208,6 +243,7 @@ def listar_parcelas():
     # paginada de diez en diez, hacerlo dentro del bucle serían diez viajes
     # a la base para pintar diez recuadros.
     from app.calculos.models import ProyectoDimensionamiento
+    from app.calculos.modelos_parametro import VERSION_CAPACIDADES_ACTUAL
     ids = [p.id for p in parcelas]
     proyectos = {}
     if ids:
@@ -238,6 +274,38 @@ def listar_parcelas():
             "deficit_m3_dia": float(pr.deficit_m3_dia) if pr.deficit_m3_dia is not None else None,
             "cdt_m": float(pr.cdt_m) if pr.cdt_m is not None else None,
             "actualizado_en": pr.updated_at.isoformat() if pr.updated_at else None,
+            # Se guardaban (`campos_de_resultado`, calculos/routes.py) pero
+            # nunca salían de aquí — este dict se arma a mano y no llama a
+            # `ProyectoDimensionamiento.to_dict()`, así que agregar esas
+            # claves ahí no alcanzaba para que llegaran a esta lista, que es
+            # la que de verdad consume el frontend (`parcelasGuardadas.js`).
+            # Reportado tal cual: "Tubería al pozo: Sin dato" en un proyecto
+            # con el pozo ya marcado — el dato SÍ estaba en la fila
+            # (`materiales.conduccion.metros`), solo nunca viajaba hasta acá.
+            "materiales": pr.materiales,
+            "profundidad_pozo_m": (
+                float(pr.profundidad_pozo_m) if pr.profundidad_pozo_m is not None else None
+            ),
+            "origen_profundidad": pr.origen_profundidad,
+            # Mismo hueco que las tres de arriba: "HSP promedio" y "Lo que
+            # la bomba tiene que dar" salían en blanco ("Sin dato
+            # disponible"/"Sin dato") en cualquier parcela ya guardada, no
+            # solo recién calculada — el número SÍ estaba guardado
+            # (`hsp_promedio`, `requisitos.carga_min_m`/`caudal_min_m3h`),
+            # simplemente esta lista no lo traía.
+            "hsp_promedio": float(pr.hsp_promedio) if pr.hsp_promedio is not None else None,
+            "precipitacion_mm_promedio": (
+                float(pr.precipitacion_mm_promedio) if pr.precipitacion_mm_promedio is not None else None
+            ),
+            "requisitos": pr.requisitos,
+            # Los escenarios extra, completos, para poder alternar la vista
+            # en la tarjeta sin volver a calcular — ver
+            # ProyectoDimensionamiento.to_dict() para la forma exacta.
+            "escenario": pr.escenario,
+            "escenarios_calculados": pr.escenarios_calculados,
+            # Derivado, no guardado: si se guardó con una versión del motor
+            # más vieja, la vista de "estudio" puede no existir todavía.
+            "desactualizado": (pr.version_capacidades or 0) < VERSION_CAPACIDADES_ACTUAL,
         } if pr else None
         salida.append(d)
     return jsonify({"parcelas": salida, "meta": meta}), 200
@@ -256,6 +324,14 @@ def _aplicar_overrides_cultivo(parcela, crudo):
     """
     if not isinstance(crudo, dict):
         return jsonify({"error": "overrides_cultivo debe ser un objeto"}), 400
+    # Se valida CADA clave antes de tocar la base — mismo motivo que el
+    # reparto de celdas (ver `_construir_celdas`): antes `int(cultivo_id)`
+    # se aplicaba tal cual, sin comprobar que ese cultivo existiera, así
+    # que una sola clave inventada reventaba el COMMIT a medio reemplazo
+    # (la fila vieja ya borrada, la nueva nunca llegó a insertarse).
+    for cultivo_id in crudo:
+        if _cultivo_o_none(cultivo_id) is False:
+            return jsonify({"error": f"cultivo_id {cultivo_id} no existe"}), 400
     ParcelaCultivo.query.filter_by(parcela_id=parcela.id).delete()
     for cultivo_id, campos in crudo.items():
         campos = campos or {}
@@ -397,16 +473,41 @@ def crear_parcela():
         municipio = municipio_de_wkt(centroide_wkt)
         municipio_id = municipio.id if municipio else None
 
+    # Dónde va el pozo/equipo, si el paso "Marca tu pozo" del alta lo trae.
+    # Misma validación que el PATCH de después (`_punto_equipo_wkt`) — no
+    # es obligatorio en el alta: sin él, `/dimensionar` cae al respaldo de
+    # siempre hasta que se marque, igual que una parcela vieja sin este dato.
+    punto_equipo_wkt, error = _punto_equipo_wkt(data.get("punto_equipo"))
+    if error is not None:
+        return error
+    # Rumbo del bloque de equipo, si se eligió un preset ("|"/"_"/diagonal)
+    # junto con el punto — mismo criterio: opcional, mismo validador que el
+    # PATCH de después.
+    orientacion, error = _orientacion_o_none(data.get("orientacion_equipo_grados"))
+    if error is not None:
+        return error
+
+    cultivo_id = _cultivo_o_none(data.get("cultivo_id"))
+    if cultivo_id is False:
+        return jsonify({"error": f"cultivo_id {data.get('cultivo_id')} no existe"}), 400
+    # SIN `metodo_riego_id` a nivel parcela: la técnica de riego es del
+    # MECATE, por el cultivo que lleva (`overrides_cultivo`, más abajo).
+    # Una parcela es geometría y no siembra nada. Lo que llegue con esa
+    # clave en el cuerpo se ignora en vez de rechazarse: el atajo de
+    # "regar todos los cultivos igual" ya manda los overrides de todos, y
+    # cortar aquí rompería a un cliente viejo sin ganar nada.
+
     parcela = Parcela(
         nombre=nombre,
         usuario_id=identity,
         geom=f"SRID=4326;{geom_wkt}",
         centroide=f"SRID=4326;{centroide_wkt}",
         area_m2=round(area_ha * 10_000, 2),
-        cultivo_id=data.get("cultivo_id"),
-        metodo_riego_id=data.get("metodo_riego_id"),
+        cultivo_id=cultivo_id,
         ciclo_riego=data.get("ciclo_riego"),
         municipio_id=municipio_id,
+        punto_equipo=punto_equipo_wkt,
+        orientacion_equipo_grados=orientacion,
         # Nace 'borrador': existe el terreno, pero nadie ha corrido aún el
         # cálculo del sistema de riego (ver ProyectoDimensionamiento).
         estado_parcela=data.get("estado_parcela", "borrador"),
@@ -420,9 +521,12 @@ def crear_parcela():
     db.session.add(parcela)
     db.session.flush()  # necesita parcela.id para las celdas
 
-    for celda in _construir_celdas(parcela.id, data.get("celdas")):
+    celdas_nuevas, error = _construir_celdas(parcela.id, data.get("celdas"))
+    if error is not None:
+        db.session.rollback()
+        return error
+    for celda in celdas_nuevas:
         db.session.add(celda)
-
 
     # El riego por cultivo, si el alta lo trae. Va en la MISMA transacción
     # que la parcela y sus celdas: es una entrada del cálculo, y una
@@ -439,6 +543,60 @@ def crear_parcela():
     return jsonify({"parcela": parcela.to_dict(incluir_celdas=True)}), 201
 
 
+# Piezas del mismo tipo en la conducción de una parcela. Es un tope de
+# cordura, no una regla de ingeniería: un tendido de pozo a milpa lleva
+# unas pocas piezas por tipo, y quien mande cien está tecleando mal o
+# probando qué aguanta la API. Cada pieza suma su K a la pérdida de carga
+# y con ella a la bomba que se propone, así que un número absurdo no se
+# queda en absurdo: se convierte en una compra.
+_MAX_ACCESORIOS = 50
+
+
+def _punto_equipo_wkt(crudo):
+    """`[lng, lat]` -> WKT, o `(None, (respuesta_json, 400))` si no vale.
+
+    Compartida entre `crear_parcela` (paso "Marca tu pozo" del alta) y
+    `actualizar_parcela_trazada` (moverlo después) — la misma validación
+    en los dos sitios, no una copia que se puede desincronizar. El error
+    se devuelve YA armado como tupla `(jsonify(...), 400)`: quien llama
+    solo hace `return error` tal cual, sin recordar el código de estado.
+    """
+    if crudo is None:
+        return None, None
+    try:
+        lng, lat = float(crudo[0]), float(crudo[1])
+    except (TypeError, ValueError, IndexError):
+        return None, (jsonify({"error": "punto_equipo debe ser [lng, lat]"}), 400)
+    if not (-180 <= lng <= 180 and -90 <= lat <= 90):
+        return None, (jsonify({
+            "error": "punto_equipo fuera de rango: ¿lng y lat al revés?",
+        }), 400)
+    return f"SRID=4326;POINT({lng} {lat})", None
+
+
+def _orientacion_o_none(crudo):
+    """Rumbo en grados -> `(valor, None)`, o `(None, (respuesta_json, 400))`.
+
+    Mismo patrón que `_punto_equipo_wkt`: compartida entre `crear_parcela`
+    y `actualizar_parcela_trazada`. `None`/'' borra la orientación (vuelve
+    al cálculo automático), no es un error.
+    """
+    if crudo is None or crudo == "":
+        return None, None
+    try:
+        grados = float(crudo)
+    except (TypeError, ValueError):
+        return None, (jsonify({
+            "error": "orientacion_equipo_grados debe ser un número",
+        }), 400)
+    if not (0 <= grados < 360):
+        return None, (jsonify({
+            "error": "orientacion_equipo_grados va de 0 a 360 (0 = Norte, "
+                     "sentido horario)",
+        }), 400)
+    return grados, None
+
+
 def _numero_o_none(crudo, minimo, maximo):
     """Número dentro de rango, None si viene vacío, False si no vale.
 
@@ -453,6 +611,38 @@ def _numero_o_none(crudo, minimo, maximo):
     except (TypeError, ValueError):
         return False
     return valor if minimo < valor <= maximo else False
+
+
+# ── `cultivo_id`: existe de verdad, o se rechaza ───────────────────────
+#
+# Antes se asignaban tal cual llegaran (`parcela.cultivo_id =
+# data.get("cultivo_id")`), sin comprobar nada — a diferencia de
+# `textura_suelo_id`/`separacion_preset_id`/`accesorios_preset_id` unas
+# líneas más abajo (`actualizar_parcela`) y de `metodo_riego_id` dentro de
+# `_aplicar_overrides_cultivo`, que SÍ validan contra la base con este
+# mismo protocolo. Un id inventado no lo rechazaba nadie aquí: pasaba
+# todo esto y recién reventaba en el COMMIT como un IntegrityError de la
+# restricción de clave foránea — un 500 genérico (el handler global lo
+# atrapa, así que no se filtra nada, pero tampoco dice qué pasó) en vez de
+# un 400 con el motivo real. Mismo protocolo de tres estados que
+# `_numero_o_none`: `None` = no se pidió ninguno, `False` = el id no vale.
+def _cultivo_o_none(crudo):
+    """`Cultivo` no tiene `activo` ni `deleted_at` (es un catálogo simple,
+    ver parcelas/models.py): basta con que exista la fila."""
+    if crudo is None or crudo == "":
+        return None
+    try:
+        cid = int(crudo)
+    except (TypeError, ValueError):
+        return False
+    from app.parcelas.models import Cultivo
+    return cid if db.session.get(Cultivo, cid) is not None else False
+
+
+# Sin `_metodo_riego_o_none`: existía para validar el método a nivel
+# parcela, que ya no existe. La misma comprobación (que el método esté
+# activo y no dado de baja) sigue haciéndose para el override de CADA
+# cultivo, en línea, dentro de `_aplicar_overrides_cultivo`.
 
 
 
@@ -574,9 +764,10 @@ def actualizar_parcela(parcela_id: int):
             return jsonify({"error": "nombre no puede quedar vacío"}), 400
         parcela.nombre = nombre
     if "cultivo_id" in data:
-        parcela.cultivo_id = data.get("cultivo_id")
-    if "metodo_riego_id" in data:
-        parcela.metodo_riego_id = data.get("metodo_riego_id")
+        cultivo_id = _cultivo_o_none(data.get("cultivo_id"))
+        if cultivo_id is False:
+            return jsonify({"error": f"cultivo_id {data.get('cultivo_id')} no existe"}), 400
+        parcela.cultivo_id = cultivo_id
     if "ciclo_riego" in data:
         parcela.ciclo_riego = data.get("ciclo_riego")
     if "estado_parcela" in data:
@@ -661,6 +852,19 @@ def actualizar_parcela(parcela_id: int):
                 return jsonify({"error": f"separacion_preset_id {sid} no existe"}), 400
             parcela.separacion_preset_id = fila.id
 
+    if "accesorios_preset_id" in data:
+        # Respaldo de `accesorios` cuando la parcela no los lista a mano.
+        # Mismo criterio y misma forma que los dos de arriba.
+        aid = data.get("accesorios_preset_id")
+        if aid is None:
+            parcela.accesorios_preset_id = None
+        else:
+            from app.parcelas.models import AccesoriosPreset
+            fila = AccesoriosPreset.query.filter_by(id=int(aid), activo=True).first()
+            if fila is None:
+                return jsonify({"error": f"accesorios_preset_id {aid} no existe"}), 400
+            parcela.accesorios_preset_id = fila.id
+
     for campo, etiqueta in (("separacion_cintas_m", "separación entre cintas"),
                             ("ancho_mojado_m", "ancho de la banda húmeda")):
         if campo in data:
@@ -685,21 +889,16 @@ def actualizar_parcela(parcela_id: int):
     # pero este punto sí: es un dato de operación, no del dibujo, y se
     # marca después de haber ido al terreno.
     if "punto_equipo" in data:
-        crudo = data.get("punto_equipo")
-        if crudo is None:
-            parcela.punto_equipo = None
-        else:
-            try:
-                lng, lat = float(crudo[0]), float(crudo[1])
-            except (TypeError, ValueError, IndexError):
-                return jsonify({
-                    "error": "punto_equipo debe ser [lng, lat]",
-                }), 400
-            if not (-180 <= lng <= 180 and -90 <= lat <= 90):
-                return jsonify({
-                    "error": "punto_equipo fuera de rango: ¿lng y lat al revés?",
-                }), 400
-            parcela.punto_equipo = f"SRID=4326;POINT({lng} {lat})"
+        punto_wkt, error = _punto_equipo_wkt(data.get("punto_equipo"))
+        if error is not None:
+            return error
+        parcela.punto_equipo = punto_wkt
+
+    if "orientacion_equipo_grados" in data:
+        rumbo, error = _orientacion_o_none(data.get("orientacion_equipo_grados"))
+        if error is not None:
+            return error
+        parcela.orientacion_equipo_grados = rumbo
 
     # ── El override por cultivo ────────────────────────────────────────
     #
@@ -752,13 +951,30 @@ def actualizar_parcela(parcela_id: int):
                              f"Los válidos son: {', '.join(sorted(conocidos))}.",
                 }), 400
             try:
-                parcela.accesorios = {
-                    k: int(v) for k, v in accesorios.items() if int(v) > 0
-                } or None
+                limpios = {k: int(v) for k, v in accesorios.items()}
             except (TypeError, ValueError):
                 return jsonify({
                     "error": "La cantidad de cada accesorio es un número entero",
                 }), 400
+            # Con tope. Sin él, `{"valvula_globo": 99999}` pasaba la
+            # validación y entraba tal cual al cálculo: cada pieza suma su
+            # K a la pérdida de carga, así que un número absurdo infla la
+            # CDT y con ella la bomba que se propone comprar. Nadie tiende
+            # cincuenta codos entre el pozo y la parcela; el que lo mande
+            # se equivocó de campo o está probando el límite, y en los dos
+            # casos la respuesta correcta es la misma.
+            fuera = sorted(k for k, v in limpios.items() if v > _MAX_ACCESORIOS)
+            if fuera:
+                return jsonify({
+                    "error": f"Demasiados accesorios de un tipo "
+                             f"({', '.join(fuera)}). El máximo por tipo es "
+                             f"{_MAX_ACCESORIOS}.",
+                }), 400
+            if any(v < 0 for v in limpios.values()):
+                return jsonify({
+                    "error": "La cantidad de un accesorio no puede ser negativa",
+                }), 400
+            parcela.accesorios = {k: v for k, v in limpios.items() if v > 0} or None
     if "expandidas" in data:
         # "angulo" no viaja siempre en este PATCH (parcial, solo reparto) —
         # si no viene, se conserva el que ya tenía la parcela en vez de
@@ -774,8 +990,16 @@ def actualizar_parcela(parcela_id: int):
     # justo como el frontend lo maneja (todo el objeto `celdas` a la vez,
     # ver NuevaParcelaModal.jsx::guardarDeVerdad).
     if "celdas" in data:
+        celdas_nuevas, error = _construir_celdas(parcela.id, data.get("celdas"))
+        if error is not None:
+            # Antes de la primera escritura: si el reparto que se manda no
+            # vale, la parcela existente (nombre, trazo, lo demás que ya
+            # se tocó arriba en esta misma petición) tampoco se guarda —
+            # todo o nada, no un reparto a medio reemplazar.
+            db.session.rollback()
+            return error
         ParcelaCelda.query.filter_by(parcela_id=parcela.id).delete()
-        for celda in _construir_celdas(parcela.id, data.get("celdas")):
+        for celda in celdas_nuevas:
             db.session.add(celda)
 
     db.session.commit()

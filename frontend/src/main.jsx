@@ -75,6 +75,7 @@ import { vigilarArmazon } from './utils/armazon.js'
 import App from './App.jsx'
 import { PlatformProvider } from './context/PlatformContext.jsx'
 import { ThemeProvider } from './context/ThemeContext.jsx'
+import { EscenarioProvider } from './context/EscenarioContext.jsx'
 import { AccessibilityProvider } from './context/AccessibilityContext.jsx'
 import { AuthProvider } from './context/AuthContext.jsx'
 import { ParticlesProvider } from '@tsparticles/react'
@@ -132,29 +133,31 @@ createRoot(document.getElementById('root')).render(
     <IonApp>
       <PlatformProvider>
         <ThemeProvider>
-          <AccessibilityProvider>
-            {/* La sesión va DENTRO de tema y accesibilidad: la pantalla de
-                acceso también respeta modo oscuro, escala de texto y alto
-                contraste. */}
-            <AuthProvider>
-              {/* Motor de partículas de la lluvia (LluviaOverlay.jsx) —
-                  descartada, ver LLUVIA_HABILITADA en utils/lluviaEstilo.js.
-                  Con la bandera en `false` ni se monta `ParticlesProvider`:
-                  su `init` (que registra el preset "slim" de tsParticles en
-                  el motor compartido) no se ejecuta en absoluto, no solo se
-                  deja sin usar. Cuando `LLUVIA_HABILITADA` estaba en `true`
-                  vivía envolviendo <App/> aquí (y no dentro de MapView.jsx,
-                  para no perder el motor cada vez que un mapa se monta y
-                  desmonta) — mismo lugar si se retoma. */}
-              {LLUVIA_HABILITADA ? (
-                <ParticlesProvider init={async (motor) => { await loadSlim(motor); }}>
+          <EscenarioProvider>
+            <AccessibilityProvider>
+              {/* La sesión va DENTRO de tema y accesibilidad: la pantalla de
+                  acceso también respeta modo oscuro, escala de texto y alto
+                  contraste. */}
+              <AuthProvider>
+                {/* Motor de partículas de la lluvia (LluviaOverlay.jsx) —
+                    descartada, ver LLUVIA_HABILITADA en utils/lluviaEstilo.js.
+                    Con la bandera en `false` ni se monta `ParticlesProvider`:
+                    su `init` (que registra el preset "slim" de tsParticles en
+                    el motor compartido) no se ejecuta en absoluto, no solo se
+                    deja sin usar. Cuando `LLUVIA_HABILITADA` estaba en `true`
+                    vivía envolviendo <App/> aquí (y no dentro de MapView.jsx,
+                    para no perder el motor cada vez que un mapa se monta y
+                    desmonta) — mismo lugar si se retoma. */}
+                {LLUVIA_HABILITADA ? (
+                  <ParticlesProvider init={async (motor) => { await loadSlim(motor); }}>
+                    <App />
+                  </ParticlesProvider>
+                ) : (
                   <App />
-                </ParticlesProvider>
-              ) : (
-                <App />
-              )}
-            </AuthProvider>
-          </AccessibilityProvider>
+                )}
+              </AuthProvider>
+            </AccessibilityProvider>
+          </EscenarioProvider>
         </ThemeProvider>
       </PlatformProvider>
     </IonApp>

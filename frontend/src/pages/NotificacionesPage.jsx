@@ -37,8 +37,17 @@ const NotificacionesPage = () => {
     const [datos, setDatos] = useState(null);
     const [pagina, setPagina] = useState(1);
     const cargando = datos === null;
+    // `cargando` solo es cierto ANTES de la primera carga (gatea el
+    // skeleton) — una vez que `datos` deja de ser `null` se queda en falso
+    // para siempre, así que no sirve para el botón "Actualizar" de
+    // escritorio: al pulsarlo tras la carga inicial no pasaba nada visible
+    // (ni gira el icono, ni se deshabilita), y si la lista no cambiaba
+    // parecía que el botón no hacía nada. Este estado aparte sí se enciende
+    // en CADA recarga, la inicial incluida.
+    const [refrescando, setRefrescando] = useState(false);
 
     const cargar = useCallback(async (n, sigueVivo = () => true) => {
+        if (sigueVivo()) setRefrescando(true);
         try {
             const r = await apiFetch(`/api/reportes?pagina=${n}`);
             if (sigueVivo()) setDatos(r);
@@ -46,6 +55,8 @@ const NotificacionesPage = () => {
             if (!sigueVivo()) return;
             avisoError(e, 'No se pudieron cargar las notificaciones.');
             setDatos({ reportes: [], meta: null });
+        } finally {
+            if (sigueVivo()) setRefrescando(false);
         }
     }, []);
 
@@ -113,7 +124,7 @@ const NotificacionesPage = () => {
     return (
         <AppLayout
             title="Notificaciones"
-            loading={cargando}
+            loading={cargando || refrescando}
             onRefresh={async (ev) => {
                 await cargar(pagina);
                 ev?.detail?.complete?.();

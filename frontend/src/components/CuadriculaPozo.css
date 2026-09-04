@@ -1,0 +1,253 @@
+/* Marcar el pozo (CuadriculaPozo.jsx), paso del asistente de alta.
+
+   Mismo criterio de alto que PintorMecates.css: el mapa se lleva la mayor
+   parte del espacio, porque acertar un punto con el dedo necesita todo el
+   sitio que se le pueda dar. */
+
+.cuadricula-pozo {
+    display: flex;
+    flex-direction: column;
+    /* Aire contra el encabezado del asistente. Sin esto el mapa arranca
+       pegado a la barra de progreso —reportado: "le falta margen top del
+       contenido al encabezado"— y el borde del lienzo se lee como si fuera
+       parte de la barra. Mismo respiro que separa cualquier `ion-list
+       [inset]` de su cabecera (§5.4). */
+    padding-top: 0.75rem;
+}
+
+.cuadricula-pozo__mapa {
+    position: relative;
+    height: 46vh;
+    min-height: 15rem;
+    overflow: hidden;
+    border-radius: var(--radius-md, 0.75rem);
+    border: 1px solid var(--border-light);
+    touch-action: none;
+}
+
+/* Panel de control ABAJO (§10.1 del sistema de diseño): zona del pulgar en
+   móvil, y es lo que manda mientras este modo está activo — nada de blur
+   (§10): superficie sólida translúcida con alfa.
+
+   Ancho REAL en escritorio (antes acotado a 26rem sin motivo — una
+   columna angosta y centrada en medio de una pantalla ancha es
+   precisamente lo que se reportó como "se ve mobile y estoy en
+   desktop"): hasta 56rem, el equivalente a dos columnas de ~27rem lado a
+   lado sin que ninguna quede apretada — bastante por debajo del ancho
+   máximo legible de la app (~1100px, §8), porque este es un panel
+   secundario bajo el mapa, no la página entera. */
+.cuadricula-pozo__panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 100%;
+    /* A RAS, sin `max-width` ni `margin: auto` (§5.4: "todo a ras"). Antes
+       se acotaba a 56rem y se centraba, y en una pantalla ancha el mapa
+       ocupaba todo mientras las dos columnas se quedaban en una isla al
+       medio con aire muerto a los lados — reportado dos veces: "los dos
+       bloques siguen centro-centro, no ocupa todo el espacio, hay margen".
+       El ancho lo manda el contenedor, igual que el mapa de arriba. */
+    padding: 0.75rem 1rem 0.25rem;
+}
+
+/* `IonGrid` trae su propio padding lateral de fábrica — de sobra aquí,
+   donde `.cuadricula-pozo__panel` ya pone el suyo.
+
+   Y trae también `margin-inline: auto` en su `:host` (shadow DOM de
+   Ionic), que es lo que de verdad mantenía el panel como una isla
+   centrada por más que se quitaran los `max-width` de fuera. Un
+   `ion-grid` es `display: block` con `flex: 1 1 0%`, así que sin ese
+   `auto` ocupa el ancho del contenedor, que es lo que queremos: el mapa
+   va a todo lo ancho y el panel de abajo tiene que acompañarlo. */
+.cuadricula-pozo__grid {
+    padding: 0;
+    margin-inline: 0;
+    width: 100%;
+}
+
+.cuadricula-pozo__grid ion-row {
+    /* En escritorio (dos columnas lado a lado) el aire va ENTRE ellas; en
+       móvil (una debajo de otra) el mismo valor se lee como el espacio
+       normal entre secciones — no hace falta un valor distinto por
+       breakpoint. */
+    row-gap: 0.5rem;
+}
+
+/* Una sección = una idea. Separador REAL (filo + aire), nunca un carácter
+   decorativo (§3 del sistema de diseño prohíbe el guion largo/punto medio
+   como separador) — antes todo el panel era una sola pila de chips sin
+   ninguna frontera entre "esto es una referencia", "esto es el estado
+   actual" y "esto es una decisión que tomar", y se leía como una pantalla
+   de prueba (reportado: "no colaba... reparte la información... pone
+   separadores... se ve demasiado demo"). Ya no hace falta anular el filo
+   en la primera: escala/estado se movieron a flotar sobre el mapa (ver
+   `.cuadricula-pozo__escala`/`.cuadricula-pozo__estado`), así que
+   "Riego por cultivo" siempre es la primera cosa del panel y un filo
+   arriba de la primera sección separa del propio mapa, que es justo lo
+   que hace falta ahí. */
+.cuadricula-pozo__seccion {
+    width: 100%;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--border-light);
+    text-align: left;
+}
+
+/* Mismo lenguaje que `.pintor__etiqueta` (PintorMecates.jsx, mismo
+   asistente): versalitas chicas y apagadas, no un título nuevo que
+   inventar para decir "esto es una sección". */
+.cuadricula-pozo__etiqueta {
+    margin: 0 0 0.35rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    color: var(--text-muted);
+}
+
+/* El nodo real donde MapView.jsx reubica su <canvas> (ver
+   portalDestino) — hermano de la malla, no su padre; ver el comentario en
+   el JSX sobre por qué. */
+.cuadricula-pozo__lienzo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+/* La cuadrícula de coordenadas, ENCIMA del lienzo del mapa (no una capa de
+   MapLibre): una capa `line` normal se plancha sobre el terreno y el
+   relieve/los árboles con volumen se la comen (mismo problema que ya
+   documentó trazadoCapa3d.js para el contorno de la parcela). Dibujarla en
+   un `<canvas>` de pantalla, encima de todo, la deja SIEMPRE visible sin
+   tener que replicar la maquinaria de Three.js de esa otra capa — es una
+   ayuda de referencia, no algo que tenga que respetar la perspectiva 3D.
+   `pointer-events: none` para que los toques le lleguen al mapa de abajo,
+   que es quien de verdad coloca el pozo. */
+.cuadricula-pozo__malla {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    /* ENCIMA de todo lo que el mapa dibuje por su cuenta (controles,
+       rótulos de vértice, marcadores). Sin z-index quedaba por debajo y
+       cualquier cosa la tapaba — reportado: "la regla tiene un z-index
+       bajo, cualquier cosa la tapa". No estorba: no recibe toques. */
+    z-index: 6;
+}
+
+/* ── Las LECTURAS, arriba del panel y fuera del mapa ────────────────────
+   Escala, metros de tubería y estado. Estuvieron flotando sobre el lienzo
+   y ahí competían entre sí, con la regla graduada de los bordes y con los
+   controles del propio mapa (zoom, brújula, capas) — reportado con
+   capturas varias veces. Pedido explícito: "ponlo fuera del mapa [...] no
+   quiero la UI del mapa, lo más limpia posible".
+
+   En fila que envuelve: son tres lecturas cortas e independientes, así que
+   en pantalla ancha van lado a lado y en móvil se acomodan solas sin
+   necesidad de un breakpoint. */
+.cuadricula-pozo__lecturas {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    width: 100%;
+}
+
+.cuadricula-pozo__escala,
+.cuadricula-pozo__tuberia {
+    margin: 0;
+    /* Informativas: no disparan nada al tocarlas, así que ni siquiera
+       parecen un botón (mismo criterio que las leyendas de mapa). */
+    pointer-events: none;
+}
+
+/* Los metros de tubería, con el color de la instalación (`--map-equipo`) —
+   el mismo del recinto y la zanja en el mapa, para que el dato y lo que
+   rotula se lean como la misma cosa. La escala se queda gris: habla del
+   mapa, no del sistema. */
+.cuadricula-pozo__tuberia {
+    --color: var(--map-equipo, #a33c1f);
+    border: 1px solid color-mix(in srgb, var(--map-equipo, #a33c1f) 45%, transparent);
+    font-weight: 600;
+}
+
+.cuadricula-pozo__riego {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.cuadricula-pozo__riego-chip {
+    /* Solo informativa, igual que la escala: es lo que ya se decidió en el
+       paso de riego, no algo que se cambie desde aquí. */
+    pointer-events: none;
+}
+
+.cuadricula-pozo__ayuda {
+    display: block;
+    /* Medida LEGIBLE, no un ancho de caja. El panel ocupa toda la pantalla
+       (que es lo que se pidió), pero una línea de texto de 1900 px no se
+       lee: el ojo pierde el renglón al volver. Se acota el TEXTO y se deja
+       alineado a la izquierda — acotar y centrar sería volver a la isla
+       que acabamos de quitar. §8. */
+    max-width: 44ch;
+}
+
+/* Entre los párrafos de la explicación: sin esto se pegan y se leen como
+   un solo bloque. */
+.cuadricula-pozo__ayuda + .cuadricula-pozo__ayuda {
+    margin-top: 0.5rem;
+}
+
+.cuadricula-pozo__aviso {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    padding-block: 0.4rem;
+}
+
+/* La brújula de verdad: cuadrícula de 3×3, cada rumbo en la posición que le
+   toca (`POSICION_BRUJULA`, CuadriculaPozo.jsx) — N arriba, E a la
+   derecha... — en vez de una fila de píldoras con la palabra "Noreste" que
+   había que leer una por una. Celdas CUADRADAS y chicas: son nueve botones
+   de un solo icono cada uno, no hace falta más sitio que el del propio
+   glifo. Centrada dentro de su sección (no a la izquierda como el resto):
+   una brújula descentrada no se lee como brújula. */
+.cuadricula-pozo__brujula {
+    display: grid;
+    grid-template-columns: repeat(3, 2.5rem);
+    grid-template-rows: repeat(3, 2.5rem);
+    gap: 0.35rem;
+    justify-content: center;
+    margin: 0 auto;
+}
+
+.cuadricula-pozo__rumbo {
+    margin: 0;
+    --padding-start: 0;
+    --padding-end: 0;
+    width: 100%;
+    height: 100%;
+}
+
+/* Fuera de las columnas, a lo ancho del panel: es la salida de las dos
+   secciones a la vez (suelta el punto Y la orientación que llevaba
+   puesta), no un dato más de ninguna de ellas. */
+.cuadricula-pozo__quitar {
+    margin-top: 0.25rem;
+}
+
+
+/* ── Pantallas chicas ──────────────────────────────────────────────────
+ *
+ * Ya no hace falta esconder nada: las lecturas dejaron de flotar sobre el
+ * lienzo y viven en el panel, donde se acomodan solas al envolver. Lo único
+ * que se ajusta es el cuerpo del texto, para que tres chips quepan en una
+ * pantalla angosta sin partir palabras. */
+@media (max-width: 576px), (max-height: 560px) {
+    .cuadricula-pozo__lecturas ion-chip,
+    .cuadricula-pozo__lecturas .cuadricula-pozo__ayuda {
+        font-size: 0.8rem;
+    }
+}

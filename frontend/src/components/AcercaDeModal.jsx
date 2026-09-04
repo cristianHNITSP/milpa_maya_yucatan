@@ -22,6 +22,7 @@ import {
     mailOutline,
     globeOutline,
 } from 'ionicons/icons';
+import './AcercaDeModal.css';
 
 const APP = {
     nombre: 'SIMDES',
@@ -106,12 +107,19 @@ const AcercaDeModal = ({ isOpen, onDidDismiss }) => (
                 <IonListHeader>
                     <IonLabel>Contacto</IonLabel>
                 </IonListHeader>
-                <IonItem button detail href={`mailto:${APP.contacto}`}>
+                <IonItem className="acerca-de__fila" button detail href={`mailto:${APP.contacto}`}>
                     <IonIcon slot="start" icon={mailOutline} color="primary" />
                     <IonLabel>Soporte</IonLabel>
                     <IonNote slot="end">{APP.contacto}</IonNote>
                 </IonItem>
-                <IonItem button detail lines="none" href={`https://${APP.sitio}`} target="_blank">
+                <IonItem
+                    className="acerca-de__fila"
+                    button
+                    detail
+                    lines="none"
+                    href={`https://${APP.sitio}`}
+                    target="_blank"
+                >
                     <IonIcon slot="start" icon={globeOutline} color="primary" />
                     <IonLabel>Sitio web</IonLabel>
                     <IonNote slot="end">{APP.sitio}</IonNote>

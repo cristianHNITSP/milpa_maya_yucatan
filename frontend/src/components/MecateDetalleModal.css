@@ -319,3 +319,26 @@
     --padding-bottom: 0;
     font-size: 0.8125rem;
 }
+
+/* ── Nota al final de una fila de una sola línea ──────────────────────────
+   Mismo fallo, mismo arreglo que ya se documentó en AcercaDeModal.css:
+   Ionic Material alinea `ion-note[slot="end"]` con la línea de ARRIBA
+   (`align-self: flex-start` + relleno superior de 18px, pensado para un
+   título con subtítulo debajo) — correcto en las filas de dos líneas de
+   este mismo modal ("Lo que la bomba tiene que dar", "Lo que puede
+   costar"...), pero en una fila de una sola línea (Municipio, Superficie,
+   Riego, Tubería al pozo, Cultivo cuando no hay reparto) ese relleno
+   asimétrico empuja la nota hacia abajo del centro. Reportado con
+   captura, en "Tubería al pozo": la distancia y el botón de editar
+   quedaban más abajo que la etiqueta.
+
+   Por eso el arreglo NO es global (`ion-note[slot="end"]` a secas
+   rompería las filas de dos líneas que sí necesitan el comportamiento de
+   fábrica): son dos clases que solo se ponen en las filas que de verdad
+   son de una sola línea. */
+.detalle__lista-simple ion-note[slot="end"],
+.detalle__fila-simple ion-note[slot="end"] {
+    align-self: center;
+    padding-top: 0;
+    padding-bottom: 0;
+}

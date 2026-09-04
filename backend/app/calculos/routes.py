@@ -34,7 +34,10 @@ from app.calculos.brain import dimensionar_proyecto
 from app.calculos.models import ProyectoDimensionamiento, ResultadoCalculo
 from app.calculos.contraste import contrastar
 from app.calculos.modelos_parametro import ESCENARIOS, ParametroIngenieria
-from app.calculos.queries import obtener_clima_municipio, obtener_profundidad_pozo
+from app.calculos.queries import (
+    obtener_clima_coordenadas, obtener_clima_municipio,
+    obtener_profundidad_coordenadas, profundidad_de_municipio,
+)
 from app.catalogo.models import Bomba, Controlador, PanelSolar
 from app.common.decorators import NIVEL_ADMIN, investigador_required
 from app.common.maintenance import check_maintenance
@@ -91,6 +94,11 @@ def _materiales_de_riego(distribucion: dict) -> list[dict]:
             # a una sola las volvería incomparables.
             "piezas": parte.get("piezas"),
             "marco_m": parte.get("marco_m"),
+            # El marco es la mediana de lo que pide cada aspersor que
+            # cumple, no una medida exacta. El rango viaja con él para
+            # poder decirlo al enseñarlo (ver `tuberia.py`).
+            "marco_min_m": parte.get("marco_min_m"),
+            "marco_max_m": parte.get("marco_max_m"),
             "metros": parte.get("metros_comprados"),
             "separacion_m": parte.get("separacion_cintas_m"),
             "sectores": parte.get("sectores"),
@@ -121,8 +129,43 @@ def _asociar_productos(proyecto, cumplen: dict) -> None:
     completo, y para cinta o tubería el de cubrir la parcela. Guardar el
     unitario obligaría a rehacer la cuenta para explicar el total, y en esa
     segunda cuenta es donde aparecen las discrepancias.
+
+    ── Por qué el borrado es explícito y con `flush`, no `.clear()` ─────
+
+    `productos.clear()` parecía suficiente: la relación tiene
+    `delete-orphan`, así que las filas viejas quedan marcadas para borrar.
+    Pero el borrado y el alta caían en el MISMO flush, y la unidad de
+    trabajo de SQLAlchemy emite los INSERT antes que los DELETE — así que
+    la fila nueva chocaba contra la vieja, que todavía no se había ido, en
+    el índice `uq_proyecto_producto (proyecto_id, categoria, producto_id)`.
+
+    No es un caso raro: `guardar_proyecto` REUTILIZA el proyecto de la
+    parcela a propósito (una propuesta por parcela, la más reciente), así
+    que basta con volver a calcular y guardar la misma parcela para que
+    los mismos productos vuelvan a cumplir y el índice reviente. Se
+    reprodujo así, en vivo, con un 500.
+
+    Con el DELETE explícito y un `flush` en medio, las filas viejas ya no
+    están cuando entran las nuevas. Es la misma solución que esta función
+    tiene al lado para `ResultadoCalculo` (ver `guardar_proyecto`), que
+    reemplaza igual y por el mismo motivo.
     """
     from app.calculos.models import ProyectoProducto
+
+    if proyecto.id is not None:
+        # `is not None` y no `es_nuevo`: un proyecto recién creado todavía
+        # no tiene id (se asigna al flush), y filtrar por `None` borraría
+        # cero filas de todas formas — pero pedirlo sería sugerir que aquí
+        # puede haber algo que borrar, y no lo hay.
+        ProyectoProducto.query.filter_by(proyecto_id=proyecto.id).delete()
+        # El DELETE tiene que llegar a la BD ANTES de que se arme el INSERT
+        # de abajo. Sin esto los dos viajan en el mismo flush y vuelve el
+        # choque, que es justo lo que se está arreglando.
+        db.session.flush()
+        # La colección en memoria todavía trae los objetos que se acaban de
+        # borrar; sin expirarla, `append` los conservaría al lado de los
+        # nuevos y el flush siguiente intentaría reinsertarlos.
+        db.session.expire(proyecto, ["productos"])
 
     proyecto.productos.clear()
     for categoria, productos in (cumplen or {}).items():
@@ -155,6 +198,117 @@ def _costos_por_partida(propuesta: dict) -> dict:
                 for c in estimado.get("categorias") or []}
     partidas["total_mxn"] = estimado.get("total_mxn")
     return partidas
+
+
+def campos_de_resultado(resultado: dict, de_parcela: dict) -> dict:
+    """Un `resultado` de `calcular_escenario()` → los campos con forma de
+    `ProyectoDimensionamiento`, en un dict plano — no los escribe, solo los
+    arma. Un solo lugar para "cómo se lee un resultado", en vez de tenerlo
+    escrito en `guardar_proyecto` (para el escenario que se persiste de
+    verdad) Y otra vez en `tasks.py` (para el que solo se lee al pedir su
+    PDF) — la misma clase de duplicación que dejó a `comparacion` roto sin
+    que nadie lo notara.
+
+    NO incluye `_asociar_productos` (las filas `ProyectoProducto`): eso es
+    persistencia real, solo tiene sentido para el escenario que se guarda
+    en la base. El PDF del escenario alterno recibe sus `candidatos`
+    directo como argumento (ver `tasks.py::_generar_reporte`), no los lee
+    de `proyecto.productos`.
+    """
+    propuesta = resultado.get("propuesta", {})
+    ingenieria = resultado.get("ingenieria", {})
+    hidraulica = resultado.get("hidraulica", {})
+    agronomia = resultado.get("agronomia", {})
+    cond = resultado.get("conduccion") or {}
+    estr = resultado.get("estructura") or {}
+    dist = resultado.get("distribucion") or {}
+
+    def _f(valor):
+        """A `float` de Python, o `None`.
+
+        ── Por qué hace falta ──────────────────────────────────────────
+
+        Parte del motor calcula con NumPy (la interpolación GIS y el
+        balance mensual entran con arreglos), así que algunos de estos
+        valores llegan como `numpy.float64` y no como `float`. psycopg2
+        no sabe adaptar ese tipo: en vez de fallar, mete su `repr`
+        —`np.float64(53.23)`— DENTRO del SQL, y Postgres lo lee como el
+        esquema "np". El guardado entero reventaba con
+        `InvalidSchemaName: schema "np" does not exist`, un mensaje que
+        no menciona ni NumPy ni la columna culpable.
+
+        Se normaliza AQUÍ, en el único embudo por el que pasan todos los
+        campos numéricos que se persisten, y no columna por columna:
+        cualquier cifra nueva que se agregue a este dict queda cubierta
+        sin que nadie tenga que acordarse.
+        """
+        if valor is None:
+            return None
+        try:
+            return float(valor)
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        "cdt_m": _f(hidraulica.get("cdt_calculada_m")),
+        "potencia_hidraulica_w": _f(ingenieria.get("potencia_hidraulica_w")),
+        "potencia_fv_kwp": _f(ingenieria.get("potencia_fv_kwp")),
+        "deficit_m3_dia": _f(ingenieria.get("demanda_max_m3_dia")),
+        "hsp_promedio": _f(
+            sum(r["hsp"] for r in agronomia.get("desglose_mensual", [])) / 12
+            if agronomia.get("desglose_mensual") else 0
+        ),
+        # Mismo cálculo que `hsp_promedio`, aquí y no solo en el frontend
+        # (`resumenClimaticoDe`, dimensionamiento.js): sin guardarlo, "Sin
+        # dato disponible" era el único resultado posible al reabrir una
+        # parcela ya guardada, porque el desglose mensual completo no viaja
+        # de vuelta al frontend en cada carga.
+        "precipitacion_mm_promedio": _f(
+            sum(r["precipitacion_mm"] for r in agronomia.get("desglose_mensual", [])) / 12
+            if agronomia.get("desglose_mensual") else 0
+        ),
+        "requisitos": propuesta.get("requisitos"),
+        "costo_estimado": propuesta.get("costo_estimado"),
+        "costo_total_mxn": _f(propuesta.get("costo_total_mxn")),
+        "costos": _costos_por_partida(propuesta),
+        "materiales": {
+            "conduccion": {
+                "metros": cond.get("metros_comprados"),
+                "diametro_mm": cond.get("diametro_interior_mm"),
+                "tramos": cond.get("tramos"),
+                # De `hidraulica.origen_longitud_conduccion`, no de
+                # `de_parcela` directo: es ahí donde `brain.py` ya resuelve
+                # "respaldo" cuando ni el pozo está marcado ni hay medida a
+                # mano (`_longitud_conduccion_real` devuelve `None` a
+                # propósito) — leer de `de_parcela` daba `None` en ese caso
+                # en vez de decir la verdad ("respaldo").
+                "origen": hidraulica.get("origen_longitud_conduccion"),
+                # La distancia real NO se sabe: se usó el respaldo genérico
+                # SOLO para que el diagrama tenga algo que dibujar y para
+                # no dejar la CDT peligrosamente baja (fricción en cero).
+                # El número entra al cálculo, pero el resultado hay que
+                # leerlo como aproximado — la pantalla y el PDF avisan en
+                # grande con esta bandera, no lo esconden en un campo que
+                # nadie mira.
+                "representativo": hidraulica.get("origen_longitud_conduccion") == "respaldo",
+            },
+            "estructura": {
+                "metros": estr.get("metros_necesarios"),
+                "origen": estr.get("origen_metros"),
+            },
+            "riego": _materiales_de_riego(dist),
+            "sectores": dist.get("sectores"),
+        },
+        "trazado": resultado.get("trazado"),
+        "escenario": (resultado.get("supuestos") or {}).get("escenario"),
+        "profundidad_pozo_m": _f(hidraulica.get("profundidad_estimada_m")),
+        "origen_profundidad": hidraulica.get("origen_profundidad"),
+        # Solo para el escenario extra: el PDF también necesita el
+        # `propuesta.cumplen` para armar sus tablas de candidatos — no es
+        # un campo de `ProyectoDimensionamiento`, pero viaja aquí para no
+        # tener que volver a mirar `resultado["propuesta"]` en dos sitios.
+        "_cumplen": propuesta.get("cumplen") or {},
+    }
 
 
 def _tope_de_proyectos(usuario_id, parcela_id):
@@ -311,11 +465,32 @@ def dimensionar():
             # `kc` explícito unas líneas más abajo, y el que documenta el
             # `default: goteo` de esta ruta.
             if not tipo_riego:
+                # El método es del MECATE, no de la parcela: una parcela es
+                # geometría y no siembra nada. Este mensaje decía "La
+                # parcela no tiene método de riego", que además de ser
+                # falso mandaba a buscar un ajuste que no debería existir.
+                # Lo que de verdad falta es asignárselo a los cultivos.
                 return jsonify({
-                    "error": "La parcela no tiene método de riego. "
+                    "error": "Falta decir con qué se riega cada cultivo. "
                              "Elígelo en «Cómo riegas» antes de calcular.",
                     "falta": "metodo_riego",
                 }), 400
+            # ── Sin pozo marcado, sin distancia real de tubería: OPCIONAL ──
+            #
+            # `de_parcela["longitud_tuberia_m"]` ya resolvió, en
+            # `desde_parcela.py::contexto`, la medida a mano si la hay o si
+            # no la distancia real desde `punto_equipo`
+            # (`_longitud_conduccion_real`). `None` cuando NINGUNA de las
+            # dos existe — y a diferencia del método de riego (que sí es
+            # obligatorio, cambia la eficiencia y la presión del sistema
+            # entero), esto no bloquea: quien no sabe la distancia o no
+            # puede medirla la salta, y el cálculo cae al respaldo fijo
+            # (`LONGITUD_TUBERIA_DEFECTO` en brain.py) — mismo genérico que
+            # ya usaba antes de que existiera la posibilidad de marcar el
+            # pozo. `origen_longitud_tuberia` en la respuesta sigue
+            # distinguiendo 'marcado'/'medido' de 'respaldo', así que la
+            # pantalla puede seguir diciendo de dónde salió el número sin
+            # que eso le impida calcular.
         tipo_riego = tipo_riego or "goteo"
         # Escenario de supuestos: 'neutro' (prudente, el de omisión) o
         # 'estudio' (los del informe de Valladolid). Ver calculos/parametros.py.
@@ -405,27 +580,14 @@ def dimensionar():
         if not municipio_id and (lat is None or lng is None):
             return jsonify({"error": "Se requiere municipio_id o coordenadas (lat, lng)"}), 400
 
-        # Ejecutar Cerebro de Diseño
-        resultado = dimensionar_proyecto(
-            municipio_id=municipio_id,
-            lat=lat,
-            lng=lng,
-            kc=kc,
-            area_ha=area_ha,
-            tipo_riego=tipo_riego,
-            escenario=escenario,
-            fraccion_riego=fraccion_riego,
-            fecha_siembra=fecha_siembra,
-            etapas_cultivo=etapas_cultivo,
-            longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
-            origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
-            diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
-            accesorios=de_parcela.get("accesorios"),
-            # La geometría del goteo que la parcela declara. Se producía en
-            # `contexto()` y no llegaba aquí, así que toda la cotización de
-            # cinta corría con los 0.75 m por omisión aunque la parcela
-            # tuviera su separación medida.
-            separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
+        # Ejecutar Cerebro de Diseño — mismo helper que usa `guardar_proyecto`,
+        # ver `calcular_escenario` en desde_parcela.py.
+        from app.calculos.desde_parcela import calcular_escenario
+        resultado = calcular_escenario(
+            escenario, municipio_id=municipio_id, lat=lat, lng=lng, kc=kc,
+            area_ha=area_ha, tipo_riego=tipo_riego,
+            fraccion_riego=fraccion_riego, fecha_siembra=fecha_siembra,
+            etapas_cultivo=etapas_cultivo, de_parcela=de_parcela,
             reparto=reparto,
             # Solo para el trazado del mapa: la geometría de las celdas y
             # el punto del equipo no caben en escalares.
@@ -438,18 +600,11 @@ def dimensionar():
         # en vez de nombrarla.
         contrario = "estudio" if escenario_valido(escenario) == "neutro" else "neutro"
         try:
-            alterno = dimensionar_proyecto(
-                municipio_id=municipio_id, lat=lat, lng=lng, kc=kc,
+            alterno = calcular_escenario(
+                contrario, municipio_id=municipio_id, lat=lat, lng=lng, kc=kc,
                 area_ha=area_ha, tipo_riego=tipo_riego,
-                escenario=contrario, fraccion_riego=fraccion_riego,
-                fecha_siembra=fecha_siembra, etapas_cultivo=etapas_cultivo,
-                longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
-                origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
-                diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
-                accesorios=de_parcela.get("accesorios"),
-                # También aquí: si el alterno corriera con otra geometría
-                # de riego, la comparación dejaría de comparar lo mismo.
-                separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
+                fraccion_riego=fraccion_riego, fecha_siembra=fecha_siembra,
+                etapas_cultivo=etapas_cultivo, de_parcela=de_parcela,
                 reparto=reparto,
             )
             # El resumen de siempre, y además el escenario alterno
@@ -552,6 +707,39 @@ def clima_municipio():
       '404':
         description: Sin datos climáticos para ese municipio
     """
+    # ── Por coordenadas: el clima de ESTA parcela, no el del municipio ────
+    #
+    # Con `lat`/`lng` se interpola en el punto exacto (IDW sobre los seis
+    # vecinos más cercanos, `gis/interpolacion.py`) — que es EXACTAMENTE lo
+    # que va a usar el motor al dimensionar (`brain.py` llama a
+    # `obtener_clima_coordenadas` cuando la parcela trae coordenadas). Sin
+    # esto, la pantalla previa al cálculo no tenía de dónde sacar el ET0, la
+    # precipitación ni la profundidad de la parcela y salía vacía —
+    # reportado tal cual: "no sale ET0, no sale precipitación, no sale la
+    # profundidad del pozo en el momento previo a calcular".
+    lat = request.args.get("lat", type=float)
+    lng = request.args.get("lng", type=float)
+    if lat is not None and lng is not None:
+        datos = obtener_clima_coordenadas(lat, lng)
+        if not datos:
+            return jsonify({"error": "Sin datos climáticos para esas coordenadas"}), 404
+        hsp = sum(d.hsp for d in datos) / len(datos)
+        et0_mm_dia = sum(d.et0_mm_mes for d in datos) / len(datos) / 30.44
+        precipitacion_mm = sum(d.precipitacion_mm_mes for d in datos) / len(datos)
+        nivel = obtener_profundidad_coordenadas(lat, lng)
+        return jsonify({
+            "municipio_id": None,
+            "municipio": None,
+            "hsp": round(hsp, 2),
+            "et0_mm_dia": round(et0_mm_dia, 2),
+            "precipitacion_mm": round(precipitacion_mm, 1),
+            "nivel_freatico_m": round(nivel, 1) if nivel is not None else None,
+            # Siempre interpolado por definición: no hay estación en el punto
+            # exacto de una parcela. Decirlo evita que se lea como medido.
+            "origen_nivel_freatico": "interpolado" if nivel is not None else None,
+            "origen": "coordenadas",
+        }), 200
+
     municipio_id = request.args.get("municipio_id", type=int)
     if municipio_id is None:
         identity = int(get_jwt_identity())
@@ -570,7 +758,15 @@ def clima_municipio():
     # mostraba el mock) con el promedio de días por mes (365.25/12).
     et0_mm_dia = sum(d.et0_mm_mes for d in datos) / len(datos) / 30.44
     precipitacion_mm = sum(d.precipitacion_mm_mes for d in datos) / len(datos)
-    nivel_freatico_m = obtener_profundidad_pozo(municipio_id)
+    # `obtener_profundidad_pozo` a secas solo acierta si el municipio tiene
+    # pozos de CONAGUA DENTRO de sus propios límites (57 de 106) — los otros
+    # 49 (comprobado: Baca, Chacsinkín, Cuncunul...) caían siempre a "Sin
+    # datos" aunque el motor de cálculo real (`brain.py`, vía
+    # `profundidad_de_municipio`) sí tiene un respaldo interpolado de los
+    # pozos vecinos para exactamente este caso. Esta pantalla usaba la
+    # versión sin respaldo y por eso "Nivel freático" salía vacío mucho más
+    # seguido que HSP/ET0/precipitación, que sí tienen su propio respaldo.
+    nivel_freatico_m, origen_nivel_freatico = profundidad_de_municipio(municipio_id)
     municipio = db.session.get(Municipio, municipio_id)
 
     return jsonify({
@@ -580,6 +776,7 @@ def clima_municipio():
         "et0_mm_dia": round(et0_mm_dia, 2),
         "precipitacion_mm": round(precipitacion_mm, 1),
         "nivel_freatico_m": round(nivel_freatico_m, 1) if nivel_freatico_m is not None else None,
+        "origen_nivel_freatico": origen_nivel_freatico,
     }), 200
 
 
@@ -650,6 +847,25 @@ def guardar_proyecto():
     if not all([parcela_id, resultado_cliente]):
         return jsonify({"error": "parcela_id y el resultado del cálculo son requeridos"}), 400
 
+    # Qué documentos generar — 'neutro' siempre corre (de ahí salen las
+    # columnas reales de la fila, ver más abajo), pero además se puede
+    # pedir cualquier otra clave de ESCENARIOS y se calcula completa.
+    # Default `["neutro"]`: ningún llamador viejo (que no manda este
+    # campo) cambia de comportamiento.
+    from app.calculos.modelos_parametro import ESCENARIOS, VERSION_CAPACIDADES_ACTUAL
+    generar_reportes = data.get("generar_reportes") or ["neutro"]
+    if not isinstance(generar_reportes, list) or not generar_reportes:
+        return jsonify({"error": "generar_reportes es una lista de escenarios"}), 400
+    desconocidos = sorted(set(generar_reportes) - set(ESCENARIOS))
+    if desconocidos:
+        return jsonify({
+            "error": f"Escenarios que no existen: {', '.join(desconocidos)}. "
+                     f"Los válidos son: {', '.join(ESCENARIOS)}.",
+        }), 400
+    # Sin duplicados y con 'neutro' primero — orden estable, nada que
+    # dependa de en qué orden llegó la lista del cliente.
+    generar_reportes = ["neutro"] + sorted(set(generar_reportes) - {"neutro"})
+
     # Validar Parcela y Permisos
     parcela = db.session.get(Parcela, parcela_id)
     if not parcela:
@@ -698,41 +914,60 @@ def guardar_proyecto():
     # cuyo método nadie eligió deja el dato inventado escrito en la base, y
     # a partir de ahí ya no se distingue de uno que el usuario sí decidió.
     if not de_parcela.get("tipo_riego"):
+        # Mismo arreglo de redacción que en `/dimensionar`: el método es
+        # del mecate, no de la parcela.
         return jsonify({
-            "error": "La parcela no tiene método de riego. "
+            "error": "Falta decir con qué se riega cada cultivo. "
                      "Elígelo en «Cómo riegas» antes de guardar.",
             "falta": "metodo_riego",
         }), 422
+    # La distancia al pozo es OPCIONAL, igual que en `/dimensionar` (ver
+    # esa ruta): quien no la sabe la salta, y se guarda con el respaldo
+    # fijo. `origen_longitud_tuberia` (más abajo, dentro de `materiales`)
+    # sigue diciendo si el número es marcado, medido o de respaldo.
 
     try:
-        resultado = dimensionar_proyecto(
-            municipio_id=de_parcela["municipio_id"],
+        # El neutro (prudente) es el que SIEMPRE se calcula y persiste en
+        # las columnas reales — el mismo por omisión que /dimensionar sin
+        # `escenario` en la query. Guardar la propuesta optimista por
+        # accidente costaría un margen que nadie eligió a propósito, y es
+        # el escenario que cuentan las estadísticas del panel: que sea
+        # SIEMPRE este y nunca otro es lo que evita que esas sumas cuenten
+        # la misma parcela dos veces.
+        from app.calculos.desde_parcela import calcular_escenario
+        resultado = calcular_escenario(
+            "neutro", municipio_id=de_parcela["municipio_id"],
             lat=de_parcela["lat"], lng=de_parcela["lng"],
             kc=de_parcela["kc"], area_ha=de_parcela["area_ha"],
             tipo_riego=de_parcela["tipo_riego"],
-            # El neutro (prudente): el mismo por omisión que /dimensionar
-            # sin `escenario` en la query. Guardar la propuesta optimista
-            # por accidente costaría un margen que nadie eligió a propósito.
-            escenario=None,
             fraccion_riego=de_parcela.get("fraccion_riego", 1.0),
             fecha_siembra=de_parcela.get("fecha_siembra"),
             etapas_cultivo=de_parcela.get("etapas_cultivo"),
-            longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
-            origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
-            diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
-            accesorios=de_parcela.get("accesorios"),
-            separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
-            reparto=de_parcela.get("reparto"),
+            de_parcela=de_parcela, reparto=de_parcela.get("reparto"),
             parcela_obj=parcela,
         )
+        # Cada escenario EXTRA que se pidió (lo que en `generar_reportes`
+        # no sea "neutro"), completo — no un resumen. Se guarda tal cual en
+        # `proyecto.escenarios_calculados[clave]` más abajo, y de ahí sale
+        # su PDF sin recalcular nada al pedirlo (ver tasks.py).
+        escenarios_extra = {}
+        for clave in generar_reportes:
+            if clave == "neutro":
+                continue
+            escenarios_extra[clave] = calcular_escenario(
+                clave, municipio_id=de_parcela["municipio_id"],
+                lat=de_parcela["lat"], lng=de_parcela["lng"],
+                kc=de_parcela["kc"], area_ha=de_parcela["area_ha"],
+                tipo_riego=de_parcela["tipo_riego"],
+                fraccion_riego=de_parcela.get("fraccion_riego", 1.0),
+                fecha_siembra=de_parcela.get("fecha_siembra"),
+                etapas_cultivo=de_parcela.get("etapas_cultivo"),
+                de_parcela=de_parcela, reparto=de_parcela.get("reparto"),
+            )
     except ValueError as e:
         return jsonify({"error": str(e)}), 422
 
     try:
-        # Extraer datos del resultado para persistir
-        propuesta = resultado.get("propuesta", {})
-        ingenieria = resultado.get("ingenieria", {})
-        hidraulica = resultado.get("hidraulica", {})
         agronomia = resultado.get("agronomia", {})
 
         # Redimensionar REEMPLAZA el proyecto existente de esta parcela, no
@@ -754,55 +989,21 @@ def guardar_proyecto():
         proyecto.nombre_proyecto = data.get("nombre_proyecto") or proyecto.nombre_proyecto or f"Proyecto {parcela.nombre or parcela_id}"
         proyecto.metodo_demanda = "fao-56-nasa"
         proyecto.area_ha = float(parcela.area_m2 / 10_000) if parcela.area_m2 else 0.5
-        proyecto.deficit_m3_dia = ingenieria.get("demanda_max_m3_dia")
-        proyecto.cdt_m = hidraulica.get("cdt_calculada_m")
-        proyecto.potencia_hidraulica_w = ingenieria.get("potencia_hidraulica_w")
-        proyecto.potencia_fv_kwp = ingenieria.get("potencia_fv_kwp")
-        proyecto.hsp_promedio = (
-            sum(r["hsp"] for r in agronomia.get("desglose_mensual", [])) / 12
-            if agronomia.get("desglose_mensual") else 0
-        )
-        proyecto.requisitos = propuesta.get("requisitos")
-        proyecto.costo_estimado = propuesta.get("costo_estimado")
-        proyecto.costo_total_mxn = propuesta.get("costo_total_mxn")
-        proyecto.costos = _costos_por_partida(propuesta)
-        _asociar_productos(proyecto, propuesta.get("cumplen") or {})
-        # Las cantidades detrás de cada partida, para que el documento
-        # pueda decir de qué se compone y no solo cuánto suma.
-        cond = resultado.get("conduccion") or {}
-        estr = resultado.get("estructura") or {}
-        dist = resultado.get("distribucion") or {}
-        proyecto.materiales = {
-            "conduccion": {
-                "metros": cond.get("metros_comprados"),
-                "diametro_mm": cond.get("diametro_interior_mm"),
-                "tramos": cond.get("tramos"),
-            },
-            "estructura": {
-                "metros": estr.get("metros_necesarios"),
-                "origen": estr.get("origen_metros"),
-            },
-            "riego": _materiales_de_riego(dist),
-            "sectores": dist.get("sectores"),
-        }
-        # El GeoJSON del riego, tal como salió de ESTE cálculo. Se guarda
-        # para que la vista previa de Mis Parcelas lo dibuje sin volver a
-        # correr el motor por cada tarjeta de la lista.
-        proyecto.trazado = resultado.get("trazado")
-        # Con qué supuestos, y qué daría el otro. Sin esto el documento no
-        # podía decir cuál de los dos estaba enseñando ni ofrecer el
-        # contraste, que es lo que permite juzgar cuánto margen se compra.
-        proyecto.escenario = (resultado.get("supuestos") or {}).get("escenario")
-        hid = resultado.get("hidraulica") or {}
-        proyecto.profundidad_pozo_m = hid.get("profundidad_estimada_m")
-        proyecto.origen_profundidad = hid.get("origen_profundidad")
-        comp = resultado.get("comparacion") or {}
-        proyecto.comparacion = {
-            "escenario": comp.get("escenario"),
-            "potencia_fv_kwp": comp.get("potencia_fv_kwp"),
 
-            "costo_total_mxn": (comp.get("costo_estimado") or {}).get("total_mxn"),
-        } if comp else None
+        # Todo lo que se lee del resultado, en un solo sitio (ver
+        # `campos_de_resultado` — el mismo que usa `tasks.py` para leer el
+        # escenario alterno al pedir SU pdf, así los dos caminos no se
+        # pueden desincronizar).
+        campos = campos_de_resultado(resultado, de_parcela)
+        cumplen = campos.pop("_cumplen")
+        for clave, valor in campos.items():
+            setattr(proyecto, clave, valor)
+        _asociar_productos(proyecto, cumplen)
+        # Cada escenario extra, completo — ver `calculos/models.py` para
+        # el porqué de esta forma (reemplaza a `comparacion`, que nunca
+        # tuvo un dato real adentro).
+        proyecto.escenarios_calculados = escenarios_extra or None
+        proyecto.version_capacidades = VERSION_CAPACIDADES_ACTUAL
         proyecto.estado_proyecto = "calculado"
         db.session.flush()
 
@@ -841,40 +1042,56 @@ def guardar_proyecto():
         # El documento arranca solo, sin pedirlo aparte. Guardar y generar
         # eran dos pasos manuales y nadie daba el segundo; ahora el aviso
         # dice «generando…» y cambia a «listo» cuando llega REPORTE_LISTO.
-        reporte_id = None
+        # Uno por cada escenario pedido en `generar_reportes` — cada uno
+        # con su propio `Reporte.escenario`, para poder distinguirlos sin
+        # abrir el PDF.
+        reportes_por_escenario: dict[str, int] = {}
         try:
             from app.reportes.models import Reporte
             from app.tasks import generar_reporte_proyecto
 
-            # Los documentos ANTERIORES de este proyecto dejan de valer: se
-            # hicieron con otras cifras. A la papelera, no borrados — el
-            # archivo sigue en disco y quien tenga el enlace abierto no se
-            # queda con un 404 a media descarga.
-            #
-            # Esto es lo que permite que `/solicitar` no deje pedir un
-            # segundo documento cuando ya hay uno: mientras el proyecto no
-            # cambie, el PDF sería idéntico; cuando cambia, el viejo se
-            # retira aquí y el siguiente se genera solo.
-            (Reporte.query
-             .filter_by(proyecto_id=proyecto.id)
-             .filter(Reporte.deleted_at.is_(None))
-             .update({"deleted_at": datetime.now(timezone.utc)},
-                     synchronize_session=False))
+            for clave in generar_reportes:
+                # Los documentos ANTERIORES de ESTE proyecto Y ESTE
+                # escenario dejan de valer: se hicieron con otras cifras.
+                # A la papelera, no borrados — el archivo sigue en disco y
+                # quien tenga el enlace abierto no se queda con un 404 a
+                # media descarga. Filtrado por escenario y no por
+                # `proyecto_id` a secas: pedir de nuevo el PDF de "estudio"
+                # no debe retirar el de "neutro" que sigue vigente.
+                #
+                # Esto es lo que permite que `/solicitar` no deje pedir un
+                # segundo documento del mismo escenario cuando ya hay uno:
+                # mientras el proyecto no cambie, el PDF sería idéntico;
+                # cuando cambia, el viejo se retira aquí y el siguiente se
+                # genera solo.
+                (Reporte.query
+                 .filter_by(proyecto_id=proyecto.id, escenario=clave)
+                 .filter(Reporte.deleted_at.is_(None))
+                 .update({"deleted_at": datetime.now(timezone.utc)},
+                         synchronize_session=False))
 
-            reporte = Reporte(proyecto_id=proyecto.id, usuario_id=identity,
-                              tipo="propuesta", estado="generando",
-                              titulo=f"Propuesta: {proyecto.nombre_proyecto or proyecto.id}")
-            db.session.add(reporte)
-            db.session.commit()
-            reporte_id = reporte.id
-            generar_reporte_proyecto.delay(proyecto.id, str(identity),
-                                           "propuesta", reporte.id)
+                reporte = Reporte(
+                    proyecto_id=proyecto.id, usuario_id=identity,
+                    tipo="propuesta", escenario=clave, estado="generando",
+                    titulo=f"Propuesta ({clave}): {proyecto.nombre_proyecto or proyecto.id}")
+                db.session.add(reporte)
+                db.session.commit()
+                reportes_por_escenario[clave] = reporte.id
+                generar_reporte_proyecto.delay(proyecto.id, str(identity),
+                                               "propuesta", reporte.id, clave)
         except Exception:
             # Sin worker o sin Redis el proyecto YA está guardado, que es lo
             # que el usuario pidió. El documento se puede pedir después.
             logger.exception("No se pudo encolar el documento del proyecto %s",
                              proyecto.id)
             db.session.rollback()
+
+        # El de "neutro", si se pidió (que es casi siempre — es el default),
+        # sigue siendo EL reporte principal para lo que ya consumía este
+        # campo (el aviso, la respuesta) — retrocompatible con cualquier
+        # llamador que solo mire `reporte_id`. Los demás van en el mapa.
+        reporte_id = reportes_por_escenario.get("neutro") or (
+            next(iter(reportes_por_escenario.values()), None))
 
         # Aviso al dueño, solo a él: la parcela de alguien no se anuncia a
         # la plataforma entera. Y después del commit, nunca antes.
@@ -890,7 +1107,8 @@ def guardar_proyecto():
 
         mensaje = "Proyecto guardado con éxito" if es_nuevo else "Proyecto recalculado y actualizado"
         return jsonify({"message": mensaje, "proyecto_id": proyecto.id,
-                        "reporte_id": reporte_id}), 201 if es_nuevo else 200
+                        "reporte_id": reporte_id,
+                        "reportes_por_escenario": reportes_por_escenario}), 201 if es_nuevo else 200
 
     except Exception:
         db.session.rollback()
@@ -1581,4 +1799,7 @@ def detalle_proyecto(proyecto_id: int):
         return jsonify({"error": "Sin permisos"}), 403
 
     resultados = [r.to_dict() for r in proyecto.resultados]
-    return jsonify({**proyecto.to_dict(), "resultados_mensuales": resultados}), 200
+    return jsonify({
+        **proyecto.to_dict(incluir_reportes=True),
+        "resultados_mensuales": resultados,
+    }), 200

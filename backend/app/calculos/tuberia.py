@@ -359,8 +359,25 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
     # El plano es indicativo, como cualquier plano previo a comprar: quien
     # monte con un aspersor de más alcance pondrá menos y más separados, y
     # eso se dice en la leyenda en vez de esconderlo.
-    marco_m = estimacion.mediana([c["marco_m"] for c in cumplen]) or 0.0
+    marcos = [c["marco_m"] for c in cumplen]
+    marco_m = estimacion.mediana(marcos) or 0.0
     piezas = math.ceil(area_m2 / (marco_m ** 2)) if marco_m else 0
+
+    # ── Y hasta dónde llega ese "aproximadamente" ───────────────────────
+    #
+    # La mediana sola se lee como una medida exacta, y no lo es: cada
+    # aspersor del catálogo pide su propio marco según lo que alcanza, así
+    # que el número de arriba es el del montón, no el de lo que se vaya a
+    # comprar. Guardar el rango deja decirlo en vez de aparentar precisión
+    # que no hay ("uno cada 12 m", cuando según el aspersor son 10 o 14).
+    #
+    # Solo cuando hay más de uno: con un único aspersor que cumple, el
+    # marco es EL suyo y un rango sobraría.
+    marco_min = round(min(marcos), 2) if len(marcos) > 1 else None
+    marco_max = round(max(marcos), 2) if len(marcos) > 1 else None
+    if marco_min == marco_max:
+        # Varios aspersores que coinciden en marco: tampoco hay rango.
+        marco_min = marco_max = None
     alcance = round(estimacion.mediana([float(a["alcance_m"])
                                         for a in aspersores]) or 0.0, 2)
     traslape_real = estimacion.mediana([c["traslape"] for c in cumplen]) or traslape
@@ -382,6 +399,10 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
         "traslape": traslape_real,
         "origen_traslape": "mediana",
         "marco_m": round(marco_m, 2),
+        # Hasta dónde se mueve según con qué aspersor se monte. `None`
+        # cuando no hay rango que enseñar (ver arriba).
+        "marco_min_m": marco_min,
+        "marco_max_m": marco_max,
         "piezas": piezas,
         # MEDIANA de lo que costaría con cada uno. Ver estimacion.py.
         "costo_mxn": estimacion.mediana(costos),

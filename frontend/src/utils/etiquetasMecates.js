@@ -31,11 +31,17 @@ export function etiquetasDeMecates(parcela, vertices) {
     // ella, y el nombre es texto para personas —cambia si alguien renombra
     // el método desde el panel y dejaría los iconos sin dibujo.
     const claveDe = (id) => metodos.find((m) => m.id === id)?.clave ?? null;
-    const claveMetodoDe = (cultivoId) => {
-        const propio = (parcela.reparto ?? [])
-            .find((c) => c.cultivo_id === cultivoId)?.metodo_riego_id;
-        return claveDe(propio ?? parcela.metodo_riego_id);
-    };
+    // SOLO el del cultivo. El método es del mecate —una parcela es
+    // geometría y no siembra nada—, así que caer a `parcela.metodo_riego_id`
+    // dibujaba sobre el mecate un método que ese mecate no tiene: con el
+    // atajo viejo de "regar todo igual" en goteo, un mecate sin método se
+    // pintaba con la gota igual, y el dibujo decía algo que el cálculo no
+    // usa (ver `_metodo_de` en desde_parcela.py, que ya ignora la parcela).
+    // Sin método propio no se dibuja icono, que es la verdad: falta
+    // elegirlo.
+    const claveMetodoDe = (cultivoId) => claveDe(
+        (parcela.reparto ?? []).find((c) => c.cultivo_id === cultivoId)?.metodo_riego_id,
+    );
 
     const features = [];
     for (const [clave, info] of Object.entries(parcela.celdas ?? {})) {

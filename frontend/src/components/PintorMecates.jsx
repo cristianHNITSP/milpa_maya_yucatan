@@ -7,6 +7,7 @@ import {
     cubeOutline, imageOutline, gridOutline,
     waterOutline, sunnyOutline, swapVerticalOutline, swapHorizontalOutline, appsOutline,
     arrowUndoOutline, arrowRedoOutline, compassOutline, syncOutline, shuffleOutline,
+    lockClosedOutline, lockOpenOutline,
 } from 'ionicons/icons';
 import maplibregl from 'maplibre-gl';
 import { BASE_LAYERS } from './mapBaseLayers';
@@ -18,7 +19,7 @@ import {
 } from '../utils/rejillaMecates';
 import {
     obtenerCultivos, onCambioCultivos, SIN_USAR, colorDeCultivo, contarSinUsar, gruposDeCultivo,
-    cultivoPorNombre,
+    cultivoPorNombre, iconoDeCultivo,
 } from '../utils/cultivos';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 import {
@@ -85,6 +86,44 @@ const opcionSinUsar = { valor: SIN_USAR, etiqueta: 'Sin usar', icono: closeCircl
  * MapPage.jsx), es MapPage quien decide si se los pasa a la capa (mientras
  * este pintor está activo) o no (mapa normal).
  */
+
+/**
+ * Agrupa puntos [lng, lat] en bloques donde cada uno está a `umbralM`
+ * metros o menos de ALGÚN otro del mismo grupo (componentes conexas por
+ * cercanía) — flood-fill simple, no un clustering con forma propia:
+ * aquí solo hace falta saber qué mecates están "pegados" entre sí, no
+ * la geometría fina del bloque.
+ *
+ * Usado por `centrosPorCultivo` para que un cultivo pintado en dos
+ * parches separados de la parcela saque DOS anclas, una por parche, en
+ * vez de una sola en el punto medio de las dos (que puede no caer sobre
+ * ninguna). O(n²) en el número de puntos del cultivo — de sobra para una
+ * parcela real, y solo corre en el `useMemo` que ya depende de `celdas`.
+ */
+function agruparPorCercania(puntos, umbralM) {
+    const visitado = new Array(puntos.length).fill(false);
+    const grupos = [];
+    for (let i = 0; i < puntos.length; i++) {
+        if (visitado[i]) continue;
+        const grupo = [];
+        const pila = [i];
+        visitado[i] = true;
+        while (pila.length) {
+            const j = pila.pop();
+            grupo.push(puntos[j]);
+            for (let k = 0; k < puntos.length; k++) {
+                if (visitado[k]) continue;
+                if (distanciaM([puntos[j].lng, puntos[j].lat], [puntos[k].lng, puntos[k].lat]) <= umbralM) {
+                    visitado[k] = true;
+                    pila.push(k);
+                }
+            }
+        }
+        grupos.push(grupo);
+    }
+    return grupos;
+}
+
 const PintorMecates = ({
     vertices, celdas, onCambio, expandidas, onCambioExpandidas,
     // Deshacer/rehacer: `onAntesDeCambiar` es el ÚNICO punto de entrada al
@@ -187,6 +226,20 @@ const PintorMecates = ({
     // El ACTIVO, no el elegido: los manejadores de puntero leen de aquí,
     // y en modo VER tienen que ver `null` aunque haya un chip marcado.
     const pincelRef = useRef(pincelActivo);
+    // Bloquea la cámara MIENTRAS se pinta — pedido explícito: "quiero pintar
+    // seguido varios mecates y la cámara se mueve". El porqué del gesto que
+    // esto apaga está en `alBajar`/`alMover` más abajo: con un pincel armado,
+    // sostener el dedo quieto ~280 ms y LUEGO arrastrar significa "mover la
+    // cámara sin soltar la herramienta" — a propósito, para poder reencuadrar
+    // sin perder el cultivo elegido. En una pantalla real, ese umbral se
+    // cruza sin querer con solo dudar un instante antes de arrastrar, y la
+    // pincelada entera se convertía en un paneo. Con la cámara bloqueada, ese
+    // escape queda apagado y CUALQUIER arrastre con pincel armado pinta,
+    // siempre — para reencuadrar hay que desbloquear, o usar pellizco/giro de
+    // dos dedos, que nunca dependieron de esto.
+    const [camaraBloqueada, setCamaraBloqueada] = useState(false);
+    const camaraBloqueadaRef = useRef(camaraBloqueada);
+    useEffect(() => { camaraBloqueadaRef.current = camaraBloqueada; }, [camaraBloqueada]);
     const celdasRef = useRef(celdas);
     const onCambioRef = useRef(onCambio);
     const onAntesDeCambiarRef = useRef(onAntesDeCambiar);
@@ -318,6 +371,24 @@ const PintorMecates = ({
     const sinUsar = contarSinUsar(celdas);
     const sinAsignar = celdasParcela.length - Object.keys(celdas).length;
 
+    // Cuántos m² YA se repartieron — pedido explícito, junto al aviso de
+    // "faltan N mecates por repartir": ese número dice cuántos CUADROS
+    // quedan, no cuánta TIERRA es eso, y una parcela con micromecates de
+    // borde no tiene todos los cuadros del mismo tamaño para hacer la
+    // cuenta de cabeza. Se suma el área REAL de cada celda ya asignada —
+    // con cultivo o marcada "Sin usar", cualquiera de las dos cuenta como
+    // "repartida" tal como ya lo hace `sinAsignar` arriba (mismo criterio:
+    // `Object.keys(celdas)`, no filtrado por si tiene cultivo). El área de
+    // cada hoja sale de `porClave`, mismo origen que ya usa `areaCubierta`
+    // más abajo para la rejilla entera.
+    const areaRepartidaM2 = useMemo(
+        () => Object.keys(celdas).reduce((acc, clave) => {
+            const c = porClave.get(clave);
+            return c ? acc + areaPoligonoM2(c.esquinas) : acc;
+        }, 0),
+        [celdas, porClave],
+    );
+
     // Desmarca TODAS las celdas de un cultivo (o de "Sin usar") de un solo
     // toque, en vez de tener que volver al mapa y borrarlas una a una —
     // pedido explícito: "un 'Ya repartido' si lo presiono debería tener una
@@ -403,24 +474,80 @@ const PintorMecates = ({
     // El ancla es el centro de los mecates de ESE cultivo, no el de la
     // parcela: con dos cultivos, un solo rótulo en el centro no diría a
     // cuál se refiere.
-    const anclasRiego = useMemo(() => {
-        if (!riegoPorCultivo) return [];
+    //
+    // ── Un ancla por BLOQUE conexo, no una por cultivo ───────────────────
+    //
+    // Promediar TODOS los mecates de un cultivo en un solo punto está bien
+    // cuando forman un bloque — pero el mismo cultivo puede estar pintado
+    // en dos parches separados de la parcela (dos rincones de frijol, por
+    // ejemplo), y el promedio de los dos cae en el punto medio entre
+    // ambos, que no está sobre ninguno de los dos. Reportado tal cual:
+    // "si hay frijoles separados... muestra uno pero corrió tratando de
+    // alcanzar la distancia". Ahora se agrupan por CERCANÍA real
+    // (`agruparPorCercania`) antes de promediar, así que cada parche
+    // conexo saca su propia ancla.
+    //
+    // Centro (en lng/lat) del bloque de mecates de cada cultivo. Ya no vive
+    // detrás de `riegoPorCultivo`: antes SOLO se calculaba en el paso de
+    // riego, porque era lo único que lo usaba; ahora también lo pide la
+    // insignia de cultivo de abajo (`anclasCultivo`), que quiere el mismo
+    // centro pero en el paso de PINTAR, no en el de riego — de ahí que se
+    // separe del gate de `riegoPorCultivo`, que sigue decidiendo solo si
+    // `anclasRiego` (el distintivo de riego) se enseña o no.
+    const centrosPorCultivo = useMemo(() => {
         const porCultivo = new Map();
         for (const [clave, nombreCultivo] of Object.entries(celdas)) {
             if (nombreCultivo === SIN_USAR || !porClave.has(clave)) continue;
             const esquinas = porClave.get(clave).esquinas;
             const cx = esquinas.reduce((a, e) => a + e[0], 0) / esquinas.length;
             const cy = esquinas.reduce((a, e) => a + e[1], 0) / esquinas.length;
-            const previo = porCultivo.get(nombreCultivo) ?? { x: 0, y: 0, n: 0 };
-            porCultivo.set(nombreCultivo,
-                { x: previo.x + cx, y: previo.y + cy, n: previo.n + 1 });
+            // El lado real de ESTA celda, para el umbral de "vecino" de
+            // abajo — con micromecates de borde no todas miden 20 m.
+            const lado = distanciaM(esquinas[0], esquinas[1]);
+            if (!porCultivo.has(nombreCultivo)) porCultivo.set(nombreCultivo, []);
+            porCultivo.get(nombreCultivo).push({ lng: cx, lat: cy, lado });
         }
-        return [...porCultivo.entries()].map(([nombreCultivo, a]) => ({
-            cultivo: nombreCultivo,
-            lngLat: [a.x / a.n, a.y / a.n],
-            cultivoId: cultivoPorNombre(nombreCultivo)?.id ?? null,
-        }));
-    }, [riegoPorCultivo, celdas, porClave]);
+
+        const anclas = [];
+        for (const [nombreCultivo, puntos] of porCultivo) {
+            // 1.5 lados del mecate MÁS GRANDE del grupo: de sobra para que
+            // dos mecates completos que solo se tocan por una esquina
+            // sigan contando como el mismo bloque, y corto de sobra para
+            // que un mecate SIN pintar entre medio sí separe dos parches.
+            const umbralM = Math.max(...puntos.map((p) => p.lado)) * 1.5;
+            agruparPorCercania(puntos, umbralM).forEach((grupo, i) => {
+                const cx = grupo.reduce((a, p) => a + p.lng, 0) / grupo.length;
+                const cy = grupo.reduce((a, p) => a + p.lat, 0) / grupo.length;
+                anclas.push({
+                    cultivo: nombreCultivo,
+                    lngLat: [cx, cy],
+                    cultivoId: cultivoPorNombre(nombreCultivo)?.id ?? null,
+                    // Clave estable por PARCHE, no solo por cultivo: dos
+                    // bloques del mismo cultivo necesitan cada uno su
+                    // propia insignia, sin pisarse el `key` de React.
+                    clave: `${nombreCultivo}#${i}`,
+                });
+            });
+        }
+        return anclas;
+    }, [celdas, porClave]);
+    // `useMemo` y no un ternario suelto: el efecto de más abajo que
+    // proyecta estas anclas a píxeles depende de la REFERENCIA — un
+    // ternario nuevo en cada render (aunque el array de dentro sea
+    // idéntico) dispararía ese efecto en cada repintado del componente,
+    // no solo cuando el reparto de verdad cambia.
+    const anclasRiego = useMemo(
+        () => (riegoPorCultivo ? centrosPorCultivo : []),
+        [riegoPorCultivo, centrosPorCultivo],
+    );
+    // Insignia de CULTIVO (icono + nombre), en el paso de pintar
+    // (`!soloLectura`) — en el de riego el distintivo de arriba ya dice
+    // cultivo Y método juntos (ver su JSX, más abajo), así que aquí no hace
+    // falta una segunda insignia superpuesta diciendo lo mismo dos veces.
+    const anclasCultivo = useMemo(
+        () => (!soloLectura ? centrosPorCultivo : []),
+        [soloLectura, centrosPorCultivo],
+    );
 
     // Se reposicionan al mover el mapa, igual que la ficha de medidas: sin
     // esto se quedarían clavados en píxeles mientras el terreno se mueve
@@ -442,6 +569,19 @@ const PintorMecates = ({
         mapa.on('move', situar);
         return () => mapa.off('move', situar);
     }, [mapa, anclasRiego]);
+
+    // Misma mecánica que `posRiego`, para la insignia de cultivo.
+    const [posCultivo, setPosCultivo] = useState([]);
+    useEffect(() => {
+        if (!mapa || !anclasCultivo.length) { setPosCultivo([]); return undefined; }
+        const situar = () => setPosCultivo(anclasCultivo.map((a) => {
+            const pt = mapa.project(a.lngLat);
+            return { ...a, x: pt.x, y: pt.y };
+        }));
+        situar();
+        mapa.on('move', situar);
+        return () => mapa.off('move', situar);
+    }, [mapa, anclasCultivo]);
 
     // Dónde cae en pantalla el mecate señalado. Es lo que permite que la ficha
     // de medidas flote SOBRE él —como el indicador de "objeto interactivo" de
@@ -670,6 +810,23 @@ const PintorMecates = ({
     );
     const areaSinMecate = Math.max(0, areaTotal - areaCubierta);
     const hayBordeSinUsar = areaSinMecate > MECATE_M2 / 2;
+    // ── Cuándo el recorte deja de ser "el resto normal del borde" ───────────
+    //
+    // Un trazo con un ángulo/proporción muy irregular (una esquina casi
+    // pegada a otra, un lado mucho más corto que el resto) hace que la
+    // rejilla de 20×20 —pensada para un cuadro razonable— deje una porción
+    // grande sin ningún mecate ni micromecate que la cubra. Ahí la nota de
+    // arriba, en tono neutro ("es la excepción, no algo que corregir"), ya
+    // no es honesta: reportado tal cual con una parcela así, donde el trazo
+    // dejaba ~257 m² fuera y no se decía qué hacer al respecto.
+    //
+    // Umbral RELATIVO (un cuarto del propio trazo) y no uno absoluto fijo:
+    // 257 m² son un desastre en una parcela de 600 m² y son ruido en una de
+    // 6000. `hayBordeSinUsar` (arriba) ya filtra el redondeo normal; esto
+    // filtra, dentro de lo que ya pasó ese primer filtro, lo que de verdad
+    // amerita una ACCIÓN en vez de solo un aviso.
+    const bordeSinUsarSevero = hayBordeSinUsar
+        && areaTotal > 0 && areaSinMecate > areaTotal * 0.25;
 
     // ── Pincel y "mantener presionado para mover" ───────────────────────────
     //
@@ -772,7 +929,27 @@ const PintorMecates = ({
                 onAntesDeCambiarRef.current?.();
             }
 
-            onCambioRef.current({ ...actual, [clave]: pincelRef.current });
+            // ── FORMA FUNCIONAL, no el objeto ya armado ─────────────────────
+            //
+            // Arrastrar rápido por varios mecates dispara `pintarEn` varias
+            // veces antes de que React llegue a confirmar el render que
+            // actualiza `celdasRef` (el efecto que lo hace corre DESPUÉS del
+            // commit, no en el mismo turno) — dos `pointermove` seguidos en
+            // la misma tanda ven el MISMO `celdasRef.current` desactualizado.
+            // Mandando el objeto ya armado (`{...actual, [clave]: ...}`), la
+            // segunda llamada pisaba el estado con una copia que no incluía
+            // lo que la primera acababa de pintar: un mecate pintado y
+            // perdido en el mismo arrastre sin ningún error, que es parte de
+            // lo reportado como "retraso al pintar... como si algo fallara".
+            //
+            // Con la forma funcional cada actualización parte del `prev` que
+            // React tenga en ESE momento —el de la anterior ya aplicada,
+            // aunque las dos hayan salido en la misma tanda—, así que ningún
+            // mecate se pierde por el orden en que lleguen los eventos.
+            const pincelActual = pincelRef.current;
+            onCambioRef.current((prev) => (
+                prev[clave] === pincelActual ? prev : { ...prev, [clave]: pincelActual }
+            ));
         };
 
         const soltarGesto = () => {
@@ -880,11 +1057,19 @@ const PintorMecates = ({
             // sigue sirviendo para SEÑALAR el mecate y ver sus medidas.
             if (espacioRef.current) {
                 // Espacio ya estaba presionado: es "mover" de una, sin
-                // esperar el temporizador.
+                // esperar el temporizador. Se respeta aunque la cámara esté
+                // bloqueada: es una tecla explícita, no la ambigüedad de un
+                // dedo quieto, así que no es lo que el bloqueo apaga.
                 gesto.modo = 'mover';
                 lienzo.classList.add('pintor__lienzo--moviendo');
                 return;
             }
+            // Con la cámara BLOQUEADA y un pincel armado, este temporizador
+            // no se arma: `gesto` se queda 'indeciso' hasta que de verdad se
+            // mueva, y ahí `alMover` decide con pincel armado → pintar
+            // (nunca 'mover' por haberse quedado quieto un instante). Ver
+            // `camaraBloqueadaRef`, arriba, para el porqué completo.
+            if (camaraBloqueadaRef.current && pincelRef.current !== null) return;
             gesto.temporizador = setTimeout(() => {
                 if (gesto?.modo === 'indeciso') {
                     gesto.modo = 'mover';
@@ -1280,13 +1465,31 @@ const PintorMecates = ({
             // hace a mano el efecto de más arriba (`panBy`, tras mantener
             // presionado), porque dragPan solo reacciona al pointerdown
             // original y aquí la decisión de "esto es un paneo" se toma más
-            // tarde, a mitad del gesto. `dragRotate`/`touchZoomRotate` SÍ se
-            // dejan encendidos: un segundo dedo (girar/inclinar) nunca es
-            // ambiguo con pintar, así que no compite con el pincel y no
-            // necesita el mismo truco.
+            // tarde, a mitad del gesto. `dragRotate`/`touchZoomRotate`
+            // normalmente SÍ se dejan encendidos: un segundo dedo (girar/
+            // inclinar) nunca es ambiguo con pintar, así que no compite con
+            // el pincel y no necesita el mismo truco.
+            //
+            // PERO con la cámara BLOQUEADA (botón del candado), estos dos
+            // también se apagan. Reportado tal cual: con el candado puesto
+            // "sigue pudiendo desplazarme, se mueve la cámara y rotar,
+            // tanto touch como mouse" — el candado solo tapaba la
+            // ambigüedad de "dedo quieto" del pincel (ver
+            // `camaraBloqueadaRef` más abajo), nunca el giro nativo de
+            // MapLibre (clic derecho en ratón, dos dedos en táctil), que
+            // sigue siendo "mover la cámara" para quien lo pidió. Se lee
+            // aquí y no solo en el efecto del candado porque ESTE efecto
+            // también corre solo (cuando cambia `vertices`) y sin este
+            // chequeo los volvería a encender por su cuenta, pisando el
+            // candado si ya estaba puesto.
             mapa.dragPan.disable();
-            mapa.dragRotate.enable();
-            mapa.touchZoomRotate.enable();
+            if (camaraBloqueadaRef.current) {
+                mapa.dragRotate.disable();
+                mapa.touchZoomRotate.disable();
+            } else {
+                mapa.dragRotate.enable();
+                mapa.touchZoomRotate.enable();
+            }
             // Dos dedos arrastrando en vertical = INCLINAR la cámara.
             //
             // `touchZoomRotate` cubre pellizco y giro, pero NO el ángulo: ese
@@ -1389,11 +1592,38 @@ const PintorMecates = ({
             if (id2 != null) cancelAnimationFrame(id2);
             // Devolver el mapa TAL COMO estaba — sobrevive a este componente,
             // así que lo que se le cambió aquí hay que deshacerlo aquí.
+            // Incondicional y no solo "si no estaba bloqueada": si se sale
+            // del pintor con el candado puesto, el mapa grande no puede
+            // quedarse sin poder girar/inclinar por un modo que ya cerró.
             mapa.dragPan.enable();
+            mapa.dragRotate.enable();
+            mapa.touchZoomRotate.enable();
             mapa.setMinZoom(zoomMinAntes);
             mapa.setMaxZoom(zoomMaxAntes);
         };
     }, [mapa, vertices]);
+
+    // ── El candado también apaga el giro/inclinación NATIVOS ────────────────
+    //
+    // El efecto de arriba ("configurar") ya deja `dragRotate`/
+    // `touchZoomRotate` en el estado que le toca según el candado, pero
+    // SOLO corre cuando cambia `mapa`/`vertices` — tocar el botón del
+    // candado no cambia ninguno de los dos, así que sin esto el candado
+    // solo surtía efecto la próxima vez que ese otro efecto se disparara
+    // por otra razón. Aquí se reacciona al toggle en el momento.
+    useEffect(() => {
+        if (!mapa) return undefined;
+        if (camaraBloqueada) {
+            mapa.dragRotate.disable();
+            mapa.touchZoomRotate.disable();
+        } else {
+            mapa.dragRotate.enable();
+            mapa.touchZoomRotate.enable();
+        }
+        // Sin cleanup propio: si este componente se desmonta con el
+        // candado puesto, el cleanup del efecto de "configurar" (arriba)
+        // ya los vuelve a encender incondicionalmente.
+    }, [mapa, camaraBloqueada]);
 
     // ── Pedir prestado el lienzo del mapa principal ─────────────────────────
     // Un solo efecto, de montaje: avisa a MapPage.jsx "aquí quiero el
@@ -1472,6 +1702,26 @@ const PintorMecates = ({
                             }}
                         >
                             <IonIcon icon={baseLayerActual === BASE_LAYERS.CIUDAD3D ? imageOutline : cubeOutline} aria-hidden="true" />
+                        </button>
+
+                        {/* Bloquea la cámara mientras se pinta — pedido
+                            explícito: "quiero pintar seguido varios mecates
+                            y la cámara se mueve". Ver `camaraBloqueadaRef`
+                            junto a su declaración para el porqué del gesto
+                            que esto apaga. Sin este control no había forma
+                            de decírselo a la app; solo se podía tropezar
+                            con el umbral de "sostener quieto" sin saber que
+                            existía. */}
+                        <button
+                            type="button"
+                            className="pintor__control pintor__control--capa"
+                            aria-pressed={camaraBloqueada}
+                            aria-label={camaraBloqueada
+                                ? 'Cámara bloqueada mientras pintas — toca para poder arrastrar el mapa'
+                                : 'Bloquear la cámara mientras pintas'}
+                            onClick={() => setCamaraBloqueada((b) => !b)}
+                        >
+                            <IonIcon icon={camaraBloqueada ? lockClosedOutline : lockOpenOutline} aria-hidden="true" />
                         </button>
 
                         {/* Deshacer/rehacer: acotados al REPARTO (pintar,
@@ -1596,23 +1846,47 @@ const PintorMecates = ({
                     <span className="pintor__control-texto">Partir</span>
                 </button>
 
-                {/* Qué método le tocó a cada cultivo, encima de sus mecates. */}
+                {/* Qué método le tocó a cada cultivo, encima de sus mecates.
+                    El emoji del cultivo va DELANTE del icono de riego —dos
+                    datos en la misma insignia (qué se siembra + con qué se
+                    riega), sin duplicar una segunda insignia encima de la
+                    misma zona. Ver `anclasCultivo` para el porqué de no
+                    montar las dos aquí. */}
                 {posRiego.map((a) => {
                     const metodoId = riegoPorCultivo?.[a.cultivoId] ?? metodoParcelaId;
                     const m = metodosRiegoRef.current.find((x) => x.id === metodoId);
                     if (!m) return null;
                     return (
                         <div
-                            key={a.cultivo}
+                            key={a.clave}
                             className="pintor__riego-chip"
                             style={{ left: `${a.x}px`, top: `${a.y}px` }}
                             aria-hidden="true"
                         >
+                            <span className="pintor__cultivo-emoji">{iconoDeCultivo(a.cultivo)}</span>
                             <IonIcon icon={m.clave === 'goteo' ? waterOutline : sunnyOutline} />
                             <span>{m.nombre}</span>
                         </div>
                     );
                 })}
+
+                {/* Insignia de CULTIVO, flotando sobre su propio bloque de
+                    mecates — pedido explícito: "un icono flotante de maíz
+                    o calabaza según el cultivo". Solo en el paso de pintar:
+                    en el de riego el emoji ya viaja dentro del distintivo
+                    de arriba (mismo cultivo, mismo centro), y las dos
+                    juntas en el mismo punto solo se estorbarían. */}
+                {posCultivo.map((a) => (
+                    <div
+                        key={a.clave}
+                        className="pintor__cultivo-chip"
+                        style={{ left: `${a.x}px`, top: `${a.y}px` }}
+                        aria-hidden="true"
+                    >
+                        <span className="pintor__cultivo-emoji">{iconoDeCultivo(a.cultivo)}</span>
+                        <span>{a.cultivo}</span>
+                    </div>
+                ))}
 
                 {/* Ficha con las medidas del mecate señalado. Flota abajo sobre
                     el mapa, donde no tapa la zona que se está mirando. */}
@@ -1637,14 +1911,32 @@ const PintorMecates = ({
                 borde en cuadros de 10 y hasta 5 m. Solo queda un resto donde
                 ni eso cabe. Tono NEUTRO, no de advertencia: es comportamiento
                 esperado del recorte, no algo que el usuario tenga que
-                corregir. */}
-            {hayBordeSinUsar && (
+                corregir — SALVO que el resto sea un cuarto o más del propio
+                trazo (`bordeSinUsarSevero`, ver su declaración): ahí ya no
+                es "el resto normal", es una rejilla que no le sienta bien a
+                esta forma, y silencio sobre qué hacer no ayuda. Reportado
+                tal cual: "si la geometría es muy rara [y] no dice algo como
+                la geometría no es compatible, por favor genera una nueva
+                malla".
+                Solo en el paso interactivo (`!soloLectura`): el botón al
+                que apunta ("Ajustar rejilla") vive en la barra de arriba,
+                que también se oculta en modo VER — referenciar un botón
+                que no está en pantalla sería peor que decir menos. */}
+            {hayBordeSinUsar && (bordeSinUsarSevero && !soloLectura ? (
+                <p className="pintor__nota pintor__nota--alerta">
+                    El trazo deja ~{Math.round(areaSinMecate)} m² sin cubrir —
+                    más de la cuarta parte de la parcela. Esta rejilla no le
+                    sienta bien a esta forma: toca <strong>Ajustar rejilla</strong>{' '}
+                    (la brújula, arriba) y luego el ajuste automático (↻) para
+                    generar una malla que se acomode mejor al trazo.
+                </p>
+            ) : (
                 <p className="pintor__nota">
                     El borde de tu trazo deja ~{Math.round(areaSinMecate)} m² que ni un
                     micromecate de 5 m alcanza a cubrir. Esa franja no se pinta ni se
                     sembrará.
                 </p>
-            )}
+            ))}
 
             {/* Aviso ARRIBA de la paleta, no debajo del recuento: es lo primero
                 que hay que leer antes de tocar los chips — "qué hacer" viene
@@ -1679,6 +1971,23 @@ const PintorMecates = ({
                     <IonIcon icon={checkmarkCircleOutline} aria-hidden="true" />
                     <IonLabel>Ya repartiste todos los mecates de tu parcela</IonLabel>
                 </IonChip>
+            )}
+
+            {/* Cuánta TIERRA es lo ya repartido, no solo cuántos CUADROS
+                quedan — pedido explícito. Se queda fuera del chip de arriba
+                a propósito: ese es el aviso de qué falta (cambia de color y
+                de ícono según el estado), esto es un dato fijo que no avisa
+                de nada, solo informa — mismo criterio que ya separa avisos
+                de notas en el resto de la app. Oculto en el estado inicial
+                (nada elegido todavía, `sinUsar === 0` incluido): 0 m² no
+                dice nada que el propio chip de arriba no diga mejor. */}
+            {(grupos.length > 0 || sinUsar > 0) && (
+                // `.pintor__nota`, no una clase nueva: es EXACTAMENTE lo que
+                // ya describe (nota neutra, no una advertencia — nada que
+                // corregir aquí).
+                <p className="pintor__nota">
+                    {Math.round(areaRepartidaM2).toLocaleString('es-MX')} m² repartidos
+                </p>
             )}
 
             {/* Rótulo PERSISTENTE, no solo el aviso de arriba (que desaparece

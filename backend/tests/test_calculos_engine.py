@@ -870,12 +870,23 @@ def test_la_fraccion_mojada_y_la_de_auxilio_se_multiplican(app):
     from app.calculos.desde_parcela import contexto
 
     with app.app_context():
+        # Por los CULTIVOS, no por la parcela: `Parcela.metodo_riego_id` ya
+        # no existe (una parcela es geometría y no siembra nada), así que
+        # "esta parcela riega por goteo" es una pregunta sobre sus mecates.
+        from app.parcelas.models import ParcelaCultivo
+
+        goteo = MetodoRiego.query.filter_by(clave="goteo").first()
         parcela = (Parcela.query.filter(Parcela.deleted_at.is_(None))
-                   .filter(Parcela.metodo_riego_id.isnot(None)).first())
-        if parcela is None:
-            pytest.skip("no hay parcela con método de riego en la base")
-        if parcela.metodo_riego.clave != "goteo":
-            parcela.metodo_riego = MetodoRiego.query.filter_by(clave="goteo").first()
+                   .filter(Parcela.id.in_(
+                       db.session.query(ParcelaCultivo.parcela_id)
+                       .filter(ParcelaCultivo.metodo_riego_id.isnot(None))))
+                   .first())
+        if parcela is None or goteo is None:
+            pytest.skip("no hay parcela con método de riego por cultivo en la base")
+        # Todos sus cultivos a goteo, que es lo que esta prueba mide.
+        ParcelaCultivo.query.filter_by(parcela_id=parcela.id).update(
+            {"metodo_riego_id": goteo.id})
+        db.session.flush()
 
         def con(criterio, sep, ancho, auxilio):
             parcela.criterio_riego = criterio

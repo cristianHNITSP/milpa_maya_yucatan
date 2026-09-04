@@ -101,10 +101,12 @@ const RiegoMedidoPanel = forwardRef(({
     // estimación por defecto sin que nadie lo dijera. Basta con que UN
     // cultivo vaya por goteo para que la pregunta tenga sentido — es la misma
     // lectura que ya hace `avisosDelReparto` en MecateDetalleModal.
-    const usaParcela = (parcela?.metodo_riego ?? '').toLowerCase();
-    const esGoteo = usaParcela.includes('goteo')
-        || (parcela?.reparto ?? []).some(
-            (c) => (c.metodo_riego ?? usaParcela ?? '').toLowerCase().includes('goteo'));
+    // Del reparto y solo del reparto: `parcela.metodo_riego` ya no existe
+    // (una parcela es geometría y no siembra nada). Basta con que UN
+    // cultivo vaya por goteo para que la pregunta del ancho mojado tenga
+    // sentido.
+    const esGoteo = (parcela?.reparto ?? []).some(
+        (c) => (c.metodo_riego ?? '').toLowerCase().includes('goteo'));
 
     // La separación que propone el cultivo dominante. Sale del catálogo, no
     // de aquí: el marco de siembra es dato agronómico.

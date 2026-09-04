@@ -7,6 +7,7 @@ import {
 } from '@ionic/react';
 import { resizeOutline, locationOutline, leafOutline } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
+import CuadriculaPozo from './CuadriculaPozo';
 import DiagramaSistema from './DiagramaSistema';
 import DiagramaRiego from './DiagramaRiego';
 import { esModoIOS } from '../utils/platform';
@@ -50,8 +51,29 @@ const PASOS = [
     // dimensionar dos veces. Y aquí ya se sabe qué cultivos hay, que es lo
     // que hace la pregunta posible.
     { n: 3, titulo: 'Cómo riegas' },
-    { n: 4, titulo: 'Datos de la parcela' },
+    // Después de decidir cómo se riega, no antes: hasta entonces no hay
+    // aspersores/paneles que dimensionar, así que tampoco hay número de
+    // paneles con el que comparar el hueco (ver CuadriculaPozo.jsx). Y
+    // antes de los datos finales, porque marcar el pozo es una entrada del
+    // cálculo (fija la distancia real de la tubería) — preguntarlo después
+    // obligaría a recalcular. Opcional: se puede guardar sin marcarlo,
+    // igual que hoy se guarda sin él una parcela vieja.
+    { n: 4, titulo: 'Marca tu pozo' },
+    { n: 5, titulo: 'Datos de la parcela' },
 ];
+
+/** El `metodo_riego_id` que TODOS los cultivos del reparto comparten, o
+ *  `null` si no hay uno común (mixta, o reparto vacío). Sirve para
+ *  reabrir el atajo "regar todo igual" ya marcado cuando de verdad
+ *  aplica — `Parcela.metodo_riego_id` no existe (una parcela es
+ *  geometría, no tiene método propio), así que esto se deduce de lo que
+ *  cada cultivo trae puesto. */
+function metodoComunDe(parcela) {
+    const ids = (parcela?.reparto ?? []).map((c) => c.metodo_riego_id);
+    if (ids.length === 0 || ids.some((id) => id == null)) return null;
+    const primero = ids[0];
+    return ids.every((id) => id === primero) ? primero : null;
+}
 
 const NuevaParcelaModal = ({
     isOpen, vertices, onGuardar, onCancelar,
@@ -136,6 +158,16 @@ const NuevaParcelaModal = ({
     // deshacer/rehacer: el gesto de rotar vive en MapPage.jsx, antes de
     // llegar aquí, y ese ya tiene el suyo.
     const [angulo, setAngulo] = useState(anguloRejilla);
+    // Dónde está el pozo, elegido en el paso "Marca tu pozo"
+    // (CuadriculaPozo.jsx) — `null` hasta que se toca el mapa. Sin marcar,
+    // el alta se puede guardar igual: `punto_equipo` es opcional en el
+    // backend (crear_parcela) y `/dimensionar` cae al respaldo de siempre
+    // hasta que se marque, exactamente como ya pasa con una parcela vieja
+    // sin este dato.
+    const [puntoEquipo, setPuntoEquipo] = useState(null);
+    // Rumbo del bloque, elegido en el mismo paso ("|"/"_"/diagonal, ocho
+    // rumbos) — `null` es automático. Igual de opcional que `puntoEquipo`.
+    const [orientacionEquipo, setOrientacionEquipo] = useState(null);
     // Deshacer/rehacer del REPARTO (celdas + expandidas) — pintar, partir,
     // borrar. No cubre nombre/municipio/paso del asistente/método de riego:
     // eso queda fuera a propósito, es un historial de EDICIÓN DEL MAPA, no
@@ -276,7 +308,10 @@ const NuevaParcelaModal = ({
         setIsOpenAnteriorEdicion(isOpen);
         if (isOpen && parcelaExistente) {
             setNombre(parcelaExistente.nombre ?? '');
-            setMetodoRiegoId(parcelaExistente.metodo_riego_id ?? null);
+            // El atajo arranca en el método que comparten TODOS los
+            // cultivos, si es que comparten uno. Antes salía de
+            // `parcelaExistente.metodo_riego_id`, que ya no existe.
+            setMetodoRiegoId(metodoComunDe(parcelaExistente));
             setMunicipio(parcelaExistente.municipio ?? '');
             setExpandidas(normalizarExpandidas(parcelaExistente.rejilla_meta?.expandidas));
             setAngulo(parcelaExistente.rejilla_meta?.angulo ?? 0);
@@ -321,6 +356,8 @@ const NuevaParcelaModal = ({
             setPilaRehacer([]);
             setMetodoRiegoId(null); // el efecto de arriba vuelve a preseleccionar "Goteo"
             setMunicipio(null);
+            setPuntoEquipo(null);
+            setOrientacionEquipo(null);
         }
     }
 
@@ -338,6 +375,8 @@ const NuevaParcelaModal = ({
         setPilaRehacer([]);
         setMetodoRiegoId(null); // el efecto de arriba vuelve a preseleccionar "Goteo"
         setMunicipio(null);
+        setPuntoEquipo(null);
+        setOrientacionEquipo(null);
     };
 
     const guardarDeVerdad = async () => {
@@ -398,6 +437,14 @@ const NuevaParcelaModal = ({
             // mecates que de verdad se guardaron en `celdas` (ver
             // Parcela.rejilla_meta en el backend).
             angulo,
+            // Dónde está el pozo, si se marcó en "Marca tu pozo"
+            // (CuadriculaPozo.jsx). `null` si no se tocó el mapa —
+            // opcional en el backend (crear_parcela), igual que en el
+            // PATCH de después.
+            punto_equipo: puntoEquipo,
+            // Rumbo del bloque, si se eligió un preset — mismo criterio
+            // que `punto_equipo`, opcional en el backend.
+            orientacion_equipo_grados: orientacionEquipo,
             // Geometría en GeoJSON — es lo que espera `POST /api/gis/parcelas`
             // (ver crear_parcela() en backend/app/gis/routes.py). El ancla de
             // la rejilla ya no hace falta mandarla aparte: es el primer
@@ -409,7 +456,10 @@ const NuevaParcelaModal = ({
             cultivo_id: grupos.length
                 ? cultivoPorNombre(grupos.reduce((a, b) => (b.mecates > a.mecates ? b : a)).cultivo)?.id ?? null
                 : null,
-            metodo_riego_id: metodoRiegoId,
+            // SIN `metodo_riego_id`: la parcela no tiene método propio (es
+            // geometría). `metodoRiegoId` es el estado del atajo "regar
+            // todos igual" de esta pantalla, y lo único que hace es
+            // rellenar los overrides de abajo.
             // El riego de CADA cultivo, explícito — TODOS, no solo los que
             // se apartan del de la parcela. Antes se omitía el que
             // coincidía con `metodoRiegoId` (optimización: "no hace falta
@@ -498,6 +548,10 @@ const NuevaParcelaModal = ({
             return ids.length > 0
                 && ids.every((id) => (riegoPorCultivo[id] ?? metodoRiegoId) != null);
         }
+        // Marcar el pozo es OPCIONAL: se puede guardar sin él, igual que
+        // hoy se guarda sin él una parcela vieja — `/dimensionar` cae al
+        // respaldo de siempre hasta que se marque (ver CuadriculaPozo.jsx).
+        if (paso === 4) return true;
         return nombre.trim().length > 0;
     })();
 
@@ -745,14 +799,21 @@ const NuevaParcelaModal = ({
                     restaura y se vuelve a encuadrar, y un contexto WebGL
                     zarandeado sin necesidad. Manteniéndolo vivo, el mapa
                     sigue exactamente donde estaba. */}
-                {(paso === 2 || paso === 3) && (
+                {(paso === 2 || paso === 3 || paso === 4) && (
                     <div key="mapa" className={`alta-parcela__paso alta-parcela__paso--${sentido} ion-padding`}>
                         {/* Hasta que la transición asienta se enseña un hueco
                             del mismo alto que el mapa: sin él, el contenido
                             aparecería de golpe empujando la paleta hacia abajo
                             —un salto peor que el tirón que se quería evitar—. */}
                         {!pasoAsentado && <div className="alta-parcela__reserva" aria-hidden="true" />}
-                        {pasoAsentado && <PintorMecates
+                        {/* Uno u otro, nunca los dos: los dos piden prestado
+                            el MISMO lienzo (`onPintorMontado`/
+                            `onPintorDesmontado`, ver el comentario grande de
+                            PintorMecates.jsx) — un solo dueño del portal a la
+                            vez. Al pasar de 3 a 4, React desmonta el pintor
+                            (que devuelve el lienzo) y monta la cuadrícula
+                            (que lo vuelve a pedir), en ese orden. */}
+                        {pasoAsentado && paso !== 4 && <PintorMecates
                             vertices={vertices}
                             angulo={angulo}
                             onCambiarAngulo={setAngulo}
@@ -778,6 +839,22 @@ const NuevaParcelaModal = ({
                             soloLectura={paso === 3}
                             riegoPorCultivo={paso === 3 ? riegoPorCultivo : null}
                             metodoParcelaId={metodoRiegoId}
+                        />}
+                        {pasoAsentado && paso === 4 && <CuadriculaPozo
+                            vertices={vertices}
+                            celdas={celdas}
+                            angulo={angulo}
+                            expandidas={expandidas}
+                            riegoPorCultivo={riegoPorCultivo}
+                            metodoRiegoId={metodoRiegoId}
+                            mapa={mapa}
+                            onPintorMontado={onPintorMontado}
+                            onPintorDesmontado={onPintorDesmontado}
+                            onCapasCambian={onCapasCambian}
+                            puntoEquipo={puntoEquipo}
+                            onCambiarPuntoEquipo={setPuntoEquipo}
+                            orientacionEquipo={orientacionEquipo}
+                            onCambiarOrientacion={setOrientacionEquipo}
                         />}
 
                         {paso === 3 && (
@@ -807,31 +884,29 @@ const NuevaParcelaModal = ({
                                     dibujo, no se lee. */}
                                 <DiagramaRiego />
 
-                                {/* El reparto por cultivo se oculta con el
-                                    atajo marcado: si todo se riega igual, no
-                                    hay nada que repartir, y dejarlo a la
-                                    vista invita a tocar algo que no va a
-                                    contar. */}
-                                {!mismoParaTodos && <PasoRiegoCultivos
-                                    grupos={grupos}
-                                    metodoParcelaId={metodoRiegoId}
-                                    porCultivo={riegoPorCultivo}
-                                    onCambio={(cultivoId, metodo) => setRiegoPorCultivo(
-                                        (p) => ({ ...p, [cultivoId]: metodo }))}
-                                />}
-
                                 {/* ── El atajo: todo igual ────────────────
-                                    Va DEBAJO del reparto y detrás de una
-                                    casilla, no encima y siempre abierto.
+                                    ANTES del reparto por cultivo, no
+                                    después. Iba debajo (ver el historial de
+                                    este archivo) razonando que "lo normal es
+                                    decidir cultivo por cultivo, y esto es
+                                    solo el atajo" — cierto, pero puesto al
+                                    final el atajo dejaba de servir para lo
+                                    que es un atajo: para llegar a él había
+                                    que pasar primero por el panel de reparto
+                                    entero, cultivo por cultivo, que es
+                                    justo lo que se quería evitar. Reportado
+                                    tal cual: "esto no va hasta el final,
+                                    va arriba, previo a [repartir] por
+                                    cultivo, al final no sirve".
 
-                                    Arriba se leía como el primer paso —"elige
-                                    el riego de la parcela y luego afina"— y
-                                    no lo es: lo normal es decidir cultivo por
-                                    cultivo, y poner el mismo a todos es el
-                                    atajo para cuando da igual. La casilla lo
-                                    dice con todas sus letras en vez de
-                                    dejarlo a la interpretación de un
-                                    "(opcional)" en la etiqueta. */}
+                                    La casilla lo dice con todas sus letras
+                                    en vez de dejarlo a la interpretación de
+                                    un "(opcional)" en la etiqueta, y el
+                                    reparto de abajo se sigue ocultando
+                                    mientras está marcada: si todo se riega
+                                    igual, no hay nada que repartir, y
+                                    dejarlo a la vista invita a tocar algo
+                                    que no va a contar. */}
                                 <IonList className="alta-parcela__lista">
                                     <IonItem lines={mismoParaTodos ? 'full' : 'none'}>
                                         <IonCheckbox
@@ -879,14 +954,27 @@ const NuevaParcelaModal = ({
                                         </IonItem>
                                     )}
                                 </IonList>
+
+                                {/* El reparto por cultivo se oculta con el
+                                    atajo marcado: si todo se riega igual, no
+                                    hay nada que repartir, y dejarlo a la
+                                    vista invita a tocar algo que no va a
+                                    contar. */}
+                                {!mismoParaTodos && <PasoRiegoCultivos
+                                    grupos={grupos}
+                                    metodoParcelaId={metodoRiegoId}
+                                    porCultivo={riegoPorCultivo}
+                                    onCambio={(cultivoId, metodo) => setRiegoPorCultivo(
+                                        (p) => ({ ...p, [cultivoId]: metodo }))}
+                                />}
                             </>
                         )}
                     </div>
                 )}
 
-                {/* ── 4. Datos de la parcela ─────────────────────────────── */}
-                {paso === 4 && (
-                    <div key="paso4" className={`alta-parcela__paso alta-parcela__paso--${sentido} lq-stagger`}>
+                {/* ── 5. Datos de la parcela ─────────────────────────────── */}
+                {paso === 5 && (
+                    <div key="paso5" className={`alta-parcela__paso alta-parcela__paso--${sentido} lq-stagger`}>
                         <IonList inset>
                             <IonItem>
                                 <IonInput

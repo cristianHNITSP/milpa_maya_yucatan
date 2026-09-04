@@ -486,6 +486,433 @@ def _direccion_hacia_fuera(parcela, lng: float, lat: float):
     return nx, ny
 
 
+def _metros_para_liberar(parcela, lng: float, lat: float, ux: float, uy: float,
+                         desde_m: float, hasta_m: float) -> float:
+    """Cuántos metros hay que correr el equipo para que deje de pisar SIEMBRA.
+
+    `0.0` cuando el tramo [desde_m, hasta_m] a lo largo del rayo (ux, uy) ya
+    está limpio — que es el caso normal, y también el de un pozo marcado en
+    mitad de un mecate SIN asignar.
+
+    ── Qué estorba de verdad: el cultivo, no el trazo ──────────────────
+
+    Esta función medía antes contra el ANILLO de la parcela: si el pozo
+    caía dentro del polígono, el equipo se empujaba hasta cruzar el borde,
+    daba igual lo que hubiera ahí. Reportado tal cual, y con razón: se
+    marca el pozo sobre un mecate sin asignar —tierra libre, sin nada
+    sembrado— y el arreglo se plantaba lejísimos, fuera de la parcela,
+    cuando tenía sitio de sobra justo al lado.
+
+    Lo que hay que respetar es la SIEMBRA: los paneles sobre el cultivo le
+    hacen sombra y estorban para trabajarlo. Un mecate sin asignar es
+    tierra del propio agricultor, disponible, y es donde conviene poner el
+    equipo — no a cincuenta metros fuera del terreno. Así que se mide
+    contra la unión de los mecates CON cultivo (`parcela_celda` con
+    `cultivo_id`), y el resto del trazo cuenta como espacio libre.
+
+    ── Cómo ────────────────────────────────────────────────────────────
+
+    Se avanza a pasos por el mismo rayo que ya usa el reparto (la salida
+    perpendicular al lado más cercano, la más corta por construcción) y se
+    devuelve el primer empuje con el que el tramo entero del equipo queda
+    fuera de la siembra. Si ni saliendo del terreno se libera —una parcela
+    sembrada de lado a lado—, se devuelve lo que haga falta para cruzar el
+    borde, que es el comportamiento de antes y sigue siendo el correcto
+    para ESE caso.
+    """
+    import json
+
+    from shapely import wkb
+    from sqlalchemy import text
+
+    filas = db.session.execute(text("""
+        SELECT ST_AsBinary(ST_Union(geom)) AS geom
+          FROM parcelas.parcela_celda
+         WHERE parcela_id = :p AND cultivo_id IS NOT NULL
+    """), {"p": parcela.id}).first()
+    if not filas or not filas[0]:
+        return 0.0  # nada sembrado todavía: el equipo no le estorba a nadie
+    # SIN `unary_union` aquí: `ST_Union` ya unió en SQL, así que esto llega
+    # como UNA geometría. Pasársela a `unary_union` —que espera una
+    # secuencia— lanza `TypeError`, y como estaba dentro de un `except` que
+    # devolvía 0.0, el fallo se tragaba en silencio: la función contestaba
+    # "no hace falta empujar nada" para TODA parcela y el equipo se quedaba
+    # sobre la siembra. Lo cazó la prueba del pozo en medio.
+    sembrado = wkb.loads(bytes(filas[0]))
+    if sembrado.is_empty:
+        return 0.0
+
+    m_lat, m_lng = metros_por_grado(lat)
+    m_lat = m_lat or 111_320.0
+
+    # El bloque no es una línea: el controlador va desplazado a un costado
+    # (`LADO_CONTROLADOR_M`, 6 m) y el arreglo se abre en rejilla. Midiendo
+    # solo el eje, el controlador aterrizaba sobre la siembra aunque el
+    # centro estuviera limpio — lo detectó la prueba
+    # `test_con_el_pozo_en_medio_solo_la_bomba_se_queda_sobre_la_siembra`.
+    # Se comprueba la FRANJA entera, con holgura para montarlo.
+    SEMIANCHO_BLOQUE_M = 10.0
+    vx, vy = -uy, ux
+
+    def tramo_limpio(empuje: float) -> bool:
+        """¿El equipo, corrido `empuje` metros, queda fuera de la siembra?"""
+        def punto(adelante: float, lado: float):
+            return (lng + (ux * adelante + vx * lado) / m_lng,
+                    lat + (uy * adelante + vy * lado) / m_lat)
+
+        a = desde_m + empuje
+        b = hasta_m + empuje
+        franja = Polygon([
+            punto(a, -SEMIANCHO_BLOQUE_M), punto(b, -SEMIANCHO_BLOQUE_M),
+            punto(b, SEMIANCHO_BLOQUE_M), punto(a, SEMIANCHO_BLOQUE_M),
+        ])
+        return not franja.intersects(sembrado)
+
+    if tramo_limpio(0.0):
+        return 0.0
+
+    # A pasos de medio mecate: fino para no alejarlo de más (cada metro es
+    # tubería y cable), y con un tope que cubre cualquier parcela del piloto.
+    PASO_M = 5.0
+    MAX_M = 3000.0
+    empuje = PASO_M
+    while empuje <= MAX_M:
+        if tramo_limpio(empuje):
+            return empuje
+        empuje += PASO_M
+
+    # Nada limpio en todo el barrido: la parcela está sembrada de lado a
+    # lado en esta dirección. Entonces sí hay que SALIR del terreno, que es
+    # lo que hacía la versión anterior para todos los casos y sigue siendo
+    # la respuesta correcta para ESTE. Devolver 0 aquí —lo que hacía este
+    # código— dejaba el equipo plantado sobre la siembra sin avisar, que es
+    # justo lo que la función existe para impedir.
+    RESPIRO_FUERA_M = 4.0
+    salida_m = _metros_para_salir(parcela, lng, lat, ux, uy)
+    return max(0.0, (salida_m + RESPIRO_FUERA_M) - desde_m)
+
+
+def _metros_para_salir(parcela, lng: float, lat: float, ux: float, uy: float) -> float:
+    """Cuántos metros hay que avanzar desde (lng, lat) hacia (ux, uy) para
+    dejar atrás el trazo. `0.0` si el punto ya está fuera.
+
+    Se conserva porque sigue siendo la respuesta correcta para "sacar algo
+    del terreno". Ya NO decide dónde va el equipo: eso lo resuelve
+    `_metros_para_liberar`, que mide contra la siembra y no contra el
+    anillo — ver el porqué en su docstring.
+    """
+    import json
+
+    from sqlalchemy import text
+
+    fila = db.session.execute(text(
+        "SELECT ST_AsGeoJSON(geom::geometry) FROM parcelas.parcela WHERE id = :i"),
+        {"i": parcela.id}).first()
+    if not fila or not fila[0]:
+        return 0.0
+    try:
+        poligono = Polygon(json.loads(fila[0])["coordinates"][0])
+    except (ValueError, KeyError, IndexError):
+        return 0.0
+
+    punto = Point(lng, lat)
+    if not poligono.contains(punto):
+        return 0.0  # ya está fuera: el reparto de siempre vale tal cual
+
+    # El rayo, en GRADOS: (ux, uy) viene unitario en metros, así que se
+    # deshace la escala de cada eje por separado — a esta latitud un grado
+    # de longitud mide bastante menos que uno de latitud, y usarlos como
+    # si midieran igual torcería la dirección.
+    m_lat, m_lng = metros_por_grado(lat)
+    m_lat = m_lat or 111_320.0
+    # Largo de sobra para cruzar cualquier parcela: la mayor del piloto no
+    # llega a 2 km de lado, y pasarse no cuesta nada (solo se usa el corte
+    # más lejano con el borde).
+    LARGO_RAYO_M = 3000.0
+    destino = Point(lng + (ux * LARGO_RAYO_M) / m_lng,
+                    lat + (uy * LARGO_RAYO_M) / m_lat)
+    corte = LineString([punto, destino]).intersection(poligono.exterior)
+    if corte.is_empty:
+        return 0.0
+
+    # El corte MÁS LEJANO, no el primero: con un polígono cóncavo el rayo
+    # puede entrar y salir varias veces, y quedarse con el primero dejaría
+    # el arreglo dentro de la siguiente entrante.
+    puntos = [corte] if corte.geom_type == "Point" else list(getattr(corte, "geoms", []))
+    distancias = [
+        math.hypot((p.x - lng) * m_lng, (p.y - lat) * m_lat)
+        for p in puntos if p.geom_type == "Point"
+    ]
+    return max(distancias) if distancias else 0.0
+
+
+def ruta_de_conduccion(parcela) -> dict | None:
+    """La RED de tubería: de la bomba a todos los bloques sembrados.
+
+    ── Qué problema resuelve ───────────────────────────────────────────
+
+    La conducción se medía como la distancia de la bomba al BORDE del
+    polígono. Eso tenía tres defectos, reportados los tres mirando el mapa:
+
+      · Con el pozo DENTRO del terreno, el borde más cercano es la salida
+        más próxima: la tubería apuntaba hacia afuera, alejándose del
+        cultivo al que va el agua.
+      · Llegar a la linde no es llegar al cultivo. El tramo de la linde a
+        la siembra existía en el campo y no en la cuenta.
+      · Y llegar a UN mecate no es regar la parcela. Con la siembra
+        repartida en bloques separados —lo normal en una milpa— el agua
+        llegaba al primero y los demás quedaban sin línea que los uniera.
+
+    ── Cómo se traza ───────────────────────────────────────────────────
+
+    Por las ORILLAS de los mecates, nunca por encima. Los lados de las
+    celdas forman una retícula —las "calles" entre cuadros— y es por donde
+    se abre una zanja de verdad: no parte una siembra en dos, se puede
+    recorrer para dar mantenimiento, y va en escuadra por construcción.
+
+    Sobre esa retícula se arma un ÁRBOL, no una sola ruta: se arranca en la
+    bomba y se va enganchando el bloque sembrado más barato de alcanzar,
+    midiendo desde TODO lo ya tendido (no solo desde la bomba) — que es
+    como se ramifica una instalación real, colgándose del ramal más cercano
+    en vez de volver al origen por cada destino. Es un Prim sobre los
+    caminos mínimos, y el resultado es la red más corta que toca todos los
+    bloques.
+
+    ── Por qué en el backend ───────────────────────────────────────────
+
+    Porque no es un dibujo: este metraje entra a la pérdida de carga y por
+    tanto elige la bomba. El frontend enseña lo que esto devuelve.
+
+    Devuelve `{"tramos": [[[lng, lat], ...], ...], "longitud_m": float,
+    "bloques": int}`, o `None` si no hay pozo, trazo o siembra.
+    """
+    import heapq
+
+    from shapely import wkb
+    from sqlalchemy import text
+
+    fila = db.session.execute(text("""
+        SELECT ST_X(punto_equipo::geometry), ST_Y(punto_equipo::geometry),
+               ST_Contains(geom::geometry, punto_equipo::geometry)
+          FROM parcelas.parcela
+         WHERE id = :id AND punto_equipo IS NOT NULL AND geom IS NOT NULL
+    """), {"id": parcela.id}).first()
+    if not fila or fila[0] is None:
+        return None
+    lng0, lat0, dentro = float(fila[0]), float(fila[1]), bool(fila[2])
+
+    celdas = db.session.execute(text("""
+        SELECT cultivo_id, ST_AsBinary(geom::geometry)
+          FROM parcelas.parcela_celda
+         WHERE parcela_id = :p
+    """), {"p": parcela.id}).all()
+    if not celdas:
+        return None
+
+    m_lat, m_lng = metros_por_grado(lat0)
+    m_lat = m_lat or 111_320.0
+
+    # Los nodos se cuantizan a ~1 cm: dos celdas vecinas comparten esquina,
+    # pero sus coordenadas salen de cálculos distintos y difieren en el
+    # último bit. Sin esto la retícula queda desconectada —cada celda una
+    # isla— y no hay camino que encontrar.
+    ESCALA = 1e7
+
+    def nodo(p):
+        return (round(p[0] * ESCALA), round(p[1] * ESCALA))
+
+    def a_grados(n):
+        return [n[0] / ESCALA, n[1] / ESCALA]
+
+    def metros(a, b):
+        return math.hypot((b[0] - a[0]) / ESCALA * m_lng,
+                          (b[1] - a[1]) / ESCALA * m_lat)
+
+    grafo: dict = {}
+    # Un grupo por CELDA sembrada; luego se funden las que comparten
+    # esquina, que es lo que las hace un mismo bloque de siembra.
+    celdas_sembradas: list[set] = []
+    # Y la siembra como SUPERFICIE, para poder preguntarle a una recta si la
+    # cruza (ver `enderezar`, más abajo). Se une en SQL con `ST_Union` y no
+    # con `unary_union` de shapely: en este entorno esa función revienta
+    # ("ufunc 'create_collection' not supported"), shapely 2.0.4 compilado
+    # contra otro numpy. Postgres ya sabe unir polígonos y lo hace en el
+    # mismo viaje.
+    union = db.session.execute(text("""
+        SELECT ST_AsBinary(ST_Union(geom::geometry))
+          FROM parcelas.parcela_celda
+         WHERE parcela_id = :p AND cultivo_id IS NOT NULL
+    """), {"p": parcela.id}).first()
+    siembra = wkb.loads(bytes(union[0])) if union and union[0] else None
+    for cultivo_id, geom_wkb in celdas:
+        if not geom_wkb:
+            continue
+        anillo = list(wkb.loads(bytes(geom_wkb)).exterior.coords)
+        nodos = [nodo(p) for p in anillo]
+        # Cada lado se parte por su MITAD. Sin ese nodo intermedio la red
+        # solo podía entrar y salir por las ESQUINAS de los cuadros, y el
+        # camino daba rodeos por la orilla para alcanzar un vértice teniendo
+        # el mecate enfrente — reportado: "el camino más corto a la parcela
+        # o mecate, no a un vértice; no importa si se dobla un poco o va en
+        # línea recta, debe ser inteligente". Con el punto medio la ruta
+        # entra por donde de verdad conviene, y sigue yendo por las orillas,
+        # que es lo que evita partir la siembra.
+        de_esta: set = set()
+        for a, b in zip(nodos, nodos[1:]):
+            if a == b:
+                continue
+            medio = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
+            for x, y in ((a, medio), (medio, b)):
+                d = metros(x, y)
+                grafo.setdefault(x, []).append((y, d))
+                grafo.setdefault(y, []).append((x, d))
+            de_esta.update((a, medio, b))
+        if cultivo_id is not None:
+            celdas_sembradas.append(de_esta)
+    if not grafo or not celdas_sembradas:
+        return None
+
+    # ── Bloques: celdas sembradas que se tocan son UNA sola cosa ────────
+    bloques: list[set] = []
+    for celda in celdas_sembradas:
+        tocan = [b for b in bloques if b & celda]
+        fundido = set(celda)
+        for b in tocan:
+            fundido |= b
+            bloques.remove(b)
+        bloques.append(fundido)
+
+    # ── Dónde engancha la red ───────────────────────────────────────────
+    #
+    # Con la bomba dentro del trazo, en el nodo de retícula más cercano.
+    # Fuera, primero se llega al perímetro por el camino de siempre y desde
+    # AHÍ se busca el nodo: así el tramo a campo abierto y el que va por las
+    # orillas quedan separados y cada uno se mide como lo que es.
+    if dentro:
+        cabecera = [[lng0, lat0]]
+        ancla = nodo((lng0, lat0))
+    else:
+        entrada = _punto_de_entrada(parcela, lng0, lat0)
+        if entrada is None:
+            return None
+        cabecera = [[lng0, lat0], [entrada[0], entrada[1]]]
+        ancla = nodo((entrada[0], entrada[1]))
+    raiz = min(grafo, key=lambda n: metros(n, ancla))
+
+    def camino_mas_corto(origenes: set, destinos: set):
+        """Dijkstra multi-origen hasta el primer nodo de `destinos`."""
+        dist = {o: 0.0 for o in origenes}
+        previo: dict = {}
+        monton = [(0.0, o) for o in origenes]
+        heapq.heapify(monton)
+        while monton:
+            d, actual = heapq.heappop(monton)
+            if d > dist.get(actual, float("inf")):
+                continue
+            if actual in destinos:
+                ruta = [actual]
+                while ruta[-1] in previo:
+                    ruta.append(previo[ruta[-1]])
+                ruta.reverse()
+                return ruta, d
+            for vecino, peso in grafo.get(actual, ()):
+                nd = d + peso
+                if nd < dist.get(vecino, float("inf")):
+                    dist[vecino] = nd
+                    previo[vecino] = actual
+                    heapq.heappush(monton, (nd, vecino))
+        return None, None
+
+    # ── Tensar la cuerda ────────────────────────────────────────────────
+    #
+    # El camino sale de la retícula de orillas, así que viene en escalones:
+    # es lo que garantiza no partir la siembra, pero fuerza quiebros donde
+    # una recta iría igual de bien y más corta — reportado: "trata de
+    # generar a fuerza ángulos de 90 cuando puede hacer línea recta; el
+    # punto es que se acomode la forma mejor".
+    #
+    # Se recorre el camino intentando saltar directo al punto MÁS LEJANO al
+    # que se pueda llegar en recta sin cruzar un mecate sembrado. Lo que no
+    # se puede enderezar se queda como estaba, así que el resultado nunca
+    # pisa cultivo: la recta aparece donde sobra sitio y el quiebro donde
+    # hace falta. Es el "tensado de cuerda" clásico de un camino en rejilla.
+    def enderezar(puntos: list) -> list:
+        if siembra is None or len(puntos) < 3:
+            return puntos
+        salida = [puntos[0]]
+        i = 0
+        while i < len(puntos) - 1:
+            # Del más lejano hacia atrás: el primer salto que no cruce manda.
+            salto = len(puntos) - 1
+            while salto > i + 1:
+                recta = LineString([puntos[i], puntos[salto]])
+                # `crosses` y no `intersects`: la ruta ARRANCA y TERMINA
+                # tocando el borde de un mecate sembrado (es su destino),
+                # y con `intersects` eso contaría como estorbo y no se
+                # enderezaría nunca nada.
+                if not recta.crosses(siembra) and not recta.within(siembra):
+                    break
+                salto -= 1
+            salida.append(puntos[salto])
+            i = salto
+        return salida
+
+    # ── Prim: se cuelga cada bloque del ramal ya tendido más cercano ────
+    tendido = {raiz}
+    tramos: list[list] = []
+    pendientes = list(bloques)
+    largo_total = 0.0
+    while pendientes:
+        mejor = None
+        for i, bloque in enumerate(pendientes):
+            ruta, d = camino_mas_corto(tendido, bloque)
+            if ruta is not None and (mejor is None or d < mejor[1]):
+                mejor = (ruta, d, i)
+        if mejor is None:
+            break  # bloques inalcanzables por la retícula: se dejan fuera
+        ruta, d, i = mejor
+        pendientes.pop(i)
+        tendido.update(ruta)
+        largo_total += d
+        if len(ruta) >= 2:
+            tramos.append(enderezar([a_grados(n) for n in ruta]))
+
+    # El arranque: de la bomba (y del punto de entrada, si venía de fuera)
+    # hasta donde engancha con la retícula.
+    arranque = cabecera + [a_grados(raiz)]
+    limpio = [arranque[0]]
+    for p in arranque[1:]:
+        if math.hypot((p[0] - limpio[-1][0]) * m_lng,
+                      (p[1] - limpio[-1][1]) * m_lat) > 0.05:
+            limpio.append(p)
+    if len(limpio) >= 2:
+        largo_total += sum(
+            math.hypot((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
+            for a, b in zip(limpio, limpio[1:]))
+        tramos.insert(0, limpio)
+
+    if not tramos:
+        return None
+    return {"tramos": tramos,
+            "longitud_m": round(largo_total, 2),
+            "bloques": len(bloques)}
+
+
+def longitud_tuberia_en_escuadra(parcela) -> float | None:
+    """Cuánta tubería pide llegar de la bomba a la siembra, en metros.
+
+    Es el largo de la ruta que se DIBUJA (`ruta_de_conduccion`), no una
+    medida aparte: si el mapa enseña un recorrido y la bomba se dimensiona
+    con otro número, uno de los dos miente. Aquí solo se lee el largo de
+    ese mismo camino.
+
+    `None` sin pozo marcado, sin trazo o sin mecates sembrados — quien
+    llama cae entonces a su respaldo (ver `_longitud_conduccion_real`).
+    """
+    ruta = ruta_de_conduccion(parcela)
+    return None if ruta is None else ruta["longitud_m"]
+
+
 def _esquina_para_el_equipo(parcela):
     """El vértice más cercano al centroide del trazo, o `None`.
 
@@ -615,7 +1042,32 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
     # forma de la parcela.
     m_lat_eq, _ = metros_por_grado(lat0)
     m_lat_eq = m_lat_eq or 111_320.0
-    ux, uy = _direccion_hacia_fuera(parcela, lng0, lat0)
+
+    # ── Orientación: automática, o la que el agricultor eligió ──────────
+    #
+    # `_direccion_hacia_fuera` da un ángulo LIMPIO en el eje local del
+    # bloque (los cables sí giran en ángulo recto, ver `quiebro` más
+    # abajo), pero ese eje local está girado a lo que diga el lado más
+    # cercano del polígono — casi nunca norte-sur. En un mapa con el norte
+    # arriba, un ángulo recto girado 37° se SIGUE viendo diagonal, aunque
+    # internamente sea perfectamente ortogonal. Reportado tal cual: se
+    # pidió poder fijar la orientación a mano (preset "|"/"_"/diagonal, en
+    # los ocho rumbos) para que el bloque quede alineado con el mapa que
+    # el agricultor está mirando, no con la geometría interna del cálculo.
+    #
+    # `orientacion_equipo_grados`: rumbo en grados desde el norte, sentido
+    # horario (0=Norte, 90=Este, 180=Sur, 270=Oeste) — la convención de
+    # cualquier brújula. `None` (el respaldo de siempre) usa el cálculo
+    # automático.
+    if parcela.orientacion_equipo_grados is not None:
+        rumbo = math.radians(float(parcela.orientacion_equipo_grados))
+        # (seno, coseno) y no al revés: a 0° (Norte) el desplazamiento es
+        # todo en Y (latitud) y nada en X — es la misma convención con la
+        # que se gira una brújula, no la de un círculo trigonométrico
+        # normal (que empezaría en el Este).
+        ux, uy = math.sin(rumbo), math.cos(rumbo)
+    else:
+        ux, uy = _direccion_hacia_fuera(parcela, lng0, lat0)
 
     # La perpendicular. Con `u` ya unitario EN METROS (ver
     # `_direccion_hacia_fuera`), girarlo un cuarto de vuelta da el eje "de
@@ -624,6 +1076,35 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
     # se lee un plano de instalación, y lo que permite que los cables giren
     # en ángulo recto en vez de cruzar en diagonal.
     vx, vy = -uy, ux
+
+    # ── Si el pozo cayó DENTRO del trazo, el arreglo sale ───────────────
+    #
+    # La bomba se queda donde está el pozo (va metida en él, no hay dónde
+    # más), pero controlador, paneles y estructura se corren hasta pasar
+    # el borde: puestos sobre los mecates le hacen sombra al cultivo y
+    # estorban para trabajarlo. Se empuja lo justo para salir, más un
+    # respiro para poder rodear el arreglo al montarlo.
+    #
+    # Con el pozo fuera del trazo —el caso normal— esto da 0 y las
+    # distancias son exactamente las de siempre, sin tocar nada.
+    # Se mide contra la SIEMBRA, no contra el anillo del trazo: un mecate
+    # sin asignar es tierra libre del propio agricultor y es donde conviene
+    # plantar el equipo, no cincuenta metros fuera de su parcela. Ver
+    # `_metros_para_liberar` — reportado tal cual: "lo puse dentro de un
+    # área sin asignar y se pone fuera de la parcela, no tiene sentido".
+    #
+    # El tramo que tiene que quedar limpio va del controlador (la pieza más
+    # cercana al pozo) al arreglo (la más lejana): empujando solo lo que el
+    # arreglo necesita, el controlador se quedaba corto y aterrizaba encima
+    # de la siembra —comprobado en vivo: paneles fuera, controlador dentro—.
+    # El mismo empuje para las dos conserva la separación entre ellas, que
+    # es la disposición estándar de la instalación.
+    empuje_m = _metros_para_liberar(
+        parcela, lng0, lat0, ux, uy,
+        SEPARACION_CONTROLADOR_M, SEPARACION_ARREGLO_M,
+    )
+    SEPARACION_CONTROLADOR_M += empuje_m
+    SEPARACION_ARREGLO_M += empuje_m
 
     def sitio(adelante, lado=0.0):
         """El punto a `adelante` metros del pozo y `lado` metros a un costado."""
@@ -783,32 +1264,43 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
                            "etiqueta": "Cable del controlador a la bomba"},
         })
 
-    # Y la tubería de la bomba al terreno: el punto del polígono más
-    # cercano al equipo, que es por donde entraría de verdad.
-    entrada = _punto_de_entrada(parcela, lng0, lat0)
-    if entrada is not None:
-        # También quebrada, y por el mismo motivo que los cables: una zanja
-        # se abre recta y se gira en la esquina. Se lleva la entrada a la
-        # base local (cuánto se aleja del pozo, cuánto se desplaza) para
-        # poder trazar el codo; el punto de llegada es el mismo de antes.
-        dx = (entrada[0] - lng0) * m_lng
-        dy = (entrada[1] - lat0) * m_lat_eq
-        a_ent = dx * ux + dy * uy
-        b_ent = dx * vx + dy * vy
+    # ── La tubería de la bomba a la SIEMBRA ─────────────────────────────
+    #
+    # Por las orillas de los mecates hasta el primer cuadro sembrado, no en
+    # línea al borde del polígono: ver `ruta_de_conduccion` para el porqué.
+    # Se dibuja el MISMO recorrido cuyo largo entra a la pérdida de carga,
+    # así que el metraje rotulado sobre la zanja es el que pagó la bomba.
+    ruta = ruta_de_conduccion(parcela)
+    if ruta and ruta["tramos"]:
+        # UN solo `Feature` multilínea y no uno por ramal: es una sola
+        # instalación, y así el rótulo del metraje sale una vez —con el
+        # total— en vez de repetirse por cada rama y sumar visualmente algo
+        # que ya está sumado.
         features.append({
             "type": "Feature",
-            "geometry": {"type": "LineString",
-                         "coordinates": quiebro([(0.0, 0.0),
-                                                 (a_ent, 0.0),
-                                                 (a_ent, b_ent)])},
+            "geometry": {"type": "MultiLineString", "coordinates": ruta["tramos"]},
             "properties": {"tipo": "tuberia",
-                           "etiqueta": "Tubería de la bomba a la parcela",
-                           # `a_ent`/`b_ent` YA están en metros (se sacaron
-                           # de `dx`/`dy` convertidos arriba) — el largo
-                           # del quiebro es la suma de sus dos tramos
-                           # rectos, sin volver a convertir nada. Para
-                           # mostrarlo sobre la línea en el mapa.
-                           "longitud_m": round(abs(a_ent) + abs(b_ent), 1)},
+                           "etiqueta": "Tubería de la bomba a la siembra",
+                           "longitud_m": ruta["longitud_m"],
+                           # Cuántos bloques de siembra alcanza: con la
+                           # milpa repartida en varios cuadros separados, la
+                           # red se ramifica, y decirlo evita que el metraje
+                           # se lea como "un tubo larguísimo".
+                           "bloques": ruta["bloques"]},
+        })
+        # El metraje, en UN punto y no sobre la línea: con la red ramificada,
+        # `symbol-placement: line-center` pondría el TOTAL encima de cada
+        # ramal, y cuatro veces "101.5 m" se lee como cuatro tuberías de 101
+        # m. Se ancla a la mitad del tramo que sale de la bomba, que es el
+        # tronco del que cuelga todo lo demás.
+        tronco = ruta["tramos"][0]
+        medio = tronco[len(tronco) // 2]
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": medio},
+            "properties": {"tipo": "tuberia_total",
+                           "etiqueta": "Tubería en total",
+                           "longitud_m": ruta["longitud_m"]},
         })
 
     # ── La ZONA del equipo ──────────────────────────────────────────────

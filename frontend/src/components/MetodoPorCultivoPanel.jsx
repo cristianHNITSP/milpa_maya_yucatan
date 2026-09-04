@@ -66,18 +66,7 @@ const MetodoPorCultivoPanel = forwardRef(({
 
     // Lo guardado, para poder detectar si hubo cambio.
     const guardadoActual = parcela?.overrides_cultivo ?? {};
-    const metodoParcelaId = parcela?.metodo_riego_id ?? null;
-    // `null` es un caso REAL, no solo "todavía no cargó el catálogo": una
-    // parcela puede no tener método de riego asignado (comprobado contra
-    // la base: 3 de 7 parcelas activas no lo tienen). Antes el respaldo de
-    // `nombreMetodo` era el texto genérico 'el método de la parcela', así
-    // que sin id terminaba mostrando "El mismo de la parcela: el método de
-    // la parcela" — una frase que se explica a sí misma con la misma
-    // frase. Reportado tal cual, con la opción del selector.
     const nombreMetodo = (id) => metodosRiego.find((m) => m.id === id)?.nombre ?? null;
-    const nombreMetodoParcela = metodoParcelaId != null
-        ? nombreMetodo(metodoParcelaId)?.toLowerCase() ?? null
-        : null;
 
     useEffect(() => {
         const inicial = {};
@@ -172,7 +161,7 @@ const MetodoPorCultivoPanel = forwardRef(({
 
     // Nombre para mostrar de un método por id, con un texto honesto (no
     // uno que se cite a sí mismo) cuando no hay ninguno que resolver —
-    // pasa de verdad: 3 de 7 parcelas activas no tienen `metodo_riego_id`.
+    // pasa de verdad: un cultivo puede no tener método asignado todavía.
     const nombreOSinDefinir = (id) => (id == null ? null : nombreMetodo(id)?.toLowerCase())
         ?? 'sin método definido';
 
@@ -195,11 +184,14 @@ const MetodoPorCultivoPanel = forwardRef(({
                 <IonItem lines="none">
                     <IonIcon slot="start" icon={waterOutline} color="medium" />
                     <IonLabel className="ion-text-wrap">
+                        {/* Sin "toda la parcela se riega por X": la parcela ya no
+                            tiene un método propio que reportar, es
+                            geometría. Sin mecates pintados no hay a quién
+                            asignárselo todavía. */}
                         <p>
-                            {nombreMetodoParcela != null
-                                ? `Toda la parcela se riega por ${nombreMetodoParcela}.`
-                                : 'Tu parcela todavía no tiene un método de riego asignado. '
-                                  + 'Edítala para elegir uno.'}
+                            Tu parcela todavía no tiene ningún cultivo
+                            asignado, así que no hay a qué asignarle un
+                            método de riego.
                         </p>
                         <IonNote>
                             Para regar cada cultivo distinto —por ejemplo el maíz

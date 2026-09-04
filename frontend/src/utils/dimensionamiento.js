@@ -42,9 +42,20 @@ function tipoRiegoDe(parcela) {
     // manda el backend: sobre una parcela real contesta 400 diciendo qué
     // falta, y en una simulación suelta aplica su `default: goteo`
     // documentado. Un dato que el usuario no dio no se inventa en el camino.
+    // Del REPARTO, que es donde vive el método: lo trae cada mecate por su
+    // cultivo. `parcela.metodo_riego_id` ya no existe (una parcela es
+    // geometría y no siembra nada). Con varios métodos gana el que pide
+    // más presión, mismo criterio que el backend (`_metodo_de` en
+    // desde_parcela.py y `ficha_mayor_presion` en brain.py): la bomba es
+    // una sola y tiene que poder con el turno más exigente.
     const { metodosRiego } = obtenerCatalogos();
-    const metodo = metodosRiego.find((m) => m.id === parcela.metodo_riego_id);
-    return metodo?.clave ?? null;
+    const claves = (parcela.reparto ?? [])
+        .map((c) => c.metodo_riego)
+        .filter(Boolean);
+    if (claves.length === 0) return null;
+    const presionDe = (clave) => metodosRiego
+        .find((m) => m.clave === clave)?.presion_m ?? 0;
+    return claves.reduce((a, b) => (presionDe(b) > presionDe(a) ? b : a));
 }
 
 /** Si la parcela tiene lo mínimo para poder dimensionarse (superficie y
@@ -101,19 +112,83 @@ export function datosFaltantes(parcela) {
         });
     }
 
-    // El método puede venir de la parcela entera o de cada cultivo por
-    // separado (los mecates de maíz por goteo y los de calabaza a manguera
-    // es un caso real, ver `overrides_cultivo`). Basta con que alguno de
-    // los dos lo diga.
-    const hayMetodo = parcela.metodo_riego_id != null
-        || (parcela.reparto ?? []).some((c) => c.metodo_riego_id != null);
-    if (!hayMetodo) {
+    // El método es del MECATE, no de la parcela: una parcela es geometría
+    // y no siembra nada, así que CADA cultivo pintado tiene que traer el
+    // suyo. Es lo mismo que exige el backend antes de dimensionar
+    // (`brain.py`: "Falta el método de riego de: ...").
+    //
+    // Antes bastaba con que la parcela tuviera uno (`metodo_riego_id`, que
+    // escribe el atajo de "regar todos igual"). Con esa columna puesta y
+    // un cultivo sin método, esta lista decía que no faltaba nada, el
+    // usuario tocaba Calcular y el backend respondía con un error mucho
+    // menos claro — justo lo que esta comprobación existe para evitar.
+    const cultivosPintados = parcela.reparto ?? [];
+    const sinMetodo = cultivosPintados.filter((c) => c.metodo_riego_id == null);
+    const faltaMetodo = cultivosPintados.length > 0
+        ? sinMetodo.length > 0
+        // Sin mecates pintados todavía no hay a quién asignarle nada; ahí
+        // lo que falta es el cultivo, y ya se dijo arriba. No hay adónde
+        // caer: la parcela no tiene método propio.
+        : false;
+    if (faltaMetodo) {
         faltan.push({
             clave: 'metodo_riego',
-            que: 'Falta el método de riego',
+            que: sinMetodo.length > 0
+                ? `Falta el método de riego de: ${sinMetodo.map((c) => c.nombre).join(', ')}`
+                : 'Falta el método de riego',
             donde: 'Editar la parcela → paso 3, «Cómo riegas»',
             porque: 'De él salen el aprovechamiento del agua y la presión que '
-                + 'hay que vencer. Sin elegirlo se calcularía como goteo.',
+                + 'hay que vencer, y cada cultivo puede regarse distinto.',
+        });
+    }
+
+    // Mismo criterio que el backend en `desde_parcela.py::contexto`: con
+    // el pozo marcado en el mapa (`punto_equipo`) la distancia real se mide
+    // sola; sin él, basta con haberla escrito a mano en «Tubería al pozo»
+    // (`longitud_tuberia_m`). Falta solo si NINGUNA de las dos existe —
+    // antes, en ese caso, `/dimensionar` no avisaba nada y calculaba en
+    // silencio con el respaldo fijo de 24 m.
+    const hayDistanciaTuberia = parcela.punto_equipo != null
+        || parcela.longitud_tuberia_m != null;
+    if (!hayDistanciaTuberia) {
+        faltan.push({
+            clave: 'punto_equipo',
+            que: 'Falta saber qué tan lejos está tu pozo',
+            donde: 'Editar la parcela → paso «Marca tu pozo», o el lápiz '
+                + 'junto a «Tubería al pozo» aquí mismo',
+            porque: 'Entre más lejos el pozo, más presión pierde el agua en '
+                + 'el camino, y eso puede pedir una bomba más grande.',
+        });
+    }
+
+    // ── Goteo: sin saber cómo es la tierra, el riego no está dimensionado ──
+    //
+    // El goteo NO moja toda la parcela: moja una franja a lo largo de cada
+    // manguera, y de qué tan abierta sea esa franja depende cuánta agua
+    // hace falta de verdad. Esa apertura la fija la TEXTURA del suelo (un
+    // arenoso no reparte igual que un barroso), y sin elegirla el motor
+    // cae a un supuesto — que es exactamente lo que este listado existe
+    // para no dejar pasar en silencio.
+    //
+    // Reportado tal cual: "a pesar de que no llené nada me dejó calcular,
+    // y no tiene sentido". Es el mismo hueco que ya tenían el cultivo y el
+    // método de riego antes de entrar aquí: el cálculo CORRE, pero contesta
+    // sobre supuestos que nadie eligió.
+    //
+    // Solo se exige con goteo entre los métodos en uso: en aspersión el
+    // mojado es total y la textura no cambia el reparto.
+    // `metodo_riego` es la CLAVE ('goteo'/'aspersion'), no el id — misma
+    // forma que ya lee `tipoRiegoDe` unas líneas más arriba.
+    const hayGoteo = (parcela.reparto ?? []).some((c) => c.metodo_riego === 'goteo');
+    const midioMojado = parcela.ancho_mojado_m != null;
+    if (hayGoteo && parcela.textura_suelo_id == null && !midioMojado) {
+        faltan.push({
+            clave: 'textura_suelo',
+            que: 'Falta decir cómo es tu tierra',
+            donde: 'Aquí mismo, en «Cuánto moja el goteo»',
+            porque: 'El goteo moja una franja a lo largo de cada manguera, y '
+                + 'de la tierra depende qué tan ancha sale. De ahí sale cuánta '
+                + 'agua hace falta de verdad.',
         });
     }
 
@@ -184,10 +259,18 @@ export async function dimensionarParcela(parcela) {
 }
 
 /** Persiste un resultado ya calculado (el objeto que devuelve
- * `dimensionarParcela`) como ProyectoDimensionamiento de esta parcela. */
-export function guardarProyecto(parcelaId, resultado, nombreProyecto) {
+ * `dimensionarParcela`) como ProyectoDimensionamiento de esta parcela.
+ *
+ * `generarReportes`: qué documentos pedir — lista de claves de escenario
+ * ('neutro', 'estudio', o las dos). `undefined`/vacío se omite del body y
+ * el backend cae a su propio default (`["neutro"]`), así que no pedirlo
+ * explícitamente sigue guardando exactamente lo de siempre. El escenario
+ * 'neutro' en sí SIEMPRE se calcula y persiste, se pida o no aquí — esto
+ * solo decide para cuáles se genera PDF. */
+export function guardarProyecto(parcelaId, resultado, nombreProyecto, generarReportes) {
     const body = { parcela_id: parcelaId, resultado };
     if (nombreProyecto) body.nombre_proyecto = nombreProyecto;
+    if (generarReportes?.length) body.generar_reportes = generarReportes;
     return apiFetch('/api/calculos/proyectos/guardar', {
         method: 'POST',
         body: JSON.stringify(body),
@@ -290,8 +373,20 @@ function materialesDe(resultado) {
                 clave: 'aspersores',
                 que: 'Aspersores',
                 cuanto: `${parte.piezas} piezas`,
-                porque: `uno cada ${parte.marco_m} m en cuadro, para que los `
-                        + 'chorros se encimen y no queden zonas secas',
+                // El marco es la mediana de lo que pide cada aspersor que
+                // cumple, no una medida tomada: cada uno lo fija con su
+                // alcance. Cuando los que cumplen no coinciden se dice el
+                // rango, para no leerse como una cifra exacta.
+                // Un decimal en el rango: dar centímetros en una cifra que
+                // se está declarando aproximada sería fingir precisión otra vez.
+                porque: (parte.marco_min_m && parte.marco_max_m
+                    ? `uno cada ${parte.marco_m} m en cuadro aproximadamente, `
+                      + `de ${parte.marco_min_m.toFixed(1)} a `
+                      + `${parte.marco_max_m.toFixed(1)} m según `
+                      + 'el aspersor que se monte. Se enciman a propósito, para '
+                      + 'que no queden zonas secas'
+                    : `uno cada ${parte.marco_m} m en cuadro, para que los `
+                      + 'chorros se encimen y no queden zonas secas'),
             });
         }
         if (metodo === 'goteo' && parte.metros_necesarios) {

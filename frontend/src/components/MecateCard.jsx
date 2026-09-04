@@ -47,6 +47,9 @@ import {
     recargarParcelasTrazadas,
 } from '../utils/parcelasGuardadas';
 import { avisoOk, avisoError } from '../utils/avisos';
+import { vistaDeProyecto } from '../utils/parcelasGuardadas';
+import { useEscenario } from '../context/EscenarioContext.jsx';
+import { ETIQUETA_ESCENARIO } from '../utils/escenarios';
 
 const mapWrap = { position: 'relative', height: 160 };
 // El hueco del mapa mientras la tarjeta no está a la vista. Ocupa el mismo
@@ -146,6 +149,12 @@ const MecateCard = ({
     const router = useIonRouter();
     // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
     const { propuesta } = parcela;
+    // Los números CAMBIAN con la vista (neutro/optimista, preferencia
+    // global) — lo estructural de `propuesta` (si existe, si está obsoleta)
+    // no. `null` si esta parcela no tiene guardado el escenario que se
+    // está pidiendo ver (guardada antes de este cambio, o sin pedirlo).
+    const { escenario: vistaEscenario } = useEscenario() ?? {};
+    const vista = vistaDeProyecto(propuesta, vistaEscenario);
 
     // Mismo mecanismo que "Marcar parcela" (utils/parcelasGuardadas.js): deja
     // la parcela en una bandera de un solo uso y navega al Mapa, que la
@@ -442,14 +451,59 @@ const MecateCard = ({
                             </IonLabel>
                         </IonItem>
                     )}
+                    {/* El MOTOR cambió después de este cálculo. Distinto de
+                        `obsoleta`, que es "cambió el trazo": ahí lo que dejó
+                        de valer es la superficie, aquí lo que dejó de valer
+                        es CÓMO se calculó — mismo terreno, otras cuentas. Por
+                        eso son dos avisos y no uno, y por eso este no se
+                        enseña si ya está el otro: rehacer el cálculo arregla
+                        los dos a la vez y repetirlo sería regañar dos veces
+                        por la misma acción pendiente.
+
+                        Sale solo, sin migración ni tarea que lo marque: se
+                        compara `version_capacidades` contra
+                        `VERSION_CAPACIDADES_ACTUAL` al leer (ver
+                        `ProyectoDimensionamiento.to_dict`). */}
+                    {propuesta.desactualizado && !propuesta.obsoleta && (
+                        <IonItem lines="none" className="ion-no-padding">
+                            <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
+                            <IonLabel className="ion-text-wrap">
+                                <IonText color="warning">Conviene volver a calcular</IonText>
+                                <IonNote>
+                                    {' '}Desde este cálculo mejoró cómo se mide la
+                                    tubería y dónde va el equipo.
+                                </IonNote>
+                            </IonLabel>
+                        </IonItem>
+                    )}
+                    {/* Se pidió ver un escenario que este proyecto no tiene
+                        guardado — guardado antes de que existiera, o
+                        guardado sin pedirlo. No se inventa un número. */}
+                    {!vista && vistaEscenario && vistaEscenario !== 'neutro' && (
+                        <IonItem lines="none" className="ion-no-padding">
+                            <IonIcon slot="start" icon={alertCircleOutline} color="medium" />
+                            <IonLabel className="ion-text-wrap">
+                                <IonNote>
+                                    Vista {ETIQUETA_ESCENARIO[vistaEscenario] ?? vistaEscenario} no
+                                    disponible para este proyecto. Recalcula para tenerla.
+                                </IonNote>
+                            </IonLabel>
+                        </IonItem>
+                    )}
                     <IonGrid className="ion-no-padding">
                         <IonRow>
                             <IonCol size="6">
                                 <IonCard className="ion-no-margin metric-card">
                                     <IonCardContent>
                                         <p className="metric-card__label">Potencia FV</p>
-                                        <span className="metric-card__value">{propuesta.potenciaFvKwp}</span>{' '}
-                                        <IonText color="medium">kWp</IonText>
+                                        {vista?.potenciaFvKwp != null ? (
+                                            <>
+                                                <span className="metric-card__value">{vista.potenciaFvKwp}</span>{' '}
+                                                <IonText color="medium">kWp</IonText>
+                                            </>
+                                        ) : (
+                                            <IonText color="medium">Sin dato</IonText>
+                                        )}
                                     </IonCardContent>
                                 </IonCard>
                             </IonCol>
@@ -463,9 +517,9 @@ const MecateCard = ({
                                             250 W. El dato firme es la potencia,
                                             y las piezas van en la lista del
                                             detalle. */}
-                                        {propuesta.potenciaFvKwp ? (
+                                        {vista?.potenciaFvKwp ? (
                                             <>
-                                                <span className="metric-card__value">{propuesta.potenciaFvKwp}</span>{' '}
+                                                <span className="metric-card__value">{vista.potenciaFvKwp}</span>{' '}
                                                 <IonText color="medium">kWp</IonText>
                                             </>
                                         ) : (
@@ -486,9 +540,9 @@ const MecateCard = ({
                                 `.toLocaleString()` sobre null revienta el
                                 render, y sin ErrorBoundary eso era la
                                 pantalla en blanco entera. */}
-                            {propuesta.costoMxn != null ? (
+                            {vista?.costoMxn != null ? (
                                 <>
-                                    <strong>${propuesta.costoMxn.toLocaleString('es-MX')}</strong> MXN
+                                    <strong>${vista.costoMxn.toLocaleString('es-MX')}</strong> MXN
                                     {/* "aprox." porque lo es: es el precio de en
                                         medio de los equipos que cumplen, no el de
                                         uno. Sin la palabra, la cifra se lee como

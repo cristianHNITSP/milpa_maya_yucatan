@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
     IonModal,
     IonHeader,
@@ -79,26 +79,142 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
     const { reportes, cargarLista, marcarLeidos } = useAvisosReportes();
     const { proyectos, marcarVistos } = useAvisosProyectos();
 
+    // ── Qué se enseña queda fijo; los DATOS de cada uno siguen en vivo ────
+    //
+    // `marcarLeidos`/`marcarVistos` (más abajo) SÍ tienen que avisarle al
+    // servidor que esto ya se vio —para que la PRÓXIMA vez no vuelva a
+    // salir como nuevo—, pero antes eso también cambiaba, a los 1200 ms, lo
+    // que el usuario tenía delante EN ESE MOMENTO: la insignia "Nuevo" de
+    // Reportes se apagaba y las tarjetas de Parcelas desaparecían de la
+    // lista, con el panel todavía abierto. Reportado tal cual: "de la
+    // nada... todo me dice que es nuevo y luego se actualiza y dice que
+    // ya no".
+    //
+    // La primera corrección congelaba una FOTO completa —todo el objeto,
+    // no solo si contaba como leído— y eso se pasó de la raya para el otro
+    // lado: un reporte que se está generando de verdad (progreso en vivo
+    // por socket, `REPORTE_PROGRESO`) se quedaba con el 0 % de cuando se
+    // abrió el panel para siempre. Reportado: "algunas notificaciones se
+    // quedan congeladas".
+    //
+    // La distinción correcta es más fina: lo que NO debe cambiar mientras
+    // el panel está abierto es la LISTA de qué aparece y si cuenta como
+    // "Nuevo" —eso es lo único que `marcarLeidos`/`marcarVistos` tocan—;
+    // el resto de cada tarjeta (progreso, paso, si ya terminó) tiene que
+    // seguir viniendo de los hooks en vivo, porque ESO sí cambia por
+    // razones reales y ajenas a "se marcó como visto".
+    const [idsProyectos, setIdsProyectos] = useState(null); // null = aún no se abrió
+    const [idsReportes, setIdsReportes] = useState(null);
+    // id → leído, tal como estaba al abrir. Solo los Reportes lo
+    // necesitan: `marcarLeidos` cambia ESE campo en el hook en vivo (no
+    // quita filas), así que ahí sí hace falta congelar un dato suelto en
+    // vez de la fila entera. Estado (no ref): se LEE durante el render
+    // —al construir `reportesVisibles`, más abajo— y un ref no se puede
+    // leer ahí (regla de hooks: los refs solo se leen en efectos o
+    // manejadores, nunca durante el render).
+    const [leidoCongelado, setLeidoCongelado] = useState({});
+    // Los Proyectos son distintos: `marcarVistos` los QUITA del arreglo en
+    // vivo (no les apaga una bandera), así que aquí lo que hace falta no
+    // es congelar un campo sino una caché de la ÚLTIMA fila conocida por
+    // id — se sigue actualizando mientras la fila siga en el arreglo en
+    // vivo (progreso incluido) y conserva lo último que vio cuando
+    // `marcarVistos` la retira. Mismo motivo que arriba: estado, no ref.
+    const [cacheProyectos, setCacheProyectos] = useState({});
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setCacheProyectos((prev) => {
+            let cambio = false;
+            const siguiente = { ...prev };
+            for (const p of proyectos) {
+                if (siguiente[p.proyecto_id] !== p) { siguiente[p.proyecto_id] = p; cambio = true; }
+            }
+            return cambio ? siguiente : prev;
+        });
+    }, [proyectos]);
+
+    const avisosListos = idsProyectos !== null && idsReportes !== null;
+
+    useEffect(() => {
+        if (!isOpen) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect
+            setIdsProyectos(null);
+            setIdsReportes(null);
+            return undefined;
+        }
+        let vivo = true;
+        // `proyectos` ya está fresco en segundo plano (el hook lo mantiene
+        // vivo independiente de que el panel esté abierto) — congelar la
+        // lista de ids es tan simple como leerlo tal cual, sin esperar a
+        // nada.
+        setIdsProyectos(proyectos.map((p) => p.proyecto_id));
+        // `cargarLista()` devuelve el arreglo recién traído — no se puede
+        // leer `reportes` (el de arriba, useAvisosReportes) justo después
+        // del `await`: `setDatos` adentro del hook es asíncrono y este
+        // cierre seguiría viendo el valor de ANTES de pedir la lista.
+        cargarLista().then((reportesTraidos) => {
+            if (!vivo) return;
+            setLeidoCongelado(Object.fromEntries(reportesTraidos.map((r) => [r.id, r.leido])));
+            setIdsReportes(reportesTraidos.map((r) => r.id));
+        });
+        return () => { vivo = false; };
+        // Deliberado: solo se vuelve a congelar al ABRIR, no cada vez que
+        // `proyectos` cambia en segundo plano (un aviso nuevo por socket
+        // mientras el panel ya está abierto no debe reiniciar la lista de
+        // qué se enseña).
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen]);
+
+    // Lo que de verdad se renderiza: los ids CONGELADOS, con el dato más
+    // fresco disponible para cada uno (en vivo si la fila sigue estando,
+    // de la caché si ya la quitaron). `leído`, para Reportes, es la única
+    // excepción: ese campo sí se congela, por la razón de arriba.
+    const proyectosVisibles = (idsProyectos ?? [])
+        .map((id) => cacheProyectos[id])
+        .filter(Boolean);
+    const reportesVisibles = (idsReportes ?? [])
+        .map((id) => {
+            const r = reportes.find((x) => x.id === id);
+            if (!r) return null;
+            const leido = id in leidoCongelado ? leidoCongelado[id] : r.leido;
+            return leido === r.leido ? r : { ...r, leido };
+        })
+        .filter(Boolean);
+
+    // "Volver a generar" (AvisoDocumento) cambia un reporte de verdad —no
+    // es el reparto de leído/visto que se congela a propósito— así que
+    // aquí SÍ hay que refrescar: sin esto, pedir de nuevo el documento
+    // actualizaba el hook por dentro pero la lista de ids congelados no se
+    // enteraba del reporte NUEVO que acaba de nacer.
+    const recargarYCongelar = () => {
+        cargarLista().then((reportesTraidos) => {
+            setLeidoCongelado(Object.fromEntries(reportesTraidos.map((r) => [r.id, r.leido])));
+            setIdsReportes(reportesTraidos.map((r) => r.id));
+        });
+    };
+
     // Abrir el panel es haberlos visto. Se marca al ABRIR y no al tocar cada
     // uno porque el aviso ya se leyó entero aquí: obligar a tocarlo para
     // apagarlo convertiría "ya lo vi" en una tarea. Los leídos siguen en la
     // lista, apagados, para poder volver a descargar; lo que dejan de hacer es
     // contar en la campana.
     //
-    // En un tiempo muerto: marcarlos en el mismo cuadro en que se abre haría
-    // que la señal de "nuevo" desapareciera antes de que la vista llegue.
+    // En un tiempo muerto, y solo cuando la lista de ids ya está congelada
+    // (no la lista en vivo): marcar como leído algo que todavía no se
+    // terminó de enseñar no tiene sentido, y antes reiniciaba este
+    // temporizador cada vez que `proyectos` cambiaba de fondo mientras el
+    // panel seguía abierto.
     useEffect(() => {
-        if (!isOpen) return undefined;
-        cargarLista();
+        if (!isOpen || !avisosListos) return undefined;
         const t = setTimeout(() => {
             marcarLeidos();
-            // Se marcan los que se ESTÁN enseñando, por id. Marcar «todos
-            // los del usuario» borraría uno que hubiera entrado entre pedir
-            // la lista y marcarla, sin que nadie lo hubiera visto.
-            marcarVistos(proyectos.map((p) => p.proyecto_id));
+            // Se marcan los ids CONGELADOS, no los que `proyectos` tenga
+            // ahora mismo: marcar «todos los del usuario» borraría uno que
+            // hubiera entrado después de congelar, sin que nadie lo
+            // hubiera llegado a ver.
+            marcarVistos(idsProyectos);
         }, 1200);
         return () => clearTimeout(t);
-    }, [isOpen, cargarLista, marcarLeidos, marcarVistos, proyectos]);
+    }, [isOpen, avisosListos, marcarLeidos, marcarVistos, idsProyectos]);
     const { perfil, cerrarSesion } = useAuth();
     const primerNombre = perfil?.nombre?.split(' ')[0];
 
@@ -137,6 +253,22 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
             // lo que dice "esto se baja y vuelves a lo tuyo".
             breakpoints={[0, 0.9]}
             initialBreakpoint={0.9}
+            // Sin esto, con contenido largo (varios reportes + primeros
+            // pasos) no se podía llegar a "Ver todas las notificaciones":
+            // reportado tal cual, "no sale el botón". El botón SÍ estaba
+            // en el DOM — lo que faltaba era poder hacer scroll hasta él.
+            //
+            // Mismo fallo de Ionic ya documentado en ProfilePage.jsx (el
+            // modal de cambiar contraseña): la comprobación de "solo
+            // arranca el arrastre de la hoja si el contenido está arriba
+            // del todo" (modal/gestures/sheet.js) vive dentro de
+            // `if (currentBreakpoint === 1)` — con un tope de 0.9 esa
+            // rama nunca entra, así que cualquier gesto sobre el
+            // contenido se leía como "bajar la hoja" en vez de "hacer
+            // scroll", y lo que no cupiera en la pantalla quedaba
+            // inalcanzable. `expandToScroll={false}` aplica esa misma
+            // comprobación en cualquier breakpoint, no solo en el 100%.
+            expandToScroll={false}
             handle
         >
             <IonHeader>
@@ -155,11 +287,28 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                     <p className="avisos__saludo">{saludoPorHora()}, {primerNombre}</p>
                 )}
 
-                {proyectos.length > 0 && (
+                {/* ── Un solo spinner, hasta que TODO esté asentado ────────
+                    Antes cada sección se enseñaba en cuanto su propio dato
+                    llegaba, y el reparto de leído/visto seguía corriendo
+                    por detrás y cambiando lo ya mostrado (ver `vista`,
+                    arriba). Pedido explícito: nada de ver cómo se
+                    actualiza en vivo — primero el spinner, y solo cuando
+                    de verdad terminó de traer todo se enseña, ya asentado.
+                    `avisosListos` cubre Parcelas+Reportes; `cargando` es
+                    Primeros pasos (`usePrimerosPasos`) — las dos tienen
+                    que estar listas para que no quede una sección a medio
+                    llenar mientras las otras ya se ven. */}
+                {!avisosListos || cargando ? (
+                    <div className="avisos__vacio">
+                        <IonSpinner name="dots" />
+                    </div>
+                ) : (
+                <>
+                {proyectosVisibles.length > 0 && (
                     <>
                         <p className="avisos__etiqueta">Parcelas</p>
                         <div className="avisos__lista lq-stagger">
-                            {proyectos.map((p) => {
+                            {proyectosVisibles.map((p) => {
                                 const doc = p.documento;
                                 const listo = doc?.estado === 'listo';
                                 const fallo = doc?.estado === 'error';
@@ -168,7 +317,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                         key={p.proyecto_id}
                                         className="aviso aviso--doc"
                                     >
-                                        <div className="aviso__cab">
+                                        <div className="aviso__cabecera">
                                             <span className="aviso__ic">
                                                 <IonIcon icon={leafOutline} aria-hidden="true" />
                                             </span>
@@ -258,31 +407,27 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                     </>
                 )}
 
-                {reportes.length > 0 && (
+                {reportesVisibles.length > 0 && (
                     <>
                         <p className="avisos__etiqueta">Reportes</p>
                         <div className="avisos__lista lq-stagger">
-                            {reportes.slice(0, TOPE_PANEL).map((a) => (
+                            {reportesVisibles.slice(0, TOPE_PANEL).map((a) => (
                                 <AvisoDocumento
                                     key={a.id}
                                     a={a}
-                                    // Al volver a pedirlo aparece un aviso
-                                    // NUEVO, en estado "generando". Sin
-                                    // recargar aquí, la lista seguía
-                                    // enseñando el viejo y parecía que no
-                                    // había pasado nada.
-                                    onRegenerado={cargarLista}
+                                    // Vuelve a pedir la lista Y a congelar la
+                                    // foto con lo que llegó: sin lo segundo,
+                                    // "Volver a generar" actualizaba el hook
+                                    // pero `vista` —de donde sale lo que se
+                                    // ve— se quedaba con el aviso viejo.
+                                    onRegenerado={recargarYCongelar}
                                 />
                             ))}
                         </div>
                     </>
                 )}
 
-                {cargando ? (
-                    <div className="avisos__vacio">
-                        <IonSpinner name="dots" />
-                    </div>
-                ) : pasos.length > 0 ? (
+                {pasos.length > 0 ? (
                     <>
                         <p className="avisos__etiqueta">Primeros pasos</p>
                         <div className="avisos__lista lq-stagger">
@@ -291,7 +436,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                             ))}
                         </div>
                     </>
-                ) : (reportes.length > 0 || proyectos.length > 0) ? null : (
+                ) : (reportesVisibles.length > 0 || proyectosVisibles.length > 0) ? null : (
                     // Estado real: no hay avisos pendientes. Se dice con todas las
                     // letras — inventar avisos aquí se leería como recibidos.
                     <div className="avisos__vacio">
@@ -302,6 +447,8 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                             aparecerá aquí.
                         </IonNote>
                     </div>
+                )}
+                </>
                 )}
 
                 {/* ── El historial, en su propia pantalla ─────────────────

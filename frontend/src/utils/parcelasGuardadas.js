@@ -58,7 +58,67 @@ function normalizar(p) {
             deficitM3Dia: p.propuesta.deficit_m3_dia,
             cdtM: p.propuesta.cdt_m,
             actualizadoEn: p.propuesta.actualizado_en,
+            // Con qué supuestos quedaron las columnas de arriba (siempre
+            // 'neutro' en la práctica) y qué otros escenarios completos hay
+            // guardados junto a él — ver `vistaDeProyecto` en este mismo
+            // archivo, que es quien elige cuál de los dos enseñar según la
+            // preferencia global (context/EscenarioContext.jsx).
+            escenario: p.propuesta.escenario,
+            escenariosCalculados: p.propuesta.escenarios_calculados,
+            // Guardado con una versión del motor más vieja: puede no traer
+            // el escenario extra aunque se pida verlo.
+            desactualizado: Boolean(p.propuesta.desactualizado),
+            // Se guardaba (`campos_de_resultado`, backend) pero no viajaba
+            // hasta aquí — MecateDetalleModal.jsx leía `p.longitudConduccionM`
+            // y para un proyecto YA GUARDADO (a diferencia de uno recién
+            // calculado en la misma sesión) siempre daba `undefined`.
+            // Reportado tal cual: "Tubería al pozo: Sin dato" con el pozo
+            // ya marcado. `metros_comprados` es la longitud REDONDEADA a
+            // tramo comercial (no el metro exacto de la geometría), que es
+            // justo lo que esa pantalla necesita mostrar: lo que se compra.
+            longitudConduccionM: p.propuesta.materiales?.conduccion?.metros ?? null,
+            origenLongitudConduccion: p.propuesta.materiales?.conduccion?.origen ?? null,
+            // Mismo hueco: "HSP promedio" y "Lo que la bomba tiene que dar"
+            // salían en blanco para cualquier parcela ya guardada (no solo
+            // recién calculada) porque el dato nunca llegaba hasta aquí,
+            // aunque sí estaba guardado.
+            hsp: p.propuesta.hsp_promedio ?? null,
+            precipitacionMm: p.propuesta.precipitacion_mm_promedio ?? null,
+            requisitos: p.propuesta.requisitos ?? null,
         } : null,
+    };
+}
+
+/**
+ * La `propuesta` normalizada de arriba, leída con la vista de escenario que
+ * toque — 'neutro' son sus campos primarios de siempre (los únicos que el
+ * backend persiste completos); cualquier otra clave se busca en
+ * `escenariosCalculados`, que solo trae un resultado completo del motor
+ * (`ingenieria`/`hidraulica`/`propuesta`, forma de `dimensionar_proyecto()`)
+ * — genérico por clave, no un `if 'estudio'` fijo, para que una vista nueva
+ * sea agregar el nombre, no tocar esta función.
+ *
+ * `null` si esa vista no está disponible para este proyecto (guardado antes
+ * de que existiera el campo, o guardado sin pedir ese escenario) — la
+ * pantalla dice "vista no disponible", no inventa un número.
+ */
+export function vistaDeProyecto(propuesta, escenarioPreferido) {
+    if (!propuesta) return null;
+    if (!escenarioPreferido || escenarioPreferido === 'neutro' || escenarioPreferido === propuesta.escenario) {
+        return {
+            costoMxn: propuesta.costoMxn,
+            potenciaFvKwp: propuesta.potenciaFvKwp,
+            deficitM3Dia: propuesta.deficitM3Dia,
+            cdtM: propuesta.cdtM,
+        };
+    }
+    const datos = propuesta.escenariosCalculados?.[escenarioPreferido];
+    if (!datos) return null;
+    return {
+        costoMxn: datos.propuesta?.costo_total_mxn ?? null,
+        potenciaFvKwp: datos.ingenieria?.potencia_fv_kwp ?? null,
+        deficitM3Dia: datos.ingenieria?.demanda_max_m3_dia ?? null,
+        cdtM: datos.hidraulica?.cdt_calculada_m ?? null,
     };
 }
 

@@ -81,6 +81,7 @@ AZUL = colors.HexColor("#235C74")        # --ion-color-primary
 TINTA = colors.HexColor("#121A1C")       # --text-strong
 GRIS = colors.HexColor("#6E7372")        # --text-muted
 GRIS_SUAVE = colors.HexColor("#FAFBF6")  # --surface-raised
+NARANJA = colors.HexColor("#9A5B12")     # --ion-color-warning, aviso de dato no confirmado
 FILO = colors.HexColor("#D2D4D0")        # --border
 
 # Nombre anterior, conservado para no tocar cada uso: el color es lo que
@@ -105,6 +106,12 @@ def _estilos():
                                  leading=13),
         "nota": ParagraphStyle("n", parent=hojas["Normal"], fontSize=8,
                                textColor=GRIS, leading=11),
+        # Dato no confirmado usado igual en el cálculo (para no dejar la
+        # CDT peligrosamente baja) — pero el documento tiene que decirlo
+        # en el mismo tono con el que se leería un resultado a medias, no
+        # como una nota de pie de página más.
+        "aviso": ParagraphStyle("av", parent=hojas["Normal"], fontSize=9,
+                                textColor=NARANJA, leading=12, spaceBefore=4),
     }
 
 
@@ -310,7 +317,15 @@ def _diagrama_sistema(proyecto, materiales, ancho, alto=118):
     etiqueta_emisor = None
     for r_ in riego:
         if r_.get("marco_m"):
+            # "cada 12 m" se lee como una medida tomada, y el marco no lo
+            # es: cada aspersor pide el suyo según lo que alcanza. Cuando
+            # los que cumplen no coinciden, se dice el rango.
             etiqueta_emisor = f"un aspersor cada {float(r_['marco_m']):.1f} m"
+            if r_.get("marco_min_m") and r_.get("marco_max_m"):
+                etiqueta_emisor = (
+                    f"un aspersor cada {float(r_['marco_m']):.1f} m "
+                    f"aprox. (de {float(r_['marco_min_m']):.1f} a "
+                    f"{float(r_['marco_max_m']):.1f} según cuál se monte)")
         elif r_.get("separacion_m"):
             etiqueta_emisor = f"una línea cada {float(r_['separacion_m']):.2f} m"
         break
@@ -601,12 +616,18 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
             _num(proyecto.potencia_fv_kwp, 3, " kWp"),
             _mxn(proyecto.costo_total_mxn),
         ])
-        comp = getattr(proyecto, "comparacion", None) or {}
-        if comp.get("escenario"):
+        # Cada escenario EXTRA que se guardó junto a este (`{clave:
+        # resultado completo}` — ver calculos/models.py), uno por fila.
+        # No asume que sea uno solo: si el día de mañana se guardan tres
+        # escenarios para el mismo proyecto, los tres salen aquí.
+        extra = getattr(proyecto, "escenarios_calculados", None) or {}
+        for clave, datos in extra.items():
+            ingenieria_x = (datos or {}).get("ingenieria") or {}
+            propuesta_x = (datos or {}).get("propuesta") or {}
             filas_esc.append([
-                _NOMBRE_ESCENARIO.get(comp["escenario"], comp["escenario"]),
-                _num(comp.get("potencia_fv_kwp"), 3, " kWp"),
-                _mxn(comp.get("costo_total_mxn")),
+                _NOMBRE_ESCENARIO.get(clave, clave),
+                _num(ingenieria_x.get("potencia_fv_kwp"), 3, " kWp"),
+                _mxn(propuesta_x.get("costo_total_mxn")),
             ])
         hist.append(_tabla(filas_esc, [7.5, 4.0, 5.0],
                            {1: "RIGHT", 2: "RIGHT"},
@@ -919,10 +940,23 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
 
         cond = mat.get("conduccion") or {}
         if cond.get("metros"):
+            # De dónde salió la distancia, con las mismas palabras que ya
+            # usa la app (el chip de MecateDetalleModal.jsx dice "Toca para
+            # marcarlo" / "Mover el equipo"): "marcado" es el pozo puesto en
+            # el mapa, "medido" es la que se tecleó a mano. La distancia es
+            # OPCIONAL (`guardar_proyecto` ya no lo exige): sin ninguno de
+            # los dos, "respaldo" es el valor de referencia — el aviso en
+            # grande de más abajo es lo que de verdad avisa de esto; aquí
+            # solo se nombra sin alarmar dos veces la misma fila.
+            origen_cond = {
+                "marcado": "medida desde donde se marcó el pozo en el mapa",
+                "medido": "medida a mano",
+                "respaldo": "de referencia, sin confirmar",
+            }.get(cond.get("origen"), "medida")
             filas_mat.append([
                 "Tubería de conducción",
                 _num(cond["metros"], 1, " m"),
-                f"Del pozo a la parcela, diámetro "
+                f"Del pozo a la parcela ({origen_cond}), diámetro "
                 f"{_num(cond.get('diametro_mm'), 1, ' mm')} para que el agua "
                 f"no vaya demasiado rápido",
             ])
@@ -932,8 +966,18 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
                 filas_mat.append([
                     f"Aspersores",
                     f"{r_['piezas']} piezas",
-                    f"Uno cada {_num(r_.get('marco_m'), 2, ' m')} en cuadro, "
-                    f"para que los círculos se encimen y no queden secos",
+                    # Un decimal en el rango, no dos: dar centímetros en una
+                    # cifra que justamente se está declarando aproximada
+                    # sería volver a aparentar precisión.
+                    (f"Uno cada {_num(r_.get('marco_m'), 1, ' m')} en cuadro "
+                     f"aproximadamente, de "
+                     f"{_num(r_.get('marco_min_m'), 1, ' m')} a "
+                     f"{_num(r_.get('marco_max_m'), 1, ' m')} según el "
+                     f"aspersor que se monte. Se encima a propósito, para "
+                     f"que no queden secos"
+                     if r_.get("marco_min_m") and r_.get("marco_max_m") else
+                     f"Uno cada {_num(r_.get('marco_m'), 2, ' m')} en cuadro, "
+                     f"para que los círculos se encimen y no queden secos"),
                 ])
             if r_.get("metros"):
                 filas_mat.append([
@@ -968,6 +1012,14 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
                 _diagrama_sistema(proyecto, mat, ANCHO_UTIL),
                 Spacer(1, 6),
                 _tabla(filas_mat, [3.6, 2.6, 8.9]),
+                *([Paragraph(
+                    "<b>La distancia de la tubería de conducción no se "
+                    "confirmó</b> (nadie marcó el pozo en el mapa ni la "
+                    "midió a mano): se usó un valor de referencia para que "
+                    "el cálculo no se quedara corto de presión, pero es "
+                    "representativo, no la medida real. Verifíquela en "
+                    "campo antes de comprar la bomba.", est["aviso"],
+                )] if (mat.get("conduccion") or {}).get("representativo") else []),
             ]))
 
     hist.append(Spacer(1, 6))

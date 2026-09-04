@@ -76,6 +76,32 @@ const ALZADO_M = 0.4;
 // del propio terreno.
 const SALTO_ANIMABLE_M = 10;
 
+// Con la rejilla visible EN GESTO (`mostrarRejillaEnGesto`), cada cuántas
+// llamadas a `actualizar()` se reconstruye de verdad (ver el comentario junto
+// a `_contadorRejillaGesto` en el constructor). Mismo valor que
+// `K_VALIDACION_COMPLETA` en MapPage.jsx, mismo motivo: 1 de cada 3 alcanza
+// para que no se note el escalón y para no competir por el presupuesto de
+// cuadro con el contorno y los vértices.
+const K_REJILLA_GESTO = 3;
+
+// ── ¿La rejilla también se apaga durante el pan/zoom/giro de CÁMARA? ────────
+//
+// Pedido explícito: apagarla ahí "no debe" pasar — solo tiene sentido
+// mientras se arrastra el TRAZO (Mover/Rotar, `_ocultarRejilla`), no
+// mientras solo se mueve la cámara para mirar. En `false` desde ahora.
+//
+// Se deja el interruptor aquí, y NO se borra `_enMovimiento` ni sus
+// listeners de `movestart`/`moveend` (`onAdd()`, más abajo): siguen
+// llevando la cuenta exacta de si hay un pan/zoom/giro en curso, solo que
+// `render()` ya no la consulta. El porqué de que existiera sigue siendo
+// real —en una parcela de cientos de mecates, redibujar la rejilla entera
+// en cada fotograma de un gesto de cámara puede pesar lo suficiente para
+// perder cuadros (ver el comentario grande en `onAdd()`)— así que si algún
+// día se reporta que mover la cámara en una parcela grande se siente
+// pesado, la solución ya está escrita: cambiar esto a `true` la vuelve a
+// activar sin tocar nada más.
+const OCULTAR_REJILLA_EN_MOVIMIENTO_CAMARA = false;
+
 /**
  * El mayor cambio de altura entre dos muestreos con la MISMA estructura de
  * nudos. Se mira solo el contorno: la rejilla se apoya en el mismo suelo, así
@@ -119,6 +145,32 @@ export class CapaTrazado3D {
         // _onMoveStart/_onMoveEnd) piden ocultar la rejilla. Se consulta en
         // render(), no se recalcula ahí — ver `actualizar()`.
         this._ocultarRejilla = false;
+        // `mostrarRejillaEnGesto` (ver actualizar()) deja la rejilla VISIBLE
+        // durante Mover/Rotar en vez de ocultarla — pedido explícito porque
+        // antes "ni siquiera puedo verla" mientras arrastraba. Pero volver a
+        // MUESTREAR su elevación (`_muestrear`: una consulta de terreno por
+        // cada nudo de cada tramo — cientos en una parcela grande) en CADA
+        // fotograma del arrastre es lo caro de verdad — NO la geometría
+        // (`_tubos`) que sale de ese muestreo, que sí es barata: un primer
+        // intento throttleaba solo `_tubos` y no cambió nada, justo porque
+        // el muestreo seguía corriendo entero cada fotograma por su cuenta
+        // (ver el bloque de `rejillaLista` en `actualizar()`). Con un
+        // arrastre rápido eso compite por el mismo presupuesto de cuadro que
+        // el contorno y los círculos de vértice (fuente 2D `dibujo`, ver
+        // MapView.jsx) — todos se actualizan en el mismo tick de React/rAF,
+        // así que si el muestreo tarda, los demás esperan detrás y se ven
+        // "con delay" aunque su propio trabajo sea barato. Reportado tal
+        // cual: "todo se mueve fluido menos los vértices... con la malla" al
+        // mover rápido.
+        //
+        // Con la rejilla visible en gesto, se muestrea Y se reconstruye
+        // (`_tubos`) solo 1 de cada `K_REJILLA_GESTO` llamadas — el contorno
+        // (`_malla`, siempre barato) se sigue muestreando y rehaciendo en
+        // TODAS, así que el borde no pierde fluidez. Mismo número que
+        // `K_VALIDACION_COMPLETA` en MapPage.jsx, por consistencia: ya es el
+        // ritmo que se decidió como "suficiente para que no se note, poco
+        // para que no pese".
+        this._contadorRejillaGesto = 0;
     }
 
     onAdd(map, gl) {
@@ -189,7 +241,11 @@ export class CapaTrazado3D {
         // Sin prueba de profundidad: es lo que impide que el relieve o un árbol
         // se lo coman. Ver la cabecera del módulo.
         this._material = new THREE.MeshBasicMaterial({
-            color: 0xe8a33d,
+            // Mismo azul que --map-dibujo (theme/variables.css) — este es
+            // solo el color del primer fotograma, antes de que llegue el
+            // primer `actualizar()` con el de verdad; que coincida evita
+            // un parpadeo del ámbar viejo al ámbar-ya-no-ámbar nuevo.
+            color: 0x2c7da0,
             depthTest: false,
             depthWrite: false,
         });
@@ -257,6 +313,25 @@ export class CapaTrazado3D {
         if (!this.scene) return true;
 
         const { vertices, cerrado, color, rejilla, angulo = 0, enGesto = false, mostrarRejillaEnGesto = false } = datos;
+        // Con la rejilla visible EN GESTO (Mover/Rotar arrastrando y
+        // `mostrarRejillaEnGesto`), tanto el MUESTREO de elevación de la
+        // rejilla (abajo, cientos de consultas por fotograma en una parcela
+        // grande) como la reconstrucción de su geometría (`_reconstruirMallas`)
+        // son caros — y es el muestreo el que de verdad pesa, no la
+        // geometría. Los dos se saltan juntos 2 de cada `K_REJILLA_GESTO`
+        // fotogramas, reusando el último objetivo (`_rejillaObjetivo`) tal
+        // cual: se queda un poco atrás en vez de tironear el fotograma
+        // entero. Mismo número que `K_VALIDACION_COMPLETA` en MapPage.jsx.
+        const mostrarRejillaEnGestoAhora = enGesto && mostrarRejillaEnGesto;
+        let saltarRejillaGesto = false;
+        if (mostrarRejillaEnGestoAhora) {
+            this._contadorRejillaGesto += 1;
+            saltarRejillaGesto = this._contadorRejillaGesto % K_REJILLA_GESTO !== 0;
+        } else {
+            this._contadorRejillaGesto = 0;
+        }
+        // Leído por `_reconstruirMallas()`.
+        this._saltarRejillaGesto = saltarRejillaGesto;
         // Mover/Rotar EL TRAZO cambian la POSICIÓN del contorno; la rejilla
         // solo los sigue rígida, así que ocultarla y posponer su rebuild
         // hasta soltar no pierde nada que el usuario necesite ver EN VIVO.
@@ -348,11 +423,19 @@ export class CapaTrazado3D {
         // vez, ya en su posición final.
         //
         // Si en cambio SÍ se está mostrando en vivo (`mostrarRejillaEnGesto`
-        // — "Ajustar rejilla"), no hay atajo posible: el ángulo es
-        // justo lo que cambia cada fotograma, así que se muestrea de
-        // verdad en cada uno, con el costo que eso tenga.
+        // — Mover/Rotar el trazo o "Ajustar rejilla"), se muestrea de
+        // verdad solo 1 de cada `K_REJILLA_GESTO` fotogramas
+        // (`saltarRejillaGesto`, calculado arriba) — el resto reutiliza el
+        // último objetivo, igual que la rama de `_ocultarRejilla`. Antes
+        // este muestreo corría SIEMPRE mientras se mostraba en vivo, sin
+        // atajo — y es la causa real de que "Moviendo"/"Rotar" con la
+        // rejilla visible se sintiera con retraso al arrastrar rápido
+        // (reportado con captura): no era la geometría de los tubos —eso ya
+        // se corrigió antes y no bastó—, era ESTA consulta de elevación
+        // repetida cientos de veces por fotograma la que competía por el
+        // presupuesto de cuadro con los vértices y el resto del gesto.
         let rejillaLista;
-        if (this._ocultarRejilla && this._rejillaObjetivo) {
+        if ((this._ocultarRejilla || saltarRejillaGesto) && this._rejillaObjetivo) {
             rejillaLista = this._rejillaObjetivo;
         } else if (cerrado && vertices.length >= 3) {
             for (const [a, b] of (rejilla ?? segmentosRejilla(vertices, undefined, angulo))) {
@@ -541,7 +624,17 @@ export class CapaTrazado3D {
      * vivo.
      */
     _reconstruirMallas() {
-        const claves = this._ocultarRejilla ? ['_malla'] : ['_malla', '_mallaRejilla'];
+        // `this._saltarRejillaGesto` ya lo decidió `actualizar()` (throttle
+        // de 1 de cada `K_REJILLA_GESTO` fotogramas mientras la rejilla se
+        // muestra en vivo en gesto) — el muestreo de elevación de ESE mismo
+        // fotograma ya se saltó ahí también, así que `this._rejilla` puede
+        // venir sin cambios reales. Reconstruir sus tubos igual sería
+        // trabajo tirado, así que se salta aquí también: la malla vieja se
+        // queda tal cual (no se limpia, no se toca) en vez de tironear el
+        // frame entero.
+        const saltarRejilla = this._saltarRejillaGesto;
+
+        const claves = (this._ocultarRejilla || saltarRejilla) ? ['_malla'] : ['_malla', '_mallaRejilla'];
         this._limpiarMallas(claves);
         if (!this._lados.length) { this.map?.triggerRepaint(); return; }
 
@@ -550,7 +643,7 @@ export class CapaTrazado3D {
         const mpp = metrosPorPixel(zoom, this._latRef);
 
         this._malla = this._tubos(this._lados, (GROSOR_PX / 2) * mpp, this._material, 999);
-        if (!this._ocultarRejilla) {
+        if (!this._ocultarRejilla && !saltarRejilla) {
             this._mallaRejilla = this._tubos(
                 this._rejilla,
                 (GROSOR_REJILLA_PX / 2) * mpp,
@@ -591,13 +684,19 @@ export class CapaTrazado3D {
         // Solo la rejilla se apaga mientras dura un gesto — es la parte
         // cara. El contorno (`_malla`) se sigue dibujando siempre, para no
         // competir por el presupuesto de cuadro sin perder de vista lo que
-        // el usuario delimitó, que es justo lo que no debe desaparecer. Dos
-        // fuentes posibles de "hay un gesto en curso", cualquiera de las
-        // dos oculta: `_enMovimiento` es la CÁMARA (ver `_onMoveStart`/
-        // `_onMoveEnd` en onAdd()); `_ocultarRejilla` es Mover/Rotar EL
-        // TRAZO (ver `enGesto` en actualizar()) — son gestos distintos y
-        // pueden coincidir o no, pero el efecto que se quiere es el mismo.
-        if (this._mallaRejilla) this._mallaRejilla.visible = !this._enMovimiento && !this._ocultarRejilla;
+        // el usuario delimitó, que es justo lo que no debe desaparecer.
+        //
+        // Dos fuentes posibles de "hay un gesto en curso": `_enMovimiento`
+        // es la CÁMARA (pan/zoom/giro — ver `_onMoveStart`/`_onMoveEnd` en
+        // onAdd()) y `_ocultarRejilla` es Mover/Rotar EL TRAZO (ver
+        // `enGesto` en actualizar()). Pedido explícito: la cámara YA NO
+        // debe ocultarla —ver `OCULTAR_REJILLA_EN_MOVIMIENTO_CAMARA`,
+        // arriba, para el porqué y cómo revertirlo—; arrastrar el trazo sí
+        // sigue haciéndolo.
+        if (this._mallaRejilla) {
+            this._mallaRejilla.visible = !this._ocultarRejilla
+                && !(OCULTAR_REJILLA_EN_MOVIMIENTO_CAMARA && this._enMovimiento);
+        }
         const esc = this._escala;
         this.camera.projectionMatrix = new THREE.Matrix4()
             .fromArray(options.defaultProjectionData.mainMatrix)

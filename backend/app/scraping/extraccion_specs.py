@@ -265,11 +265,39 @@ def _specs_tuberia(texto: str) -> dict:
     return specs
 
 
+# Cómo se nombra cada forma de perfil, para dejarlo en `modelo` (el
+# catálogo de estructura no tiene una columna de "forma": el texto libre
+# de `modelo`/`marca` ya alcanza para que un técnico sepa qué está
+# comprando). No decide nada del cálculo — `estructura()` en
+# `calculos/tuberia.py` solo usa el largo y el precio.
+_FORMAS_PERFIL = {
+    "ptr": ["ptr", "tubo cuadrado", "tubo rectangular"],
+    "angulo": ["ángulo", "angulo"],
+    "canal": ["canal c", "canal estructural", "canal "],
+    "solera": ["solera"],
+}
+
+
+def _specs_estructura(texto: str) -> dict:
+    specs = {}
+    forma = _primero_que_aparezca(texto, _FORMAS_PERFIL)
+    if forma:
+        specs["forma_perfil"] = forma
+    # Mismo patrón que `_specs_tuberia`: "tramo de 6 m" es el largo que
+    # completa el precio, sin el cual un precio suelto no dice si es del
+    # tramo entero o del metro.
+    tramo = _num(r"tramo(?:\s*de)?|tira(?:\s*de)?|pieza(?:\s*de)?", r"m\b", texto)
+    if tramo is not None:
+        specs["longitud_tramo_m"] = tramo
+    return specs
+
+
 _POR_TIPO = {
     "bomba": _specs_bomba,
     "panel_solar": _specs_panel,
     "controlador": _specs_controlador,
     "tuberia": _specs_tuberia,
+    "estructura": _specs_estructura,
 }
 
 

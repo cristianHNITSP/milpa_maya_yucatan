@@ -1,0 +1,1267 @@
+import {
+    useEffect, useMemo, useRef, useState,
+} from 'react';
+import maplibregl from 'maplibre-gl';
+import {
+    IonButton, IonIcon, IonNote, IonChip, IonLabel, useIonAlert,
+    IonGrid, IonRow, IonCol,
+} from '@ionic/react';
+import {
+    locateOutline, checkmarkCircleOutline, warningOutline, closeCircleOutline,
+    navigateOutline, appsOutline, waterOutline, sunnyOutline, gitCommitOutline,
+} from 'ionicons/icons';
+import { pointInFeature } from '../utils/geo';
+import { mapaVivo } from '../utils/mapaVivo';
+import { clasificarPunto, impideMarcar } from '../utils/aguaEnMapa';
+import yucatanFrontera from '../pages/data/yucatan-frontera.json';
+import { distanciaM, metrosPorGradoLat, metrosPorGradoLng } from '../utils/mecates';
+import {
+    celdasMecate, microceldasBorde, hojasVisibles, segmentosRejilla,
+} from '../utils/rejillaMecates';
+import {
+    colorDeCultivo, cultivoPorNombre, iconoDeCultivo, gruposDeCultivo, SIN_USAR,
+} from '../utils/cultivos';
+import { obtenerCatalogos } from '../utils/catalogos';
+import {
+    puntoColisionaConCultivo, mecatesLibresAlrededor, panelesQueCaben,
+    MECATE_LADO_M,
+} from '../utils/zonaLibreEquipo';
+import './CuadriculaPozo.css';
+
+// Mismo criterio que MapView.jsx (§10, §2): nada de hex sueltos aquí. Se lee
+// el token ya calculado y se relee cada vez que hace falta un color —barato,
+// y así el mapa acompaña claro/oscuro sin que este componente tenga que
+// escuchar el cambio de tema por su cuenta.
+const token = (nombre, fallback = '') =>
+    getComputedStyle(document.documentElement).getPropertyValue(nombre).trim() || fallback;
+
+// Más allá de este radio no tiene sentido plantar el equipo: la tubería que
+// hay que tender crece con la distancia, y con ella la pérdida de carga y el
+// costo. No es un límite duro —el agricultor puede confirmar igual—, solo el
+// punto donde conviene avisar que puede hacer falta más potencia.
+const RADIO_AVISO_LEJOS_M = 60;
+
+// A qué distancia de un mecate se considera "lejos" para decidir si vale la
+// pena seguir contando cuántos caben, o ya de plano sobra sitio.
+const PANEL_ANCHO_RESPALDO_M = 1.0; // panel residencial típico, si no llega uno real
+
+// ── La vista previa del equipo, en metros ────────────────────────────────
+//
+// Los MISMOS números que planta el motor al dimensionar
+// (`trazado.py::sprites_equipo`, `SEPARACION_ARREGLO_M`), para que lo que se
+// ve aquí antes de calcular no contradiga lo que sale después. El tamaño del
+// arreglo sí es genérico a propósito: cuántos módulos son depende de la
+// potencia, que en el alta todavía no se ha calculado — esto dice DÓNDE
+// caen, no cuántos.
+const DISTANCIA_ARREGLO_M = 20;
+const ARREGLO_ANCHO_M = 6;
+const ARREGLO_FONDO_M = 4;
+// El controlador va adelantado y a un costado — las mismas dos medidas que
+// `sprites_equipo` (SEPARACION_CONTROLADOR_M / LADO_CONTROLADOR_M). Aquí no
+// se dibuja como pieza, pero SÍ cuenta para el recinto: es lo que hace que
+// el área reservada no sea un pasillo recto sino un rectángulo con costado.
+const CONTROLADOR_ADELANTE_M = 8;
+const CONTROLADOR_LADO_M = 6;
+// Holgura del recinto alrededor de las piezas, igual que `MARGEN_M` allá:
+// es el sitio para poder rodear el equipo al montarlo, no adorno.
+const MARGEN_RECINTO_M = 3;
+
+// Dónde cae cada pieza en la base local del equipo (cuánto adelante del
+// pozo, cuánto a un costado). De AQUÍ sale tanto el recinto que se dibuja
+// como la medida que se dice en palabras, para que no puedan discrepar:
+// mover una pieza reencuadra las dos cosas a la vez.
+const PLAZAS_EQUIPO = [
+    [0, 0],                                                            // bomba, en el pozo
+    [CONTROLADOR_ADELANTE_M, CONTROLADOR_LADO_M],                      // controlador
+    [DISTANCIA_ARREGLO_M - ARREGLO_FONDO_M / 2, -ARREGLO_ANCHO_M / 2], // arreglo
+    [DISTANCIA_ARREGLO_M + ARREGLO_FONDO_M / 2, ARREGLO_ANCHO_M / 2],
+];
+const RECINTO_A_MIN = Math.min(...PLAZAS_EQUIPO.map(([a]) => a)) - MARGEN_RECINTO_M;
+const RECINTO_A_MAX = Math.max(...PLAZAS_EQUIPO.map(([a]) => a)) + MARGEN_RECINTO_M;
+const RECINTO_B_MIN = Math.min(...PLAZAS_EQUIPO.map(([, b]) => b)) - MARGEN_RECINTO_M;
+const RECINTO_B_MAX = Math.max(...PLAZAS_EQUIPO.map(([, b]) => b)) + MARGEN_RECINTO_M;
+const RECINTO_FONDO_M = Math.round(RECINTO_A_MAX - RECINTO_A_MIN);
+const RECINTO_ANCHO_M = Math.round(RECINTO_B_MAX - RECINTO_B_MIN);
+
+/**
+ * El punto del borde del trazo más cercano al pozo, y a cuántos metros está.
+ *
+ * Es por donde entraría la tubería de verdad — el mismo criterio que
+ * `_punto_de_entrada` en el backend (`ST_ClosestPoint` sobre el anillo), para
+ * que la vista previa y el trazado ya dimensionado no digan cosas distintas.
+ *
+ * Devuelve las dos formas porque las dos hacen falta: `{px, py}` en METROS
+ * relativos al pozo (con eso se saca la dirección y se arma el codo) y
+ * `lngLat` para poder proyectarlo a pantalla.
+ */
+const bordeMasCercano = (vertices, [lng, lat]) => {
+    if (!Array.isArray(vertices) || vertices.length < 3) return null;
+    const mLat = metrosPorGradoLat(lat);
+    const mLng = metrosPorGradoLng(lat);
+    const aMetros = ([vlng, vlat]) => [(vlng - lng) * mLng, (vlat - lat) * mLat];
+
+    let mejor = null;
+    for (let i = 0; i < vertices.length; i++) {
+        const a = aMetros(vertices[i]);
+        const b = aMetros(vertices[(i + 1) % vertices.length]);
+        const ex = b[0] - a[0];
+        const ey = b[1] - a[1];
+        const largo2 = ex * ex + ey * ey;
+        if (largo2 === 0) continue;
+        // Proyección del pozo (el origen, en estas coordenadas) sobre el lado.
+        const t = Math.max(0, Math.min(1, -(a[0] * ex + a[1] * ey) / largo2));
+        const px = a[0] + ex * t;
+        const py = a[1] + ey * t;
+        const d2 = px * px + py * py;
+        if (!mejor || d2 < mejor.d2) mejor = { d2, px, py };
+    }
+    if (!mejor) return null;
+    return {
+        ...mejor,
+        distanciaM: Math.sqrt(mejor.d2),
+        lngLat: [lng + mejor.px / mLng, lat + mejor.py / mLat],
+    };
+};
+
+/**
+ * Cuánta tubería pide llegar del pozo al trazo, yendo EN ESCUADRA.
+ *
+ * No es la línea recta: una zanja se abre recta y se gira en la esquina, así
+ * que el largo es la suma de los dos tramos del codo — exactamente lo que
+ * calcula el backend para la `tuberia` que dibuja (`trazado.py`, `quiebro` +
+ * `longitud_m`). Aquí se adelanta para poder enseñarlo ANTES de calcular.
+ *
+ * `null` si el pozo cae dentro del trazo: ahí la tubería no tiene que
+ * recorrer nada para llegar a la siembra.
+ */
+/**
+ * Hacia dónde sale el equipo desde el pozo, como vector unitario en METROS.
+ *
+ * Con un rumbo elegido a mano se usa ese, con la misma convención de brújula
+ * que el backend (0 = Norte, horario; ver `sprites_equipo`). En automático se
+ * apunta perpendicular al lado MÁS CERCANO del trazo y hacia fuera, que es la
+ * salida más corta del terreno —lo mismo que hace `_direccion_hacia_fuera`
+ * allá—, para que la vista previa y el cálculo real no se contradigan.
+ */
+const direccionEquipo = (vertices, punto, orientacionGrados) => {
+    if (orientacionGrados != null) {
+        const rumbo = (orientacionGrados * Math.PI) / 180;
+        return [Math.sin(rumbo), Math.cos(rumbo)];
+    }
+    const cerca = bordeMasCercano(vertices, punto);
+    if (!cerca) return [0, 1]; // sin trazo utilizable: al norte, y que se note
+    const norma = Math.hypot(cerca.px, cerca.py);
+    // El punto más cercano del borde ES la dirección de salida desde el pozo.
+    // Con el pozo justo encima del borde no hay dirección que sacar: al norte.
+    return norma < 0.01 ? [0, 1] : [cerca.px / norma, cerca.py / norma];
+};
+
+const rutaDeConduccion = (vertices, celdas, origen, angulo, punto) => {
+    // A dónde va el agua: al mecate SEMBRADO más cercano, no a la linde del
+    // polígono. Es el mismo criterio que `ruta_de_conduccion` en el backend
+    // —y de ahí sale la cifra que de verdad entra al cálculo—; esto es solo
+    // el anticipo para poder decidir dónde poner el pozo viendo su costo.
+    //
+    // La ruta real va por las ORILLAS de los mecates (Dijkstra sobre la
+    // retícula, backend). Aquí se enseña el tramo recto hasta el cuadro
+    // sembrado más próximo: basta para entender la consecuencia y no
+    // duplica el algoritmo — el número firme lo pone el motor al calcular.
+    if (!origen || !vertices || vertices.length < 3) return null;
+    const sembrados = Object.entries(celdas ?? {})
+        .filter(([, cultivo]) => cultivo && cultivo !== SIN_USAR)
+        .map(([clave]) => clave);
+    if (sembrados.length === 0) return null;
+
+    const porClave = new Map(celdasMecate(vertices, origen, angulo).map((c) => [c.clave, c]));
+    const [lng, lat] = punto;
+    const mLat = metrosPorGradoLat(lat);
+    const mLng = metrosPorGradoLng(lat);
+
+    let mejor = null;
+    for (const clave of sembrados) {
+        const celda = porClave.get(clave);
+        if (!celda) continue;
+        for (const [vlng, vlat] of celda.esquinas) {
+            const d = Math.hypot((vlng - lng) * mLng, (vlat - lat) * mLat);
+            if (!mejor || d < mejor.d) mejor = { d, destino: [vlng, vlat] };
+        }
+    }
+    return mejor ? { metros: Math.round(mejor.d), destino: mejor.destino } : null;
+};
+
+// Los ocho rumbos, en grados desde el norte y sentido horario — misma
+// convención que `orientacion_equipo_grados` en el backend
+// (`trazado.py::sprites_equipo`). Un solo glifo (`navigateOutline`, la
+// aguja de una brújula) girado con CSS representa los ocho: es
+// literalmente "|" a 0°/180°, "_" a 90°/270°, y las dos diagonales en
+// medio — no hace falta un ícono por rumbo.
+const ORIENTACIONES = [
+    { grados: 0, etiqueta: 'Norte' },
+    { grados: 45, etiqueta: 'Noreste' },
+    { grados: 90, etiqueta: 'Este' },
+    { grados: 135, etiqueta: 'Sureste' },
+    { grados: 180, etiqueta: 'Sur' },
+    { grados: 225, etiqueta: 'Suroeste' },
+    { grados: 270, etiqueta: 'Oeste' },
+    { grados: 315, etiqueta: 'Noroeste' },
+];
+
+// `navigateOutline` (ionicons) NO apunta al norte en su rotación de
+// fábrica: apunta al NORESTE (45°) — es la misma flecha que usan
+// "navigate"/"send" en todo ionicons, dibujada en diagonal a propósito.
+// Reportado con captura: "la dirección de Norte sale donde debería ir
+// Noreste". Se resta ese sesgo antes de aplicar el rumbo real, así que
+// `grados: 0` (Norte) de verdad rota la flecha hasta apuntar arriba.
+const SESGO_ICONO_NAVEGAR = 45;
+
+// Posición de cada rumbo en la cuadrícula de 3×3 — "Automático" ocupa el
+// centro. Antes los nueve botones eran una fila que envolvía, centrada,
+// sin ninguna relación visual con lo que de verdad significan (reportado:
+// "se ve demasiado demo"). Un rumbo YA es una posición en el plano; una
+// brújula de verdad —N arriba, E a la derecha— se lee de un vistazo sin
+// tener que leer la palabra "Noreste", que es justo lo que una fila de
+// píldoras no puede dar por sí sola.
+const POSICION_BRUJULA = {
+    0: { columna: 2, fila: 1 },
+    45: { columna: 3, fila: 1 },
+    90: { columna: 3, fila: 2 },
+    135: { columna: 3, fila: 3 },
+    180: { columna: 2, fila: 3 },
+    225: { columna: 1, fila: 3 },
+    270: { columna: 1, fila: 2 },
+    315: { columna: 1, fila: 1 },
+};
+
+/**
+ * Marcar el pozo, dentro del asistente de alta — paso nuevo, pedido
+ * explícito: "una cuadrícula con malla que se ajuste a cm, m y km según el
+ * zoom, y al presionar un punto de la cuadrícula ahí estará el pozo".
+ *
+ * ── Mismo mecanismo que PintorMecates, no un mapa aparte ────────────────
+ *
+ * Pide prestado el lienzo del mapa PRINCIPAL con el mismo apretón de manos
+ * (`onPintorMontado`/`onPintorDesmontado`, ver MapView.jsx::portalDestino) —
+ * cero terreno/dosel recalculado, es la misma sesión de MapLibre. Un componente
+ * nuevo y no una adaptación del marcador arrastrable que ya existe para mover
+ * el equipo (`MapView.jsx`, `moviendoEquipo`): ese vive pegado al borde del
+ * trazo y solo aparece después de guardar la parcela; aquí hace falta
+ * colocación libre, dentro del asistente, ANTES de guardar.
+ *
+ * ── DOS mallas, dos propósitos ────────────────────────────────────────
+ *
+ * Pedido explícito, y reportado cuando faltaba: "quiero una malla que ocupe
+ * todo el espacio del mapa que diga coordenadas exactas según el zoom, cm,
+ * m, km [...] no cuadrícula dentro de la geometría de la parcela sino del
+ * mapa". Son dos cosas y las dos hacen falta, no una sola:
+ *
+ *   1. **La malla de mecates** (20×20 m, §10.1: "en la milpa la tierra se
+ *      piensa y se habla en mecates"), SOLO sobre el trazo, con la MISMA
+ *      geometría real que ya usa el reparto de cultivos (`celdasMecate`) —
+ *      coloreada por cultivo (mismo `colorDeCultivo` que PintorMecates.jsx;
+ *      reportado tal cual: "no dice en dónde está cada cultivo, todo se ve
+ *      azul"), para saber qué mecate ya está sembrado.
+ *   2. **La cuadrícula de coordenadas**, sobre el mapa ENTERO —dentro y
+ *      fuera del trazo por igual—, en pasos "redondos" (1/2/5 × 10ⁿ) que se
+ *      recalculan en cada `moveend`/`zoomend` para que sigan viéndose
+ *      separadas ~100 px sea cual sea el zoom: centímetros muy acercado,
+ *      metros al zoom normal de una parcela, kilómetros si se aleja mucho.
+ *      Esta es la que permite ubicarse y marcar FUERA del trazo, no solo
+ *      dentro.
+ *
+ * Debajo de las dos, la misma escala viva de siempre (estilo regla de mapa)
+ * dice el tamaño real de un tramo de referencia en la franja de controles.
+ *
+ * ── Validación, en el mismo orden que ya usa el trazado ──────────────────
+ *
+ * 1. Dentro de Yucatán y no sobre agua/manglar/ciénaga — MISMA validación
+ *    que ya usa el lector de coordenadas y el trazado (`pointInFeature`,
+ *    `clasificarPunto`/`impideMarcar`), no una copia.
+ * 2. No sobre un mecate con cultivo — salvo que el agricultor confirme que
+ *    su pozo está ahí de verdad: es un hecho del terreno, no una decisión de
+ *    diseño, y no se le puede negar.
+ * 3. Si queda lejos del trazo, se avisa (no bloquea) que puede hacer falta
+ *    más potencia — la distancia real ya la calcula el backend en cuanto se
+ *    guarda (`desde_parcela.py::_longitud_conduccion_real`) y ya entra a la
+ *    selección de bomba; esto es solo el anticipo en pantalla.
+ *
+ * ── Lo que esta pantalla NO valida (limitación conocida) ─────────────────
+ *
+ * El aviso de "cuántos paneles caben" necesita saber CUÁNTOS paneles hace
+ * falta, y ese número sale de haber calculado (`/dimensionar`), que en el
+ * alta todavía no pasó. Si `numPaneles`/`anchoPanelM` no llegan por props
+ * (caso del alta), este aviso simplemente no aparece — el guardado queda
+ * completo igual, la afinación de espacio queda para cuando ya haya una
+ * propuesta con la que comparar.
+ */
+const CuadriculaPozo = ({
+    vertices, celdas, angulo = 0, expandidas = null,
+    // Cómo riega cada cultivo — {cultivoId: metodoRiegoId}, con `metodoRiegoId`
+    // como respaldo para el que comparten todos si no hay excepción puesta
+    // (ver "Cómo riegas cada cultivo", paso 3 de este mismo asistente).
+    // Reportado igual que la rejilla: "el método de riego no se hereda a la
+    // siguiente etapa" — se sabía QUÉ se sembró en cada mecate, pero no CON
+    // QUÉ se riega, así que aquí no había forma de recordarlo al marcar el
+    // pozo.
+    riegoPorCultivo = null, metodoRiegoId = null,
+    mapa, onPintorMontado, onPintorDesmontado, onCapasCambian,
+    puntoEquipo, onCambiarPuntoEquipo,
+    // Rumbo del bloque (bomba→controlador→arreglo): `null` es automático
+    // (la salida más corta del trazo, `_direccion_hacia_fuera` en el
+    // backend). Pedido explícito: "presets de la orientación [...] '|' o
+    // '_' o diagonal '/' [...] posiciones norte, sur, este, oeste" — sin
+    // esto, el eje del bloque sale perpendicular al lado más cercano del
+    // polígono, que casi nunca es norte-sur, y en un mapa con el norte
+    // arriba un ángulo recto girado se sigue viendo diagonal aunque sea
+    // ortogonal por dentro (los cables SÍ giran en escuadra, ver
+    // `quiebro` en trazado.py — es la orientación del eje la que estaba
+    // suelta, no la geometría).
+    orientacionEquipo = null, onCambiarOrientacion,
+    // Vienen de una propuesta YA calculada (edición posterior). En el alta
+    // no existen todavía — ver limitación conocida arriba.
+    numPaneles = null, anchoPanelM = null,
+}) => {
+    const [presentAlert] = useIonAlert();
+    const contenedorRef = useRef(null);
+    const canvasMallaRef = useRef(null);
+    const marcadorRef = useRef(null);
+    const [escala, setEscala] = useState(null);
+    const [aviso, setAviso] = useState(null);
+
+    const origen = vertices?.[0] ?? null;
+
+    // ── Encuadrar al trazo, con margen para poder marcar fuera de él ────
+    useEffect(() => {
+        if (!mapaVivo(mapa) || !Array.isArray(vertices) || vertices.length < 3) return;
+        mapa.resize();
+        const lngs = vertices.map((v) => v[0]);
+        const lats = vertices.map((v) => v[1]);
+        // Más margen que PintorMecates (36 px): aquí el equipo puede ir
+        // FUERA del trazo, así que hace falta ver terreno alrededor, no
+        // solo la parcela misma.
+        mapa.fitBounds(
+            [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+            { padding: 96, duration: 0, maxZoom: 20 },
+        );
+        const zoomIdeal = mapa.getZoom();
+        if (Number.isFinite(zoomIdeal)) {
+            mapa.setMinZoom(Math.max(9, zoomIdeal - 2));
+            mapa.setMaxZoom(Math.min(22, zoomIdeal + 5));
+        }
+        return () => {
+            // El mapa pudo perder el contexto WebGL —o desmontarse del
+            // todo— entre que este efecto arrancó y que se limpia: la
+            // comprobación se repite AQUÍ y no solo arriba, porque un
+            // cleanup corre en un momento distinto y con su propio
+            // `mapa` (el de esta clausura, capturado al montar).
+            if (!mapaVivo(mapa)) return;
+            mapa.setMinZoom(0);
+            mapa.setMaxZoom(24);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [mapa]);
+
+    // ── Qué cultivo hay en cada mecate, y la rejilla de mecates encima ────
+    //
+    // Reportado tres veces sobre el mismo síntoma con capturas distintas:
+    // primero "todo se ve azul" (sin color de cultivo), después "la
+    // cuadrícula no se hereda" comparando esta pantalla con PintorMecates, y
+    // finalmente "está muy incompleto" (el color de fondo salía, pero a
+    // medias — algunos mecates sin pintar que en el reparto sí lo estaban).
+    //
+    // Dos causas, una detrás de otra:
+    //
+    //   1. Esta pantalla dibujaba su PROPIA copia de las capas (versión
+    //      anterior de este efecto, `mapa.addLayer({type:'fill'|'line'})`) en
+    //      vez de pedir prestado el motor que YA existe para esto.
+    //      PintorMecates.jsx nunca dibuja su rejilla por su cuenta: la
+    //      calcula y la REPORTA hacia arriba con `onCapasCambian`, y es
+    //      MapView.jsx quien la pinta con protección de terreno de verdad
+    //      (capa 3D con relieve activo, `rejilla-mecates`) en vez de una capa
+    //      `line`/`fill` plana que un GL layer normal planchara sobre la
+    //      textura del suelo (mismo fenómeno de `trazadoCapa3d.js`).
+    //   2. Al arreglar (1), esta pantalla seguía calculando las celdas con
+    //      `celdasMecate` a secas — SOLO los mecates completos de 20×20. Eso
+    //      deja fuera los micromecates del borde (`microceldasBorde`, un
+    //      cuadro que no cabe entero pero sí toca la parcela) y cualquier
+    //      mecate partido a mano (`expandidas`, "Partir" en PintorMecates) —
+    //      exactamente los que se veían "a medias".
+    //   3. Reportado UNA VEZ MÁS después de (2): con "llenado automático"
+    //      (el relleno de borde de `microceldasBorde`, que subdivide en
+    //      cuadrantes cada vez más chicos cualquier cuadro que no entra
+    //      entero — ver su comentario de cabecera en rejillaMecates.js) el
+    //      color de fondo ya salía completo, pero la REJILLA (las líneas)
+    //      seguía siendo solo la de 20×20 (`segmentosRejilla` a secas, el
+    //      mismo criterio ya aceptado en MecateDetalleModal.jsx para una
+    //      vista de solo lectura). Con un trazo irregular casi TODO mecate
+    //      toca el borde, así que casi TODA la rejilla fina que sí se ve en
+    //      PintorMecates (paso 2/3, que sí calcula con `microceldasBorde` +
+    //      `hojasVisibles`, ver ese componente) faltaba aquí — es la causa
+    //      real de "solo pasa en esta etapa 4". La única forma de que las
+    //      dos pantallas se vean iguales es calcular la rejilla IGUAL,
+    //      no con la versión reducida.
+    const celdasParcela = useMemo(() => {
+        if (!origen) return [];
+        const completas = celdasMecate(vertices, origen, angulo);
+        const clavesCompletas = new Set(completas.map((c) => c.clave));
+        const microBorde = microceldasBorde(vertices, origen, clavesCompletas, angulo);
+        return hojasVisibles([...completas, ...microBorde], expandidas);
+    }, [vertices, origen, angulo, expandidas]);
+    const porClaveParcela = useMemo(
+        () => new Map(celdasParcela.map((c) => [c.clave, c])),
+        [celdasParcela],
+    );
+    const pintadas = useMemo(
+        () => Object.entries(celdas ?? {})
+            .filter(([clave]) => porClaveParcela.has(clave))
+            .map(([clave, cultivo]) => ({
+                clave,
+                esquinas: porClaveParcela.get(clave).esquinas,
+                color: colorDeCultivo(cultivo),
+            })),
+        [celdas, porClaveParcela],
+    );
+    const rejilla = useMemo(() => {
+        if (!origen) return [];
+        const base = segmentosRejilla(vertices, origen, angulo);
+        // Los lados de cada celda de borde/partición, una por una — MISMO
+        // criterio que PintorMecates.jsx ("una línea repetida entre dos
+        // vecinas no se nota, MapView las dibuja todas igual").
+        const finos = celdasParcela
+            .filter((c) => c.clave.includes(':'))
+            .flatMap((c) => c.esquinas.map((v, i) => [v, c.esquinas[(i + 1) % c.esquinas.length]]));
+        return [...base, ...finos];
+    }, [vertices, origen, angulo, celdasParcela]);
+
+    // ── Resumen de riego por cultivo — no flotante sobre el mapa (esa
+    //     posición viva, proyectada en cada 'move', es maquinaria propia de
+    //     PintorMecates.jsx que aquí no hace falta reconstruir): una lista
+    //     compacta en el panel de abajo alcanza para "recordar" con qué se
+    //     riega cada cultivo mientras se decide dónde va el pozo.
+    // Cuánta tubería pide el pozo donde está ahora. Geometría pura: no
+    // depende de la cámara, así que se calcula una vez por punto/rumbo y no
+    // en cada cuadro del canvas.
+    const conduccion = useMemo(
+        () => (puntoEquipo ? rutaDeConduccion(vertices, celdas, origen, angulo, puntoEquipo) : null),
+        [vertices, celdas, origen, angulo, puntoEquipo],
+    );
+    const tuberiaM = conduccion?.metros ?? null;
+
+    const resumenRiego = useMemo(() => {
+        const metodos = obtenerCatalogos().metodosRiego;
+        return gruposDeCultivo(celdas).map(({ cultivo }) => {
+            const cultivoId = cultivoPorNombre(cultivo)?.id;
+            const metodoId = (cultivoId != null ? riegoPorCultivo?.[cultivoId] : null) ?? metodoRiegoId;
+            const metodo = metodos.find((m) => m.id === metodoId);
+            return { cultivo, metodo };
+        }).filter((r) => r.metodo);
+    }, [celdas, riegoPorCultivo, metodoRiegoId]);
+    useEffect(() => {
+        onCapasCambian?.({ celdasPintadas: pintadas, rejilla });
+        // Sin dueño saliente que limpiar explícito: el mismo apretón de
+        // manos de `onPintorMontado`/`onPintorDesmontado` (ver más abajo) ya
+        // resetea `capasPintor` a null en MapPage.jsx en cuanto este
+        // componente se desmonta.
+    }, [pintadas, rejilla, onCapasCambian]);
+
+    // ── Escala viva: cm / m / km según el zoom ───────────────────────────
+    //
+    // Mide en la PANTALLA, no en el mundo: toma dos puntos separados 80 px
+    // en el centro del mapa y los convierte a metros reales
+    // (`distanciaM`), que es como ya funciona cualquier barra de escala de
+    // mapa. La unidad se elige sola por el tamaño del resultado. Es el
+    // texto que confirma en palabras lo mismo que la malla de abajo ya
+    // muestra dibujado.
+    useEffect(() => {
+        if (!mapaVivo(mapa)) return undefined;
+        const calcular = () => {
+            // El mapa dispara 'move' antes de que React llegue a
+            // desmontar este efecto: sin la guarda, perder el contexto
+            // WebGL a media sesión hacía que el siguiente 'move' llamara
+            // a `unproject` sobre un mapa sin estilo.
+            if (!mapaVivo(mapa)) return;
+            const centro = mapa.getContainer().getBoundingClientRect();
+            const cx = centro.width / 2, cy = centro.height / 2;
+            const a = mapa.unproject([cx - 40, cy]);
+            const b = mapa.unproject([cx + 40, cy]);
+            const metros = distanciaM([a.lng, a.lat], [b.lng, b.lat]);
+            if (!Number.isFinite(metros) || metros <= 0) { setEscala(null); return; }
+            if (metros < 1) setEscala(`${Math.round(metros * 100)} cm`);
+            else if (metros < 1000) setEscala(`${metros < 10 ? metros.toFixed(1) : Math.round(metros)} m`);
+            else setEscala(`${(metros / 1000).toFixed(1)} km`);
+        };
+        calcular();
+        mapa.on('move', calcular);
+        return () => mapa.off('move', calcular);
+    }, [mapa]);
+
+    // ── La REGLA de los bordes y la vista previa del equipo ───────────────
+    //
+    // ── Por qué una regla y no una rejilla ──────────────────────────────
+    //
+    // Aquí hubo una malla que cruzaba el mapa entero, y se rehízo tres
+    // veces sin quedar bien: se veía "muy opaca", no se entendía a qué
+    // distancia correspondía cada cuadro, y en la última versión llegó a
+    // dibujar más de cien líneas por eje en cada movimiento de cámara —
+    // reportado tal cual: "va re mal en optimización, se están creando
+    // mallas infinitas".
+    //
+    // El problema de fondo no era el ajuste: era la idea. Con la cámara
+    // inclinada (Ciudad 3D), una rejilla de paso constante EN EL MUNDO se
+    // amontona en pantalla conforme se acerca al horizonte, y ninguna
+    // opacidad la salva de eso. Un plano topográfico no resuelve la
+    // escala con una rejilla encima del dibujo: la resuelve con el MARGEN
+    // GRADUADO — marcas en los bordes que dicen cuánto mide un tramo.
+    //
+    // Eso es lo que se dibuja ahora: marcas cortas en el borde superior e
+    // izquierdo, separadas por un paso "redondo" (1/2/5 × 10^n) medido en
+    // el centro de la cámara, con su cifra. No tapa la imagen, se lee de
+    // un vistazo, y cuesta una veintena de segmentos por cuadro en vez de
+    // miles de puntos reproyectados.
+    //
+    // ── Y por qué sigue siendo un `<canvas>` de pantalla ────────────────
+    //
+    // Por lo mismo que ya documentó `trazadoCapa3d.js`: una capa `line` de
+    // MapLibre se PLANCHA sobre la textura del terreno y el relieve y los
+    // árboles 3D se la comen. Esto es DOM por encima del WebGL, así que
+    // nada del mapa puede taparlo. La rejilla de mecates, que sí es
+    // geometría real del terreno, va por el otro camino (`onCapasCambian`
+    // → MapView, capa 3D de verdad).
+    useEffect(() => {
+        if (!mapaVivo(mapa)) return undefined;
+        const canvas = canvasMallaRef.current;
+        if (!canvas) return undefined;
+        const ctx = canvas.getContext('2d');
+
+        const redibujar = () => {
+            if (!mapaVivo(mapa)) return;
+            const cont = mapa.getContainer();
+            const dpr = window.devicePixelRatio || 1;
+            const anchoCss = cont.clientWidth || 1;
+            const altoCss = cont.clientHeight || 1;
+            if (canvas.width !== anchoCss * dpr || canvas.height !== altoCss * dpr) {
+                canvas.width = anchoCss * dpr;
+                canvas.height = altoCss * dpr;
+            }
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, anchoCss, altoCss);
+
+            // Escala de referencia: metros por píxel EN EL CENTRO de la
+            // cámara, medidos igual que el chip de "Escala viva" de arriba
+            // (dos puntos fijos en píxeles de pantalla). Es la única
+            // lectura honesta con la cámara inclinada: cerca del horizonte
+            // un píxel vale muchísimos más metros, y promediar los dos
+            // extremos no describe ninguno de los dos.
+            const cxPx = anchoCss / 2;
+            const cyPx = altoCss / 2;
+            const pA = mapa.unproject([cxPx - 100, cyPx]);
+            const pB = mapa.unproject([cxPx + 100, cyPx]);
+            const metrosPorPx = distanciaM([pA.lng, pA.lat], [pB.lng, pB.lat]) / 200;
+            if (!Number.isFinite(metrosPorPx) || metrosPorPx <= 0) return;
+
+            // ── Marcas del borde ────────────────────────────────────────
+            // Un paso "redondo" que caiga cerca de los 80 px: suficiente
+            // para leer la cifra sin que las marcas se toquen.
+            const pasos = [0.5, 1, 2, 5, 10, MECATE_LADO_M, 25, 50, 100, 250,
+                500, 1000, 2000, 5000];
+            const objetivoM = metrosPorPx * 80;
+            const pasoM = pasos.reduce(
+                (mejor, p) => (Math.abs(p - objetivoM) < Math.abs(mejor - objetivoM) ? p : mejor),
+                pasos[0]);
+            const pasoPx = pasoM / metrosPorPx;
+
+            const textoDe = (m) => (m < 1000
+                ? `${m < 10 ? m : Math.round(m)} m`
+                : `${(m / 1000).toFixed(m % 1000 ? 1 : 0)} km`);
+
+            const tinta = token('--text-strong', '#121a1c');
+            const suave = token('--text-muted', '#6e7372');
+            const papel = token('--surface-overlay', 'rgba(253,254,249,0.85)');
+
+            // Franja de fondo para que las marcas se lean sobre foto
+            // satelital clara u oscura por igual — el mismo recurso que
+            // usa cualquier plano: el margen tiene su propio papel.
+            const GRUESO = 22;
+
+            // ── Dónde TERMINA la regla de arriba ────────────────────────
+            //
+            // Los controles nativos de MapLibre (zoom, brújula, inclinar) y
+            // los de capas viven anclados a las esquinas de ARRIBA, dentro
+            // del propio contenedor del mapa. La regla cruzaba por debajo y
+            // sus cifras quedaban tapadas justo ahí — reportado con
+            // captura: "la regla choca con el hub de zoom".
+            //
+            // Se les pregunta a ellos dónde están, en vez de reservar un
+            // ancho a ojo: los controles cambian (aparece el de capas, se
+            // esconde el de terreno) y un número fijo se quedaría corto o
+            // dejaría un hueco. Se mide contra el contenedor del mapa, que
+            // es el mismo origen que usa este lienzo.
+            // Solo se recorta por la DERECHA: las cifras de la regla son
+            // acumulativas desde el origen, así que empezarla más adentro
+            // haría que "50 m" no midiera 50 m desde ninguna parte.
+            const HOLGURA_CTRL = 8;
+            const cajaMapa = cont.getBoundingClientRect();
+            let finRegla = anchoCss;
+            // Se miran los CONTROLES (`.maplibregl-ctrl`, las cajas que de
+            // verdad ocupan sitio) y no sus contenedores de posición
+            // (`.maplibregl-ctrl-top-right`), que miden cero: son solo
+            // anclas. Y se pregunta por SOLAPE con la banda de la regla, no
+            // por en qué esquina están declarados — el mismo mapa pone los
+            // controles arriba en este paso y abajo en la pantalla del
+            // mapa, así que fiarse de la clase de la esquina fallaría en
+            // uno de los dos sitios.
+            for (const ctrl of cont.querySelectorAll('.maplibregl-ctrl')) {
+                const r = ctrl.getBoundingClientRect();
+                const arriba = r.top - cajaMapa.top;
+                const solapa = r.width > 0 && arriba < GRUESO && arriba + r.height > 0;
+                if (solapa) {
+                    finRegla = Math.min(finRegla, r.left - cajaMapa.left - HOLGURA_CTRL);
+                }
+            }
+            // Si los controles se comieran casi todo el ancho (una ventana
+            // muy angosta), mejor la regla entera que un muñón de dos
+            // marcas: ahí el estorbo es menor que la pérdida.
+            if (finRegla < pasoPx * 2) finRegla = anchoCss;
+
+            ctx.fillStyle = papel;
+            ctx.fillRect(0, 0, finRegla, GRUESO);
+            ctx.fillRect(0, 0, GRUESO, altoCss);
+            // Filo interior de la regla: cierra la franja contra el mapa y
+            // le da el borde que tiene un margen graduado de verdad.
+            ctx.strokeStyle = suave;
+            ctx.globalAlpha = 0.5;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(0, GRUESO + 0.5);
+            ctx.lineTo(finRegla, GRUESO + 0.5);
+            ctx.moveTo(GRUESO + 0.5, 0);
+            ctx.lineTo(GRUESO + 0.5, altoCss);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+
+            ctx.font = '600 10px system-ui, sans-serif';
+            ctx.textBaseline = 'top';
+
+            // El CERO, en la esquina donde nacen las dos reglas. Sin él, la
+            // primera cifra ("40 m") se leía como si midiera desde el borde
+            // de la pantalla y no desde un origen — reportado: "la regla no
+            // marca los 0.0 m".
+            ctx.fillStyle = tinta;
+            ctx.textAlign = 'center';
+            ctx.fillText('0', GRUESO / 2, 6);
+            ctx.textAlign = 'left';
+
+            // Cada paso se parte en CUATRO marcas menudas. Es lo que hace
+            // legible una regla: las cifras dan la referencia gruesa y las
+            // subdivisiones dejan estimar a ojo lo que hay en medio, sin
+            // añadir una sola cifra más de ruido.
+            const SUBDIVISIONES = 4;
+            const MAX_MARCAS = 40; // tope de cordura; en uso normal no se alcanza
+
+            const marcasEje = (largo, dibujar) => {
+                for (let i = 1; i <= MAX_MARCAS; i++) {
+                    const d = GRUESO + pasoPx * i;
+                    if (d > largo) break;
+                    dibujar(d, i, true);
+                    for (let s = 1; s < SUBDIVISIONES; s++) {
+                        const dm = GRUESO + pasoPx * (i - 1) + (pasoPx * s) / SUBDIVISIONES;
+                        if (dm < largo) dibujar(dm, i, false);
+                    }
+                }
+            };
+
+            // Borde superior.
+            marcasEje(finRegla, (x, i, mayor) => {
+                ctx.strokeStyle = mayor ? tinta : suave;
+                ctx.globalAlpha = mayor ? 1 : 0.6;
+                ctx.beginPath();
+                ctx.moveTo(x, GRUESO);
+                ctx.lineTo(x, GRUESO - (mayor ? 9 : 4));
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+                if (mayor) {
+                    ctx.fillStyle = tinta;
+                    ctx.fillText(textoDe(pasoM * i), x + 3, 5);
+                }
+            });
+            // Borde izquierdo.
+            marcasEje(altoCss, (y, i, mayor) => {
+                ctx.strokeStyle = mayor ? tinta : suave;
+                ctx.globalAlpha = mayor ? 1 : 0.6;
+                ctx.beginPath();
+                ctx.moveTo(GRUESO, y);
+                ctx.lineTo(GRUESO - (mayor ? 9 : 4), y);
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+                if (mayor) {
+                    ctx.save();
+                    ctx.translate(7, y + 3);
+                    ctx.rotate(-Math.PI / 2);
+                    ctx.textAlign = 'right';
+                    ctx.fillStyle = tinta;
+                    ctx.fillText(textoDe(pasoM * i), 0, 0);
+                    ctx.restore();
+                    ctx.textAlign = 'left';
+                }
+            });
+
+            // ── Vista previa de la instalación ──────────────────────────
+            //
+            // Pedido explícito: "al presionar debería salir un rectángulo
+            // del área donde está la infraestructura como previo [...] debe
+            // decirme cuál es el inicio y cuál el final, siendo el inicio
+            // donde está la bomba y el final los paneles".
+            //
+            // Es una vista GENÉRICA, no un cálculo: el sitio exacto sale
+            // del motor al dimensionar (`trazado.py::sprites_equipo`), y
+            // aquí solo se enseña la disposición estándar —bomba en el
+            // pozo, paneles a los 20 m en la dirección elegida— para que se
+            // entienda qué significa el rumbo ANTES de calcular nada.
+            //
+            // En TERRACOTA (`--map-equipo`) y no en el azul del diagrama:
+            // sobre foto satelital el azul se apaga contra el verde y el
+            // pardo. Es el mismo criterio de §10 que ya rige el marcador.
+            if (puntoEquipo && Array.isArray(vertices) && vertices.length >= 3) {
+                const [ux, uy] = direccionEquipo(vertices, puntoEquipo, orientacionEquipo);
+                const [lngP, latP] = puntoEquipo;
+                const mLat = metrosPorGradoLat(latP);
+                const mLng = metrosPorGradoLng(latP);
+                const vx = -uy;
+                const vy = ux;
+                const enMundo = (adelante, lado) => [
+                    lngP + (ux * adelante + vx * lado) / mLng,
+                    latP + (uy * adelante + vy * lado) / mLat,
+                ];
+                const punto = (adelante, lado) => mapa.project(enMundo(adelante, lado));
+
+                const bomba = punto(0, 0);
+                const centro = punto(DISTANCIA_ARREGLO_M, 0);
+                const esquinas = [
+                    punto(DISTANCIA_ARREGLO_M - ARREGLO_FONDO_M / 2, -ARREGLO_ANCHO_M / 2),
+                    punto(DISTANCIA_ARREGLO_M + ARREGLO_FONDO_M / 2, -ARREGLO_ANCHO_M / 2),
+                    punto(DISTANCIA_ARREGLO_M + ARREGLO_FONDO_M / 2, ARREGLO_ANCHO_M / 2),
+                    punto(DISTANCIA_ARREGLO_M - ARREGLO_FONDO_M / 2, ARREGLO_ANCHO_M / 2),
+                ];
+                const finito = (p) => Number.isFinite(p.x) && Number.isFinite(p.y);
+
+                if (finito(bomba) && esquinas.every(finito)) {
+                    const equipo = token('--map-equipo', '#a33c1f');
+                    const halo = token('--map-equipo-halo', '#ffffff');
+
+                    // Halo debajo de todo el trazo: sobre foto satelital un
+                    // trazo sin filo claro se pierde en la sombra del dosel.
+                    // Mismo recurso que ya usan las líneas de riego del
+                    // trazado dimensionado (`riego-cableado-halo`).
+                    const conHalo = (dibuja) => {
+                        ctx.strokeStyle = halo;
+                        ctx.lineWidth = 6;
+                        ctx.globalAlpha = 0.85;
+                        dibuja();
+                        ctx.globalAlpha = 1;
+                        ctx.strokeStyle = equipo;
+                        ctx.lineWidth = 2.5;
+                        dibuja();
+                    };
+
+                    // ── El RECINTO del equipo, a escala ─────────────────
+                    //
+                    // El área que hay que dejar libre para la instalación:
+                    // la envolvente de las piezas (bomba en el pozo,
+                    // controlador adelantado y a un lado, arreglo al fondo)
+                    // más su holgura de montaje. Es el MISMO rectángulo que
+                    // el trazado ya dimensionado dibuja como `zona_equipo`
+                    // (`trazado.py`), con su mismo margen y su mismo
+                    // punteado — pedido explícito: "no sale el remarco del
+                    // área estándar que usamos para eso [...] me gustaría el
+                    // área total a escala".
+                    //
+                    // Va PRIMERO para quedar debajo de la tubería y del
+                    // arreglo: es el suelo reservado, no una pieza.
+                    // La envolvente ya está resuelta arriba (`RECINTO_*`),
+                    // a partir de la misma lista de piezas que usa el texto
+                    // del panel: dibujo y cifra no pueden separarse.
+                    const recinto = [
+                        punto(RECINTO_A_MIN, RECINTO_B_MIN), punto(RECINTO_A_MAX, RECINTO_B_MIN),
+                        punto(RECINTO_A_MAX, RECINTO_B_MAX), punto(RECINTO_A_MIN, RECINTO_B_MAX),
+                    ];
+                    if (recinto.every(finito)) {
+                        ctx.beginPath();
+                        ctx.moveTo(recinto[0].x, recinto[0].y);
+                        for (const e of recinto.slice(1)) ctx.lineTo(e.x, e.y);
+                        ctx.closePath();
+                        // Relleno tenue y filo punteado: marca superficie
+                        // RESERVADA, que es lo contrario de lo que dicen los
+                        // rellenos sólidos de los mecates sembrados.
+                        ctx.fillStyle = equipo;
+                        ctx.globalAlpha = 0.12;
+                        ctx.fill();
+                        ctx.globalAlpha = 1;
+                        ctx.setLineDash([6, 4]);
+                        ctx.strokeStyle = halo;
+                        ctx.lineWidth = 3.5;
+                        ctx.stroke();
+                        ctx.strokeStyle = equipo;
+                        ctx.lineWidth = 1.8;
+                        ctx.stroke();
+                        ctx.setLineDash([]);
+                    }
+
+                    // ── La TUBERÍA, en escuadra hasta el borde del trazo ──
+                    //
+                    // Pedido explícito: "las tuberías deberían ir directo
+                    // por el camino más corto conectado a los mecates, no
+                    // en forma diagonal sino que sea geométrico con 90
+                    // grados". Es el MISMO recorrido que dibuja el motor al
+                    // dimensionar (`trazado.py`, la `tuberia` que arma con
+                    // `quiebro`): se avanza recto y se gira en escuadra,
+                    // como se abre una zanja de verdad.
+                    // El destino es el MECATE sembrado más cercano (ver
+                    // `rutaDeConduccion`), no la linde: el agua va al
+                    // cultivo. Y el trazo va en escuadra, como la zanja.
+                    if (conduccion) {
+                        const dx = (conduccion.destino[0] - lngP) * mLng;
+                        const dy = (conduccion.destino[1] - latP) * mLat;
+                        const aEnt = dx * ux + dy * uy;
+                        const bEnt = dx * vx + dy * vy;
+                        const codo = punto(aEnt, 0);
+                        const fin = punto(aEnt, bEnt);
+                        if ([codo, fin].every(finito)) {
+                            conHalo(() => {
+                                ctx.beginPath();
+                                ctx.moveTo(bomba.x, bomba.y);
+                                ctx.lineTo(codo.x, codo.y);
+                                ctx.lineTo(fin.x, fin.y);
+                                ctx.stroke();
+                            });
+                        }
+                    }
+
+                    // El tramo pozo → paneles, punteado: no es zanja, es la
+                    // relación entre las dos piezas. También en escuadra,
+                    // por lo mismo que la tubería.
+                    ctx.setLineDash([5, 4]);
+                    conHalo(() => {
+                        ctx.beginPath();
+                        ctx.moveTo(bomba.x, bomba.y);
+                        ctx.lineTo(centro.x, centro.y);
+                        ctx.stroke();
+                    });
+                    ctx.setLineDash([]);
+
+                    // El recinto de los paneles.
+                    ctx.beginPath();
+                    ctx.moveTo(esquinas[0].x, esquinas[0].y);
+                    for (const e of esquinas.slice(1)) ctx.lineTo(e.x, e.y);
+                    ctx.closePath();
+                    ctx.fillStyle = equipo;
+                    ctx.globalAlpha = 0.35;
+                    ctx.fill();
+                    ctx.globalAlpha = 1;
+                    ctx.strokeStyle = halo;
+                    ctx.lineWidth = 4;
+                    ctx.stroke();
+                    ctx.strokeStyle = equipo;
+                    ctx.lineWidth = 2.5;
+                    ctx.stroke();
+
+                    // Inicio y fin, dichos con todas las letras.
+                    const etiqueta = (texto, x, y) => {
+                        ctx.font = '600 11px system-ui, sans-serif';
+                        const w = ctx.measureText(texto).width;
+                        ctx.fillStyle = papel;
+                        ctx.fillRect(x - w / 2 - 5, y - 8, w + 10, 17);
+                        ctx.fillStyle = equipo;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(texto, x, y);
+                        ctx.textAlign = 'left';
+                        ctx.textBaseline = 'top';
+                    };
+                    etiqueta('Aquí la bomba', bomba.x, bomba.y - 22);
+                    etiqueta('Aquí los paneles', centro.x, centro.y);
+                }
+            }
+        };
+
+        redibujar();
+        mapa.on('move', redibujar);
+        window.addEventListener('resize', redibujar);
+        return () => {
+            mapa.off('move', redibujar);
+            window.removeEventListener('resize', redibujar);
+        };
+    }, [mapa, puntoEquipo, orientacionEquipo, vertices, conduccion]);
+
+    // ── Colocar / mover el punto ──────────────────────────────────────────
+    const evaluarYFijar = (lng, lat, { confirmado = false } = {}) => {
+        // Un toque/arrastre puede llegar justo después de que se perdió el
+        // contexto WebGL (el evento ya estaba en cola) — sin esto,
+        // `queryTerrainElevation`/`project` unas líneas más abajo revientan
+        // sobre un mapa sin estilo.
+        if (!mapaVivo(mapa)) return;
+        if (!pointInFeature(lng, lat, yucatanFrontera)) {
+            setAviso({ tono: 'danger', texto: 'Fuera de Yucatán. Toca un punto dentro del estado.' });
+            return;
+        }
+        const elevacion = mapa.queryTerrainElevation({ lng, lat }, { exaggerated: false });
+        const puntoPantalla = mapa.project([lng, lat]);
+        const { tipo } = clasificarPunto(mapa, { lng, lat }, elevacion, puntoPantalla);
+        if (impideMarcar(tipo)) {
+            const texto = tipo === 'manglar'
+                ? 'Ahí es manglar, zona protegida. Toca un punto de tierra firme.'
+                : tipo === 'cienaga'
+                    ? 'Ahí se inunda, es humedal. Toca un punto de tierra firme.'
+                    : 'Ahí es agua. Toca un punto de tierra firme.';
+            setAviso({ tono: 'danger', texto });
+            return;
+        }
+
+        const contexto = { vertices, celdas, origen, angulo };
+        if (!confirmado && puntoColisionaConCultivo([lng, lat], contexto)) {
+            presentAlert({
+                header: 'Ahí ya sembraste',
+                message: 'Ese punto cae sobre un mecate con cultivo asignado. '
+                    + 'Si tu pozo está de verdad ahí, se puede marcar igual. '
+                    + 'Es un hecho del terreno, no algo que decidamos aquí.',
+                buttons: [
+                    { text: 'Elegir otro punto', role: 'cancel' },
+                    {
+                        text: 'Mi pozo sí está ahí',
+                        handler: () => evaluarYFijar(lng, lat, { confirmado: true }),
+                    },
+                ],
+            });
+            return;
+        }
+
+        // Lejos del trazo: no bloquea, solo avisa. La distancia real la
+        // recalcula el backend al guardar (`_longitud_conduccion_real`) y
+        // ya entra en la selección de bomba.
+        const distMinima = Math.min(...vertices.map(
+            (v) => distanciaM([lng, lat], v)));
+        let avisoDistancia = null;
+        if (distMinima > RADIO_AVISO_LEJOS_M) {
+            avisoDistancia = {
+                tono: 'warning',
+                texto: `Está a unos ${Math.round(distMinima)} m de tu parcela. `
+                    + 'Puede hacer falta una bomba de más potencia para llegar '
+                    + 'hasta ahí.',
+            };
+        }
+
+        // Espacio: solo si hay una propuesta calculada de la que sacar
+        // cuántos paneles hacen falta (ver limitación conocida, arriba).
+        if (!avisoDistancia && numPaneles && (anchoPanelM || PANEL_ANCHO_RESPALDO_M)) {
+            const libres = mecatesLibresAlrededor([lng, lat], contexto);
+            const caben = panelesQueCaben(libres, anchoPanelM || PANEL_ANCHO_RESPALDO_M);
+            if (caben < numPaneles) {
+                avisoDistancia = {
+                    tono: 'warning',
+                    texto: caben > 0
+                        ? `Ese hueco alcanza para unos ${caben} de los ${numPaneles} `
+                          + 'paneles que hacen falta. Prueba un punto con más espacio.'
+                        : 'Ahí no cabe ni un panel. Prueba un punto con más espacio '
+                          + 'libre alrededor.',
+                };
+            }
+        }
+
+        setAviso(avisoDistancia ?? {
+            tono: 'success',
+            texto: 'Pozo marcado. Se puede ajustar arrastrando el marcador.',
+        });
+        onCambiarPuntoEquipo([lng, lat]);
+    };
+
+    useEffect(() => {
+        if (!mapaVivo(mapa) || !origen) return undefined;
+        const alTocar = (e) => evaluarYFijar(e.lngLat.lng, e.lngLat.lat);
+        mapa.on('click', alTocar);
+        return () => mapa.off('click', alTocar);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [mapa, vertices, celdas, origen, angulo, numPaneles, anchoPanelM]);
+
+    // ── El marcador, arrastrable, igual de espíritu que el de MapView.jsx
+    //     para reubicar el equipo tras guardar — aquí sin pegado al borde:
+    //     justo lo que se pidió, colocación libre dentro o fuera del trazo.
+    useEffect(() => {
+        // Aquí es donde se reportó el fallo original: `addTo` (y
+        // `setLngLat`, más abajo) proyectan el punto contra el estilo del
+        // mapa por dentro — sobre un mapa que perdió el contexto WebGL,
+        // "can't access property lng, e is undefined".
+        if (!mapaVivo(mapa)) return undefined;
+        if (!puntoEquipo) {
+            marcadorRef.current?.remove();
+            marcadorRef.current = null;
+            return undefined;
+        }
+        if (!marcadorRef.current) {
+            // `.setLngLat()` ANTES de `.addTo()`, no después: `addTo()` llama
+            // a `_update()` por dentro, que proyecta `this._lngLat` contra el
+            // mapa — sin una posición puesta todavía, eso es
+            // `undefined.lng` y es EXACTAMENTE el crash reportado
+            // ("can't access property 'lng', e is undefined", justo en esta
+            // cadena `addTo → _update`). El `.setLngLat(puntoEquipo)` de más
+            // abajo se queda igual, para cuando el marcador ya existe y solo
+            // cambia de sitio.
+            marcadorRef.current = new maplibregl.Marker({
+                draggable: true, color: token('--map-marker', '#c0553f'),
+            }).setLngLat(puntoEquipo).addTo(mapa);
+            marcadorRef.current.on('dragend', () => {
+                const { lng, lat } = marcadorRef.current.getLngLat();
+                evaluarYFijar(lng, lat);
+            });
+        }
+        marcadorRef.current.setLngLat(puntoEquipo);
+        return undefined;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [mapa, puntoEquipo]);
+
+    useEffect(() => () => marcadorRef.current?.remove(), []);
+
+    // ── Pedir prestado el lienzo del mapa principal — mismo apretón de
+    //     manos que PintorMecates.jsx, ver el comentario grande de allá.
+    useEffect(() => {
+        const nodo = contenedorRef.current;
+        if (!nodo || !onPintorMontado) return undefined;
+        onPintorMontado(nodo);
+        return () => onPintorDesmontado?.();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    return (
+        <div className="cuadricula-pozo">
+            {/* El lienzo del mapa (el destino del portal, ver
+                MapView.jsx::portalDestino) y la malla de coordenadas son
+                DOS nodos hermanos, no uno anidado dentro del otro: el mapa
+                reubica su propio <canvas> WebGL DENTRO de `contenedorRef`
+                de forma imperativa, así que si el canvas de la malla fuera
+                hijo de ESE MISMO nodo, el orden de quién queda encima
+                dependería de en qué momento corre cada efecto — con dos
+                hermanos, el que va DESPUÉS en el JSX (la malla) siempre
+                pinta encima, sin depender de esa carrera. */}
+            <div className="cuadricula-pozo__mapa">
+                <div className="cuadricula-pozo__lienzo" ref={contenedorRef} />
+                <canvas ref={canvasMallaRef} className="cuadricula-pozo__malla" />
+
+            </div>
+
+            {/* Panel de control ABAJO (§10.1): es la zona del pulgar en
+                móvil para lo que sigue siendo una DECISIÓN que tomar
+                (riego/orientación). Lo que solo INFORMA (escala, metros de
+                tubería, estado) vive arriba del todo, en `__lecturas`:
+                estuvo flotando sobre el lienzo y ahí se encimaba con la
+                regla y con los controles del propio mapa.
+
+                "Riego por cultivo" y "Orientación del equipo" van en
+                COLUMNAS reales (`IonGrid`/`IonCol`, §8: layout responsivo
+                nativo, no un `@media` a mano) — apiladas en móvil
+                (`size="12"`), lado a lado desde tablet/escritorio
+                (`sizeMd="6"`), en vez de una columna angosta centrada que
+                no usaba nada del ancho disponible (reportado: "todo al
+                centro y raro... se ve mobile [aunque estés] en desktop"). */}
+            <div className="cuadricula-pozo__panel">
+                {/* ── Lecturas del mapa, FUERA del mapa ──────────────────
+                    Estos dos chips (la escala y los metros de tubería) y la
+                    banda de estado flotaban sobre el lienzo. Sobre foto
+                    satelital, y con la regla graduada ya ocupando los
+                    bordes, se encimaban entre ellos y con los controles del
+                    propio mapa — reportado varias veces, con capturas.
+                    Pedido explícito: "ponlo fuera del mapa [...] no quiero
+                    la UI del mapa, lo más limpia posible".
+
+                    Aquí abajo caben, se leen, y el mapa queda para lo que
+                    es: ver el terreno y tocar dónde está el pozo. */}
+                <div className="cuadricula-pozo__lecturas">
+                    {escala && (
+                        <IonChip className="cuadricula-pozo__escala" color="medium">
+                            <IonIcon icon={locateOutline} />
+                            <IonLabel>{`Mecate real ≈ ${MECATE_LADO_M} m · aquí ${escala}`}</IonLabel>
+                        </IonChip>
+                    )}
+                    {tuberiaM != null && (
+                        <IonChip className="cuadricula-pozo__tuberia" color="medium">
+                            <IonIcon icon={gitCommitOutline} />
+                            <IonLabel>{`Tubería al trazo ≈ ${tuberiaM} m`}</IonLabel>
+                        </IonChip>
+                    )}
+                    {aviso && (
+                        <IonChip
+                            className="cuadricula-pozo__aviso"
+                            color={aviso.tono}
+                            onClick={() => setAviso(null)}
+                        >
+                            <IonIcon icon={aviso.tono === 'success'
+                                ? checkmarkCircleOutline
+                                : aviso.tono === 'danger' ? closeCircleOutline : warningOutline} />
+                            <IonLabel className="ion-text-wrap">{aviso.texto}</IonLabel>
+                        </IonChip>
+                    )}
+                    {!puntoEquipo && !aviso && (
+                        <IonNote className="cuadricula-pozo__ayuda">
+                            Toca el mapa donde está tu pozo. Puedes marcarlo
+                            dentro o fuera del trazo.
+                        </IonNote>
+                    )}
+                </div>
+                <IonGrid className="cuadricula-pozo__grid">
+                        <IonRow>
+                            {/* Con qué se riega cada cultivo — lo que ya se
+                                decidió en "Cómo riegas cada cultivo" (paso
+                                3), recordado aquí, no para editar de
+                                nuevo. */}
+                            {resumenRiego.length > 0 && (
+                                <IonCol size="12" sizeMd="6" sizeXl="4">
+                                    <div className="cuadricula-pozo__seccion">
+                                        <p className="cuadricula-pozo__etiqueta">Riego por cultivo</p>
+                                        <div className="cuadricula-pozo__riego">
+                                            {resumenRiego.map(({ cultivo, metodo }) => (
+                                                <IonChip key={cultivo} className="cuadricula-pozo__riego-chip" color="medium">
+                                                    <span aria-hidden="true">{iconoDeCultivo(cultivo)}</span>
+                                                    <IonIcon icon={metodo.clave === 'goteo' ? waterOutline : sunnyOutline} />
+                                                    <IonLabel>{`${cultivo}: ${metodo.nombre}`}</IonLabel>
+                                                </IonChip>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </IonCol>
+                            )}
+
+                            {/* Solo con el punto puesto: elegir hacia dónde
+                                antes de saber DÓNDE no tendría de qué
+                                partir.
+
+                                La brújula es una CUADRÍCULA de 3×3, no una
+                                fila que envuelve — cada rumbo ocupa la
+                                posición que le toca de verdad
+                                (`POSICION_BRUJULA`, arriba: N arriba, E a
+                                la derecha...), así se lee de un vistazo
+                                sin tener que leer cada etiqueta una por
+                                una. "Automático" va al centro, mismo trato
+                                de icono-solo que los ocho rumbos — una
+                                palabra suelta ahí, más ancha que una
+                                celda, rompía la cuadrícula. */}
+                            {/* SIEMPRE montada, deshabilitada mientras no
+                                haya pozo — no aparecida de golpe al marcarlo.
+                                Reportado: "solo sale cuando pongo el punto,
+                                pero debe salir sí o sí, disable". Un control
+                                que se materializa reacomoda el panel entero
+                                debajo del dedo; apagado, en cambio, dice de
+                                entrada que ESTO también hay que decidirlo y
+                                qué falta para poder hacerlo (§6). */}
+                            <IonCol size="12" sizeMd="6" sizeXl="4">
+                                <div className="cuadricula-pozo__seccion">
+                                        <p className="cuadricula-pozo__etiqueta">Orientación del equipo</p>
+                                        <IonNote className="cuadricula-pozo__ayuda">
+                                            {puntoEquipo
+                                                ? '¿Hacia dónde va el equipo desde el pozo?'
+                                                : 'Marca primero el pozo y aquí eliges hacia dónde va el equipo.'}
+                                        </IonNote>
+                                        <div className="cuadricula-pozo__brujula">
+                                            <IonButton
+                                                className="cuadricula-pozo__rumbo"
+                                                style={{ gridColumn: 2, gridRow: 2 }}
+                                                size="small"
+                                                disabled={!puntoEquipo}
+                                                fill={orientacionEquipo == null ? 'solid' : 'outline'}
+                                                aria-label="Automático"
+                                                title="Automático"
+                                                onClick={() => onCambiarOrientacion?.(null)}
+                                            >
+                                                <IonIcon icon={appsOutline} slot="icon-only" />
+                                            </IonButton>
+                                            {ORIENTACIONES.map((o) => {
+                                                const pos = POSICION_BRUJULA[o.grados];
+                                                return (
+                                                    <IonButton
+                                                        key={o.grados}
+                                                        className="cuadricula-pozo__rumbo"
+                                                        style={{ gridColumn: pos.columna, gridRow: pos.fila }}
+                                                        size="small"
+                                                        disabled={!puntoEquipo}
+                                                        fill={orientacionEquipo === o.grados ? 'solid' : 'outline'}
+                                                        aria-label={o.etiqueta}
+                                                        title={o.etiqueta}
+                                                        onClick={() => onCambiarOrientacion?.(o.grados)}
+                                                    >
+                                                        <IonIcon
+                                                            slot="icon-only"
+                                                            icon={navigateOutline}
+                                                            style={{ transform: `rotate(${o.grados - SESGO_ICONO_NAVEGAR}deg)` }}
+                                                        />
+                                                    </IonButton>
+                                                );
+                                            })}
+                                        </div>
+                                </div>
+                            </IonCol>
+                            {/* ── Qué significa lo que se decide aquí ────
+                                El panel se veía vacío en pantalla ancha:
+                                dos grupos de chips y mucho aire. Pero no se
+                                rellena con adorno — se rellena diciendo qué
+                                CONSECUENCIA tiene lo que se está eligiendo,
+                                que es lo que le falta a esta pantalla para
+                                que marcar el pozo sea una decisión y no un
+                                trámite. Con cifras reales cuando las hay
+                                (§3: el dato y su porqué viajan juntos). */}
+                            <IonCol size="12" sizeMd="12" sizeXl="4">
+                                <div className="cuadricula-pozo__seccion">
+                                    <p className="cuadricula-pozo__etiqueta">Por qué importa dónde esté</p>
+                                    <IonNote className="cuadricula-pozo__ayuda">
+                                        {tuberiaM != null ? (
+                                            <>
+                                                De aquí al trazo hay unos <strong>{tuberiaM} m</strong> de
+                                                tubería, midiendo en escuadra —recto y giro en la
+                                                esquina— que es como se abre una zanja. Cuanta más
+                                                tubería, más presión pierde el agua en el camino, y
+                                                eso puede pedir una bomba de más potencia.
+                                            </>
+                                        ) : (
+                                            <>
+                                                Toca el mapa donde está tu pozo. Cuanto más lejos
+                                                quede de la parcela, más tubería hay que tender y
+                                                más presión pierde el agua en el camino, así que
+                                                puede pedir una bomba de más potencia.
+                                            </>
+                                        )}
+                                    </IonNote>
+                                    {puntoEquipo && (
+                                        <IonNote className="cuadricula-pozo__ayuda">
+                                            El recuadro punteado es el sitio que hay que dejar
+                                            libre para el equipo: unos <strong>{RECINTO_FONDO_M} × {RECINTO_ANCHO_M} m</strong>,
+                                            contando la holgura para poder rodearlo al montarlo.
+                                            Los paneles no se plantan sobre mecates sembrados —
+                                            les harían sombra—, así que si el pozo cae sobre
+                                            siembra el equipo se corre a la tierra libre más
+                                            cercana.
+                                        </IonNote>
+                                    )}
+                                </div>
+                            </IonCol>
+                        </IonRow>
+                </IonGrid>
+
+                {/* Fuera de la cuadrícula, a lo ancho: no es dato de
+                    ninguna de las dos columnas, es la salida de las dos a
+                    la vez. */}
+                {puntoEquipo && (
+                    <IonButton
+                        expand="block"
+                        fill="clear"
+                        size="small"
+                        color="medium"
+                        className="cuadricula-pozo__quitar"
+                        onClick={() => {
+                            onCambiarPuntoEquipo(null);
+                            onCambiarOrientacion?.(null);
+                            setAviso(null);
+                        }}
+                    >
+                        Quitar el punto
+                    </IonButton>
+                )}
+            </div>
+        </div>
+    );
+};
+
+export default CuadriculaPozo;

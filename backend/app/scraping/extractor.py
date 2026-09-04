@@ -232,6 +232,53 @@ def _tiene_boton_compra(soup: BeautifulSoup) -> bool:
     return bool(_REGEX_BOTON_COMPRA.search(texto))
 
 
+# Perfiles metálicos de ferretería/herrería — lo que de verdad se
+# consigue en la península para armar la estructura de montaje de los
+# paneles, no rieles solares de marca (ver `estructura()` en
+# `calculos/tuberia.py`: solo pide material, largo de tramo y precio, así
+# que un perfil de acero entra igual de bien que uno importado).
+_TERMINOS_PERFIL_METALICO = re.compile(
+    r"\bptr\b|\bperfil(?:es)?\s+(?:tubular|met[aá]lic[oa]|estructural)"
+    r"|\b[aá]ngulo(?:s)?\s+(?:de\s+)?(?:acero|estructural|met[aá]lico)"
+    r"|\bcanal(?:es)?\s+(?:de\s+)?(?:acero|estructural|met[aá]lico|c\b)"
+    r"|\bsolera(?:s)?\s+(?:de\s+)?acero"
+    r"|\btubo\s+(?:cuadrado|rectangular)\s+(?:de\s+)?acero"
+    r"|\bacero\s+estructural\b",
+    re.I,
+)
+
+# "tramo de 6 m" / "tira de 6 metros" / "por 6 m" — la unidad de largo
+# real que se vende, sin la cual un precio suelto no dice nada (¿el
+# tramo entero, o el metro?). Mismo espíritu que la ventana de "rollo de
+# X m" que ya usa `_specs_tuberia`.
+_TERMINOS_UNIDAD_LARGO = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:m\b|mts?\b|metros?\b)",
+    re.I,
+)
+
+
+def parece_perfil_metalico_con_precio(texto: str, precio) -> bool:
+    """Vía de aceptación ALTERNA, solo para `tipo_producto == "estructura"`.
+
+    El filtro normal (`puntaje_pagina_producto`) pide marcado `Product`,
+    botón de compra o URL con forma de ficha — y con eso un hilo de foro,
+    un grupo de compraventa o el listado plano de precios de una
+    ferretería local puntúan 0 y se descartan, aunque sea justo ahí donde
+    de verdad se consigue perfil metálico en la península (nadie monta
+    una tienda en línea para vender ángulo de acero).
+
+    Se acepta en su lugar si el texto trae, a la vez: un precio
+    reconocible, un término de perfil metálico y una unidad de largo —
+    las tres cosas juntas son la seña de que alguien está vendiendo
+    tramos de perfil con precio, no solo mencionando la palabra "acero"
+    de pasada.
+    """
+    if precio is None:
+        return False
+    return bool(_TERMINOS_PERFIL_METALICO.search(texto)
+                and _TERMINOS_UNIDAD_LARGO.search(texto))
+
+
 def puntaje_pagina_producto(html: str, url: str = "") -> int:
     """Qué tan seguro es que esta URL sea la ficha de UN producto (0-4).
 

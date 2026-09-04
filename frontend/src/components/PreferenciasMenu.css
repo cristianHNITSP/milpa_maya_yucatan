@@ -105,13 +105,22 @@ ion-menu ion-item:active::part(native) {
 /* Nota AL PIE de un grupo, fuera de la lista. Es el renglón gris que iOS pone
    bajo una tabla de ajustes para explicar qué hace lo de arriba.
 
-   Los márgenes laterales igualan a los de `ion-list[inset]` de iOS (16 px), y
-   NO se heredan de él: son dos elementos hermanos, así que si no coincidieran
-   el texto quedaría desalineado con el grupo que explica —que es justo lo que
-   lo delata como pegado a mano. */
+   Los márgenes laterales igualan a los de `ion-list[inset]` (16 px, forzado
+   en theme/material.css §5.4), y NO se heredan de él: son dos elementos
+   hermanos, así que si no coincidieran el texto quedaría desalineado con el
+   grupo que explica —que es justo lo que lo delata como pegado a mano.
+   Decía 16px aquí mismo pero el valor real era 32px: reportado con captura
+   ("mal alineado de su contenedor"), la nota no coincidía con el borde del
+   grupo de arriba/abajo por el doble de margen que le tocaba.
+
+   El margen SUPERIOR ya no es negativo: tirar del texto hacia ARRIBA, sobre
+   lo que hubiera justo antes (un ítem normal, un toggle, un segmento —cada
+   uno con su propio espaciado interno), daba un resultado distinto según
+   qué control precediera a la nota. Un margen positivo y chico separa sin
+   depender de adivinar cuánto aire deja cada control de por sí. */
 .prefs-nota {
     display: block;
-    margin: -0.35rem 32px 1.25rem;
+    margin: 0.35rem 16px 1.25rem;
     font-size: 0.78rem;
     line-height: 1.35;
     color: var(--text-muted);

@@ -1522,6 +1522,11 @@ def descubrir_productos_candidatos():
         reingresados = 0
 
         for tipo_producto in CONSULTAS_POR_TIPO:
+            # 'estructura' no pasa por esta cola: ver la sección aparte
+            # más abajo, después de las tres pasadas de siempre, y su
+            # comentario grande sobre por qué.
+            if tipo_producto == "estructura":
+                continue
             for candidato in buscar_candidatos(tipo_producto):
                 url = candidato["url"]
 
@@ -1710,17 +1715,95 @@ def descubrir_productos_candidatos():
                     tiendas_encontradas += 1
             db.session.commit()
 
+        # ── Cuarta pasada: estructura de montaje, DIRECTO al catálogo ────
+        #
+        # El resto de esta tarea guarda `ProductoCandidato` porque un dato
+        # mal leído de una página ajena ahí sería un sistema de riego real
+        # mal dimensionado — hace falta que un técnico lo confirme antes.
+        # Un perfil metálico no tiene ese riesgo: es un material genérico
+        # con un precio y un largo de tramo, no un modelo de equipo con
+        # specs eléctricas que validar contra requisitos. Por eso entra
+        # directo a `catalogo.tuberia` (`material='estructura'`, mismo
+        # modelo que tubería/manguera/cinta, distinguido por esa columna):
+        # cada corrida suma perfiles nuevos y nunca vuelve sobre los que ya
+        # cargó, sin cola de revisión, sin verificación de descuento y sin
+        # que la tarea diaria de precios (`verificar_precios_catalogo`) lo
+        # toque — esa tarea recorre `EnlaceProducto`, y aquí no se crea
+        # ninguno.
+        #
+        # El único resguardo es no duplicar: por URL (`proveedor_url`,
+        # dentro de esta corrida y de corridas anteriores) y por
+        # marca+modelo ya cargados — `modelo` además es UNIQUE a nivel de
+        # toda la tabla `catalogo.tuberia` (cualquier material), así que el
+        # de aquí también cuenta contra pvc/aspersor/etc.
+        estructura_nuevos = 0
+        estructura_omitidos = 0
+        existentes = Tuberia.query.filter(Tuberia.deleted_at.is_(None)).all()
+        urls_conocidas = {t.proveedor_url for t in existentes if t.proveedor_url}
+        modelos_conocidos = {_normalizar(t.modelo or "") for t in existentes}
+        pares_marca_modelo = {
+            (_normalizar(t.marca or ""), _normalizar(t.modelo or ""))
+            for t in existentes if t.material == "estructura"
+        }
+        for candidato in buscar_candidatos("estructura"):
+            url = candidato["url"]
+            if url in urls_conocidas:
+                estructura_omitidos += 1
+                continue
+            precio = candidato.get("precio_mxn")
+            # Sin precio no aporta nada: `estructura()` en
+            # `calculos/tuberia.py` filtra por `costo_total_mxn`, que sale
+            # None sin este dato — cargarlo igual solo ensuciaría el
+            # catálogo con una fila que nunca puede aparecer en un
+            # presupuesto.
+            if precio is None:
+                estructura_omitidos += 1
+                continue
+            tramo = (candidato.get("specs_detectadas") or {}).get("longitud_tramo_m")
+            # `longitud_tramo_m` es NOT NULL y > 0 en el modelo — sin un
+            # largo reconocido, no hay con qué construir la fila.
+            if not tramo or float(tramo) <= 0:
+                estructura_omitidos += 1
+                continue
+            marca_norm = _normalizar(candidato.get("marca") or "")
+            modelo_texto = (candidato.get("modelo") or candidato.get("titulo_pagina")
+                            or "Perfil metálico")[:200]
+            modelo_norm = _normalizar(modelo_texto)
+            if (marca_norm, modelo_norm) in pares_marca_modelo or modelo_norm in modelos_conocidos:
+                estructura_omitidos += 1
+                continue
+            db.session.add(Tuberia(
+                marca=candidato.get("marca"),
+                modelo=modelo_texto,
+                material="estructura",
+                # No aplica a un perfil (no es un tubo con interior), pero
+                # la columna es NOT NULL y > 0 — mismo respaldo que ya usa
+                # el único perfil cargado a mano (Aluminex NXT-RX-4200).
+                diametro_interior_mm=1.0,
+                longitud_tramo_m=float(tramo),
+                precio_mxn=precio,
+                proveedor=candidato.get("tienda"),
+                proveedor_url=url,
+            ))
+            urls_conocidas.add(url)
+            modelos_conocidos.add(modelo_norm)
+            pares_marca_modelo.add((marca_norm, modelo_norm))
+            estructura_nuevos += 1
+        db.session.commit()
+
         logger.info(
             "Descubrimiento de candidatos: %d nuevos, %d actualizados, %d fuentes sumadas a "
             "candidatos existentes, %d reingresados (descartados con más datos), %d ya en "
-            "catálogo, %d fichas técnicas sugeridas, %d tiendas nuevas sugeridas",
+            "catálogo, %d fichas técnicas sugeridas, %d tiendas nuevas sugeridas, "
+            "%d perfiles de estructura nuevos (%d omitidos, sin cola de revisión)",
             nuevos, actualizados, fuentes_sumadas, reingresados, omitidos_conocidos,
-            fichas_encontradas, tiendas_encontradas,
+            fichas_encontradas, tiendas_encontradas, estructura_nuevos, estructura_omitidos,
         )
         return {"nuevos": nuevos, "actualizados": actualizados, "fuentes_sumadas": fuentes_sumadas,
                 "reingresados": reingresados,
                 "fichas_encontradas": fichas_encontradas, "tiendas_encontradas": tiendas_encontradas,
-                "omitidos_conocidos": omitidos_conocidos}
+                "omitidos_conocidos": omitidos_conocidos,
+                "estructura_nuevos": estructura_nuevos, "estructura_omitidos": estructura_omitidos}
 
 
 @celery_app.task(name="buscar_tiendas_catalogo")
@@ -2024,7 +2107,8 @@ def rescatar_reportes_colgados():
 @celery_app.task(name="generar_reporte_proyecto", bind=True, max_retries=2)
 def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
                              tipo: str = "propuesta",
-                             reporte_id: int | None = None):
+                             reporte_id: int | None = None,
+                             escenario: str = "neutro"):
     """Genera el documento y, si falla, lo deja dicho.
 
     La generación en sí está en `_generar_reporte`. Esto solo es la red:
@@ -2032,7 +2116,7 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
     alguien esperando un documento.
     """
     try:
-        return _generar_reporte(self, proyecto_id, usuario_id, tipo, reporte_id)
+        return _generar_reporte(self, proyecto_id, usuario_id, tipo, reporte_id, escenario)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Falló la generación del reporte del proyecto %s",
                          proyecto_id)
@@ -2041,7 +2125,8 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
 
 
 def _generar_reporte(self, proyecto_id: int, usuario_id: str,
-                     tipo: str, reporte_id: int | None):
+                     tipo: str, reporte_id: int | None,
+                     escenario: str = "neutro"):
     """Construye el PDF de un proyecto y registra la fila en reportes.reporte.
 
     Corre en el worker y no en la petición: ver la cabecera de
@@ -2053,6 +2138,18 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
     verificó la ruta antes de encolar. Repetirlo con los datos que llegan
     por el mensaje sería confiar en el propio mensaje, que es justo lo que
     no se puede hacer.
+
+    ── `escenario != "neutro"`: sin recalcular ─────────────────────────
+
+    El proyecto persistido SIEMPRE es 'neutro' en sus columnas reales
+    (ver `guardar_proyecto`). Para cualquier otro escenario, el dato
+    completo ya está en `proyecto.escenarios_calculados[escenario]` desde
+    que se guardó — se lee de ahí y se aplican sus campos EN MEMORIA sobre
+    el objeto `proyecto` (mismo `campos_de_resultado` que usa
+    `guardar_proyecto`), sin `db.session.add`/`commit`. `construir_pdf`
+    los lee como atributos del objeto y no distingue si vinieron de la
+    base o de aquí. La mutación nunca llega a la base: ver el
+    `try/finally` con `rollback()` al final de esta función.
     """
     from app.calculos.models import ProyectoDimensionamiento, ResultadoCalculo
     from app.calculos.selector import equipo_que_cumple
@@ -2096,18 +2193,99 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
                 db.session.rollback()
 
         avanzar(5, "Buscando el proyecto")
-        proyecto = ProyectoDimensionamiento.query.filter(
+        proyecto_real = ProyectoDimensionamiento.query.filter(
             ProyectoDimensionamiento.id == proyecto_id,
             ProyectoDimensionamiento.deleted_at.is_(None),
         ).first()
-        if proyecto is None:
+        if proyecto_real is None:
             logger.warning("Reporte cancelado: proyecto %s no existe", proyecto_id)
             return {"estado": "sin_proyecto", "proyecto_id": proyecto_id}
 
-        avanzar(20, "Leyendo el balance de agua mes a mes")
-        resultados = (ResultadoCalculo.query
-                      .filter_by(proyecto_id=proyecto_id)
-                      .order_by(ResultadoCalculo.mes).all())
+        if escenario == "neutro":
+            # Camino de siempre, sin cambios: el proyecto persistido YA es
+            # 'neutro' en sus columnas reales.
+            proyecto = proyecto_real
+            avanzar(20, "Leyendo el balance de agua mes a mes")
+            resultados = (ResultadoCalculo.query
+                          .filter_by(proyecto_id=proyecto_id)
+                          .order_by(ResultadoCalculo.mes).all())
+        else:
+            # Sin recalcular: el dato completo ya está guardado desde que
+            # se guardó el proyecto (ver `guardar_proyecto`).
+            datos = (proyecto_real.escenarios_calculados or {}).get(escenario)
+            if datos is None:
+                raise ValueError(
+                    f"El escenario '{escenario}' no se calculó para este proyecto.")
+
+            avanzar(20, "Leyendo el balance de agua mes a mes")
+            from types import SimpleNamespace
+            from app.calculos.desde_parcela import contexto as contexto_parcela
+            from app.calculos.routes import campos_de_resultado
+
+            # Contexto de la parcela solo para saber de dónde salió la
+            # distancia de conducción ("marcado"/"medido") — una consulta
+            # barata, no el motor de cálculo: no es lo que este bloque
+            # evita repetir.
+            de_parcela = (contexto_parcela(proyecto_real.parcela)
+                         if proyecto_real.parcela else {})
+            campos = campos_de_resultado(datos, de_parcela)
+            campos.pop("_cumplen", None)
+
+            # Objeto EN MEMORIA, nunca añadido a la sesión — `construir_pdf`
+            # lo lee como si fuera el proyecto real (mismos nombres de
+            # atributo), pero nada de esto puede llegar a la base: no es
+            # una fila de `ProyectoDimensionamiento`, es una copia con los
+            # números de OTRO escenario encima.
+            proyecto = SimpleNamespace(
+                id=proyecto_real.id, uuid=proyecto_real.uuid,
+                parcela=proyecto_real.parcela,
+                nombre_proyecto=proyecto_real.nombre_proyecto,
+                area_ha=proyecto_real.area_ha,
+                metodo_demanda=proyecto_real.metodo_demanda,
+                estado_proyecto=proyecto_real.estado_proyecto,
+                **campos,
+                # La tabla de contraste ("con qué supuestos, y qué daría
+                # el otro") se voltea: este documento es "estudio", así que
+                # lo que se enseña como alterno es el 'neutro' que sí está
+                # persistido — reconstruido con lo mínimo que esa tabla
+                # necesita (potencia y costo), no el dict completo, que
+                # para 'neutro' nunca se guardó por separado (son sus
+                # columnas reales).
+                escenarios_calculados={
+                    "neutro": {
+                        "ingenieria": {
+                            "potencia_fv_kwp": (
+                                float(proyecto_real.potencia_fv_kwp)
+                                if proyecto_real.potencia_fv_kwp else None),
+                        },
+                        "propuesta": {
+                            "costo_total_mxn": (
+                                float(proyecto_real.costo_total_mxn)
+                                if proyecto_real.costo_total_mxn else None),
+                        },
+                    },
+                },
+            )
+
+            # `ResultadoCalculo` transitorios: instanciados pero NUNCA
+            # `db.session.add()` — son objetos Python normales hasta que
+            # alguien los agrega a la sesión, y aquí nadie lo hace.
+            from app import data as _d
+            resultados = [
+                ResultadoCalculo(
+                    proyecto_id=proyecto_id, mes=r["mes"],
+                    # Mismo mapeo exacto que `guardar_proyecto` (routes.py)
+                    # usa para persistir el de verdad — ver el comentario
+                    # ahí sobre mm/día vs mm/mes.
+                    eto_mm_dia=round(r["et0_mm"] / _d.DIAS_MES, 3),
+                    deficit_hidrico_m3=r["demanda_m3"],
+                    irradiancia_kwh_m2=r["hsp"],
+                    energia_requerida_kwh=r.get("energia_requerida_kwh"),
+                    energia_disponible_kwh=r.get("energia_disponible_kwh"),
+                    balance_energetico=r.get("balance_kwh"),
+                )
+                for r in (datos.get("agronomia") or {}).get("desglose_mensual", [])
+            ]
 
         # Mismos filtros que usa el dimensionador (brain.py): un ítem
         # descontinuado o soft-eliminado no puede aparecer en una propuesta
@@ -2126,13 +2304,14 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             # La CDT que se guardó al calcular el proyecto, no la
             # profundidad del pozo: es lo que la bomba tiene que vencer, y
             # es el criterio con el que se eligió (ver selector.py::
-            # carga_alcanza). Si el proyecto es viejo y no la trae, cae a la
-            # altura de bombeo, que es lo que había entonces.
-            carga_requerida_m=float(
-                proyecto.cdt_m
-                or (proyecto.parcela.altura_bombeo_m if proyecto.parcela else 0)
-                or 0
-            ),
+            # carga_alcanza).
+            #
+            # Antes, un proyecto viejo sin CDT caía a `Parcela.
+            # altura_bombeo_m`. Esa columna se eliminó: estaba vacía en
+            # todas las parcelas, así que el respaldo nunca aportó un
+            # número y solo daba la impresión de que había uno. Sin CDT
+            # el filtro de carga queda en 0, que es lo que ya pasaba.
+            carga_requerida_m=float(proyecto.cdt_m or 0),
         )
         cumplen = propuesta.get("cumplen", {})
 
@@ -2262,9 +2441,13 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
         reporte = (db.session.get(Reporte, reporte_id) if reporte_id else None)
         if reporte is None:
             reporte = Reporte(proyecto_id=proyecto.id,
-                              usuario_id=int(usuario_id), tipo=tipo)
+                              usuario_id=int(usuario_id), tipo=tipo,
+                              escenario=escenario)
             db.session.add(reporte)
-        reporte.titulo = f"Propuesta: {proyecto.nombre_proyecto or proyecto.id}"
+        reporte.titulo = (
+            f"Propuesta ({escenario}): {proyecto.nombre_proyecto or proyecto.id}"
+            if escenario != "neutro"
+            else f"Propuesta: {proyecto.nombre_proyecto or proyecto.id}")
         reporte.archivo_url = str(ruta)
         reporte.tamano_bytes = len(contenido)
         reporte.hash_archivo = sha

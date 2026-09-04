@@ -84,11 +84,24 @@
   /* Trazado de parcela (medición en mecates). No reutiliza --map-marker: en
      una parcela ya trazada conviven las dos cosas —el punto elegido y el
      contorno—, y con el mismo color el contorno se leía como una mancha del
-     marcador. Ámbar mate: es el único tono de la paleta que contrasta a la vez
-     con el verde oscuro de selva y con el claro de milpa en descanso, que son
-     los dos fondos sobre los que se traza. Theme-independiente, como el resto
-     del mapa. */
-  --map-dibujo: #e8a33d;
+     marcador. Theme-independiente, como el resto del mapa.
+
+     ── Por qué azul acero y no el ámbar de antes ────────────────────────
+     Era `#e8a33d` — casi el mismo ámbar que el color de maíz en el
+     catálogo (`#e0a32e`, seed.py), así que el trazo y un mecate de maíz
+     pintado se leían como el MISMO color. Reportado con captura: "el
+     área delimitada... es amarillo tipo más fuerte... se confunde con el
+     color de la milpa (maíz)".
+
+     El azul no compite con NINGÚN color de cultivo de la paleta actual
+     (maíz ámbar, calabaza naranja `#d97b3a`, frijol morado `#8256c9` —
+     ver seed.py) ni con el terracota de `--map-marker`/`--map-ciudad-poi`,
+     así que un cultivo nuevo que se dé de alta en ese rango cálido
+     tampoco lo va a acercar. Sigue cumpliendo lo que ya pedía el trazo:
+     contrasta contra el verde oscuro de selva y el claro de milpa en
+     descanso, y además contra el fondo predominantemente verde/café de
+     cualquier foto satelital — que es justo donde el ámbar se perdía. */
+  --map-dibujo: #2c7da0;
   /* Tercera base ("Ciudad 3D", ver mapBaseLayers.js): a diferencia de las
      otras dos, ESTA base es el propio mapa (vectorial, sin foto debajo), así
      que su paleta sí es un diseño propio y no solo un tinte sobre una imagen
@@ -146,6 +159,23 @@
      familia que --map-marker, para distinguirse del verde/agua de fondo y
      de las calles claras sin confundirse con el marcador de "aquí estoy". */
   --map-ciudad-poi: #b5502f;
+
+  /* ── La INSTALACIÓN sobre el mapa (equipo, zanja, recinto) ──────────────
+     Bomba, paneles, recinto del equipo y la tubería que los une, tanto en
+     la vista previa de "Marca tu pozo" como en el trazado ya dimensionado.
+
+     Terracota y no el azul del diagrama (`RIEGO_AGUA`, graficas/paleta.js):
+     ese azul funciona sobre el fondo blanco de un diagrama, pero sobre foto
+     satelital —verde de selva y pardo de milpa en descanso, con sombra de
+     dosel encima— se apaga y se pierde. Reportado tal cual: "en el azul no
+     contrasta, se opaca o se pierde con el fondo". Es el mismo criterio y
+     la misma familia que ya fija §10 para `--map-marker`: contra un fondo
+     mayormente verde, el cálido de alta saturación es el que se lee.
+
+     Más oscuro que `--map-marker` a propósito: el marcador dice "este punto
+     exacto" y esto dice "esta superficie", así que conviven sin competir. */
+  --map-equipo: #a33c1f;
+  --map-equipo-halo: #ffffff;
 }
 
 :root:not(.ion-palette-high-contrast):not([data-theme="deep"]) {

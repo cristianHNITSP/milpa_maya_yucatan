@@ -40,6 +40,13 @@ class Reporte(db.Model):
         db.BigInteger, db.ForeignKey("usuario.id"), nullable=False
     )
     tipo = db.Column(db.String(30), nullable=False)
+    # De qué escenario es ESTE documento ('neutro' | 'estudio' | ...) —
+    # nullable porque solo aplica a `tipo='propuesta'`; 'tecnico'/'resumen'
+    # no son de un escenario en particular y se quedan en `None`. Con dos
+    # escenarios pudiendo coexistir vivos para el mismo `proyecto_id`
+    # (`ProyectoDimensionamiento.escenarios_calculados`), hacía falta poder
+    # distinguir CUÁL de los dos documentos es cuál sin abrir el PDF.
+    escenario = db.Column(db.String(20), nullable=True)
     titulo = db.Column(db.String(200), nullable=True)
     # Nullable: un documento GENERÁNDOSE todavía no tiene archivo. Era
     # obligatorio cuando la fila solo nacía al terminar.
@@ -96,7 +103,7 @@ class Reporte(db.Model):
     # descargándose. Solo el borrado definitivo toca el disco.
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
-    proyecto = db.relationship("ProyectoDimensionamiento")
+    proyecto = db.relationship("ProyectoDimensionamiento", back_populates="reportes")
     usuario = db.relationship("Usuario")
 
     def to_dict(self) -> dict:
@@ -109,6 +116,7 @@ class Reporte(db.Model):
             # falta para auditoría.
             "leido": self.leido_en is not None,
             "tipo": self.tipo,
+            "escenario": self.escenario,
             "titulo": self.titulo,
             "archivo_url": self.archivo_url,
             "estado": self.estado,
@@ -129,6 +137,23 @@ class Reporte(db.Model):
                 self.proyecto.parcela.nombre
                 if self.proyecto and self.proyecto.parcela else None),
             "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
+            # De qué proyecto sale este documento, y en qué estado está.
+            # Mandar el proyecto a la papelera NO se lleva sus reportes
+            # (siguen siendo lo que el agricultor se llevó), pero sin esto
+            # la pantalla no tenía forma de decir "no se puede regenerar,
+            # su proyecto está en la papelera" — parecía un documento
+            # normal hasta que se intentaba.
+            #
+            # Tres estados posibles, y solo dos se pueden distinguir:
+            # `None` cuando `proyecto_id` es NULL —nunca tuvo proyecto, O
+            # su proyecto se PURGÓ (`ondelete="SET NULL"`, arriba): la
+            # base no guarda cuál de los dos pasó, y no hay nada que
+            # inventar aquí. `'vivo'`/`'papelera'` cuando sí hay proyecto.
+            "proyecto_estado": (
+                None if self.proyecto is None
+                else "papelera" if self.proyecto.deleted_at is not None
+                else "vivo"
+            ),
         }
 
     def __repr__(self):

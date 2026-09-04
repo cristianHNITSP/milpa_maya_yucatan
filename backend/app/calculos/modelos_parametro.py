@@ -35,6 +35,34 @@ from app import db
 ESCENARIO_POR_DEFECTO = "neutro"
 ESCENARIOS = ("neutro", "estudio")
 
+# Qué tan nuevo es lo que un `ProyectoDimensionamiento` sabe hacer —no la
+# parcela, el PROYECTO guardado: sube en uno cada vez que el motor gana
+# algo que un proyecto ya guardado no puede tener sin volver a calcularse.
+# Un proyecto con `version_capacidades` menor a esta constante se lee como
+# `desactualizado` (ver `ProyectoDimensionamiento.to_dict`), calculado en
+# el momento de leer, no marcado a mano con una migración de datos — así
+# la próxima vez que esto suba, todo lo guardado antes vuelve a salir
+# desactualizado solo por comparar dos números, sin tocar la base.
+#
+#   1  el original: un solo escenario persistido, sin `escenarios_calculados`.
+#   2  guarda además el mapa `escenarios_calculados` (ver calculos/models.py)
+#      con el resultado completo de cada escenario extra que se pidió al
+#      guardar — lo que hace posible generar el PDF de "estudio" sin
+#      recalcular al vuelo.
+#   3  tres cambios que mueven las CIFRAS, no solo lo que se guarda, así que
+#      un proyecto de la versión 2 dice números que el motor de hoy ya no
+#      firmaría:
+#        · La tubería de conducción se mide EN ESCUADRA y no en diagonal
+#          (`trazado.py::longitud_tuberia_en_escuadra`). Es más larga, así
+#          que sube la fricción y con ella la CDT — y la CDT es la que elige
+#          la bomba.
+#        · El equipo ya no se destierra fuera de la parcela por caer dentro
+#          del trazo: solo esquiva la SIEMBRA (`_metros_para_liberar`), así
+#          que el trazado guardado antes planta las piezas en otro sitio.
+#        · Se persiste `precipitacion_mm_promedio`; los proyectos viejos lo
+#          tienen en NULL y no pueden enseñarlo sin recalcular.
+VERSION_CAPACIDADES_ACTUAL = 3
+
 
 class ParametroIngenieria(db.Model):
     """Un número del cálculo, con su unidad y de dónde salió."""

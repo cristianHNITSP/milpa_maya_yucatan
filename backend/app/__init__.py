@@ -1,5 +1,7 @@
 import importlib
 import os
+
+import numpy as np
 import re
 import sys
 
@@ -97,9 +99,42 @@ def _validar_entorno(app: Flask, env: str) -> None:
         )
 
 
+def _enseñar_numpy_a_psycopg2() -> None:
+    """Que psycopg2 sepa guardar los números de NumPy.
+
+    ── Qué pasaba sin esto ─────────────────────────────────────────────
+
+    El motor de cálculo trabaja con NumPy (interpolación GIS y balance
+    mensual), así que buena parte de sus resultados son `numpy.float64`,
+    no `float`. psycopg2 no conoce ese tipo y, en vez de fallar con algo
+    legible, escribe su `repr` DENTRO del SQL: `np.float64(53.23)`.
+    Postgres lo lee como el esquema "np" y contesta
+
+        InvalidSchemaName: schema "np" does not exist
+
+    …que no menciona ni NumPy, ni la columna, ni el valor. Guardar un
+    proyecto reventaba con un 500 y ese mensaje.
+
+    ── Por qué aquí y no convirtiendo en cada sitio ────────────────────
+
+    Convertir columna por columna deja el agujero abierto: cualquier
+    cifra nueva que salga del motor vuelve a caer en lo mismo, y el
+    síntoma no señala la causa. Registrando el adaptador UNA vez, todo
+    número de NumPy —el de hoy y el que se agregue mañana— viaja como el
+    número que es.
+    """
+    from psycopg2.extensions import AsIs, register_adapter
+
+    register_adapter(np.floating, lambda v: AsIs(repr(float(v))))
+    register_adapter(np.integer, lambda v: AsIs(repr(int(v))))
+    register_adapter(np.bool_, lambda v: AsIs("true" if v else "false"))
+
+
 def create_app(env: str | None = None) -> Flask:
     if env is None:
         env = os.getenv("FLASK_ENV", "default")
+
+    _enseñar_numpy_a_psycopg2()
 
     app = Flask(__name__)
     app.config.from_object(config[env])

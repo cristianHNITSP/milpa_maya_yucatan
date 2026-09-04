@@ -46,7 +46,7 @@ const AvisoDocumento = ({ a, onRegenerado }) => {
 
     return (
         <article className={`aviso aviso--doc${a.leido ? ' aviso--leido' : ''}`}>
-            <div className="aviso__cab">
+            <div className="aviso__cabecera">
                 <span className="aviso__ic">
                     <IonIcon icon={documentTextOutline} aria-hidden="true" />
                 </span>

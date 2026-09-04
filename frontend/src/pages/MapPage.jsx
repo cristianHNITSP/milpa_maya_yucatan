@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import { IonSpinner, IonFab, IonFabButton, IonButton, IonIcon, useIonToast, useIonActionSheet, useIonViewWillEnter } from '@ionic/react';
-import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline } from 'ionicons/icons';
+import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline, moveOutline, syncOutline } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
@@ -27,6 +27,7 @@ import {
 import { useIonRouter } from '@ionic/react';
 import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, pedirAbrirDetalle } from '../utils/parcelasGuardadas';
 import { pointInFeature, pointInRing } from '../utils/geo';
+import { mapaVivo } from '../utils/mapaVivo';
 import yucatanFrontera from './data/yucatan-frontera.json';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useBreakpoint } from '../hooks/useBreakpoint';
@@ -46,6 +47,7 @@ import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establec
 import './MapPage.css';
 import { leerVista, guardarVista } from '../utils/vistaMapa';
 import { preferenciasMapa, guardarPreferenciaMapa } from '../utils/preferenciasMapa';
+import { marcarMapaAbierto, marcarMapaCerrado } from '../utils/mapaAbierto';
 
 // Avisos de punto inválido: icono grande + texto corto sin jerga técnica
 // (nada de "elevación ≤ 0 m") — pensado para alfabetización baja, el icono
@@ -169,6 +171,15 @@ const MapPage = () => {
     // tarjeta de progreso seguían sumando sobre la visita anterior — ver
     // utils/progresoCarga.js.
     useEffect(() => { reiniciarProgreso(); reiniciarAvisosCapaCaida(); }, []);
+    // El gesto de borde de PreferenciasMenu.jsx (deslizar/mantener pulsado
+    // para abrir el panel) vive fuera de esta pantalla y no tiene forma de
+    // saber si el mapa está montado — ver utils/mapaAbierto.js. Marcado al
+    // entrar y SIEMPRE desmarcado al salir (la limpieza del efecto corre
+    // aunque se desmonte por error/navegación, no solo en el camino feliz).
+    useEffect(() => {
+        marcarMapaAbierto('map-page');
+        return () => marcarMapaCerrado('map-page');
+    }, []);
     const [terrainReady, setTerrainReady] = useState(false);
     // El motivo por el que este navegador no puede dibujar mapas, si es el
     // caso. Lo dice MapView (`onSinMapa`).
@@ -775,10 +786,21 @@ const MapPage = () => {
             // `jumpTo`, no `flyTo`: el usuario no movió la cámara, así que
             // no hay ningún "viaje" que animar de vuelta — una animación
             // aquí solo confundiría (¿por qué se mueve el mapa solo?).
-            map.jumpTo({
-                center: previo.center, zoom: previo.zoom,
-                bearing: previo.bearing, pitch: previo.pitch,
-            });
+            //
+            // Reportado con traza completa: si el contexto WebGL se
+            // perdió mientras el pintor tenía el lienzo prestado (p. ej.
+            // dentro de CuadriculaPozo.jsx, el paso de marcar el pozo),
+            // `jumpTo` proyecta contra un estilo que ya no existe y
+            // revienta — tumbando TODO el asistente, no solo el mapa.
+            // `setBaseLayer` sigue corriendo igual: es estado de React,
+            // no toca el mapa, y no hay motivo para perder esa
+            // restauración solo porque la cámara no se pudo mover.
+            if (mapaVivo(map)) {
+                map.jumpTo({
+                    center: previo.center, zoom: previo.zoom,
+                    bearing: previo.bearing, pitch: previo.pitch,
+                });
+            }
             setBaseLayer(previo.baseLayer);
         }
         estadoAntesDePintorRef.current = null;
@@ -1497,6 +1519,66 @@ const MapPage = () => {
     // validar, un ángulo de rejilla no puede ser "inválido" — así que el
     // gesto es más simple: solo lee el ángulo del puntero respecto al
     // centro y lo aplica directo a `anguloRejillaTrazo`.
+    // ── Insignia flotante: qué modo está ARMADO ──────────────────────────
+    //
+    // Pedido explícito: "no sale un icono flotante superior a la geometría
+    // en la esquina del área para indicar qué funcionalidad está activa,
+    // si rotar o mover". A diferencia del chip de grados de más abajo
+    // (`chipGradosRef`, que solo vive mientras dura UN arrastre de
+    // "Ajustar rejilla"), esta insignia vive todo el tiempo que el modo
+    // esté ARMADO — se vea o no un dedo tocando la pantalla — porque lo
+    // que hay que decir es "esto es lo que va a pasar si tocas el trazo",
+    // no "esto está pasando ahora mismo".
+    //
+    // Mismo icono que ya usa el botón que arma el modo (TrazadoPanel.jsx:
+    // `moveOutline`/`syncOutline`), mismo patrón de marcador DOM que los
+    // rótulos de vértice (ancla + pastilla, MapView.css) y mismo anclaje
+    // que el chip de grados (vértice 1, offset -52) — Mover/Rotar/Ajustar
+    // rejilla son mutuamente excluyentes (TrazadoPanel.jsx), así que nunca
+    // compiten por el mismo sitio.
+    const marcadorModoRef = useRef(null);
+    useEffect(() => {
+        if (!mapaListo) return undefined;
+        const modo = moviendoTrazo ? 'mover' : rotandoTrazo ? 'rotar' : null;
+        if (!modo || !verticesRef.current?.length) {
+            marcadorModoRef.current?.remove();
+            marcadorModoRef.current = null;
+            return undefined;
+        }
+        const el = document.createElement('div');
+        el.className = 'vertice-rotulo-ancla';
+        const pastilla = document.createElement('div');
+        pastilla.className = 'vertice-rotulo vertice-rotulo--entra';
+        el.appendChild(pastilla);
+        const icono = document.createElement('ion-icon');
+        icono.setAttribute('icon', modo === 'mover' ? moveOutline : syncOutline);
+        icono.setAttribute('aria-hidden', 'true');
+        icono.className = 'vertice-rotulo__n';
+        pastilla.appendChild(icono);
+        const pie = document.createElement('span');
+        pie.className = 'vertice-rotulo__pie';
+        pie.textContent = modo === 'mover' ? 'Moviendo' : 'Rotando';
+        pastilla.appendChild(pie);
+        marcadorModoRef.current = new maplibregl.Marker({
+            element: el,
+            anchor: 'bottom',
+            offset: [0, -52], // mismo hueco que ya usa el chip de grados
+            opacityWhenCovered: '1',
+            pitchAlignment: 'viewport',
+        }).setLngLat(verticesRef.current[0]).addTo(mapaListo);
+        return () => {
+            marcadorModoRef.current?.remove();
+            marcadorModoRef.current = null;
+        };
+    }, [mapaListo, moviendoTrazo, rotandoTrazo]);
+
+    // Sigue al vértice 1 mientras "Mover" arrastra el trazo entero — sin
+    // esto, la insignia se quedaba clavada en el sitio donde el modo se
+    // armó, cada vez más lejos del trazo real a medida que se desplazaba.
+    useEffect(() => {
+        marcadorModoRef.current?.setLngLat(vertices[0]);
+    }, [vertices]);
+
     // Chip de grados que acompaña el arrastre — ver `chipGradosRef` más
     // abajo. Guarda { marcador, numero, salidaId } o null cuando no hay uno
     // puesto.

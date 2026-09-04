@@ -152,7 +152,6 @@ class MetodoRiego(db.Model):
         default=lambda: datetime.now(timezone.utc),
     )
 
-    parcelas = db.relationship("Parcela", back_populates="metodo_riego")
 
     def to_dict(self) -> dict:
         return {
@@ -189,7 +188,6 @@ class Parcela(db.Model):
         ),
         db.Index("ix_parcela_usuario_id", "usuario_id"),
         db.Index("ix_parcela_cultivo_id", "cultivo_id"),
-        db.Index("ix_parcela_metodo_riego_id", "metodo_riego_id"),
         db.Index("ix_parcela_estado_id", "estado_id"),
         db.Index("ix_parcela_municipio_id", "municipio_id"),
         db.Index("ix_parcela_estado_parcela", "estado_parcela"),
@@ -208,11 +206,17 @@ class Parcela(db.Model):
     cultivo_id = db.Column(
         db.Integer, db.ForeignKey("parcelas.cultivo.id"), nullable=True
     )
-    # Técnica real de riego (Goteo/Aspersión/...) — `ciclo_riego`, abajo, es
-    # otra cosa (régimen temporal/continuo) y se queda como estaba.
-    metodo_riego_id = db.Column(
-        db.Integer, db.ForeignKey("parcelas.metodo_riego.id"), nullable=True
-    )
+    # SIN `metodo_riego_id`. La técnica de riego es del MECATE, por el
+    # cultivo que lleva pintado (`ParcelaCultivo.metodo_riego_id`): una
+    # parcela es geometría, una delimitación del terreno, y no siembra nada
+    # por sí misma, así que no puede tener un método. La columna existió
+    # como atajo de "regar todos los cultivos igual" y acabó compitiendo
+    # con el reparto real: una parcela con el atajo viejo en 'goteo' y sus
+    # mecates en aspersión se calculaba como goteo. Ver la migración que la
+    # quita y `desde_parcela._metodo_de`.
+    #
+    # `ciclo_riego`, abajo, es otra cosa (régimen temporal/continuo) y se
+    # queda.
     ciclo_riego = db.Column(db.String(20), nullable=True)
     # Desde cuándo contar el ciclo del cultivo. Con ella y las duraciones
     # de `Cultivo`, el Kc deja de ser el medio los doce meses y sigue la
@@ -259,6 +263,11 @@ class Parcela(db.Model):
     # instalación tiene los suyos y añadir un tipo no debe costar una
     # migración. Los factores K viven en calculos.accesorio_k.
     accesorios = db.Column(JSONB, nullable=True)
+    # Accesorios de RESPALDO cuando nadie los listó a mano en `accesorios`.
+    # Mismo criterio que `separacion_preset_id`: el preset no manda sobre
+    # el dato real, solo evita caer al supuesto fijo de siempre.
+    accesorios_preset_id = db.Column(
+        db.Integer, db.ForeignKey("parcelas.accesorios_preset.id"), nullable=True)
     estado_id = db.Column(
         db.Integer, db.ForeignKey("gis.estado.id"), nullable=True
     )
@@ -274,14 +283,29 @@ class Parcela(db.Model):
     # marcado, y entonces el trazado dibuja los emisores pero no el
     # equipo, en vez de suponer el centroide y colocarlo donde no está.
     punto_equipo = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
+    # Rumbo del bloque de equipo (bomba→controlador→arreglo), en grados
+    # desde el norte y sentido horario (0=Norte, 90=Este, 180=Sur,
+    # 270=Oeste) — la convención de una brújula. NULL = automático:
+    # `trazado.py::sprites_equipo` calcula la salida más corta del trazo
+    # (`_direccion_hacia_fuera`), que da un ángulo recto en el eje LOCAL
+    # del bloque pero casi nunca alineado con el norte del mapa, así que
+    # en pantalla se ve diagonal aunque sea ortogonal por dentro. Este
+    # campo deja fijarlo a mano a uno de los ocho rumbos ("|"/"_"/diagonal
+    # en el asistente), para que el bloque quede alineado con el mapa que
+    # el agricultor está mirando.
+    orientacion_equipo_grados = db.Column(db.Numeric(5, 1), nullable=True)
     area_m2 = db.Column(db.Numeric(12, 2), nullable=True)
     perimetro_m = db.Column(db.Numeric(10, 2), nullable=True)
     # 'borrador': parcela trazada, sin ProyectoDimensionamiento todavía —
     # nace así (ver gis/routes.py::crear_parcela). Es el mismo concepto que
     # `estadoProyecto: 'Borrador'` que el frontend guardaba suelto.
     estado_parcela = db.Column(db.String(20), nullable=False, default="borrador")
-    distancia_pozo_m = db.Column(db.Numeric(8, 2), nullable=True)
-    altura_bombeo_m = db.Column(db.Numeric(6, 2), nullable=True)
+    # `distancia_pozo_m` y `altura_bombeo_m` vivieron aquí y se fueron:
+    # ninguna de las dos entraba al cálculo. La distancia real del pozo a
+    # la parcela se mide de la geometría (`desde_parcela::
+    # _longitud_conduccion_real`, con `punto_equipo`), y la carga que la
+    # bomba tiene que vencer es la CDT que calcula el motor, no una altura
+    # tecleada. Estaban vacías en todas las parcelas.
     pozo_id = db.Column(
         db.BigInteger, db.ForeignKey("gis.pozo.id"), nullable=True
     )
@@ -307,9 +331,9 @@ class Parcela(db.Model):
 
     usuario = db.relationship("Usuario", foreign_keys=[usuario_id])
     cultivo = db.relationship("Cultivo", back_populates="parcelas")
-    metodo_riego = db.relationship("MetodoRiego", back_populates="parcelas")
     textura_suelo = db.relationship("TexturaSuelo")
     separacion_preset = db.relationship("SeparacionCintaPreset")
+    accesorios_preset = db.relationship("AccesoriosPreset")
     estado = db.relationship("Estado", foreign_keys=[estado_id])
     municipio = db.relationship("Municipio", foreign_keys=[municipio_id])
     pozo = db.relationship("Pozo", foreign_keys=[pozo_id])
@@ -369,8 +393,6 @@ class Parcela(db.Model):
             "nombre": self.nombre,
             "cultivo_id": self.cultivo_id,
             "cultivo": self.cultivo.nombre if self.cultivo else None,
-            "metodo_riego_id": self.metodo_riego_id,
-            "metodo_riego": self.metodo_riego.nombre if self.metodo_riego else None,
             "ciclo_riego": self.ciclo_riego,
             "fecha_siembra": self.fecha_siembra.isoformat() if self.fecha_siembra else None,
             "criterio_riego": self.criterio_riego,
@@ -384,17 +406,21 @@ class Parcela(db.Model):
             "longitud_tuberia_m": _num(self.longitud_tuberia_m),
             "diametro_tuberia_pulg": _num(self.diametro_tuberia_pulg),
             "accesorios": self.accesorios,
+            "accesorios_preset_id": self.accesorios_preset_id,
+            "accesorios_preset": (self.accesorios_preset.nombre
+                                  if self.accesorios_preset else None),
             "estado_id": self.estado_id,
             "municipio_id": self.municipio_id,
             "municipio": self.municipio.nomgeo if self.municipio else None,
             "centroide": self._centroide_lnglat(),
             "punto_equipo": self._punto_equipo_lnglat(),
+            "orientacion_equipo_grados": (
+                float(self.orientacion_equipo_grados)
+                if self.orientacion_equipo_grados is not None else None),
             "vertices": self._vertices_lnglat(),
             "area_m2": float(self.area_m2) if self.area_m2 else None,
             "perimetro_m": float(self.perimetro_m) if self.perimetro_m else None,
             "estado_parcela": self.estado_parcela,
-            "distancia_pozo_m": float(self.distancia_pozo_m) if self.distancia_pozo_m else None,
-            "altura_bombeo_m": float(self.altura_bombeo_m) if self.altura_bombeo_m else None,
             "rejilla_meta": self.rejilla_meta,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
@@ -583,6 +609,55 @@ class SeparacionCintaPreset(db.Model):
             "nombre": self.nombre,
             "como_se_reconoce": self.como_se_reconoce,
             "separacion_m": _num(self.separacion_m),
+        }
+
+
+class AccesoriosPreset(db.Model):
+    """Qué lleva la tubería en el camino del pozo a la parcela.
+
+    Tés, codos y válvulas frenan el agua, y ese freno entra en la CDT que
+    la bomba tiene que vencer (`engine.py::perdidas_por_friccion`, con los
+    K de `data/riego.py::FACTOR_K`). No los da ningún catálogo: dependen
+    de cómo se tienda la manguera en ESE terreno, así que hay que
+    suponerlos.
+
+    Antes se suponía `{"te": 1}` para cualquier instalación
+    (`ACCESORIOS_DEFECTO`), y eso se queda corto: una línea bombeada lleva
+    casi siempre un check para que la bomba no se descebe y una válvula
+    para poder cerrarla. Suponer de menos baja la CDT, y una CDT baja
+    elige una bomba que no alcanza.
+
+    Mismo patrón que `TexturaSuelo` y `SeparacionCintaPreset`: opciones en
+    lenguaje llano, preguntando por lo que el agricultor sí sabe (si la
+    tubería va derecha o da vueltas) y no por el conteo de piezas. Las
+    cantidades son estimaciones de instalación típica, y por eso la tabla
+    se administra desde Flask-Admin: quien conozca el tendido real de la
+    zona las corrige sin tocar código.
+    """
+    __tablename__ = "accesorios_preset"
+    __table_args__ = {"schema": "parcelas"}
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(30), unique=True, nullable=False)
+    nombre = db.Column(db.String(80), nullable=False)
+    como_se_reconoce = db.Column(db.String(300), nullable=True)
+    # {tipo: cantidad}. Los tipos válidos son las claves de
+    # `calculos.accesorio_k` (tabla, no la constante `FACTOR_K` de
+    # `data/riego.py`, que solo es el respaldo si la tabla no se puede
+    # leer: la de BD tiene más, `filtro_malla` y `reduccion` entre ellas).
+    # Mismo formato que `Parcela.accesorios`, para que uno pueda sustituir
+    # al otro sin traducción.
+    accesorios = db.Column(JSONB, nullable=False)
+    orden = db.Column(db.SmallInteger, nullable=False, default=0)
+    activo = db.Column(db.Boolean, nullable=False, default=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "clave": self.clave,
+            "nombre": self.nombre,
+            "como_se_reconoce": self.como_se_reconoce,
+            "accesorios": self.accesorios,
         }
 
 

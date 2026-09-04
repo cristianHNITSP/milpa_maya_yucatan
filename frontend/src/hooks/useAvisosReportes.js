@@ -80,14 +80,23 @@ export function useAvisosReportes() {
         return () => oyentesRefresco.delete(refrescar);
     }, [hayCuenta, refrescar]);
 
-    /** La lista completa. Se pide al abrir el panel, no antes. */
+    /** La lista completa. Se pide al abrir el panel, no antes.
+     *
+     * Devuelve el arreglo recién traído (no solo lo deja en `datos`): quien
+     * llama justo después de un `await cargarLista()` sigue viendo, en su
+     * propio cierre, el `reportes` de ANTES de esta llamada —`setDatos` es
+     * asíncrono, el re-render con el valor nuevo todavía no pasó—. El panel
+     * de avisos lo necesita para congelar una foto de la lista tal como
+     * llegó, sin depender de una relectura tardía. */
     const cargarLista = useCallback(async () => {
-        if (!hayCuenta) return;
+        if (!hayCuenta) return [];
         try {
             const { reportes } = await apiFetch('/api/reportes');
             setDatos((p) => ({ ...p, reportes: reportes || [] }));
+            return reportes || [];
         } catch {
             setDatos((p) => ({ ...p, reportes: [] }));
+            return [];
         }
     }, [hayCuenta]);
 

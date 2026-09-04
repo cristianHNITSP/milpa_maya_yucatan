@@ -20,9 +20,16 @@ mano — el equivalente de "en un apuro" al admin de Django.
 
 Autenticación: reutiliza el mismo JWT en cookies que ya usa el resto de
 la API (login en `/api/auth/login`) — sin sesión ni login propios.
-EXCLUSIVO DE ADMIN, todo el panel (`nivel_minimo` = NIVEL_ADMIN, el
-default de `_AccesoMixin`, sin overrides) — técnico no entra a `/admin`
-en absoluto. El catálogo (Bombas/Paneles/Controladores/Tuberías) sí lo administra
+DE ADMIN salvo una excepción (`nivel_minimo` = NIVEL_ADMIN, el default de
+`_AccesoMixin`). La excepción son los tres catálogos de presets del
+asistente de parcela (separaciones de cinta, texturas de suelo y
+accesorios de la conducción), que bajan a NIVEL_INVESTIGADOR para que el
+técnico también los mantenga: quien sabe qué valores son razonables en
+esta zona va a campo, no administra el sistema. Ver `_PresetAdminView`.
+Un técnico que entre aquí ve esas tres vistas y ninguna más, porque
+Flask-Admin oculta del menú lo que su `is_accessible` rechaza.
+
+El catálogo (Bombas/Paneles/Controladores/Tuberías) sí lo administra
 también técnico, pero desde la app Ionic (endpoints REST propios, ver
 `app/catalogo/routes.py` y el frontend), no desde este panel.
 
@@ -51,7 +58,7 @@ from flask_wtf import CSRFProtect
 
 from app import db
 from app.calculos.modelos_parametro import ESCENARIOS
-from app.common.decorators import NIVEL_ADMIN
+from app.common.decorators import NIVEL_ADMIN, NIVEL_INVESTIGADOR
 
 
 def _claims_desde_cookie(nivel_minimo: int) -> dict | None:
@@ -747,6 +754,87 @@ class MetodoRiegoAdminView(_AccesoMixin, ModelView):
     can_delete = False
 
 
+class _PresetAdminView(_AccesoMixin, ModelView):
+    """Base de los tres catálogos de presets del asistente de parcela.
+
+    Los tres tienen la misma forma y el mismo propósito: ofrecerle al
+    agricultor opciones en SU lenguaje para un dato que, si no, saldría de
+    un supuesto fijo escondido en el código. Y los tres se administran
+    aquí, y no desde la app, porque quien sabe qué valores son razonables
+    en esta zona es un técnico, no quien traza su parcela.
+
+    ── La excepción de nivel de todo el panel ──────────────────────────
+
+    El resto del panel es de admin (nivel 80) y estas tres vistas bajan a
+    50, que es el del técnico. No es un descuido: es justamente el punto.
+    Quien conoce la separación con la que se siembra aquí, cómo se porta
+    el kankab al regarlo o cuántos codos lleva un tendido real es el
+    técnico que va a campo, no el administrador del sistema. Dejar estos
+    catálogos solo en manos de admin significaba que nadie con el criterio
+    para corregirlos podía tocarlos.
+
+    Lo que NO se abre es el resto: usuarios, catálogo de equipo, auditoría
+    y proyectos siguen en 80. Flask-Admin oculta del menú las vistas cuyo
+    `is_accessible` da falso, así que un técnico entra a `/interno` y ve
+    estas tres y nada más.
+
+    ── Lo demás que comparten ──────────────────────────────────────────
+
+    `como_se_reconoce` es la columna que los hace usables y por eso está a
+    la vista en la lista: un agricultor sabe si su tierra encharca o si la
+    manguera da vueltas, pero no va a saber decir "franco-arcilloso" ni
+    contar los codos de su tendido. Si esa descripción no está en sus
+    términos, la opción no sirve aunque el número sea correcto.
+
+    `activo` en vez de borrar: una parcela ya calculada puede estar
+    apuntando a la fila, así que se retira de la lista sin romper el
+    histórico. Por eso `can_delete = False`.
+    """
+    # Ver el porqué arriba. NIVEL_INVESTIGADOR (50) es el nivel del rol
+    # `tecnico` (auth.rol), no un número suelto.
+    nivel_minimo = NIVEL_INVESTIGADOR
+
+    column_searchable_list = ["clave", "nombre"]
+    column_filters = ["activo"]
+    column_default_sort = "orden"
+    can_delete = False
+
+
+class SeparacionCintaPresetAdminView(_PresetAdminView):
+    """De cuánto en cuánto va la cinta de goteo.
+
+    Es el ÚLTIMO respaldo: solo se usa cuando el cultivo no trae una
+    sugerida y nadie midió la real. Ver `SeparacionCintaPreset`.
+    """
+    column_list = ["orden", "clave", "nombre", "como_se_reconoce",
+                   "separacion_m", "activo"]
+
+
+class TexturaSueloAdminView(_PresetAdminView):
+    """Cómo reparte el agua el suelo, que es lo que fija el ancho de la
+    banda húmeda del goteo. No es del cultivo ni del emisor: es del suelo.
+    """
+    column_list = ["orden", "clave", "nombre", "como_se_reconoce",
+                   "ancho_mojado_m", "activo"]
+
+
+class AccesoriosPresetAdminView(_PresetAdminView):
+    """Qué lleva la tubería entre el pozo y la parcela.
+
+    `accesorios` es un JSON `{tipo: cantidad}` y los tipos válidos son las
+    claves de `calculos.accesorio_k`, la tabla de factores K (hoy: te,
+    codo_90, codo_45, valvula_compuerta, valvula_globo, check,
+    filtro_malla y reduccion). Un tipo mal escrito no revienta nada: suma
+    cero y desaparece del cálculo en silencio, que es peor. Conviene
+    copiar la clave de esa tabla tal cual al editar.
+
+    Estas cantidades entran en la CDT que la bomba tiene que vencer, así
+    que suponer de menos elige una bomba que se queda corta.
+    """
+    column_list = ["orden", "clave", "nombre", "como_se_reconoce",
+                   "accesorios", "activo"]
+
+
 class ParametroAdminView(_AccesoMixin, ModelView):
     """Los números con los que calcula el motor.
 
@@ -850,7 +938,8 @@ def init_admin_panel(app):
         EnlaceProducto, VersionProducto, ProductoCandidato,
     )
     from app.parcelas.models import (
-        Cultivo, MetodoRiego, Parcela, ParcelaCultivo)
+        AccesoriosPreset, Cultivo, MetodoRiego, Parcela, ParcelaCultivo,
+        SeparacionCintaPreset, TexturaSuelo)
     from app.reportes.models import Reporte
 
     admin = Admin(
@@ -879,6 +968,18 @@ def init_admin_panel(app):
     # botón de cerrar sesión quedaba en una app a la que no puede llegar.
     admin.add_view(CultivoAdminView(Cultivo, db.session, name="Cultivos y Kc", category="Agronomía"))
     admin.add_view(MetodoRiegoAdminView(MetodoRiego, db.session, name="Métodos de riego", category="Agronomía"))
+    # Los tres catálogos de opciones que ve el agricultor en el asistente.
+    # Estaban sembrados por migración y sin forma de tocarlos: para agregar
+    # una separación o corregir un ancho de banda había que escribir otra
+    # migración. Ahora los mantiene quien sabe, sin desplegar.
+    admin.add_view(SeparacionCintaPresetAdminView(
+        SeparacionCintaPreset, db.session,
+        name="Separaciones de cinta", category="Agronomía"))
+    admin.add_view(TexturaSueloAdminView(
+        TexturaSuelo, db.session, name="Texturas de suelo", category="Agronomía"))
+    admin.add_view(AccesoriosPresetAdminView(
+        AccesoriosPreset, db.session,
+        name="Accesorios de la conducción", category="Agronomía"))
     admin.add_view(ParametroAdminView(ParametroIngenieria, db.session, name="Parámetros del cálculo", category="Agronomía"))
     admin.add_view(ParcelaAdminView(Parcela, db.session, name="Parcelas", category="Operación"))
     admin.add_view(ParcelaCultivoAdminView(ParcelaCultivo, db.session,

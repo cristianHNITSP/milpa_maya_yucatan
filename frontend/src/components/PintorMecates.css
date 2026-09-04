@@ -153,6 +153,19 @@
     color: var(--text-muted);
 }
 
+/* Variante de `.pintor__nota` para cuando el resto sin cubrir SÍ amerita una
+   acción (`bordeSinUsarSevero` en PintorMecates.jsx) — ahí deja de ser
+   apagada y pasa al color de advertencia de siempre, con la acción sugerida
+   en negrita para que se distinga del resto de la frase de un vistazo. */
+.pintor__nota--alerta {
+    color: var(--ion-color-warning-shade, #b48b00);
+    font-weight: 500;
+}
+
+.pintor__nota--alerta strong {
+    font-weight: 700;
+}
+
 /* Rótulos de sección ("Toca un cultivo...", "Ya repartido") — mismo tamaño y
    peso que un IonListHeader, para que se lean como encabezado de lo que
    sigue debajo y no como un dato más. */
@@ -660,17 +673,25 @@ html.ios .pintor__control--expandir {
    este panel añade en la esquina superior derecha, se veían DOS juegos de
    botones apilados (reportado con captura desde el teléfono).
 
-   Se ocultan las esquinas INFERIORES, que son las del mapa grande. La
-   superior izquierda NO: ahí es donde este panel pone su propio control de
-   zoom y compás, junto al botón de capa base. Ocultarla también —como se
-   hacía— dejaba el mini-mapa sin ninguna forma de acercar, alejar ni
-   inclinar en cuanto el panel dejó de añadir el suyo. Lo que pudiera
-   heredarse ahí del mapa grande (el buscador) ya se oculta por lo que ES,
-   no por dónde está: ver `.mapa--prestado` en MapView.css.
+   Se oculta la esquina inferior IZQUIERDA, que es donde el mapa grande deja
+   lo suyo. La inferior DERECHA ya no: ahí es donde viven ahora el zoom, el
+   compás y la capa base en TODAS las vistas (ver `esquinaDelNav` en
+   MapView.jsx — antes iban arriba en el lienzo prestado y abajo solo en el
+   mapa grande, y esa diferencia por pantalla es la que se quitó).
+
+   Ocultarla, como se hacía, dejaba este paso SIN NINGÚN control de mapa en
+   cuanto se mudaron abajo: ni acercar, ni alejar, ni inclinar. Reportado
+   con captura — "me mataste el hub del mapa". Y ya no hay nada que
+   deduplicar: los dos juegos apilados que motivaron esta regla eran el del
+   mapa grande MÁS el que este panel añadía por su cuenta, y ese propio ya
+   no existe.
+
+   Lo que pudiera heredarse del mapa grande y aquí no pinta nada (buscador,
+   capas de datos, relieve, ubicación) se oculta por lo que ES, no por dónde
+   está: ver `.mapa--prestado` en MapView.css.
 
    No se quitan los controles de verdad: siguen registrados en el mapa y
    vuelven a verse al devolver el lienzo. */
-.pintor__mapa .maplibregl-ctrl-bottom-right,
 .pintor__mapa .maplibregl-ctrl-bottom-left {
     display: none;
 }
@@ -786,6 +807,33 @@ html.ios .pintor__control--expandir {
 
 .pintor__riego-chip ion-icon {
     font-size: 0.9rem;
+}
+
+.pintor__cultivo-emoji {
+    font-size: 0.9rem;
+    line-height: 1;
+}
+
+/* Insignia de CULTIVO — mismo material y mismo porqué que
+   `.pintor__riego-chip` de arriba (ver su comentario), solo que en el paso
+   de PINTAR y con el emoji del cultivo en vez del icono de riego. */
+.pintor__cultivo-chip {
+    position: absolute;
+    z-index: 4;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--ion-color-dark, #1c1c1c);
+    background: var(--ion-background-color, #fdfdf7);
+    border: 1px solid var(--ion-color-medium, #92949c);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 22%);
 }
 
 /* Reparto ya decidido (paso del riego): los chips se ven, pero no se tocan.

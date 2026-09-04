@@ -407,7 +407,7 @@ html.armazon-ancho .maplibregl-ctrl-top-left .buscador-ctrl {
 .vertice-rotulo--ultimo {
     background: rgba(255, 252, 245, 0.97);
     box-shadow:
-        0 0 0 1.5px var(--map-dibujo, #e8a33d),
+        0 0 0 1.5px var(--map-dibujo, #2c7da0),
         0 1px 4px rgb(0 0 0 / 35%);
 }
 
@@ -439,9 +439,9 @@ html.ios .vertice-rotulo {
    contorno de Material. */
 html.ios .vertice-rotulo--primero,
 html.ios .vertice-rotulo--ultimo {
-    background: color-mix(in srgb, var(--map-dibujo, #e8a33d) 22%, var(--surface-glass));
+    background: color-mix(in srgb, var(--map-dibujo, #2c7da0) 22%, var(--surface-glass));
     box-shadow:
-        inset 0 0 0 0.5px color-mix(in srgb, var(--map-dibujo, #e8a33d) 55%, transparent),
+        inset 0 0 0 0.5px color-mix(in srgb, var(--map-dibujo, #2c7da0) 55%, transparent),
         0 1px 3px rgb(0 0 0 / 22%);
 }
 
@@ -716,6 +716,34 @@ html.ios .arista-rotulo {
 .mapa--prestado .raster-ctrl,
 .mapa--prestado .buscador-ctrl {
     display: none;
+}
+
+/* ── Y el hub, pegado a SU esquina inferior derecha ─────────────────────
+ *
+ * La esquina ya la decide `esquinaDelNav`/`addControl` en MapView.jsx
+ * ('bottom-right' en todas las vistas). Lo que falta aquí es deshacer las
+ * dos holguras que el mapa GRANDE necesita y este recuadro no:
+ *
+ *   · `--map-ctrl-bottom` despeja, con piel iOS, la barra de pestañas
+ *     flotante. Dentro de un modal esa barra no existe.
+ *   · `.maplibregl-ctrl-bottom-right` reserva además una celda entera
+ *     porque DEBAJO va el toggle de dosel (MapPage.jsx). En el lienzo
+ *     prestado ese botón no está.
+ *
+ * Sumadas, las dos empujaban la columna un centenar de píxeles hacia
+ * arriba dentro de un recuadro que mide poco más de trescientos: el hub
+ * acababa a media altura o directamente fuera de la parte visible —
+ * reportado con capturas, y en una vista llegó a desaparecer.
+ *
+ * Se corrigen con los MISMOS tokens que las definen, no con números
+ * nuevos: si mañana cambia el alto de la barra o del toggle, esto sigue
+ * cuadrando solo. */
+.mapa--prestado {
+    --map-ctrl-bottom: 0.6rem;
+}
+
+.mapa--prestado .maplibregl-ctrl-bottom-right {
+    margin-bottom: var(--map-ctrl-bottom);
 }
 
 /* El globo que nombra una pieza del riego al pasar por encima o al tocarla.
