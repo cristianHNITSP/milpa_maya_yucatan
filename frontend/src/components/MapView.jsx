@@ -1365,7 +1365,11 @@ class RasterCapaControl {
 // Cómo se llama cada pieza para quien la mira. `tipo` es la clave interna
 // del trazado; esto es lo que se lee en el mapa.
 const NOMBRE_PIEZA = {
-    bomba: 'Bomba',
+    // "Tu pozo y tu bomba", no solo "Bomba": el punto marcado es EL POZO, y
+    // la bomba va ahí —dentro si es sumergible, al lado si es de superficie.
+    // Nombrar solo la bomba dejaba la duda de si el pozo estaba en otro
+    // sitio, que es de donde salen los metros de tubería que se cobran.
+    bomba: 'Tu pozo y tu bomba',
     controlador: 'Controlador',
     panel: 'Panel solar',
     estructura: 'Estructura',
@@ -4105,6 +4109,7 @@ const MapView = ({
                      // siguiente `addLayer` lance por id repetido y tumbe
                      // el mapa entero.
                      'riego-tuberia-etiqueta', 'riego-tuberia-ramal',
+                     'riego-tuberia-ejemplo',
                      'riego-cultivo-etiqueta',
                      'riego-gotas-lejos', 'riego-gotas', 'riego-emisores-lejos',
                      'riego-emisores', 'riego-equipo'];
@@ -4437,7 +4442,15 @@ const MapView = ({
                 // veces "101.5 m" se lee como cuatro tuberías de 101 m.
                 filter: ['==', ['get', 'tipo'], 'tuberia_total'],
                 layout: {
-                    'text-field': ['concat', ['get', 'longitud_m'], ' m'],
+                    // "(ejemplo)" cuando el pozo NO está marcado: el
+                    // recorrido está bien calculado —sale del mismo
+                    // algoritmo, desde una esquina propuesta del terreno—
+                    // pero parte de un supuesto, y un número medido y uno
+                    // supuesto no pueden verse igual.
+                    'text-field': ['case',
+                        ['==', ['get', 'origen_punto'], 'supuesto'],
+                        ['concat', ['get', 'longitud_m'], ' m (ejemplo)'],
+                        ['concat', ['get', 'longitud_m'], ' m']],
                     'text-size': 12,
                     'text-font': ['Noto Sans Regular'],
                     'text-pitch-alignment': 'viewport',
@@ -4459,6 +4472,25 @@ const MapView = ({
                     'text-halo-width': 2,
                 },
             });
+            // La tubería de EJEMPLO, punteada y por encima de la sólida.
+            //
+            // Capa aparte y no un `case` dentro de la de arriba porque
+            // `line-dasharray` no admite expresiones por dato en MapLibre.
+            // Línea continua lo definido, punteada lo propuesto: es la
+            // convención de cualquier plano, y sin ella una zanja supuesta
+            // se lee igual que una medida.
+            map.addLayer({
+                id: 'riego-tuberia-ejemplo', type: 'line', source: 'riego-equipo-src',
+                filter: ['all',
+                    ['==', ['get', 'tipo'], 'tuberia'],
+                    ['==', ['get', 'origen_punto'], 'supuesto']],
+                paint: {
+                    'line-color': RIEGO_AGUA,
+                    'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2.4, 19, 4.5],
+                    'line-dasharray': [2, 2],
+                },
+            });
+
             // ── Cuánto mide CADA RAMAL, sobre su propio tramo ──────────
             //
             // El total dice cuánta manguera comprar; esto dice cuánta va a
@@ -4476,8 +4508,12 @@ const MapView = ({
                 id: 'riego-tuberia-ramal', type: 'symbol', source: 'riego-equipo-src',
                 filter: ['==', ['get', 'tipo'], 'tuberia_ramal'],
                 layout: {
-                    'text-field': ['concat', ['get', 'etiqueta'], '\n',
-                                   ['get', 'longitud_m'], ' m'],
+                    'text-field': ['case',
+                        ['==', ['get', 'origen_punto'], 'supuesto'],
+                        ['concat', ['get', 'etiqueta'], '\n',
+                         ['get', 'longitud_m'], ' m (ejemplo)'],
+                        ['concat', ['get', 'etiqueta'], '\n',
+                         ['get', 'longitud_m'], ' m']],
                     'text-size': 10.5,
                     'text-font': ['Noto Sans Regular'],
                     'text-pitch-alignment': 'viewport',

@@ -118,6 +118,19 @@ class ProyectoDimensionamiento(db.Model):
     # confianza, y quien va a comprarla tiene que poder distinguirlo.
     profundidad_pozo_m = db.Column(db.Numeric(6, 2), nullable=True)
     origen_profundidad = db.Column(db.String(20), nullable=True)
+    # Y de dónde salieron los METROS DE TUBERÍA, por lo mismo: 'marcado'
+    # (del pozo puesto en el mapa), 'medido', 'supuesto' o 'respaldo' (los
+    # 24 m fijos, que no son el terreno de nadie).
+    #
+    # Se guarda en vez de deducirse de la parcela al leerlo, porque la
+    # parcela CAMBIA: si el agricultor marca su pozo después de calcular,
+    # deducirlo haría que un documento regenerado de aquel proyecto dijera
+    # "medido" sobre un cálculo hecho con el respaldo. El documento tiene
+    # que decir con qué se calculó ese día.
+    #
+    # De esto depende que el PDF publique la lectura «sin bomba» (ver
+    # `sin_bomba` en calculos/selector.py).
+    origen_longitud_conduccion = db.Column(db.String(20), nullable=True)
     # Los escenarios que NO quedaron en las columnas de arriba (que son
     # siempre 'neutro'), completos — no un resumen. `{clave: dict}`, uno
     # por cada escenario extra que se pidió al guardar (hoy en la práctica
@@ -244,6 +257,7 @@ class ProyectoDimensionamiento(db.Model):
                 float(self.profundidad_pozo_m) if self.profundidad_pozo_m is not None else None
             ),
             "origen_profundidad": self.origen_profundidad,
+            "origen_longitud_conduccion": self.origen_longitud_conduccion,
             "costos": self.costos,
             "created_at": self.created_at.isoformat(),
             # DERIVADO, no guardado: se compara contra la versión actual en

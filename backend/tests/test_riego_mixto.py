@@ -716,7 +716,26 @@ def test_con_el_pozo_fuera_las_distancias_son_las_de_siempre(app):
         anillo = json.loads(_db.session.execute(text(
             "SELECT ST_AsGeoJSON(geom::geometry) FROM parcelas.parcela WHERE id = :i"),
             {"i": parcela.id}).first()[0])["coordinates"][0]
-        esquina = anillo[0]
+        # FUERA de verdad, no sobre la linde. Se tomaba `anillo[0]` tal cual,
+        # que es un VÉRTICE del polígono: está en el borde, no fuera. Con la
+        # parcela sembrada hasta la orilla —lo normal— el recinto del equipo
+        # pisaba cultivo y `_metros_para_liberar` lo apartaba con toda la
+        # razón, así que el test medía 73 m donde esperaba 10 y fallaba sin
+        # que el motor tuviera nada malo. La premisa estaba mal escrita, no
+        # el cálculo.
+        #
+        # Se aleja el punto ~60 m del centro por la diagonal de esa esquina:
+        # así queda fuera del trazo y lejos de la siembra, que es lo que el
+        # nombre de esta prueba afirma.
+        centro = json.loads(_db.session.execute(text(
+            "SELECT ST_AsGeoJSON(ST_Centroid(geom::geometry)) FROM parcelas.parcela "
+            "WHERE id = :i"), {"i": parcela.id}).first()[0])["coordinates"]
+        _mlat, _mlng = metros_por_grado(anillo[0][1])
+        _dx = (anillo[0][0] - centro[0]) * _mlng
+        _dy = (anillo[0][1] - centro[1]) * _mlat
+        _n = math.hypot(_dx, _dy) or 1.0
+        esquina = [anillo[0][0] + (_dx / _n) * 60 / _mlng,
+                   anillo[0][1] + (_dy / _n) * 60 / _mlat]
 
         previo = parcela.punto_equipo
         parcela.punto_equipo = f"SRID=4326;POINT({esquina[0]} {esquina[1]})"
@@ -1103,3 +1122,54 @@ def test_el_validador_acepta_la_ruta_que_calcula_el_motor(app):
             assert limpia is not None
         if not revisadas:
             pytest.skip("no hay parcelas con pozo marcado en esta base")
+
+
+def test_el_proyecto_recuerda_de_donde_salio_su_tuberia(app):
+    """Marcar el pozo DESPUÉS no reescribe lo que ya se calculó.
+
+    El documento dice con qué se calculó ese día. Los metros de conducción
+    pueden venir del pozo marcado en el mapa o de un respaldo fijo de 24 m
+    que no es el terreno de nadie, y de eso depende que el PDF publique la
+    lectura «sin bomba» (ver `sin_bomba` en selector.py).
+
+    Esto se dedujo un tiempo mirando la PARCELA en el momento de generar el
+    documento, y engañaba justo en el caso más común: el agricultor calcula
+    sin pozo, lo marca después, y a partir de ahí cualquier PDF regenerado
+    de aquel proyecto afirmaba "medido" sobre un cálculo hecho con el
+    respaldo. Ahora la procedencia se guarda con el proyecto.
+    """
+    from app.calculos.models import ProyectoDimensionamiento
+    from app.parcelas.models import Parcela
+    from app import db as _db
+
+    with app.app_context():
+        proyecto = (ProyectoDimensionamiento.query
+                    .filter(ProyectoDimensionamiento.deleted_at.is_(None))
+                    .first())
+        if proyecto is None:
+            pytest.skip("no hay proyectos guardados en esta base")
+        parcela = Parcela.query.get(proyecto.parcela_id)
+        if parcela is None:
+            pytest.skip("el proyecto no tiene parcela viva")
+
+        previo_origen = proyecto.origen_longitud_conduccion
+        previo_punto = parcela.punto_equipo
+        try:
+            # Se calculó SIN pozo: los metros salieron del respaldo.
+            proyecto.origen_longitud_conduccion = "respaldo"
+            parcela.punto_equipo = None
+            _db.session.flush()
+            assert proyecto.to_dict()["origen_longitud_conduccion"] == "respaldo"
+
+            # Y ahora el agricultor marca su pozo. El proyecto NO cambia:
+            # sigue siendo un cálculo hecho con el respaldo, y así se tiene
+            # que poder leer mientras no se recalcule.
+            parcela.punto_equipo = "SRID=4326;POINT(-88.2 20.68)"
+            _db.session.flush()
+            assert proyecto.origen_longitud_conduccion == "respaldo", (
+                "tocar la parcela reescribió la procedencia de un cálculo "
+                "que ya estaba hecho")
+        finally:
+            proyecto.origen_longitud_conduccion = previo_origen
+            parcela.punto_equipo = previo_punto
+            _db.session.rollback()

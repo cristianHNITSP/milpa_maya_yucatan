@@ -26,6 +26,7 @@ import { useAvisosReportes } from '../hooks/useAvisosReportes';
 import { pedirRegistro } from '../utils/accesoInicial';
 import { descargarReporte } from '../utils/reportes';
 import AvisoDocumento from './AvisoDocumento';
+import MarcaSimdes from './MarcaSimdes';
 import { cuando, peso } from '../utils/formatoAviso';
 
 // Cuántos documentos caben en el panel de la campana. El resto se ve en
@@ -66,7 +67,7 @@ const PasoOnboarding = ({ icono, titulo, cuerpo, onClick }) => (
                 categoría detrás en redonda y más clara. Es como lo hace el
                 sistema, y es lo que el punto medio estaba imitando mal. */}
             <span className="aviso__app">
-                SIMDES<span className="aviso__categoria">Primeros pasos</span>
+                <MarcaSimdes /><span className="aviso__categoria">Primeros pasos</span>
             </span>
         </div>
         <p className="aviso__titulo">{titulo}</p>
@@ -373,7 +374,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                                 <IonIcon icon={leafOutline} aria-hidden="true" />
                                             </span>
                                             <span className="aviso__app">
-                                                SIMDES<span className="aviso__categoria">Parcelas</span>
+                                                <MarcaSimdes /><span className="aviso__categoria">Parcelas</span>
                                             </span>
                                             <span className="aviso__nuevo">Nuevo</span>
                                         </div>

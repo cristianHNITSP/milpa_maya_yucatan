@@ -476,6 +476,10 @@ def campos_de_resultado(resultado: dict, de_parcela: dict) -> dict:
         "escenario": (resultado.get("supuestos") or {}).get("escenario"),
         "profundidad_pozo_m": _f(hidraulica.get("profundidad_estimada_m")),
         "origen_profundidad": hidraulica.get("origen_profundidad"),
+        # Con qué procedencia se calculó la conducción ESE DÍA. Ver el
+        # comentario del campo en models.py: no se deduce después de la
+        # parcela porque la parcela cambia.
+        "origen_longitud_conduccion": hidraulica.get("origen_longitud_conduccion"),
         # Solo para el escenario extra: el PDF también necesita el
         # `propuesta.cumplen` para armar sus tablas de candidatos — no es
         # un campo de `ProyectoDimensionamiento`, pero viaja aquí para no

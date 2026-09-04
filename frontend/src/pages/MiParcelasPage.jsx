@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { normalizarBusqueda } from '../utils/normalizarBusqueda';
 import ListaVacia from '../components/ListaVacia';
 import { avisoOk, avisoError } from '../utils/avisos';
 import {
@@ -34,8 +33,12 @@ import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
     recargarParcelasTrazadas, pedirModoDibujo, borrarParcelasTrazadas,
     obtenerParcelasEliminadas, restaurarParcelaTrazada, eliminarParcelaTrazadaPermanente,
-    eliminarParcelasTrazadasPermanente, restaurarParcelasTrazadas,
+    eliminarParcelasTrazadasPermanente, restaurarParcelasTrazadas, listarParcelasPaginado,
 } from '../utils/parcelasGuardadas';
+
+// Cuánto esperar tras la última tecla antes de pedirle al servidor la
+// búsqueda — ni una petición por letra, ni una espera que se sienta lenta.
+const DEBOUNCE_BUSQUEDA_MS = 350;
 
 const MiParcelaPage = () => {
     const { esInvitado, invitadoPuedeDimensionar } = useAuth();
@@ -155,24 +158,60 @@ const MiParcelaPage = () => {
     // colores de estadoProyecto que sigue leyendo MecateCard.jsx).
     const [todas, setTodas] = useState(obtenerParcelasTrazadas);
 
-    // ── El buscador de escritorio, filtrando de verdad ──────────────────
+    // ── El buscador de escritorio, filtrando DE VERDAD (en el servidor) ──
     //
     // Por NOMBRE, MUNICIPIO y CULTIVO, que son las tres formas en que alguien
     // se refiere a una parcela suya: "la de Progreso", "la del frijol", "la
     // Chingatumadesas". Buscar solo por nombre obligaría a recordar cómo se
     // llamó cada una.
     //
-    // Sin acentos y sin mayúsculas: nadie escribe "Maíz" con tilde en un
-    // buscador, y que "maiz" no encuentre nada se lee como que no hay.
+    // Antes filtraba en el navegador sobre `todas` (la descarga completa que
+    // ya hace falta igual para las miniaturas y el relleno de cupo de abajo)
+    // — funcionaba, pero era buscar sin tocar el backend, que es justo lo
+    // que se reportó: "no solicita backend, solo filtra a nivel frontend".
+    // Ahora `?q=` lo resuelve `listar_parcelas` (app/gis/routes.py) contra
+    // la base, sin acentos (`translate()`, sin extensión que instalar) —
+    // mismo criterio que ya tenía `normalizarBusqueda` aquí.
+    //
+    // `filtro` es lo que se ve en la caja, al toque; `busqueda` es lo que de
+    // verdad se manda, con un respiro (`DEBOUNCE_BUSQUEDA_MS`) para no
+    // disparar una petición por cada tecla.
     const [filtro, setFiltro] = useState('');
-    const parcelasFiltradas = useMemo(() => {
-        const q = normalizarBusqueda(filtro);
-        if (!q) return todas;
-        return todas.filter((p) => normalizarBusqueda(
-            [p.nombre, p.municipio, p.cultivo,
-             ...(p.reparto ?? []).map((c) => c.nombre)].join(' '),
-        ).includes(q));
-    }, [todas, filtro]);
+    const [busqueda, setBusqueda] = useState('');
+    useEffect(() => {
+        const t = setTimeout(() => setBusqueda(filtro.trim()), DEBOUNCE_BUSQUEDA_MS);
+        return () => clearTimeout(t);
+    }, [filtro]);
+
+    const enBusqueda = Boolean(busqueda);
+    const [paginaBusqueda, setPaginaBusqueda] = useState(1);
+    // Nueva búsqueda = empezar de la página 1: quedarse en la 2 de la
+    // búsqueda anterior no tiene ningún sentido para la nueva. Diferido un
+    // microtask: encender/apagar estado dentro del cuerpo del efecto
+    // encadena un render extra (react-hooks/set-state-in-effect). Mismo
+    // recurso que ya usan las demás pantallas.
+    useEffect(() => { Promise.resolve().then(() => setPaginaBusqueda(1)); }, [busqueda]);
+
+    const [resultadoBusqueda, setResultadoBusqueda] = useState(null); // { parcelas, meta } | null
+    const [buscando, setBuscando] = useState(false);
+    useEffect(() => {
+        if (!enBusqueda) {
+            Promise.resolve().then(() => setResultadoBusqueda(null));
+            return undefined;
+        }
+        let vivo = true;
+        Promise.resolve().then(() => { if (vivo) setBuscando(true); });
+        listarParcelasPaginado({ pagina: paginaBusqueda, porPagina: 3, q: busqueda })
+            .then((r) => { if (vivo) setResultadoBusqueda(r); })
+            .catch(() => {
+                if (!vivo) return;
+                setResultadoBusqueda({
+                    parcelas: [], meta: { total: 0, pagina: 1, por_pagina: 3, paginas: 1, paginado: true },
+                });
+            })
+            .finally(() => { if (vivo) setBuscando(false); });
+        return () => { vivo = false; };
+    }, [enBusqueda, busqueda, paginaBusqueda]);
 
     // Rellena con huecos (`null`) hasta el límite del piloto — pero solo sin
     // buscador puesto: mezclar resultados de una búsqueda con "espacio
@@ -180,16 +219,27 @@ const MiParcelaPage = () => {
     // Con el relleno, el paginador (abajo) enseña SIEMPRE la capacidad
     // completa — de 3 en 3 — aunque todavía no exista ni una parcela.
     const parcelasConEspacio = useMemo(() => {
-        if (filtro) return parcelasFiltradas;
-        const huecos = Math.max(0, MAX_PROYECTOS_POR_USUARIO - parcelasFiltradas.length);
-        return [...parcelasFiltradas, ...Array(huecos).fill(null)];
-    }, [parcelasFiltradas, filtro]);
+        const huecos = Math.max(0, MAX_PROYECTOS_POR_USUARIO - todas.length);
+        return [...todas, ...Array(huecos).fill(null)];
+    }, [todas]);
 
-    const paginaParcelas = usePaginaLocal(parcelasConEspacio, 3);
+    const paginaLocal = usePaginaLocal(parcelasConEspacio, 3);
+    // Mientras se busca, la vista es la del servidor (`resultadoBusqueda`);
+    // si no, la de siempre (lista completa + huecos, paginada en el
+    // navegador). Una sola forma de mirar "la página actual" para el resto
+    // del render, sin que `Mecates`/`Paginador` tengan que saber cuál es.
+    const paginaParcelas = enBusqueda
+        ? {
+            items: resultadoBusqueda?.parcelas ?? [],
+            meta: resultadoBusqueda?.meta
+                ?? { total: 0, pagina: paginaBusqueda, por_pagina: 3, paginas: 1, paginado: true },
+        }
+        : paginaLocal;
     // Envuelve `irAPagina` solo para subir el scroll: `contentRef` puede no
     // estar listo (medido) todavía en el primer render, de ahí el `?.`.
     const irAPaginaParcelas = (n) => {
-        paginaParcelas.irAPagina(n);
+        if (enBusqueda) setPaginaBusqueda(n);
+        else paginaLocal.irAPagina(n);
         contentRef.current?.scrollToTop(300);
     };
     // La lista de "Eliminadas" pasa de diez en diez igual que la normal:
@@ -366,12 +416,12 @@ const MiParcelaPage = () => {
             title="Mis Parcelas"
             contentRef={contentRef}
             onRefresh={handleRefresh}
-            loading={cargando}
+            loading={cargando || buscando}
             busqueda={{
                 valor: filtro,
                 onCambio: setFiltro,
                 placeholder: 'Buscar por nombre, municipio o cultivo',
-                resultados: parcelasFiltradas.length,
+                resultados: enBusqueda ? paginaParcelas.meta.total : todas.length,
             }}
             // Las herramientas son las de ESTA pantalla, y las que ya existían
             // sueltas por encima de la lista: se juntan con el buscador, que
@@ -550,7 +600,7 @@ const MiParcelaPage = () => {
                 )
             ) : (
                 <>
-                    {cargando ? (
+                    {(cargando || buscando) ? (
                         // Misma grilla que Mecates.jsx (1/2/3 columnas): si el
                         // skeleton fuera de una sola columna, al terminar de cargar
                         // el contenido real saltaría de golpe a varias columnas.
@@ -560,10 +610,22 @@ const MiParcelaPage = () => {
                         // más adentro que el título "Mis Parcelas" y que las cards
                         // reales, así que al terminar de cargar todo daba un salto
                         // lateral. Ver components/Mecates.css.
+                        //
+                        // También durante `buscando` (no solo `cargando`): antes,
+                        // buscar dejaba la lista vieja en pantalla hasta que
+                        // llegaba la respuesta, sin ninguna señal de que algo
+                        // estaba pasando — reportado tal cual: "no hay loading ni
+                        // skeleton mientras busca". Cuántas tarjetas mostrar
+                        // mientras se busca: las de la página actual si ya hay
+                        // alguna (se ve como "se están actualizando"), si no, el
+                        // tamaño de página fijo (3).
                         <IonGrid className="mecates-grid">
                             <IonRow>
-                                {todas.map((p) => (
-                                    <IonCol key={p.id} size="12" sizeMd="6" sizeLg="4">
+                                {(buscando && !cargando
+                                    ? Array(paginaParcelas.items.length || 3).fill(null)
+                                    : todas
+                                ).map((p, i) => (
+                                    <IonCol key={p?.id ?? i} size="12" sizeMd="6" sizeLg="4">
                                         <SkeletonCard />
                                     </IonCol>
                                 ))}

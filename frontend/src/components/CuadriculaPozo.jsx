@@ -852,13 +852,25 @@ const CuadriculaPozo = ({
                             // Los vértices ya vienen en el sentido de la
                             // corriente: la búsqueda de camino sale de lo
                             // ya tendido y llega al bloque, nunca al revés.
-                            const PASO_FLECHA_PX = 46;
+                            // Separadas y GRANDES. A 46 px con punta de 5 px
+                            // salían tantas y tan chicas que la línea se
+                            // leía como una raya de puntos, no como una
+                            // tubería con sentido — reportado: "se puntea,
+                            // es un poco raro". Menos flechas y más
+                            // legibles dicen lo mismo sin ensuciar el trazo.
+                            const PASO_FLECHA_PX = 110;
+                            const PUNTA = 9;
                             let sobra = PASO_FLECHA_PX / 2;
                             for (let s = 0; s < enPantalla.length - 1; s++) {
                                 const a = enPantalla[s];
                                 const b = enPantalla[s + 1];
                                 const largo = Math.hypot(b.x - a.x, b.y - a.y);
-                                if (largo < 1) continue;
+                                // Un segmento más corto que la propia punta
+                                // no lleva flecha: sería un borrón sobre el
+                                // codo, no una indicación de por dónde va el
+                                // agua. Con la red llegando a cada mecate hay
+                                // muchos tramos cortos y esto importa.
+                                if (largo < PUNTA * 3) continue;
                                 const ux = (b.x - a.x) / largo;
                                 const uy = (b.y - a.y) / largo;
                                 for (let d = sobra; d < largo; d += PASO_FLECHA_PX) {
@@ -866,9 +878,10 @@ const CuadriculaPozo = ({
                                     const py = a.y + uy * d;
                                     conHalo(() => {
                                         ctx.beginPath();
-                                        ctx.moveTo(px - ux * 5 - uy * 4, py - uy * 5 + ux * 4);
+                                        const ala = PUNTA * 0.6;
+                                        ctx.moveTo(px - ux * PUNTA - uy * ala, py - uy * PUNTA + ux * ala);
                                         ctx.lineTo(px, py);
-                                        ctx.lineTo(px - ux * 5 + uy * 4, py - uy * 5 - ux * 4);
+                                        ctx.lineTo(px - ux * PUNTA + uy * ala, py - uy * PUNTA - ux * ala);
                                         ctx.stroke();
                                     });
                                 }
@@ -937,7 +950,21 @@ const CuadriculaPozo = ({
                         ctx.textAlign = 'left';
                         ctx.textBaseline = 'top';
                     };
-                    etiqueta('Aquí la bomba', bomba.x, bomba.y - 22);
+                    // "Tu pozo" y no "Aquí la bomba" ni "La bomba, en tu
+                    // pozo". Lo que se marca es EL POZO, y eso es cierto
+                    // siempre; dónde queda la bomba depende de cuál se
+                    // proponga, y eso todavía no se sabe en este paso:
+                    //
+                    //   · Sumergible (23 de las 26 del catálogo) va DENTRO
+                    //     del pozo.
+                    //   · De superficie (3, con succión de 7 a 9 m) va al
+                    //     lado, en la superficie, y succiona.
+                    //
+                    // Poner "la bomba" aquí afirmaba lo primero para todos
+                    // los casos. La diferencia son un par de metros y no
+                    // mueve el cálculo, pero un rótulo no debe afirmar algo
+                    // que puede ser falso.
+                    etiqueta('Aquí tu pozo y tu bomba', bomba.x, bomba.y - 22);
                     etiqueta('Aquí los paneles', centro.x, centro.y);
                     // Al final, para que ningún trazo posterior los tape.
                     for (const r of rotulosRed) etiqueta(r.texto, r.x, r.y);

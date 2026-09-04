@@ -646,7 +646,7 @@ def _metros_para_salir(parcela, lng: float, lat: float, ux: float, uy: float) ->
     return max(distancias) if distancias else 0.0
 
 
-def ruta_de_conduccion(parcela) -> dict | None:
+def ruta_de_conduccion(parcela, desde=None) -> dict | None:
     """La RED de tubería: de la bomba a todos los bloques sembrados.
 
     ── Qué problema resuelve ───────────────────────────────────────────
@@ -691,15 +691,32 @@ def ruta_de_conduccion(parcela) -> dict | None:
     from shapely import wkb
     from sqlalchemy import text
 
-    fila = db.session.execute(text("""
-        SELECT ST_X(punto_equipo::geometry), ST_Y(punto_equipo::geometry),
-               ST_Contains(geom::geometry, punto_equipo::geometry)
-          FROM parcelas.parcela
-         WHERE id = :id AND punto_equipo IS NOT NULL AND geom IS NOT NULL
-    """), {"id": parcela.id}).first()
-    if not fila or fila[0] is None:
-        return None
-    lng0, lat0, dentro = float(fila[0]), float(fila[1]), bool(fila[2])
+    # `desde` permite trazar la red desde un punto que NO es el pozo
+    # guardado. Lo usa el dibujo cuando el paso «Marca tu pozo» se saltó: se
+    # propone una esquina del terreno (`_esquina_para_el_equipo`) y se traza
+    # desde ahí, con el mismo cálculo de siempre — no un adorno aparte.
+    # Así el mapa enseña una instalación creíble en vez de un hueco, y como
+    # sale del cálculo de verdad, los metros que rotula son consistentes con
+    # la distancia estándar que usa la propuesta.
+    if desde is not None:
+        lng0, lat0 = float(desde[0]), float(desde[1])
+        fila = db.session.execute(text(
+            "SELECT ST_Contains(geom::geometry, ST_SetSRID(ST_Point(:x, :y), 4326))"
+            "  FROM parcelas.parcela WHERE id = :id AND geom IS NOT NULL"),
+            {"id": parcela.id, "x": lng0, "y": lat0}).first()
+        if fila is None:
+            return None
+        dentro = bool(fila[0])
+    else:
+        fila = db.session.execute(text("""
+            SELECT ST_X(punto_equipo::geometry), ST_Y(punto_equipo::geometry),
+                   ST_Contains(geom::geometry, punto_equipo::geometry)
+              FROM parcelas.parcela
+             WHERE id = :id AND punto_equipo IS NOT NULL AND geom IS NOT NULL
+        """), {"id": parcela.id}).first()
+        if not fila or fila[0] is None:
+            return None
+        lng0, lat0, dentro = float(fila[0]), float(fila[1]), bool(fila[2])
 
     celdas = db.session.execute(text("""
         SELECT cultivo_id, ST_AsBinary(geom::geometry)
@@ -872,7 +889,14 @@ def ruta_de_conduccion(parcela) -> dict | None:
     # decorativo: es como se recorre una instalación al arrancarla o al
     # buscar una fuga.
     numero_bloque = 0
-    pendientes = list(bloques)
+    # A CADA MECATE, no al borde de la mancha. Ver el porqué largo en el
+    # gemelo `utils/redConduccion.js`: enganchar la mancha entera daba por
+    # terminado el trabajo al TOCARLA, y con la siembra continua eso deja la
+    # tubería en la orilla sin regar nada. Prim, con las celdas sueltas como
+    # destinos, cuelga cada mecate de lo más cercano ya tendido —que suele
+    # ser el mecate de al lado—, y de ahí salen los ramales de mecate a
+    # mecate. `bloques` se conserva solo para CONTARLOS en la respuesta.
+    pendientes = [set(c) for c in celdas_sembradas]
     largo_total = 0.0
     while pendientes:
         mejor = None
@@ -1325,7 +1349,15 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
     # rotularía un metraje y la bomba se elegiría con otro. Sin red
     # guardada —una parcela vieja, o un pozo puesto por API— se calcula.
     guardada = parcela.red_conduccion if isinstance(parcela.red_conduccion, dict) else None
-    ruta = guardada if (guardada and guardada.get("tramos")) else ruta_de_conduccion(parcela)
+    if guardada and guardada.get("tramos"):
+        ruta = guardada
+    elif origen_punto == "supuesto":
+        # Sin pozo marcado: se traza desde la esquina propuesta, con el
+        # mismo algoritmo. Es un EJEMPLO —lo dice cada rasgo con
+        # `supuesto`— pero está bien calculado, no dibujado a ojo.
+        ruta = ruta_de_conduccion(parcela, desde=(lng0, lat0))
+    else:
+        ruta = ruta_de_conduccion(parcela)
     if ruta and ruta.get("tramos"):
         # UN solo `Feature` multilínea y no uno por ramal: es una sola
         # instalación, y así el rótulo del metraje sale una vez —con el

@@ -22,10 +22,10 @@ import {
     mailOutline,
     globeOutline,
 } from 'ionicons/icons';
+import MarcaSimdes from './MarcaSimdes';
 import './AcercaDeModal.css';
 
 const APP = {
-    nombre: 'SIMDES',
     subtitulo: 'Milpa Maya Yucatán',
     version: '1.0.0',
     build: '2026.06',
@@ -72,7 +72,7 @@ const AcercaDeModal = ({ isOpen, onDidDismiss }) => (
                         aria-hidden="true"
                     />
                 </IonAvatar>
-                <h2 style={{ margin: 0 }}>{APP.nombre}</h2>
+                <h2 style={{ margin: 0 }}><MarcaSimdes /></h2>
                 <IonText color="medium">
                     <p className="ion-no-margin">{APP.subtitulo}</p>
                 </IonText>
@@ -131,7 +131,7 @@ const AcercaDeModal = ({ isOpen, onDidDismiss }) => (
                 <IonItem lines="none">
                     <IonIcon slot="start" icon={shieldCheckmarkOutline} color="medium" />
                     <IonLabel className="ion-text-wrap">
-                        <p>© 2026 SIMDES. Todos los derechos reservados.</p>
+                        <p>© 2026 <MarcaSimdes />. Todos los derechos reservados.</p>
                     </IonLabel>
                 </IonItem>
             </IonList>

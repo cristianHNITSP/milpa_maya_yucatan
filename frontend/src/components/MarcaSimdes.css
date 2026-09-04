@@ -1,0 +1,6 @@
+/* "DES" en el color primario; "SIM" hereda el color de donde se use — el
+   componente no fija tinta propia para no pisar un título ya coloreado
+   (blanco sobre el panel azul del login, por ejemplo). */
+.marca-simdes__des {
+    color: var(--ion-color-primary);
+}

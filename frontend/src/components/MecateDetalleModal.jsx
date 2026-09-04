@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useMemo} from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { useEscenario } from '../context/EscenarioContext.jsx';
 import { pedirRegistro } from '../utils/accesoInicial';
@@ -523,6 +523,65 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // reemplaza el proyecto existente, no crea uno nuevo, así que el tope
     // no debe estorbar a quien solo quiere recalcular lo que ya tenía.
     const sinCupo = cupo != null && cupo.restantes <= 0 && !parcela?.propuesta;
+
+    // Al paso «Marca tu pozo» del asistente. Reutiliza `onEditar` —el mismo
+    // camino que ya abre la parcela en el mapa y guarda por la vía de
+    // siempre— en vez de inventar una ruta propia desde aquí. Si el modal se
+    // montó sin `onEditar` no se ofrece nada: mejor no enseñar un botón que
+    // no lleva a ningún sitio.
+    const irAlPasoDelPozo = onEditar ?? null;
+
+    // ── Lo que YA se sabe, antes de calcular ────────────────────────────
+    //
+    // El `trazado` que pinta el mapa sale de la propuesta, así que en una
+    // parcela en borrador llegaba `null` y el mapa no dibujaba NADA: ni el
+    // pozo que se acababa de marcar ni el recorrido que se dibujó en el
+    // paso 4. Reportado: "puse las coordenadas de la bomba, eso se guarda,
+    // pero en la vista previa no sale marcado en rojo".
+    //
+    // Y es información que existe SIN calcular nada: vive en la parcela
+    // (`punto_equipo`, `red_conduccion`). Se arma con ella un trazado
+    // provisional para que se vea lo mismo que en el asistente. Cuando hay
+    // propuesta manda la suya, que además trae el equipo y los emisores.
+    // Los dos datos FUERA del memo y en variables propias: el compilador de
+    // React no consigue preservar la memoización si dentro se navega
+    // `parcela?.x` (no puede probar que `parcela` no cambie), y una
+    // memoización que no se preserva es peor que ninguna — este objeto viaja
+    // como prop al mapa y una identidad nueva en cada render lo repinta.
+    const puntoPozo = parcela?.punto_equipo ?? null;
+    const redPrevia = parcela?.red_conduccion ?? null;
+    const trazadoPrevio = useMemo(() => {
+        const rasgos = [];
+        if (puntoPozo) {
+            rasgos.push({
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: puntoPozo },
+                properties: { tipo: 'bomba', etiqueta: 'Tu pozo y tu bomba' },
+            });
+        }
+        if (redPrevia?.tramos?.length) {
+            rasgos.push({
+                type: 'Feature',
+                geometry: { type: 'MultiLineString', coordinates: redPrevia.tramos },
+                properties: { tipo: 'tuberia', longitud_m: redPrevia.longitud_m },
+            });
+            (redPrevia.ramales ?? []).forEach((r, i) => {
+                const tramo = redPrevia.tramos[i];
+                if (!tramo || r?.longitud_m == null) return;
+                rasgos.push({
+                    type: 'Feature',
+                    geometry: { type: 'Point', coordinates: tramo[Math.floor(tramo.length / 2)] },
+                    properties: {
+                        tipo: 'tuberia_ramal',
+                        etiqueta: r.bloque == null ? 'Desde el pozo' : `Al bloque ${r.bloque}`,
+                        longitud_m: r.longitud_m,
+                    },
+                });
+            });
+        }
+        if (!rasgos.length) return null;
+        return { equipo: { type: 'FeatureCollection', features: rasgos } };
+    }, [puntoPozo, redPrevia]);
 
     // Qué le falta a la parcela para que el número signifique algo (cultivo,
     // método de riego). Vive aquí arriba por lo mismo que `sinCupo`: el
@@ -1107,7 +1166,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         // que se guardó con el proyecto. Sin esto, reabrir
                         // una parcela ya dimensionada enseñaba el mapa
                         // pelado hasta volver a calcular.
-                        trazadoRiego={crudoVisto?.trazado ?? parcela.trazado ?? null}
+                        trazadoRiego={crudoVisto?.trazado ?? parcela.trazado ?? trazadoPrevio}
                         // Qué piezas hay, para enseñarlas DEBAJO del mapa.
                         // El mapa ya no las escribe encima de sí mismo.
                         onResumenEquipo={setResumenEquipo}
@@ -1168,11 +1227,27 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 {p.n > 1 ? `${p.nombre} x${p.n}` : p.nombre}
                             </span>
                         ))}
-                        {resumenEquipo && !moviendoEquipo && (
+                        {/* Lleva al PASO DEL POZO del asistente, no a
+                            arrastrar el marcador aquí.
+
+                            Arrastrarlo en este mapa no servía de mucho:
+                            mover el equipo es volver a decidir de dónde sale
+                            el agua, y eso es justo lo que hace el paso
+                            «Marca tu pozo» —con su regla graduada, la
+                            brújula de orientación, la red dibujándose en
+                            vivo y los metros por ramal—. Reportado: "eso no
+                            me sirve; si quiero mover algo es recalcular, o
+                            que me mande a la cuarta etapa".
+
+                            Misma ruta que «Editar la parcela» (el asistente
+                            abre en el reparto y el pozo está a un paso), así
+                            que la coordenada se guarda por el camino de
+                            siempre y no por uno propio de esta pantalla. */}
+                        {resumenEquipo && !moviendoEquipo && irAlPasoDelPozo && (
                             <button
                                 type="button"
                                 className="chip-mapa chip-mapa--aviso"
-                                onClick={() => setMoviendoEquipo(true)}
+                                onClick={irAlPasoDelPozo}
                             >
                                 {/* "Posición supuesta" no lo entendía nadie,
                                     y con razón: no decía QUÉ estaba
@@ -1184,7 +1259,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     cual: "se ve muy diagonal y artificial". */}
                                 {resumenEquipo.supuesto
                                     ? 'No sabemos dónde está tu pozo. Toca para marcarlo'
-                                    : 'Mover el equipo'}
+                                    : 'Mover el pozo y la bomba'}
                             </button>
                         )}
                         {/* Arrastrar por sí solo YA NO manda nada — solo

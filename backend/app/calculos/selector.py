@@ -602,6 +602,12 @@ def equipo_que_cumple(
     potencia_fv_kwp: float,
     carga_requerida_m: float,
     caudal_requerido_m3h: float = 0.0,
+    # De dónde salieron los metros de tubería que se usaron en la CDT
+    # ('marcado' | 'medido' | 'supuesto' | 'respaldo'). Se recibe en vez de
+    # deducirse aquí porque lo decide `brain.py` al armar la hidráulica, y
+    # de él depende si esta función publica además la lectura SIN BOMBA
+    # (ver `sin_bomba` más abajo).
+    origen_longitud_conduccion: str | None = None,
     profundidad_pozo_m: float = 0.0,
     costo_montaje_por_panel_mxn: float = 0.0,
     conduccion: dict | None = None,
@@ -739,11 +745,50 @@ def equipo_que_cumple(
                     "controlador_id": c.get("id"),
                 })
 
+    # ── La lectura SIN BOMBA, cuando el pozo no está marcado ────────────
+    #
+    # Saltarse «Marca tu pozo» es válido —es un paso opcional—, pero
+    # entonces los metros de conducción salen de un respaldo fijo de 24 m
+    # (`LONGITUD_TUBERIA_DEFECTO`) que no es el terreno de nadie. Ese número
+    # entra en la pérdida de carga y por tanto ELIGE LA BOMBA.
+    #
+    # Se publican las dos lecturas juntas en vez de elegir una:
+    #
+    #   · La de arriba, con la distancia estándar, completa y con bomba.
+    #   · Esta, sin bomba ni su costo, que es lo que de verdad se puede
+    #     afirmar sin saber dónde está el pozo.
+    #
+    # Enseñar solo la primera hace pasar por medido un supuesto; enseñar
+    # solo la segunda deja la propuesta coja. Con las dos, quien lee sabe
+    # qué parte depende de un dato que todavía no dio — y el documento las
+    # imprime lado a lado.
+    #
+    # `None` cuando el pozo SÍ está marcado: ahí no hay dos lecturas, hay
+    # una y es la buena.
+    sin_bomba = None
+    if origen_longitud_conduccion == "respaldo":
+        cumplen_sin = {k: v for k, v in cumplen.items() if k != "bombas"}
+        sin_bomba = {
+            "cumplen": cumplen_sin,
+            "costo_estimado": estimar_costo(cumplen_sin, metodos_en_uso=metodos_en_uso),
+            "porque": "El pozo no está marcado, así que no se sabe cuánta "
+                      "tubería hay ni cuánta presión pierde el agua en el "
+                      "camino. Todo lo demás no depende de eso.",
+        }
+        sin_bomba["costo_total_mxn"] = sin_bomba["costo_estimado"]["total_mxn"]
+        # Colgada además DENTRO de `costo_estimado`: el generador del PDF
+        # recibe ese diccionario suelto, no la propuesta entera, y sin esto
+        # no tendría de dónde sacarla. Con guion bajo para que se lea como
+        # lo que es: un acompañante del costo, no una categoría más.
+        costo_estimado["_sin_bomba"] = sin_bomba
+
     return {
         "avisos": avisos,
         "requisitos": _requisitos(contexto, arreglos),
         "cumplen": cumplen,
         "costo_estimado": costo_estimado,
+        # La segunda lectura, o `None` si el pozo está marcado. Ver arriba.
+        "sin_bomba": sin_bomba,
         # A precio normal, no al de la tienda más barata. Va junto y no en
         # lugar del otro: son dos respuestas a dos preguntas distintas, y
         # enseñar solo una de las dos es lo que hacía que el estimado se

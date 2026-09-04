@@ -159,21 +159,69 @@ export function onCambioParcelasTrazadas(cb) {
 
 /** Trae la lista real del backend — se llama al entrar a Mis Parcelas
  * (MiParcelasPage.jsx) y de nuevo tras guardar/borrar, para no llevar
- * cache propia desincronizada del servidor. */
-export async function recargarParcelasTrazadas() {
-    cargando = true;
-    avisar();
+ * cache propia desincronizada del servidor.
+ *
+ * `silencioso`: no enciende el `cargando` global mientras trae la lista.
+ * MiParcelasPage.jsx voltea TODA su lista (tarjetas, y con ellas cualquier
+ * `MecateDetalleModal` abierto dentro de una tarjeta) a un esqueleto
+ * mientras `cargando` es cierto — perfecto para la carga de verdad al
+ * entrar, pero un desastre para un guardado suelto DESDE DENTRO del
+ * detalle de una parcela que ya se está mirando: cada edición (mover el
+ * equipo, cambiar un método de riego, lo que sea) volvía a poner
+ * `cargando`, la lista entera se sustituía por el esqueleto, el modal
+ * (hijo de una tarjeta que acababa de desmontarse) se cerraba de golpe, y
+ * al terminar la carga todo volvía a aparecer — el modal incluido, como si
+ * se hubiera vuelto a abrir solo. Reportado tal cual: "por cada cosa que
+ * guardo... a cada rato se cierra o se abre y cierra". Silencioso trae el
+ * dato igual de fresco (`parcelas`/`avisar()` corren igual al final) pero
+ * sin pasar por ese apagón intermedio.
+ */
+export async function recargarParcelasTrazadas(silencioso = false) {
+    if (!silencioso) {
+        cargando = true;
+        avisar();
+    }
     try {
         const { parcelas: lista } = await apiFetch('/api/gis/parcelas');
         parcelas = lista.map(normalizar);
     } catch {
         // Sin sesión (invitado) o sin red: se deja la lista vacía — la
         // pantalla ya tiene su propio aviso de "necesitas una cuenta" para
-        // el caso de invitado (ver MiParcelasPage.jsx).
-        parcelas = [];
+        // el caso de invitado (ver MiParcelasPage.jsx). En silencioso NO se
+        // vacía: es una revalidación de fondo, y un hipo de red no debe
+        // borrarle a alguien la parcela que tiene abierta delante.
+        if (!silencioso) parcelas = [];
     }
-    cargando = false;
+    // Solo se apaga si fue esta llamada la que lo encendió: una silenciosa
+    // que termina DESPUÉS de que otra (de verdad) ya arrancó no debe
+    // pisarle el `cargando` a esa otra a medio camino.
+    if (!silencioso) cargando = false;
     avisar();
+}
+
+/**
+ * Página de parcelas, pedida y buscada EN EL SERVIDOR — aparte de
+ * `obtenerParcelasTrazadas`/`recargarParcelasTrazadas` (que traen la lista
+ * COMPLETA y alimentan la caché compartida que usan Mi Resumen y demás
+ * pantallas para sus totales, esas sí necesitan verla entera).
+ *
+ * Antes MiParcelasPage.jsx pedía la lista completa una sola vez y su
+ * buscador filtraba en el navegador sobre lo ya descargado — funcionaba,
+ * pero cada parcela trae su trazado, celdas y propuesta completa (precios,
+ * materiales…), así que "descargar las 6 del tope del piloto para enseñar
+ * 3" era peso de sobra. Aquí se pide solo la página visible, y `q` filtra
+ * en la base de datos, no después de traer todo. Ver `?q=` en
+ * app/gis/routes.py::listar_parcelas.
+ *
+ * Devuelve `{ parcelas, meta }` — `meta` es la misma forma que ya usa
+ * `Paginador`/`paginarLocal.js` en el resto de la app (`total`, `pagina`,
+ * `por_pagina`, `paginas`).
+ */
+export async function listarParcelasPaginado({ pagina = 1, porPagina = 3, q = '' } = {}) {
+    const params = new URLSearchParams({ pagina: String(pagina), por_pagina: String(porPagina) });
+    if (q) params.set('q', q);
+    const { parcelas: lista, meta } = await apiFetch(`/api/gis/parcelas?${params}`);
+    return { parcelas: lista.map(normalizar), meta };
 }
 
 /** Guarda una parcela nueva (POST) y refresca la lista. */
@@ -187,13 +235,18 @@ export async function guardarParcelaTrazada(datos) {
 }
 
 /** Actualiza una parcela existente (reparto de cultivo, método de riego,
- * estado, nombre) y refresca la lista. */
+ * estado, nombre) y refresca la lista.
+ *
+ * Recarga SILENCIOSA a propósito: esta es la función que llama
+ * MecateDetalleModal.jsx en cada guardado de campo suelto (mover el
+ * equipo, la tubería, el estado…) mientras el detalle sigue abierto — ver
+ * el porqué largo junto a `recargarParcelasTrazadas`. */
 export async function actualizarParcelaTrazada(id, datos) {
     const respuesta = await apiFetch(`/api/gis/parcelas/${id}`, {
         method: 'PATCH',
         body: JSON.stringify(datos),
     });
-    await recargarParcelasTrazadas();
+    await recargarParcelasTrazadas(true);
     // La parcela con lo que el backend tenga que CONTAR encima. Devolver
     // solo `parcela` perdía `trazo_cambio` y `mecates_perdidos`, que son
     // justo lo que hay que avisar al redimensionar: sin ellos, el

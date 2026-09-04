@@ -190,18 +190,50 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
     // instalación al ponerla en marcha o al buscar una fuga. Los mecates
     // pegados entre sí comparten número porque son un solo bloque de riego.
     const bloqueDeCelda = {};
-    const pendientes = [...bloques];
+    // Mancha (objeto de `bloques`) -> su número. Aparte de `bloqueDeCelda`
+    // porque varios mecates comparten mancha y hay que darles el MISMO.
+    const numeroDeMancha = new Map();
+    // ── A CADA MECATE, no al borde del bloque ────────────────────────────
+    //
+    // Los destinos son las CELDAS sembradas una por una, no las manchas
+    // fundidas. Antes se enganchaba la mancha entera y se daba por hecho el
+    // trabajo al TOCARLA: con la siembra continua —que es el caso normal—
+    // salía un solo destino, la tubería llegaba a la orilla y ahí acababa.
+    // Nunca se veía un ramal ir de un mecate a otro porque nunca hacía
+    // falta, y los metros salían cortísimos (47 m para una parcela entera).
+    //
+    // Físicamente eso no riega nada: tocar la esquina de la siembra no lleva
+    // agua a los mecates del fondo. Hace falta la línea de distribución, y
+    // es la que se traza ahora.
+    //
+    // Prim hace el resto solo: cada mecate se cuelga de lo MÁS CERCANO que
+    // ya esté tendido, que casi siempre es el mecate de al lado y no la
+    // bomba. De ahí salen los ramales de mecate a mecate.
+    //
+    // Los bloques (`bloqueDeCelda`) siguen existiendo, pero ya solo para
+    // NOMBRAR grupos en pantalla, no para decidir por dónde va el tubo.
+    const pendientes = conCultivo.map((c) => ({
+        nodos: nodosDe.get(c.clave), celdas: [c.clave],
+    }));
     while (pendientes.length) {
         let mejor = null;
         for (let i = 0; i < pendientes.length; i++) {
             const r = caminoMasCorto(tendido, pendientes[i].nodos);
             if (r && (!mejor || r.d < mejor.d)) mejor = { ...r, i };
         }
-        if (!mejor) break; // bloques inalcanzables: se dejan fuera
-        const bloque = pendientes.splice(mejor.i, 1)[0];
-        const numero = Object.keys(bloqueDeCelda).length
-            ? Math.max(...Object.values(bloqueDeCelda)) + 1 : 1;
-        for (const clv of bloque.celdas) bloqueDeCelda[clv] = numero;
+        if (!mejor) break; // mecates inalcanzables: se dejan fuera
+        const celdaDestino = pendientes.splice(mejor.i, 1)[0];
+        // Qué número le toca: el de su MANCHA (mecates que se tocan), no uno
+        // por mecate. Se numeran por orden de llegada del agua, que es como
+        // se recorre una instalación al ponerla en marcha.
+        const suClave = celdaDestino.celdas[0];
+        const mancha = bloques.find((b) => b.celdas.includes(suClave));
+        let numero = mancha ? numeroDeMancha.get(mancha) : undefined;
+        if (numero === undefined) {
+            numero = numeroDeMancha.size + 1;
+            if (mancha) numeroDeMancha.set(mancha, numero);
+        }
+        for (const clv of celdaDestino.celdas) bloqueDeCelda[clv] = numero;
         if (mejor.ruta.length >= 2) {
             const recto = enderezar(mejor.ruta.map(desdeClave));
             tramos.push(recto);

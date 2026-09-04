@@ -54,6 +54,7 @@ import { mapaEstaAbierto, onCambioMapaAbierto } from '../utils/mapaAbierto';
 import { ROLES } from '../pages/data/perfil.data';
 import { useAuth } from '../context/AuthContext';
 import AcercaDeModal from './AcercaDeModal';
+import MarcaSimdes from './MarcaSimdes';
 import DescargasRelieveModal from './DescargasRelieveModal';
 import AjustesMapaModal from './AjustesMapaModal';
 import './PreferenciasMenu.css';
@@ -597,7 +598,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                     <IonList inset>
                         <IonItem button detail lines="none" onClick={() => setAcercaAbierto(true)}>
                             <IonIcon slot="start" icon={informationCircle} color="medium" aria-hidden="true" />
-                            <IonLabel>Acerca de SIMDES</IonLabel>
+                            <IonLabel>Acerca de <MarcaSimdes /></IonLabel>
                         </IonItem>
                     </IonList>
 
@@ -614,7 +615,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                     </IonList>
 
                     <IonNote className="prefs-version">
-                        SIMDES versión <span className="mono">1.0.0</span>
+                        <MarcaSimdes /> versión <span className="mono">1.0.0</span>
                     </IonNote>
                 </div>
             </IonContent>

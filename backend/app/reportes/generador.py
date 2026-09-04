@@ -39,6 +39,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.platypus import (
+    Flowable,
     Image,
     KeepTogether,
     PageBreak,
@@ -81,6 +82,7 @@ AZUL = colors.HexColor("#235C74")        # --ion-color-primary
 TINTA = colors.HexColor("#121A1C")       # --text-strong
 GRIS = colors.HexColor("#6E7372")        # --text-muted
 GRIS_SUAVE = colors.HexColor("#FAFBF6")  # --surface-raised
+MILPA = colors.HexColor("#637F45")       # --ion-color-milpa, el verde de la hoja
 NARANJA = colors.HexColor("#9A5B12")     # --ion-color-warning, aviso de dato no confirmado
 FILO = colors.HexColor("#D2D4D0")        # --border
 
@@ -518,11 +520,65 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
     # Membrete con el logo. Va en una tabla de una fila y no como imagen suelta
     # para que el logo y el título compartan línea base y el bloque se mueva
     # como una pieza si algún día cambia el margen.
+    # ── La marca SIMDES, junto a la del CICY ────────────────────────────
+    #
+    # Faltaba: el documento llevaba el logo institucional y ninguna marca
+    # propia, así que no se veía de dónde salía. Va TIPOGRÁFICA y no como
+    # imagen porque así es la marca en la aplicación (ver
+    # components/MarcaSimdes.jsx): "SIM" en tinta y "DES" en el azul de la
+    # aplicación, el mismo `--ion-color-primary` que ya está aquí arriba
+    # como `AZUL`. Una sola definición del color en vez de un PNG que se
+    # quedaría desactualizado si la paleta cambia.
+    #
+    # A tamaño grande, a la altura del logo del CICY: es la marca del
+    # documento, no un pie de página.
+    # La HOJA de la marca, el mismo glifo que el favicon y "Acerca de"
+    # (Ionicons `leaf-outline`, viewBox 0 0 512 512). Se dibuja con el
+    # trazo original en vez de incrustar un PNG: así no hay un archivo más
+    # que mantener y escala sin pixelarse a cualquier tamaño.
+    class _Hoja(Flowable):
+        """La hojita de SIMDES, dibujada a escala."""
+
+        def __init__(self, lado):
+            super().__init__()
+            self.width = self.height = lado
+
+        def draw(self):
+            c = self.canv
+            c.saveState()
+            # El path viene en un lienzo de 512 con el eje Y hacia abajo;
+            # ReportLab lo tiene hacia arriba. Se escala y se voltea.
+            k = self.height / 512.0
+            c.translate(0, self.height)
+            c.scale(k, -k)
+            c.setStrokeColor(MILPA)
+            c.setLineWidth(34)
+            c.setLineCap(1)
+            c.setLineJoin(1)
+            pt = c.beginPath()
+            pt.moveTo(321.89, 171.42)
+            pt.curveTo(233, 114, 141, 155.22, 56, 65.22)
+            pt.curveTo(36.2, 44.22, 47.7, 300.72, 154.1, 397.92)
+            pt.curveTo(231.89, 468.92, 352, 461, 392.5, 392)
+            pt.curveTo(433, 323, 410.78, 228.83, 321.89, 171.42)
+            c.drawPath(pt)
+            pt2 = c.beginPath()
+            pt2.moveTo(173, 253)
+            pt2.curveTo(259, 334, 348, 382, 465, 400)
+            c.drawPath(pt2)
+            c.restoreState()
+
+    hoja = _Hoja(1.2 * cm)
+    marca_simdes = Paragraph(
+        f'<font size="22" color="#{TINTA.hexval()[2:]}"><b>SIM</b></font>'
+        f'<font size="22" color="#{AZUL.hexval()[2:]}"><b>DES</b></font>',
+        est["titulo"])
+    titulo_doc = Paragraph("Propuesta de sistema de riego solar", est["titulo"])
     if LOGO.exists():
         marca = Image(str(LOGO), width=2.2 * cm, height=2.2 * cm, kind="proportional")
         hist.append(Table(
-            [[marca, Paragraph("Propuesta de sistema de riego solar", est["titulo"])]],
-            colWidths=[2.6 * cm, ANCHO_UTIL - 2.6 * cm],
+            [[marca, hoja, marca_simdes, titulo_doc]],
+            colWidths=[2.2 * cm, 1.3 * cm, 3.6 * cm, ANCHO_UTIL - 7.1 * cm],
             style=TableStyle([
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("LEFTPADDING", (0, 0), (0, 0), 0),
@@ -531,7 +587,14 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
             ]),
         ))
     else:
-        hist.append(Paragraph("Propuesta de sistema de riego solar", est["titulo"]))
+        hist.append(Table(
+            [[hoja, marca_simdes, titulo_doc]],
+            colWidths=[1.3 * cm, 3.6 * cm, ANCHO_UTIL - 4.9 * cm],
+            style=TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (0, 0), 0),
+            ]),
+        ))
     # ── DE QUÉ ESCENARIO ES ESTE DOCUMENTO ──────────────────────────────
     #
     # Se puede pedir el documento del escenario prudente y el del optimista
@@ -943,6 +1006,39 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
                 + ", ".join(str(f).lower() for f in faltan)
                 + ". Ese gasto existe y no está sumado arriba, así que el "
                   "total se queda corto.", est["nota"]))
+
+        # ── Las DOS lecturas, cuando no se marcó el pozo ────────────────
+        #
+        # Sin pozo marcado, los metros de tubería salen de un respaldo fijo
+        # de 24 m que no es el terreno de nadie. Ese número entra en la
+        # pérdida de carga y por tanto ELIGE LA BOMBA — y la bomba y lo que
+        # cuelga de ella son la parte más cara del sistema.
+        #
+        # Se imprimen las dos y no una: la de arriba, completa, sirve para
+        # hacerse una idea del gasto total; esta dice cuánto de ese gasto
+        # descansa en un supuesto. Enseñar solo la primera haría pasar por
+        # medido algo que no lo es; enseñar solo la segunda dejaría la
+        # propuesta coja. Ver `sin_bomba` en calculos/selector.py.
+        sin_bomba = (costo_estimado or {}).get("_sin_bomba")
+        if sin_bomba and sin_bomba.get("costo_total_mxn") is not None:
+            total_con = costo_estimado.get("total_mxn") or 0
+            total_sin = sin_bomba["costo_total_mxn"]
+            hist.append(Paragraph("Qué parte de este costo depende del pozo",
+                                  est["subtitulo"]))
+            hist.append(Paragraph(sin_bomba.get("porque", ""), est["cuerpo"]))
+            hist.append(_tabla([
+                ["Lectura", "Costo estimado"],
+                ["Con una distancia estándar de tubería (24 m), con bomba",
+                 _mxn(total_con)],
+                ["Sin bomba: solo lo que no depende del pozo",
+                 _mxn(total_sin)],
+                ["Diferencia: lo que descansa en ese supuesto",
+                 _mxn(total_con - total_sin)],
+            ], [11, 5.5], {1: "RIGHT"}))
+            hist.append(Paragraph(
+                "Al marcar el pozo en el mapa, la distancia se mide sobre el "
+                "terreno y la bomba se elige con ese dato en vez de con el "
+                "supuesto.", est["nota"]))
     else:
         hist.append(_tabla([
             ["Concepto", "Monto"],
@@ -1134,6 +1230,18 @@ def escribir(proyecto, contenido: bytes) -> tuple[Path, str]:
     """
     DIRECTORIO.mkdir(parents=True, exist_ok=True)
     sello = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    ruta = DIRECTORIO / f"propuesta-{proyecto.uuid}-{sello}.pdf"
+    # Con QUÉ SUPUESTOS, en el propio nombre del archivo. Se puede pedir el
+    # documento prudente y el optimista de la misma parcela, y descargados
+    # los dos quedaban como `propuesta-<uuid>-<fecha>.pdf` y
+    # `propuesta-<uuid>-<otra fecha>.pdf`: dos archivos que solo se
+    # distinguen por la hora. Hay que abrirlos para saber cuál es cuál, y en
+    # una carpeta de descargas eso no se hace.
+    #
+    # En palabras y no con la clave interna ('neutro'/'estudio'), que no
+    # dicen nada fuera del código.
+    cual = {"neutro": "prudente", "estudio": "optimista"}.get(
+        getattr(proyecto, "escenario", None) or "neutro", "")
+    sufijo = f"-{cual}" if cual else ""
+    ruta = DIRECTORIO / f"propuesta{sufijo}-{proyecto.uuid}-{sello}.pdf"
     ruta.write_bytes(contenido)
     return ruta, hashlib.sha256(contenido).hexdigest()

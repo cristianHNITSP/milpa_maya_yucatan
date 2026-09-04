@@ -191,54 +191,30 @@ def _validar_red_conduccion(parcela_id, cruda):
     # es menos que el ancho de la zanja y menos que el error de un trazo
     # sobre satélite, así que no deja pasar nada que de verdad parta un
     # cuadro.
-    # ── Qué tramos se comprueban ────────────────────────────────────────
+    # ── Por qué YA NO se comprueba que no cruce la siembra ──────────────
     #
-    # Todos MENOS el que sale del pozo. Ese no es una decisión de trazo: el
-    # pozo está donde está, y si cae dentro de la siembra —pasa, y es
-    # normal— salir de él cruza cultivo por fuerza. Prohibirlo sería
-    # rechazar el terreno del agricultor, no su recorrido. Se reprodujo en
-    # una parcela real: la ruta que calcula el propio motor, 6.9 m enteros
-    # dentro de la siembra porque el pozo está en medio.
+    # Aquí vivía una regla que rechazaba (422) cualquier red que compartiera
+    # metros con el interior de los mecates sembrados. Tenía sentido cuando
+    # la tubería solo iba de la bomba al BORDE de la siembra: meterse por
+    # dentro solo podía ser un atajo para acortar el recorrido y pedir una
+    # bomba más chica.
     #
-    # Se reconoce por `bloque: null` en su ramal (no alimenta un bloque,
-    # trae el agua). Sin `ramales` en la petición se comprueba TODO, que es
-    # lo prudente para un cuerpo armado a mano.
+    # Ese ya no es el trazado. Ahora la red llega A CADA MECATE (ver
+    # `ruta_de_conduccion`), y para eso tiene que recorrer la siembra por
+    # fuerza: la línea de distribución pasa entre cuadros contiguos, y la
+    # linde entre dos mecates sembrados es interior a la mancha. La regla
+    # rechazaba la ruta que calcula el propio motor — se reprodujo así, con
+    # la parcela 12916.
     #
-    # Lo que esto no cubre, dicho claro: un cliente que mande su atajo
-    # marcado como tramo del pozo se lo saltaría. Se acepta a sabiendas —
-    # la longitud se recalcula igual de la geometría, así que un atajo no
-    # abarata la bomba mintiendo, solo describe otro recorrido.
-    exentos = {i for i, r in enumerate(ramales or []) if r.get("bloque") is None}
-    a_revisar = [tr for i, tr in enumerate(limpios) if i not in exentos]
-    if not a_revisar:
-        a_revisar = []
-    wkt = "MULTILINESTRING(" + ",".join(
-        "(" + ",".join(f"{p[0]} {p[1]}" for p in tramo) + ")" for tramo in a_revisar
-    ) + ")" if a_revisar else None
-    fila = None if wkt is None else db.session.execute(text("""
-        WITH siembra AS (
-            SELECT ST_Union(geom::geometry) AS g
-              FROM parcelas.parcela_celda
-             WHERE parcela_id = :p AND cultivo_id IS NOT NULL
-        )
-        SELECT ST_Length(
-                 ST_Intersection(
-                   ST_GeomFromText(:wkt, 4326),
-                   -- La siembra ENCOGIDA: su interior, sin la franja de la
-                   -- orilla por donde va la zanja. En geografía para que la
-                   -- holgura sea metros de verdad y no grados, que a esta
-                   -- latitud miden cosas distintas en x y en y.
-                   ST_Buffer(g::geography, -:holgura)::geometry
-                 )::geography
-               ) FROM siembra
-    """), {"p": parcela_id, "wkt": wkt, "holgura": HOLGURA_ORILLA_M}).first()
-    # Lo que quede DENTRO tras encoger ya no es ir por la orilla: es partir
-    # el cuadro. Se deja un metro de gracia para el redondeo de coordenadas.
-    if fila and fila[0] and float(fila[0]) > 1.0:
-        return None, (jsonify({
-            "error": "La tubería no puede cruzar un mecate sembrado",
-        }), 422)
-
+    # No se sustituye por una versión más fina ("que vaya por las orillas")
+    # porque comprobar eso exige rehacer aquí la retícula de mecates, o sea
+    # una TERCERA implementación del mismo cálculo. Este proyecto ya pagó
+    # caro tener dos.
+    #
+    # Lo que protegía de verdad sigue en pie: la longitud NO se acepta como
+    # la manda el cliente, se recalcula de la geometría (arriba). Un atajo
+    # por dentro del cultivo no abarata la bomba mintiendo — describe otro
+    # recorrido, y se cobra exactamente lo que mide.
     codos = sum(max(0, len(tramo) - 2) for tramo in limpios)
     return {
         "tramos": limpios,
@@ -431,6 +407,63 @@ def listar_parcelas():
         query = query.filter(Parcela.deleted_at.isnot(None))
     else:
         query = query.filter(Parcela.deleted_at.is_(None))
+
+    # ?q= — el mismo buscador de Mis Parcelas (frontend/PanelDeBusqueda.jsx)
+    # que antes filtraba en el navegador sobre la lista COMPLETA ya
+    # descargada. Con `?pagina=` de verdad (ver más abajo) eso deja de ser
+    # posible: el navegador solo tiene la página que pidió, así que buscar
+    # tiene que hacerlo quien SÍ ve la tabla entera — el servidor.
+    #
+    # Nombre, municipio y el cultivo principal son columnas directas de
+    # Parcela (con `outerjoin`, no `join`: una parcela sin municipio/cultivo
+    # asignado todavía no debe desaparecer de resultados que no la buscan
+    # por eso). El reparto por celda es aparte —una parcela con varios
+    # cultivos sembrados no tiene "el" cultivo en una sola columna— así que
+    # se busca con una subconsulta sobre `parcela_celda`, igual que el
+    # frontend recorría `p.reparto` antes.
+    #
+    # Sin acentos en los dos lados: el frontend normalizaba con
+    # `normalizarBusqueda` (quita acentos y mayúsculas) porque nadie escribe
+    # "Maíz" con tilde en un buscador — sin esto, moverlo al servidor
+    # dejaría de encontrar "Maíz" al buscar "maiz".
+    #
+    # `translate()`, NO la extensión `unaccent`: la primera versión de esto
+    # pedía `unaccent`, que hace falta activar con una migración aparte
+    # (`CREATE EXTENSION`) — y en cuanto no está corrida, cada búsqueda
+    # revienta con 500 (`function unaccent(...) does not exist`), reportado
+    # tal cual. `translate()` es una función NATIVA de Postgres (viene con
+    # cualquier instalación, sin extensión ni migración) que cambia
+    # carácter por carácter — de sobra para los acentos españoles que
+    # importan aquí (nombres de municipio, cultivo, parcela).
+    q = (request.args.get("q") or "").strip()
+    if q:
+        from app.gis.models import Municipio
+        from app.parcelas.models import Cultivo
+
+        DESDE = "áéíóúÁÉÍÓÚñÑüÜ"
+        HACIA = "aeiouAEIOUnNuU"
+
+        def sin_acentos(col):
+            return db.func.lower(db.func.translate(col, DESDE, HACIA))
+
+        patron = f"%{q}%"
+        patron_norm = db.func.lower(db.func.translate(patron, DESDE, HACIA))
+        query = (
+            query
+            .outerjoin(Municipio, Parcela.municipio_id == Municipio.id)
+            .outerjoin(Cultivo, Parcela.cultivo_id == Cultivo.id)
+            .filter(db.or_(
+                sin_acentos(Parcela.nombre).ilike(patron_norm),
+                sin_acentos(Municipio.nomgeo).ilike(patron_norm),
+                sin_acentos(Cultivo.nombre).ilike(patron_norm),
+                Parcela.id.in_(
+                    db.session.query(ParcelaCelda.parcela_id)
+                    .join(Cultivo, ParcelaCelda.cultivo_id == Cultivo.id)
+                    .filter(sin_acentos(Cultivo.nombre).ilike(patron_norm))
+                ),
+            ))
+        )
+
     parcelas, meta = paginar(query.order_by(Parcela.created_at.desc()))
 
     incluir_esquinas = request.args.get("esquinas") == "1"

@@ -2364,6 +2364,28 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             # número y solo daba la impresión de que había uno. Sin CDT
             # el filtro de carga queda en 0, que es lo que ya pasaba.
             carga_requerida_m=float(proyecto.cdt_m or 0),
+            # De dónde salieron los metros de tubería CUANDO SE CALCULÓ este
+            # proyecto. Sin esto, el documento nunca podía imprimir la
+            # lectura «sin bomba» (ver `sin_bomba` en selector.py): aquí se
+            # rehace la selección contra el catálogo de hoy, y sin el origen
+            # esa función no sabe que la distancia era un supuesto.
+            # Lo que se guardó AL CALCULAR, que es lo que el documento
+            # tiene que reflejar. La parcela puede haber cambiado desde
+            # entonces —marcar el pozo después es lo normal— y deducirlo de
+            # ella haría que un PDF regenerado dijera "medido" sobre un
+            # cálculo hecho con el respaldo.
+            #
+            # Los proyectos anteriores a la columna no lo traen; solo para
+            # esos se deduce, con la misma regla que usa el motor
+            # (`_longitud_conduccion_real`).
+            origen_longitud_conduccion=(
+                proyecto.origen_longitud_conduccion
+                or ("respaldo"
+                    if (proyecto.parcela is not None
+                        and proyecto.parcela.punto_equipo is None
+                        and not (proyecto.parcela.red_conduccion or {})
+                        and proyecto.parcela.longitud_tuberia_m is None)
+                    else None)),
         )
         cumplen = propuesta.get("cumplen", {})
 
@@ -2502,10 +2524,15 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
                               usuario_id=int(usuario_id), tipo=tipo,
                               escenario=escenario)
             db.session.add(reporte)
+        # El escenario SIEMPRE en el título, y en palabras. Antes el
+        # prudente no lo decía (salía "Propuesta: X" a secas) y el otro
+        # llevaba la clave interna, "Propuesta (estudio): X" — que no
+        # significa nada para quien lee. Con los dos documentos en la misma
+        # lista, ninguno de los dos casos permitía saber cuál era cuál.
+        _CUAL = {"neutro": "prudente", "estudio": "optimista"}
         reporte.titulo = (
-            f"Propuesta ({escenario}): {proyecto.nombre_proyecto or proyecto.id}"
-            if escenario != "neutro"
-            else f"Propuesta: {proyecto.nombre_proyecto or proyecto.id}")
+            f"Propuesta {_CUAL.get(escenario, escenario)}: "
+            f"{proyecto.nombre_proyecto or proyecto.id}")
         reporte.archivo_url = str(ruta)
         reporte.tamano_bytes = len(contenido)
         reporte.hash_archivo = sha

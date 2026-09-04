@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
-import { IonSpinner, IonFab, IonFabButton, IonButton, IonIcon, useIonToast, useIonActionSheet, useIonViewWillEnter } from '@ionic/react';
+import { IonSpinner, IonFab, IonFabButton, IonButton, IonIcon, useIonToast, useIonActionSheet, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
 import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline, moveOutline, syncOutline } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
@@ -173,13 +173,26 @@ const MapPage = () => {
     useEffect(() => { reiniciarProgreso(); reiniciarAvisosCapaCaida(); }, []);
     // El gesto de borde de PreferenciasMenu.jsx (deslizar/mantener pulsado
     // para abrir el panel) vive fuera de esta pantalla y no tiene forma de
-    // saber si el mapa está montado — ver utils/mapaAbierto.js. Marcado al
-    // entrar y SIEMPRE desmarcado al salir (la limpieza del efecto corre
-    // aunque se desmonte por error/navegación, no solo en el camino feliz).
-    useEffect(() => {
-        marcarMapaAbierto('map-page');
-        return () => marcarMapaCerrado('map-page');
-    }, []);
+    // saber si el mapa está montado — ver utils/mapaAbierto.js.
+    //
+    // NO con un `useEffect([])` de montaje/desmontaje: como ya explica el
+    // comentario de `useIonViewWillEnter` más abajo, con IonTabs esta
+    // página se monta UNA VEZ y se queda montada (solo se oculta) al
+    // cambiar de pestaña — el cleanup de un efecto `[]` nunca vuelve a
+    // correr, así que "entrar al mapa y luego ir a otra sección" marcaba
+    // `mapaAbierto` y JAMÁS lo desmarcaba: el gesto quedaba apagado en
+    // el resto de la app para siempre. Reportado tal cual: "si entro en
+    // el mapa y luego voy a otra sección desaparece [el gesto]". Los
+    // ganchos de ciclo de vida de Ionic sí se disparan en cada cambio de
+    // pestaña, entrando y saliendo — ver `mecate-detalle` en
+    // MecateDetalleModal.jsx, que por depender de `isOpen` (un toggle de
+    // verdad, no un montaje) nunca tuvo este problema.
+    useIonViewWillEnter(() => marcarMapaAbierto('map-page'));
+    useIonViewWillLeave(() => marcarMapaCerrado('map-page'));
+    // Red de seguridad: si esta página SÍ llega a desmontarse de verdad
+    // (fuera de IonTabs, o un remonte por `key` en algún flujo futuro), que
+    // no se quede la marca puesta para siempre.
+    useEffect(() => () => marcarMapaCerrado('map-page'), []);
     const [terrainReady, setTerrainReady] = useState(false);
     // El motivo por el que este navegador no puede dibujar mapas, si es el
     // caso. Lo dice MapView (`onSinMapa`).

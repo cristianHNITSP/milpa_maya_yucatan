@@ -17,6 +17,7 @@ import {
     personOutline,
 } from 'ionicons/icons';
 import LqBtn from '../components/ui/LqBtn';
+import MarcaSimdes from '../components/MarcaSimdes';
 import { useAuth } from '../context/AuthContext';
 import logoCicy from '../assets/logo-cicy.png';
 import './LoginPage.css';
@@ -116,7 +117,7 @@ const LoginPage = ({ onRegistro }) => {
                                 src={logoCicy}
                                 alt="Centro de Investigación Científica de Yucatán"
                             />
-                            <h1 className="login__titulo">SIMDES</h1>
+                            <h1 className="login__titulo"><MarcaSimdes /></h1>
                             <IonText>
                                 <p className="login__sub">
                                     Dimensiona tu sistema de riego solar

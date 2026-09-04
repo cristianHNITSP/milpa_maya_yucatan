@@ -697,6 +697,9 @@ def dimensionar_proyecto(
         carga_requerida_m=cdt,
         caudal_requerido_m3h=res_critico["caudal_m3_h"],
         profundidad_pozo_m=profundidad_pozo_m,
+        # Para que la propuesta pueda publicar la lectura SIN BOMBA cuando
+        # los metros de tubería salieron del respaldo fijo y no del terreno.
+        origen_longitud_conduccion=origen_longitud_conduccion,
         # El costo de montaje por módulo entra en el costo del ARREGLO de
         # cada panel: ocho paneles chicos salen más caros que cinco grandes
         # aunque el chico cueste menos por watt, y la comparación tiene que

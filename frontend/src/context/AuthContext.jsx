@@ -58,7 +58,13 @@ function eraInvitado() {
 }
 
 export const AuthProvider = ({ children }) => {
-    const [sesion, setSesion] = useState(() => (eraInvitado() ? { tipo: 'invitado' } : null));
+    // `puedeDimensionar: true` de entrada al restaurar: la marca local dice
+    // que hubo sesión de invitado, y el efecto de abajo la confirma o la
+    // renueva en el acto. Arrancar en `false` hacía parpadear el muro de
+    // "Necesitas una cuenta" en Mis Parcelas durante esa ida y vuelta, en
+    // una sesión que casi siempre sigue viva.
+    const [sesion, setSesion] = useState(
+        () => (eraInvitado() ? { tipo: 'invitado', puedeDimensionar: true } : null));
     // Si ya se restauró como invitado no hay nada que preguntarle al
     // servidor — arranca "no cargando" de una. Si no, sigue sin saberse si
     // hay sesión hasta que /api/auth/me conteste (ver el efecto de abajo).
@@ -91,10 +97,56 @@ export const AuthProvider = ({ children }) => {
     }, [sesion]);
 
     useEffect(() => {
-        // El invitado ya quedó resuelto en el estado inicial de arriba —
-        // nada que hacer aquí, y sobre todo, no llamar a /api/auth/me: no
-        // tiene cookie que validar.
-        if (sesion?.tipo === 'invitado') return undefined;
+        // ── El invitado TAMBIÉN se valida al volver ─────────────────────
+        //
+        // Aquí ponía "no llamar a /api/auth/me: no tiene cookie que
+        // validar". Eso era cierto del invitado viejo, que era una marca en
+        // `localStorage` y nada más. El de ahora tiene sesión de verdad
+        // (`POST /api/auth/invitado`, con cookie de acceso y de refresco), y
+        // no validarla dejaba dos averías:
+        //
+        //   · Al reabrir la aplicación, la marca local decía "eres
+        //     invitado" mientras la cookie podía estar muerta. Todo se veía
+        //     bien hasta que algo tocaba la API y contestaba "sin
+        //     credenciales", sin explicación y sin salida: ni siquiera
+        //     cerraba sesión para poder pedir otra. Había que salir a mano.
+        //   · Y `puedeDimensionar` no se guarda en `localStorage`, así que
+        //     tras recargar volvía a `false` aunque la sesión siguiera viva:
+        //     el muro de "Necesitas una cuenta" reaparecía sin motivo.
+        //
+        // Con `/api/auth/me` se resuelven las dos: si contesta, la sesión
+        // vive (apiFetch ya intenta el refresco por su cuenta antes de
+        // rendirse) y se recupera el perfil; si no, se pide una sesión de
+        // invitado NUEVA en el acto, que es lo que la persona iba a tener
+        // que hacer a mano.
+        if (sesion?.tipo === 'invitado') {
+            let vivo = true;
+            apiFetch('/api/auth/me')
+                .then(({ user }) => {
+                    if (vivo) setSesion({ tipo: 'invitado', perfil: user, puedeDimensionar: true });
+                })
+                .catch(() => {
+                    // Caducó de verdad (el refresco tampoco valió). Se abre
+                    // otra sin preguntar: quedarse en una sesión muerta no
+                    // le sirve a nadie. Lo que había quedado a nombre del
+                    // invitado anterior no se recupera — es temporal por
+                    // diseño, y por eso se le ofrece crear cuenta al
+                    // terminar de calcular.
+                    if (!vivo) return undefined;
+                    return apiFetch('/api/auth/invitado', { method: 'POST' })
+                        .then(({ user }) => {
+                            if (vivo) setSesion({ tipo: 'invitado', perfil: user, puedeDimensionar: true });
+                        })
+                        .catch(() => {
+                            // Sin servicio de invitados: modo mirar, dicho
+                            // con `puedeDimensionar: false` para que las
+                            // pantallas no ofrezcan lo que no funciona.
+                            if (vivo) setSesion({ tipo: 'invitado', perfil: null, puedeDimensionar: false });
+                        });
+                })
+                .finally(() => { if (vivo) setCargandoSesion(false); });
+            return () => { vivo = false; };
+        }
 
         let vigente = true;
         apiFetch('/api/auth/me')
