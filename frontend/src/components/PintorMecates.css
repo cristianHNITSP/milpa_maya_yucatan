@@ -692,8 +692,20 @@ html.ios .pintor__control--expandir {
 
    No se quitan los controles de verdad: siguen registrados en el mapa y
    vuelven a verse al devolver el lienzo. */
+/* La esquina de abajo a la izquierda YA NO se esconde. Aquí viven ahora los
+   controles de capa (foto, relieve, ciudad 3D, capas de datos), separados de
+   los de cámara, que están enfrente — ver `esquinaDeCapas` en MapView.jsx.
+   Estaba oculta de cuando esta esquina no llevaba nada, y dejarla así habría
+   hecho desaparecer media columna sin que nada lo dijera; es exactamente lo
+   que ya pasó una vez con `bottom-right`. */
 .pintor__mapa .maplibregl-ctrl-bottom-left {
-    display: none;
+    margin-inline-start: var(--map-gutter, 0.5rem);
+    margin-bottom: var(--map-gutter, 0.5rem);
+}
+
+.pintor__mapa .maplibregl-ctrl-bottom-right {
+    margin-inline-end: var(--map-gutter, 0.5rem);
+    margin-bottom: var(--map-gutter, 0.5rem);
 }
 
 /* ── Enfrentados y a la misma altura ─────────────────────────────────────────

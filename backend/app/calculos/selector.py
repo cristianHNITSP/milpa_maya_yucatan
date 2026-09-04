@@ -678,7 +678,14 @@ def equipo_que_cumple(
         "estructura": (estructura or {}).get("cumplen") or [],
     }
 
+    # Las DOS cifras, lado a lado. `costo_estimado` sigue siendo la de
+    # siempre (comprando en la tienda más barata de cada producto) para no
+    # mover de golpe lo que ya está guardado y lo que suman las
+    # estadísticas del panel; `costo_tipico` es la misma cuenta a precio
+    # normal. Que se vean juntas es lo honesto: la primera es un piso, no
+    # un promedio, y sola se lee como si fuera lo que cuesta.
     costo_estimado = estimar_costo(cumplen)
+    costo_tipico = estimar_costo(cumplen, tipico=True)
 
     avisos = []
     if not opciones_panel:
@@ -725,6 +732,11 @@ def equipo_que_cumple(
         "requisitos": _requisitos(contexto, arreglos),
         "cumplen": cumplen,
         "costo_estimado": costo_estimado,
+        # A precio normal, no al de la tienda más barata. Va junto y no en
+        # lugar del otro: son dos respuestas a dos preguntas distintas, y
+        # enseñar solo una de las dos es lo que hacía que el estimado se
+        # leyera como más certero de lo que es.
+        "costo_tipico": costo_tipico,
         # El cálculo de la estructura ENTERO, no sólo su lista de productos.
         # `cumplen["estructura"]` son los perfiles; esto trae además los
         # metros de riel, de dónde salen y su costo, que es lo que el
@@ -807,27 +819,51 @@ _NOMBRE_CATEGORIA = {
 }
 
 
-def _precio_para_estimar(producto: dict, categoria: str):
+def _precio_para_estimar(producto: dict, categoria: str, *, tipico: bool = False):
     """El precio con el que este producto entra en la estadística.
 
-    `precio_referencia_mxn` y no `precio_mxn`: el primero es el más barato
-    de las tiendas donde consta el producto, que es lo que de verdad se
-    pagaría, y es además el que ya enseña la pantalla. Usar uno para
-    calcular y otro para mostrar es como se llega a un documento que se
-    contradice a sí mismo.
+    Dos lecturas, y las dos legítimas:
+
+      · `tipico=False` → `precio_referencia_mxn`, el más barato de las
+        tiendas donde consta. Responde a "¿cuánto me costaría buscando
+        bien?" y es el que ya enseña la pantalla del catálogo.
+      · `tipico=True`  → `precio_tipico_mxn`, la MEDIANA de sus tiendas.
+        Responde a "¿cuánto cuesta esto normalmente?".
+
+    Existen las dos porque calcular solo con la primera sesga el total
+    hacia abajo de forma sistemática: se tomaba el mínimo de cada producto
+    y luego la mediana ENTRE productos, o sea un mínimo por debajo de una
+    mediana. El resultado se presenta con mediana, MAD y detección de
+    atípicos —parece robusto— y arrancaba de un dato que no lo es.
+
+    Las categorías que se compran por cantidad (tubería, aspersores, goteo,
+    estructura) traen su propio `costo_total_mxn` ya calculado para lo que
+    hace falta, y ahí no hay tiendas que promediar: la misma cifra sirve
+    para las dos lecturas.
     """
     clave = _PRECIO_DE_CATEGORIA.get(categoria)
     if clave:
         return producto.get(clave)
+    if tipico:
+        valor = producto.get("precio_tipico_mxn")
+        if valor is not None:
+            return valor
     valor = producto.get("precio_referencia_mxn")
     return valor if valor is not None else producto.get("precio_mxn")
 
 
-def estimar_costo(cumplen: dict) -> dict:
-    """El costo del sistema a partir de lo que cumple, categoría a categoría."""
+def estimar_costo(cumplen: dict, *, tipico: bool = False) -> dict:
+    """El costo del sistema a partir de lo que cumple, categoría a categoría.
+
+    `tipico` elige con qué precio de cada producto se hace la cuenta (ver
+    `_precio_para_estimar`). La estadística de arriba —mediana de la
+    categoría y suma de medianas— es la misma en los dos casos: lo único
+    que cambia es de dónde sale el precio de cada producto.
+    """
     resumenes = []
     for categoria, productos in cumplen.items():
-        precios = [_precio_para_estimar(p, categoria) for p in (productos or [])]
+        precios = [_precio_para_estimar(p, categoria, tipico=tipico)
+                   for p in (productos or [])]
         resumen = estimacion.resumen(
             precios, etiqueta=_NOMBRE_CATEGORIA.get(categoria, categoria))
         # La CLAVE además de la etiqueta. La pantalla tiene que poder poner

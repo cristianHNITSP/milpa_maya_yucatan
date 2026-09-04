@@ -195,14 +195,45 @@ export const AuthProvider = ({ children }) => {
         setSesion((s) => (s?.tipo === 'usuario' ? { ...s, perfil: user } : s));
     }, []);
 
-    const entrarComoInvitado = useCallback(() => {
+    /**
+     * Entrar sin cuenta.
+     *
+     * Ahora pide una sesión de verdad al backend
+     * (`POST /api/auth/invitado`): una fila de usuario con rol `invitado`,
+     * para que quien entra así pueda TRAZAR SU PARCELA Y DIMENSIONARLA, que
+     * es lo que vino a hacer. Antes esto era una marca en `localStorage` y
+     * nada más: el invitado podía mirar el mapa y se topaba con un muro en
+     * cuanto intentaba algo, porque sin sesión no hay `usuario_id` del que
+     * colgar una parcela.
+     *
+     * Lo que sigue sin poder hacer es GUARDAR (el backend contesta 409 con
+     * `necesita_cuenta`, ver `rechazo_de_invitado`). Su trabajo no se
+     * pierde: al registrarse, esa misma fila se convierte en la cuenta.
+     *
+     * Si la petición falla se cae al modo de antes —mirar y navegar— en vez
+     * de dejar a alguien fuera de la aplicación por no poder abrirle una
+     * sesión temporal. `puedeDimensionar` dice cuál de los dos es, para que
+     * la pantalla no ofrezca lo que en ese momento no funciona.
+     */
+    const entrarComoInvitado = useCallback(async () => {
+        let perfil = null;
+        let puedeDimensionar = false;
+        try {
+            const datos = await apiFetch('/api/auth/invitado', { method: 'POST' });
+            perfil = datos?.user ?? null;
+            puedeDimensionar = true;
+        } catch {
+            // El servicio de invitados no está disponible: se sigue en modo
+            // mirar, que es lo que esta pantalla hacía hasta ahora.
+        }
         try {
             localStorage.setItem(CLAVE_INVITADO, '1');
         } catch {
             // Sin storage persistente el modo invitado no sobrevive un
             // refresco, pero sigue sirviendo para esta sesión de pestaña.
         }
-        setSesion({ tipo: 'invitado' });
+        setSesion({ tipo: 'invitado', perfil, puedeDimensionar });
+        return puedeDimensionar;
     }, []);
 
     const cerrarSesion = useCallback(() => {

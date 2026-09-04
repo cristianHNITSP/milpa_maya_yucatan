@@ -378,9 +378,38 @@ def calcular_agregados(meses: int = MESES_TENDENCIA) -> dict:
     # no 0, y el panel pintaría "null kWp" en una instalación recién
     # estrenada — que es justo cuando peor sienta.
     kpis = {
-        "usuarios": _uno("SELECT COUNT(*) FROM usuario WHERE deleted_at IS NULL"),
+        # Cuentas de VERDAD: sin los invitados. Mezclarlos inflaría la
+        # cifra de usuarios con gente que solo probó una vez y nunca dejó
+        # un correo — y ese número es el que se enseña como "cuánta gente
+        # usa esto".
+        "usuarios": _uno(
+            "SELECT COUNT(*) FROM usuario WHERE deleted_at IS NULL AND NOT es_invitado"
+        ),
         "usuarios_activos": _uno(
-            "SELECT COUNT(*) FROM usuario WHERE deleted_at IS NULL AND activo"
+            "SELECT COUNT(*) FROM usuario "
+            "WHERE deleted_at IS NULL AND activo AND NOT es_invitado"
+        ),
+        # ── Quién dimensionó SIN CUENTA ─────────────────────────────────
+        #
+        # El alcance real del sistema no son solo sus cuentas: mucha gente
+        # entra, calcula su parcela y se va sin registrarse. Ese número no
+        # se veía en ninguna parte y es de lo más útil que puede decir el
+        # panel sobre si esto le sirve a alguien.
+        #
+        # Se cuentan también los CADUCADOS (`activo = false`) y no solo los
+        # vivos: dimensionaron igual, y el día que la rutina nocturna los
+        # desactive esta cifra no debe bajar sola. Ver `caducar_invitados`
+        # en tasks.py, y por eso mismo se desactivan en vez de borrarse.
+        "invitados": _uno(
+            "SELECT COUNT(*) FROM usuario WHERE deleted_at IS NULL AND es_invitado"
+        ),
+        # Los que empezaron sin cuenta y acabaron creándola. Es la medida de
+        # si el flujo de invitado sirve para algo o solo regala cálculos:
+        # `adjudicado_en` solo se pone al convertir una fila de invitado en
+        # cuenta (auth/routes.py::register).
+        "invitados_registrados": _uno(
+            "SELECT COUNT(*) FROM usuario "
+            "WHERE deleted_at IS NULL AND adjudicado_en IS NOT NULL"
         ),
         "parcelas": _uno("SELECT COUNT(*) FROM parcelas.parcela WHERE deleted_at IS NULL"),
         "proyectos": _uno(

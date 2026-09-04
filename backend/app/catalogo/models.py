@@ -975,6 +975,21 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
     # pesos" en vez de un número falso. Convertirlo aquí con un tipo de
     # cambio de hoy sería inventar un dato que nadie fijó y que además
     # cambiaría cada día sin que el catálogo se hubiera tocado.
+    def _mediana_precios(valores, propio):
+        """La mediana de los precios de tienda, o el propio si no hay.
+
+        Mismo respaldo que `precio_referencia_mxn`: un producto que solo
+        tiene precio de catálogo (sin tienda enlazada) sigue valiendo lo que
+        dice el catálogo, no `None`.
+        """
+        xs = sorted(float(v) for v in valores if v is not None)
+        if not xs:
+            return float(propio) if propio is not None else None
+        mitad = len(xs) // 2
+        if len(xs) % 2:
+            return float(xs[mitad])
+        return float((xs[mitad - 1] + xs[mitad]) / 2)
+
     def _en_pesos(e) -> bool:
         if e.precio_mxn is None:
             return False
@@ -1013,6 +1028,21 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
             float(precio_propio) if precio_propio is not None else None
         ),
         "precio_max_mxn": float(caro) if caro is not None else None,
+        # El precio TÍPICO de este producto: la mediana de sus tiendas.
+        #
+        # Existe junto al de referencia (el más barato) porque son dos
+        # preguntas distintas y las dos son legítimas: "¿cuánto me costaría
+        # buscando bien?" y "¿cuánto cuesta esto normalmente?". El estimado
+        # del sistema se calcula con las DOS y las enseña lado a lado, en
+        # pantalla y en el documento.
+        #
+        # Sin esta, todo el costo salía del mínimo de cada producto y luego
+        # se hacía la mediana entre productos. Mezclar un mínimo abajo con
+        # una mediana arriba sesga el total hacia abajo de forma
+        # sistemática, y encima lo hace en un número que se presenta con
+        # mediana, MAD y detección de atípicos: parece robusto y arranca de
+        # un dato que no lo es.
+        "precio_tipico_mxn": _mediana_precios(precios, precio_propio),
         # Cuánto se ahorra eligiendo el más barato en vez del más caro —
         # 0 (o None) si solo hay una tienda con precio, que es cuando no
         # hay nada que comparar.

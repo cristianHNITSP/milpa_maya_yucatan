@@ -24,7 +24,7 @@ from sqlalchemy import text
 from app import db
 from app.calculos.models import ProyectoDimensionamiento
 from app.common.audit import log_accion
-from app.common.decorators import NIVEL_INVESTIGADOR
+from app.common.decorators import NIVEL_INVESTIGADOR, es_invitado
 from app.common.paginacion import paginar
 from app.common.masivo import ErrorFila, ejecutar_masivo, ids_del_cuerpo
 from app.reportes.models import Reporte
@@ -152,6 +152,19 @@ def listar():
     )
     if not _es_investigador():
         consulta = consulta.filter(Reporte.usuario_id == get_jwt_identity())
+    # ── Los de un invitado no salen en SU lista ─────────────────────────
+    #
+    # Quien dimensiona sin cuenta puede DESCARGAR su propuesta (la generó
+    # con su terreno y es suya), pero no tiene un archivo de documentos al
+    # que volver: eso es lo que se le dice que hace falta una cuenta para
+    # tener, y una lista con su documento dentro lo contradiría con hechos.
+    #
+    # Aquí y no en la interfaz porque es la API la que decide qué existe.
+    # El técnico SÍ los ve (`_es_investigador` sale antes de este filtro):
+    # es quien da soporte, y la decisión fue que el documento de un
+    # invitado se revise desde el panel.
+    if es_invitado():
+        consulta = consulta.filter(db.false())
     proyecto_id = request.args.get("proyecto_id", type=int)
     if proyecto_id:
         consulta = consulta.filter(Reporte.proyecto_id == proyecto_id)

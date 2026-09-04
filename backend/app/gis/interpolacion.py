@@ -28,6 +28,21 @@ NOMBRES_MES = {
 
 # ── Algoritmo IDW ────────────────────────────────────────────────────────────
 
+# Hasta dónde se puede estirar una estación antes de que deje de hablar del
+# sitio que se pregunta. Los municipios de Yucatán tienen sus centroides a
+# unos 20-40 km unos de otros, así que a 60 km todavía hay dos o tres
+# vecinos con algo que decir; más allá, el promedio ya no describe esa
+# parcela, describe el estado entero.
+#
+# Sin este tope, IDW NUNCA se rendía: pedía los 6 municipios más cercanos
+# sin condición de distancia, de modo que un punto en medio del Pacífico
+# recibía un promedio ponderado de Yucatán y el motor lo dimensionaba tan
+# tranquilo, con su bomba y su costo. Un dato de más de 60 km no es un
+# respaldo prudente, es una cifra que nadie midió aquí — y de estas salen
+# los litros y la bomba. Se prefiere fallar.
+MAX_DISTANCIA_INTERPOLACION_M = 60_000.0
+
+
 def _idw(puntos: list[tuple[float, float]], poder: int = 2) -> float | None:
     """
     Inverse Distance Weighting.
@@ -37,7 +52,9 @@ def _idw(puntos: list[tuple[float, float]], poder: int = 2) -> float | None:
         poder: exponente de distancia (2 = estándar)
 
     Returns:
-        Valor interpolado o None si la lista está vacía.
+        Valor interpolado, o None si no hay ningún punto lo bastante cerca
+        (ver `MAX_DISTANCIA_INTERPOLACION_M`) — quien llama lo convierte en
+        un aviso de "no podemos calcular aquí", nunca en un número.
     """
     if not puntos:
         return None
@@ -45,6 +62,9 @@ def _idw(puntos: list[tuple[float, float]], poder: int = 2) -> float | None:
     for v, d in puntos:
         if d < 1.0:
             return round(v, 4)
+    puntos = [(v, d) for v, d in puntos if d <= MAX_DISTANCIA_INTERPOLACION_M]
+    if not puntos:
+        return None
     pesos = [1.0 / (d ** poder) for _, d in puntos]
     total = sum(pesos)
     valor = sum(v * w for (v, _), w in zip(puntos, pesos)) / total

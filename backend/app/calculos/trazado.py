@@ -872,10 +872,20 @@ def ruta_de_conduccion(parcela) -> dict | None:
             break  # bloques inalcanzables por la retícula: se dejan fuera
         ruta, d, i = mejor
         pendientes.pop(i)
-        tendido.update(ruta)
-        largo_total += d
         if len(ruta) >= 2:
-            tramos.append(enderezar([a_grados(n) for n in ruta]))
+            recto = enderezar([a_grados(n) for n in ruta])
+            tramos.append(recto)
+            # Al `tendido` solo los nodos que SOBREVIVEN a enderezar, no
+            # toda la ruta de Dijkstra. Meterla entera dejaba disponibles
+            # como enganche vértices que `enderezar` acababa de tirar del
+            # dibujo, y el siguiente ramal arrancaba de un punto que no
+            # estaba sobre ninguna línea pintada: se veía un tramo suelto
+            # flotando en medio de un cuadrante (reportado con captura,
+            # "se corta en un cuadrante"). La red ha de ser conexa en lo
+            # que se DIBUJA, que es lo que se va a zanjar.
+            tendido.update(nodo(p) for p in recto)
+        else:
+            tendido.update(ruta)
 
     # El arranque: de la bomba (y del punto de entrada, si venía de fuera)
     # hasta donde engancha con la retícula.
@@ -886,13 +896,19 @@ def ruta_de_conduccion(parcela) -> dict | None:
                       (p[1] - limpio[-1][1]) * m_lat) > 0.05:
             limpio.append(p)
     if len(limpio) >= 2:
-        largo_total += sum(
-            math.hypot((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
-            for a, b in zip(limpio, limpio[1:]))
         tramos.insert(0, limpio)
 
     if not tramos:
         return None
+
+    # El largo se mide sobre la geometría FINAL, ya enderezada — no sobre la
+    # distancia que devolvió Dijkstra. Tensar la cuerda acorta el recorrido,
+    # así que sumar lo de antes cobraría metros de tubería que ya no se
+    # tienden. Es el mismo desfase dibujo/cálculo que costó encontrar con la
+    # medida en escuadra: la cifra sale de lo que se dibuja, siempre.
+    largo_total = sum(
+        math.hypot((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
+        for tramo in tramos for a, b in zip(tramo, tramo[1:]))
     return {"tramos": tramos,
             "longitud_m": round(largo_total, 2),
             "bloques": len(bloques)}
@@ -1348,3 +1364,83 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
 
     return {"type": "FeatureCollection", "features": features,
             "origen_punto": origen_punto}
+
+
+# La cabecera del pozo: las piezas que lleva cualquier instalación, vaya la
+# tubería derecha o dé diez vueltas. Son las mismas que traen los tres
+# `AccesoriosPreset` sin excepción (ver `parcelas.accesorios_preset`), que es
+# de donde salen: no se deducen del dibujo porque no dependen de él.
+_CABECERA_POZO = {"check": 1, "filtro_malla": 1, "valvula_compuerta": 1}
+
+# Cuánto tiene que doblar un vértice para contar como pieza. Por debajo de
+# 20° la tubería se acomoda sola en la zanja: cobrar un codo ahí sería
+# inventar una compra. Y el corte entre 45 y 90 va por la mitad (67.5°),
+# que es lo que se hace al elegir la pieza en la ferretería.
+_GRADOS_MINIMOS_CODO = 20.0
+_GRADOS_CORTE_45_90 = 67.5
+
+
+def accesorios_de_red(red: dict | None) -> dict | None:
+    """Las piezas que pide el tendido REALMENTE dibujado.
+
+    Mientras no se marcaba el pozo, los accesorios salían de un preset que
+    el agricultor elegía en sus propios términos ("derecho", "con una
+    vuelta", "con varias vueltas"). Eso está bien cuando no hay dibujo, y
+    sigue siendo el respaldo. Pero cuando SÍ lo hay, contar las vueltas de
+    una lista de tres opciones teniendo la geometría exacta delante es
+    tirar el dato: cada codo suma su factor K a la pérdida de carga, y de
+    ahí sale la bomba que se propone y se compra.
+
+    Se cuenta de la geometría GUARDADA y no del número que manda la
+    interfaz. La interfaz ya reporta sus `codos`, pero ese número es un
+    dato de cliente y este entra al cálculo hidráulico: mismo criterio que
+    la longitud, que también se recalcula al validar
+    (`_validar_red_conduccion` en gis/routes.py).
+
+    Devuelve `{clave: cantidad}` como los presets, o `None` si no hay red.
+    """
+    if not isinstance(red, dict):
+        return None
+    tramos = red.get("tramos")
+    if not isinstance(tramos, list) or not tramos:
+        return None
+
+    piezas = dict(_CABECERA_POZO)
+    codos_90 = 0
+    codos_45 = 0
+    for tramo in tramos:
+        if not isinstance(tramo, list) or len(tramo) < 3:
+            continue
+        # Coordenadas geográficas: a esta latitud un grado de longitud mide
+        # bastante menos que uno de latitud, y medir el ángulo sin corregir
+        # eso convertiría un codo recto en uno de 60°. Basta el coseno de la
+        # latitud, que en una parcela es constante.
+        cos_lat = math.cos(math.radians(tramo[0][1])) or 1.0
+        plano = [(p[0] * cos_lat, p[1]) for p in tramo]
+        for antes, vertice, despues in zip(plano, plano[1:], plano[2:]):
+            ax, ay = vertice[0] - antes[0], vertice[1] - antes[1]
+            bx, by = despues[0] - vertice[0], despues[1] - vertice[1]
+            na = math.hypot(ax, ay)
+            nb = math.hypot(bx, by)
+            if na == 0 or nb == 0:
+                continue
+            # El ángulo que DOBLA, no el que forman: 0° es seguir derecho.
+            coseno = max(-1.0, min(1.0, (ax * bx + ay * by) / (na * nb)))
+            giro = math.degrees(math.acos(coseno))
+            if giro < _GRADOS_MINIMOS_CODO:
+                continue
+            if giro < _GRADOS_CORTE_45_90:
+                codos_45 += 1
+            else:
+                codos_90 += 1
+    if codos_90:
+        piezas["codo_90"] = codos_90
+    if codos_45:
+        piezas["codo_45"] = codos_45
+
+    # Una te por cada ramal que se desprende del tronco. El primer tramo
+    # trae el agua del pozo y no es una derivación; los demás sí, y cada
+    # uno necesita una te donde se separa. Con un solo tramo queda la te de
+    # la cabecera, que es la que traen todos los presets.
+    piezas["te"] = max(1, len(tramos) - 1)
+    return piezas

@@ -10,7 +10,8 @@ import {
     locateOutline, checkmarkCircleOutline, warningOutline, closeCircleOutline,
     navigateOutline, appsOutline, waterOutline, sunnyOutline, gitCommitOutline,
 } from 'ionicons/icons';
-import { pointInFeature } from '../utils/geo';
+import { pointInFeature, pointInRing } from '../utils/geo';
+import { redDeConduccion } from '../utils/redConduccion';
 import { mapaVivo } from '../utils/mapaVivo';
 import { clasificarPunto, impideMarcar } from '../utils/aguaEnMapa';
 import yucatanFrontera from '../pages/data/yucatan-frontera.json';
@@ -156,39 +157,6 @@ const direccionEquipo = (vertices, punto, orientacionGrados) => {
     return norma < 0.01 ? [0, 1] : [cerca.px / norma, cerca.py / norma];
 };
 
-const rutaDeConduccion = (vertices, celdas, origen, angulo, punto) => {
-    // A dónde va el agua: al mecate SEMBRADO más cercano, no a la linde del
-    // polígono. Es el mismo criterio que `ruta_de_conduccion` en el backend
-    // —y de ahí sale la cifra que de verdad entra al cálculo—; esto es solo
-    // el anticipo para poder decidir dónde poner el pozo viendo su costo.
-    //
-    // La ruta real va por las ORILLAS de los mecates (Dijkstra sobre la
-    // retícula, backend). Aquí se enseña el tramo recto hasta el cuadro
-    // sembrado más próximo: basta para entender la consecuencia y no
-    // duplica el algoritmo — el número firme lo pone el motor al calcular.
-    if (!origen || !vertices || vertices.length < 3) return null;
-    const sembrados = Object.entries(celdas ?? {})
-        .filter(([, cultivo]) => cultivo && cultivo !== SIN_USAR)
-        .map(([clave]) => clave);
-    if (sembrados.length === 0) return null;
-
-    const porClave = new Map(celdasMecate(vertices, origen, angulo).map((c) => [c.clave, c]));
-    const [lng, lat] = punto;
-    const mLat = metrosPorGradoLat(lat);
-    const mLng = metrosPorGradoLng(lat);
-
-    let mejor = null;
-    for (const clave of sembrados) {
-        const celda = porClave.get(clave);
-        if (!celda) continue;
-        for (const [vlng, vlat] of celda.esquinas) {
-            const d = Math.hypot((vlng - lng) * mLng, (vlat - lat) * mLat);
-            if (!mejor || d < mejor.d) mejor = { d, destino: [vlng, vlat] };
-        }
-    }
-    return mejor ? { metros: Math.round(mejor.d), destino: mejor.destino } : null;
-};
-
 // Los ocho rumbos, en grados desde el norte y sentido horario — misma
 // convención que `orientacion_equipo_grados` en el backend
 // (`trazado.py::sprites_equipo`). Un solo glifo (`navigateOutline`, la
@@ -316,6 +284,13 @@ const CuadriculaPozo = ({
     // `quiebro` en trazado.py — es la orientación del eje la que estaba
     // suelta, no la geometría).
     orientacionEquipo = null, onCambiarOrientacion,
+    // Se avisa cada vez que cambia el TENDIDO calculado, para que quien
+    // monta este paso lo mande al guardar. No es un adorno del mapa: de
+    // esos metros sale la pérdida de carga, y el backend guarda ESTA
+    // geometría (validándola, `_validar_red_conduccion` en gis/routes.py)
+    // en vez de recalcular otra suya que podría no coincidir con lo que el
+    // agricultor vio dibujado.
+    onRedConduccion,
     // Vienen de una propuesta YA calculada (edición posterior). En el alta
     // no existen todavía — ver limitación conocida arriba.
     numPaneles = null, anchoPanelM = null,
@@ -440,11 +415,49 @@ const CuadriculaPozo = ({
     // Cuánta tubería pide el pozo donde está ahora. Geometría pura: no
     // depende de la cámara, así que se calcula una vez por punto/rumbo y no
     // en cada cuadro del canvas.
-    const conduccion = useMemo(
-        () => (puntoEquipo ? rutaDeConduccion(vertices, celdas, origen, angulo, puntoEquipo) : null),
-        [vertices, celdas, origen, angulo, puntoEquipo],
-    );
-    const tuberiaM = conduccion?.metros ?? null;
+    // La RED completa: todos los bloques sembrados, enganchados al ramal más
+    // cercano y con las rectas tensadas. Es geometría pura —no depende de la
+    // cámara— así que se calcula una vez por pozo/reparto, no por cuadro.
+    // Ver `utils/redConduccion.js` y su gemelo `trazado.py::ruta_de_conduccion`.
+    const conduccion = useMemo(() => {
+        if (!puntoEquipo || !celdasParcela.length) return null;
+        const sembradas = new Set(Object.entries(celdas ?? {})
+            .filter(([, cultivo]) => cultivo && cultivo !== SIN_USAR)
+            .map(([clave]) => clave));
+        // Con la bomba FUERA del trazo, la red arranca por el punto del
+        // perímetro más cercano; dentro, engancha directo con la retícula.
+        const fuera = !pointInRing(puntoEquipo[0], puntoEquipo[1], vertices);
+        const cerca = fuera ? bordeMasCercano(vertices, puntoEquipo) : null;
+        return redDeConduccion({
+            celdas: celdasParcela,
+            sembradas,
+            pozo: puntoEquipo,
+            entrada: cerca?.lngLat ?? null,
+        });
+    }, [celdasParcela, celdas, puntoEquipo, vertices]);
+    const tuberiaM = conduccion?.longitudM ?? null;
+
+    // Hacia arriba en cuanto cambia, con la forma que espera el backend
+    // (`red_conduccion`: tramos en [lng, lat], metros y codos). En efecto y
+    // no dentro del `useMemo`: avisar al padre es un efecto secundario, y
+    // hacerlo durante el render dispara un aviso de React por actualizar
+    // otro componente mientras este se pinta.
+    useEffect(() => {
+        if (!onRedConduccion) return;
+        onRedConduccion(conduccion ? {
+            tramos: conduccion.tramos,
+            // Cuánto mide cada ramal y a qué bloque alimenta, y qué número
+            // lleva cada mecate. Se guardan para que el mapa, el documento
+            // y una revisión en campo hablen de los mismos bloques; el
+            // backend recalcula las longitudes de la geometría antes de
+            // aceptarlas.
+            ramales: conduccion.ramales,
+            bloque_de_celda: conduccion.bloqueDeCelda,
+            longitud_m: conduccion.longitudM,
+            codos: conduccion.codos,
+            bloques: conduccion.bloques,
+        } : null);
+    }, [conduccion, onRedConduccion]);
 
     const resumenRiego = useMemo(() => {
         const metodos = obtenerCatalogos().metodosRiego;
@@ -805,34 +818,82 @@ const CuadriculaPozo = ({
                         ctx.setLineDash([]);
                     }
 
-                    // ── La TUBERÍA, en escuadra hasta el borde del trazo ──
+                    // ── La RED de tubería, ramal por ramal ──────────
                     //
-                    // Pedido explícito: "las tuberías deberían ir directo
-                    // por el camino más corto conectado a los mecates, no
-                    // en forma diagonal sino que sea geométrico con 90
-                    // grados". Es el MISMO recorrido que dibuja el motor al
-                    // dimensionar (`trazado.py`, la `tuberia` que arma con
-                    // `quiebro`): se avanza recto y se gira en escuadra,
-                    // como se abre una zanja de verdad.
-                    // El destino es el MECATE sembrado más cercano (ver
-                    // `rutaDeConduccion`), no la linde: el agua va al
-                    // cultivo. Y el trazo va en escuadra, como la zanja.
+                    // Ya no es una recta al mecate más cercano: es la red
+                    // completa que calcula `redDeConduccion` —todos los
+                    // bloques sembrados, cada uno colgado del ramal ya
+                    // tendido más cerca, con las rectas tensadas—. Se
+                    // dibuja tal cual: lo que se ve es lo que se guarda y
+                    // lo que dimensiona la bomba.
+                    const rotulosRed = [];
                     if (conduccion) {
-                        const dx = (conduccion.destino[0] - lngP) * mLng;
-                        const dy = (conduccion.destino[1] - latP) * mLat;
-                        const aEnt = dx * ux + dy * uy;
-                        const bEnt = dx * vx + dy * vy;
-                        const codo = punto(aEnt, 0);
-                        const fin = punto(aEnt, bEnt);
-                        if ([codo, fin].every(finito)) {
+                        conduccion.tramos.forEach((tramo, i) => {
+                            const enPantalla = tramo.map((c) => mapa.project(c));
+                            if (!enPantalla.every(finito)) return;
                             conHalo(() => {
                                 ctx.beginPath();
-                                ctx.moveTo(bomba.x, bomba.y);
-                                ctx.lineTo(codo.x, codo.y);
-                                ctx.lineTo(fin.x, fin.y);
+                                ctx.moveTo(enPantalla[0].x, enPantalla[0].y);
+                                for (const q of enPantalla.slice(1)) ctx.lineTo(q.x, q.y);
                                 ctx.stroke();
                             });
-                        }
+
+                            // ── Por dónde va el agua ──────────────────
+                            //
+                            // Reportado mirando el mapa: "hay veces que no
+                            // se entiende dónde entra y dónde sale, el
+                            // flujo del agua sería bueno indicarlo". Una
+                            // línea sin sentido obliga a deducirlo por la
+                            // posición de la bomba, y con varios ramales
+                            // que se cruzan eso ya no se puede. Las puntas
+                            // van EN el trazo, no al lado, para que se lean
+                            // como parte de la tubería y no como otra capa.
+                            //
+                            // Los vértices ya vienen en el sentido de la
+                            // corriente: la búsqueda de camino sale de lo
+                            // ya tendido y llega al bloque, nunca al revés.
+                            const PASO_FLECHA_PX = 46;
+                            let sobra = PASO_FLECHA_PX / 2;
+                            for (let s = 0; s < enPantalla.length - 1; s++) {
+                                const a = enPantalla[s];
+                                const b = enPantalla[s + 1];
+                                const largo = Math.hypot(b.x - a.x, b.y - a.y);
+                                if (largo < 1) continue;
+                                const ux = (b.x - a.x) / largo;
+                                const uy = (b.y - a.y) / largo;
+                                for (let d = sobra; d < largo; d += PASO_FLECHA_PX) {
+                                    const px = a.x + ux * d;
+                                    const py = a.y + uy * d;
+                                    conHalo(() => {
+                                        ctx.beginPath();
+                                        ctx.moveTo(px - ux * 5 - uy * 4, py - uy * 5 + ux * 4);
+                                        ctx.lineTo(px, py);
+                                        ctx.lineTo(px - ux * 5 + uy * 4, py - uy * 5 - ux * 4);
+                                        ctx.stroke();
+                                    });
+                                }
+                                sobra = ((sobra - largo) % PASO_FLECHA_PX + PASO_FLECHA_PX)
+                                    % PASO_FLECHA_PX;
+                            }
+
+                            // Cuánto mide ESTE ramal. Antes solo se decía el
+                            // total debajo del mapa, que es la suma de todo
+                            // y no dice cuánta tubería pide cada destino
+                            // (reportado: "no dice cuántas medidas hay
+                            // dentro del área, solo el total abajo"). En el
+                            // punto medio del ramal, que es donde hay sitio.
+                            const ramal = conduccion.ramales?.[i];
+                            if (ramal) {
+                                const medio = enPantalla[Math.floor(enPantalla.length / 2)];
+                                rotulosRed.push({
+                                    texto: ramal.bloque
+                                        ? `${ramal.longitud_m} m al bloque ${ramal.bloque}`
+                                        : `${ramal.longitud_m} m desde el pozo`,
+                                    x: medio.x,
+                                    y: medio.y - 14,
+                                });
+                            }
+                        });
                     }
 
                     // El tramo pozo → paneles, punteado: no es zanja, es la
@@ -878,6 +939,41 @@ const CuadriculaPozo = ({
                     };
                     etiqueta('Aquí la bomba', bomba.x, bomba.y - 22);
                     etiqueta('Aquí los paneles', centro.x, centro.y);
+                    // Al final, para que ningún trazo posterior los tape.
+                    for (const r of rotulosRed) etiqueta(r.texto, r.x, r.y);
+
+                    // ── Qué bloque es cada uno ────────────────────────────
+                    //
+                    // Los mecates pegados entre sí son UN bloque de riego, y
+                    // llevan número por el orden en que les llega el agua
+                    // (ver `redConduccion.js`). Sin el rótulo, "18 m al
+                    // bloque 2" en un ramal no dice a qué parte del terreno
+                    // se refiere. El número es el mismo que se guarda con la
+                    // parcela, así que el mapa, el documento y una revisión
+                    // en campo hablan de lo mismo.
+                    const porBloque = new Map();
+                    for (const celda of celdasParcela) {
+                        const n = conduccion?.bloqueDeCelda?.[celda.clave];
+                        if (!n) continue;
+                        if (!porBloque.has(n)) porBloque.set(n, []);
+                        porBloque.get(n).push(celda);
+                    }
+                    for (const [numero, suyas] of porBloque) {
+                        // En el centro del bloque entero, no de una celda:
+                        // un bloque de seis mecates con el número en una
+                        // esquina se lee como si fuera solo de ese mecate.
+                        let sx = 0;
+                        let sy = 0;
+                        let n = 0;
+                        for (const celda of suyas) {
+                            for (const esquina of celda.esquinas) {
+                                const q = mapa.project(esquina);
+                                if (!finito(q)) continue;
+                                sx += q.x; sy += q.y; n += 1;
+                            }
+                        }
+                        if (n) etiqueta(`Bloque ${numero}`, sx / n, sy / n);
+                    }
                 }
             }
         };
@@ -889,7 +985,7 @@ const CuadriculaPozo = ({
             mapa.off('move', redibujar);
             window.removeEventListener('resize', redibujar);
         };
-    }, [mapa, puntoEquipo, orientacionEquipo, vertices, conduccion]);
+    }, [mapa, puntoEquipo, orientacionEquipo, vertices, conduccion, celdasParcela]);
 
     // ── Colocar / mover el punto ──────────────────────────────────────────
     const evaluarYFijar = (lng, lat, { confirmado = false } = {}) => {
@@ -936,15 +1032,32 @@ const CuadriculaPozo = ({
         // Lejos del trazo: no bloquea, solo avisa. La distancia real la
         // recalcula el backend al guardar (`_longitud_conduccion_real`) y
         // ya entra en la selección de bomba.
-        const distMinima = Math.min(...vertices.map(
-            (v) => distanciaM([lng, lat], v)));
+        //
+        // Al BORDE, no al vértice más cercano. Medir contra las esquinas
+        // daba un número que la propia regla del mapa desmiente: con lados
+        // de 188 m, un pozo pegado a la orilla queda a 50 m del terreno y a
+        // 95 m de la esquina, y el aviso cantaba los 95 (reportado con
+        // captura: "dice que está lejos a 95 m pero al pasar la regla veo
+        // que son 55"). `bordeMasCercano` proyecta perpendicularmente sobre
+        // cada lado, que es por donde de verdad entra la tubería — y es la
+        // misma función que ya usa el dibujo, así que ahora el aviso y la
+        // línea roja hablan del mismo metro.
+        const alBorde = bordeMasCercano(vertices, [lng, lat]);
+        const distMinima = alBorde ? alBorde.distanciaM : Math.min(
+            ...vertices.map((v) => distanciaM([lng, lat], v)));
         let avisoDistancia = null;
         if (distMinima > RADIO_AVISO_LEJOS_M) {
             avisoDistancia = {
                 tono: 'warning',
-                texto: `Está a unos ${Math.round(distMinima)} m de tu parcela. `
-                    + 'Puede hacer falta una bomba de más potencia para llegar '
-                    + 'hasta ahí.',
+                // Se dice DE QUÉ está lejos y cuánta tubería son en total,
+                // que es el número que de verdad decide la bomba: los
+                // metros hasta la orilla son solo el principio del camino,
+                // y quedarse en ellos hacía pensar que el gasto era ese.
+                texto: `El pozo está a unos ${Math.round(distMinima)} m de la `
+                    + 'orilla más cercana de tu parcela. El agua todavía tiene '
+                    + 'que llegar desde ahí hasta cada mecate sembrado: '
+                    + 'mira los metros de tubería, que son los que deciden '
+                    + 'la bomba.',
             };
         }
 

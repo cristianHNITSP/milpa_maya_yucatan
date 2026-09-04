@@ -294,6 +294,19 @@ class Parcela(db.Model):
     # en el asistente), para que el bloque quede alineado con el mapa que
     # el agricultor está mirando.
     orientacion_equipo_grados = db.Column(db.Numeric(5, 1), nullable=True)
+    # ── El tendido de la conducción, tal como lo trazó la interfaz ───────
+    #
+    # `{"tramos": [[[lng, lat], ...], ...], "longitud_m", "codos", "bloques"}`.
+    # Lo calcula el paso "Marca tu pozo" mientras se arrastra el marcador
+    # (utils/redConduccion.js) porque esperar al servidor en cada movimiento
+    # no da esa respuesta; aquí se guarda para que el motor dimensione con EL
+    # MISMO tendido que el agricultor vio, no con uno recalculado que podría
+    # diferir en unos metros y cambiar la bomba.
+    #
+    # NO se acepta a ciegas: `gis/routes.py` comprueba la forma, que el largo
+    # declarado cuadre con la geometría y que ningún tramo cruce un mecate
+    # sembrado. Ver `_validar_red_conduccion` allí.
+    red_conduccion = db.Column(JSONB, nullable=True)
     area_m2 = db.Column(db.Numeric(12, 2), nullable=True)
     perimetro_m = db.Column(db.Numeric(10, 2), nullable=True)
     # 'borrador': parcela trazada, sin ProyectoDimensionamiento todavía —
@@ -422,6 +435,7 @@ class Parcela(db.Model):
             "perimetro_m": float(self.perimetro_m) if self.perimetro_m else None,
             "estado_parcela": self.estado_parcela,
             "rejilla_meta": self.rejilla_meta,
+            "red_conduccion": self.red_conduccion,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
         }

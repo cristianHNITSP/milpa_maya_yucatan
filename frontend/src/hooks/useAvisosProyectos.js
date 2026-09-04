@@ -35,12 +35,22 @@ export function useAvisosProyectos() {
     const hayCuenta = sesion?.tipo === 'usuario';
     const [datos, setDatos] = useState({ sinVer: 0, proyectos: [] });
 
+    // Devuelve el arreglo recién traído (mismo patrón que `cargarLista` de
+    // useAvisosReportes.js): quien llama y necesita el dato FRESCO ya, no el
+    // que quedó en el cierre de antes del `await`, lo puede leer del
+    // resultado en vez de leer `datos.proyectos` justo después de llamar.
     const refrescar = useCallback(() => {
-        if (!hayCuenta) return;
-        apiFetch('/api/calculos/proyectos/sin-ver')
-            .then(({ sin_ver: n, proyectos }) =>
-                setDatos({ sinVer: n ?? 0, proyectos: proyectos || [] }))
-            .catch(() => { /* sin conteo, la campana simplemente no marca */ });
+        if (!hayCuenta) return Promise.resolve([]);
+        return apiFetch('/api/calculos/proyectos/sin-ver')
+            .then(({ sin_ver: n, proyectos }) => {
+                const lista = proyectos || [];
+                setDatos({ sinVer: n ?? 0, proyectos: lista });
+                return lista;
+            })
+            .catch(() => {
+                // sin conteo, la campana simplemente no marca
+                return [];
+            });
     }, [hayCuenta]);
 
     /** Marca los que se acaban de enseñar — por id, no «todos»: entre pedir

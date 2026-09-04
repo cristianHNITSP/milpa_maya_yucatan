@@ -251,3 +251,65 @@
         font-size: 0.8rem;
     }
 }
+
+/* ── Las dos columnas de control, y la regla ────────────────────────────
+ *
+ * El hub se parte en dos esquinas de abajo (`esquinaDeCapas` en
+ * MapView.jsx): a la izquierda lo que cambia lo que se VE, a la derecha lo
+ * que mueve la CÁMARA. Apiladas en una sola, seis celdas no caben en un
+ * mapa de 46vh sobre una pantalla apaisada: la columna crecía hacia arriba,
+ * se salía del mapa y la regla se la comía (reportado a 780×360 y 1120×325).
+ *
+ * Los márgenes NO son estética: la regla graduada ocupa una franja de 22 px
+ * pegada al borde de arriba y otra al de la izquierda. Un control ahí no se
+ * lee, y peor, tapa las cifras que dicen cuánto mide el terreno. Se aparta
+ * la franja completa más un respiro, y se declara con la misma constante
+ * que usa el lienzo para dibujarla — si cambia el grosor, cambian los dos.
+ *
+ * También se anulan los márgenes del mapa GRANDE: allí la columna derecha
+ * se sube una celda entera para dejar sitio al toggle de dosel, que aquí no
+ * existe. Heredarlo empujaba la columna fuera de un mapa que mide la mitad. */
+.cuadricula-pozo__mapa {
+    --regla-grueso: 22px;
+    --regla-respiro: 0.5rem;
+}
+
+.cuadricula-pozo__mapa .maplibregl-ctrl-bottom-left {
+    margin-inline-start: calc(var(--regla-grueso) + var(--regla-respiro));
+    margin-bottom: var(--regla-respiro);
+}
+
+.cuadricula-pozo__mapa .maplibregl-ctrl-bottom-right {
+    margin-inline-end: var(--regla-respiro);
+    margin-bottom: var(--regla-respiro);
+}
+
+/* Que NUNCA rebase el mapa por arriba, pase lo que pase.
+ *
+ * El reparto en dos columnas resuelve el caso real, pero no es una garantía:
+ * basta una pantalla más baja, o un control más, para volver al mismo sitio.
+ * El tope dice que la columna no puede pasar de la franja de la regla de
+ * arriba, y `flex-wrap` la deja abrirse en una segunda columna hacia adentro
+ * en vez de seguir creciendo hacia un borde que no existe. Antes reventaba
+ * hacia arriba en silencio; ahora, en el peor caso, se acomoda a lo ancho. */
+.cuadricula-pozo__mapa .maplibregl-ctrl-bottom-left,
+.cuadricula-pozo__mapa .maplibregl-ctrl-bottom-right {
+    display: flex;
+    flex-direction: column-reverse;
+    flex-wrap: wrap-reverse;
+    align-items: flex-end;
+    gap: 0.35rem;
+    max-height: calc(100% - var(--regla-grueso) - var(--regla-respiro) * 2);
+}
+
+.cuadricula-pozo__mapa .maplibregl-ctrl-bottom-left {
+    align-items: flex-start;
+}
+
+/* MapLibre le pone `margin: 10px` y `float: left` a cada control por su
+   cuenta; dentro de un flex sobran los dos y descuadran el `gap`. */
+.cuadricula-pozo__mapa .maplibregl-ctrl-bottom-left .maplibregl-ctrl,
+.cuadricula-pozo__mapa .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+    float: none;
+    margin: 0;
+}

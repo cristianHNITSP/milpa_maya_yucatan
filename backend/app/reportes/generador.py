@@ -494,6 +494,7 @@ _EXPLICA_ESCENARIO = {
 def construir_pdf(proyecto, resultados, candidatos: dict,
                   requisitos: dict | None = None,
                   costo_estimado: dict | None = None,
+                  costo_tipico: dict | None = None,
                   referencias: list | None = None) -> bytes:
     """Arma el documento en memoria y devuelve los bytes.
 
@@ -879,6 +880,28 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
         hist.append(_tabla(filas_costo, [4.4, 7.0, 3.8], {2: "RIGHT"},
                            filas_fuertes=[len(filas_costo) - 1]))
         hist.append(Spacer(1, 6))
+
+        # ── El mismo total, a precio normal ─────────────────────────
+        #
+        # La tabla de arriba usa, de cada equipo, el precio de su tienda
+        # MÁS BARATA. Eso es un piso, no lo que suele costar, y presentado
+        # solo se lee como lo segundo: el documento prometía menos de lo
+        # que va a pagar quien no se recorra todas las tiendas.
+        #
+        # Solo si difiere. Cuando ningún equipo tiene más de una tienda con
+        # precio, los dos números son el mismo y repetirlo confunde.
+        total_barato = costo_estimado.get("total_mxn")
+        total_tipico = (costo_tipico or {}).get("total_mxn")
+        if (total_tipico is not None and total_barato is not None
+                and round(float(total_tipico)) != round(float(total_barato))):
+            hist.append(Paragraph(
+                f"Esa cifra supone comprar en la tienda más barata de cada "
+                f"equipo. A precio normal el total sería "
+                f"<b>{_mxn(total_tipico)}</b>. La diferencia no es un error "
+                f"de la cuenta: es lo que se ahorra buscando, y depende de "
+                f"cuánto tiempo tenga usted para hacerlo.",
+                est["cuerpo"]))
+            hist.append(Spacer(1, 6))
 
         bajo = costo_estimado.get("rango_bajo_mxn")
         alto = costo_estimado.get("rango_alto_mxn")

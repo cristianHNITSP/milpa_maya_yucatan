@@ -61,6 +61,26 @@ const LoginPage = ({ onRegistro }) => {
     const [error, setError] = useState(null);
     const [enviando, setEnviando] = useState(false);
 
+    // Entrar sin cuenta ahora abre una sesión de verdad contra el backend
+    // (`POST /api/auth/invitado`), así que puede tardar y puede fallar. Si
+    // el servicio no está, se entra igual en modo mirar —lo que esta
+    // pantalla hacía hasta ahora— y se dice por qué, en vez de dejar el
+    // botón con un efecto que no se corresponde con lo que promete.
+    const pruebaSinCuenta = async () => {
+        setError(null);
+        setEnviando(true);
+        try {
+            const puedeDimensionar = await entrarComoInvitado();
+            if (!puedeDimensionar) {
+                setError('Por ahora solo puedes mirar: el servicio para '
+                    + 'calcular sin cuenta no está disponible. Inténtalo más '
+                    + 'tarde o entra con tu cuenta.');
+            }
+        } finally {
+            setEnviando(false);
+        }
+    };
+
     const enviar = async (e) => {
         e?.preventDefault();
         setError(null);
@@ -196,12 +216,20 @@ const LoginPage = ({ onRegistro }) => {
                             className="login__invitado"
                             icon={personOutline}
                             disabled={enviando}
-                            onClick={entrarComoInvitado}
+                            onClick={pruebaSinCuenta}
                             label="Entrar sin cuenta"
                         />
+                        {/* El texto dice lo que de verdad se puede hacer, que
+                            cambió: antes era mirar el mapa y nada más, y ahora
+                            se puede trazar una parcela y calcular su sistema
+                            de riego completo (POST /api/auth/invitado). Se
+                            nombra también el límite —una parcela, y guardar
+                            pide cuenta— porque enterarse al final, con el
+                            trabajo hecho, se siente a engaño. */}
                         <IonNote className="login__invitado-nota">
-                            Podrás ver el mapa y explorar la app. Para tus parcelas
-                            y tu perfil necesitas una cuenta.
+                            Puedes trazar una parcela y calcular su sistema de
+                            riego. Para guardarla y tener más de una necesitas
+                            una cuenta, y lo que hayas hecho se conserva.
                         </IonNote>
 
                         {/* Entrada al registro. Al final y en texto, no como

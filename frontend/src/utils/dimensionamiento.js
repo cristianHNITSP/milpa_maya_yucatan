@@ -267,10 +267,17 @@ export async function dimensionarParcela(parcela) {
  * explícitamente sigue guardando exactamente lo de siempre. El escenario
  * 'neutro' en sí SIEMPRE se calcula y persiste, se pida o no aquí — esto
  * solo decide para cuáles se genera PDF. */
-export function guardarProyecto(parcelaId, resultado, nombreProyecto, generarReportes) {
+export function guardarProyecto(
+    parcelaId, resultado, nombreProyecto, generarReportes, { soloDocumento = false } = {},
+) {
     const body = { parcela_id: parcelaId, resultado };
     if (nombreProyecto) body.nombre_proyecto = nombreProyecto;
     if (generarReportes?.length) body.generar_reportes = generarReportes;
+    // Quien entró sin cuenta puede DESCARGAR su propuesta pero no guardarla
+    // (el backend contesta 409 a lo segundo, ver `rechazo_de_invitado`).
+    // Con esta bandera pide lo primero: se calcula y se genera el
+    // documento, y no le queda un proyecto en ninguna lista suya.
+    if (soloDocumento) body.solo_documento = true;
     return apiFetch('/api/calculos/proyectos/guardar', {
         method: 'POST',
         body: JSON.stringify(body),
@@ -285,6 +292,11 @@ export function resultadoAPropuesta(resultado) {
     const { ingenieria, propuesta, hidraulica, comparacion, supuestos } = resultado;
     const requisitos = propuesta?.requisitos ?? {};
     const costo = propuesta?.costo_estimado ?? null;
+    // El mismo costo a precio NORMAL, no al de la tienda más barata de cada
+    // producto. Van los dos porque el primero solo es un piso: enseñado
+    // solo, se lee como lo que cuesta el sistema. Ver `estimar_costo` en
+    // selector.py y `precio_tipico_mxn` en catalogo/models.py.
+    const costoTipico = propuesta?.costo_tipico ?? null;
     return {
         deficitM3Dia: ingenieria?.demanda_max_m3_dia ?? 0,
         cdtM: hidraulica?.cdt_calculada_m ?? 0,
@@ -321,6 +333,8 @@ export function resultadoAPropuesta(resultado) {
         // es un promedio.
         costo,
         costoMxn: costo?.total_mxn ?? 0,
+        costoTipico,
+        costoTipicoMxn: costoTipico?.total_mxn ?? null,
         // Las SIETE categorías con todo lo que cumple. Eran tres: las otras
         // cuatro (tubería, aspersores, goteo, estructura) entraban en el
         // costo pero morían en el backend, así que la pantalla enseñaba un

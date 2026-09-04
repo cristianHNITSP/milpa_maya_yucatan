@@ -61,7 +61,20 @@ ESCENARIOS = ("neutro", "estudio")
 #          que el trazado guardado antes planta las piezas en otro sitio.
 #        · Se persiste `precipitacion_mm_promedio`; los proyectos viejos lo
 #          tienen en NULL y no pueden enseñarlo sin recalcular.
-VERSION_CAPACIDADES_ACTUAL = 3
+#   4  la red de tubería la traza la interfaz y se GUARDA con la parcela
+#      (`Parcela.red_conduccion`): llega a cada bloque sembrado en vez de al
+#      borde del polígono, y de su geometría salen los metros y los codos
+#      (`accesorios_de_red`). Un proyecto de la 3 cobra otra longitud y otras
+#      piezas, así que su CDT y su bomba son otras.
+#   5  el costo se guarda con su trazabilidad y con las dos lecturas:
+#        · `precios_referencia`, la foto de qué tienda y a qué precio salió
+#          cada equipo el día del cálculo. Los proyectos anteriores no la
+#          tienen, y sin ella no se puede comprobar una cifra: se perdía al
+#          cerrar la propuesta y solo quedaba en el PDF.
+#        · `costo_tipico`, el mismo total a precio normal en vez de al de la
+#          tienda más barata de cada equipo. Sin él la propuesta enseña un
+#          piso donde parece decir lo que cuesta.
+VERSION_CAPACIDADES_ACTUAL = 5
 
 
 class ParametroIngenieria(db.Model):

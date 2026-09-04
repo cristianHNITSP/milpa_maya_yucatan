@@ -76,20 +76,52 @@ def obtener_clima_municipio(municipio_id: int) -> list[DatoClimatico]:
     ]
 
 
-def obtener_clima_coordenadas(lat: float, lon: float) -> list[DatoClimatico]:
+class SinDatosClimaticos(RuntimeError):
+    """No hay clima utilizable para unas coordenadas.
+
+    Se prefiere fallar a inventar. Antes, cuando la interpolación no
+    encontraba ninguna estación cerca, esta función rellenaba con 100 mm de
+    ET0, 0 de lluvia y 5.5 de HSP. Eso no es un respaldo prudente: son los
+    tres números de los que salen los litros, la bomba y los paneles, de
+    modo que una parcela sin datos alrededor recibía una propuesta completa,
+    con su costo y su equipo, calculada sobre cifras que nadie midió. Un
+    error se ve; un número inventado se firma.
+
+    Decisión explícita del proyecto: "prefiero que falle a que dé datos
+    sesgados y mal informe". Quien la reciba la convierte en un 503 —el
+    servicio no está en condiciones de contestar—, no en un 500.
     """
-    Estima el clima mensual interpolando datos de los puntos conocidos más cercanos.
+
+
+def obtener_clima_coordenadas(lat: float, lon: float) -> list[DatoClimatico]:
+    """El clima mensual en un punto, interpolado de las estaciones cercanas.
+
+    Levanta `SinDatosClimaticos` si falta cualquiera de las tres series en
+    cualquier mes: no se completa un año a medias. Un solo mes inventado
+    basta para mover el mes crítico, que es justo el que elige la bomba.
     """
     from app.gis.interpolacion import (
         interpolar_et0, interpolar_precipitacion, interpolar_irradiacion
     )
-    
+
     resultados = []
     for mes in range(1, 13):
-        et0 = interpolar_et0(lat, lon, mes) or 100.0
-        precip = interpolar_precipitacion(lat, lon, mes) or 0.0
-        hsp = interpolar_irradiacion(lat, lon, mes) or 5.5
-        
+        et0 = interpolar_et0(lat, lon, mes)
+        precip = interpolar_precipitacion(lat, lon, mes)
+        hsp = interpolar_irradiacion(lat, lon, mes)
+
+        # `is None` y no un `or`: cero milímetros de lluvia en un mes seco de
+        # Yucatán es un dato REAL y frecuente, y con `or` se confundía con
+        # "no hay dato". Aquí eso daba igual porque el respaldo también era
+        # 0.0, pero en cuanto se distingue faltar de valer cero, la
+        # diferencia importa.
+        faltan = [n for n, v in (("ET0", et0), ("lluvia", precip),
+                                 ("irradiación", hsp)) if v is None]
+        if faltan:
+            raise SinDatosClimaticos(
+                f"Sin {', '.join(faltan)} para el mes {mes} en "
+                f"({lat:.4f}, {lon:.4f})")
+
         resultados.append(DatoClimatico(
             mes=mes,
             et0_mm_mes=et0,

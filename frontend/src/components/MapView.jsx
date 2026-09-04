@@ -1802,6 +1802,28 @@ const MapView = ({
     // queda además en la zona del pulgar (§10.1).
     const esquinaDelNav = () => 'bottom-right';
 
+    // ── Y las CAPAS, enfrente ───────────────────────────────────────────
+    //
+    // En el lienzo prestado el hub se parte en dos columnas, una por
+    // esquina de abajo: a la izquierda lo que cambia LO QUE SE VE (foto,
+    // relieve, ciudad 3D, capas de datos) y a la derecha lo que mueve la
+    // CÁMARA (acercar, girar, mi ubicación). Son dos preguntas distintas y
+    // ahora se ven como dos cosas distintas.
+    //
+    // El motivo de fondo no es de orden, es de sitio: apiladas en una sola
+    // esquina, seis celdas no caben en un mapa de 46vh sobre una pantalla
+    // apaisada. La columna crecía hacia arriba, se salía del mapa y la
+    // regla graduada se la comía — reportado con capturas a 780×360 y
+    // 1120×325. Partida en dos, cada lado mide la mitad y cabe.
+    //
+    // En el mapa GRANDE no se toca nada: ahí la columna cabe de sobra, es
+    // la que el usuario ya conoce, y a la izquierda vive el toggle de
+    // dosel. Un cambio de sitio sin motivo es un cambio a peor.
+    const esquinaDeCapas = () => (portalDestinoRef.current ? 'bottom-left' : 'bottom-right');
+
+    // Las de capas, para poder mudarlas igual que el navegador.
+    const ctrlsCapaRef = useRef([]);
+
     // Y la mudanza, cuando el lienzo cambia de casa. `removeControl` +
     // `addControl` sobre la MISMA instancia: MapLibre la desengancha y la
     // vuelve a enganchar en la otra esquina sin perder nada (el compás sigue
@@ -1810,8 +1832,25 @@ const MapView = ({
         const map = mapRef.current;
         const nav = navCtrlRef.current;
         if (!map || !nav || !mapaVivo(map)) return;
-        map.removeControl(nav);
-        map.addControl(nav, esquinaDelNav());
+        if (map.hasControl?.(nav)) {
+            map.removeControl(nav);
+            map.addControl(nav, esquinaDelNav());
+        }
+        // Y las de capas a la suya, que en el lienzo prestado es la otra.
+        //
+        // `hasControl` antes de tocar nada, y no es defensa de más: este
+        // ref sobrevive a la MUERTE del mapa. Cuando se pierde el contexto
+        // WebGL —pasa de verdad, y este proyecto ya lo trata en varios
+        // sitios— MapLibre construye un mapa nuevo, y los controles que
+        // quedaban apuntados aquí son de la instancia anterior. Quitarlos
+        // del mapa nuevo reventaba dentro de la propia librería
+        // (`this._map is undefined`) y se llevaba por delante el mapa
+        // entero hasta el LimiteDeError. Reportado con la traza.
+        for (const ctrl of ctrlsCapaRef.current) {
+            if (!map.hasControl?.(ctrl)) continue;
+            map.removeControl(ctrl);
+            map.addControl(ctrl, esquinaDeCapas());
+        }
         // `esquinaDelNav` lee refs, no estado: no hace falta en las
         // dependencias y meterla obligaría a memorizarla para nada.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2143,17 +2182,18 @@ const MapView = ({
         // Las tres primeras son un `NavigationControl`; la última, el
         // selector de capa base.
         const juegoCompleto = controles === 'completos';
+        // Mapa nuevo, lista nueva. Sin esto, cada remonte (un cambio de
+        // pantalla, o el contexto WebGL perdido) apilaba aquí los controles
+        // del mapa anterior, que ya no son de nadie.
+        ctrlsCapaRef.current = [];
         if (controles !== 'ninguno') {
             if (onBaseLayerChangeRef.current) {
                 baseCtrlRef.current = new BaseLayerControl(
                     () => baseLayerRef.current,
                     (value) => onBaseLayerChangeRef.current?.(value),
                 );
-                // Misma esquina que el navegador, por lo mismo: el hub no
-                // se reparte por pantalla. Estaba en `top-left` para el
-                // juego básico y quedaba enfrente de la regla del paso del
-                // pozo.
-                map.addControl(baseCtrlRef.current, 'bottom-right');
+                map.addControl(baseCtrlRef.current, esquinaDeCapas());
+                ctrlsCapaRef.current.push(baseCtrlRef.current);
             }
             navCtrlRef.current = new maplibregl.NavigationControl({ visualizePitch: true });
             map.addControl(navCtrlRef.current, esquinaDelNav());
@@ -2188,7 +2228,7 @@ const MapView = ({
                 showAccuracyCircle: true,
             }), 'bottom-right');
             if (terrain) {
-                map.addControl(
+                const ctrlTerreno =
                     // El valor de este control nativo (el botón de montaña)
                     // se fija UNA vez, al crearlo — MapLibre no deja
                     // cambiarlo después. Si el usuario lo apaga y lo
@@ -2197,16 +2237,18 @@ const MapView = ({
                     // `zoomend`, que lo corrige solo (ver el listener más
                     // abajo). Se parte del zoom inicial y no del fijo de
                     // siempre para que el primer prendido ya acierte.
-                    new maplibregl.TerrainControl({ source: 'terrain', exaggeration: exageracionParaZoom(zoom) }),
-                    'bottom-right',
-                );
+                    new maplibregl.TerrainControl({ source: 'terrain', exaggeration: exageracionParaZoom(zoom) });
+                map.addControl(ctrlTerreno, esquinaDeCapas());
+                ctrlsCapaRef.current.push(ctrlTerreno);
             }
             // Se agrega AL FINAL a propósito: MapLibre apila cada control
             // nuevo ARRIBA de los anteriores en una esquina (por eso
             // TerrainControl, aunque se agrega después de NavigationControl,
             // ya aparecía por encima de él) — así este queda el más visible
             // de la columna, tal como se pidió.
-            map.addControl(new RasterCapaControl(() => onAbrirCapasRef.current?.()), 'bottom-right');
+            const ctrlCapas = new RasterCapaControl(() => onAbrirCapasRef.current?.());
+            map.addControl(ctrlCapas, esquinaDeCapas());
+            ctrlsCapaRef.current.push(ctrlCapas);
 
             // El buscador, DENTRO del juego completo.
             //

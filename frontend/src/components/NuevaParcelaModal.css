@@ -169,3 +169,12 @@ ion-modal.alta-parcela::part(handle):active {
 .alta-parcela__lista:first-child {
     margin-block-start: 0;
 }
+
+/* "(opcional)" junto al título del paso. Apagado y en peso normal: acompaña
+   al título, no compite con él. Se dice ahí y no en un aviso aparte porque
+   la pregunta ("¿tengo que hacer esto para seguir?") se hace justo al leer
+   el encabezado, y una respuesta más abajo llega tarde. */
+.nueva-parcela__opcional {
+    font-weight: 400;
+    color: var(--text-muted);
+}

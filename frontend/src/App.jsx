@@ -13,12 +13,13 @@ import { useAuth } from './context/AuthContext';
 import { rutaInicioPorRol, inicioEsExterno } from './pages/data/perfil.data';
 import { useEffect, useState } from 'react';
 import { onPedidoRegistro } from './utils/accesoInicial';
+import { alPedirCuenta } from './utils/avisos';
 import { confirmarDescarte } from './utils/confirmarDescarte';
 import { alEntrarEnMantenimiento, apiFetch } from './utils/apiCliente';
 import { suscribir } from './utils/hubSocket';
 
 function App() {
-  const { haySesion, cargandoSesion, rol } = useAuth();
+  const { haySesion, cargandoSesion, rol, esInvitado } = useAuth();
   // El panel de admin vive FUERA de esta app (Flask, en /interno). Un admin
   // no entra al SPA: se le saca antes de montar nada.
   const fueraDelSpa = haySesion && inicioEsExterno(rol);
@@ -90,6 +91,12 @@ function App() {
   // Ver utils/accesoInicial.js.
   useEffect(() => onPedidoRegistro(() => setEnRegistro(true)), []);
 
+  // Y el aviso de "para esto necesitas una cuenta" (`avisoError` cuando el
+  // backend contesta 409 con `necesita_cuenta`) lleva al mismo sitio. El
+  // módulo de avisos no conoce el router, así que la aplicación le presta
+  // el camino una sola vez, igual que con `alTerminarSesion`.
+  useEffect(() => alPedirCuenta(() => setEnRegistro(true)), []);
+
   // Mientras se resuelve /api/auth/me (¿la cookie de sesión sigue siendo
   // válida?) no se sabe todavía si hay sesión — mostrar el login de una vez
   // sería un parpadeo falso para quien SÍ tenía sesión, y se corregiría solo
@@ -128,7 +135,20 @@ function App() {
   // no hay router montado todavía (ver abajo), y montar uno solo para dos
   // pantallas que se turnan sería más maquinaria que problema. Además evita que
   // /registro quede accesible por URL cuando ya hay sesión.
-  if (!haySesion) {
+  // Sin sesión, o un INVITADO que pidió crear su cuenta.
+  //
+  // Lo segundo es lo que hace que la promesa se cumpla. Un invitado tiene
+  // sesión de verdad (rol `invitado`, ver POST /api/auth/invitado), así que
+  // `haySesion` es cierto y esta pantalla no se montaba: para llegar al
+  // registro había que CERRAR SESIÓN antes, y eso borra la cookie del
+  // invitado. Sin esa cookie el backend no puede reconocerlo al registrarse
+  // (`_invitado_de_la_peticion`), crea una cuenta nueva, y la parcela que
+  // acababa de trazar se queda colgando de un usuario abandonado: trabajo
+  // perdido en silencio, justo lo que este diseño existe para evitar.
+  //
+  // Así que se le enseña el registro CON la sesión puesta. Al registrarse,
+  // su misma fila se convierte en la cuenta y no se mueve nada.
+  if (!haySesion || (esInvitado && enRegistro)) {
     return (
       <AccesoShell
         enRegistro={enRegistro}

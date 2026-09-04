@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
     IonList, IonListHeader, IonLabel, IonItem, IonInput, IonNote,
     IonIcon, IonButton, IonSpinner, IonRadioGroup, IonRadio,
@@ -72,11 +72,37 @@ const RiegoMedidoPanel = forwardRef(({
     const [separacionesDisponibles, setSeparacionesDisponibles] = useState([]);
     const [midiendo, setMidiendo] = useState(false);
     const [guardando, setGuardando] = useState(false);
+    // De qué parcela son los valores que hay ahora en el formulario. Cambiar
+    // de parcela SIEMPRE resincroniza, aunque hubiera algo a medio editar:
+    // conservar lo tecleado para otro terreno sería peor que perderlo.
+    const idSincronizadoRef = useRef(null);
 
     useEffect(() => { texturasSuelo().then(setTexturas).catch(() => setTexturas([])); }, []);
     useEffect(() => { separacionesPreset().then(setSeparacionesDisponibles).catch(() => setSeparacionesDisponibles([])); }, []);
 
+    // Lo que el usuario está editando AHORA, para no pisárselo. Un ref y no
+    // estado: solo hace falta leerlo dentro del efecto de abajo, y guardarlo
+    // como estado lo volvería a disparar.
+    const editandoRef = useRef(false);
+
     useEffect(() => {
+        // ── No pisar una edición sin guardar ────────────────────────────
+        //
+        // Este efecto vuelve a poner en los campos lo que dice la parcela, y
+        // se dispara cada vez que ese objeto cambia. El problema es que la
+        // parcela se refresca por motivos que NO tienen que ver con este
+        // panel: guardar el estado al calcular, mover el equipo, tocar el
+        // riego por cultivo... todos recargan la lista de parcelas.
+        //
+        // Cuando eso pasaba con un suelo elegido y todavía sin guardar, la
+        // selección se borraba sola y parecía que el guardado había fallado
+        // —reportado tal cual, y de lo que más molesta porque el dato sí se
+        // había elegido—. Con la edición en curso se deja el formulario en
+        // paz; en cuanto se guarda, `hayCambio` es falso y este efecto
+        // vuelve a mandar, que es lo que hace falta para reflejar lo
+        // guardado y para cambiar de parcela.
+        if (editandoRef.current && parcela?.id === idSincronizadoRef.current) return;
+        idSincronizadoRef.current = parcela?.id;
         setSeparacion(parcela?.separacion_cintas_m ?? '');
         setAncho(parcela?.ancho_mojado_m ?? '');
         setTextura(parcela?.textura_suelo_id ?? null);
@@ -160,6 +186,10 @@ const RiegoMedidoPanel = forwardRef(({
             || comoTexto(ancho) !== comoTexto(parcela?.ancho_mojado_m))
         : (textura ?? null) !== (parcela?.textura_suelo_id ?? null)
             || (separacionPreset ?? null) !== (parcela?.separacion_preset_id ?? null);
+
+    // Al día en cada render: `hayCambio` ya compara el formulario contra la
+    // parcela, así que es exactamente "hay algo sin guardar".
+    editandoRef.current = hayCambio;
 
     const bloqueado = asentado && !abierto;
 
@@ -254,9 +284,20 @@ const RiegoMedidoPanel = forwardRef(({
                         tiene guardado— salía en blanco cada vez que se
                         abría la pantalla, y había que volver a elegirlo.
 
-                        La `key` incluye la textura guardada para que el
-                        grupo también se rehaga si el dato llega DESPUÉS que
-                        la lista, que es el mismo caso al revés. */}
+                        La `key` mira el dato GUARDADO (`parcela`), no la
+                        selección en curso, para que el grupo se rehaga si
+                        ese dato llega DESPUÉS que la lista —el mismo caso
+                        al revés.
+
+                        Y `parcela` y no el estado local `textura`: con el
+                        estado, la key cambiaba EN CADA CLIC, así que React
+                        desmontaba y volvía a montar el grupo entero cada
+                        vez que se elegía un suelo. Al remontarse, los radios
+                        nacen de nuevo y el `value` no queda repartido: la
+                        opción recién marcada aparecía en blanco, como si no
+                        se hubiera guardado nada. Reportado así, y de los que
+                        más molestan porque parece que el guardado falló
+                        cuando lo que falla es el dibujo. */}
                     {texturas.length === 0 ? (
                         <IonItem lines="none">
                             <IonSpinner name="dots" slot="start" />
@@ -264,7 +305,7 @@ const RiegoMedidoPanel = forwardRef(({
                         </IonItem>
                     ) : (
                         <IonRadioGroup
-                            key={`suelo-${texturas.length}-${textura ?? 'sin'}`}
+                            key={`suelo-${texturas.length}-${parcela?.textura_suelo_id ?? 'sin'}`}
                             value={textura}
                             onIonChange={(e) => setTextura(e.detail.value)}
                         >
@@ -324,7 +365,13 @@ const RiegoMedidoPanel = forwardRef(({
                                 </IonItem>
                             ) : (
                                 <IonRadioGroup
-                                    key={`separacion-${separacionesDisponibles.length}-${separacionPreset ?? 'sin'}`}
+                                    // El dato GUARDADO, no la selección en
+                                    // curso: con el estado local la key
+                                    // cambiaba en cada clic y el grupo se
+                                    // remontaba, dejando en blanco la opción
+                                    // recién marcada. Mismo fallo que tenía
+                                    // el de tipo de suelo, arriba.
+                                    key={`separacion-${separacionesDisponibles.length}-${parcela?.separacion_preset_id ?? 'sin'}`}
                                     value={separacionPreset}
                                     onIonChange={(e) => setSeparacionPreset(e.detail.value)}
                                 >

@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 
 from app import data as _d
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
 
 from app.common.audit import log_accion
@@ -35,11 +35,12 @@ from app.calculos.models import ProyectoDimensionamiento, ResultadoCalculo
 from app.calculos.contraste import contrastar
 from app.calculos.modelos_parametro import ESCENARIOS, ParametroIngenieria
 from app.calculos.queries import (
-    obtener_clima_coordenadas, obtener_clima_municipio,
+    SinDatosClimaticos, obtener_clima_coordenadas, obtener_clima_municipio,
     obtener_profundidad_coordenadas, profundidad_de_municipio,
 )
 from app.catalogo.models import Bomba, Controlador, PanelSolar
-from app.common.decorators import NIVEL_ADMIN, investigador_required
+from app.common.decorators import (
+    NIVEL_ADMIN, es_invitado, investigador_required, rechazo_de_invitado)
 from app.common.maintenance import check_maintenance
 from app.common.masivo import ErrorFila, ejecutar_masivo, ids_del_cuerpo
 from app.gis.models import Municipio
@@ -49,6 +50,34 @@ from app.parcelas.models import Parcela
 logger = logging.getLogger(__name__)
 
 calculos_bp = Blueprint("calculos", __name__)
+
+
+@calculos_bp.errorhandler(SinDatosClimaticos)
+def _sin_clima(error):
+    """Sin clima cerca no se dimensiona: 503, no 500 ni una propuesta.
+
+    En el blueprint y no como un `try/except` en cada ruta a propósito: la
+    excepción nace hondo (`queries.obtener_clima_coordenadas`, llamada desde
+    `brain.dimensionar_proyecto`) y sale por varios caminos —dimensionar,
+    guardar, consultar el clima de un punto—. Envolviendo cada uno, el que
+    se añadiera mañana devolvería un 500 sin que nadie lo notara.
+
+    Es hermano de `faltantes_del_sistema`, que atrapa el caso de la TABLA
+    vacía; este atrapa el otro: hay climatología cargada, pero ninguna
+    estación lo bastante cerca de ESTA parcela. Misma forma de respuesta
+    para que la pantalla los enseñe igual, y mismo criterio: no es que la
+    petición esté mal, es que el servicio no puede contestar de esta.
+    """
+    current_app.logger.warning("Sin clima para dimensionar: %s", error)
+    return jsonify({
+        "error": "Por ahora no podemos calcular en esa ubicación",
+        "faltantes": [{
+            "clave": "clima",
+            "que": "No hay datos del clima cerca de esa parcela",
+            "quien": ("Se cargan al sistema desde el panel. Mientras tanto "
+                      "puedes probar con una ubicación distinta."),
+        }],
+    }), 503
 
 
 # ─────────────────────────────────────────────────────────────
@@ -114,6 +143,70 @@ _PRECIO_GUARDADO = {
     "goteo": "costo_total_mxn",
     "estructura": "costo_total_mxn",
 }
+
+
+def _congelar_precios(cumplen: dict) -> list[dict]:
+    """De dónde salió cada precio, tal como estaba HOY.
+
+    La pantalla enseña, bajo la propuesta, las tiendas de cada equipo con su
+    enlace: es lo que permite ir a comprobar una cifra en vez de creérsela.
+    Ese dato vivía solo mientras la propuesta estaba abierta, y al guardarla
+    se perdía. La única copia quedaba en el PDF, así que un documento
+    impreso, extraviado o borrado se llevaba con él toda la trazabilidad —
+    reportado exactamente así.
+
+    Se guarda una FOTO y no los ids para volver a consultar en vivo. El
+    catálogo cambia: los precios suben, las tiendas retiran productos, un
+    enlace deja de existir. Consultado en vivo dentro de seis meses, ese
+    enlace enseñaría otro precio y no explicaría el número que se guardó.
+    Lo que hay que poder decir es "esto costaba esto, aquí, este día".
+
+    `ProyectoProducto` ya guarda qué productos cumplieron y a qué precio
+    entraron; esto es lo otro, las TIENDAS, que es la parte auditable.
+    """
+    congelado = []
+    for categoria, productos in (cumplen or {}).items():
+        clave = _PRECIO_GUARDADO.get(categoria)
+        for prod in productos or []:
+            enlaces = [
+                {
+                    "tienda": e.get("tienda"),
+                    "url": e.get("url"),
+                    "telefono": e.get("telefono"),
+                    "precio_mxn": e.get("precio_mxn"),
+                    "moneda": e.get("moneda"),
+                }
+                for e in (prod.get("enlaces") or [])
+                if e.get("activo", True) and (e.get("url") or e.get("telefono"))
+            ]
+            if not enlaces:
+                continue
+            # El precio con el que ESTE producto entró en la cuenta, para
+            # que la foto explique el total y no haya que rehacerlo.
+            usado = ((prod.get(clave) if clave else None)
+                     or prod.get("precio_referencia_mxn")
+                     or prod.get("precio_mxn"))
+            # Las categorías que se compran POR CANTIDAD (tubería,
+            # aspersores, goteo, estructura) traen `costo_total_mxn`: el
+            # precio de cubrir la parcela, no el de una pieza. Ahí no hay
+            # tiendas que promediar, así que la cifra típica es la misma.
+            #
+            # Poner al lado la mediana UNITARIA sería enfrentar dos números
+            # que no son comparables —"aspersores $1,025" contra "$512.5"
+            # cuando el primero son nueve piezas y el segundo una—, que es
+            # exactamente el error que este archivo ya documenta en
+            # `_PRECIO_DE_CATEGORIA` y que costó una lista que no cuadraba.
+            tipico = usado if clave else (prod.get("precio_tipico_mxn") or usado)
+            congelado.append({
+                "categoria": categoria,
+                "producto_id": prod.get("id"),
+                "marca": prod.get("marca"),
+                "modelo": prod.get("modelo"),
+                "precio_usado_mxn": usado,
+                "precio_tipico_mxn": tipico,
+                "enlaces": enlaces,
+            })
+    return congelado
 
 
 def _asociar_productos(proyecto, cumplen: dict) -> None:
@@ -200,6 +293,83 @@ def _costos_por_partida(propuesta: dict) -> dict:
     return partidas
 
 
+def faltantes_del_sistema(municipio_id=None, lat=None, lng=None) -> list[dict]:
+    """Qué le falta a la INSTALACIÓN para poder dimensionar. Vacío = todo listo.
+
+    ── Por qué existe ──────────────────────────────────────────────────
+
+    Con la base recién levantada —sin catálogo cargado, sin la climatología
+    de NASA, sin los parámetros del escenario— el motor corría igual y se
+    caía por dentro con un error que no explicaba nada: el usuario veía
+    "Error interno del servidor" al pulsar Calcular. Y peor, en el caso del
+    catálogo NO se caía: devolvía una propuesta sin un solo equipo que
+    cumpliera y con costo cero, que parece un resultado y no lo es.
+
+    Dimensionar sin datos no está permitido, y decirlo ANTES es lo único
+    honesto: son tres cosas que arregla quien administra el sistema (cargar
+    catálogo, correr el ETL climático, sembrar parámetros), no el
+    agricultor, así que el mensaje nombra la causa y a quién le toca.
+
+    Cada faltante viaja como `{clave, que, quien}` — la misma forma que ya
+    usa `datosFaltantes` en el frontend para lo que le falta a la PARCELA,
+    para que la pantalla los pueda enseñar en la misma lista sin traducir.
+    """
+    from app.catalogo.models import Bomba, Controlador, PanelSolar
+    from app.calculos.modelos_parametro import ParametroIngenieria
+    from app.gis.models import ClimatologiaET0, IrradiacionMunicipio
+
+    faltan: list[dict] = []
+
+    # 1. Catálogo: sin equipo no hay nada que proponer ni que costear.
+    vacios = [
+        nombre for nombre, modelo in (
+            ("bombas", Bomba), ("paneles solares", PanelSolar),
+            ("controladores", Controlador),
+        )
+        if not db.session.query(modelo.id).first()
+    ]
+    if vacios:
+        faltan.append({
+            "clave": "catalogo",
+            "que": f"No hay {', '.join(vacios)} en el catálogo",
+            "quien": "Lo carga quien administra el sistema, desde el panel.",
+        })
+
+    # 2. Parámetros de ingeniería: eficiencias, factores y respaldos. Sin
+    #    ellos el motor cae a constantes del código, que son un respaldo
+    #    para que no reviente, no una configuración que alguien eligió.
+    if not db.session.query(ParametroIngenieria.id).first():
+        faltan.append({
+            "clave": "parametros",
+            "que": "No hay parámetros de ingeniería cargados",
+            "quien": "Los siembra quien administra el sistema (`flask seed-db`).",
+        })
+
+    # 3. Clima: de ahí salen los litros.
+    #
+    #    Se miran las TABLAS y no `obtener_clima_coordenadas`, que nunca
+    #    contesta vacío: interpola y, si no encuentra vecinos, cae a unos
+    #    valores de respaldo (100 mm de ET0, 0 de lluvia, 5.5 de HSP). Ese
+    #    respaldo existe para que una coordenada rara no reviente el motor,
+    #    no para fingir que hay datos — preguntándole a ÉL, una base
+    #    completamente vacía habría contestado que todo está en orden.
+    hay_et0 = db.session.query(ClimatologiaET0.id).first() is not None
+    hay_irradiacion = db.session.query(IrradiacionMunicipio.id).first() is not None
+    if not hay_et0 or not hay_irradiacion:
+        que = ("No hay datos de clima cargados" if not hay_et0
+               else "No hay datos de irradiación solar cargados")
+        faltan.append({
+            "clave": "clima",
+            "que": que,
+            "quien": "Se cargan con la rutina de NASA POWER (app/tasks.py).",
+        })
+    # Con las tablas pobladas, que el SITIO concreto tenga cobertura es otra
+    # pregunta: la resuelve la interpolación y su respaldo, y el resultado ya
+    # viaja marcado con su procedencia (ver `origen_*` en la propuesta).
+
+    return faltan
+
+
 def campos_de_resultado(resultado: dict, de_parcela: dict) -> dict:
     """Un `resultado` de `calcular_escenario()` → los campos con forma de
     `ProyectoDimensionamiento`, en un dict plano — no los escribe, solo los
@@ -269,6 +439,9 @@ def campos_de_resultado(resultado: dict, de_parcela: dict) -> dict:
         ),
         "requisitos": propuesta.get("requisitos"),
         "costo_estimado": propuesta.get("costo_estimado"),
+        # El mismo costo a precio normal, junto al de la tienda más barata.
+        # Los dos, porque los dos se enseñan: el primero solo es un piso.
+        "costo_tipico": propuesta.get("costo_tipico"),
         "costo_total_mxn": _f(propuesta.get("costo_total_mxn")),
         "costos": _costos_por_partida(propuesta),
         "materiales": {
@@ -437,6 +610,23 @@ def dimensionar():
         municipio_id = request.args.get("municipio_id", type=int)
         lat = request.args.get("lat", type=float)
         lng = request.args.get("lng", type=float)
+
+        # ── Sin datos en el sistema NO se dimensiona ────────────────────
+        #
+        # Con la base recién levantada el motor corría igual: se caía por
+        # dentro (clima) o —peor— devolvía una propuesta sin un solo equipo
+        # que cumpliera y con costo cero, que parece un resultado y no lo
+        # es. Se corta ANTES y se dice qué falta y a quién le toca, que no
+        # es al agricultor. 503 y no 400: no es que la petición esté mal,
+        # es que el servicio todavía no está en condiciones de contestar.
+        faltan_sistema = faltantes_del_sistema(municipio_id=municipio_id,
+                                               lat=lat, lng=lng)
+        if faltan_sistema:
+            return jsonify({
+                "error": "El sistema todavía no tiene los datos para dimensionar",
+                "faltantes": faltan_sistema,
+            }), 503
+
         area_ha = request.args.get("area_ha", type=float)
         kc = request.args.get("kc", type=float)
         cultivo_id = request.args.get("cultivo_id", type=int)
@@ -847,6 +1037,35 @@ def guardar_proyecto():
     if not all([parcela_id, resultado_cliente]):
         return jsonify({"error": "parcela_id y el resultado del cálculo son requeridos"}), 400
 
+    # ── Guardar es lo que pide una cuenta ───────────────────────────────
+    #
+    # Un invitado dimensiona y se lleva su propuesta descargada; lo que no
+    # hace es dejarla guardada aquí. La diferencia no es un capricho de
+    # permisos: un proyecto guardado es algo que alguien va a volver a
+    # buscar, y una sesión sin cuenta no tiene a dónde volver.
+    #
+    # Se corta ANTES de calcular nada. Correr el motor entero para negarse
+    # al final gasta el trabajo y, peor, deja al usuario esperando por un
+    # "no". El aviso dice que su trabajo se conserva, porque se conserva:
+    # la parcela ya está guardada y su fila de usuario SE CONVIERTE en la
+    # cuenta al registrarse (ver `adjudicado_en` en auth/models.py).
+    #
+    # La excepción es pedir SU DOCUMENTO (`solo_documento`). Un invitado
+    # puede descargar la propuesta que acaba de calcular —es suya, la hizo
+    # con su terreno— y para eso hace falta que el cálculo quede escrito:
+    # el PDF se arma del proyecto persistido, el técnico tiene que poder
+    # revisarlo desde el panel, y las estadísticas de "dimensionó sin
+    # cuenta" cuentan sobre esas filas. Sin escribir nada, ninguna de esas
+    # tres cosas es posible.
+    #
+    # Lo que sigue sin tener es un proyecto GUARDADO al que volver: sus
+    # documentos no aparecen en ninguna lista suya (ver `listar` en
+    # reportes/routes.py). Descargar sí, guardar no, que es exactamente la
+    # diferencia que se le promete en la pantalla de acceso.
+    solo_documento = bool(data.get("solo_documento"))
+    if es_invitado() and not solo_documento:
+        return rechazo_de_invitado("guardar tu proyecto")
+
     # Qué documentos generar — 'neutro' siempre corre (de ahí salen las
     # columnas reales de la fila, ver más abajo), pero además se puede
     # pedir cualquier otra clave de ESCENARIOS y se calcula completa.
@@ -901,6 +1120,19 @@ def guardar_proyecto():
     # aquí en adelante se ignora.
     from app.calculos.desde_parcela import contexto as contexto_parcela
     de_parcela = contexto_parcela(parcela)
+
+    # La MISMA guarda que `/dimensionar`, y por lo mismo: guardar es el otro
+    # camino por el que se llega al motor, y dejarlo abierto significaría
+    # persistir una propuesta calculada sobre supuestos que nadie cargó.
+    faltan_sistema = faltantes_del_sistema(
+        municipio_id=de_parcela.get("municipio_id"),
+        lat=de_parcela.get("lat"), lng=de_parcela.get("lng"))
+    if faltan_sistema:
+        return jsonify({
+            "error": "El sistema todavía no tiene los datos para dimensionar",
+            "faltantes": faltan_sistema,
+        }), 503
+
     if not de_parcela.get("area_ha") or not de_parcela.get("kc"):
         return jsonify({
             "error": "La parcela no tiene superficie o cultivo suficiente para dimensionar",
@@ -999,6 +1231,9 @@ def guardar_proyecto():
         for clave, valor in campos.items():
             setattr(proyecto, clave, valor)
         _asociar_productos(proyecto, cumplen)
+        # De dónde salió cada precio, congelado hoy. Lo que hace auditable
+        # el costo meses después, sin depender de que el PDF sobreviva.
+        proyecto.precios_referencia = _congelar_precios(cumplen) or None
         # Cada escenario extra, completo — ver `calculos/models.py` para
         # el porqué de esta forma (reemplaza a `comparacion`, que nunca
         # tuvo un dato real adentro).

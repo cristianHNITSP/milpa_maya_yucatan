@@ -277,6 +277,51 @@ def purgar_token_blocklist():
         return borrados
 
 
+@celery_app.task(name="caducar_invitados")
+def caducar_invitados():
+    """Cierra las sesiones de invitado que ya vencieron. NO las borra.
+
+    Quien dimensiona sin cuenta deja una fila de usuario y su parcela, con
+    una fecha de caducidad (30 días, ver `DIAS_INVITADO` en auth/routes.py).
+    Al pasar esa fecha se DESACTIVA: no puede volver a entrar y no cuenta
+    como usuario vivo, pero la fila y su trabajo siguen ahí.
+
+    ── Por qué desactivar y no borrar ──────────────────────────────────
+
+    Tres razones, y ninguna es de comodidad:
+
+      · Las ESTADÍSTICAS. Cuánta gente dimensionó sin llegar a registrarse
+        es de las cosas más útiles que puede decir este sistema sobre su
+        propio alcance. Borrando, cada corrida de esta rutina restaría a
+        ese número hacia atrás y las cifras del año pasado cambiarían
+        solas.
+      · La AUDITORÍA. Hay registros que apuntan a este `usuario_id`, y
+        borrar la fila los deja hablando de alguien que no existe.
+      · Y se puede ADJUDICAR. Si la persona vuelve y se registra con la
+        misma sesión, su fila se convierte en la cuenta y recupera lo que
+        hizo. Eso sigue siendo posible con la fila desactivada; con la fila
+        borrada, no.
+
+    Decisión explícita del proyecto: "se desactiva, no se borra".
+    """
+    from app.auth.models import Usuario
+
+    app = create_app()
+    with app.app_context():
+        ahora = datetime.now(timezone.utc)
+        caducados = Usuario.query.filter(
+            Usuario.es_invitado.is_(True),
+            Usuario.activo.is_(True),
+            Usuario.invitado_expira_en.isnot(None),
+            Usuario.invitado_expira_en < ahora,
+        ).all()
+        for usuario in caducados:
+            usuario.activo = False
+        db.session.commit()
+        logger.info("Invitados caducados y desactivados: %s", len(caducados))
+        return len(caducados)
+
+
 # La que abre la pantalla del panel (MESES_TENDENCIA en panel/routes.py).
 VENTANA_POR_DEFECTO_PANEL = 12
 
@@ -1143,6 +1188,13 @@ celery_app.conf.beat_schedule = {
     "purga-token-blocklist-diaria": {
         "task": "purgar_token_blocklist",
         "schedule": crontab(minute=0, hour=3),  # cada día 03:00 hora de Mérida
+    },
+    # A la misma hora tranquila: no corre prisa, nadie espera por esto y
+    # una sesión de invitado que sobreviva unas horas de más no molesta a
+    # nadie. Lo que importa es que no sobrevivan meses.
+    "caducar-invitados-diaria": {
+        "task": "caducar_invitados",
+        "schedule": crontab(minute=15, hour=3),  # cada día 03:15 hora de Mérida
     },
     "verificacion-precios-catalogo-diaria": {
         "task": "verificar_precios_catalogo",
@@ -2430,6 +2482,12 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             proyecto, resultados, candidatos,
             requisitos=propuesta.get("requisitos"),
             costo_estimado=propuesta.get("costo_estimado"),
+            # A precio normal, no al de la tienda más barata. Del proyecto
+            # guardado, que es donde se congeló: el catálogo pudo cambiar
+            # desde entonces y el documento tiene que decir lo que se
+            # calculó ese día, no lo que costaría hoy.
+            costo_tipico=(propuesta.get("costo_tipico")
+                          or getattr(proyecto, "costo_tipico", None)),
             referencias=referencias)
         avanzar(90, "Guardando el archivo")
         ruta, sha = generador.escribir(proyecto, contenido)

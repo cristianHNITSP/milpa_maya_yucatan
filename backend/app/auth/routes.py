@@ -9,6 +9,7 @@ Conforme a OWASP Top 10 (DOC4 CIB-2402 + DID-2401):
           • Usa verify_password (bcrypt, timing-safe)
   A09 — Logging y Monitoreo  : log_accion() en login/registro/logout
 """
+import uuid as _uuid
 from datetime import datetime, timedelta, timezone
 
 # OWASP A07 — Política de lockout por fuerza bruta.
@@ -135,20 +136,56 @@ def register():
     ).first():
         return jsonify({"error": "El email o username ya está registrado"}), 409
 
-    usuario = Usuario(
-        email=email,
-        username=username,
-        nombre=nombre,
-        apellido_paterno=apellido_paterno,
-        apellido_materno=apellido_materno,
-        password_hash=hash_password(password),
-        # Constancia del consentimiento: cuándo y a qué versión del aviso.
-        # El esquema ya exigió que llegara en `true` (RegisterSchema), así que
-        # llegar aquí significa que se aceptó.
-        consentimiento_en=datetime.now(timezone.utc),
-        consentimiento_version=AVISO_DATOS_VERSION,
-    )
-    db.session.add(usuario)
+    # ── ¿Venía dimensionando sin cuenta? ────────────────────────────────
+    #
+    # Si la petición trae la sesión de invitado, esta MISMA fila se
+    # convierte en la cuenta en vez de crearse una nueva. No se copia nada:
+    # la parcela que trazó, su proyecto, sus reportes y su auditoría ya
+    # cuelgan de este `usuario_id` y se quedan donde están.
+    #
+    # Copiar habría sido lo fácil de escribir y lo peor de mantener: habría
+    # que mover parcelas, celdas, proyectos, reportes y registros de
+    # auditoría, y lo que se quedara atrás —hoy o el día que se añada una
+    # tabla nueva— sería trabajo del agricultor perdido en silencio.
+    invitado = _invitado_de_la_peticion()
+
+    if invitado is not None:
+        usuario = invitado
+        usuario.email = email
+        usuario.username = username
+        usuario.nombre = nombre
+        usuario.apellido_paterno = apellido_paterno
+        usuario.apellido_materno = apellido_materno
+        usuario.password_hash = hash_password(password)
+        usuario.consentimiento_en = datetime.now(timezone.utc)
+        usuario.consentimiento_version = AVISO_DATOS_VERSION
+        # Deja de ser temporal: ya no caduca y ya no se barre.
+        usuario.es_invitado = False
+        usuario.invitado_expira_en = None
+        usuario.adjudicado_en = datetime.now(timezone.utc)
+        # Y deja de tener el rol de invitado: si se quedara, seguiría sin
+        # poder guardar el proyecto que acaba de crear la cuenta para
+        # guardar. El de agricultor se le da unas líneas más abajo, igual
+        # que a cualquiera que se registre.
+        rol_invitado = Rol.query.filter_by(clave="invitado").first()
+        if rol_invitado is not None:
+            UsuarioRol.query.filter_by(
+                usuario_id=usuario.id, rol_id=rol_invitado.id).delete()
+    else:
+        usuario = Usuario(
+            email=email,
+            username=username,
+            nombre=nombre,
+            apellido_paterno=apellido_paterno,
+            apellido_materno=apellido_materno,
+            password_hash=hash_password(password),
+            # Constancia del consentimiento: cuándo y a qué versión del
+            # aviso. El esquema ya exigió que llegara en `true`
+            # (RegisterSchema), así que llegar aquí significa que se aceptó.
+            consentimiento_en=datetime.now(timezone.utc),
+            consentimiento_version=AVISO_DATOS_VERSION,
+        )
+        db.session.add(usuario)
     db.session.flush()  # obtiene usuario.id antes del commit
 
     # Rol por defecto: 'agricultor' — quien se registra solo (sin que un
@@ -1558,3 +1595,122 @@ def togglear_activo_admin(usuario_id: int):
     db.session.commit()
 
     return jsonify({"usuario": usuario.to_dict()}), 200
+
+
+# ─────────────────────────────────────────────────────────────
+# POST /api/auth/invitado — dimensionar sin cuenta
+# ─────────────────────────────────────────────────────────────
+
+# Cuánto vive el trabajo de alguien que no se registró. Suficiente para
+# cerrar el trámite con calma (traza la parcela, la enseña en casa, vuelve
+# al día siguiente a descargar la propuesta) y no tanto como para que la
+# tabla se llene de gente que probó una vez. Al registrarse deja de contar:
+# la fila se convierte en la cuenta y `invitado_expira_en` se apaga.
+DIAS_INVITADO = 30
+
+
+@auth_bp.post("/invitado")
+def sesion_invitado():
+    """Abre una sesión sin cuenta, para poder dimensionar.
+
+    ── Por qué un usuario de verdad y no una sesión anónima ────────────
+
+    Porque todo lo de abajo —parcelas, proyectos, reportes, auditoría,
+    estadísticas— cuelga de `usuario_id`, y ninguna de esas partes debería
+    tener que aprender que existe un segundo tipo de dueño. Con una fila
+    normal marcada `es_invitado`, el invitado se cuenta solo en las
+    estadísticas ("dimensionó sin cuenta" es una consulta, no un contador
+    aparte) y la auditoría lo registra igual que a cualquiera.
+
+    Lo que un invitado NO puede hacer se decide por el NIVEL de su rol
+    (10, entre solo-lectura y agricultor), como todo lo demás del sistema.
+
+    ── Qué se guarda de quien no se registró ───────────────────────────
+
+    Lo mínimo para que exista la fila. El `username` y el `email` son
+    sintéticos —la tabla los pide únicos y no nulos— y llevan el uuid, que
+    no dice nada de nadie. NO se pide ni se inventa nombre, teléfono ni
+    correo real: no ha aceptado ningún aviso de datos, así que no hay
+    consentimiento para guardar nada suyo (`consentimiento_en` queda en
+    NULL, que significa "no consta", ver las columnas del modelo).
+
+    La contraseña es aleatoria y se tira: nadie va a entrar con ella. Se
+    pone porque `password_hash` es NOT NULL, y dejarla vacía o fija haría
+    de estas filas una puerta abierta.
+    """
+    import secrets
+
+    usuario = Usuario(
+        username=f"invitado-{_uuid.uuid4().hex[:16]}",
+        email=f"invitado-{_uuid.uuid4().hex[:16]}@invitado.local",
+        es_invitado=True,
+        invitado_expira_en=datetime.now(timezone.utc) + timedelta(days=DIAS_INVITADO),
+        # Sin nombre, sin teléfono, sin consentimiento: no ha aceptado nada.
+        activo=True,
+    )
+    usuario.password = secrets.token_urlsafe(32)
+    db.session.add(usuario)
+    db.session.flush()
+
+    rol = Rol.query.filter_by(clave="invitado").first()
+    if rol is None:
+        # Sin el rol no hay nivel, y sin nivel el JWT saldría con permisos
+        # por omisión. Antes eso que arriesgarse: lo siembra la migración
+        # 8ffeedf79f10, y que falte significa que la base no está al día.
+        db.session.rollback()
+        current_app.logger.error("Falta el rol 'invitado': ¿migraciones al día?")
+        return jsonify({
+            "error": "El servicio no está disponible por el momento",
+        }), 503
+    db.session.add(UsuarioRol(usuario_id=usuario.id, rol_id=rol.id))
+
+    log_accion(
+        accion="SESION_INVITADO",
+        tabla_afectada="auth.usuario",
+        registro_id=usuario.id,
+        usuario_id=usuario.id,
+        datos_despues={"expira_en": usuario.invitado_expira_en.isoformat()},
+    )
+    db.session.commit()
+
+    tokens = generate_tokens(usuario.id)
+    response = jsonify({
+        "user": usuario.to_dict(),
+        "invitado": True,
+        "expira_en": usuario.invitado_expira_en.isoformat(),
+        "message": "Puedes dimensionar tu parcela. Para guardarla necesitas una cuenta.",
+    })
+    set_access_cookies(response, tokens["access_token"])
+    set_refresh_cookies(response, tokens["refresh_token"])
+    return response, 201
+
+
+def _invitado_de_la_peticion():
+    """El usuario invitado que manda esta petición, si lo hay.
+
+    `register()` es público —no lleva `@jwt_required`— porque quien se
+    registra normalmente no trae ningún token. Pero quien viene de
+    dimensionar sin cuenta SÍ trae el suyo, y de eso depende que su trabajo
+    se conserve. Así que el token se mira de forma OPCIONAL: si está y es
+    de un invitado vivo, se devuelve su fila; en cualquier otro caso,
+    `None` y el registro sigue su camino de siempre.
+
+    Nunca levanta: un token vencido, ilegible o de una cuenta normal no
+    puede impedir que alguien se registre.
+    """
+    from flask_jwt_extended import get_jwt, verify_jwt_in_request
+
+    try:
+        verify_jwt_in_request(optional=True)
+        claims = get_jwt()
+    except Exception:  # noqa: BLE001 — un token roto no bloquea un registro
+        return None
+    if not claims or claims.get("rol") != "invitado":
+        return None
+
+    usuario = db.session.get(Usuario, int(claims.get("sub")))
+    # `es_invitado` y no solo el claim: el token pudo emitirse antes de que
+    # la fila se adjudicara, y adjudicar dos veces pisaría una cuenta real.
+    if usuario is None or not usuario.es_invitado:
+        return None
+    return usuario

@@ -1,3 +1,4 @@
+import math
 from datetime import datetime, timezone
 
 from flask import Blueprint, request, jsonify, current_app
@@ -36,7 +37,8 @@ from app.gis.analisis import (
     correlacion_clima,
 )
 from app.common.paginacion import paginar
-from app.common.decorators import admin_required, NIVEL_ADMIN
+from app.common.decorators import (
+    admin_required, es_invitado, rechazo_de_invitado, NIVEL_ADMIN)
 from app.common.maintenance import check_maintenance
 from app.common.error_handlers import safe_500
 from app.common.masivo import ErrorFila, ejecutar_masivo, ids_del_cuerpo
@@ -48,6 +50,161 @@ gis_bp = Blueprint("gis", __name__)
 # ---------------------------------------------------------------------------
 # CRUD de parcelas
 # ---------------------------------------------------------------------------
+
+def _validar_red_conduccion(parcela_id, cruda):
+    """La red que traza la interfaz, comprobada antes de guardarla.
+
+    Devuelve `(red_limpia, None)` o `(None, respuesta_de_error)`.
+
+    ── Por qué se valida si la calcula la interfaz ─────────────────────
+
+    El recorrido lo traza el navegador (`utils/redConduccion.js`) porque
+    tiene que responder mientras se arrastra el pozo. Pero lo que llega por
+    la red es lo que el CLIENTE dice, y de este número sale la pérdida de
+    carga: aceptar una longitud a ciegas es dejar que cualquiera pida una
+    bomba más chica —o más cara— con una petición a mano.
+
+    No se recalcula la ruta (esa decisión es de la interfaz, y recalcularla
+    daría dos respuestas distintas para el mismo dibujo). Se comprueba que
+    lo que mandan sea COHERENTE, que es lo que sí se puede verificar sin
+    volver a decidir:
+
+      1. La FORMA: tramos de al menos dos puntos, coordenadas numéricas y
+         dentro de rango, con un tope de vértices para que un cliente no
+         pueda mandar un millón de puntos y tumbar el servidor.
+      2. El LARGO declarado contra el que sale de la propia geometría. Si
+         no cuadran, manda la geometría — es lo que se dibuja y lo que se
+         puede auditar mirando el mapa.
+      3. Que ningún tramo CRUCE un mecate sembrado. Es la regla que hace
+         que el recorrido sea legítimo: se va por las orillas justamente
+         para no partir la siembra, y saltarse eso sería obtener una red
+         más corta (y una bomba más chica) atravesando el cultivo.
+    """
+    from sqlalchemy import text
+
+    if cruda in (None, {}, []):
+        return None, None  # quitarla es válido: se vuelve al respaldo
+
+    if not isinstance(cruda, dict):
+        return None, (jsonify({"error": "La red de conducción no tiene la forma esperada"}), 400)
+
+    tramos = cruda.get("tramos")
+    if not isinstance(tramos, list) or not tramos:
+        return None, (jsonify({"error": "La red de conducción no trae tramos"}), 400)
+
+    MAX_TRAMOS = 200
+    MAX_PUNTOS = 2000
+    total_puntos = 0
+    limpios = []
+    for tramo in tramos[:MAX_TRAMOS]:
+        if not isinstance(tramo, list) or len(tramo) < 2:
+            return None, (jsonify({"error": "Un tramo de la red no tiene dos puntos"}), 400)
+        puntos = []
+        for punto in tramo:
+            if (not isinstance(punto, (list, tuple)) or len(punto) != 2
+                    or not all(isinstance(v, (int, float)) for v in punto)):
+                return None, (jsonify({"error": "La red trae un punto que no es una coordenada"}), 400)
+            lng, lat = float(punto[0]), float(punto[1])
+            if not (-180 <= lng <= 180 and -90 <= lat <= 90):
+                return None, (jsonify({"error": "La red trae una coordenada fuera del mundo"}), 400)
+            puntos.append([lng, lat])
+        total_puntos += len(puntos)
+        if total_puntos > MAX_PUNTOS:
+            return None, (jsonify({"error": "La red de conducción trae demasiados puntos"}), 400)
+        limpios.append(puntos)
+
+    # ── El largo, medido sobre la geometría que mandaron ────────────────
+    lat_ref = limpios[0][0][1]
+    r = math.radians(lat_ref)
+    m_lat = 111132.92 - 559.82 * math.cos(2 * r) + 1.175 * math.cos(4 * r)
+    m_lng = 111412.84 * math.cos(r) - 93.5 * math.cos(3 * r)
+    largos = [
+        sum(math.hypot((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
+            for a, b in zip(tramo, tramo[1:]))
+        for tramo in limpios
+    ]
+    largo = sum(largos)
+
+    # ── A qué bloque va cada ramal, y qué número lleva cada mecate ──────
+    #
+    # La interfaz numera los bloques por el ORDEN EN QUE EL AGUA LLEGA (ver
+    # `redConduccion.js`), y eso se guarda para que el mapa, el documento y
+    # una revisión en campo digan los mismos números. Se acepta el destino
+    # de cada ramal —que es una decisión de trazo, no un dato que se pueda
+    # comprobar aquí sin rehacer la ruta—, pero NO su longitud: esa se
+    # recalcula de la geometría de su propio tramo, igual que el total.
+    ramales_crudos = cruda.get("ramales")
+    ramales = None
+    if isinstance(ramales_crudos, list) and len(ramales_crudos) == len(limpios):
+        ramales = []
+        for r, metros in zip(ramales_crudos, largos):
+            bloque = r.get("bloque") if isinstance(r, dict) else None
+            if bloque is not None and not isinstance(bloque, int):
+                return None, (jsonify({
+                    "error": "El número de bloque de un ramal no es un entero",
+                }), 400)
+            ramales.append({"bloque": bloque, "longitud_m": round(metros, 2)})
+
+    bloques_crudo = cruda.get("bloque_de_celda")
+    bloque_de_celda = None
+    if isinstance(bloques_crudo, dict):
+        if not all(isinstance(v, int) for v in bloques_crudo.values()):
+            return None, (jsonify({
+                "error": "La numeración de bloques trae un valor que no es un entero",
+            }), 400)
+        bloque_de_celda = {str(k): int(v) for k, v in bloques_crudo.items()}
+
+    # ── Que no cruce siembra ────────────────────────────────────────────
+    #
+    # En PostGIS y no en Python: la unión de los mecates sembrados ya está
+    # en la base.
+    #
+    # Se mide cuántos METROS comparte la tubería con la siembra, no
+    # `ST_Crosses`. Ese predicado parece el indicado y no lo es: da FALSO
+    # cuando la línea queda DENTRO del polígono, que es exactamente el
+    # atajo que hay que impedir —comprobado en vivo, una diagonal de esquina
+    # a esquina de un mecate sembrado pasaba la validación—. Con la longitud
+    # compartida se cazan los dos casos, atravesar y ir por dentro.
+    #
+    # Medio metro de tolerancia: la red TERMINA tocando el borde de un
+    # mecate sembrado (es su destino) y puede correr pegada a la orilla, y
+    # eso no es partir el cultivo. La aritmética de coma flotante y el
+    # redondeo de coordenadas dan solapes de centímetros que no significan
+    # nada en el campo.
+    wkt = "MULTILINESTRING(" + ",".join(
+        "(" + ",".join(f"{p[0]} {p[1]}" for p in tramo) + ")" for tramo in limpios
+    ) + ")"
+    fila = db.session.execute(text("""
+        WITH siembra AS (
+            SELECT ST_Union(geom::geometry) AS g
+              FROM parcelas.parcela_celda
+             WHERE parcela_id = :p AND cultivo_id IS NOT NULL
+        )
+        SELECT ST_Length(
+                 ST_Intersection(ST_GeomFromText(:wkt, 4326), g)::geography
+               ) FROM siembra
+    """), {"p": parcela_id, "wkt": wkt}).first()
+    TOLERANCIA_M = 0.5
+    if fila and fila[0] and float(fila[0]) > TOLERANCIA_M:
+        return None, (jsonify({
+            "error": "La tubería no puede cruzar un mecate sembrado",
+        }), 422)
+
+    codos = sum(max(0, len(tramo) - 2) for tramo in limpios)
+    return {
+        "tramos": limpios,
+        # El sentido del agua NO se guarda aparte: es el orden de los puntos
+        # de cada tramo, que van de donde viene el agua hacia donde va. Un
+        # campo suelto que dijera lo mismo podría contradecir la geometría.
+        "ramales": ramales,
+        "bloque_de_celda": bloque_de_celda,
+        # El largo sale de la GEOMETRÍA, no de lo que declaró el cliente:
+        # es lo que se puede comprobar mirando el mapa.
+        "longitud_m": round(largo, 2),
+        "codos": codos,
+        "bloques": len(limpios),
+    }, None
+
 
 def _construir_celdas(parcela_id: int, celdas_payload: dict):
     """Arma las filas `ParcelaCelda` a partir de `{clave: {cultivo_id, esquinas}}`.
@@ -423,6 +580,23 @@ def crear_parcela():
     if not geojson_geom or not nombre:
         return jsonify({"error": "nombre y geometry (GeoJSON) son requeridos"}), 400
 
+    # ── Un invitado, una parcela ────────────────────────────────────────
+    #
+    # Quien dimensiona sin cuenta puede hacerlo con SU terreno, no con
+    # veinte. El límite no es técnico: sin él, una sesión sin registrar es
+    # un almacenamiento gratuito e ilimitado que además no se puede
+    # reclamar a nadie, y las estadísticas de "dimensionó sin cuenta"
+    # dejarían de contar personas para contar intentos.
+    #
+    # Se cuentan las suyas y no las borradas: si borró la que hizo, puede
+    # empezar de nuevo — eso sigue siendo una parcela a la vez.
+    if es_invitado():
+        ya_tiene = Parcela.query.filter(
+            Parcela.usuario_id == identity, Parcela.deleted_at.is_(None)
+        ).count()
+        if ya_tiene:
+            return rechazo_de_invitado("trazar más de una parcela")
+
     err = validar_geometry(geojson_geom)
     if err:
         return jsonify({"error": "GeoJSON inválido", "detalle": err}), 400
@@ -538,6 +712,18 @@ def crear_parcela():
         if error is not None:
             db.session.rollback()
             return error
+
+    # El tendido de la tubería, AL FINAL y no junto a `punto_equipo`: se
+    # valida contra los mecates sembrados (que no los cruce), y esos acaban
+    # de insertarse arriba. Un `flush` para que PostGIS los vea dentro de
+    # esta misma transacción, sin comprometerla todavía.
+    if data.get("red_conduccion"):
+        db.session.flush()
+        red, error = _validar_red_conduccion(parcela.id, data.get("red_conduccion"))
+        if error is not None:
+            db.session.rollback()
+            return error
+        parcela.red_conduccion = red
 
     db.session.commit()
     return jsonify({"parcela": parcela.to_dict(incluir_celdas=True)}), 201
@@ -899,6 +1085,15 @@ def actualizar_parcela(parcela_id: int):
         if error is not None:
             return error
         parcela.orientacion_equipo_grados = rumbo
+
+    # El tendido de la conducción que trazó la interfaz. Se comprueba antes
+    # de guardarlo —forma, largo y que no parta la siembra— porque de ese
+    # número sale la pérdida de carga: ver `_validar_red_conduccion`.
+    if "red_conduccion" in data:
+        red, error = _validar_red_conduccion(parcela.id, data.get("red_conduccion"))
+        if error is not None:
+            return error
+        parcela.red_conduccion = red
 
     # ── El override por cultivo ────────────────────────────────────────
     #

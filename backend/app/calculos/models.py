@@ -153,6 +153,25 @@ class ProyectoDimensionamiento(db.Model):
     # a la tienda hace falta saber que son 5 aspersores y 1,067 m de cinta,
     # no "$4,720 de emisores".
     materiales = db.Column(JSONB, nullable=True)
+
+    # ── De dónde salió cada precio, el día que se calculó ───────────────
+    #
+    # Tienda, enlace y precio de cada equipo que entró en el estimado.
+    # CONGELADO, no en vivo: el catálogo cambia —los precios suben, las
+    # tiendas retiran productos— y un enlace que hoy marca otra cifra no
+    # explica el número que se guardó entonces. Lo que hace falta poder
+    # decir es "esto costaba esto, aquí, este día".
+    #
+    # Antes esto solo existía mientras la propuesta estaba abierta en
+    # pantalla y en el PDF. Cerrar la propuesta lo perdía, y con el PDF
+    # impreso o borrado se iba la única forma de comprobar una cifra.
+    precios_referencia = db.Column(JSONB, nullable=True)
+
+    # El mismo costo, a precio normal en vez de al de la tienda más barata
+    # de cada producto (ver `estimar_costo(tipico=True)`). Los dos se
+    # guardan porque los dos se enseñan: un estimado que solo dice el piso
+    # se lee como si dijera lo que cuesta.
+    costo_tipico = db.Column(JSONB, nullable=True)
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     parcela = db.relationship("Parcela")
@@ -218,6 +237,8 @@ class ProyectoDimensionamiento(db.Model):
             # dato existía en la fila (`materiales.conduccion.metros`),
             # simplemente nunca viajaba al frontend.
             "materiales": self.materiales,
+            "precios_referencia": self.precios_referencia,
+            "costo_tipico": self.costo_tipico,
             "trazado": self.trazado,
             "profundidad_pozo_m": (
                 float(self.profundidad_pozo_m) if self.profundidad_pozo_m is not None else None

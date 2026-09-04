@@ -232,10 +232,19 @@ const MiResumenPage = () => {
     const relojSenalRef = useRef(null);
     useEffect(() => () => clearTimeout(relojSenalRef.current), []);
 
-    const cargarProyectos = useCallback(() => apiFetch('/api/calculos/proyectos')
-        .then(({ proyectos: p }) => setProyectos(p))
-        .catch(() => setProyectos([]))
-        .finally(() => setCargandoProyectos(false)), []);
+    // `setCargandoProyectos(true)` al empezar, no solo `false` al terminar:
+    // sin esto, una llamada DESPUÉS de la carga inicial (el botón
+    // "Actualizar" del encabezado, `handleRefresh` más abajo) nunca volvía a
+    // encender `cargando` — el spinner del botón no giraba y la pantalla no
+    // mostraba ningún cambio, aunque la petición sí se hiciera. Mismo motivo
+    // de fondo que el botón de NotificacionesPage.jsx.
+    const cargarProyectos = useCallback(() => {
+        setCargandoProyectos(true);
+        return apiFetch('/api/calculos/proyectos')
+            .then(({ proyectos: p }) => setProyectos(p))
+            .catch(() => setProyectos([]))
+            .finally(() => setCargandoProyectos(false));
+    }, []);
 
     // ── Y AHORA sí: primero está todo, luego se navega ──────────────────
     //
@@ -495,7 +504,14 @@ const MiResumenPage = () => {
     useEffect(() => {
         if (esInvitado || !visible) return;
         recargarParcelasTrazadas();
-        cargarProyectos();
+        // Diferido un microtask: `cargarProyectos` ahora enciende
+        // `cargandoProyectos` de forma síncrona (hace falta para que el
+        // botón "Actualizar" del encabezado sí muestre el spinner en un
+        // refresco MANUAL, ver el comentario junto a su definición) y
+        // llamarlo directo desde el cuerpo del efecto encadenaría un
+        // render extra (react-hooks/set-state-in-effect). Mismo recurso
+        // que ya usa `cargarClima` un poco más arriba en este archivo.
+        Promise.resolve().then(() => cargarProyectos());
     }, [esInvitado, visible, cargarProyectos]);
     // Aparte: depende de `municipioIdClima`, que solo se conoce una vez que
     // `perfil` o `parcelas` ya llegaron — un efecto propio evita pedirlo de

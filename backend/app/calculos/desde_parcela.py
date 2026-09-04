@@ -19,6 +19,7 @@ import logging
 from app import data as _d
 
 from app import db
+from app.calculos.trazado import accesorios_de_red
 from app.parcelas.models import Cultivo, Parcela
 
 logger = logging.getLogger(__name__)
@@ -214,6 +215,17 @@ def _longitud_conduccion_real(parcela: Parcela) -> tuple[float | None, str | Non
     """
     from app.calculos.trazado import longitud_tuberia_en_escuadra
 
+    # Primero, el tendido que trazó la interfaz y que el agricultor VIO
+    # dibujado (validado al guardarse, ver `_validar_red_conduccion` en
+    # gis/routes.py). Recalcularlo aquí daría otro número para el mismo
+    # dibujo, y el que manda tiene que ser el que se enseñó.
+    red = parcela.red_conduccion or {}
+    if isinstance(red, dict) and red.get("longitud_m"):
+        return float(red["longitud_m"]), "marcado"
+
+    # Sin red guardada —una parcela de antes de que existiera, o un pozo
+    # marcado por API— se cae al cálculo propio del motor, que llega al
+    # mismo sitio por su cuenta.
     metros = longitud_tuberia_en_escuadra(parcela)
     if metros is None:
         return None, None
@@ -417,12 +429,21 @@ def contexto(parcela: Parcela) -> dict:
         "origen_longitud_tuberia": origen_longitud_tuberia,
         "diametro_tuberia_pulg": (float(parcela.diametro_tuberia_pulg)
                                   if parcela.diametro_tuberia_pulg else None),
-        # Listados a mano si los hay; si no, el preset elegido
-        # (`AccesoriosPreset`, en los términos del agricultor: si la
-        # tubería va derecha o da vueltas). `None` cae al supuesto fijo de
-        # `brain.py`, que es lo que pasaba siempre antes del preset.
+        # Por orden de qué sabe más del terreno:
+        #
+        #   1. Los que el agricultor listó a mano. Nadie le discute lo que
+        #      tiene en su parcela.
+        #   2. Los que se DEDUCEN del tendido dibujado: si marcó el pozo,
+        #      las vueltas están medidas una a una y no hay que preguntar
+        #      por ellas (`accesorios_de_red`).
+        #   3. El preset que eligió, en sus propios términos ("derecho",
+        #      "con una vuelta"). Es la respuesta buena cuando NO hay dibujo
+        #      —se saltó el paso del pozo—, no un empate con el punto 2.
+        #   4. `None`: el supuesto fijo de `brain.py`, como antes de todo.
+        #
         # Misma precedencia que la separación de cinta, unas líneas arriba.
         "accesorios": (parcela.accesorios
+                       or accesorios_de_red(parcela.red_conduccion)
                        or (parcela.accesorios_preset.accesorios
                            if parcela.accesorios_preset else None)
                        or None),

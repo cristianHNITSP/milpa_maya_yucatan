@@ -903,3 +903,112 @@ def test_el_servidor_rechaza_orientaciones_invalidas(app, cuerpo, porque):
 
     assert r.status_code == 400, f"debería rechazar {porque}"
     assert (r.get_json() or {}).get("error")
+
+
+def test_sin_datos_en_el_sistema_no_se_puede_dimensionar(app):
+    """Con la base recién levantada, el motor no debe correr.
+
+    Antes corría igual y pasaba una de dos cosas, las dos malas: se caía por
+    dentro con "Error interno del servidor" (clima), o —peor— devolvía una
+    propuesta sin un solo equipo que cumpliera y con costo cero, que parece
+    un resultado y no lo es. Dimensionar sin datos no está permitido, y lo
+    que falta lo arregla quien administra el sistema, no el agricultor: por
+    eso la respuesta los nombra uno por uno.
+    """
+    from unittest.mock import patch
+
+    from app import db as _db
+    from app.calculos.routes import faltantes_del_sistema
+
+    class SinFilas:
+        def first(self):
+            return None
+
+    with app.app_context():
+        # Con la base real (poblada) no debe faltar nada.
+        assert faltantes_del_sistema(lat=20.55, lng=-89.05) == []
+
+        # Y con todo vacío, las tres cosas, cada una con su causa y su dueño.
+        with patch.object(_db.session, "query", lambda *a, **k: SinFilas()):
+            faltan = faltantes_del_sistema(lat=20.55, lng=-89.05)
+
+    claves = {f["clave"] for f in faltan}
+    assert claves == {"catalogo", "parametros", "clima"}
+    for f in faltan:
+        assert f["que"] and f["quien"], "cada faltante dice qué es y a quién le toca"
+
+
+def test_la_red_que_dibuja_la_interfaz_es_la_que_dimensiona(app):
+    """El motor cobra los metros que el agricultor VIO, no unos recalculados.
+
+    El recorrido lo traza el navegador para poder responder mientras se
+    arrastra el pozo (`utils/redConduccion.js`), y el backend lo guarda en
+    `Parcela.red_conduccion`. Si el motor lo ignorara y recalculara el suyo,
+    el documento diría una longitud de tubería distinta de la del dibujo —
+    la misma clase de divergencia entre dos implementaciones que ya rompió
+    el Kc ponderado y `comparacion` sin que nadie lo notara.
+    """
+    from app import db
+    from app.calculos.desde_parcela import _longitud_conduccion_real
+    from app.parcelas.models import Parcela
+
+    with app.app_context():
+        parcela = Parcela.query.filter(
+            Parcela.punto_equipo.isnot(None), Parcela.deleted_at.is_(None)
+        ).first()
+        if parcela is None:
+            pytest.skip("no hay parcela con pozo marcado en esta base")
+
+        previo = parcela.red_conduccion
+        try:
+            parcela.red_conduccion = {"tramos": [], "longitud_m": 123.45, "codos": 3}
+            metros, origen = _longitud_conduccion_real(parcela)
+            assert metros == 123.45, "el motor recalculó en vez de usar el dibujo"
+            assert origen == "marcado"
+
+            # Sin red guardada se cae al cálculo propio: una parcela vieja,
+            # de antes de que la interfaz trazara nada, sigue dimensionando.
+            parcela.red_conduccion = None
+            respaldo, _ = _longitud_conduccion_real(parcela)
+            assert respaldo is None or respaldo > 0
+        finally:
+            parcela.red_conduccion = previo
+            db.session.rollback()
+
+
+def test_la_red_de_tuberia_es_conexa(app):
+    """Ningún ramal arranca en el aire.
+
+    La red se traza en dos pasos que se pisaban: Dijkstra encuentra un
+    camino por la retícula y `enderezar` tensa la cuerda, tirando los
+    vértices intermedios que ya no hacen falta. Si al conjunto de "lo ya
+    tendido" se le sumaba la ruta ENTERA, el ramal siguiente podía
+    engancharse en un vértice recién descartado y salía flotando en medio
+    de un cuadrante, sin tocar nada (visto en el mapa en 2 de 3 parcelas
+    reales).
+
+    Una red de tubería que no es conexa no se puede zanjar: es la clase de
+    error que se ve en la pantalla y no en el número, porque la longitud
+    total sigue cuadrando.
+    """
+    from app.calculos.trazado import ruta_de_conduccion
+    from app.parcelas.models import Parcela
+
+    with app.app_context():
+        parcelas = Parcela.query.filter(
+            Parcela.punto_equipo.isnot(None), Parcela.deleted_at.is_(None)
+        ).all()
+        revisadas = 0
+        for parcela in parcelas:
+            red = ruta_de_conduccion(parcela)
+            if not red or len(red["tramos"]) < 2:
+                continue
+            revisadas += 1
+            nodo = lambda p: (round(p[0] * 1e7), round(p[1] * 1e7))  # noqa: E731
+            vistos = {nodo(p) for p in red["tramos"][0]}
+            for i, tramo in enumerate(red["tramos"][1:], start=1):
+                assert nodo(tramo[0]) in vistos or nodo(tramo[-1]) in vistos, (
+                    f"parcela {parcela.id}: el tramo {i} no toca la red")
+                vistos.update(nodo(p) for p in tramo)
+        if not revisadas:
+            pytest.skip("no hay parcelas con red ramificada en esta base")

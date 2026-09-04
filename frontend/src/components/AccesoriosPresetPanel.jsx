@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
     IonList, IonListHeader, IonLabel, IonItem, IonNote, IonIcon, IonButton,
     IonSpinner, IonRadioGroup, IonRadio, IonAccordionGroup, IonAccordion,
@@ -54,10 +54,21 @@ const AccesoriosPresetPanel = forwardRef(({ parcela, onGuardado, conPie = false 
     // este archivo: se compara como cadena y se manda como número.
     const [cantidades, setCantidades] = useState({});
     const [guardando, setGuardando] = useState(false);
+    // De qué parcela son los valores del formulario, y si hay algo sin
+    // guardar. Refs porque solo se leen dentro del efecto de abajo: como
+    // estado lo volverían a disparar.
+    const idSincronizadoRef = useRef(null);
+    const editandoRef = useRef(false);
 
     useEffect(() => { accesoriosPreset().then(setPresets).catch(() => setPresets([])); }, []);
 
     useEffect(() => {
+        // No pisar una edición sin guardar: la parcela se refresca por
+        // motivos ajenos a este panel (calcular, mover el equipo, tocar el
+        // riego) y cada refresco borraba lo que se acabara de elegir aquí.
+        // Mismo criterio y mismo porqué que en RiegoMedidoPanel.jsx.
+        if (editandoRef.current && parcela?.id === idSincronizadoRef.current) return;
+        idSincronizadoRef.current = parcela?.id;
         setPreset(parcela?.accesorios_preset_id ?? null);
         const hayManual = parcela?.accesorios && Object.keys(parcela.accesorios).length > 0;
         setManual(Boolean(hayManual));
@@ -109,6 +120,11 @@ const AccesoriosPresetPanel = forwardRef(({ parcela, onGuardado, conPie = false 
         ? JSON.stringify(cantidades) !== JSON.stringify(cantidadesGuardadas)
         : (preset ?? null) !== (parcela?.accesorios_preset_id ?? null);
 
+    // Al día en cada render: `hayCambio` ya es exactamente "hay algo sin
+    // guardar", que es lo que el efecto de sincronización necesita saber
+    // para no pisar lo que se está editando.
+    editandoRef.current = hayCambio;
+
     useImperativeHandle(ref, () => ({
         nombre: 'Accesorios de la tubería',
         hayQueGuardar: hayCambio,
@@ -139,7 +155,14 @@ const AccesoriosPresetPanel = forwardRef(({ parcela, onGuardado, conPie = false 
                         </IonItem>
                     ) : (
                         <IonRadioGroup
-                            key={`accesorios-${presets.length}-${preset ?? 'sin'}`}
+                            // El dato GUARDADO, no la selección en curso.
+                            // Con el estado local la key cambiaba en cada
+                            // clic, React desmontaba y volvía a montar el
+                            // grupo, y la opción recién marcada aparecía en
+                            // blanco: parecía que el guardado había fallado.
+                            // Mismo fallo que tenían los dos grupos de
+                            // RiegoMedidoPanel.jsx.
+                            key={`accesorios-${presets.length}-${parcela?.accesorios_preset_id ?? 'sin'}`}
                             value={preset}
                             onIonChange={(e) => setPreset(e.detail.value)}
                         >

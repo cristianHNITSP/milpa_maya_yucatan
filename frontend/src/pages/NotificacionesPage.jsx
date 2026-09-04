@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { IonList, IonListHeader, IonLabel } from '@ionic/react';
 import { notificationsOffOutline } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
@@ -10,6 +10,7 @@ import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { apiFetch } from '../utils/apiCliente';
 import { avisoError } from '../utils/avisos';
 import { suscribir, iniciarHub, RECONECTADO } from '../utils/hubSocket';
+import { conTiempoMinimo } from '../utils/tiempoMinimo';
 import { useAuth } from '../context/AuthContext';
 import '../components/NotificacionesModal.css';
 
@@ -45,18 +46,50 @@ const NotificacionesPage = () => {
     // parecía que el botón no hacía nada. Este estado aparte sí se enciende
     // en CADA recarga, la inicial incluida.
     const [refrescando, setRefrescando] = useState(false);
+    // Cuántas llamadas a `cargar` hay EN VUELO a la vez. Esta pantalla pide
+    // datos desde varios sitios independientes (el montaje, los sockets
+    // `REPORTE_LISTO`/`RECONECTADO` de abajo, y este botón) que pueden
+    // solaparse en el tiempo — reportado tal cual: "empieza a animar pero
+    // se corta". Sin el contador, la que terminara PRIMERO apagaba
+    // `refrescando` aunque otra (la que el usuario sí pidió con el botón)
+    // siguiera en curso. Con el contador, solo se apaga cuando la ÚLTIMA
+    // en vuelo termina.
+    const enVueloRef = useRef(0);
 
-    const cargar = useCallback(async (n, sigueVivo = () => true) => {
-        if (sigueVivo()) setRefrescando(true);
+    // `conTiempoMinimo`: confirmado con logs que la petición y el estado de
+    // carga funcionaban bien — el problema era que el único feedback visible
+    // (el giro del ícono, `.lq-spin`) dura menos que una vuelta completa en
+    // localhost, y con "reducir movimiento" activo ni siquiera gira. Ahora
+    // además `refrescando` también cambia la LISTA a esqueleto (ver el JSX
+    // de abajo), no solo el botón — "el contenido sigue sin actualizarse o
+    // mostrar skeleton", reportado tal cual.
+    //
+    // `silencioso` es lo que evita que ESO reintroduzca el parpadeo que ya
+    // se corrigió una vez en el panel de la campana ("de la nada... todo me
+    // dice que es nuevo y luego se actualiza"): los sockets de más abajo
+    // (`REPORTE_LISTO`/`RECONECTADO`) recargan en SEGUNDO PLANO, sin que el
+    // usuario lo haya pedido, así que no deben voltear la lista entera a
+    // esqueleto — solo el montaje inicial y el botón (los que sí pidió el
+    // usuario, aunque el de montaje ya lo cubre `cargando` de por sí) tocan
+    // `refrescando`.
+    const cargar = useCallback(async (n, sigueVivo = () => true, silencioso = false) => {
+        if (!silencioso) {
+            enVueloRef.current += 1;
+            if (sigueVivo()) setRefrescando(true);
+        }
         try {
-            const r = await apiFetch(`/api/reportes?pagina=${n}`);
+            const peticion = apiFetch(`/api/reportes?pagina=${n}`);
+            const r = await (silencioso ? peticion : conTiempoMinimo(peticion));
             if (sigueVivo()) setDatos(r);
         } catch (e) {
             if (!sigueVivo()) return;
             avisoError(e, 'No se pudieron cargar las notificaciones.');
             setDatos({ reportes: [], meta: null });
         } finally {
-            if (sigueVivo()) setRefrescando(false);
+            if (!silencioso) {
+                enVueloRef.current = Math.max(0, enVueloRef.current - 1);
+                if (sigueVivo() && enVueloRef.current === 0) setRefrescando(false);
+            }
         }
     }, []);
 
@@ -102,9 +135,12 @@ const NotificacionesPage = () => {
                     : r)),
             } : p));
         });
-        const soltarListo = suscribir('REPORTE_LISTO', () => cargar(pagina));
+        // `silencioso: true` en las dos — recargan solas, sin que el
+        // usuario lo pidiera, así que no deben voltear la lista a
+        // esqueleto (ver el porqué junto a `silencioso` en `cargar`).
+        const soltarListo = suscribir('REPORTE_LISTO', () => cargar(pagina, undefined, true));
         // Al reconectar, lo que se haya perdido durante el corte.
-        const soltarRe = suscribir(RECONECTADO, () => cargar(pagina));
+        const soltarRe = suscribir(RECONECTADO, () => cargar(pagina, undefined, true));
         return () => { soltarProgreso?.(); soltarListo?.(); soltarRe?.(); };
     }, [esInvitado, cargar, pagina]);
 
@@ -130,7 +166,7 @@ const NotificacionesPage = () => {
                 ev?.detail?.complete?.();
             }}
         >
-            {cargando ? (
+            {(cargando || refrescando) ? (
                 <SkeletonList title="Notificaciones" rows={6} icono chip />
             ) : (
                 <IonList inset>

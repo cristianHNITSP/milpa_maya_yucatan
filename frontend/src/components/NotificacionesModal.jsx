@@ -18,6 +18,8 @@ import {
     downloadOutline, leafOutline,
 } from 'ionicons/icons';
 import { esModoIOS } from '../utils/platform';
+import RefreshButton from './ui/RefreshButton';
+import { conTiempoMinimo } from '../utils/tiempoMinimo';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
 import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
 import { useAvisosReportes } from '../hooks/useAvisosReportes';
@@ -77,7 +79,12 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
     const router = useIonRouter();
     const { pasos, cargando } = usePrimerosPasos();
     const { reportes, cargarLista, marcarLeidos } = useAvisosReportes();
-    const { proyectos, marcarVistos } = useAvisosProyectos();
+    const { proyectos, refrescar: refrescarProyectos, marcarVistos } = useAvisosProyectos();
+    // Botón "Actualizar" del header (ver más abajo). Aparte de `cargando`
+    // (que solo cubre la primera carga de "Primeros pasos"): un refresco
+    // manual necesita su propia señal para que el botón gire mientras
+    // trabaja, sin pedirle a `cargando` que signifique dos cosas distintas.
+    const [refrescando, setRefrescando] = useState(false);
 
     // ── Qué se enseña queda fijo; los DATOS de cada uno siguen en vivo ────
     //
@@ -192,6 +199,34 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
         });
     };
 
+    // Botón "Actualizar" del header — reportado tal cual: el de escritorio
+    // de /notificaciones no daba ninguna señal al tocarlo (ver
+    // pages/NotificacionesPage.jsx, mismo motivo de fondo) y este panel ni
+    // siquiera TENÍA un botón para pedir de nuevo Proyectos+Reportes fuera
+    // del socket. Reutiliza `recargarYCongelar` para Reportes y hace lo
+    // mismo a mano para Proyectos (`refrescarProyectos` + re-congelar
+    // `idsProyectos`), con `refrescando` dando la vuelta al ícono mientras
+    // dura — sin esto, si nada cambió, tocar el botón no se sentía a nada.
+    //
+    // `conTiempoMinimo` en las dos peticiones: confirmado con logs que la
+    // petición y el estado de carga funcionaban bien — el problema era que
+    // el único feedback visible (el giro del ícono, `.lq-spin`) dura menos
+    // que una vuelta completa en localhost, y con "reducir movimiento"
+    // activo ni siquiera gira. Ver utils/tiempoMinimo.js.
+    const alActualizar = () => {
+        if (refrescando) return;
+        setRefrescando(true);
+        Promise.all([
+            conTiempoMinimo(cargarLista()).then((reportesTraidos) => {
+                setLeidoCongelado(Object.fromEntries(reportesTraidos.map((r) => [r.id, r.leido])));
+                setIdsReportes(reportesTraidos.map((r) => r.id));
+            }),
+            conTiempoMinimo(refrescarProyectos()).then((proyectosTraidos) => {
+                setIdsProyectos(proyectosTraidos.map((p) => p.proyecto_id));
+            }),
+        ]).finally(() => setRefrescando(false));
+    };
+
     // Abrir el panel es haberlos visto. Se marca al ABRIR y no al tocar cada
     // uno porque el aviso ya se leyó entero aquí: obligar a tocarlo para
     // apagarlo convertiría "ya lo vi" en una tarea. Los leídos siguen en la
@@ -215,7 +250,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
         }, 1200);
         return () => clearTimeout(t);
     }, [isOpen, avisosListos, marcarLeidos, marcarVistos, idsProyectos]);
-    const { perfil, cerrarSesion } = useAuth();
+    const { perfil } = useAuth();
     const primerNombre = perfil?.nombre?.split(' ')[0];
 
     // Un paso puede llevar a una PANTALLA o disparar una ACCIÓN. El de "crea
@@ -224,12 +259,17 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
     const abrirPaso = (paso) => {
         onDidDismiss();
         if (paso.accion === 'registro') {
-            // El orden importa: primero se deja pedida la intención y luego se
-            // sale del modo invitado, porque salir es lo que monta la pantalla
-            // de acceso y esa lee la bandera al montarse. Al revés llegaría
-            // tarde y aterrizaría en el login.
+            // SIN cerrar sesión. Antes se cerraba, porque era la única forma
+            // de que se montara la pantalla de acceso; ahora `App.jsx` la
+            // monta para un invitado que pide su cuenta, con la sesión
+            // puesta.
+            //
+            // Y es importante que sea así: cerrar sesión borra la cookie del
+            // invitado, y sin ella el backend no puede reconocerlo al
+            // registrarse. Crearía una cuenta nueva y la parcela que trazó
+            // quedaría colgando de un usuario abandonado. Es exactamente el
+            // trabajo perdido que este flujo promete no perder.
             pedirRegistro();
-            cerrarSesion();
             return;
         }
         router.push(paso.ruta, 'forward');
@@ -275,6 +315,13 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                 <IonToolbar>
                     <IonTitle>Avisos</IonTitle>
                     <IonButtons slot="end">
+                        {/* Icon-only: junto a "Listo" no hay sitio para la
+                            etiqueta completa en una hoja de este ancho. */}
+                        <RefreshButton
+                            iconOnly
+                            loading={refrescando}
+                            onReload={alActualizar}
+                        />
                         <IonButton strong={esModoIOS()} onClick={onDidDismiss}>
                             Listo
                         </IonButton>
@@ -297,8 +344,12 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                     `avisosListos` cubre Parcelas+Reportes; `cargando` es
                     Primeros pasos (`usePrimerosPasos`) — las dos tienen
                     que estar listas para que no quede una sección a medio
-                    llenar mientras las otras ya se ven. */}
-                {!avisosListos || cargando ? (
+                    llenar mientras las otras ya se ven. `refrescando` es
+                    el botón "Actualizar" del header: sin él aquí, tocarlo
+                    apagaba/prendía el ícono pero el contenido se quedaba
+                    exactamente igual hasta que la respuesta llegara — se
+                    sentía como que no hacía nada. Reportado tal cual. */}
+                {!avisosListos || cargando || refrescando ? (
                     <div className="avisos__vacio">
                         <IonSpinner name="dots" />
                     </div>

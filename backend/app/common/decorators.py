@@ -80,3 +80,45 @@ def token_required(fn):
         verify_jwt_in_request()
         return fn(*args, **kwargs)
     return wrapper
+
+
+# ── Invitados ────────────────────────────────────────────────────────────
+#
+# Quien dimensiona sin cuenta (ver `POST /api/auth/invitado`). No se decide
+# por nivel como los demás permisos porque no es una cuestión de jerarquía:
+# un invitado puede hacer lo mismo que un agricultor salvo GUARDAR, y no
+# menos. Los niveles ordenan de menos a más poder, y esto es una excepción
+# puntual, no un escalón.
+
+CLAVE_ROL_INVITADO = "invitado"
+
+
+def es_invitado() -> bool:
+    """¿La petición viene de alguien sin cuenta?
+
+    Del claim del JWT y no de la base: es el mismo dato, y preguntarlo en
+    cada petición sería una consulta más por una respuesta que ya viaja en
+    el token.
+    """
+    from flask_jwt_extended import get_jwt
+
+    return get_jwt().get("rol") == CLAVE_ROL_INVITADO
+
+
+def rechazo_de_invitado(que: str):
+    """La respuesta cuando un invitado toca algo que pide cuenta.
+
+    409 y no 403: no es que no tenga permiso para siempre, es que le falta
+    un paso que puede dar ahora mismo. El frontend lo distingue por
+    `necesita_cuenta` y abre el registro en vez de enseñar "prohibido", que
+    sería mentirle: su trabajo no se pierde, se conserva y pasa a la cuenta
+    en cuanto se registre (ver `adjudicado_en` en el modelo).
+    """
+    from flask import jsonify
+
+    return jsonify({
+        "error": f"Para {que} necesitas una cuenta",
+        "necesita_cuenta": True,
+        "detalle": ("Tu trabajo no se pierde: al crear la cuenta se queda "
+                    "todo lo que ya hiciste."),
+    }), 409

@@ -342,3 +342,35 @@
     padding-top: 0;
     padding-bottom: 0;
 }
+
+/* El ancla que envuelve cada chip de tienda.
+   Sin decoración propia: quien se ve es el chip, el ancla solo aporta lo que
+   `ion-chip` no puede dar (abrir en otra pestaña, copiar la dirección, que un
+   lector de pantalla lo anuncie como enlace). `display: inline-flex` para que
+   no añada la línea base extra que descuadraría la fila de chips. */
+.enlace-tienda {
+    display: inline-flex;
+    text-decoration: none;
+    color: inherit;
+}
+
+/* El foco se pinta en el ANCLA, que es lo que de verdad recibe el teclado.
+   Dejarlo en el chip lo dibujaba en un elemento que ya no es el que se
+   enfoca, así que al tabular no se veía dónde estabas. */
+.enlace-tienda:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 2px;
+    border-radius: 999px;
+}
+
+/* La propuesta mientras se rehace: atenuada y sin poder tocarse.
+   Se queda a la vista a propósito (vaciarla al guardar cualquier ajuste
+   hacía sentir que el trabajo se perdía), pero tiene que LEERSE como lo que
+   es: cifras del cálculo anterior, en camino de ser reemplazadas. El aviso
+   de arriba lo dice con palabras; esto lo dice de un vistazo.
+
+   El aviso se excluye del atenuado: es lo único que sigue siendo cierto. */
+.propuesta--actualizando > *:not(ion-list-header):not(ion-item:first-of-type) {
+    opacity: 0.5;
+    pointer-events: none;
+}

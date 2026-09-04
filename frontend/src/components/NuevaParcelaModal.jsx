@@ -58,7 +58,12 @@ const PASOS = [
     // cálculo (fija la distancia real de la tubería) — preguntarlo después
     // obligaría a recalcular. Opcional: se puede guardar sin marcarlo,
     // igual que hoy se guarda sin él una parcela vieja.
-    { n: 4, titulo: 'Marca tu pozo' },
+    // OPCIONAL, y dicho en la propia cabecera: se puede guardar sin
+    // marcarlo. Marcarlo mide el tendido vuelta por vuelta y de ahí salen
+    // los metros de tubería y las piezas; saltárselo cae a los presets
+    // ("¿va derecho o da vueltas?"), que siguen ahí para eso. Sin decirlo,
+    // el paso se lee como un requisito y frena un alta que podría cerrarse.
+    { n: 4, titulo: 'Marca tu pozo', opcional: true },
     { n: 5, titulo: 'Datos de la parcela' },
 ];
 
@@ -165,6 +170,11 @@ const NuevaParcelaModal = ({
     // hasta que se marque, exactamente como ya pasa con una parcela vieja
     // sin este dato.
     const [puntoEquipo, setPuntoEquipo] = useState(null);
+    // El tendido que dibujó "Marca tu pozo". Se guarda con la parcela: el
+    // motor dimensiona con ESTA red y no con una recalculada, para que los
+    // metros que se cobran sean los que se enseñaron (ver `red_conduccion`
+    // en backend/app/parcelas/models.py).
+    const [redConduccion, setRedConduccion] = useState(null);
     // Rumbo del bloque, elegido en el mismo paso ("|"/"_"/diagonal, ocho
     // rumbos) — `null` es automático. Igual de opcional que `puntoEquipo`.
     const [orientacionEquipo, setOrientacionEquipo] = useState(null);
@@ -357,6 +367,7 @@ const NuevaParcelaModal = ({
             setMetodoRiegoId(null); // el efecto de arriba vuelve a preseleccionar "Goteo"
             setMunicipio(null);
             setPuntoEquipo(null);
+            setRedConduccion(null);
             setOrientacionEquipo(null);
         }
     }
@@ -376,6 +387,7 @@ const NuevaParcelaModal = ({
         setMetodoRiegoId(null); // el efecto de arriba vuelve a preseleccionar "Goteo"
         setMunicipio(null);
         setPuntoEquipo(null);
+        setRedConduccion(null);
         setOrientacionEquipo(null);
     };
 
@@ -445,6 +457,11 @@ const NuevaParcelaModal = ({
             // Rumbo del bloque, si se eligió un preset — mismo criterio
             // que `punto_equipo`, opcional en el backend.
             orientacion_equipo_grados: orientacionEquipo,
+            // El recorrido de la tubería tal como se dibujó. `null` si no se
+            // marcó el pozo o no hay nada sembrado todavía; el backend lo
+            // valida (que no cruce siembra, que el largo cuadre con la
+            // geometría) antes de aceptarlo.
+            red_conduccion: redConduccion,
             // Geometría en GeoJSON — es lo que espera `POST /api/gis/parcelas`
             // (ver crear_parcela() en backend/app/gis/routes.py). El ancla de
             // la rejilla ya no hace falta mandarla aparte: es el primer
@@ -711,7 +728,12 @@ const NuevaParcelaModal = ({
                             ? <IonButton onClick={salir}>Cancelar</IonButton>
                             : <IonButton onClick={() => { setSentido('atras'); setPaso(paso - 1); }}>Atrás</IonButton>}
                     </IonButtons>
-                    <IonTitle>{PASOS[paso - 1].titulo}</IonTitle>
+                    <IonTitle>
+                        {PASOS[paso - 1].titulo}
+                        {PASOS[paso - 1].opcional && (
+                            <span className="nueva-parcela__opcional"> (opcional)</span>
+                        )}
+                    </IonTitle>
 
                     {/* ── Dónde vive la acción principal, por piel (§14) ──────
                         En iOS, la acción de una hoja modal va en la BARRA DE
@@ -853,6 +875,7 @@ const NuevaParcelaModal = ({
                             onCapasCambian={onCapasCambian}
                             puntoEquipo={puntoEquipo}
                             onCambiarPuntoEquipo={setPuntoEquipo}
+                            onRedConduccion={setRedConduccion}
                             orientacionEquipo={orientacionEquipo}
                             onCambiarOrientacion={setOrientacionEquipo}
                         />}

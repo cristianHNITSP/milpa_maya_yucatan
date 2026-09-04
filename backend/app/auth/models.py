@@ -144,6 +144,24 @@ class Usuario(db.Model):
     )
     ubicacion = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
     avatar_url = db.Column(db.String(500), nullable=True)
+
+    # ── Dimensionar sin cuenta ──────────────────────────────────────────
+    #
+    # Un invitado es un usuario de verdad, con su fila y su rol. No es un
+    # caso especial que haya que recordar en cada consulta: las parcelas,
+    # los proyectos, la auditoría y las estadísticas lo cuentan solos,
+    # exactamente igual que a cualquiera. Lo que cambia es lo que PUEDE
+    # hacer, y eso ya lo decide el nivel del rol.
+    es_invitado = db.Column(db.Boolean, nullable=False, default=False,
+                            server_default=db.text("false"))
+    # El almacenamiento es temporal. Sin fecha, cada persona que abre la
+    # aplicación y traza un cuadro deja una fila para siempre.
+    invitado_expira_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    # Cuándo dejó de ser invitado. Al registrarse esta MISMA fila se
+    # convierte en la cuenta: no se copia el trabajo a una nueva. Copiar
+    # obligaría a mover parcelas, proyectos, reportes y auditoría, y lo que
+    # se quedara atrás sería trabajo perdido del agricultor.
+    adjudicado_en = db.Column(db.DateTime(timezone=True), nullable=True)
     idioma = db.Column(db.String(10), nullable=False, default="es-MX")
     zona_horaria = db.Column(db.String(50), nullable=False, default="America/Merida")
     activo = db.Column(db.Boolean, nullable=False, default=True)

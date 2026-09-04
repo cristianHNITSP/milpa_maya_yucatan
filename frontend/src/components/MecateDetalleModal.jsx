@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { useEscenario } from '../context/EscenarioContext.jsx';
+import { useAuth } from '../context/AuthContext';
 import { ETIQUETA_ESCENARIO, EXPLICACION_ESCENARIO } from '../utils/escenarios';
 import {
     IonModal,
@@ -243,6 +244,27 @@ function referenciasDe(cumplen) {
     return salida;
 }
 
+/** Las tiendas GUARDADAS con el proyecto, en la forma que pinta la lista.
+ *
+ * Es la misma información que `referenciasDe` saca del cálculo en vivo,
+ * pero de la foto que se congeló el día que se guardó (`precios_referencia`
+ * en el backend). Sirve para lo único que de verdad importa aquí: poder ir
+ * a comprobar de dónde salió una cifra meses después, sin depender de que
+ * el PDF siga existiendo ni de que el catálogo no haya cambiado.
+ */
+function referenciasCongeladas(congelado) {
+    const nombre = Object.fromEntries(CATEGORIAS);
+    return (congelado ?? [])
+        .filter((f) => (f.enlaces ?? []).length)
+        .map((f) => ({
+            titulo: nombre[f.categoria] ?? f.categoria,
+            producto: { id: f.producto_id, marca: f.marca, modelo: f.modelo },
+            // `id` para la key de React: la foto no lo trae por enlace, y
+            // la tienda es única por producto en la práctica.
+            enlaces: f.enlaces.map((e, i) => ({ ...e, id: `${f.producto_id}-${i}` })),
+        }));
+}
+
 function avisosDelReparto(parcela) {
     // Sin respaldo al método de la parcela: no existe, el método es del
     // mecate. Un cultivo sin el suyo no genera aviso porque no hay con qué
@@ -279,6 +301,9 @@ function avisosDelReparto(parcela) {
 // atajo no se salta ninguna de esas reglas, solo ahorra el toque.
 const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcular = false }) => {
     const [presentAlert] = useIonAlert();
+    // Quien entró sin cuenta puede descargar su propuesta, no guardarla.
+    // Ver `guardar` más abajo y `rechazo_de_invitado` en el backend.
+    const { esInvitado } = useAuth();
     // Las piezas del equipo, que el mapa entrega en vez de escribirlas
     // encima del terreno. Ver `onResumenEquipo` en MapView.
     const [resumenEquipo, setResumenEquipo] = useState(null);
@@ -502,6 +527,47 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         }
     };
 
+    /**
+     * Volver a calcular tras cambiar una ENTRADA, sin vaciar la pantalla.
+     *
+     * Antes, cada panel que guardaba algo (riego por cultivo, accesorios,
+     * el equipo) hacía `setResultadoCrudo(null)`: el resultado anterior ya
+     * no valía —eso es cierto— pero borrarlo dejaba la pantalla como si
+     * nunca se hubiera calculado. Se iban de golpe la propuesta, los
+     * enlaces a las tiendas de donde salió cada precio y la comparación
+     * entre el escenario neutro y el optimista, y había que volver a
+     * empezar. Reportado tal cual: "el panel no persiste, una vez
+     * calculado todo eso se pierde, y tampoco sale el cálculo óptimo y
+     * neutro".
+     *
+     * Ahora el resultado viejo SE QUEDA en pantalla mientras se pide el
+     * nuevo, marcado como recalculándose. Lo que se ve sigue siendo
+     * verdad hasta que llega algo mejor, en vez de un hueco.
+     */
+    const recalcular = async () => {
+        setGuardado(false);
+        if (faltantes.length > 0) {
+            // Ya no se puede calcular (falta un dato): ahí sí se retira,
+            // porque mantener en pantalla un resultado que ya nadie puede
+            // reproducir sería peor que el hueco.
+            setResultadoCrudo(null);
+            return;
+        }
+        setCalculando(true);
+        try {
+            const resultado = await dimensionarParcela(parcela);
+            setResultadoCrudo(resultado);
+            setEscenarioVisto(null);
+        } catch (err) {
+            // Se conserva lo que había: es de la versión anterior de las
+            // entradas, pero es más que nada, y el aviso dice que está
+            // desfasado.
+            avisoError(err, 'Se guardó, pero no se pudo actualizar el cálculo.');
+        } finally {
+            setCalculando(false);
+        }
+    };
+
     // ¿Falta calcular? Sin propuesta, o con una que ya no vale porque el
     // trazo o los ajustes cambiaron después.
     const hayQueCalcular = !resultadoCrudo && (
@@ -561,7 +627,17 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     const crudoVisto = (escenarioVisto && resultadoCrudo?.escenarios?.[escenarioVisto])
         || resultadoCrudo;
     const p = crudoVisto ? resultadoAPropuesta(crudoVisto) : parcela.propuesta;
-    const tiendasDeReferencia = referenciasDe(p?.cumplen);
+    // De dónde salió cada precio.
+    //
+    // Del cálculo en vivo si lo hay; si no, de la FOTO congelada con el
+    // proyecto (`precios_referencia`, ver calculos/models.py). Antes solo
+    // existía lo primero: al cerrar la propuesta o al volver días después,
+    // los enlaces desaparecían y ya no había forma de comprobar una cifra
+    // más que en el PDF — que puede estar impreso, perdido o borrado.
+    // Reportado tal cual.
+    const tiendasDeReferencia = referenciasDe(p?.cumplen).length
+        ? referenciasDe(p?.cumplen)
+        : referenciasCongeladas(parcela?.propuesta?.precios_referencia);
     const { hsp: hspCalculado, precipitacionMm: precipitacionCalculada } = crudoVisto
         ? resumenClimaticoDe(crudoVisto)
         : { hsp: null, precipitacionMm: null };
@@ -610,7 +686,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         // utils/parcelasGuardadas.js) — el backend necesita el numérico.
         const idNumerico = Number(parcela.id.split('-')[1]);
         try {
-            await guardarProyecto(idNumerico, resultadoCrudo, parcela.nombre, escenariosAGuardar);
+            await guardarProyecto(
+                idNumerico, resultadoCrudo, parcela.nombre, escenariosAGuardar,
+                // Sin cuenta se pide el DOCUMENTO, no el guardado: es lo
+                // único que puede tener quien entró como invitado, y
+                // pedirle lo otro le devolvería un 409 que no puede
+                // resolver desde este botón.
+                { soloDocumento: esInvitado },
+            );
             // Marca la parcela como dimensionada — mismo campo que ya lee
             // ESTADO_LABEL en parcelasGuardadas.js ('activo' → 'Dimensionado').
             await actualizarParcelaTrazada(idNumerico, { estado_parcela: 'activo' });
@@ -623,7 +706,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             // así que no hay un segundo botón que nadie tocaba. Se dice
             // aquí para que la espera tenga explicación: guardar es
             // instantáneo y el PDF tarda unos segundos.
-            avisoOk('Parcela dimensionada. El documento se está generando.');
+            avisoOk(esInvitado
+                ? 'Tu documento se está generando. Podrás descargarlo en unos '
+                  + 'segundos; para guardarlo necesitas una cuenta.'
+                : 'Parcela dimensionada. El documento se está generando.');
         } catch (err) {
             setError(err.data?.error || err.message || 'No se pudo guardar la propuesta.');
         } finally {
@@ -644,8 +730,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             });
             avisoOk(valorTuberia === '' ? 'Se vuelve a estimar de tu trazo.' : 'Distancia guardada.');
             setEditandoTuberia(false);
-            setResultadoCrudo(null);
-            setGuardado(false);
+            // Se rehace el cálculo con la distancia nueva SIN vaciar la
+            // pantalla: cambió una entrada, no desapareció la propuesta.
+            await recalcular();
         } catch (err) {
             avisoError(err, 'No se pudo guardar la distancia.');
         } finally {
@@ -663,8 +750,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             const idNumerico = Number(parcela.id.split('-')[1]);
             await actualizarParcelaTrazada(idNumerico, { punto_equipo: lngLat });
             avisoOk('Equipo reubicado.');
-            setResultadoCrudo(null);
-            setGuardado(false);
+            // Igual que arriba: el trazado y los metros de tubería salen de
+            // este punto, así que hay que rehacer el cálculo — pero lo que
+            // se ve se queda hasta que llegue el nuevo.
+            await recalcular();
         } catch (err) {
             avisoError(err, 'No se pudo guardar la nueva posición.');
         }
@@ -1234,7 +1323,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     // Medir cambia el cálculo, así que la propuesta que
                     // había en pantalla deja de valer: se descarta en vez
                     // de dejarla ahí contradiciendo a las medidas nuevas.
-                    onGuardado={() => { setResultadoCrudo(null); setGuardado(false); }}
+                    onGuardado={recalcular}
                 />
 
                 {/* Con qué se riega cada cultivo. Va junto a las medidas y
@@ -1249,19 +1338,30 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     asentado={ajustesAsentados}
                     avisos={resultadoCrudo?.agronomia?.avisos_metodo
                         ?? avisosDelReparto(parcela)}
-                    onGuardado={() => { setResultadoCrudo(null); setGuardado(false); }}
+                    onGuardado={recalcular}
                 />
 
                 {/* Mismo criterio: es una ENTRADA de la conducción, no un
                     detalle del resultado. Un tendido con más vueltas o más
                     válvulas pierde más carga y eso puede cambiar la bomba
-                    que se propone. */}
-                <AccesoriosPresetPanel
-                    ref={refAccesorios}
-                    conPie
-                    parcela={parcela}
-                    onGuardado={() => { setResultadoCrudo(null); setGuardado(false); }}
-                />
+                    que se propone.
+
+                    SOLO si no hay tendido dibujado. Con el pozo marcado, el
+                    recorrido está medido vuelta por vuelta y las piezas se
+                    cuentan de él (`accesorios_de_red` en trazado.py):
+                    preguntar entonces "¿va derecho o da vueltas?" es pedirle
+                    al agricultor que adivine un dato que ya tenemos, y peor,
+                    dejarle contradecir el dibujo. Cuando se salta el paso
+                    del pozo —que es opcional— el preset sigue siendo la
+                    respuesta buena, y por eso no se quita. */}
+                {!parcela.red_conduccion && (
+                    <AccesoriosPresetPanel
+                        ref={refAccesorios}
+                        conPie
+                        parcela={parcela}
+                        onGuardado={recalcular}
+                    />
+                )}
 
                 {/* La propuesta, dentro de su propio límite.
                     Es la parte que hace el trabajo pesado y la que puede
@@ -1280,21 +1380,42 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         a pelo y abrir una parcela así reventaba el modal entero.
                         Ahora se dice lo que pasa —que falta dimensionar— en vez de
                         enseñar ceros, que se leerían como un resultado real. */}
-                    {calculando ? (
-                        // Mientras se calcula/recalcula: ni las cifras VIEJAS
-                        // se quedan a la vista sin avisar (recálculo sobre un
-                        // `p` que ya existía), ni la pantalla se queda en
-                        // blanco (primer cálculo). Nada de porcentaje aquí:
+                    {calculando && !p ? (
+                        // PRIMER cálculo: no hay nada anterior que enseñar,
+                        // así que el esqueleto. Nada de porcentaje:
                         // /dimensionar es una simulación al vuelo, sin etapas
-                        // reales que reportar — un progreso fabricado por
-                        // tiempo mentiría igual que las cifras viejas. Ver el
-                        // plan de esta vuelta para el porqué completo.
+                        // reales que reportar, y un progreso fabricado por
+                        // tiempo mentiría.
                         <SkeletonDatosProyecto />
                     ) : p ? (
-                        <IonList inset>
+                        <IonList inset className={calculando ? 'propuesta--actualizando' : undefined}>
                             <IonListHeader>
                                 <IonLabel>Propuesta de dimensionamiento</IonLabel>
                             </IonListHeader>
+
+                            {/* RECÁLCULO sobre una propuesta que ya existe.
+                                Se queda a la vista, atenuada y con este aviso
+                                encima, en vez de sustituirla por un esqueleto:
+                                vaciar la pantalla al guardar cualquier ajuste
+                                dejaba la sensación de que el trabajo se había
+                                perdido, y con él se iban los enlaces a las
+                                tiendas y la comparación de escenarios.
+
+                                El aviso es la condición para poder hacerlo:
+                                enseñar cifras de la versión anterior SIN
+                                decirlo sí sería engañoso, que es de lo que
+                                avisaba el esqueleto. Dicho, no lo es. */}
+                            {calculando && (
+                                <IonItem lines="full">
+                                    <IonSpinner name="dots" slot="start" />
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote>
+                                            Actualizando con lo que acabas de guardar.
+                                            Las cifras de abajo son del cálculo anterior.
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            )}
 
                             {/* Con qué supuestos. Los dos vienen ya
                                 calculados del servidor, así que alternar no
@@ -1801,17 +1922,31 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                         <IonNote>{titulo}</IonNote>
                                         <div className="chips-tienda">
                                             {enlaces.map((e) => (
-                                                <IonChip
+                                                // El ANCLA por fuera, y el chip dentro.
+                                                //
+                                                // `ion-chip` NO acepta `href`: no es un ancla, y
+                                                // el atributo se quedaba puesto en el elemento
+                                                // sin hacer absolutamente nada. El comentario que
+                                                // había aquí afirmaba lo contrario ("un chip que
+                                                // ES un enlace") y por eso nadie lo revisó: los
+                                                // enlaces a las tiendas llevaban sin funcionar
+                                                // desde que se escribieron, y son la única forma
+                                                // de ir a comprobar de dónde salió cada precio.
+                                                //
+                                                // Con un `<a>` de verdad vuelve todo lo que se
+                                                // prometía: abrir en otra pestaña, copiar la
+                                                // dirección, y que un lector de pantalla lo
+                                                // anuncie como enlace.
+                                                <a
                                                     key={e.id}
-                                                    outline
-                                                    className="chip-tienda"
-                                                    // Un chip que ES un enlace, no un botón con
-                                                    // onClick: así se puede abrir en otra pestaña,
-                                                    // copiar, y un lector de pantalla lo anuncia
-                                                    // como enlace.
+                                                    className="enlace-tienda"
                                                     href={e.url || `tel:${e.telefono}`}
                                                     target={e.url ? '_blank' : undefined}
                                                     rel={e.url ? 'noreferrer noopener' : undefined}
+                                                >
+                                                <IonChip
+                                                    outline
+                                                    className="chip-tienda"
                                                 >
                                                     <IonIcon icon={e.url ? openOutline : callOutline} />
                                                     <IonLabel>
@@ -1824,6 +1959,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                                             ? `, oferta ${Math.round(e.descuento_pct)} %` : ''}
                                                     </IonLabel>
                                                 </IonChip>
+                                                </a>
                                             ))}
                                         </div>
                                     </IonLabel>
@@ -1894,6 +2030,32 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     ${p.costoMxn.toLocaleString('es-MX')} MXN
                                 </IonNote>
                             </IonItem>
+                            {/* ── Buscando bien, y a precio normal ──────────
+                                La cifra de arriba sale del precio de la tienda
+                                MÁS BARATA de cada equipo: es un piso, no lo
+                                que suele costar. Enseñada sola se lee como lo
+                                segundo, y así el estimado prometía menos de lo
+                                que un agricultor va a pagar si no se recorre
+                                todas las tiendas.
+
+                                Solo cuando difieren: si ningún equipo tiene
+                                más de una tienda con precio, los dos números
+                                son el mismo y repetirlo confundiría. */}
+                            {p.costoTipicoMxn != null
+                                && Math.round(p.costoTipicoMxn) !== Math.round(p.costoMxn) && (
+                                <IonItem lines="full">
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote>
+                                            Esa cifra supone que compras en la
+                                            tienda más barata de cada equipo. A
+                                            precio normal serían{' '}
+                                            <strong>
+                                                ${Math.round(p.costoTipicoMxn).toLocaleString('es-MX')} MXN
+                                            </strong>.
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            )}
                             {p.costo?.rango_bajo_mxn != null && (
                                 <IonItem lines="full">
                                     <IonLabel className="ion-text-wrap">
@@ -2081,9 +2243,17 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                         slot="start"
                                         icon={guardado ? checkmarkCircle : saveOutline}
                                     />
+                                    {/* Sin cuenta el botón no promete guardar,
+                                        porque no guarda: genera el documento y
+                                        ya. Prometerlo y contestar después que
+                                        hace falta una cuenta es hacerle perder
+                                        el tiempo a alguien con el trabajo ya
+                                        hecho. */}
                                     {guardando ? <IonSpinner name="dots" /> : (guardado
-                                        ? 'Propuesta guardada'
-                                        : 'Guardar y generar documento')}
+                                        ? (esInvitado ? 'Documento listo' : 'Propuesta guardada')
+                                        : (esInvitado
+                                            ? 'Generar mi documento'
+                                            : 'Guardar y generar documento'))}
                                 </IonButton>
                             </>
                         )}

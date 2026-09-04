@@ -228,11 +228,56 @@ export async function avisoOk(mensaje, accion = null) {
  *
  * Con acción el aviso dura el doble: hay algo que decidir, no solo que leer.
  */
+// ── "Para esto necesitas una cuenta" ─────────────────────────────────────
+//
+// Quien entra sin cuenta puede trazar SU parcela y calcularla, pero no
+// guardar ni tener una segunda. El backend contesta 409 con
+// `necesita_cuenta` (ver `rechazo_de_invitado` en common/decorators.py).
+//
+// Se atiende AQUÍ, en el aviso, y no en cada pantalla que pueda toparse con
+// ello: mismo criterio que el manejador del backend. Si mañana se protege
+// un endpoint más, su aviso ya sale bien sin que nadie se acuerde de este
+// caso — y olvidarse habría significado enseñar un error rojo a alguien que
+// no hizo nada mal.
+//
+// Quién LLEVA al registro no lo sabe este módulo (no conoce el router), así
+// que la aplicación lo registra una vez al arrancar, igual que
+// `alTerminarSesion` en apiCliente.js.
+let irARegistro = null;
+
+/** La registra la app al arrancar. Devuelve cómo darla de baja. */
+export function alPedirCuenta(oyente) {
+    irARegistro = oyente;
+    return () => { if (irARegistro === oyente) irARegistro = null; };
+}
+
+const pideCuenta = (err) => err?.data?.necesita_cuenta === true;
+
 export async function avisoError(
     err,
     respaldo = 'No se pudo completar la acción.',
     accion = null,
 ) {
+    // No es un fallo: es una invitación. En rojo y con "Cerrar" se lee como
+    // que algo se rompió, cuando lo que pasa es que falta un paso que se
+    // puede dar ahora mismo. Por eso cambia el color, el texto y el botón.
+    if (pideCuenta(err)) {
+        await encolarAviso({
+            message: `${err.data.error}. ${err.data.detalle ?? ''}`.trim(),
+            duration: DURACION_ERROR * 2,
+            position: 'top',
+            color: 'warning',
+            swipeGesture: 'vertical',
+            buttons: [
+                ...(irARegistro
+                    ? [{ text: 'Crear cuenta', role: 'info', handler: () => irARegistro() }]
+                    : []),
+                CERRAR,
+            ],
+        });
+        return;
+    }
+
     await encolarAviso({
         message: mensajeDeError(err, respaldo),
         duration: accion ? DURACION_ERROR * 2 : DURACION_ERROR,
