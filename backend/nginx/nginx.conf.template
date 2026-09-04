@@ -282,16 +282,30 @@ http {
 
             # manifest.json se regenera cada vez que se procesa un municipio
             # nuevo — revalidar en vez de cachear ciego. Los .pmtiles
-            # (elevación real, no cambia) sí se cachean agresivo. `alias` se
-            # repite explícito en cada location anidada: heredarlo del padre
-            # con una regex sin capturas es frágil (resolución de ruta rara
-            # en algunas versiones de Nginx), mejor no depender de eso.
-            location ~ \.json$ {
-                alias /var/www/relieve/;
+            # (elevación real, no cambia) sí se cachean agresivo.
+            #
+            # ── OJO: `alias` en un location REGEX necesita la captura ────
+            #
+            # Esto estaba escrito con `alias /var/www/relieve/;` a secas, y
+            # no servía NINGÚN archivo: en un location con expresión regular
+            # y sin capturas, Nginx toma esa ruta literalmente como destino
+            # final, o sea el DIRECTORIO. Al resolver un directorio contesta
+            # 301 añadiendo una barra (`31_dosel.pmtiles/`) y el cliente se
+            # queda sin el archivo. En producción eso dejaba el mapa sin
+            # relieve, sin dosel (vegetación) y sin edificios (ciudad 3D),
+            # aunque los .pmtiles estuvieran en su sitio y Nginx los viera.
+            #
+            # El comentario anterior avisaba de que heredar el `alias` del
+            # padre "es frágil con una regex sin capturas" — el diagnóstico
+            # era correcto y la solución que eligió es la que rompía. La
+            # forma buena es la de la documentación de Nginx: capturar el
+            # nombre del archivo y ponerlo EN el alias.
+            location ~ ^/api/relieve/(?<archivo_relieve>.+\.json)$ {
+                alias /var/www/relieve/$archivo_relieve;
                 add_header Cache-Control "public, max-age=300, must-revalidate" always;
             }
-            location ~ \.pmtiles$ {
-                alias /var/www/relieve/;
+            location ~ ^/api/relieve/(?<archivo_pmtiles>.+\.pmtiles)$ {
+                alias /var/www/relieve/$archivo_pmtiles;
                 add_header Cache-Control "public, max-age=604800" always;
             }
         }
