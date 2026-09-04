@@ -303,7 +303,14 @@ const MecateCard = ({
                 // podría bypasearse". Sin esto, tocar el atajo abría el
                 // modal y no pasaba nada, sin decir por qué.
                 {
-                    text: 'Calcular', icon: calculatorOutline,
+                    // "Recalcular" cuando ya hay una propuesta guardada:
+                    // "Calcular" ahí hace dudar de si se va a hacer algo
+                    // nuevo o si es que no se había hecho nunca —y con la
+                    // parcela marcada como Dimensionada, lo segundo se lee
+                    // como que algo se perdió. Es la misma acción; lo que
+                    // cambia es lo que significa según el estado.
+                    text: propuesta ? 'Recalcular' : 'Calcular',
+                    icon: calculatorOutline,
                     disabled: !puedeDimensionar(parcela), handler: calcularAhora,
                 },
                 { text: 'Editar', icon: createOutline, handler: editar },
@@ -477,15 +484,28 @@ const MecateCard = ({
                         </IonItem>
                     )}
                     {/* Se pidió ver un escenario que este proyecto no tiene
-                        guardado — guardado antes de que existiera, o
-                        guardado sin pedirlo. No se inventa un número. */}
-                    {!vista && vistaEscenario && vistaEscenario !== 'neutro' && (
+                        guardado. Las cifras de abajo SÍ salen: son las del
+                        escenario que sí está guardado, dicho aquí con todas
+                        las letras.
+
+                        Antes se ocultaban y la tarjeta enseñaba "Sin dato"
+                        en una parcela ya dimensionada. Se hacía por no
+                        inventar un número, y el efecto era peor: parecía
+                        que el cálculo se había perdido y no había forma de
+                        saber si el recálculo había servido de algo. */}
+                    {vista?.esRespaldo && (
                         <IonItem lines="none" className="ion-no-padding">
                             <IonIcon slot="start" icon={alertCircleOutline} color="medium" />
                             <IonLabel className="ion-text-wrap">
                                 <IonNote>
-                                    Vista {ETIQUETA_ESCENARIO[vistaEscenario] ?? vistaEscenario} no
-                                    disponible para este proyecto. Recalcula para tenerla.
+                                    Abajo van las cifras{' '}
+                                    <strong>
+                                        {ETIQUETA_ESCENARIO[vista.escenarioReal] ?? vista.escenarioReal}
+                                    </strong>
+                                    , que son las que este proyecto tiene guardadas.
+                                    Para ver la vista{' '}
+                                    {ETIQUETA_ESCENARIO[vistaEscenario] ?? vistaEscenario},
+                                    recalcula pidiéndola.
                                 </IonNote>
                             </IonLabel>
                         </IonItem>
@@ -510,17 +530,35 @@ const MecateCard = ({
                             <IonCol size="6">
                                 <IonCard className="ion-no-margin metric-card">
                                     <IonCardContent>
-                                        <p className="metric-card__label">Paneles</p>
-                                        {/* Aquí decía "N uds". Cuántos son
-                                            depende del módulo que se compre:
-                                            con 550 W hacen falta menos que con
-                                            250 W. El dato firme es la potencia,
-                                            y las piezas van en la lista del
-                                            detalle. */}
-                                        {vista?.potenciaFvKwp ? (
+                                        <p className="metric-card__label">Agua al día</p>
+                                        {/* Este recuadro decía "Paneles" y
+                                            pintaba `potenciaFvKwp`: EL MISMO
+                                            número y la misma unidad que el
+                                            recuadro de al lado. Dos veces el
+                                            mismo dato, uno bajo una etiqueta
+                                            que no le corresponde — se lee como
+                                            un error, y lo era.
+                                            
+                                            Venía de quitar el "N uds" (cuántos
+                                            paneles depende del módulo que se
+                                            compre: con 550 W hacen falta menos
+                                            que con 250 W), y al quitarlo se
+                                            dejó la potencia en su sitio en vez
+                                            de otra cosa.
+                                            
+                                            Ahora va el agua que pide la parcela
+                                            en su mes más exigente. Es lo que el
+                                            agricultor reconoce de un vistazo,
+                                            no está en ningún otro sitio de la
+                                            tarjeta, y es de donde sale todo lo
+                                            demás. Las piezas siguen en la lista
+                                            del detalle. */}
+                                        {vista?.deficitM3Dia ? (
                                             <>
-                                                <span className="metric-card__value">{vista.potenciaFvKwp}</span>{' '}
-                                                <IonText color="medium">kWp</IonText>
+                                                <span className="metric-card__value">
+                                                    {Math.round(vista.deficitM3Dia * 10) / 10}
+                                                </span>{' '}
+                                                <IonText color="medium">m³</IonText>
                                             </>
                                         ) : (
                                             <IonText color="danger">no sale</IonText>

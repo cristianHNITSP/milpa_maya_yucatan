@@ -66,8 +66,21 @@ export const PASOS_INVITADO = [
     {
         id: 'crear-cuenta',
         icono: personAddOutline,
-        titulo: 'Crea una cuenta para guardar tus parcelas',
-        cuerpo: 'Sin cuenta puedes ver el mapa y medir, pero lo que marques no se guarda.',
+        titulo: 'Crea una cuenta y no pierdas tu parcela',
+        // El texto de antes decía "puedes ver el mapa y medir, pero lo que
+        // marques no se guarda", y eso dejó de ser cierto: un invitado con
+        // sesión traza SU parcela, la dimensiona y descarga su propuesta.
+        // Lo que no puede es tener más de una ni conservarla, porque su
+        // sesión caduca.
+        //
+        // Y se dice lo importante: al registrarse NO empieza de cero. Su
+        // fila de usuario se convierte en la cuenta (ver `adjudicado_en` en
+        // auth/models.py), así que la parcela y el cálculo se quedan donde
+        // están. Callarlo hacía que crear cuenta pareciera volver a
+        // empezar, que es justo lo que frena a alguien con el trabajo ya
+        // hecho.
+        cuerpo: 'Ya trazaste y calculaste sin cuenta. Al crearla se queda todo '
+            + 'lo que hiciste; sin ella, se pierde cuando caduque la sesión.',
         // `accion` en vez de `ruta`: este aviso lleva DIRECTO al formulario de
         // REGISTRO, que es lo que propone. Antes apuntaba a /perfil, y ahí un
         // invitado solo encuentra otro cartel con un botón "Entrar con mi

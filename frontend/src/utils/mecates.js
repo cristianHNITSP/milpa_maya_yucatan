@@ -114,6 +114,11 @@ export const mecatesDe = (areaM2) => areaM2 / MECATE_M2;
  * `cols` = mecates de este a oeste, `filas` = de norte a sur — siempre el par
  * de factores más parejo para esa cantidad (6 = 3×2, no 1×6), para que el
  * rectángulo salga lo más cuadrado posible en vez de una franja larga.
+ *
+ * `cols`/`filas` no tienen que ser enteros: MapPage.jsx los multiplica por
+ * `MECATE_LADO_M` (20 m) para sacar el ancho/alto real en metros
+ * (`rectanguloDesdeCentro`), así que un medio mecate es tan válido como uno
+ * entero — mismo concepto que ya usan los micromecates partidos a mano.
  */
 export const PRESETS_TAMANO_PARCELA = [
     { mecates: 1, cols: 1, filas: 1 },
@@ -122,6 +127,8 @@ export const PRESETS_TAMANO_PARCELA = [
     { mecates: 6, cols: 3, filas: 2 },
     { mecates: 8, cols: 4, filas: 2 },
     { mecates: 10, cols: 5, filas: 2 },
+    { mecates: 12, cols: 4, filas: 3 },
+    { mecates: 12.5, cols: 2.5, filas: 5 },
     { mecates: 16, cols: 4, filas: 4 },
 ];
 

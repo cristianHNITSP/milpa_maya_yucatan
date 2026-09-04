@@ -38,7 +38,7 @@ import {
 } from '../utils/parcelasGuardadas';
 
 const MiParcelaPage = () => {
-    const { esInvitado } = useAuth();
+    const { esInvitado, invitadoPuedeDimensionar } = useAuth();
     const router = useIonRouter();
 
     // Para subir el scroll al tope al cambiar de página (ver
@@ -271,8 +271,15 @@ const MiParcelaPage = () => {
     // páginas de las otras pestañas, así que sin esto la lista se pedía
     // estando en el mapa (ver utils/cargaPerezosa.js).
     useEffect(() => {
-        if (!esInvitado && visible) recargarParcelasTrazadas();
-    }, [esInvitado, visible]);
+        // El invitado CON sesión también pide su lista: tiene una parcela y
+        // esta es la pantalla donde vive. Sin esto la pantalla se abría pero
+        // salía vacía, que se lee igual de mal que el muro que acaba de
+        // quitarse. El invitado sin sesión (el servicio no estaba) no pide
+        // nada: no tiene de dónde.
+        if ((!esInvitado || invitadoPuedeDimensionar) && visible) {
+            recargarParcelasTrazadas();
+        }
+    }, [esInvitado, invitadoPuedeDimensionar, visible]);
 
     // Lleva al mapa YA en modo trazado. La bandera se deja antes de navegar
     // porque MapPage la consume en su estado inicial (ver MapPage.jsx).
@@ -333,7 +340,17 @@ const MiParcelaPage = () => {
     // El invitado ve la pantalla con el bloqueo dentro, no una redirección: así
     // entiende qué hay aquí y por qué le conviene una cuenta. Sin pull-to-
     // refresh ni barra de carga — no hay nada que recargar.
-    if (esInvitado) {
+    // El muro es solo para el invitado que NO puede dimensionar (el servicio
+    // de sesión sin cuenta no estaba disponible, ver `entrarComoInvitado`).
+    //
+    // Quien sí entró con sesión de invitado ve esta pantalla como cualquiera:
+    // puede trazar UNA parcela y calcularla, y aquí es donde vive. Bloquearla
+    // era contradecirse — se le ofrece dimensionar en la pantalla de acceso y
+    // luego se le esconde el sitio donde queda lo que dimensionó. Reportado:
+    // "me sigue pidiendo cuenta para dimensionar cuando entré como
+    // invitado". Lo que sí sigue pidiendo cuenta es GUARDAR el proyecto, y
+    // eso lo dice el backend cuando toca (409 con `necesita_cuenta`).
+    if (esInvitado && !invitadoPuedeDimensionar) {
         return (
             <AppLayout title="Mis Parcelas">
                 <RequiereCuenta
@@ -359,6 +376,9 @@ const MiParcelaPage = () => {
             // Las herramientas son las de ESTA pantalla, y las que ya existían
             // sueltas por encima de la lista: se juntan con el buscador, que
             // es donde se busca y se filtra.
+            // Sin herramientas para el invitado: con UNA parcela no hay nada
+            // que buscar, ni varias que seleccionar, ni papelera que mirar.
+            // No es un muro, es que esas acciones no aplican todavía.
             herramientas={esInvitado ? [] : [
                 {
                     texto: verEliminadas ? 'Ver activas' : 'Eliminadas',

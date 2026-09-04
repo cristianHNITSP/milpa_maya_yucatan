@@ -22,10 +22,19 @@ JOULES_POR_KWH: float = 3.6e6
 #
 #     E(kWh) = V(m³) · H(m) / FACTOR
 #
-# El valor exacto es 3.6e6/(ρ·g) = 367.3469 con g = 9.8. Se usa 367
-# REDONDEADO, y hay que saberlo: son 0.094 % de menos. Se conserva
-# porque es el número que usa el informe de Valladolid, y cambiarlo
-# metería una diferencia artificial en la única comparación externa que
-# tiene el sistema. Si algún día se deja de comparar contra él, esto
-# debería pasar a `JOULES_POR_KWH / (DENSIDAD_AGUA * GRAVEDAD)`.
-FACTOR_CONVERSION_KWH: float = 367.0
+# DERIVADO, no escrito: 3.6e6/(ρ·g) = 367.3469 con g = 9.8.
+#
+# Antes estaba el 367 redondeado, a propósito, para igualar el número que
+# usa el informe de Valladolid y que la comparación contra él fuera
+# "justa". Se cambió al llegar el momento de comparar de verdad, porque
+# el razonamiento estaba al revés: ajustar nuestra constante para que
+# coincida con la de la referencia es justo lo que impide afirmar que
+# nuestro resultado es independiente. Si los dos números salen parecidos
+# después de haber copiado el redondeo, el parecido no prueba nada.
+#
+# Ahora el factor sale de la física y la diferencia contra el informe
+# —0.094 %, porque él redondea 367.35 a 367— es una discrepancia MEDIDA y
+# explicable, que es lo que se puede defender. Derivarlo además lo ata a
+# `GRAVEDAD`: si algún día se cambia la gravedad, esto se mueve solo en
+# vez de quedarse mintiendo.
+FACTOR_CONVERSION_KWH: float = JOULES_POR_KWH / (DENSIDAD_AGUA * GRAVEDAD)

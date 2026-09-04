@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { useEscenario } from '../context/EscenarioContext.jsx';
+import { pedirRegistro } from '../utils/accesoInicial';
 import { useAuth } from '../context/AuthContext';
 import { ETIQUETA_ESCENARIO, EXPLICACION_ESCENARIO } from '../utils/escenarios';
 import {
@@ -52,6 +53,7 @@ import {
     alertCircleOutline,
     trashOutline,
     createOutline,
+    documentTextOutline,
     openOutline,
     callOutline,
 } from 'ionicons/icons';
@@ -334,6 +336,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // área que puedo mover por todo el mapa [...] tipo mapa conceptual
     // cuadrado".
     const [moviendoEquipo, setMoviendoEquipo] = useState(false);
+    // A dónde quedó el marcador tras soltarlo, todavía SIN mandar al
+    // servidor. Antes cada `dragend` guardaba y recalculaba de inmediato —
+    // reportado como poco intuitivo: "que no dispare un cálculo [...] que
+    // sea hasta que se guarde". Ahora arrastrar solo mueve el marcador en
+    // el mapa (MapView.jsx lo hace por su cuenta, sin esperar a nadie); el
+    // botón "Guardar posición" de abajo es el único que manda el PATCH.
+    const [posicionPendiente, setPosicionPendiente] = useState(null);
+    const [guardandoPosicion, setGuardandoPosicion] = useState(false);
     const [guardandoTodo, setGuardandoTodo] = useState(false);
     // Si algún panel tiene algo sin guardar. Se relee en cada render: los
     // paneles actualizan su referencia cuando cambia lo suyo, y el pie tiene
@@ -433,6 +443,21 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         limiteProyectos().then(setCupo).catch(() => setCupo(null));
     }, [isOpen]);
 
+    // Sin guardar y sin cerrar el modo "mover" al cambiar de parcela, un
+    // arrastre pendiente de UNA quedaría flotando y "Guardar posición"
+    // mandaría esas coordenadas para la parcela SIGUIENTE que se abra —
+    // ninguna relación entre las dos. Se limpia al cerrar.
+    useEffect(() => {
+        if (isOpen) return;
+        // Diferido un microtask: encender/apagar estado dentro del cuerpo
+        // del efecto encadena un render extra (react-hooks/set-state-in-effect).
+        // Mismo recurso que ya usan las demás pantallas.
+        Promise.resolve().then(() => {
+            setMoviendoEquipo(false);
+            setPosicionPendiente(null);
+        });
+    }, [isOpen]);
+
     // El mapa de este modal es INTERACTIVO (gira/acerca, ver el <MapView>
     // más abajo) — el gesto de borde de PreferenciasMenu.jsx compite con
     // esos arrastres igual que con los del mapa grande. Ver
@@ -503,7 +528,30 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // método de riego). Vive aquí arriba por lo mismo que `sinCupo`: el
     // efecto de `autoCalcular`, que está justo debajo, lo necesita, y los
     // hooks no pueden ir después del `if (!parcela) return null`.
-    const faltantes = datosFaltantes(parcela);
+    // Lo que hay ELEGIDO en los paneles pero todavía sin guardar. La lista
+    // de "Antes de calcular" mira la parcela GUARDADA, así que sin esto
+    // seguía pidiendo el tipo de suelo con el suelo ya marcado en pantalla,
+    // y el usuario no puede saber si es que no se registró o si le falta un
+    // paso. Reportado: "ya puse el tipo de suelo y ese aviso sigue diciendo
+    // que hace falta; persiste hasta que doy a guardar".
+    const [sinGuardar, setSinGuardar] = useState({});
+    // La hoja con todos los equipos que cumplen y sus tiendas.
+    const [verReferencias, setVerReferencias] = useState(false);
+    const faltantes = datosFaltantes(parcela).map((f) => (
+        f.clave === 'textura_suelo' && sinGuardar.textura
+            ? {
+                ...f,
+                // Se dice QUÉ eligió, no solo que falta. Si se equivocó de
+                // opción, poder leer cuál puso es lo que le deja corregir
+                // sin abrir la lista otra vez para acordarse.
+                que: `Elegiste «${sinGuardar.textura}», falta guardarlo`,
+                donde: 'Con el botón Guardar, aquí abajo',
+                porque: 'Hasta que se guarde, el cálculo sigue usando lo que '
+                    + 'había antes. No es que no se haya registrado: es que '
+                    + 'todavía no se ha mandado.',
+            }
+            : f
+    ));
 
     const calcular = async () => {
         // Puerta de verdad y no solo un botón apagado: al cálculo se llega
@@ -520,6 +568,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             // pertenecía al cálculo anterior y puede ni existir en el nuevo.
             setEscenarioVisto(null);
             setGuardado(false);
+            // Y DECIRLO. Calcular cambiaba las cifras en silencio: si las
+            // nuevas se parecían a las viejas —que es lo normal al
+            // recalcular sin tocar nada— no había forma de saber si había
+            // pasado algo. Reportado: "le di recalcular y no estoy seguro
+            // de si se recalculó". Se nombra el paso que falta, porque
+            // calcular NO guarda: hasta que se guarde, esto es una
+            // simulación en pantalla.
+            avisoOk('Cálculo actualizado. Guárdalo para conservarlo.');
         } catch (err) {
             setError(err.data?.error || err.message || 'No se pudo calcular el dimensionamiento.');
         } finally {
@@ -627,6 +683,25 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     const crudoVisto = (escenarioVisto && resultadoCrudo?.escenarios?.[escenarioVisto])
         || resultadoCrudo;
     const p = crudoVisto ? resultadoAPropuesta(crudoVisto) : parcela.propuesta;
+    // ── Cuánta tubería, y de dónde sale el número ───────────────────────
+    //
+    // Por orden de qué sabe más:
+    //
+    //   1. La propuesta calculada: es la longitud REDONDEADA a tramo
+    //      comercial, o sea lo que se compra.
+    //   2. La red que se dibujó en "Marca tu pozo" y quedó guardada con la
+    //      parcela (`red_conduccion`). Existe SIN proyecto, y ese era el
+    //      hueco: una parcela en borrador con el pozo marcado y la red
+    //      trazada decía "Tubería al pozo: Sin dato", como si el paso 4 no
+    //      hubiera servido de nada. Reportado con captura.
+    //   3. La distancia corregida a mano.
+    const tuberiaM = p?.longitudConduccionM
+        ?? (parcela.red_conduccion?.longitud_m ?? null)
+        ?? (parcela.longitud_tuberia_m ?? null);
+    // Cuántos ramales y codos tiene esa red, para poder decir que el número
+    // no es una recta al pozo sino un recorrido que llega a cada bloque.
+    const redDibujada = parcela.red_conduccion ?? null;
+
     // De dónde salió cada precio.
     //
     // Del cálculo en vivo si lo hay; si no, de la FOTO congelada con el
@@ -706,10 +781,33 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             // así que no hay un segundo botón que nadie tocaba. Se dice
             // aquí para que la espera tenga explicación: guardar es
             // instantáneo y el PDF tarda unos segundos.
-            avisoOk(esInvitado
-                ? 'Tu documento se está generando. Podrás descargarlo en unos '
-                  + 'segundos; para guardarlo necesitas una cuenta.'
-                : 'Parcela dimensionada. El documento se está generando.');
+            if (esInvitado) {
+                avisoOk('Tu documento se está generando. Podrás descargarlo '
+                    + 'en unos segundos.');
+                // ── El momento de ofrecer la cuenta ─────────────────────
+                //
+                // Aquí y no antes: acaba de terminar el trabajo, así que
+                // "no lo pierdas" significa algo concreto. Ofrecerlo al
+                // entrar es pedirle una cuenta para algo que todavía no
+                // sabe si le sirve.
+                //
+                // Con las dos salidas de verdad, no una sola: quien quiere
+                // seguir mirando puede, y el aviso de la campana sigue ahí
+                // para cuando decida (`PASOS_INVITADO`).
+                presentAlert({
+                    header: 'Guarda lo que acabas de hacer',
+                    message: 'Sin cuenta, tu parcela y este cálculo se '
+                        + 'pierden cuando caduque la sesión. Si creas una '
+                        + 'cuenta ahora, se queda todo tal como está: no '
+                        + 'hay que volver a trazar ni a calcular.',
+                    buttons: [
+                        { text: 'Ahora no', role: 'cancel' },
+                        { text: 'Crear mi cuenta', handler: () => pedirRegistro() },
+                    ],
+                });
+            } else {
+                avisoOk('Parcela dimensionada. El documento se está generando.');
+            }
         } catch (err) {
             setError(err.data?.error || err.message || 'No se pudo guardar la propuesta.');
         } finally {
@@ -740,23 +838,37 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         }
     };
 
-    // Guarda dónde quedó el equipo tras arrastrarlo — mismo PATCH que ya
-    // acepta `punto_equipo` (app/gis/routes.py). Recalcula: el trazado
-    // que se ve (bomba, paneles, controlador) sale de ese punto, y con
-    // uno nuevo el dibujo anterior ya no corresponde.
-    const guardarPuntoEquipo = async (lngLat) => {
-        setMoviendoEquipo(false);
+    // Manda de verdad el punto — mismo PATCH que ya acepta `punto_equipo`
+    // (app/gis/routes.py). Recalcula: el trazado que se ve (bomba, paneles,
+    // controlador) sale de ese punto, y con uno nuevo el dibujo anterior ya
+    // no corresponde. Solo lo llama el botón "Guardar posición" — arrastrar
+    // por sí solo ya NO dispara esto (ver `posicionPendiente`).
+    const guardarPuntoEquipo = async () => {
+        if (!posicionPendiente) return;
+        setGuardandoPosicion(true);
         try {
             const idNumerico = Number(parcela.id.split('-')[1]);
-            await actualizarParcelaTrazada(idNumerico, { punto_equipo: lngLat });
+            await actualizarParcelaTrazada(idNumerico, { punto_equipo: posicionPendiente });
             avisoOk('Equipo reubicado.');
+            setMoviendoEquipo(false);
+            setPosicionPendiente(null);
             // Igual que arriba: el trazado y los metros de tubería salen de
             // este punto, así que hay que rehacer el cálculo — pero lo que
             // se ve se queda hasta que llegue el nuevo.
             await recalcular();
         } catch (err) {
             avisoError(err, 'No se pudo guardar la nueva posición.');
+        } finally {
+            setGuardandoPosicion(false);
         }
+    };
+
+    // Salir del modo "mover" sin mandar nada — el marcador arrastrado en el
+    // mapa se descarta solo (MapView.jsx lo desmonta al apagar
+    // `moviendoEquipo`), así que basta con limpiar lo pendiente.
+    const cancelarMoverEquipo = () => {
+        setMoviendoEquipo(false);
+        setPosicionPendiente(null);
     };
 
     // Soft delete (recuperable) — mismo endpoint DELETE de siempre, ahora
@@ -1000,7 +1112,11 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         // El mapa ya no las escribe encima de sí mismo.
                         onResumenEquipo={setResumenEquipo}
                         moviendoEquipo={moviendoEquipo}
-                        onMoverEquipo={guardarPuntoEquipo}
+                        // Solo guarda la posición LOCALMENTE al soltar — el
+                        // envío de verdad lo dispara el botón "Guardar
+                        // posición" (ver los chips más abajo), no el
+                        // arrastre en sí.
+                        onMoverEquipo={setPosicionPendiente}
                         onReady={() => setMapaListoDe(claveApertura)}
                         // Con el detalle cerrado el mapa sigue montado pero
                         // no trabaja. Ver `keepContentsMounted` arriba.
@@ -1037,28 +1153,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
 
                     Aquí la información es la misma y no estorba a nadie.
                     Cada chip es una pieza; el número de piezas iguales va
-                    en el propio chip ("Panel solar x2"). */}
-                {/* Qué es cada cosa del dibujo. Va aquí, con los chips, y no
-                    sobre el terreno: los rótulos encima tapan justo la
-                    esquina del equipo. */}
-                <LeyendaRiego
-                    hayGoteo={metodosEnUso.has('goteo')}
-                    hayAspersion={metodosEnUso.has('aspersion')}
-                    hayEquipo={Boolean(resumenEquipo)}
-                />
-
-                {/* La leyenda de arriba dice QUÉ es cada trazo del mapa; esto
-                    dice qué HACE cada método sobre la tierra, que es otra cosa
-                    y es la que decide el tamaño de la bomba. Se marca el que
-                    lleva esta parcela, y con reparto mixto no se marca ninguno:
-                    los dos están en uso. */}
-                {metodosEnUso.size > 0 && (
-                    <DiagramaRiego
-                        metodo={metodosEnUso.size === 1
-                            ? [...metodosEnUso][0] : null}
-                    />
-                )}
-
+                    en el propio chip ("Panel solar x2"). Va PRIMERO, pegado
+                    al mapa — pedido explícito: "muévelo más arriba", antes
+                    quedaba después de la leyenda y el diagrama de riego. */}
                 {(resumenEquipo || resumenEmisores) && (
                     <div className="modal-parcela__chips">
                         {resumenEmisores && (
@@ -1090,12 +1187,57 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     : 'Mover el equipo'}
                             </button>
                         )}
+                        {/* Arrastrar por sí solo YA NO manda nada — solo
+                            mueve el marcador en el mapa (`posicionPendiente`).
+                            Reportado tal cual: "que no dispare un cálculo o
+                            algo, que sea hasta que se guarde". "Guardar
+                            posición" se deshabilita hasta que de verdad se
+                            soltó el marcador al menos una vez. */}
                         {moviendoEquipo && (
-                            <span className="chip-mapa chip-mapa--dato">
-                                Arrastra el marcador rojo del mapa hasta tu pozo
-                            </span>
+                            <>
+                                <span className="chip-mapa chip-mapa--dato">
+                                    Arrastra el marcador rojo del mapa hasta tu pozo
+                                </span>
+                                <button
+                                    type="button"
+                                    className="chip-mapa chip-mapa--aviso"
+                                    disabled={!posicionPendiente || guardandoPosicion}
+                                    onClick={guardarPuntoEquipo}
+                                >
+                                    {guardandoPosicion ? 'Guardando…' : 'Guardar posición'}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="chip-mapa"
+                                    disabled={guardandoPosicion}
+                                    onClick={cancelarMoverEquipo}
+                                >
+                                    Cancelar
+                                </button>
+                            </>
                         )}
                     </div>
+                )}
+
+                {/* Qué es cada cosa del dibujo. Va aquí, con los chips, y no
+                    sobre el terreno: los rótulos encima tapan justo la
+                    esquina del equipo. */}
+                <LeyendaRiego
+                    hayGoteo={metodosEnUso.has('goteo')}
+                    hayAspersion={metodosEnUso.has('aspersion')}
+                    hayEquipo={Boolean(resumenEquipo)}
+                />
+
+                {/* La leyenda de arriba dice QUÉ es cada trazo del mapa; esto
+                    dice qué HACE cada método sobre la tierra, que es otra cosa
+                    y es la que decide el tamaño de la bomba. Se marca el que
+                    lleva esta parcela, y con reparto mixto no se marca ninguno:
+                    los dos están en uso. */}
+                {metodosEnUso.size > 0 && (
+                    <DiagramaRiego
+                        metodo={metodosEnUso.size === 1
+                            ? [...metodosEnUso][0] : null}
+                    />
                 )}
 
                 {/* Cultivos, en su PROPIA lista con su propio encabezado —
@@ -1235,12 +1377,23 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 >
                                     {parcela.punto_equipo != null && (
                                         <IonSelectOption value="">
-                                            {p?.longitudConduccionM != null
-                                                ? `Medida de tu trazo (${p.longitudConduccionM} m)`
+                                            {tuberiaM != null
+                                                ? `Medida de tu trazo (${Math.round(tuberiaM * 10) / 10} m)`
                                                 : 'Medida de tu trazo'}
                                         </IonSelectOption>
                                     )}
-                                    {DISTANCIAS_POZO.map((d) => (
+                                    {/* Los presets ("cerca", "a media parcela",
+                                        "lejos") SOLO si no hay recorrido
+                                        dibujado. Con el pozo marcado en el
+                                        paso 4 la red está medida vuelta por
+                                        vuelta, y ofrecer al lado un "más o
+                                        menos 50 m" invita a sustituir un dato
+                                        medido por uno a ojo — que es
+                                        exactamente lo que no queremos que
+                                        pase. Sin dibujo siguen siendo la
+                                        respuesta buena, y por eso no se
+                                        quitan del todo. */}
+                                    {!redDibujada && DISTANCIAS_POZO.map((d) => (
                                         <IonSelectOption key={d.valor} value={String(d.valor)}>
                                             {`${d.etiqueta} · ${d.valor} m`}
                                         </IonSelectOption>
@@ -1269,13 +1422,28 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                         {parcela.longitud_tuberia_m != null
                                             ? (distanciaPresetDe(parcela.longitud_tuberia_m)?.etiqueta
                                                 ?? 'Corregida a mano')
-                                            : parcela.punto_equipo != null
-                                                ? 'Medida de tu trazo'
-                                                : 'Aún sin elegir'}
+                                            : redDibujada
+                                                // Lo que de verdad se trazó, con
+                                                // sus números: el recorrido llega
+                                                // a cada bloque sembrado, no es
+                                                // una recta al pozo, y decirlo
+                                                // es lo que explica el largo.
+                                                ? `Del recorrido que dibujaste`
+                                                    + (redDibujada.bloques
+                                                        ? `, a ${redDibujada.bloques} `
+                                                          + `${redDibujada.bloques === 1 ? 'bloque' : 'bloques'}`
+                                                        : '')
+                                                    + (redDibujada.codos
+                                                        ? ` y ${redDibujada.codos} `
+                                                          + `${redDibujada.codos === 1 ? 'vuelta' : 'vueltas'}`
+                                                        : '')
+                                                : parcela.punto_equipo != null
+                                                    ? 'Medida de tu trazo'
+                                                    : 'Aún sin elegir'}
                                     </IonNote>
                                 </IonLabel>
                                 <IonNote slot="end">
-                                    {p?.longitudConduccionM != null ? `${p.longitudConduccionM} m` : 'Sin dato'}
+                                    {tuberiaM != null ? `${Math.round(tuberiaM * 10) / 10} m` : 'Sin dato'}
                                 </IonNote>
                                 <IonButton slot="end" fill="clear" size="small" aria-label="Editar distancia de tubería"
                                     onClick={() => {
@@ -1311,6 +1479,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     ref={refSuelo}
                     conPie
                     parcela={parcela}
+                    onSeleccionSinGuardar={setSinGuardar}
                     // ASENTADO cuando ya hay una propuesta vigente: este dato
                     // entró en ese cálculo, y dejarlo suelto permitía cambiarlo
                     // por descuido y quedarse con una propuesta que ya no
@@ -1774,6 +1943,92 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         </IonList>
                     )}
 
+                    {/* Los equipos que cumplen y sus tiendas, en su propia
+                        hoja. El contenido es el mismo de siempre; lo que
+                        cambia es que ahora se puede volver a él después de
+                        calcular en vez de perderse al cerrar la propuesta. */}
+                    <IonModal isOpen={verReferencias}
+                              onDidDismiss={() => setVerReferencias(false)}>
+                        <IonHeader>
+                            <IonToolbar>
+                                <IonTitle>Equipos que cumplen</IonTitle>
+                                <IonButtons slot="end">
+                                    <IonButton onClick={() => setVerReferencias(false)}>
+                                        Listo
+                                    </IonButton>
+                                </IonButtons>
+                            </IonToolbar>
+                        </IonHeader>
+                        <IonContent>
+                    {tiendasDeReferencia.length > 0 && (
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>De dónde salieron los precios</IonLabel>
+                            </IonListHeader>
+                            <IonItem lines="full">
+                                <IonNote className="ion-text-wrap">
+                                    Cada precio viene de una tienda. No hay
+                                    acuerdo con ninguna ni se gana nada porque
+                                    compres ahí. Los precios cambian:
+                                    confírmalos antes de ir.
+                                </IonNote>
+                            </IonItem>
+                            {tiendasDeReferencia.map(({ titulo, producto, enlaces }, i) => (
+                                <IonItem key={`${titulo}-${producto.id}`}
+                                         lines={i === tiendasDeReferencia.length - 1 ? 'none' : 'full'}>
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>{producto.marca} {producto.modelo}</h3>
+                                        <IonNote>{titulo}</IonNote>
+                                        <div className="chips-tienda">
+                                            {enlaces.map((e) => (
+                                                // El ANCLA por fuera, y el chip dentro.
+                                                //
+                                                // `ion-chip` NO acepta `href`: no es un ancla, y
+                                                // el atributo se quedaba puesto en el elemento
+                                                // sin hacer absolutamente nada. El comentario que
+                                                // había aquí afirmaba lo contrario ("un chip que
+                                                // ES un enlace") y por eso nadie lo revisó: los
+                                                // enlaces a las tiendas llevaban sin funcionar
+                                                // desde que se escribieron, y son la única forma
+                                                // de ir a comprobar de dónde salió cada precio.
+                                                //
+                                                // Con un `<a>` de verdad vuelve todo lo que se
+                                                // prometía: abrir en otra pestaña, copiar la
+                                                // dirección, y que un lector de pantalla lo
+                                                // anuncie como enlace.
+                                                <a
+                                                    key={e.id}
+                                                    className="enlace-tienda"
+                                                    href={e.url || `tel:${e.telefono}`}
+                                                    target={e.url ? '_blank' : undefined}
+                                                    rel={e.url ? 'noreferrer noopener' : undefined}
+                                                >
+                                                <IonChip
+                                                    outline
+                                                    className="chip-tienda"
+                                                >
+                                                    <IonIcon icon={e.url ? openOutline : callOutline} />
+                                                    <IonLabel>
+                                                        {e.tienda}
+                                                        {e.precio_mxn != null && `, $${Number(e.precio_mxn).toLocaleString('es-MX')}`}
+                                                        {/* La oferta, sólo si sigue viva. Una
+                                                            vencida anunciada como oferta es una
+                                                            promesa que la tienda ya no cumple. */}
+                                                        {e.descuento_vigente && e.descuento_pct
+                                                            ? `, oferta ${Math.round(e.descuento_pct)} %` : ''}
+                                                    </IonLabel>
+                                                </IonChip>
+                                                </a>
+                                            ))}
+                                        </div>
+                                    </IonLabel>
+                                </IonItem>
+                            ))}
+                        </IonList>
+                    )}
+                        </IonContent>
+                    </IonModal>
+
                     {/* ── CUÁNTO de cada cosa ─────────────────────────────
                         Va ANTES de la lista de productos, y es lo que faltaba:
                         la lista dice qué productos sirven, no cuánta zanja hay
@@ -1901,70 +2156,29 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         una dependencia pública no manda a nadie a una tienda.
                         Es la FUENTE del dato, que es lo que permite comprobar
                         el cálculo en vez de creérselo. */}
+                    {/* ── Las referencias, tras un botón ────────────────
+                        Son todos los equipos que cumplen con sus tiendas: en
+                        una parcela real pasan de veinte, y desplegados aquí
+                        empujaban fuera de la pantalla el resto del detalle.
+                        Detrás de un botón se llega igual y no estorban.
+
+                        Y se llega, que era el problema: después de calcular
+                        no había forma de volver a ver los equipos que el
+                        sistema acababa de recomendar ni de dónde salía cada
+                        precio. Reportado tal cual. */}
                     {tiendasDeReferencia.length > 0 && (
                         <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>De dónde salieron los precios</IonLabel>
-                            </IonListHeader>
-                            <IonItem lines="full">
-                                <IonNote className="ion-text-wrap">
-                                    Cada precio viene de una tienda. No hay
-                                    acuerdo con ninguna ni se gana nada porque
-                                    compres ahí. Los precios cambian:
-                                    confírmalos antes de ir.
-                                </IonNote>
+                            <IonItem button detail lines="none"
+                                     onClick={() => setVerReferencias(true)}>
+                                <IonIcon slot="start" icon={documentTextOutline} color="primary" />
+                                <IonLabel className="ion-text-wrap">
+                                    Ver los equipos que cumplen
+                                    <IonNote>
+                                        {' '}{tiendasDeReferencia.length} equipos, con la
+                                        tienda y el precio de donde salió cada cifra
+                                    </IonNote>
+                                </IonLabel>
                             </IonItem>
-                            {tiendasDeReferencia.map(({ titulo, producto, enlaces }, i) => (
-                                <IonItem key={`${titulo}-${producto.id}`}
-                                         lines={i === tiendasDeReferencia.length - 1 ? 'none' : 'full'}>
-                                    <IonLabel className="ion-text-wrap">
-                                        <h3>{producto.marca} {producto.modelo}</h3>
-                                        <IonNote>{titulo}</IonNote>
-                                        <div className="chips-tienda">
-                                            {enlaces.map((e) => (
-                                                // El ANCLA por fuera, y el chip dentro.
-                                                //
-                                                // `ion-chip` NO acepta `href`: no es un ancla, y
-                                                // el atributo se quedaba puesto en el elemento
-                                                // sin hacer absolutamente nada. El comentario que
-                                                // había aquí afirmaba lo contrario ("un chip que
-                                                // ES un enlace") y por eso nadie lo revisó: los
-                                                // enlaces a las tiendas llevaban sin funcionar
-                                                // desde que se escribieron, y son la única forma
-                                                // de ir a comprobar de dónde salió cada precio.
-                                                //
-                                                // Con un `<a>` de verdad vuelve todo lo que se
-                                                // prometía: abrir en otra pestaña, copiar la
-                                                // dirección, y que un lector de pantalla lo
-                                                // anuncie como enlace.
-                                                <a
-                                                    key={e.id}
-                                                    className="enlace-tienda"
-                                                    href={e.url || `tel:${e.telefono}`}
-                                                    target={e.url ? '_blank' : undefined}
-                                                    rel={e.url ? 'noreferrer noopener' : undefined}
-                                                >
-                                                <IonChip
-                                                    outline
-                                                    className="chip-tienda"
-                                                >
-                                                    <IonIcon icon={e.url ? openOutline : callOutline} />
-                                                    <IonLabel>
-                                                        {e.tienda}
-                                                        {e.precio_mxn != null && `, $${Number(e.precio_mxn).toLocaleString('es-MX')}`}
-                                                        {/* La oferta, sólo si sigue viva. Una
-                                                            vencida anunciada como oferta es una
-                                                            promesa que la tienda ya no cumple. */}
-                                                        {e.descuento_vigente && e.descuento_pct
-                                                            ? `, oferta ${Math.round(e.descuento_pct)} %` : ''}
-                                                    </IonLabel>
-                                                </IonChip>
-                                                </a>
-                                            ))}
-                                        </div>
-                                    </IonLabel>
-                                </IonItem>
-                            ))}
                         </IonList>
                     )}
 
@@ -1997,18 +2211,27 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                          className="modal-parcela__renglon-costo">
                                     <IonLabel className="ion-text-wrap">
                                         {c.etiqueta}
-                                        {c.n > 0 && (
+                                        {c.n > 0 ? (
                                             <IonNote>
                                                 {' '}{c.unico
                                                     ? 'sólo uno cumple'
                                                     : `${c.n} equipos cumplen`}
                                             </IonNote>
-                                        )}
+                                        ) : c.no_aplica ? (
+                                            <IonNote> No riegas así en esta parcela</IonNote>
+                                        ) : null}
                                     </IonLabel>
                                     <IonNote slot="end" className="mono">
+                                        {/* "No aplica" y no "Sin dato": una
+                                            parcela de puro goteo no lleva
+                                            aspersores, y decir "sin dato" ahí
+                                            hace pensar que falta algo por
+                                            averiguar. No falta: ese gasto no
+                                            existe (ver `no_aplica` en
+                                            selector.py). */}
                                         {c.mediana_mxn != null
                                             ? `$${c.mediana_mxn.toLocaleString('es-MX')}`
-                                            : 'Sin dato'}
+                                            : (c.no_aplica ? 'No aplica' : 'Sin dato')}
                                     </IonNote>
                                 </IonItem>
                             ))}

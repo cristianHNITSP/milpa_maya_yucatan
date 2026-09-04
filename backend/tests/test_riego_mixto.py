@@ -538,14 +538,22 @@ def test_sin_pozo_ni_tuberia_medida_dimensionar_cae_al_respaldo(app):
         # que tuviera antes de correr esta prueba.
         previo_punto = parcela.punto_equipo
         previo_long = parcela.longitud_tuberia_m
+        # Y la RED dibujada, que es la tercera fuente de este número desde
+        # que la interfaz la traza y se guarda con la parcela. Sin
+        # limpiarla, esta prueba decía "no hay pozo" mientras el motor
+        # medía un recorrido guardado y contestaba "marcado" — que es
+        # justamente lo que pasó al añadirla.
+        previo_red = parcela.red_conduccion
         parcela.punto_equipo = None
         parcela.longitud_tuberia_m = None
+        parcela.red_conduccion = None
         _db.session.commit()
         try:
             r = _get_dimensionar(app, parcela.id, parcela.usuario_id)
         finally:
             parcela.punto_equipo = previo_punto
             parcela.longitud_tuberia_m = previo_long
+            parcela.red_conduccion = previo_red
             _db.session.commit()
 
     assert r.status_code == 200, r.get_json()
@@ -1012,3 +1020,86 @@ def test_la_red_de_tuberia_es_conexa(app):
                 vistos.update(nodo(p) for p in tramo)
         if not revisadas:
             pytest.skip("no hay parcelas con red ramificada en esta base")
+
+
+def test_los_ramales_suman_el_total_de_la_red(app):
+    """Cada trozo rotulado en el mapa, y todos juntos, el total.
+
+    El mapa enseña el metraje de cada ramal encima de su propio tramo y el
+    total sobre el tronco. Si esas cifras no cuadraran, la pantalla se
+    estaría contradiciendo a sí misma delante de quien va a comprar la
+    manguera — y una suma que no da es de los errores que más confianza
+    cuestan, porque cualquiera puede hacerla de cabeza.
+
+    También protege la correspondencia por ÍNDICE entre `tramos` y
+    `ramales`: el dibujo usa el mismo índice para poner cada rótulo sobre su
+    tramo, y si se desalinearan, el metraje de un ramal aparecería encima de
+    otro sin que nada fallara visiblemente.
+    """
+    from app.calculos.trazado import ruta_de_conduccion
+    from app.parcelas.models import Parcela
+
+    with app.app_context():
+        revisadas = 0
+        for parcela in Parcela.query.filter(
+            Parcela.punto_equipo.isnot(None), Parcela.deleted_at.is_(None)
+        ).all():
+            red = ruta_de_conduccion(parcela)
+            if not red:
+                continue
+            revisadas += 1
+            assert len(red["ramales"]) == len(red["tramos"]), (
+                f"parcela {parcela.id}: {len(red['ramales'])} ramales para "
+                f"{len(red['tramos'])} tramos — los rótulos saldrían corridos")
+            suma = sum(r["longitud_m"] for r in red["ramales"])
+            # Un centímetro de tolerancia: cada ramal se redondea a dos
+            # decimales por separado y el total también.
+            assert abs(suma - red["longitud_m"]) < 0.05, (
+                f"parcela {parcela.id}: los ramales suman {suma} y el total "
+                f"dice {red['longitud_m']}")
+        if not revisadas:
+            pytest.skip("no hay parcelas con pozo marcado en esta base")
+
+
+def test_el_validador_acepta_la_ruta_que_calcula_el_motor(app):
+    """Lo que el sistema traza, el sistema lo acepta.
+
+    Parece obvio y no lo era: el validador rechazaba las rutas del propio
+    motor con "la tubería no puede cruzar un mecate sembrado", y el usuario
+    lo vio en pantalla con una tubería que no cruzaba nada. Dos causas, las
+    dos por medir contra el polígono equivocado:
+
+      · El recorrido va POR LAS ORILLAS de los mecates a propósito, y esas
+        orillas pertenecen al polígono sembrado. Midiendo contra el polígono
+        cerrado, cada metro pegado a una linde contaba como cultivo partido.
+        Se mide contra el interior, con la siembra encogida.
+      · Y el tramo que sale del POZO cruza siembra cuando el pozo está en
+        medio de ella, que es un hecho del terreno y no una decisión de
+        trazo. Ese va exento.
+
+    Esta prueba es el contraste que faltaba: cerrar el círculo entre quien
+    dibuja y quien valida. Sin ella, cualquier ajuste del trazado puede
+    volver a romper el guardado sin que nada avise hasta que alguien lo
+    sufre en la aplicación.
+    """
+    from app.calculos.trazado import ruta_de_conduccion
+    from app.gis.routes import _validar_red_conduccion
+    from app.parcelas.models import Parcela
+
+    with app.app_context():
+        revisadas = 0
+        for parcela in Parcela.query.filter(
+            Parcela.punto_equipo.isnot(None), Parcela.deleted_at.is_(None)
+        ).all():
+            red = ruta_de_conduccion(parcela)
+            if not red:
+                continue
+            revisadas += 1
+            limpia, error = _validar_red_conduccion(
+                parcela.id, {"tramos": red["tramos"], "ramales": red["ramales"]})
+            assert error is None, (
+                f"parcela {parcela.id}: el validador rechaza la ruta que "
+                f"calcula el propio motor ({error[1]})")
+            assert limpia is not None
+        if not revisadas:
+            pytest.skip("no hay parcelas con pozo marcado en esta base")

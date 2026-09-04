@@ -4099,7 +4099,13 @@ const MapView = ({
         const IDS = ['riego-lineas-halo', 'riego-lineas',
                      'riego-zona-equipo', 'riego-zona-equipo-filo',
                      'riego-cableado-halo', 'riego-cableado', 'riego-tuberia',
-                     'riego-tuberia-etiqueta',
+                     // Las tres etiquetas nuevas TIENEN que estar aquí:
+                     // esta lista es la que las quita antes de volver a
+                     // pintar, y una capa que no se quita hace que el
+                     // siguiente `addLayer` lance por id repetido y tumbe
+                     // el mapa entero.
+                     'riego-tuberia-etiqueta', 'riego-tuberia-ramal',
+                     'riego-cultivo-etiqueta',
                      'riego-gotas-lejos', 'riego-gotas', 'riego-emisores-lejos',
                      'riego-emisores', 'riego-equipo'];
         const quitar = () => {
@@ -4440,9 +4446,79 @@ const MapView = ({
                     'text-allow-overlap': false,
                 },
                 paint: {
-                    'text-color': RIEGO_AGUA,
+                    // El color de la INSTALACIÓN (`--map-equipo`, terracota),
+                    // el mismo con el que el paso "Marca tu pozo" rotula esta
+                    // misma medida. Estaba en el azul del agua y se perdía
+                    // sobre el satélite y contra las líneas de riego, que
+                    // también son azules — reportado: "siguen sin salir los
+                    // metros de la tubería en rojo como en la etapa 4".
+                    // Que el mismo dato se vea igual en las dos pantallas es
+                    // lo que permite reconocerlo sin leer la leyenda.
+                    'text-color': token('--map-equipo', '#a33c1f'),
+                    'text-halo-color': token('--map-equipo-halo', '#ffffff'),
+                    'text-halo-width': 2,
+                },
+            });
+            // ── Cuánto mide CADA RAMAL, sobre su propio tramo ──────────
+            //
+            // El total dice cuánta manguera comprar; esto dice cuánta va a
+            // cada sitio, que es lo que hace falta para abrir la zanja. Con
+            // la red ramificada no se deduce uno del otro.
+            //
+            // Es lo mismo que ya enseña el paso "Marca tu pozo" mientras se
+            // coloca el pozo, y no había motivo para que el mapa de la
+            // propuesta dijera menos que el asistente. Reportado así.
+            //
+            // Un poco más chico y en dos líneas: son varios rótulos a la
+            // vez y compiten con el total. `text-allow-overlap: false` deja
+            // que MapLibre esconda los que no caben en vez de amontonarlos.
+            map.addLayer({
+                id: 'riego-tuberia-ramal', type: 'symbol', source: 'riego-equipo-src',
+                filter: ['==', ['get', 'tipo'], 'tuberia_ramal'],
+                layout: {
+                    'text-field': ['concat', ['get', 'etiqueta'], '\n',
+                                   ['get', 'longitud_m'], ' m'],
+                    'text-size': 10.5,
+                    'text-font': ['Noto Sans Regular'],
+                    'text-pitch-alignment': 'viewport',
+                    'text-rotation-alignment': 'viewport',
+                    'text-offset': [0, -1.1],
+                    'text-allow-overlap': false,
+                    'text-justify': 'center',
+                },
+                paint: {
+                    // Mismo color que el total, por lo mismo: es la misma
+                    // magnitud, contada por trozos.
+                    'text-color': token('--map-equipo', '#a33c1f'),
+                    'text-halo-color': token('--map-equipo-halo', '#ffffff'),
+                    'text-halo-width': 2,
+                },
+            });
+            // ── Qué hay sembrado en cada parte ─────────────────────────
+            //
+            // El color de cada mecate solo se entiende con la leyenda al
+            // lado; sobre el terreno, el nombre. Un rótulo por MANCHA de
+            // cultivo (los cuadros que se tocan), no por mecate — el
+            // backend ya las separa con `ST_Dump` sobre la unión, así que
+            // veinte cuadros de maíz dicen "Maíz" una vez.
+            //
+            // En tinta y no en el azul del agua: habla de la siembra, no de
+            // la instalación, y compartir color los mezclaría.
+            map.addLayer({
+                id: 'riego-cultivo-etiqueta', type: 'symbol', source: 'riego-equipo-src',
+                filter: ['==', ['get', 'tipo'], 'cultivo'],
+                layout: {
+                    'text-field': ['get', 'etiqueta'],
+                    'text-size': 12,
+                    'text-font': ['Noto Sans Regular'],
+                    'text-pitch-alignment': 'viewport',
+                    'text-rotation-alignment': 'viewport',
+                    'text-allow-overlap': false,
+                },
+                paint: {
+                    'text-color': RIEGO_TINTA,
                     'text-halo-color': '#ffffff',
-                    'text-halo-width': 1.5,
+                    'text-halo-width': 1.8,
                 },
             });
             map.addLayer({

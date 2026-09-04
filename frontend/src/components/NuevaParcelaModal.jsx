@@ -322,6 +322,31 @@ const NuevaParcelaModal = ({
             // cultivos, si es que comparten uno. Antes salía de
             // `parcelaExistente.metodo_riego_id`, que ya no existe.
             setMetodoRiegoId(metodoComunDe(parcelaExistente));
+            // ── El método QUE YA TIENE CADA CULTIVO ─────────────────────
+            //
+            // Sin esto, editar arrancaba con el reparto por cultivo vacío.
+            // En una parcela MIXTA —maíz por goteo, calabaza por aspersión—
+            // `metodoComunDe` devuelve null (no hay uno común), así que el
+            // respaldo `riegoPorCultivo[id] ?? metodoRiegoId` daba null para
+            // todo cultivo que no se volviera a tocar a mano. Dos daños:
+            //
+            //   · El asistente decía "falta el método de riego de: X" con X
+            //     ya elegido y guardado. Reportado tal cual: "le doy un
+            //     método a un cultivo y al final dice que no lo he
+            //     seleccionado".
+            //   · Y al guardar escribía `metodo_riego_id: null` encima del
+            //     que estaba puesto, borrando en silencio una decisión que
+            //     el agricultor ya había tomado. Eso es lo grave.
+            //
+            // Del REPARTO y no de `overrides_cultivo`: el reparto es lo que
+            // el backend ya resolvió por cultivo (ver el listado de
+            // parcelas), y es la misma fuente que mira `metodoComunDe` aquí
+            // al lado — dos lecturas del mismo dato no pueden discrepar.
+            setRiegoPorCultivo(Object.fromEntries(
+                (parcelaExistente.reparto ?? [])
+                    .filter((c) => c.cultivo_id != null && c.metodo_riego_id != null)
+                    .map((c) => [c.cultivo_id, c.metodo_riego_id]),
+            ));
             setMunicipio(parcelaExistente.municipio ?? '');
             setExpandidas(normalizarExpandidas(parcelaExistente.rejilla_meta?.expandidas));
             setAngulo(parcelaExistente.rejilla_meta?.angulo ?? 0);

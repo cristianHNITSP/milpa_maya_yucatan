@@ -51,6 +51,13 @@ gis_bp = Blueprint("gis", __name__)
 # CRUD de parcelas
 # ---------------------------------------------------------------------------
 
+# Cuánto se encoge la siembra antes de comprobar si la tubería la parte.
+# El recorrido va por las ORILLAS de los mecates a propósito, y esas orillas
+# son parte del polígono sembrado: sin encogerlo, correr pegado a la linde
+# contaba como atravesar el cultivo.
+HOLGURA_ORILLA_M = 0.5
+
+
 def _validar_red_conduccion(parcela_id, cruda):
     """La red que traza la interfaz, comprobada antes de guardarla.
 
@@ -159,33 +166,75 @@ def _validar_red_conduccion(parcela_id, cruda):
     # En PostGIS y no en Python: la unión de los mecates sembrados ya está
     # en la base.
     #
-    # Se mide cuántos METROS comparte la tubería con la siembra, no
-    # `ST_Crosses`. Ese predicado parece el indicado y no lo es: da FALSO
-    # cuando la línea queda DENTRO del polígono, que es exactamente el
-    # atajo que hay que impedir —comprobado en vivo, una diagonal de esquina
-    # a esquina de un mecate sembrado pasaba la validación—. Con la longitud
-    # compartida se cazan los dos casos, atravesar y ir por dentro.
+    # Se mide cuántos METROS comparte la tubería con el INTERIOR de la
+    # siembra.
     #
-    # Medio metro de tolerancia: la red TERMINA tocando el borde de un
-    # mecate sembrado (es su destino) y puede correr pegada a la orilla, y
-    # eso no es partir el cultivo. La aritmética de coma flotante y el
-    # redondeo de coordenadas dan solapes de centímetros que no significan
-    # nada en el campo.
+    # Dos correcciones aprendidas a golpes, las dos vale la pena dejar
+    # escritas porque las dos parecían bien:
+    #
+    #   1. `ST_Crosses` no sirve: da FALSO cuando la línea queda DENTRO del
+    #      polígono, que es justo el atajo a impedir. Comprobado en vivo,
+    #      una diagonal de esquina a esquina de un mecate sembrado lo
+    #      pasaba. Por eso se mide longitud compartida y no un predicado.
+    #
+    #   2. Y hay que medir contra el INTERIOR, con la siembra encogida, no
+    #      contra el polígono cerrado. El recorrido va POR LAS ORILLAS de
+    #      los mecates a propósito —es todo el diseño: la zanja se abre por
+    #      las calles entre cuadros—, y esas orillas PERTENECEN al polígono
+    #      sembrado. Midiendo contra el polígono entero, cada metro que la
+    #      tubería corre pegada a una linde contaba como cultivo partido:
+    #      el validador rechazaba la ruta que calcula el propio motor. Se
+    #      reprodujo así, en una parcela real.
+    #
+    # `HOLGURA_ORILLA_M` es cuánto se encoge la siembra antes de medir: por
+    # debajo de eso, ir pegado a la linde es ir por la linde. Medio metro
+    # es menos que el ancho de la zanja y menos que el error de un trazo
+    # sobre satélite, así que no deja pasar nada que de verdad parta un
+    # cuadro.
+    # ── Qué tramos se comprueban ────────────────────────────────────────
+    #
+    # Todos MENOS el que sale del pozo. Ese no es una decisión de trazo: el
+    # pozo está donde está, y si cae dentro de la siembra —pasa, y es
+    # normal— salir de él cruza cultivo por fuerza. Prohibirlo sería
+    # rechazar el terreno del agricultor, no su recorrido. Se reprodujo en
+    # una parcela real: la ruta que calcula el propio motor, 6.9 m enteros
+    # dentro de la siembra porque el pozo está en medio.
+    #
+    # Se reconoce por `bloque: null` en su ramal (no alimenta un bloque,
+    # trae el agua). Sin `ramales` en la petición se comprueba TODO, que es
+    # lo prudente para un cuerpo armado a mano.
+    #
+    # Lo que esto no cubre, dicho claro: un cliente que mande su atajo
+    # marcado como tramo del pozo se lo saltaría. Se acepta a sabiendas —
+    # la longitud se recalcula igual de la geometría, así que un atajo no
+    # abarata la bomba mintiendo, solo describe otro recorrido.
+    exentos = {i for i, r in enumerate(ramales or []) if r.get("bloque") is None}
+    a_revisar = [tr for i, tr in enumerate(limpios) if i not in exentos]
+    if not a_revisar:
+        a_revisar = []
     wkt = "MULTILINESTRING(" + ",".join(
-        "(" + ",".join(f"{p[0]} {p[1]}" for p in tramo) + ")" for tramo in limpios
-    ) + ")"
-    fila = db.session.execute(text("""
+        "(" + ",".join(f"{p[0]} {p[1]}" for p in tramo) + ")" for tramo in a_revisar
+    ) + ")" if a_revisar else None
+    fila = None if wkt is None else db.session.execute(text("""
         WITH siembra AS (
             SELECT ST_Union(geom::geometry) AS g
               FROM parcelas.parcela_celda
              WHERE parcela_id = :p AND cultivo_id IS NOT NULL
         )
         SELECT ST_Length(
-                 ST_Intersection(ST_GeomFromText(:wkt, 4326), g)::geography
+                 ST_Intersection(
+                   ST_GeomFromText(:wkt, 4326),
+                   -- La siembra ENCOGIDA: su interior, sin la franja de la
+                   -- orilla por donde va la zanja. En geografía para que la
+                   -- holgura sea metros de verdad y no grados, que a esta
+                   -- latitud miden cosas distintas en x y en y.
+                   ST_Buffer(g::geography, -:holgura)::geometry
+                 )::geography
                ) FROM siembra
-    """), {"p": parcela_id, "wkt": wkt}).first()
-    TOLERANCIA_M = 0.5
-    if fila and fila[0] and float(fila[0]) > TOLERANCIA_M:
+    """), {"p": parcela_id, "wkt": wkt, "holgura": HOLGURA_ORILLA_M}).first()
+    # Lo que quede DENTRO tras encoger ya no es ir por la orilla: es partir
+    # el cuadro. Se deja un metro de gracia para el redondeo de coordenadas.
+    if fila and fila[0] and float(fila[0]) > 1.0:
         return None, (jsonify({
             "error": "La tubería no puede cruzar un mecate sembrado",
         }), 422)
@@ -440,6 +489,16 @@ def listar_parcelas():
             # con el pozo ya marcado — el dato SÍ estaba en la fila
             # (`materiales.conduccion.metros`), solo nunca viajaba hasta acá.
             "materiales": pr.materiales,
+            # De dónde salió cada precio, congelado el día del cálculo, y el
+            # mismo costo a precio normal. Se guardan en la fila
+            # (`calculos/models.py`) pero este listado arma SU propio
+            # `propuesta`, así que sin nombrarlos aquí no llegaban a la
+            # pantalla: los enlaces a las tiendas volvían a desaparecer al
+            # cerrar la propuesta, que es justo lo que se acababa de
+            # arreglar. El mismo hueco que ya tuvieron `materiales` y
+            # `profundidad_pozo_m` — el dato estaba guardado y no viajaba.
+            "precios_referencia": pr.precios_referencia,
+            "costo_tipico": pr.costo_tipico,
             "profundidad_pozo_m": (
                 float(pr.profundidad_pozo_m) if pr.profundidad_pozo_m is not None else None
             ),
@@ -1079,6 +1138,20 @@ def actualizar_parcela(parcela_id: int):
         if error is not None:
             return error
         parcela.punto_equipo = punto_wkt
+        # Quitar el pozo se lleva la red por delante. El recorrido guardado
+        # ARRANCA en ese punto: sin pozo es geometría huérfana, y el motor
+        # la seguiría prefiriendo para medir la conducción
+        # (`_longitud_conduccion_real`) — o sea que una parcela sin pozo
+        # marcado diría que su tubería está "medida" de un trazo que ya no
+        # existe. Se detectó porque una prueba que limpiaba el estado dejó
+        # de cumplirse al añadir esta tercera fuente.
+        #
+        # Al MOVER el pozo no se borra aquí: la interfaz manda la red nueva
+        # en el mismo PATCH y la escribe unas líneas más abajo. Si no la
+        # mandara, la vieja se queda, y eso también es lo correcto: sigue
+        # siendo el último recorrido que alguien dibujó a propósito.
+        if punto_wkt is None:
+            parcela.red_conduccion = None
 
     if "orientacion_equipo_grados" in data:
         rumbo, error = _orientacion_o_none(data.get("orientacion_equipo_grados"))

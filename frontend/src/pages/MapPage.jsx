@@ -98,7 +98,7 @@ const MapPage = () => {
     // pantalla que no puede abrir. Se sigue el mismo criterio que con
     // Administración — no se carga lo que no se puede usar, en vez de
     // enseñarlo y bloquearlo después.
-    const { esInvitado, perfil } = useAuth();
+    const { esInvitado, invitadoPuedeDimensionar, perfil } = useAuth();
     // El centro del municipio del perfil, si lo hay. Lo manda el backend en
     // `municipio_centro` ([lng, lat] del centroide): el nombre por sí solo no
     // sirve para mover una cámara.
@@ -454,7 +454,11 @@ const MapPage = () => {
         // editar una parcela concreta gana sobre "empezar una nueva".
         const redibujar = eraRedimensionar();
         const parcela = consumirModoEdicion();
-        if (parcela && !esInvitado) {
+        // El invitado CON sesión también traza y edita: es lo que vino a
+        // hacer, y el backend le permite UNA parcela (más allá contesta 409
+        // con `necesita_cuenta`). El corte de antes era del invitado viejo,
+        // que no tenía sesión y por tanto no tenía de quién colgar nada.
+        if (parcela && (!esInvitado || invitadoPuedeDimensionar)) {
             setReadout(null);
             setMarker(null);
             if (redibujar) {
@@ -496,7 +500,9 @@ const MapPage = () => {
             return;
         }
 
-        if (!consumirModoDibujo() || esInvitado) return;
+        // Mismo criterio que arriba: sin sesión de invitado no hay dónde
+        // guardar el trazo, con ella sí.
+        if (!consumirModoDibujo() || (esInvitado && !invitadoPuedeDimensionar)) return;
         setReadout(null);
         setMarker(null);
         setVertices([]);

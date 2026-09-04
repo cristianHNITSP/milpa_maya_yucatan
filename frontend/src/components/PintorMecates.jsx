@@ -1483,13 +1483,6 @@ const PintorMecates = ({
             // chequeo los volvería a encender por su cuenta, pisando el
             // candado si ya estaba puesto.
             mapa.dragPan.disable();
-            if (camaraBloqueadaRef.current) {
-                mapa.dragRotate.disable();
-                mapa.touchZoomRotate.disable();
-            } else {
-                mapa.dragRotate.enable();
-                mapa.touchZoomRotate.enable();
-            }
             // Dos dedos arrastrando en vertical = INCLINAR la cámara.
             //
             // `touchZoomRotate` cubre pellizco y giro, pero NO el ángulo: ese
@@ -1504,7 +1497,31 @@ const PintorMecates = ({
             // apagar dragPan deja el contenedor cediéndole los dos dedos al
             // navegador. Se corrige en PintorMecates.css — ver el comentario
             // largo al final del archivo.
-            mapa.touchPitch.enable();
+            //
+            // `touchPitch` va CON el candado, no aparte: se quedaba fuera de
+            // este `if` (encendido siempre, incondicional) y por eso "a veces
+            // falla" el candado — con dos dedos, inclinar seguía moviendo la
+            // cámara aunque `dragRotate`/`touchZoomRotate` ya estuvieran
+            // apagados. Reportado con captura del botón en su estado
+            // bloqueado.
+            //
+            // `keyboard` también: flechas desplazan y Shift+flechas giran/
+            // inclinan, y ese manejador nunca se tocaba aquí — con el
+            // lienzo enfocado (un clic cualquiera ya lo enfoca), el teclado
+            // seguía moviendo la cámara con el candado puesto. Reportado:
+            // "pasa también con..." — no es un gesto de dedo/ratón, es el
+            // mismo hueco por otra vía.
+            if (camaraBloqueadaRef.current) {
+                mapa.dragRotate.disable();
+                mapa.touchZoomRotate.disable();
+                mapa.touchPitch.disable();
+                mapa.keyboard.disable();
+            } else {
+                mapa.dragRotate.enable();
+                mapa.touchZoomRotate.enable();
+                mapa.touchPitch.enable();
+                mapa.keyboard.enable();
+            }
 
             // Zoom +/- y compás — antes solo se podía hacer zoom con
             // pellizco/rueda, sin ningún control visible (reportado: "en el
@@ -1598,6 +1615,12 @@ const PintorMecates = ({
             mapa.dragPan.enable();
             mapa.dragRotate.enable();
             mapa.touchZoomRotate.enable();
+            mapa.keyboard.enable();
+            // `touchPitch` NO se enciende aquí: venía apagado antes de que
+            // este componente lo prendiera (ver el comentario de arriba,
+            // junto a `mapa.touchPitch.enable()`), así que "como estaba" es
+            // apagado, no encendido.
+            mapa.touchPitch.disable();
             mapa.setMinZoom(zoomMinAntes);
             mapa.setMaxZoom(zoomMaxAntes);
         };
@@ -1616,9 +1639,13 @@ const PintorMecates = ({
         if (camaraBloqueada) {
             mapa.dragRotate.disable();
             mapa.touchZoomRotate.disable();
+            mapa.touchPitch.disable();
+            mapa.keyboard.disable();
         } else {
             mapa.dragRotate.enable();
             mapa.touchZoomRotate.enable();
+            mapa.touchPitch.enable();
+            mapa.keyboard.enable();
         }
         // Sin cleanup propio: si este componente se desmonta con el
         // candado puesto, el cleanup del efecto de "configurar" (arriba)

@@ -96,15 +96,34 @@
 
 /* La posición del equipo es una propuesta, no una medida. Se dice con el
  * color de aviso del sistema, que ya significa eso en el resto de la app. */
+/* Cualquier chip que sea un <button> de verdad (toca para mover el equipo,
+ * "Guardar posición", "Cancelar") — no un rótulo suelto. Sin esto heredaba
+ * la tipografía y el cursor por defecto del navegador, que no combinan con
+ * el resto de chips. */
+button.chip-mapa {
+    font: inherit;
+    cursor: pointer;
+}
+
+button.chip-mapa:disabled {
+    color: var(--text-muted);
+    cursor: default;
+}
+
+/* La posición del equipo es una propuesta, no una medida. Se dice con el
+ * color de aviso del sistema, que ya significa eso en el resto de la app.
+ * Mismo estilo para "Guardar posición": son las dos caras del mismo aviso
+ * ("hace falta que confirmes esto"). */
 .chip-mapa--aviso {
     background: transparent;
     border-color: var(--ion-color-warning);
     color: var(--ion-color-warning-shade, var(--ion-color-warning));
-    /* Es un <button> (toca para mover el equipo), no un rótulo suelto —
-       sin esto heredaba la tipografía y el cursor por defecto del
-       navegador, que no combinan con el resto de chips. */
-    font: inherit;
-    cursor: pointer;
+}
+
+/* "Guardar posición" antes de arrastrar (nada pendiente todavía) o
+ * mientras se envía — apagado, ya no invita a tocarlo. */
+.chip-mapa--aviso:disabled {
+    border-color: var(--id-filo);
 }
 
 /* El mapa, A RAS del encabezado y de los lados.

@@ -4,6 +4,7 @@ import { documentTextOutline, downloadOutline, refreshOutline } from 'ionicons/i
 import { cuando, peso } from '../utils/formatoAviso';
 import { descargarReporte, solicitarReporte } from '../utils/reportes';
 import { avisoOk, avisoError } from '../utils/avisos';
+import { ETIQUETA_ESCENARIO } from '../utils/escenarios';
 
 /**
  * Un documento en la lista de avisos.
@@ -69,6 +70,21 @@ const AvisoDocumento = ({ a, onRegenerado }) => {
                 la segunda: poner "v1" en el único que hay es ruido. */}
             {a.version > 1 && (
                 <span className="aviso__version">v{a.version}</span>
+            )}
+
+            {/* CON QUÉ SUPUESTOS. Se puede pedir el documento prudente y el
+                optimista a la vez, y salen dos entradas con el mismo título
+                y la misma parcela: la única diferencia estaba dentro del
+                PDF. En la lista se veían como "v1" y "v2", que dice cuál es
+                más nuevo pero no cuál es cuál. Reportado tal cual.
+
+                El dato ya viajaba (`Reporte.escenario`), solo que nadie lo
+                pintaba. Los documentos técnicos y de resumen no son de
+                ningún escenario y ahí no se pone nada. */}
+            {a.escenario && ETIQUETA_ESCENARIO[a.escenario] && (
+                <span className="aviso__escenario">
+                    {ETIQUETA_ESCENARIO[a.escenario]}
+                </span>
             )}
 
             {/* A QUÉ parcela pertenece, con su número. El nombre lo reconoce

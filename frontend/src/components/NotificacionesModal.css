@@ -395,3 +395,22 @@ html.md .aviso__ic {
     font-variant-numeric: tabular-nums;
     color: var(--text-secondary, var(--ion-color-medium));
 }
+
+/* CON QUÉ SUPUESTOS se generó el documento ("Prudente" / "Optimista").
+   Al lado de la versión y con la misma forma de marca, porque hacen el
+   mismo trabajo: distinguir entradas que si no serían idénticas. Se pidió
+   el documento de los dos escenarios y en la lista solo se veían "v1" y
+   "v2" — eso dice cuál es más nuevo, no cuál es cuál.
+
+   Sin color de estado: no es una alerta ni un éxito, es una etiqueta. */
+.aviso__escenario {
+    float: right;
+    margin-inline-end: 0.35rem;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--id-toque);
+    border: 1px solid var(--id-filo);
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--text-secondary, var(--ion-color-medium));
+}

@@ -66,16 +66,23 @@ const STORAGE_GENERAL = 'prefs-general';
 // Margen del gesto nativo de IonMenu (`maxEdgeStart` más abajo). Ionic ya
 // resuelve el arrastre-abre-el-panel — reinventarlo a mano (createGesture o
 // Pointer Events propios) es reconstruir algo que el componente ya hace
-// bien. Lo único que hacía falta ajustar es DESDE DÓNDE puede arrancar:
-// pegado al borde exacto compite con el gesto nativo de "atrás" del
-// sistema y ese se lo gana, mandando para atrás en vez de abrir el panel.
-// Con más margen, hay que arrancar más adentro, lejos de esa franja.
-const MAX_EDGE_START_PX = 180;
+// bien.
+//
+// Pedido explícito: que el detector cubra TODA la pantalla, no solo una
+// franja desde el borde — el patrón "moderno" es poder abrir el panel
+// deslizando desde cualquier punto horizontal, no solo pegado al filo.
+// `maxEdgeStart` no tiene un valor "toda la pantalla": es un número de
+// píxeles desde el borde, así que se le pasa uno más grande que cualquier
+// pantalla real para que, en la práctica, cubra el ancho completo.
+const MAX_EDGE_START_PX = 99999;
 
+// English y Maya se enseñan (para que se sepa que están planeados) pero
+// deshabilitados: la app entera solo está traducida al español, elegirlos
+// no cambiaría nada de verdad y sería un selector que miente.
 const IDIOMAS = [
     { valor: 'es-MX', label: 'Español' },
-    { valor: 'en', label: 'English' },
-    { valor: 'yua', label: 'Maya' },
+    { valor: 'en', label: 'English', disponible: false },
+    { valor: 'yua', label: 'Maya', disponible: false },
 ];
 
 const MODOS_TEMA = [
@@ -353,8 +360,8 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 cancelText="Cancelar"
                                 onIonChange={(e) => setGeneral((g) => ({ ...g, idioma: e.detail.value }))}
                             >
-                                {IDIOMAS.map(({ valor, label }) => (
-                                    <IonSelectOption key={valor} value={valor}>
+                                {IDIOMAS.map(({ valor, label, disponible = true }) => (
+                                    <IonSelectOption key={valor} value={valor} disabled={!disponible}>
                                         {label}
                                     </IonSelectOption>
                                 ))}

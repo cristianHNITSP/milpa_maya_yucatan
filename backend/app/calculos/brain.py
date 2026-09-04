@@ -23,6 +23,12 @@ from app.calculos.engine import (
     kc_del_mes,
     perdidas_por_friccion,
 )
+# La conversión volumen·carga → kWh y los días del mes, de una sola
+# fuente. Estaban escritos a mano abajo (`367.0`, `/ 30`) y esa copia era
+# el problema de verdad: al derivar el factor en `data/fisica.py` este
+# se habría quedado con el valor viejo sin que nada fallara, y el balance
+# mensual habría dejado de cuadrar con la potencia que lo dimensionó.
+from app.data import DIAS_MES, FACTOR_CONVERSION_KWH
 from app.calculos.parametros import (
     cargar as cargar_parametros, eficiencia_panel, factores_k,
 )
@@ -454,7 +460,7 @@ def dimensionar_proyecto(
                 # El volumen del día repartido en las horas de sol. Sale
                 # aquí porque tampoco depende del diámetro: es lo que hay
                 # que mover, no lo que cuesta moverlo.
-                "caudal_m3_h": (demanda / 30.0) / d.hsp if d.hsp else 0.0,
+                "caudal_m3_h": (demanda / DIAS_MES) / d.hsp if d.hsp else 0.0,
             })
         return serie
 
@@ -613,8 +619,9 @@ def dimensionar_proyecto(
     resultados_mensuales = []
     for r in temp_resultados:
         e_disp = pfv_kwp * r["hsp"] * eta_panel
-        eh_req = (r["demanda_m3"] / 30 * r["cdt_m"]) / (
-            367.0 * parametros["eta_bomba"] * parametros["eta_transporte"]
+        eh_req = (r["demanda_m3"] / DIAS_MES * r["cdt_m"]) / (
+            FACTOR_CONVERSION_KWH * parametros["eta_bomba"]
+            * parametros["eta_transporte"]
         )
         balance = e_disp - eh_req
 
@@ -812,7 +819,7 @@ def dimensionar_proyecto(
         "ingenieria": {
             "potencia_hidraulica_w": round(ph_w, 2),
             "potencia_fv_kwp": round(pfv_kwp, 3),
-            "demanda_max_m3_dia": round(mes_critico.demanda_m3 / 30, 2),
+            "demanda_max_m3_dia": round(mes_critico.demanda_m3 / DIAS_MES, 2),
             "eficiencia_panel": round(eta_panel, 4),
             # Los arreglos POSIBLES, no uno. Los módulos vienen en piezas
             # enteras, así que cada panel del catálogo da una potencia

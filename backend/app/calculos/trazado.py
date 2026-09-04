@@ -860,6 +860,18 @@ def ruta_de_conduccion(parcela) -> dict | None:
     # ── Prim: se cuelga cada bloque del ramal ya tendido más cercano ────
     tendido = {raiz}
     tramos: list[list] = []
+    # En paralelo a `tramos`, mismo índice: a qué bloque alimenta cada ramal
+    # y cuánto mide. Es lo que permite rotular cada trozo en el mapa con SU
+    # metraje en vez de repetir el total. GEMELO de `redConduccion.js`, que
+    # ya lo devolvía: sin esto, las parcelas cuya red calcula el servidor
+    # (una vieja, o un pozo puesto por API) salían sin esos rótulos y las
+    # dibujadas por la interfaz sí — la misma pantalla diciendo dos cosas
+    # según de dónde viniera el dato.
+    ramales: list[dict] = []
+    # Por el orden en que EL AGUA LLEGA, igual que el gemelo. No es
+    # decorativo: es como se recorre una instalación al arrancarla o al
+    # buscar una fuga.
+    numero_bloque = 0
     pendientes = list(bloques)
     largo_total = 0.0
     while pendientes:
@@ -872,9 +884,19 @@ def ruta_de_conduccion(parcela) -> dict | None:
             break  # bloques inalcanzables por la retícula: se dejan fuera
         ruta, d, i = mejor
         pendientes.pop(i)
+        numero_bloque += 1
         if len(ruta) >= 2:
             recto = enderezar([a_grados(n) for n in ruta])
             tramos.append(recto)
+            ramales.append({
+                "bloque": numero_bloque,
+                # Del recorrido YA enderezado, no del que devolvió Dijkstra:
+                # tensar acorta, y rotular lo de antes serían metros que no
+                # se tienden. Mismo criterio que el total.
+                "longitud_m": round(sum(
+                    math.hypot((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
+                    for a, b in zip(recto, recto[1:])), 2),
+            })
             # Al `tendido` solo los nodos que SOBREVIVEN a enderezar, no
             # toda la ruta de Dijkstra. Meterla entera dejaba disponibles
             # como enganche vértices que `enderezar` acababa de tirar del
@@ -897,6 +919,15 @@ def ruta_de_conduccion(parcela) -> dict | None:
             limpio.append(p)
     if len(limpio) >= 2:
         tramos.insert(0, limpio)
+        # `bloque: None` — este trozo no alimenta un bloque, trae el agua del
+        # pozo hasta la parcela. Va DELANTE para que siga cuadrando con
+        # `tramos`, que comparten índice.
+        ramales.insert(0, {
+            "bloque": None,
+            "longitud_m": round(sum(
+                math.hypot((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
+                for a, b in zip(limpio, limpio[1:])), 2),
+        })
 
     if not tramos:
         return None
@@ -910,6 +941,7 @@ def ruta_de_conduccion(parcela) -> dict | None:
         math.hypot((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
         for tramo in tramos for a, b in zip(tramo, tramo[1:]))
     return {"tramos": tramos,
+            "ramales": ramales,
             "longitud_m": round(largo_total, 2),
             "bloques": len(bloques)}
 
@@ -1286,8 +1318,15 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
     # línea al borde del polígono: ver `ruta_de_conduccion` para el porqué.
     # Se dibuja el MISMO recorrido cuyo largo entra a la pérdida de carga,
     # así que el metraje rotulado sobre la zanja es el que pagó la bomba.
-    ruta = ruta_de_conduccion(parcela)
-    if ruta and ruta["tramos"]:
+    # La red GUARDADA primero (`Parcela.red_conduccion`, la que dibujó la
+    # interfaz en "Marca tu pozo" y el agricultor vio). Recalcularla aquí
+    # daría un recorrido que puede no coincidir con el que se guardó, y el
+    # motor cobra el guardado (`_longitud_conduccion_real`): el mapa
+    # rotularía un metraje y la bomba se elegiría con otro. Sin red
+    # guardada —una parcela vieja, o un pozo puesto por API— se calcula.
+    guardada = parcela.red_conduccion if isinstance(parcela.red_conduccion, dict) else None
+    ruta = guardada if (guardada and guardada.get("tramos")) else ruta_de_conduccion(parcela)
+    if ruta and ruta.get("tramos"):
         # UN solo `Feature` multilínea y no uno por ramal: es una sola
         # instalación, y así el rótulo del metraje sale una vez —con el
         # total— en vez de repetirse por cada rama y sumar visualmente algo
@@ -1297,12 +1336,12 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
             "geometry": {"type": "MultiLineString", "coordinates": ruta["tramos"]},
             "properties": {"tipo": "tuberia",
                            "etiqueta": "Tubería de la bomba a la siembra",
-                           "longitud_m": ruta["longitud_m"],
+                           "longitud_m": ruta.get("longitud_m"),
                            # Cuántos bloques de siembra alcanza: con la
                            # milpa repartida en varios cuadros separados, la
                            # red se ramifica, y decirlo evita que el metraje
                            # se lea como "un tubo larguísimo".
-                           "bloques": ruta["bloques"]},
+                           "bloques": ruta.get("bloques")},
         })
         # El metraje, en UN punto y no sobre la línea: con la red ramificada,
         # `symbol-placement: line-center` pondría el TOTAL encima de cada
@@ -1316,7 +1355,88 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
             "geometry": {"type": "Point", "coordinates": medio},
             "properties": {"tipo": "tuberia_total",
                            "etiqueta": "Tubería en total",
-                           "longitud_m": ruta["longitud_m"]},
+                           "longitud_m": ruta.get("longitud_m")},
+        })
+
+        # ── Y cuánto mide CADA RAMAL, sobre su propio tramo ──────────────
+        #
+        # El total solo dice cuánta manguera comprar. Para abrir la zanja
+        # hace falta saber cuánta va a cada sitio, y con la red ramificada
+        # eso no se deduce del total. Es lo mismo que ya enseña el paso
+        # "Marca tu pozo" mientras se coloca el pozo, y no había motivo
+        # para que el mapa de la propuesta dijera menos que el asistente.
+        #
+        # Un punto por ramal, en su mitad, y no `symbol-placement` sobre la
+        # línea: con una multilínea, MapLibre repite el MISMO rótulo en
+        # cada parte, así que el largo de un ramal aparecería encima de
+        # todos los demás.
+        for i, ramal in enumerate(ruta.get("ramales") or []):
+            tramo = ruta["tramos"][i] if i < len(ruta["tramos"]) else None
+            if not tramo or ramal.get("longitud_m") is None:
+                continue
+            features.append({
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": tramo[len(tramo) // 2]},
+                "properties": {
+                    "tipo": "tuberia_ramal",
+                    # De dónde a dónde va este trozo, en los términos del
+                    # campo: el primero trae el agua del pozo y los demás
+                    # alimentan un bloque.
+                    "etiqueta": ("Desde el pozo" if ramal.get("bloque") is None
+                                 else f"Al bloque {ramal['bloque']}"),
+                    "longitud_m": ramal["longitud_m"],
+                },
+            })
+
+    # ── QUÉ hay sembrado en cada parte ──────────────────────────────────
+    #
+    # El mapa pinta cada mecate del color de su cultivo, pero el color solo
+    # se entiende con la leyenda al lado. Sobre el terreno, el nombre.
+    #
+    # Es la misma lógica que el paso "Marca tu pozo", que rotula cada bloque
+    # sobre los mecates que lo forman: si allí se dice, aquí también, y con
+    # los mismos criterios. Reportado: el mapa de la propuesta decía menos
+    # que el asistente.
+    #
+    # Un rótulo por MANCHA de cultivo (cuadros que se tocan), no por mecate:
+    # con veinte cuadros de maíz saldrían veinte veces "Maíz". `ST_Dump`
+    # sobre la unión separa las manchas, y `ST_PointOnSurface` da un punto
+    # que cae DENTRO de cada una —el centroide de una mancha en forma de L
+    # puede quedar fuera de ella—.
+    # El import aquí y no arriba: `text` ya se importa dentro de una rama
+    # anterior de esta función, y eso basta para que Python lo trate como
+    # variable LOCAL en todo el cuerpo. Si esa rama no corre —una parcela
+    # sin pozo marcado— la variable llega aquí sin valor y revienta con
+    # `UnboundLocalError`. Es una trampa clásica de los imports dentro de
+    # funciones, y esto la cierra sin tocar el resto.
+    from sqlalchemy import text as _sql
+
+    manchas = db.session.execute(_sql("""
+        WITH por_cultivo AS (
+            SELECT c.cultivo_id, ST_Union(c.geom::geometry) AS g
+              FROM parcelas.parcela_celda c
+             WHERE c.parcela_id = :p AND c.cultivo_id IS NOT NULL
+             GROUP BY c.cultivo_id
+        )
+        SELECT cu.nombre,
+               ST_X(ST_PointOnSurface((ST_Dump(pc.g)).geom)) AS lng,
+               ST_Y(ST_PointOnSurface((ST_Dump(pc.g)).geom)) AS lat,
+               ST_Area((ST_Dump(pc.g)).geom::geography) AS area_m2
+          FROM por_cultivo pc
+          JOIN parcelas.cultivo cu ON cu.id = pc.cultivo_id
+    """), {"p": parcela.id}).all()
+    for fila in manchas:
+        if fila.lng is None:
+            continue
+        # Las manchas MINÚSCULAS no se rotulan: un mecate suelto de 20 x 20 m
+        # visto desde la altura a la que se mira la parcela entera no tiene
+        # sitio para su nombre, y el rótulo acaba encima del de al lado.
+        if (fila.area_m2 or 0) < 200:
+            continue
+        features.append({
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [float(fila.lng), float(fila.lat)]},
+            "properties": {"tipo": "cultivo", "etiqueta": fila.nombre},
         })
 
     # ── La ZONA del equipo ──────────────────────────────────────────────

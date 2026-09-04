@@ -74,7 +74,20 @@ ESCENARIOS = ("neutro", "estudio")
 #        · `costo_tipico`, el mismo total a precio normal en vez de al de la
 #          tienda más barata de cada equipo. Sin él la propuesta enseña un
 #          piso donde parece decir lo que cuesta.
-VERSION_CAPACIDADES_ACTUAL = 5
+#   6  dos correcciones de FÍSICA. No cambian lo que se guarda: cambian los
+#      números, y bastante, así que un proyecto de la 5 dice una CDT que el
+#      motor de hoy no firma.
+#        · El paréntesis de Churchill. El 1.8 estaba FUERA del corchete
+#          (`1.8 * log10(Re/7)**-2` en vez de `(1.8 * log10(Re/7))**-2`),
+#          y daba un factor de fricción unas 5.8 veces mayor: a Re ≈ 39 000,
+#          0.128 donde la física da 0.022 (Blasius, fuente independiente,
+#          da 0.0225). Sobre una parcela real eso son 5.4 m de fricción en
+#          vez de 0.9, o sea una CDT de 40.5 m donde son 36.1 — un 11 % de
+#          más, y la CDT es la que elige la bomba.
+#        · El factor de conversión a kWh deja de ser el 367 redondeado y se
+#          deriva de la física (3.6e6/(ρ·g) = 367.3469). Son 0.094 %, poco,
+#          pero mueve la cifra igual.
+VERSION_CAPACIDADES_ACTUAL = 6
 
 
 class ParametroIngenieria(db.Model):

@@ -24,7 +24,7 @@ from sqlalchemy import text
 from app import db
 from app.calculos.models import ProyectoDimensionamiento
 from app.common.audit import log_accion
-from app.common.decorators import NIVEL_INVESTIGADOR, es_invitado
+from app.common.decorators import NIVEL_INVESTIGADOR
 from app.common.paginacion import paginar
 from app.common.masivo import ErrorFila, ejecutar_masivo, ids_del_cuerpo
 from app.reportes.models import Reporte
@@ -152,19 +152,21 @@ def listar():
     )
     if not _es_investigador():
         consulta = consulta.filter(Reporte.usuario_id == get_jwt_identity())
-    # ── Los de un invitado no salen en SU lista ─────────────────────────
+    # ── El invitado SÍ ve el suyo ───────────────────────────────────────
     #
-    # Quien dimensiona sin cuenta puede DESCARGAR su propuesta (la generó
-    # con su terreno y es suya), pero no tiene un archivo de documentos al
-    # que volver: eso es lo que se le dice que hace falta una cuenta para
-    # tener, y una lista con su documento dentro lo contradiría con hechos.
+    # Aquí había un filtro que se lo escondía todo, y era un error mío: la
+    # promesa es que puede DESCARGAR su propuesta, y un documento que no
+    # aparece en ninguna lista no se puede descargar. Peor todavía, tampoco
+    # se veía la barra de "generando": el documento salía, pero desde la
+    # pantalla parecía que el proceso se había muerto. Reportado tal cual.
     #
-    # Aquí y no en la interfaz porque es la API la que decide qué existe.
-    # El técnico SÍ los ve (`_es_investigador` sale antes de este filtro):
-    # es quien da soporte, y la decisión fue que el documento de un
-    # invitado se revise desde el panel.
-    if es_invitado():
-        consulta = consulta.filter(db.false())
+    # Lo que no tiene sigue sin tenerlo: un ARCHIVO al que volver mañana.
+    # Su sesión caduca (`invitado_expira_en`) y con ella el acceso; lo que
+    # ve aquí es el documento de ahora, no una biblioteca. Esa diferencia
+    # la sostienen la caducidad y el 409 al guardar el proyecto, no
+    # esconderle lo que acaba de generar.
+    #
+    # El filtro por dueño de arriba ya lo acota a lo suyo.
     proyecto_id = request.args.get("proyecto_id", type=int)
     if proyecto_id:
         consulta = consulta.filter(Reporte.proyecto_id == proyecto_id)

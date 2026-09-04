@@ -18,11 +18,12 @@ from typing import NamedTuple
 # podían corregir sin desplegar. Este módulo vuelve a ser lo que dice ser,
 # funciones puras de ingeniería.
 #
-# El 367 sí se queda: no es un supuesto, es la conversión entre metros
-# cúbicos por metro de elevación y kilovatios hora — 3600/9.81, física.
-# El valor vive en `app/data/fisica.py` — ver el docstring de
-# `app.data` para por qué. Aquí solo se reexporta con el nombre
-# de siempre, para no romper importaciones ni pruebas.
+# El factor de conversión sí se queda: no es un supuesto, es la conversión
+# entre metros cúbicos por metro de elevación y kilovatios hora —
+# 3.6e6/(ρ·g), física. Ya NO es el 367 redondeado: se deriva de la
+# gravedad y la densidad en `app/data/fisica.py` (367.3469 con g = 9.8),
+# donde está el porqué del cambio. Aquí solo se reexporta con el nombre de
+# siempre, para no romper importaciones ni pruebas.
 _FACTOR_CONVERSION_KWH: float = _d.FACTOR_CONVERSION_KWH
 
 
@@ -345,7 +346,26 @@ def perdidas_por_friccion(
     if reynolds < 2300:
         factor = 64.0 / reynolds if reynolds > 0 else 0.0
     else:
-        factor = 1.8 * (math.log10(reynolds / 7.0)) ** -2
+        # OJO CON EL PARÉNTESIS: el 1.8 va DENTRO, multiplicando al
+        # logaritmo. La forma de Churchill/Swamee-Jain para pared lisa es
+        #
+        #     1/√f = 1.8·log₁₀(Re/7)      →      f = [1.8·log₁₀(Re/7)]⁻²
+        #
+        # Esto estuvo escrito como `1.8 * log₁₀(Re/7)**-2`, con el 1.8
+        # FUERA, que es como venía transcrita la fórmula en el resumen del
+        # informe que se usó de referencia. Da un factor ~5.8 veces mayor:
+        # a Re = 18 615 daba f = 0.1535 donde la física da 0.0263.
+        #
+        # Se detectó contrastando contra Blasius (0.316·Re^-0.25), válida
+        # para pared lisa entre Re 4·10³ y 10⁵, que es una fuente
+        # independiente:
+        #
+        #     Re = 18 615   esta fórmula 0.0263   Blasius 0.0271
+        #     Re = 100 000  esta fórmula 0.0179   Blasius 0.0178
+        #
+        # Con el 1.8 fuera, a Re = 10⁵ daba 0.1043 contra 0.0178 de
+        # Blasius — un orden de magnitud, imposible de sostener.
+        factor = (1.8 * math.log10(reynolds / 7.0)) ** -2
 
     carga_velocidad = velocidad ** 2 / (2 * GRAVEDAD)
     hf = factor * longitud_m * velocidad ** 2 / (2 * diametro_m * GRAVEDAD)
@@ -408,7 +428,7 @@ def calcular_potencia_bombeo(
 
     vol_diario_m3 = demanda_m3_mes / dias_mes
 
-    # Eh (kWh) = (V * CDT) / (367 * η_bomba * η_transporte)
+    # Eh (kWh) = (V * CDT) / (3.6e6/(ρ·g) * η_bomba * η_transporte)
     eh_kwh = (vol_diario_m3 * cdt_m) / (
         _FACTOR_CONVERSION_KWH * eta_bomba * eta_transporte
     )

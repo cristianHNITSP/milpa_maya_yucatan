@@ -684,8 +684,20 @@ def equipo_que_cumple(
     # estadísticas del panel; `costo_tipico` es la misma cuenta a precio
     # normal. Que se vean juntas es lo honesto: la primera es un piso, no
     # un promedio, y sola se lee como si fuera lo que cuesta.
-    costo_estimado = estimar_costo(cumplen)
-    costo_tipico = estimar_costo(cumplen, tipico=True)
+    # Qué formas de regar usa DE VERDAD esta parcela, para no anunciar como
+    # faltante un gasto que no existe (ver `no_aplica` en `estimar_costo`).
+    metodos_en_uso = {c for c in _CATEGORIAS_DE_EMISOR if (cumplen.get(c) or [])}
+    if distribucion:
+        partes = distribucion.get("partes") or {distribucion.get("metodo"): distribucion}
+        for clave, parte in (partes or {}).items():
+            if not parte:
+                continue
+            if clave == "aspersion":
+                metodos_en_uso.add("aspersores")
+            elif clave == "goteo":
+                metodos_en_uso.add("goteo")
+    costo_estimado = estimar_costo(cumplen, metodos_en_uso=metodos_en_uso)
+    costo_tipico = estimar_costo(cumplen, tipico=True, metodos_en_uso=metodos_en_uso)
 
     avisos = []
     if not opciones_panel:
@@ -852,7 +864,14 @@ def _precio_para_estimar(producto: dict, categoria: str, *, tipico: bool = False
     return valor if valor is not None else producto.get("precio_mxn")
 
 
-def estimar_costo(cumplen: dict, *, tipico: bool = False) -> dict:
+# Las categorías que solo existen si esa forma de regar se usa. Una parcela
+# de puro goteo no lleva aspersores, y decir que "no hay aspersores en el
+# catálogo" es contestar a una pregunta que nadie hizo.
+_CATEGORIAS_DE_EMISOR = ("aspersores", "goteo")
+
+
+def estimar_costo(cumplen: dict, *, tipico: bool = False,
+                  metodos_en_uso: set | None = None) -> dict:
     """El costo del sistema a partir de lo que cumple, categoría a categoría.
 
     `tipico` elige con qué precio de cada producto se hace la cuenta (ver
@@ -872,6 +891,24 @@ def estimar_costo(cumplen: dict, *, tipico: bool = False) -> dict:
         # "Bombas". Con la clave el emparejamiento no depende de que dos
         # archivos escriban lo mismo.
         resumen["clave"] = categoria
+        # ── "No aplica" no es lo mismo que "no hay" ──────────────────────
+        #
+        # Una parcela de puro goteo salía con "Aspersores: ninguno en el
+        # catálogo", y peor, esa categoría entraba en `categorias_sin_datos`
+        # —la lista que hace que el documento avise "ese gasto existe y no
+        # está sumado arriba"—. Ahí el gasto NO existe: no se van a comprar
+        # aspersores. El total estaba completo y se anunciaba como
+        # incompleto, que es la peor forma de equivocarse en una cifra.
+        # Reportado tal cual.
+        #
+        # Solo se marca cuando de verdad se sabe qué métodos hay en uso: con
+        # `metodos_en_uso` sin pasar, se deja como estaba y nada cambia para
+        # quien no lo mande.
+        if (metodos_en_uso is not None
+                and categoria in _CATEGORIAS_DE_EMISOR
+                and not (productos or [])
+                and categoria not in metodos_en_uso):
+            resumen["no_aplica"] = True
         resumenes.append(resumen)
     return estimacion.sumar(resumenes)
 

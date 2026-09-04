@@ -57,6 +57,13 @@ function fraccionMojada(separacion, ancho) {
 // `useImperativeHandle` más abajo y el pie en MecateDetalleModal.
 const RiegoMedidoPanel = forwardRef(({
     parcela, onGuardado, asentado = false,
+    // Se avisa hacia arriba de lo que hay ELEGIDO pero sin guardar. Sin
+    // esto, la lista de "Antes de calcular" seguía diciendo "falta decir
+    // cómo es tu tierra" con el suelo ya marcado en pantalla, porque esa
+    // lista mira la parcela GUARDADA y no ve lo que se acaba de tocar.
+    // Reportado: "ya puse el tipo de suelo y ese aviso sigue diciendo que
+    // hace falta; persiste hasta que doy a guardar".
+    onSeleccionSinGuardar,
     // Con pie, el panel no dibuja su propio botón: dos botones de guardar en
     // la misma pantalla es preguntarle al usuario cuál de los dos vale.
     conPie = false,
@@ -192,6 +199,17 @@ const RiegoMedidoPanel = forwardRef(({
     editandoRef.current = hayCambio;
 
     const bloqueado = asentado && !abierto;
+
+    // Hacia arriba, en un efecto (avisar al padre durante el render dispara
+    // el aviso de React por actualizar otro componente mientras este pinta).
+    // Se manda el NOMBRE, no el id: quien lo enseña no tiene el catálogo.
+    const sueloElegido = texturas.find((x) => x.id === textura)?.nombre ?? null;
+    useEffect(() => {
+        onSeleccionSinGuardar?.({
+            textura: hayCambio && !midiendo ? sueloElegido : null,
+            hayCambio: hayCambio && !bloqueado,
+        });
+    }, [onSeleccionSinGuardar, sueloElegido, hayCambio, midiendo, bloqueado]);
 
     // Lo que el pie del modal puede pedirle a este panel.
     //

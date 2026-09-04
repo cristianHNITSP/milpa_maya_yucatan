@@ -532,9 +532,24 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
         ))
     else:
         hist.append(Paragraph("Propuesta de sistema de riego solar", est["titulo"]))
+    # ── DE QUÉ ESCENARIO ES ESTE DOCUMENTO ──────────────────────────────
+    #
+    # Se puede pedir el documento del escenario prudente y el del optimista
+    # a la vez, y salen dos PDF que se parecen mucho: mismo nombre de
+    # parcela, mismo formato, cifras distintas. Sin decirlo en la PRIMERA
+    # línea, la única forma de distinguirlos era llegar a la sección de
+    # supuestos, y en la lista de documentos ni eso — se veían como "v1" y
+    # "v2". Reportado tal cual: "no sale en el doc cuál es cuál".
+    #
+    # Va en el subtítulo, junto al nombre y la fecha, porque es lo primero
+    # que hay que saber para no comparar peras con manzanas: un sistema
+    # dimensionado con supuestos optimistas al lado de uno prudente NO es
+    # el mismo sistema más barato, es otra apuesta.
+    escenario = _NOMBRE_ESCENARIO.get(proyecto.escenario, proyecto.escenario)
     hist.append(Paragraph(
         f"{proyecto.nombre_proyecto or 'Proyecto ' + str(proyecto.id)}, "
-        f"generada el {datetime.now(timezone.utc).astimezone().strftime('%d/%m/%Y')}",
+        f"generada el {datetime.now(timezone.utc).astimezone().strftime('%d/%m/%Y')}"
+        + (f" · Supuestos: <b>{escenario}</b>" if escenario else ""),
         est["subtitulo"]))
 
     # ── Qué es esto, antes de leerlo ────────────────────────────────────
@@ -871,6 +886,12 @@ def construir_pdf(proyecto, resultados, candidatos: dict,
                            else f"{c['n']}, de {_mxn(c['minimo_mxn'])} "
                                 f"a {_mxn(c['maximo_mxn'])}")
                 monto = _mxn(c.get("mediana_mxn"))
+            elif c.get("no_aplica"):
+                # No es un hueco: esta parcela no riega así. Decir "ninguno
+                # en el catálogo" mandaría a buscar fuera un equipo que no
+                # hace falta comprar.
+                cuantos = "No riega así en esta parcela"
+                monto = "No aplica"
             else:
                 cuantos = "Ninguno en el catálogo"
                 monto = "Sin dato"

@@ -76,20 +76,52 @@ def test_lluvia_mayor_que_la_demanda_no_da_deficit_negativo():
 
 # ── Pérdidas de carga: Darcy-Weisbach con Churchill ───────────────────
 
-def test_darcy_reproduce_el_calculo_del_informe():
+def test_darcy_en_la_instalacion_de_valladolid():
     """La instalación real de Valladolid: 24 m de 2" a 43.86 L/min.
 
-    El informe calcula 0.483 m de fricción por Darcy-Weisbach con el factor
-    de Churchill. Antes de esto el sistema decía 1.20 m para esa misma
-    tubería —una regla plana del 5 % por metro— y 2.50 m con su longitud
-    por omisión de 50 m.
+    ── Esta prueba afirmaba algo falso ─────────────────────────────────
+
+    Decía "el informe calcula 0.483 m" y fijaba ese número. El informe
+    calcula 0.1083 m. Los 0.483 eran el resultado de ESTE código con el
+    1.8 de Churchill fuera del corchete (ver `perdidas_por_friccion`), o
+    sea que la prueba no contrastaba contra el informe: repetía el error
+    del código y lo dejaba clavado. Una prueba escrita desde la salida
+    del programa en vez de desde la física no prueba nada.
+
+    Ahora el valor esperado se sostiene solo: con el factor correcto,
+    f ≈ 0.0264 a Re ≈ 18 300, que es lo que da Blasius (0.0272) como
+    fuente independiente. La fricción sale 0.083 m.
+
+    Contra los 0.1083 m del informe quedan 0.025 m de diferencia — el
+    informe usa un f implícito de 0.0319, un 17 % por encima de Blasius.
+    Sobre una CDT de ~46 m eso es 0.05 %: se deja documentado, no se
+    persigue.
     """
     caudal_m3_h = 43.86 * 60 / 1000        # L/min -> m³/h
     r = perdidas_por_friccion(caudal_m3_h, longitud_m=24.0, diametro_pulg=2.0,
                               accesorios={})
-    assert r["friccion_m"] == pytest.approx(0.483, abs=0.01)
+    assert r["friccion_m"] == pytest.approx(0.083, abs=0.005)
     assert r["velocidad_ms"] == pytest.approx(0.361, abs=0.005)
     assert r["reynolds"] == pytest.approx(18322, rel=0.01)
+    # Y el factor mismo, contra Blasius: es lo que ata esta prueba a la
+    # física en vez de a la salida del programa.
+    blasius = 0.316 * r["reynolds"] ** -0.25
+    assert r["factor_friccion"] == pytest.approx(blasius, rel=0.05)
+
+
+def test_churchill_coincide_con_blasius_en_todo_el_rango_liso():
+    """El contraste que habría cazado el paréntesis mal puesto.
+
+    Blasius (0.316·Re^-0.25) es válida para pared lisa entre Re 4·10³ y
+    10⁵ y no depende de Churchill: si las dos coinciden en todo el rango,
+    la implementación está bien. Con el 1.8 fuera del corchete, a Re = 10⁵
+    esto daba 0.1043 contra 0.0178 — casi seis veces.
+    """
+    import math
+    for reynolds in (5_000, 10_000, 18_322, 50_000, 100_000):
+        churchill = (1.8 * math.log10(reynolds / 7.0)) ** -2
+        blasius = 0.316 * reynolds ** -0.25
+        assert churchill == pytest.approx(blasius, rel=0.06), reynolds
 
 
 def test_los_accesorios_suman_su_carga_de_velocidad():
@@ -893,6 +925,14 @@ def test_la_fraccion_mojada_y_la_de_auxilio_se_multiplican(app):
             parcela.separacion_cintas_m = sep
             parcela.ancho_mojado_m = ancho
             parcela.fraccion_auxilio = auxilio
+            # La TEXTURA también manda aquí, y esta prueba no la controlaba.
+            # De ella sale un ancho mojado SUGERIDO, así que una parcela con
+            # tipo de suelo elegido va por geometría aunque no haya medido
+            # nada — y "sin medir" dejaba de significar lo que la prueba
+            # decía. Se descubrió cuando alguien eligió un suelo desde la
+            # aplicación y esta prueba se puso roja sin que el código
+            # cambiara: la premisa estaba incompleta, no el motor.
+            parcela.textura_suelo_id = None
             c = contexto(parcela)
             return c["fraccion_riego"], c["origen_fraccion_riego"]
 

@@ -232,8 +232,12 @@ def sumar(resumenes: list[dict]) -> dict:
     que poder decirlo.
     """
     con_dato = [r for r in resumenes if r.get("mediana_mxn") is not None]
+    # Las que NO APLICAN no faltan. Una parcela de puro goteo no lleva
+    # aspersores: anunciarlos como un gasto que no está sumado haría creer
+    # que el total se queda corto cuando está completo. Ver `no_aplica` en
+    # `selector.estimar_costo`.
     faltan = [r.get("etiqueta") or "?" for r in resumenes
-              if r.get("mediana_mxn") is None]
+              if r.get("mediana_mxn") is None and not r.get("no_aplica")]
 
     total = sum(float(r["mediana_mxn"]) for r in con_dato)
     varianza = sum(float(r.get("sigma_mxn") or 0.0) ** 2 for r in con_dato)

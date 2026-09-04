@@ -98,9 +98,18 @@ function normalizar(p) {
  * — genérico por clave, no un `if 'estudio'` fijo, para que una vista nueva
  * sea agregar el nombre, no tocar esta función.
  *
- * `null` si esa vista no está disponible para este proyecto (guardado antes
- * de que existiera el campo, o guardado sin pedir ese escenario) — la
- * pantalla dice "vista no disponible", no inventa un número.
+ * Si esa vista NO está disponible (proyecto guardado antes de que existiera
+ * el campo, o guardado sin pedir ese escenario), NO devuelve `null`:
+ * devuelve las cifras del escenario que sí está guardado, marcadas con
+ * `esRespaldo` y `escenarioReal` para que quien pinte lo diga.
+ *
+ * Antes devolvía `null` y la tarjeta enseñaba "Sin dato", "no sale" y "Sin
+ * costo estimado" en una parcela YA DIMENSIONADA, con sus números
+ * calculados y guardados. Se hacía por prudencia —"no inventar un
+ * número"—, y el razonamiento estaba al revés: enseñar la cifra prudente
+ * DICIENDO que es la prudente no inventa nada, y esconderla hace creer que
+ * el cálculo falló o se perdió. Reportado tal cual: "le di recalcular y no
+ * estoy seguro de si se recalculó".
  */
 export function vistaDeProyecto(propuesta, escenarioPreferido) {
     if (!propuesta) return null;
@@ -113,7 +122,18 @@ export function vistaDeProyecto(propuesta, escenarioPreferido) {
         };
     }
     const datos = propuesta.escenariosCalculados?.[escenarioPreferido];
-    if (!datos) return null;
+    if (!datos) {
+        return {
+            costoMxn: propuesta.costoMxn,
+            potenciaFvKwp: propuesta.potenciaFvKwp,
+            deficitM3Dia: propuesta.deficitM3Dia,
+            cdtM: propuesta.cdtM,
+            // Lo que se está enseñando NO es lo que se pidió. Quien pinte
+            // tiene que decirlo: son cifras verdaderas, de otro escenario.
+            esRespaldo: true,
+            escenarioReal: propuesta.escenario ?? 'neutro',
+        };
+    }
     return {
         costoMxn: datos.propuesta?.costo_total_mxn ?? null,
         potenciaFvKwp: datos.ingenieria?.potencia_fv_kwp ?? null,

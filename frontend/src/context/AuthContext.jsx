@@ -339,6 +339,18 @@ export const AuthProvider = ({ children }) => {
         perfil: sesion?.tipo === 'usuario' ? sesion.perfil : null,
         autenticado: sesion?.tipo === 'usuario',
         esInvitado: sesion?.tipo === 'invitado',
+        // Un invitado CON sesión de verdad contra el backend puede trazar su
+        // parcela y calcularla (`POST /api/auth/invitado`). Es lo que separa
+        // al invitado de hoy del de antes, que era una marca en el navegador
+        // y no podía hacer nada.
+        //
+        // Hace falta como dato aparte porque las pantallas que hoy se
+        // bloquean con `esInvitado` fueron escritas cuando eso significaba
+        // "solo mirar". Ahora no: hay cosas que sí puede (sus parcelas) y
+        // cosas que no (guardar el proyecto, tener una segunda). Sin
+        // distinguirlo, la aplicación le ofrece dimensionar y luego le
+        // esconde el sitio donde vive lo que dimensionó.
+        invitadoPuedeDimensionar: sesion?.tipo === 'invitado' && sesion?.puedeDimensionar === true,
         haySesion: sesion != null,
         rol: sesion?.tipo === 'usuario' ? sesion.perfil?.rol ?? null : null,
         puedeAdministrar:

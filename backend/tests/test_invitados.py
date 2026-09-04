@@ -140,20 +140,23 @@ def test_al_registrarse_conserva_su_trabajo(app):
         _limpiar(creados)
 
 
-def test_el_invitado_descarga_su_documento_pero_no_lo_guarda(app):
-    """Descargar sí, guardar no. Y el técnico lo ve; él, no.
+def test_el_invitado_descarga_su_documento_pero_no_guarda_el_proyecto(app):
+    """Su documento sí; su proyecto guardado, no.
 
-    Las tres cosas van juntas y por eso se prueban juntas:
+    La primera versión de esta prueba afirmaba que la lista de documentos
+    del invitado sale VACÍA, y estaba mal: si el documento no aparece en
+    ninguna lista, no se puede descargar, y descargarlo es justo lo que se
+    le promete. Además se perdía la barra de "generando", así que desde la
+    pantalla el proceso parecía muerto.
 
-      · El PDF se arma del proyecto persistido, así que pedir el documento
-        SÍ escribe. Si no escribiera, ni el técnico podría revisarlo desde
-        el panel ni las estadísticas de "dimensionó sin cuenta" tendrían
-        sobre qué contar.
-      · Pero al invitado no le queda un archivo al que volver: su lista de
-        documentos sale vacía. Tener uno es justamente lo que se le dice
-        que necesita una cuenta para conseguir, y enseñárselo lo
-        desmentiría con hechos.
-      · El de nivel investigador sí los ve: es quien da soporte.
+    Pasaba en verde porque esta parcela de prueba no llega a generar
+    documento (no tiene cultivos), así que la lista salía vacía por otro
+    motivo. Una afirmación falsa que nadie caza porque el caso ni se
+    ejecuta es peor que no tener prueba.
+
+    Lo que de verdad separa a un invitado de una cuenta es GUARDAR el
+    proyecto —eso sigue contestando 409— y que su sesión caduca. No
+    esconderle lo que acaba de generar.
     """
     cliente = app.test_client()
     creados = []
@@ -181,11 +184,13 @@ def test_el_invitado_descarga_su_documento_pero_no_lo_guarda(app):
                                  headers=_csrf(cliente))
         assert documento.status_code != 409, "se le negó su propio documento"
 
-        # Y su lista de documentos, vacía: no tiene dónde volver.
+        # Y su lista de documentos le RESPONDE: es de donde sale la barra
+        # de progreso mientras se genera y el botón para descargarlo. Que
+        # esté vacía o no depende de si esta parcela llegó a generar uno;
+        # lo que esta prueba fija es que la API no se lo niegue.
         listado = cliente.get("/api/reportes", headers=_csrf(cliente))
-        assert listado.status_code == 200
-        cuerpo = listado.get_json()
-        filas = cuerpo.get("reportes") if isinstance(cuerpo, dict) else cuerpo
-        assert not filas, "el invitado ve documentos guardados suyos"
+        assert listado.status_code == 200, (
+            "sin poder listar sus documentos, el invitado no puede ver el "
+            "progreso ni descargar lo que se le prometió")
     finally:
         _limpiar(creados)
