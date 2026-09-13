@@ -46,19 +46,45 @@
 // Se descuenta un núcleo del total en el caso normal: el hilo principal
 // (React, MapLibre, las tres capas custom de Three.js) también necesita el
 // suyo.
-import { PERF_ACTIVO } from './perfLog';
+import { PERF_NIVEL } from './perfLog';
+import { onPmtilesLocal } from './relieveProtocol';
+import { WORKERS, WORKERS_TOPE } from './capacidadDispositivo';
 
-function tamanoPoolIdeal() {
-    const nucleos = navigator.hardwareConcurrency ?? 4;
-    const memoria = navigator.deviceMemory; // undefined en Safari/iOS — sin dato, no "poca"
-    // ≤2: cubre el bucket que reporta Chrome para los 2-3 GB reales de un
-    // Redmi 9A/10A (el valor viene REDONDEADO a un conjunto fijo — 0.25, 0.5,
-    // 1, 2, 4, 8 — nunca el GB exacto). 4 GB en adelante se trata como gama
-    // media normal, no entra en esta rama.
-    if (memoria != null && memoria <= 2) return 2;
-    return Math.max(2, Math.min(4, nucleos - 1));
-}
-const TAMANO_POOL = tamanoPoolIdeal();
+// El tamaño sale de `utils/capacidadDispositivo.js`, que es donde vive TODO
+// lo que se dimensiona por aparato — ver el porqué de tenerlo en un solo sitio
+// en la cabecera de ese archivo.
+// ARRANQUE, no techo. El pool crece bajo ráfaga sostenida hasta
+// `WORKERS_TOPE` y se retira solo en reposo — ver `quizaCrecer`/`quizaRetirar`.
+const TAMANO_POOL = WORKERS;
+
+// Saturación: peticiones en vuelo por worker a partir de las cuales el pool se
+// considera desbordado. Dos por worker es exactamente la contrapresión que ya
+// permite EN_VUELO_MAX en gama baja, así que por debajo de eso no hay
+// desborde, hay diseño.
+const SATURACION_POR_WORKER = 2;
+
+// Y tiene que estar saturado ESTE tiempo seguido antes de crecer. Sin la
+// espera, la primera vista de una sesión —que llega con todo por calcular y
+// nada en caché— dispararía el pool al techo por un pico que se resuelve
+// solo, y luego habría que retirarlos.
+const SATURACION_SOSTENIDA_MS = 1200;
+
+// Reposo tras el que se retira un worker de los que sobran. 30 s es
+// suficiente para que una pausa de lectura del mapa no cueste recrearlos, y
+// poco para no dejar memoria retenida en un móvil.
+const REPOSO_PARA_RETIRAR_MS = 30_000;
+
+// Cada cuánto se mira si toca retirar. En reposo no hay peticiones, así que
+// no hay ningún otro momento en que mirarlo.
+const REVISION_REPOSO_MS = 5000;
+
+// Instante en que el pool empezó a estar saturado sin parar, o 0.
+let tSaturadoDesde = 0;
+// Instante del último trabajo despachado.
+let tUltimoTrabajo = 0;
+// Temporizador de retirada, vivo solo mientras el pool está por encima del
+// arranque.
+let temporizadorReposo = 0;
 
 let workers = null;
 let idContador = 0;
@@ -78,7 +104,12 @@ function crearWorker() {
     // Un worker no ve `localStorage`, así que la bandera de instrumentación se
     // le dice. Va sin `id` a propósito: no espera respuesta y el despachador
     // de abajo no tiene nada que resolver. Ver utils/perfLog.js.
-    if (PERF_ACTIVO) w.postMessage({ tipo: 'perf', activo: true });
+    // Solo en nivel 2. Un worker no puede acumular en el resumen del hilo
+    // principal, y sus trazas (una por tesela de dosel, otra por chunk) eran
+    // la mitad del ruido que ahogaba la consola. Lo que hacía falta leer de
+    // ellas —cuánto tardó el dosel y cuánto los candidatos— ya viaja en el
+    // evento `chunk` que sí se agrega (ver arbolesDatos.js::construirChunk).
+    if (PERF_NIVEL >= 2) w.postMessage({ tipo: 'perf', activo: true });
     w.onmessage = (e) => {
         const { id, ok, error } = e.data;
         const p = pendientes.get(id);
@@ -107,12 +138,90 @@ function crearWorker() {
     return w;
 }
 
+// Archivos de dosel descargados (clave -> File), para reenviarlos a cada
+// worker, también a los que se creen después al crecer el pool.
+const doselLocal = new Map();
+const esClaveDosel = (clave) => clave === 'estado/dosel' || clave.startsWith('dosel/');
+
+function enviarDoselLocal(w, clave, archivo) {
+    // Sin `id`: es configuración, no una petición con respuesta.
+    w.postMessage({ tipo: 'doselLocal', clave, archivo });
+}
+
 function asegurarPool() {
     if (!workers) {
         workers = Array.from({ length: TAMANO_POOL }, crearWorker);
         cargaPorWorker = new Array(TAMANO_POOL).fill(0);
+        // La descarga offline registra sus archivos en el hilo principal
+        // (relieveProtocol.js). Sin reenviarlos, los árboles seguían yendo a
+        // la red aunque el dosel estuviera descargado, y sin conexión no
+        // salían. Pasa el `File`, no sus bytes: se comparte, no se copia.
+        onPmtilesLocal((clave, archivo) => {
+            if (!esClaveDosel(clave)) return;
+            if (archivo) doselLocal.set(clave, archivo); else doselLocal.delete(clave);
+            for (const w of workers) enviarDoselLocal(w, clave, archivo);
+        });
     }
     return workers;
+}
+
+/**
+ * Añade un worker si el pool lleva saturado el tiempo suficiente.
+ *
+ * Se llama al despachar candidatos, que es el único trabajo que puede
+ * desbordar: el dosel va enrutado por tesela y su coste es red, no CPU.
+ *
+ * Crecer NO reordena el enrutado del dosel, a propósito — ese va por
+ * `TAMANO_POOL` y no por `workers.length` (ver `indiceWorkerParaTile`). Si
+ * fuera por la longitud real, cada worker nuevo reasignaría TODAS las teselas
+ * a otro dueño y tiraría la caché de dosel de los que ya estaban: pagaríamos
+ * una tormenta de red justo en el momento de más carga, que es exactamente lo
+ * contrario de lo que se busca al crecer.
+ */
+function quizaCrecer(pool) {
+    if (pool.length >= WORKERS_TOPE) { tSaturadoDesde = 0; return; }
+    const ahora = performance.now();
+    if (pendientes.size < pool.length * SATURACION_POR_WORKER) {
+        tSaturadoDesde = 0;
+        return;
+    }
+    if (!tSaturadoDesde) { tSaturadoDesde = ahora; return; }
+    if (ahora - tSaturadoDesde < SATURACION_SOSTENIDA_MS) return;
+
+    const nuevo = crearWorker();
+    for (const [clave, archivo] of doselLocal) enviarDoselLocal(nuevo, clave, archivo);
+    pool.push(nuevo);
+    cargaPorWorker.push(0);
+    tSaturadoDesde = ahora;
+    arrancarRevisionReposo();
+}
+
+/** Retira los workers que sobran cuando el pool lleva un rato sin trabajo. */
+function revisarReposo() {
+    if (!workers || workers.length <= TAMANO_POOL) {
+        clearInterval(temporizadorReposo);
+        temporizadorReposo = 0;
+        return;
+    }
+    if (pendientes.size > 0) return;
+    if (performance.now() - tUltimoTrabajo < REPOSO_PARA_RETIRAR_MS) return;
+
+    // Solo por la cola, y solo uno con la carga a cero: los de más allá de
+    // `TAMANO_POOL` nunca reciben dosel (ver `quizaCrecer`), así que retirar
+    // uno no deja ninguna tesela huérfana. Uno por revisión, no todos de
+    // golpe: si la ráfaga vuelve, el pool ya está a medio camino.
+    if (cargaPorWorker[workers.length - 1] !== 0) return;
+    workers.pop().terminate();
+    cargaPorWorker.pop();
+    if (workers.length <= TAMANO_POOL) {
+        clearInterval(temporizadorReposo);
+        temporizadorReposo = 0;
+    }
+}
+
+function arrancarRevisionReposo() {
+    if (temporizadorReposo) return;
+    temporizadorReposo = setInterval(revisarReposo, REVISION_REPOSO_MS);
 }
 
 function enviar(w, mensaje) {
@@ -162,9 +271,17 @@ function indiceMenosOcupado(pool) {
  * de candidatos están sin contestar en este instante. Si `enVuelo` se queda
  * alto y quieto, hay chunks colgados.
  */
+// Milisegundos que tardó el ÚLTIMO trabajo dentro del worker (sin cola). Lo
+// lee arbolesDatos.js justo después de await, que es cuando le corresponde.
+let ultimoMsWorker = 0;
+let ultimoMsDosel = 0;
+export const msUltimoWorker = () => ultimoMsWorker;
+export const msUltimoDosel = () => ultimoMsDosel;
+
 export function estadoDelPool() {
     return {
         ideal: TAMANO_POOL,
+        tope: WORKERS_TOPE,
         pool: workers ? workers.length : 0,
         enVuelo: pendientes.size,
         porWorker: cargaPorWorker ? [...cargaPorWorker] : [],
@@ -175,12 +292,22 @@ export function estadoDelPool() {
 }
 
 
-export function construirCandidatosEnWorker(z, x, y, cupo, sup, estado) {
+export function construirCandidatosEnWorker(z, x, y, cupo, sup, mascara) {
     const pool = asegurarPool();
+    quizaCrecer(pool);
+    tUltimoTrabajo = performance.now();
     const i = indiceMenosOcupado(pool);
     cargaPorWorker[i]++;
-    return enviar(pool[i], { tipo: 'candidatos', z, x, y, cupo, sup, estado })
-        .then((r) => r.elegidos)
+    // `mascara` es el recorte de ESTE chunk (un Uint8Array pequeño, ver
+    // `recortarMascaraDeVista` en utils/mascaraUrbana.js), no la máscara de
+    // la vista completa: mandar esa última sería ~1 MB por chunk y por
+    // remuestreo. Puede venir `undefined` — sin teselas vectoriales
+    // cargadas todavía, el worker simplemente no filtra por construido y se
+    // queda con el respaldo de verdor, que es como funcionaba hasta ahora.
+    return enviar(pool[i], { tipo: 'candidatos', z, x, y, cupo, sup, mascara })
+        // `msWorker` viaja de vuelta para poder separar trabajo de espera en
+        // cola — ver el comentario en arbolesChunkWorker.js::onmessage.
+        .then((r) => { ultimoMsWorker = r.msWorker ?? 0; return r.elegidos; })
         .finally(() => { cargaPorWorker[i]--; });
 }
 
@@ -219,6 +346,12 @@ function indiceWorkerParaTile(z, x, y, poolLength) {
  */
 export function superficieDoselCompartida(z, x, y, tamSalida = 256) {
     const pool = asegurarPool();
-    const w = pool[indiceWorkerParaTile(z, x, y, pool.length)];
-    return enviar(w, { tipo: 'dosel', z, x, y, tamSalida }).then((r) => r.sup);
+    // `TAMANO_POOL` y no `pool.length`: el enrutado por tesela tiene que ser
+    // ESTABLE aunque el pool crezca o se retire, o cada cambio de tamaño
+    // reasigna todas las teselas a otro dueño y tira la caché de dosel de
+    // todos los workers. Los workers de más allá del arranque no reciben
+    // dosel nunca, solo candidatos — ver `quizaCrecer`.
+    const w = pool[indiceWorkerParaTile(z, x, y, TAMANO_POOL)];
+    return enviar(w, { tipo: 'dosel', z, x, y, tamSalida })
+        .then((r) => { ultimoMsDosel = r.msWorker ?? 0; return r.sup; });
 }

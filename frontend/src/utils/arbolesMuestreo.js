@@ -1,0 +1,476 @@
+// Muestreo de árboles de un chunk: DÓNDE va cada árbol, qué altura, qué copa
+// y qué especie. Puro — sin DOM, sin worker, sin MapLibre — para que el worker
+// lo ejecute y las pruebas de Node lo importen tal cual, sin espejos.
+//
+// ── Por qué se reescribió ───────────────────────────────────────────────
+//
+// El muestreo anterior era una RETÍCULA con parches encima, y cada parche
+// dejaba su firma visible. Reportado con capturas: "llega un punto donde
+// claramente se ven los chunks y la distribución es demasiado geométrica".
+// Leído en el código, cinco causas:
+//
+//   1. Jitter recortado contra el borde de la tesela: los puntos que el jitter
+//      sacaba se apilaban en la fila del borde. Una línea recta de árboles en
+//      cada frontera de chunk.
+//   2. Altura y radio con `azar(px + 7, py + 13)`, SIN la tesela en la
+//      semilla: todas las teselas repetían el mismo patrón.
+//   3. El recorte al cupo, igual: `azar(px + 31, py + 17)`. Y además un
+//      `.slice(0, cupo)` que cortaba por orden de fila — el sur de cada tesela
+//      salía más pelón.
+//   4. La rejilla de muestreo no encajaba entre teselas vecinas (`pasoBase` no
+//      era divisor del lado), así que la fase se rompía en la costura.
+//   5. La fusión agrupaba por cuadrados de rejilla y ponía la copa en el
+//      centroide, que cae cerca del centro del cuadrado: masas en retícula.
+//
+// ── Cómo es ahora ───────────────────────────────────────────────────────
+//
+// Celdas GLOBALES de nivel fijo (las teselas z21, ~18 m), con coordenadas
+// enteras en todo el mundo e independientes del nivel del chunk. Cada celda
+// aporta una secuencia de candidatos con jitter uniforme DENTRO de la celda —
+// nunca se sale, así que no hay nada que recortar ni nada que duplicar con la
+// tesela vecina. Dos teselas vecinas, o una z15 y una z17 superpuestas, son
+// trozos de la misma rejilla global.
+//
+// Cada candidato lleva un RANGO global. El cupo se queda con los rangos más
+// bajos, así que el conjunto con cupo N es un subconjunto EXACTO del de cupo
+// 2N: cambiar el cupo — o el nivel del chunk — añade o quita árboles, nunca
+// los cambia de sitio. Eso sustituye al truco de "paso en potencias de 2", que solo
+// anidaba entre potencias y a costa de toda la retícula.
+//
+// Sin fusión por grupos: cada árbol dibujado REPRESENTA a cierto número de
+// individuos reales, y su copa crece hasta cubrir el dosel que les toca. La
+// posición es la de un individuo concreto, no un centroide, así que no hay
+// retícula de masas.
+
+import { esquinaTile, ALTURA_MINIMA } from './arbolesGeom.js';
+
+// ── Hash entero de calidad ──────────────────────────────────────────────
+//
+// El `azar` de arbolesGeom.js es el hash de `sin()` de los shaders. Con
+// coordenadas enteras grandes (celdas globales a z25 llegan a 2^25) su parte
+// fraccionaria pierde calidad y deja correlación entre celdas vecinas. Este es
+// un mezclador de 32 bits (constantes de murmur3/xxhash): barato, sin coma
+// flotante hasta el final, y sin patrones entre vecinos.
+export function hash01(a, b, sal) {
+    let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b);
+    h ^= Math.imul(b ^ 0xc2b2ae35, 0x27d4eb2f);
+    h ^= Math.imul(sal | 0, 0x165667b1);
+    h ^= h >>> 15;
+    h = Math.imul(h, 0x2c1b3c6d);
+    h ^= h >>> 12;
+    h = Math.imul(h, 0x297a2d39);
+    h ^= h >>> 15;
+    return (h >>> 0) / 4294967296;
+}
+
+// Sales: una por cada cosa que se sortea de una celda, para que el jitter X no
+// esté correlacionado con el rango ni con la altura.
+const SAL = { jx: 1, jy: 2, rango: 3, altura: 4, copa: 5, especie: 6, emergente: 7, forma: 8 };
+
+// Nivel de las celdas globales: las de la tesela z21, ~18 m a la latitud de
+// Yucatán. FIJO, independiente del nivel del chunk (ver `muestrearChunk`).
+export const NIVEL_CELDA_GLOBAL = 21;
+// Árboles candidatos por celda: hasta 16 en 320 m² son ~500 por hectárea, muy
+// por encima de lo que el presupuesto de dibujo pide en cualquier zoom.
+export const CANDIDATOS_POR_CELDA = 16;
+
+// ── Ecología de la selva yucateca ───────────────────────────────────────
+//
+// Selva baja y mediana subcaducifolia sobre karst. Los números salen de la
+// descripción dada por el usuario y se usan tal cual:
+//
+//   · Altura máxima por mecánica (criterio de Greenhill, raíces someras sobre
+//     laja): selva BAJA al norte 8-12 m, MEDIANA al sur 15-25 m.
+//   · Densidad de individuos (DAP > 5 cm): 1 500-3 500 por hectárea.
+//   · Emergentes: la ceiba rompe el techo y llega a 40 m, pero es rara.
+//
+// El dato de dosel (ETH, 10 m) ya trae la altura REAL de cada píxel; esto no
+// la inventa, la ACOTA: el modelo de dosel sobreestima en bordes y
+// en picos aislados, y aquí se sabe mecánicamente que un chaká de 30 m al
+// norte de Mérida no existe.
+
+// Latitud a partir de la cual se considera selva baja (norte de la península).
+// La transición baja→mediana es gradual; se interpola en ±0.35°.
+const LAT_TRANSICION = 20.3;
+const ANCHO_TRANSICION = 0.35;
+const H_MAX_BAJA = 12;
+const H_MAX_MEDIANA = 25;
+const H_EMERGENTE = 40;
+// Una ceiba cada ~2 000 individuos dibujados, y solo donde el dosel ya es alto.
+const P_EMERGENTE = 0.0005;
+
+export const DENSIDAD_INDIVIDUOS_HA = 2500;   // centro del rango 1 500-3 500
+
+export function alturaMaximaRegional(lat) {
+    const t = Math.min(1, Math.max(0, (LAT_TRANSICION + ANCHO_TRANSICION - lat) / (2 * ANCHO_TRANSICION)));
+    return H_MAX_BAJA + (H_MAX_MEDIANA - H_MAX_BAJA) * t;
+}
+
+// ── Especies ────────────────────────────────────────────────────────────
+//
+// Proporciones aproximadas del estrato arbóreo visible, con los emblemáticos
+// que describió el usuario. `grupo` agrupa las que crecen juntas: el chaká y el
+// chechén "casi siempre crecen juntos", así que comparten el mismo campo de
+// parches y no se reparten al azar árbol a árbol.
+//
+// El índice es el que la capa usa para elegir geometría (arbolesCapa3d.js).
+export const ESPECIES = [
+    { nombre: 'chaká', proporcion: 0.30, grupo: 0 },     // Bursera simaruba
+    { nombre: 'chechén', proporcion: 0.22, grupo: 0 },   // Metopium brownei
+    { nombre: 'jabín', proporcion: 0.20, grupo: 1 },     // Piscidia piscipula
+    { nombre: 'ramón', proporcion: 0.18, grupo: 2 },     // Brosimum alicastrum (perennifolio)
+    { nombre: 'ceiba', proporcion: 0.10, grupo: 3 },     // Ceiba pentandra
+];
+
+// Tamaño de los parches de especie, en metros. Un parche de monte dominado por
+// chaká/chechén mide del orden de una hectárea.
+const LADO_PARCHE_M = 90;
+
+/**
+ * Índice de especie para un punto del mundo. Un campo de parches suave (ruido
+ * de valor sobre una rejilla GLOBAL de LADO_PARCHE_M) decide el grupo
+ * dominante, y un sorteo por individuo decide dentro del grupo. Así hay
+ * manchas reconocibles —como en el monte— sin ser uniformes.
+ *
+ * Global y no por tesela: el parche no puede cortarse en la costura.
+ */
+function campoParches(mx, my, metrosPorUnidad) {
+    const escala = metrosPorUnidad / LADO_PARCHE_M;
+    const gx = mx * escala;
+    const gy = my * escala;
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    const fx = gx - ix;
+    const fy = gy - iy;
+    // Ruido de valor bilineal con suavizado cúbico: sin escalones en la
+    // frontera de cada parche.
+    const sv = (t) => t * t * (3 - 2 * t);
+    const v = (a, b) => hash01(a, b, SAL.especie);
+    const arriba = v(ix, iy) + (v(ix + 1, iy) - v(ix, iy)) * sv(fx);
+    const abajo = v(ix, iy + 1) + (v(ix + 1, iy + 1) - v(ix, iy + 1)) * sv(fx);
+    const campo = arriba + (abajo - arriba) * sv(fy);
+    // Afilado: el ruido de valor se concentra cerca de ½; sin afilar casi
+    // nunca hay un rodal dominante.
+    return Math.min(1, Math.max(0, (campo - 0.5) * 2.4 + 0.5));
+}
+
+// El campo sesga las proporciones de forma EXPONENCIAL: donde vale alto
+// dominan los grupos bajos (chaká/chechén), donde vale bajo los altos. Con el
+// sesgo lineal de antes la probabilidad local de chaká/chechén solo iba de
+// ~0.3 a ~0.75 y, medido por vecino más cercano, el agrupamiento quedaba en
+// 57 % frente a 54 % al azar: no se leía como "casi siempre crecen juntos".
+const CONTRASTE_PARCHE = 3.2;
+const sesgoCrudo = (c, e) => ESPECIES[e].proporcion * Math.exp(CONTRASTE_PARCHE * (c - 0.5) * (1.5 - ESPECIES[e].grupo));
+
+// El contraste exponencial, al normalizar punto a punto, infla a las especies
+// minoritarias donde dominan (la ceiba salía al 24 % en vez del 10 %). Se
+// corrige con un factor por especie calibrado UNA vez, sobre el propio campo
+// muestreado en miles de puntos del mundo, para que la esperanza global vuelva
+// a las proporciones de ESPECIES.
+const CORRECCION_ESPECIE = (() => {
+    const muestras = [];
+    for (let k = 0; k < 6000; k++) {
+        muestras.push(campoParches(hash01(k, 1, 91), hash01(k, 2, 92), 40_075_016.686 * 0.93));
+    }
+    const f = ESPECIES.map(() => 1);
+    for (let it = 0; it < 60; it++) {
+        const media = ESPECIES.map(() => 0);
+        for (const c of muestras) {
+            const w = ESPECIES.map((_, e) => sesgoCrudo(c, e) * f[e]);
+            const tot = w.reduce((a, b) => a + b, 0);
+            for (let e = 0; e < ESPECIES.length; e++) media[e] += w[e] / tot / muestras.length;
+        }
+        for (let e = 0; e < ESPECIES.length; e++) f[e] *= ESPECIES[e].proporcion / media[e];
+    }
+    return f;
+})();
+
+export function especieEn(mx, my, metrosPorUnidad, rIndividuo) {
+    const c = campoParches(mx, my, metrosPorUnidad);
+    const pesos = ESPECIES.map((_, e) => sesgoCrudo(c, e) * CORRECCION_ESPECIE[e]);
+    const total = pesos.reduce((a, b) => a + b, 0);
+    const r = rIndividuo * total;
+    let acumulado = 0;
+    for (let i = 0; i < pesos.length; i++) {
+        acumulado += pesos[i];
+        if (r < acumulado) return i;
+    }
+    return pesos.length - 1;
+}
+
+// ── Alometría de copa ───────────────────────────────────────────────────
+//
+// Diámetro de copa frente a altura en selva seca tropical: la copa es ancha y
+// aparasolada (maximiza superficie para captar luz en lluvias), del orden de
+// 0.6-0.9 veces la altura. Con variación por individuo.
+function radioPropio(alto, r) {
+    return Math.max(1.2, alto * (0.30 + 0.15 * r));
+}
+
+// Copa máxima. De cerca, por encima de ~11 m de radio una copa se lee como un
+// cerro verde (medido con la fusión anterior: 16 m "ya no parece un árbol").
+// Pero ese tope no puede valer igual para una tesela que el presupuesto deja
+// con pocos árboles — lejana o escorzada, vista pequeña —: cada árbol ahí
+// representa decenas de individuos, y con 11 m no alcanza a cubrir el dosel.
+// Medido en la cadena completa con dosel real: 32 árboles a 11 m tapaban el
+// 15 % de una tesela de monte cerrado. Así que el tope crece con el radio
+// REPRESENTADO, hasta RADIO_MAX_MASA; con muchos árboles por tesela (la tesela
+// cercana) el representado es chico y manda RADIO_MAX.
+const RADIO_MAX = 11;
+const RADIO_MAX_MASA = 24;
+
+// ── Separación mínima entre troncos ─────────────────────────────────────
+//
+// Reportado: "árboles encima de árboles". Medido en la cadena completa: el
+// 15-19 % de los árboles tenía otro a menos de medio radio de su centro. No
+// era un fallo suelto, es la estadística del muestreo uniforme: para un
+// proceso de Poisson con la copa que cubre el suelo, P(vecino < R/2) =
+// 1 − e^(−1/4) ≈ 22 %. Dos soluciones de manual, juntas:
+//
+//   · Poisson disk EN ORDEN DE RANGO (Dunbar & Humphreys 2006 lo hacen en
+//     orden de llegada; aquí el orden es el rango global). Un candidato entra
+//     si no hay ya un elegido a menos de SEPARACION_MIN × su copa propia. La
+//     decisión solo mira candidatos de rango MENOR, así que la selección con
+//     un cupo sigue siendo el principio exacto de la de un cupo mayor: el
+//     anidamiento entre cupos no se toca.
+//   · La copa INFLADA (la que representa a varios individuos) se acota por
+//     el vecino más cercano: `radio ≤ max(propio, 1.9·d_vecino)`. Con un
+//     factor menor que 2 ningún tronco vecino cae en la MITAD INTERIOR de la
+//     copa, que es lo que se lee como apilado; las copas sí se tocan y se
+//     entrelazan por el borde, como en un dosel cerrado. Medido en
+//     muestreo_selva.check.mjs: con 0.95 (copas sin tocarse) la cobertura con
+//     32 árboles caía del 71 % al 49 %; con 1.9 queda en 63 %.
+//
+// Es la "timidez de copa" de los bosques reales, que es por lo que un dosel
+// cerrado no se ve como copas metidas unas dentro de otras.
+const SEPARACION_MIN = 0.6;
+const FRACCION_VECINO = 1.6;
+
+/**
+ * Muestrea un chunk.
+ *
+ * @param {object} p
+ * @param {number} p.z, p.x, p.y   tesela
+ * @param {number} p.cupo          máximo de árboles a devolver
+ * @param {{alturas: Float32Array, ancho: number, alto: number}} p.sup
+ *        alturas de dosel (m) de la tesela, fila 0 = norte
+ * @returns {Array<{lng, lat, radio, alto, densidad, fundidos, especie, forma}>}
+ */
+export function muestrearChunk({ z, x, y, cupo, sup }) {
+    if (!sup || !(cupo > 0) || z > NIVEL_CELDA_GLOBAL) return [];
+    const { alturas, ancho, alto } = sup;
+    const [, latA] = esquinaTile(x, y, z);
+    const [, latB] = esquinaTile(x + 1, y + 1, z);
+    const latMedia = (latA + latB) / 2;
+    const metrosTesela = (40_075_016.686 * Math.cos((latMedia * Math.PI) / 180)) / 2 ** z;
+    const hMaxRegional = alturaMaximaRegional(latMedia);
+
+    // ── Celdas GLOBALES de nivel fijo, no del nivel del chunk ──────────
+    //
+    // Las celdas eran las de la tesela z+8: cambiaban con el nivel del chunk.
+    // Medido en la cadena completa con dosel real: al pasar de chunks z17 a
+    // z15 (zoom 16.9 → 16.4) sobrevivía el 0 % de los árboles — el bosque
+    // entero moría y renacía. Reportado: "llega un punto donde todo se rompe".
+    //
+    // Ahora las celdas son SIEMPRE las de la tesela z21 (~18 m), cualquiera
+    // que sea el nivel del chunk. Cada celda lleva una secuencia de hasta
+    // CANDIDATOS_POR_CELDA árboles con rangos crecientes, y un chunk se queda
+    // con los de rango más bajo hasta llenar su cupo. Un chunk z15 y uno z17
+    // sobre el mismo terreno ven las MISMAS celdas con los MISMOS árboles; el
+    // de z15, con menos cupo por hectárea, corta a un rango más bajo y su
+    // conjunto es un subconjunto del de z17. Cambiar de nivel añade o quita
+    // árboles; no los cambia de sitio.
+    const celdasLado = 2 ** (NIVEL_CELDA_GLOBAL - z);
+    const gx0 = x * celdasLado;
+    const gy0 = y * celdasLado;
+    const nGlobal = 2 ** NIVEL_CELDA_GLOBAL;
+
+    // Cobertura de dosel por bloques, directa de la superficie (no de las
+    // celdas: a z21 hay una sola celda por chunk).
+    const REJ = 16;
+    const coberturaBloque = new Float32Array(REJ * REJ);
+    let conDoselPx = 0;
+    for (let sy = 0; sy < alto; sy++) {
+        const by = ((sy * REJ) / alto) | 0;
+        for (let sx = 0; sx < ancho; sx++) {
+            if (alturas[sy * ancho + sx] >= ALTURA_MINIMA) {
+                conDoselPx++;
+                coberturaBloque[by * REJ + (((sx * REJ) / ancho) | 0)] += 1;
+            }
+        }
+    }
+    if (conDoselPx === 0) return [];
+    const pxPorBloque = (ancho / REJ) * (alto / REJ);
+    for (let k = 0; k < coberturaBloque.length; k++) coberturaBloque[k] /= pxPorBloque;
+    const coberturaTotal = conDoselPx / (ancho * alto);
+
+    // ── Candidatos con rango por debajo de un umbral ───────────────────
+    //
+    // Los rangos de una celda son los estadísticos de orden de
+    // CANDIDATOS_POR_CELDA uniformes, generados en orden creciente (fórmula
+    // del máximo de uniformes, al revés): se pueden recorrer perezosamente y
+    // parar en cuanto uno pasa del umbral. Con el umbral bajo de un chunk
+    // lejano, la mayoría de celdas cuesta un solo hash.
+    const totalCeldas = celdasLado * celdasLado;
+    const M = CANDIDATOS_POR_CELDA;
+    let umbral = Math.min(1, (1.6 * cupo) / (totalCeldas * M * Math.max(0.02, coberturaTotal)));
+    // Altura y copa propia de un candidato: salen de su dosel y de sus hashes,
+    // no del cupo, así que son las mismas en cualquier llamada.
+    const rasgos = (c) => {
+        const emergente = c.h >= 0.7 * hMaxRegional && hash01(c.gx, c.gy, SAL.emergente * 64 + c.k) < P_EMERGENTE;
+        const techo = emergente ? H_EMERGENTE : hMaxRegional;
+        c.emergente = emergente;
+        c.altoArbol = Math.min(techo, c.h * (0.78 + 0.44 * hash01(c.gx, c.gy, SAL.altura * 64 + c.k))
+            * (emergente ? 1.6 : 1));
+        c.propio = radioPropio(c.altoArbol, hash01(c.gx, c.gy, SAL.copa * 64 + c.k));
+        c.xm = c.u * metrosTesela;
+        c.ym = c.v * metrosTesela;
+    };
+    const CELDA_SEP = SEPARACION_MIN * RADIO_MAX * 1.6; // cubre la mayor separación posible
+    let elegidos;
+    for (;;) {
+        const cand = [];
+        for (let j = 0; j < celdasLado; j++) {
+            const gy = gy0 + j;
+            for (let i = 0; i < celdasLado; i++) {
+                const gx = gx0 + i;
+                let r = 0;
+                for (let k = 0; k < M; k++) {
+                    // k-ésimo menor de M uniformes, sin generar los demás.
+                    const uk = hash01(gx, gy, SAL.rango * 64 + k);
+                    r = 1 - (1 - r) * uk ** (1 / (M - k));
+                    if (r >= umbral) break;
+                    const fu = hash01(gx, gy, SAL.jx * 64 + k);
+                    const fv = hash01(gx, gy, SAL.jy * 64 + k);
+                    const u = (i + fu) / celdasLado;
+                    const v = (j + fv) / celdasLado;
+                    const sx = Math.min(ancho - 1, (u * ancho) | 0);
+                    const sy = Math.min(alto - 1, (v * alto) | 0);
+                    const h = alturas[sy * ancho + sx];
+                    if (!(h >= ALTURA_MINIMA)) continue;
+                    cand.push({ gx, gy, k, fu, fv, u, v, h, rango: r });
+                }
+            }
+        }
+        // En orden de rango. Desempate por identidad global: determinista
+        // entre llamadas, entre motores y entre niveles de chunk.
+        cand.sort((a, b) => (a.rango - b.rango) || (a.gx - b.gx) || (a.gy - b.gy) || (a.k - b.k));
+        elegidos = [];
+        const rejilla = new Map();
+        for (const c of cand) {
+            rasgos(c);
+            const cx = Math.floor(c.xm / CELDA_SEP);
+            const cy = Math.floor(c.ym / CELDA_SEP);
+            let libre = true;
+            for (let dy = -1; dy <= 1 && libre; dy++) {
+                for (let dx = -1; dx <= 1 && libre; dx++) {
+                    for (const o of rejilla.get((cx + dx) * 65536 + (cy + dy)) ?? []) {
+                        const sep = SEPARACION_MIN * Math.max(c.propio, o.propio);
+                        if ((c.xm - o.xm) ** 2 + (c.ym - o.ym) ** 2 < sep * sep) { libre = false; break; }
+                    }
+                }
+            }
+            if (!libre) continue;
+            elegidos.push(c);
+            const clave = cx * 65536 + cy;
+            const lista = rejilla.get(clave);
+            if (lista) lista.push(c); else rejilla.set(clave, [c]);
+            if (elegidos.length >= cupo) break;
+        }
+        if (elegidos.length >= cupo || umbral >= 1) break;
+        umbral = Math.min(1, umbral * 2);
+    }
+    if (elegidos.length === 0) return [];
+    const conDosel = coberturaTotal;
+
+    // ── Paso 3: cuántos individuos representa cada árbol dibujado ──────
+    //
+    // Superficie con dosel en esta tesela, repartida entre los árboles que se
+    // dibujan. A zoom de calle cada uno representa a unos pocos; a zoom de
+    // ciudad, a decenas — y su copa crece para cubrir lo que les toca, hasta
+    // RADIO_MAX. Es lo que hacía la fusión, sin cuadrados.
+    const areaDoselM2 = conDosel * metrosTesela * metrosTesela;
+    const areaPorArbol = areaDoselM2 / elegidos.length;
+    const radioRepresentado = Math.sqrt(areaPorArbol / Math.PI);
+    const individuosPorArbol = Math.max(1, (DENSIDAD_INDIVIDUOS_HA * areaPorArbol) / 10_000);
+
+    // Cobertura local interpolada (bilineal sobre los bloques): la copa se
+    // infla según el dosel que la RODEA, no según la media de la tesela. En
+    // el borde de una mancha de monte la copa se queda en su tamaño propio.
+    const coberturaEn = (u, v) => {
+        const fx = Math.min(REJ - 1.0001, Math.max(0, u * REJ - 0.5));
+        const fy = Math.min(REJ - 1.0001, Math.max(0, v * REJ - 0.5));
+        const ix = fx | 0; const iy = fy | 0;
+        const tx = fx - ix; const ty = fy - iy;
+        const ix1 = Math.min(REJ - 1, ix + 1); const iy1 = Math.min(REJ - 1, iy + 1);
+        const a = coberturaBloque[iy * REJ + ix]; const b = coberturaBloque[iy * REJ + ix1];
+        const c = coberturaBloque[iy1 * REJ + ix]; const d = coberturaBloque[iy1 * REJ + ix1];
+        return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
+    };
+
+    // Distancia al vecino elegido más cercano, con una rejilla del tamaño de
+    // la separación típica: el vecino casi siempre cae en las 9 celdas.
+    const ladoNN = Math.max(4, Math.sqrt(areaPorArbol));
+    const rejillaNN = new Map();
+    for (const c of elegidos) {
+        const clave = Math.floor(c.xm / ladoNN) * 65536 + Math.floor(c.ym / ladoNN);
+        const lista = rejillaNN.get(clave);
+        if (lista) lista.push(c); else rejillaNN.set(clave, [c]);
+    }
+    const vecinoMasCercano = (c) => {
+        const cx = Math.floor(c.xm / ladoNN);
+        const cy = Math.floor(c.ym / ladoNN);
+        let d2 = Infinity;
+        for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+                for (const o of rejillaNN.get((cx + dx) * 65536 + (cy + dy)) ?? []) {
+                    if (o === c) continue;
+                    const e = (c.xm - o.xm) ** 2 + (c.ym - o.ym) ** 2;
+                    if (e < d2) d2 = e;
+                }
+            }
+        }
+        return Math.sqrt(d2);
+    };
+
+    const salida = new Array(elegidos.length);
+    for (let k = 0; k < elegidos.length; k++) {
+        const c = elegidos[k];
+        // Altura (la del dato, con variación por individuo y acotada por la
+        // mecánica regional) y copa propia: ya calculadas en `rasgos`.
+        const { emergente, altoArbol, propio } = c;
+        const cobertura = coberturaEn(c.u, c.v);
+        // Inflado hacia el radio representado, en proporción a lo cerrado que
+        // está el dosel alrededor. Con monte abierto, copa propia. Y nunca
+        // hasta el tronco del vecino (ver SEPARACION_MIN).
+        const tope = Math.min(RADIO_MAX_MASA, Math.max(RADIO_MAX, radioRepresentado));
+        const inflado = Math.min(tope,
+            Math.max(propio, propio + (radioRepresentado - propio) * cobertura));
+        const radio = Math.max(propio, Math.min(inflado, FRACCION_VECINO * vecinoMasCercano(c)));
+
+        // Posición desde coordenadas GLOBALES de la celda, no desde la
+        // esquina de la tesela: así un chunk z15 y uno z17 calculan
+        // exactamente el mismo número para el mismo árbol, y la identidad
+        // (lng/lat a 6 decimales) coincide entre niveles.
+        const fx = (c.gx + c.fu) / nGlobal;
+        const fy = (c.gy + c.fv) / nGlobal;
+        const lng = fx * 360 - 180;
+        const lat = (Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180) / Math.PI;
+        const metrosPorUnidad = 40_075_016.686 * Math.cos((lat * Math.PI) / 180);
+        salida[k] = {
+            lng,
+            lat,
+            radio,
+            alto: altoArbol,
+            densidad: cobertura,
+            // Individuos reales que representa esta copa. `> 1` le dice a la
+            // capa que es una MASA (ver arbolesCapa3d.js) solo cuando de
+            // verdad se infló la copa por encima de la propia.
+            fundidos: radio > propio * 1.35 ? Math.round(individuosPorArbol) : 1,
+            especie: emergente ? 4 : especieEn(fx, fy, metrosPorUnidad, hash01(c.gx, c.gy, (SAL.especie + 10) * 64 + c.k)),
+            // Semilla de forma por individuo, estable y global.
+            forma: hash01(c.gx, c.gy, SAL.forma * 64 + c.k),
+        };
+    }
+    return salida;
+}

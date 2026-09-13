@@ -22,8 +22,14 @@
 import * as THREE from 'three';
 import { MercatorCoordinate } from 'maplibre-gl';
 import { TOPE_ARBOLES } from './arbolesDatos';
-import { geometriaCopa, geometriaTronco, geometriaSombra, BASE_COPA } from './arbolesCopa';
-import { perf } from './perfLog';
+import { PITCH_SIN_VOLUMEN, PITCH_VOLUMEN_PLENO } from '../data/arbolesAjustes';
+import { geometriaSombra } from './arbolesCopa';
+import { construirModelo, PERFILES, NIVELES, VARIANTES_POR_NIVEL } from './arbolesModelos';
+import {
+    hornearAtlas, materialImpostor, geometriaImpostor, vectoresDeCamara, columnaAtlas,
+} from './arbolesImpostores';
+import { ESPECIES } from './arbolesMuestreo';
+import { perf, perfEvento } from './perfLog';
 
 // ── Árboles LEJANOS: sprite 2D de cara a la cámara, no geometría 3D real ────
 // Pedido explícito, acotado por el propio usuario a lo que de verdad importa:
@@ -33,7 +39,7 @@ import { perf } from './perfLog';
 // de videojuego: de lejos, una silueta plana cuesta una fracción de la
 // geometría real (una sola cara en vez de los lóbulos de geometriaCopa()) y
 // a esa distancia en pantalla no se nota la diferencia — utils/arbolesDatos.js
-// decide QUÉ chunks son "lejanos" (FRACCION_LEJANO, por rango de distancia,
+// decide QUÉ chunks son "lejanos" (por TAMAÑO EN PANTALLA — `estadoParaChunk`,
 // no un umbral de zoom fijo); aquí solo se dibujan.
 //
 // ── El billboard: cilíndrico (solo gira en Y), no esférico ──────────────────
@@ -57,71 +63,77 @@ import { perf } from './perfLog';
 //     -X(oeste) — que es justamente hacia donde quedó la cámara.
 // Se recalcula en CADA cuadro (render(), no en cada remuestreo) para que
 // gire en tiempo real mientras se arrastra la cámara, no a saltos.
-const LADO_TEXTURA_SPRITE = 64;
-function crearTexturaSprite() {
-    const c = document.createElement('canvas');
-    c.width = LADO_TEXTURA_SPRITE;
-    c.height = LADO_TEXTURA_SPRITE;
-    const ctx = c.getContext('2d');
-    // Tres lóbulos superpuestos en blanco — misma idea de "masa irregular"
-    // que geometriaCopa() (arbolesCopa.js), aplanada a una silueta 2D. Se
-    // pinta en BLANCO a propósito: el material lleva `vertexColors: true`
-    // (igual que copas/troncos reales) y el tono verde de cada instancia lo
-    // pone `instanceColor` — la MISMA variación de tono que ya tienen los
-    // árboles cercanos, para que el reemplazo sprite↔3D no dé un salto de
-    // color al cruzar el umbral.
-    const lobulos = [
-        { x: 0.5, y: 0.42, r: 0.34 },
-        { x: 0.31, y: 0.56, r: 0.27 },
-        { x: 0.69, y: 0.56, r: 0.27 },
-    ];
-    ctx.fillStyle = '#ffffff';
-    for (const l of lobulos) {
-        ctx.beginPath();
-        ctx.arc(l.x * LADO_TEXTURA_SPRITE, l.y * LADO_TEXTURA_SPRITE, l.r * LADO_TEXTURA_SPRITE, 0, Math.PI * 2);
-        ctx.fill();
-    }
-    const tex = new THREE.CanvasTexture(c);
-    tex.needsUpdate = true;
-    return tex;
-}
+// ── No hay sprites ──────────────────────────────────────────────────────────
+//
+// Aquí vivía `crearTexturaSprite`: un canvas con tres círculos blancos, una
+// `CanvasTexture`, un `MeshBasicMaterial` propio y un billboard que rehacía la
+// matriz de CADA instancia en CADA cuadro para orientarla a la cámara.
+//
+// Se fue entero, por tres razones, en este orden:
+//
+//   1. Costó dos bugs seguidos, los dos reportados con capturas: copas NEGRAS
+//      (el material llevaba `vertexColors` y el `PlaneGeometry` no tiene
+//      atributo `color`, así que WebGL lo rellenaba con ceros) y copas
+//      BLANCAS (sin `vertexColors`, el fragment shader de three no aplica
+//      `vColor` — solo lo hace bajo `USE_COLOR`, no bajo
+//      `USE_INSTANCING_COLOR`). Un material y una ruta de sombreado aparte
+//      para un solo caso es una fuente de fallos que no se paga.
+//   2. El billboard rehacía miles de matrices por cuadro. Un `InstancedMesh`
+//      normal no toca nada entre remuestreos.
+//   3. La idea del usuario es mejor y más simple: "agarra las geometrías que
+//      ya tenemos y aplástalas". La copa de `geometriaCopa` con UN solo
+//      lóbulo a subdivisión 0 son 20 caras — más barato que discutir con un
+//      billboard, con la misma silueta, el mismo material, el mismo atributo
+//      de color y la misma ruta de sombreado que las otras dos bandas.
 
 // Varias formas de copa distintas: con una sola, todos los árboles serían
 // el mismo objeto girado y el ojo lo detecta enseguida como repetición.
 // Cinco variantes + giro y tamaño por instancia dan variedad de sobra.
-const VARIANTES = 5;
-// Reserva en GPU. Se dimensiona con TOPE_ARBOLES (arbolesDatos.js), que es el
-// techo del presupuesto dinámico —el que se adapta a equipo y tamaño de
-// ventana—, NO con el presupuesto de este momento: la reserva se hace una vez
-// al construir la capa y el presupuesto cambia si el usuario redimensiona la
-// ventana o gira el dispositivo.
+// ── Reservas de instancias por pieza (nivel × especie × variante) ─────
 //
-// La variante se elige con un hash de la posición, así que el reparto entre
-// las cinco NO es exacto: alguna se pasa del promedio. Con el cupo justo, los
-// que sobraran se descartarían en silencio — árboles que desaparecen sin
-// motivo aparente, justo la clase de fallo que se estaba corrigiendo. De ahí
-// el 25% de holgura.
+// Cada especie reserva en proporción a lo que pesa en la selva, con holgura:
+// las especies van en PARCHES (utils/arbolesMuestreo.js), así que una vista
+// dominada por chaká puede llevar mucho más que su 30 % global. Tope del 60 %
+// del total por especie. Si aun así una pieza se llena, el árbol pasa a otra
+// especie del mismo nivel con hueco en vez de desaparecer (ver
+// `_piezaConHueco`).
 //
-// Instanciado: son 13 draw calls pase lo que pase (5 copa + 5 copa de baja
-// resolución para la franja `medio` + tronco + sombra + sprites — ver
-// `_mallasMedio` más abajo), no crecen con el tope; lo que crece es la
-// memoria de matrices. La subdivisión SÍ se bajó, pero solo donde no se
-// mira fijo: la franja `medio` (arbolesDatos.js) queda entre el primer
-// plano —que conserva el detalle completo— y el sprite lejano, así que el
-// criterio de este comentario ("no tocar la subdivisión, es donde se mira")
-// se mantiene intacto para lo cercano.
-const MAX_POR_VARIANTE = Math.ceil((TOPE_ARBOLES / VARIANTES) * 1.25);
+// La banda DETALLE reserva poco: es la del zoom de calle, donde caben unas
+// decenas de árboles en pantalla, y es la geometría más pesada.
+const RESERVA_DETALLE = 256;
+function reservaPieza(nivel, especie) {
+    const base = nivel === 'D'
+        ? RESERVA_DETALLE
+        : Math.ceil(TOPE_ARBOLES * Math.min(0.6, ESPECIES[especie].proporcion * 1.8));
+    return Math.max(16, Math.ceil(base / VARIANTES_POR_NIVEL[nivel]));
+}
+// Sombra: una por árbol en las bandas con volumen.
+const RESERVA_SOMBRA = Math.ceil(TOPE_ARBOLES * 1.25);
 
-// Ensanchado de la copa por densidad local (ver arbolesDatos.js). Vive en una
-// función porque lo usan DOS sitios —la copa y su sombra— y si se
-// desincronizaran la sombra dejaría de coincidir con el árbol.
-const anchoDensidadPrevio = (densidad) => 1 + densidad * 0.55;
+// ── Qué bandas son GEOMETRÍA y cuáles IMPOSTOR ─────────────────────────────
+//
+// Solo detalle y cerca llevan malla 3D: por encima de ~45 px se distingue el
+// relieve de la copa y las ramas. Medio, lejos y plano son un rectángulo con
+// la foto del modelo (utils/arbolesImpostores.js). Reportado: "no hiciste
+// versiones 2D densas que sean fáciles de renderizar, quizá lo lento es que
+// renderizas demasiados polígonos" — y el log le daba la razón: a zoom 16,
+// 10 666 de 10 800 árboles iban en M/L con 40-92 triángulos cada uno.
+const NIVELES_GEOMETRIA = ['D', 'C'];
+const esImpostor = (nivel) => !NIVELES_GEOMETRIA.includes(nivel);
+// Variantes de la foto: las del modelo de detalle, que es el que se fotografía.
+const VARIANTES_ATLAS = VARIANTES_POR_NIVEL.D;
+const RESERVA_IMPOSTOR = Math.ceil(TOPE_ARBOLES * 1.25);
 
-// A partir de esta densidad local el grupo se dibuja como MASA de selva: sin
-// tronco y con la copa apoyada en el suelo. Vive en una constante porque los
-// dos efectos tienen que dispararse a la vez — si se separaran, habría copas
-// sin tronco a media altura, o sea copas flotando.
-const UMBRAL_MASA = 0.6;
+// ── Temporada: LAI 4.5 en lluvias, 1.2 en secas ────────────────────────
+//
+// "En temporada de secas el 50 % al 75 % de los árboles tiran sus hojas". De 0
+// (lluvias plenas) a 1 (lo más seco, marzo-abril). Solo afecta a las especies
+// caducifolias: el ramón es perennifolio y se queda igual.
+const SECAS_POR_MES = [0.7, 0.85, 1, 1, 0.8, 0.2, 0, 0, 0, 0, 0.3, 0.5];
+export function fraccionSecas(fecha = new Date()) {
+    return SECAS_POR_MES[fecha.getMonth()];
+}
+
 
 // ── Por qué la sombra NO se encoge respecto a la copa ───────────────────────
 //
@@ -146,11 +158,6 @@ const UMBRAL_MASA = 0.6;
 // y no quede una rendija por el redondeo.
 const SOMBRA_POR_COPA = 1.08;
 
-// Cuánto se hunde la base del tronco bajo el punto de terreno muestreado
-// (ver el comentario junto a su uso, dentro de actualizarArboles). 1.5 m
-// cubre la pendiente local típica del terreno yucateco entre dos vértices de
-// la malla; no se nota desde arriba porque el tramo de más queda bajo tierra.
-const HUNDIMIENTO_TRONCO_M = 1.5;
 
 // ── Aparición de árboles NUEVOS, no redibujo del bosque entero ─────────────
 //
@@ -209,7 +216,27 @@ const DURACION_MORIR = 450;
  * aproximamos y que tenga la animación" (mismo criterio se extendió al
  * escalón M↔C: un cambio de malla —80 caras↔320 caras— también merece la
  * transición suave, no un salto). */
-const clavePunto = (p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}#${p.lejano ? 'L' : (p.medio ? 'M' : 'C')}`;
+// La identidad de un árbol es DÓNDE ESTÁ. Nada más.
+//
+// Llevaba pegada la banda (`#C`/`#M`/`#L`) para que un árbol que cruza un
+// umbral de distancia se animara solo, sin código de reemplazo aparte. Esa
+// idea costó carísimo: cambiar de banda NO es morirse. Con la banda en la
+// clave, cualquier cosa que reclasificara un chunk —un gesto de zoom, una
+// tesela que entra por el borde, el propio temblor de la cámara— mataba y
+// volvía a parir sus ~300 árboles. Es el "chunks moribundos" que se persiguió
+// durante toda esta sesión, y la contramedida que se le puso encima
+// (detección de reclasificación masiva, con su umbral y sus dos mapas
+// auxiliares) era un parche sobre la causa, no la causa.
+//
+// Un árbol que pasa de CERCA a MEDIO es el mismo árbol: la instancia se mueve
+// de una malla a otra y ya está. Sin nacimiento, sin muerte, sin animación.
+const clavePunto = (p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`;
+// Bandas que ya no se animan al nacer ni al morir (ver `actualizarArboles`).
+const esLejano = (p) => {
+    const n = nivelDe(p);
+    return n === 'L' || n === 'P';
+};
+
 
 // ── Aplastado del área que se está marcando ─────────────────────────────────
 // Cuánto se achata un árbol que cae dentro de la parcela en curso, y cuánto se
@@ -235,6 +262,48 @@ const clavePunto = (p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}#${p.lejano ? 
 const APLASTADO_ALTO = 0.04;   // 4% de su altura: a ras del suelo
 const APLASTADO_ANCHO = 1.0;   // NO se ensancha — ver arriba
 const DURACION_APLASTAR = 340; // ms
+
+// ── Achatado por INCLINACIÓN de cámara (vista de pájaro) ────────────────
+//
+// Segundo motor del MISMO par de factores de arriba, no un sistema paralelo:
+// en picado el árbol se acuesta hacia el suelo, igual que ya hacen los
+// edificios de Ciudad 3D (MapView.jsx::alInclinar) y la infraestructura
+// (infraCapa3d.js::ajustarVolumen). Las tres usan las mismas rampas de
+// PITCH_SIN_VOLUMEN a PITCH_VOLUMEN_PLENO, así que la escena entera se
+// acuesta como una sola cosa y no como tres capas que animan por su cuenta.
+//
+// `alInclinar` en MapView.jsx llevaba tiempo llamando a
+// `ajustarDetallePorInclinacion?.()` con `?.` — el método no existía y la
+// llamada no hacía nada. El comentario de allí ya lo decía: "se quedó
+// huérfano". Esto es lo que faltaba al otro lado.
+//
+// A 0.22 y no a APLASTADO_ALTO (0.04): aquel es "algo se posó encima de la
+// parcela" y debe quedar a ras; este es "estás mirando desde arriba", donde
+// la copa todavía tiene que leerse como copa. Mismo valor que ACHATADO_MIN de
+// infraCapa3d.js, por lo mismo.
+const ACHATADO_PITCH_MIN = 0.22;
+
+// Y en picado la sombra pierde sentido: no hay volumen que la proyecte y se
+// lee como una mancha suelta. Se desvanece hasta esta fracción de su opacidad.
+const SOMBRA_PITCH_MIN = 0.15;
+
+// Opacidad base de la sombra, con nombre para poder escalarla por el achatado
+// de arriba sin perder el valor original en cada cuadro.
+const OPACIDAD_SOMBRA = 0.39;
+
+// Pasos en los que se cuantiza el factor de inclinación. NO es cosmético:
+// `alInclinar` está colgado de `move`, así que sin cuantizar, arrastrar el
+// pitch cambiaría el destino en CADA cuadro y cada cambio reconstruye las
+// instancias (8-17 ms medidos con el bosque lleno). Con 16 pasos sobre la
+// rampa de 20 grados, un arrastre completo cuesta 16 reconstrucciones en vez
+// de una por cuadro, y 1.25 grados de pitch no se distinguen a ojo. Un paneo
+// sin cambio de pitch no cuesta ninguna.
+const PASOS_PITCH = 16;
+
+// Entrada más lenta que la salida, misma asimetría y misma curva cúbica que
+// usan edificios e infraestructura.
+const DURACION_PITCH_ENTRA = 550;
+const DURACION_PITCH_SALE = 300;
 
 /**
  * ¿Cae el punto dentro del anillo? Lanzamiento de rayo con regla par-impar.
@@ -282,9 +351,23 @@ export class CapaArboles3D {
         this._anilloAplastar = null;
         this._tAplastar = 0;
         this._aplastando = false;
+        // Achatado por inclinación de cámara: 1 = volumen pleno, 0 = picado.
+        // Arranca en 1 y no en el pitch real porque la capa se construye
+        // antes de que `alInclinar` corra por primera vez; el primer `move`
+        // lo pone en su sitio sin animación visible.
+        this._volumenPitch = 1;
+        this._volumenPitchDestino = 1;
+        this._pitchAnim = 0;
         this._dentroCache = new Map();
         this._firmaAplastar = null;
         this._creciendoId = null;
+        // Cuántas veces se ha perdido el contexto WebGL en esta sesión. Lo
+        // lee el pulso de diagnóstico (utils/perfLog.js). Sin este número no
+        // hay forma de saber si la espiral de pérdida/fuga se cortó de
+        // verdad o solo se hizo más lenta: el síntoma que ve el usuario
+        // (animación de entrada de la nada, todo más lento con el uso) es
+        // idéntico en los dos casos.
+        this._contextosPerdidos = 0;
     }
 
     onAdd(map, gl) {
@@ -298,9 +381,20 @@ export class CapaArboles3D {
         // "WebGL context was lost" (pasó en pruebas reales) la capa se queda
         // apuntando a un contexto muerto: no truena, pero no vuelve a dibujar.
         const canvas = map.getCanvas();
-        this._onLost = (e) => e.preventDefault();
+        this._onLost = (e) => {
+            e.preventDefault();
+            this._contextosPerdidos++;
+            // Los objetos de GPU murieron con el contexto. Pedirle al renderer
+            // que los borre DESPUÉS, sobre el contexto restaurado, da un
+            // `INVALID_OPERATION: delete: object does not belong to this
+            // context` por cada búfer — 40 avisos por restauración, medidos en
+            // la prueba en navegador real. Se marcan como perdidos y la
+            // liberación se salta el `dispose` de GPU.
+            this._gpuPerdida = true;
+        };
         this._onRestored = () => {
             this._construir(this._gl);
+            this._gpuPerdida = false;
             this.actualizarArboles(this._ultimosPuntos);
         };
         canvas.addEventListener('webglcontextlost', this._onLost, false);
@@ -309,29 +403,104 @@ export class CapaArboles3D {
 
     onRemove() {
         cancelAnimationFrame(this._creciendoId);
+        // El lerp del achatado por inclinación tiene su propio identificador
+        // (arranca desde `move`, no desde el bucle de crecimiento): sin
+        // cancelarlo aquí seguiría reconstruyendo instancias de una capa ya
+        // desmontada durante el medio segundo de la animación.
+        cancelAnimationFrame(this._pitchAnim);
         const canvas = this.map?.getCanvas();
         if (canvas) {
             canvas.removeEventListener('webglcontextlost', this._onLost);
             canvas.removeEventListener('webglcontextrestored', this._onRestored);
         }
-        this._mallas?.forEach((m) => m.geometry.dispose());
-        this._mallasMedio?.forEach((m) => m.geometry.dispose());
-        this._tronco?.geometry.dispose();
-        this._sombra?.geometry.dispose();
-        this._material?.dispose();
-        this._sombraMat?.dispose();
-        this._sprites?.geometry.dispose();
-        this._spriteMat?.dispose();
-        this._spriteTex?.dispose();
+        this._liberarGPU();
+    }
+
+    /**
+     * Suelta TODO lo que vive en la tarjeta gráfica.
+     *
+     * Existe como método aparte porque hacen falta dos llamantes: `onRemove`
+     * (desmontar la capa) y `_construir` (rehacerla tras perder el contexto
+     * WebGL). Antes solo lo hacía `onRemove`, así que cada restauración de
+     * contexto creaba geometrías, materiales, texturas y un renderer nuevos
+     * SIN soltar los anteriores.
+     *
+     * Eso era una espiral: se pierde el contexto → se fuga un juego completo
+     * de recursos → más presión de memoria de GPU → se vuelve a perder el
+     * contexto antes → se fuga otro juego. Con el log del usuario mostrando
+     * `WebGL context was lost` siete veces en una sesión, son siete juegos
+     * completos fugados. Es la causa medible de "conforme más navego más
+     * lento se pone".
+     */
+    _liberarGPU() {
+        // `geometry.dispose()` NO libera los búferes de instancias: el
+        // `instanceMatrix` (y el `instanceColor`) viven en la malla, no en la
+        // geometría, y es `InstancedMesh.dispose()` quien emite el evento que
+        // el renderer escucha para soltarlos (ver node_modules/three/src/
+        // objects/InstancedMesh.js). Son 2700 instancias × 64 bytes por malla,
+        // 25 mallas entre las cuatro bandas más tronco y sombra.
+        //
+        // Dicho sin inflarlo: el único camino que llega aquí con recursos
+        // vivos es la restauración de contexto WebGL, y ahí el contexto
+        // perdido ya se llevó su memoria de GPU por delante. Esto es higiene
+        // —y lo correcto según la API—, no el agujero de memoria que se
+        // estaba buscando.
+        // Con el contexto perdido no hay nada en la GPU que soltar: basta con
+        // soltar las referencias y dejar que el recolector haga el resto.
+        const soltar = this._gpuPerdida
+            ? () => {}
+            : (m) => { m.geometry.dispose(); m.dispose(); };
+        for (const pieza of this._piezas ?? []) {
+            soltar(pieza.follaje);
+            if (pieza.ramas) soltar(pieza.ramas);
+        }
+        this._piezas = null;
+        this._modelos = null;
+        if (this._sombra) soltar(this._sombra);
+        this._impostor = null;
+        if (!this._gpuPerdida) {
+            this._impostorGeo?.dispose();
+            this._impostorMat?.dispose();
+            this._atlas?.dispose();
+            this._material?.dispose();
+            this._sombraMat?.dispose();
+            // El renderer es el recurso más caro de los que se recreaban:
+            // lleva su propia caché de programas compilados y su propio
+            // estado de GL.
+            this.renderer?.dispose();
+        }
     }
 
     // Todo lo que depende del contexto WebGL, aparte para poder repetirlo
     // tal cual cuando el contexto se recupera (ver onAdd).
+    //
+    // ── Solo GPU: la IDENTIDAD de los árboles NO se toca aquí ────────────
+    //
+    // Antes este método empezaba borrando `_clavesAnteriores`, `_nacidos`,
+    // `_puntosAnteriores` y `_muriendo`. Parecía inocente ("empezar de
+    // cero"), pero `_onRestored` llama a esto y JUSTO DESPUÉS a
+    // `actualizarArboles(this._ultimosPuntos)` — los MISMOS puntos. Con
+    // `_clavesAnteriores` vacío, la comprobación de "¿es nuevo?" daba `true`
+    // para CADA árbol del bosque, así que todos entraban en `_nacidos` y se
+    // disparaba la animación de entrada completa. Sin que el usuario tocara
+    // la cámara. Eso es exactamente lo reportado: "de la nada se dispara
+    // animación de entrada y salida cuando en teoría no debería moverse".
+    //
+    // Perder el contexto NO es que los árboles hayan nacido de nuevo: es que
+    // se perdió su representación en la tarjeta. Su identidad es
+    // contabilidad de CPU y sobrevive intacta — ya se inicializa en el
+    // constructor, que es el único sitio donde tiene sentido hacerlo.
     _construir(gl) {
-        this._clavesAnteriores = new Set();
-        this._nacidos.clear();
-        this._puntosAnteriores = [];
-        this._muriendo.clear();
+        // Soltar el juego anterior antes de crear el nuevo. En el primer
+        // `onAdd` no hay nada que soltar y los `?.` lo dejan pasar.
+        this._liberarGPU();
+        // Las instancias acaban de irse con los recursos de GPU, así que la
+        // firma de "esto ya está dibujado" deja de ser cierta: sin borrarla,
+        // el atajo de `actualizarArboles` se saltaría la reconstrucción tras
+        // una pérdida de contexto y la capa se quedaría vacía. Es estado de
+        // GPU, no de identidad — por eso va aquí y no en el constructor.
+        this._firmaPuntos = null;
+
 
         this.camera = new THREE.Camera();
         this.scene = new THREE.Scene();
@@ -347,13 +516,14 @@ export class CapaArboles3D {
         // (reportado). Con 0.32 y la clave más fuerte, cada lóbulo tiene cara
         // al sol y cara en sombra, que es de donde sale el volumen. El brillo
         // total apenas cambia: lo que cambia es el REPARTO.
-        this.scene.add(new THREE.AmbientLight(0xffffff, 0.32));
+        const ambiente = new THREE.AmbientLight(0xffffff, 0.32);
         const clave = new THREE.DirectionalLight(0xfff6e0, 1.55);
         clave.position.set(-0.55, -0.55, 0.63).normalize();
-        this.scene.add(clave);
         const relleno = new THREE.DirectionalLight(0xcfe0ff, 0.35);
         relleno.position.set(0.5, 0.6, 0.35).normalize();
-        this.scene.add(relleno);
+        // Guardadas: el atlas de impostores se fotografía con ESTAS luces.
+        this._luces = [ambiente, clave, relleno];
+        for (const luz of this._luces) this.scene.add(luz);
 
         // SIN flatShading a propósito, aunque el look buscado sea facetado:
         // la geometría no tiene índices, así que computeVertexNormals() ya
@@ -372,35 +542,47 @@ export class CapaArboles3D {
         const material = new THREE.MeshLambertMaterial({ vertexColors: true });
         this._material = material;
 
-        this._mallas = [];
-        // Segundo juego de mallas, MISMAS 5 variantes/semillas (mismo giro y
-        // tono por posición, ver `semilla`/`v` en _reconstruirInstancias),
-        // pero con `subdivision=0`: 80 caras por copa en vez de 320 — ver
-        // geometriaCopa() (arbolesCopa.js), que ya traía este parámetro
-        // diseñado y sin usar. Para los árboles de la franja `medio` (ver
-        // FRACCION_MEDIO, arbolesDatos.js): ni al frente (ahí sigue
-        // dibujándose el detalle completo, `_mallas`) ni tan lejos como para
-        // pasar a sprite — geometría 3D real, más barata. La silueta
-        // sostiene con menos caras porque sale de los LÓBULOS, no de la
-        // rugosidad (ver el comentario grande de geometriaCopa).
-        this._mallasMedio = [];
-        for (let v = 0; v < VARIANTES; v++) {
-            const malla = new THREE.InstancedMesh(geometriaCopa(v * 7.3 + 1), material, MAX_POR_VARIANTE);
-            malla.count = 0;
-            malla.frustumCulled = false; // ver comentario de cabecera
-            this._mallas.push(malla);
-            this.scene.add(malla);
-
-            const mallaMedio = new THREE.InstancedMesh(geometriaCopa(v * 7.3 + 1, 0), material, MAX_POR_VARIANTE);
-            mallaMedio.count = 0;
-            mallaMedio.frustumCulled = false;
-            this._mallasMedio.push(mallaMedio);
-            this.scene.add(mallaMedio);
+        // ── El catálogo de modelos: nivel × especie × variante ─────────────
+        //
+        // Cada pieza son dos InstancedMesh que comparten índice de instancia:
+        // el follaje y las ramas (con el fuste). Van separadas y no en una
+        // sola geometría porque el tinte por instancia (variación, densidad,
+        // temporada) es del FOLLAJE: aplicado a una malla única teñiría
+        // también la corteza.
+        //
+        // Construir las 40 geometrías cuesta ~75 ms (medido en
+        // modelos_arboles.check.mjs), una vez por montaje o por pérdida de
+        // contexto.
+        this._modelos = {};
+        this._piezas = [];
+        for (const nivel of NIVELES_GEOMETRIA) {
+            this._modelos[nivel] = [];
+            for (let e = 0; e < PERFILES.length; e++) {
+                const variantes = [];
+                const reserva = reservaPieza(nivel, e);
+                for (let v = 0; v < VARIANTES_POR_NIVEL[nivel]; v++) {
+                    const { follaje, ramas } = construirModelo(e, nivel, v);
+                    const mFollaje = new THREE.InstancedMesh(follaje, material, reserva);
+                    // Creado de antemano: el bucle escribe el color directo en
+                    // el búfer, sin `setColorAt` (que lo crearía perezoso).
+                    mFollaje.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(reserva * 3), 3);
+                    mFollaje.count = 0;
+                    mFollaje.frustumCulled = false; // ver comentario de cabecera
+                    this.scene.add(mFollaje);
+                    let mRamas = null;
+                    if (ramas) {
+                        mRamas = new THREE.InstancedMesh(ramas, material, reserva);
+                        mRamas.count = 0;
+                        mRamas.frustumCulled = false;
+                        this.scene.add(mRamas);
+                    }
+                    const pieza = { nivel, especie: e, variante: v, follaje: mFollaje, ramas: mRamas, n: 0 };
+                    variantes.push(pieza);
+                    this._piezas.push(pieza);
+                }
+                this._modelos[nivel].push(variantes);
+            }
         }
-        this._tronco = new THREE.InstancedMesh(geometriaTronco(), material, VARIANTES * MAX_POR_VARIANTE);
-        this._tronco.count = 0;
-        this._tronco.frustumCulled = false;
-        this.scene.add(this._tronco);
 
         // Sombras en el suelo. Material propio y BASIC (sin iluminar): una
         // sombra no recibe luz, y con Lambert se aclaraba por el lado del sol,
@@ -430,50 +612,48 @@ export class CapaArboles3D {
             color: 0x1a2413,
             vertexColors: true,
             transparent: true,
-            opacity: 0.39,
+            opacity: OPACIDAD_SOMBRA,
             depthWrite: false,
         });
-        this._sombra = new THREE.InstancedMesh(geometriaSombra(), this._sombraMat, VARIANTES * MAX_POR_VARIANTE);
+        this._sombra = new THREE.InstancedMesh(geometriaSombra(), this._sombraMat, RESERVA_SOMBRA);
         this._sombra.count = 0;
         this._sombra.frustumCulled = false;
         this._sombra.renderOrder = -1;
         this.scene.add(this._sombra);
 
-        // Árboles lejanos como sprite 2D — ver el comentario grande de
-        // cabecera (billboard cilíndrico, gira con `render()` cada cuadro).
-        // Un solo plano compartido por TODAS las instancias (igual criterio
-        // que geometriaCopa/geometriaSombra: una malla, muchas matrices).
-        // `depthWrite: false` para que dos sprites solapados (típico de
-        // lejos, donde caen más juntos en pantalla) no se recorten entre sí
-        // por su transparencia — mismo motivo que ya usa `_sombraMat`.
-        this._spriteTex = crearTexturaSprite();
-        this._spriteMat = new THREE.MeshBasicMaterial({
-            map: this._spriteTex,
-            transparent: true,
-            vertexColors: true,
-            depthWrite: false,
-            side: THREE.DoubleSide, // por si el bearing lo deja de canto un instante entre cuadros
-        });
-        this._sprites = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), this._spriteMat, TOPE_ARBOLES);
-        this._sprites.count = 0;
-        this._sprites.frustumCulled = false;
-        this.scene.add(this._sprites);
-        // Datos por instancia para reconstruir la matriz de cada sprite EN
-        // CADA CUADRO (no aquí) — ver render(): solo la rotación cambia
-        // cuadro a cuadro (bearing), así que separar "qué hay y qué tamaño
-        // tiene" (esto, decidido una vez por remuestreo/animación) de "hacia
-        // dónde mira" (cada cuadro) evita rehacer todo el bosque lejano 60
-        // veces por segundo por solo un giro de cámara.
-        this._spriteDatos = [];
-
-        // Matrices reusadas para no reservar memoria nueva 60 veces por
-        // segundo solo por el billboard de los sprites — ver render().
-        this._mSprite = new THREE.Matrix4();
-        this._mSpriteRot = new THREE.Matrix4();
-        this._mSpriteScale = new THREE.Matrix4();
+        // Impostores: una sola malla instanciada para las tres bandas lejanas.
+        // El atlas se hornea en el primer `render` (ver `_hornearSiFalta`):
+        // ahí MapLibre ya espera que la capa toque el estado de GL.
+        this._impostorGeo = geometriaImpostor(RESERVA_IMPOSTOR);
+        this._impostorMat = materialImpostor(PERFILES.length * VARIANTES_ATLAS);
+        this._impostor = new THREE.Mesh(this._impostorGeo, this._impostorMat);
+        this._impostor.frustumCulled = false;
+        this.scene.add(this._impostor);
+        this._atlas = null;
 
         this.renderer = new THREE.WebGLRenderer({ canvas: this.map.getCanvas(), context: gl, antialias: true });
         this.renderer.autoClear = false;
+    }
+
+    /** Fotografía los modelos de detalle en el atlas, una vez por contexto.
+     *  Guarda y restaura el framebuffer y el viewport de MapLibre: con terreno
+     *  activo la capa puede estar dibujando sobre un framebuffer que no es el
+     *  del lienzo, y el render target lo desengancharía. */
+    _hornearSiFalta(gl) {
+        if (this._atlas || !this._modelos?.D) return;
+        const fb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+        const vp = gl.getParameter(gl.VIEWPORT);
+        const t0 = performance.now();
+        const modelos = this._modelos.D.map((variantes) => variantes.map((p) => ({
+            follaje: p.follaje.geometry, ramas: p.ramas?.geometry ?? null,
+        })));
+        this.renderer.resetState();
+        this._atlas = hornearAtlas(this.renderer, this._material, this._luces, modelos, VARIANTES_ATLAS);
+        this._impostorMat.uniforms.uAtlas.value = this._atlas.texture;
+        this.renderer.resetState();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+        perf(`[perf][impostores] atlas horneado en ${(performance.now() - t0).toFixed(1)}ms`);
     }
 
     /**
@@ -511,15 +691,39 @@ export class CapaArboles3D {
         if (firma === this._firmaAplastar) return;
         this._firmaAplastar = firma;
         if (nuevo) this._anilloAplastar = nuevo;
-        this._aplastando = !!nuevo;
-        this._tAplastar = performance.now();
+
+        // ── El RELOJ solo se reinicia al cambiar de ESTADO, no de POSICIÓN ──
+        //
+        // Bug real, reportado como "el árbol rebota al pasar la malla para
+        // dimensionar". Causa: mientras se ARRASTRA un vértice de la
+        // parcela, `dibujo` (el array de vértices) cambia en CADA
+        // `pointermove` — otra firma, distinta, en cada cuadro — pero
+        // `_aplastando` sigue siendo `true` todo el arrastre. Antes,
+        // `_tAplastar = performance.now()` se ejecutaba en cada cambio de
+        // firma sin condición: el reloj de la rampa de aplastado se
+        // reiniciaba decenas de veces por segundo y NUNCA llegaba a
+        // asentarse — la altura interpolada oscila entre "sin aplastar" y
+        // "a medio aplastar" en cada cuadro, que es exactamente el rebote.
+        //
+        // Arrastrar el polígono cambia DÓNDE se aplasta, no SI se aplasta:
+        // el reloj solo debe reiniciarse cuando `_aplastando` de verdad
+        // cambia de valor (se empieza o se deja de aplastar), no cuando
+        // solo cambia la forma del polígono.
+        const aplastandoAhora = !!nuevo;
+        const cambioDeEstado = aplastandoAhora !== this._aplastando;
+        this._aplastando = aplastandoAhora;
+        if (cambioDeEstado) this._tAplastar = performance.now();
+        // `_dentroCache` SÍ se limpia siempre: mover el polígono cambia de
+        // verdad qué árboles caen dentro, y eso hay que recalcularlo en
+        // cada cambio de forma, no solo al empezar/terminar.
         this._dentroCache.clear();
         this._animarCrecimiento();
     }
 
     actualizarArboles(puntos) {
+        const tAct0 = performance.now();
         this._ultimosPuntos = puntos;
-        if (!this._mallas) return;
+        if (!this._modelos) return;
 
         if (!puntos.length) {
             // Sin nada que mostrar: se limpia directo, sin encogimiento —
@@ -529,25 +733,75 @@ export class CapaArboles3D {
             // árboles sale por el borde mientras el resto se queda quieto),
             // que sí es donde vale la pena que se note el encogimiento.
             cancelAnimationFrame(this._creciendoId);
-            this._mallas.forEach((malla) => { malla.count = 0; });
-            this._mallasMedio.forEach((malla) => { malla.count = 0; });
-            this._tronco.count = 0;
+            for (const pieza of this._piezas) {
+                pieza.n = 0;
+                pieza.follaje.count = 0;
+                if (pieza.ramas) pieza.ramas.count = 0;
+            }
             this._sombra.count = 0;
-            // `_sprites` faltaba aquí (encontrado al tocar este bloque, no
-            // introducido por lo de arriba): sin esto, apagar el dosel o
-            // salir del rango de zoom dejaba los últimos sprites lejanos
-            // dibujados — `_spriteDatos` tampoco se vacía en esta rama
-            // porque `_reconstruirInstancias` (quien lo hace) nunca corre
-            // cuando `puntos` viene vacío.
-            this._sprites.count = 0;
-            this._spriteDatos.length = 0;
+            this._impostorGeo.instanceCount = 0;
             this._clavesAnteriores = new Set();
             this._nacidos.clear();
             this._puntosAnteriores = [];
             this._muriendo.clear();
+            // La firma de "esto ya está dibujado" deja de ser cierta: las
+            // instancias acaban de ponerse a cero. Sin borrarla, volver a la
+            // MISMA vista (salir del rango de zoom y regresar, apagar y
+            // encender el dosel) daría la misma firma, el atajo de más abajo
+            // dispararía, y la capa se quedaría vacía para siempre.
+            this._firmaPuntos = null;
             this.map?.triggerRepaint();
             return;
         }
+
+        // ── Atajo: si NADA cambió, no hay nada que reconstruir ──────────
+        //
+        // En el log del usuario, `árboles ×96 (sin cambios 70)`: el 73% de las
+        // reconstrucciones de la capa producían exactamente el mismo bosque.
+        // A 8-17 ms cada una eso es casi un segundo de hilo principal tirado
+        // por cada cinco, y es lo que hace que el mapa se sienta espeso
+        // mientras el usuario no está haciendo nada.
+        //
+        // La firma se calcula con aritmética, no con cadenas: recorrer 6000
+        // puntos construyendo `clavePunto` para cada uno ya cuesta más que el
+        // resto del método. Aquí solo se multiplica y se suma.
+        //
+        // El atajo NO se toma si hay animación de entrada o salida en curso
+        // (`_nacidos`, `_muriendo`): ahí el mismo conjunto de puntos SÍ se
+        // dibuja distinto cuadro a cuadro. El aplastado no hace falta
+        // comprobarlo: vive en el bucle de `_animarCrecimiento`, que llama a
+        // `_reconstruirInstancias` por su cuenta sin pasar por aquí.
+        //
+        // Y la firma se invalida en los DOS sitios donde las instancias dejan
+        // de reflejarla: al vaciar la capa (arriba) y al recrear los recursos
+        // de GPU (`_construir`). Si se añade un tercero, tiene que borrarla
+        // también o la capa se quedará congelada en lo último que dibujó.
+        // La firma tiene que cubrir TODO lo que decide el dibujo, no solo la
+        // posición. Solo distinguía `lejano`/`medio` (0/1/2), así que DETALLE,
+        // CERCA y PLANO daban la misma firma: al acercar o alejar la cámara
+        // los árboles cambiaban de banda sin moverse, el atajo decía "nada
+        // cambió" y se quedaban con el modelo anterior. Era "lo que está cerca
+        // se renderiza como si estuviera lejos", y lo cazó la prueba en
+        // navegador real (Chromium + SwiftShader), no ninguna de Node.
+        //
+        // `radio` y `suelo` también: en el muestreo nuevo el radio de un árbol
+        // cambia con el cupo sin que el árbol se mueva (depende de cuántos
+        // individuos representa), y el suelo cambia al llegar la elevación.
+        let firma = puntos.length;
+        for (const p of puntos) {
+            const nivel = NIVELES.indexOf(nivelDe(p)) + 1;
+            firma = (firma * 31 + ((p.lng * 1e6) | 0)) | 0;
+            firma = (firma * 31 + ((p.lat * 1e6) | 0)) | 0;
+            firma = (firma * 31 + nivel) | 0;
+            firma = (firma * 31 + ((p.radio * 100) | 0)) | 0;
+            firma = (firma * 31 + (((p.suelo ?? 0) * 10) | 0)) | 0;
+        }
+        if (firma === this._firmaPuntos
+            && this._nacidos.size === 0 && this._muriendo.size === 0) {
+            perfEvento('árboles', performance.now() - tAct0, { 'sin cambios': true });
+            return;
+        }
+        this._firmaPuntos = firma;
 
         const clavesNuevas = new Set(puntos.map(clavePunto));
 
@@ -558,7 +812,13 @@ export class CapaArboles3D {
         let hayNuevos = false;
         for (const p of puntos) {
             const clave = clavePunto(p);
-            if (!this._clavesAnteriores.has(clave) && !this._nacidos.has(clave)) {
+            // Solo se ANIMA lo que se alcanza a ver crecer. Un árbol de banda
+            // lejos o plano mide menos de ~15 px: su crecimiento no se distingue,
+            // pero mantenerlo en `_nacidos` obliga a reescribir TODAS las
+            // instancias en cada cuadro durante 450 ms. A zoom 14 eso era
+            // permanente mientras llegaban chunks (`nacen 24506` en 5 s en el
+            // log del usuario, a 9 fps). Aparecen de una.
+            if (!this._clavesAnteriores.has(clave) && !this._nacidos.has(clave) && !esLejano(p)) {
                 this._nacidos.set(clave, performance.now());
                 hayNuevos = true;
             }
@@ -575,9 +835,47 @@ export class CapaArboles3D {
         // dibujándolo mientras se encoge — ya no viene en la tanda nueva de
         // `puntosArbolesEnVista`.
         let haySaliendo = false;
+        // ── Salir sin encimarse ──────────────────────────────────────────
+        //
+        // Reportado: "se crean muchas instancias cuando muevo, como árboles
+        // encima de árboles". Un árbol que sale por un reajuste de densidad
+        // (aclareo, cambio de nivel) se encogía 450 ms JUSTO donde el árbol
+        // que lo reemplaza ya estaba o estaba creciendo: medio segundo con dos
+        // copas en el mismo sitio. Si algún árbol vivo tiene su tronco a menos
+        // de medio radio del que sale, el que sale se va sin animación — el
+        // hueco ya está tapado. La salida animada se queda para los que dejan
+        // hueco de verdad.
+        let rejilla = null;
+        const LADO_REJILLA_M = 24;
+        const cosRef = Math.cos(((puntos[0]?.lat ?? 0) * Math.PI) / 180);
+        const aMetros = (q) => [q.lng * 111_320 * cosRef, q.lat * 110_574];
+        const tapado = (p) => {
+            if (!rejilla) {
+                rejilla = new Map();
+                for (const q of puntos) {
+                    const [x, y] = aMetros(q);
+                    const k = `${Math.floor(x / LADO_REJILLA_M)},${Math.floor(y / LADO_REJILLA_M)}`;
+                    const lista = rejilla.get(k);
+                    if (lista) lista.push([x, y]); else rejilla.set(k, [[x, y]]);
+                }
+            }
+            const [x, y] = aMetros(p);
+            const cx = Math.floor(x / LADO_REJILLA_M);
+            const cy = Math.floor(y / LADO_REJILLA_M);
+            const r2 = (0.5 * p.radio) ** 2;
+            for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                    for (const [qx, qy] of rejilla.get(`${cx + dx},${cy + dy}`) ?? []) {
+                        if ((qx - x) ** 2 + (qy - y) ** 2 < r2) return true;
+                    }
+                }
+            }
+            return false;
+        };
         for (const p of this._puntosAnteriores) {
             const clave = clavePunto(p);
             if (!clavesNuevas.has(clave) && !this._muriendo.has(clave)) {
+                if (tapado(p) || esLejano(p)) continue; // lejos: se va sin animación (ver arriba)
                 this._muriendo.set(clave, { t0: performance.now(), punto: p });
                 haySaliendo = true;
             }
@@ -593,8 +891,74 @@ export class CapaArboles3D {
     /** Cuántos árboles hay colocados AHORA. Lo lee el pulso de diagnóstico
      *  (utils/perfLog.js): junto a los fotogramas dice si la caída de
      *  rendimiento viene de la vegetación o de otra cosa. */
+    /** Pérdidas de contexto WebGL en esta sesión — ver `_contextosPerdidos`. */
+    contextosPerdidos() {
+        return this._contextosPerdidos;
+    }
+
     cuantosArboles() {
         return this._puntosAnteriores?.length ?? 0;
+    }
+
+    /** Achata el bosque hacia el suelo en vista de pájaro y lo devuelve a su
+     *  volumen al inclinar la cámara. Lo llama `alInclinar` en MapView.jsx en
+     *  cada `move`, con la misma rampa que edificios e infraestructura.
+     *
+     *  No abre su propio `requestAnimationFrame`: se apunta al bucle de
+     *  `_animarCrecimiento`, por el mismo motivo que ya documenta el
+     *  aplastado del anillo — dos bucles reconstruyendo las mismas instancias
+     *  hacen el doble de trabajo para pintar lo mismo. */
+    ajustarDetallePorInclinacion(pitch) {
+        const crudo = Math.min(1, Math.max(0,
+            (pitch - PITCH_SIN_VOLUMEN) / (PITCH_VOLUMEN_PLENO - PITCH_SIN_VOLUMEN)));
+        const destino = Math.round(crudo * PASOS_PITCH) / PASOS_PITCH;
+        if (destino === this._volumenPitchDestino) return;
+        this._volumenPitchDestino = destino;
+
+        // Sin recursos de GPU (antes de `onAdd`, o entre una pérdida de
+        // contexto y su restauración) o sin un solo árbol que achatar, el
+        // factor se apunta y se aplicará en la próxima reconstrucción de
+        // verdad. Reconstruir aquí con una lista vacía pondría todos los
+        // contadores a cero y dejaría la capa en blanco.
+        if (!this._modelos || !this._ultimosPuntos?.length) {
+            this._volumenPitch = destino;
+            return;
+        }
+
+        const sinMovimiento = typeof matchMedia === 'function'
+            && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        cancelAnimationFrame(this._pitchAnim);
+        if (sinMovimiento) {
+            this._volumenPitch = destino;
+            this._reconstruirInstancias(this._ultimosPuntos);
+            this.map?.triggerRepaint();
+            return;
+        }
+
+        const desde = this._volumenPitch;
+        const dur = destino > desde ? DURACION_PITCH_ENTRA : DURACION_PITCH_SALE;
+        const t0 = performance.now();
+        const paso = () => {
+            const q = Math.min(1, (performance.now() - t0) / dur);
+            this._volumenPitch = desde + (destino - desde) * (1 - (1 - q) ** 3);
+            this._reconstruirInstancias(this._ultimosPuntos);
+            this.map?.triggerRepaint();
+            if (q < 1) this._pitchAnim = requestAnimationFrame(paso);
+        };
+        paso();
+    }
+
+    /** Una pieza del mismo nivel con plazas libres, o null. Para cuando la
+     *  reserva de una especie se llena en una vista dominada por ella: el
+     *  árbol cambia de forma en vez de desaparecer, que es el menor de los
+     *  dos males. */
+    _piezaConHueco(nivel) {
+        for (const variantes of this._modelos[nivel]) {
+            for (const pieza of variantes) {
+                if (pieza.n < pieza.follaje.instanceMatrix.count) return pieza;
+            }
+        }
+        return null;
     }
 
     /** Mientras haya árboles con su reloj de crecimiento, de desaparición o de
@@ -664,14 +1028,32 @@ export class CapaArboles3D {
         this._origen = origen;
         this._escala = escala;
 
-        const cuenta = new Array(VARIANTES).fill(0);
-        const cuentaMedio = new Array(VARIANTES).fill(0);
-        let nTronco = 0;
+        for (const pieza of this._piezas) pieza.n = 0;
+        let nImpostor = 0;
+        const reservaImpostor = this._impostorGeo.attributes.aCentro.count;
+        const aCentro = this._impostorGeo.attributes.aCentro.array;
+        const aTam = this._impostorGeo.attributes.aTam.array;
+        const aCelda = this._impostorGeo.attributes.aCelda.array;
+        const aColor = this._impostorGeo.attributes.aColor.array;
+        const porNivel = { D: 0, C: 0, M: 0, L: 0, P: 0 };
+        let desbordes = 0;
+        let nRamas = 0;
         let nSombra = 0;
-        const m = new THREE.Matrix4();
-        const tmp = new THREE.Matrix4();
-        const color = new THREE.Color();
+        // Temporada de este instante (0 lluvias … 1 lo más seco).
+        const secas = fraccionSecas();
         const ahora = performance.now();
+
+        // Achatado por inclinación de cámara, UNA vez por reconstrucción y no
+        // por árbol: es el mismo número para todo el bosque.
+        const achatadoPitch = ACHATADO_PITCH_MIN
+            + (1 - ACHATADO_PITCH_MIN) * this._volumenPitch;
+        // Y la sombra se va con él: sin volumen que la proyecte, una mancha
+        // oscura en vista de pájaro se lee como suciedad en el mapa. Es una
+        // propiedad del material, así que se toca aquí y no por instancia.
+        if (this._sombraMat) {
+            this._sombraMat.opacity = OPACIDAD_SOMBRA
+                * (SOMBRA_PITCH_MIN + (1 - SOMBRA_PITCH_MIN) * this._volumenPitch);
+        }
 
         // Aquí vivía `factorZoom`, la TERCERA rampa que agrandaba la copa al
         // alejarse (hasta un 60 %) para disimular que de lejos había menos
@@ -683,19 +1065,15 @@ export class CapaArboles3D {
 
         // Datos del cuadro anterior descartados — se reconstruyen del todo
         // cada vez que esta función corre (que NO es cada cuadro, ver el
-        // comentario de _spriteDatos en _construir).
-        this._spriteDatos.length = 0;
 
         for (let i = 0; i < puntos.length; i++) {
             const punto = puntos[i];
-            const { lng, lat, suelo, radio: radioBase, alto, densidad = 0,
-                    fundidos = 1 } = punto;
+            // `fundidos` (individuos que representa) ya no cambia cómo se
+            // dibuja: el muestreo nuevo infla el radio de la copa para cubrir
+            // el dosel que le toca (utils/arbolesMuestreo.js), así que aquí no
+            // queda nada que aplanar ni hundir.
+            const { lng, lat, suelo, radio: radioBase, alto, densidad = 0 } = punto;
             const radio = radioBase * factorZoom;
-            // Esta copa representa a VARIOS árboles: el worker fundió un
-            // grupo bajo dosel cerrado (ver la fusión en
-            // workers/arbolesChunkWorker.js). No es un ejemplar, es un trozo
-            // de techo, y hay tres cosas que no se le pueden hacer.
-            const esMasa = fundidos > 1;
 
             // Crecimiento/encogimiento — COMÚN a las dos representaciones
             // (sprite lejano y geometría 3D real): 1 si el punto ya estaba
@@ -708,7 +1086,8 @@ export class CapaArboles3D {
             // antes de terminar). La CLAVE ya lleva si es sprite o 3D real
             // (ver clavePunto), así que un cambio de representación pasa
             // por aquí exactamente como una salida+entrada cualquiera.
-            const clave = clavePunto(punto);
+            const der = derivado(punto);
+            const clave = der.clave;
             const tNacimiento = this._nacidos.get(clave);
             const muerte = this._muriendo.get(clave);
             let crecimientoSuave;
@@ -735,12 +1114,23 @@ export class CapaArboles3D {
             // abrirse de ancho. Con un solo factor el árbol se encogería
             // entero, que se lee como "desaparece", no como "algo se posó
             // encima".
-            let aplAlto = 1;
+            // Arranca en el achatado por INCLINACIÓN, que aplica a todo el
+            // bosque, y el anillo de parcela lo multiplica encima si el árbol
+            // cae dentro. Los dos motores comparten el par de factores en vez
+            // de tener cada uno el suyo: si no, el árbol dentro de una
+            // parcela en vista de pájaro se aplastaría dos veces por
+            // caminos distintos y el resultado dependería del orden.
+            let aplAlto = achatadoPitch;
             let aplAncho = 1;
             if (this._anilloAplastar) {
                 let dentro = this._dentroCache.get(clave);
                 if (dentro === undefined) {
                     dentro = dentroDelAnillo(lng, lat, this._anilloAplastar);
+                    // Acotada: con el polígono quieto y la cámara paseando,
+                    // esta caché acumulaba la clave de cada árbol visto en la
+                    // sesión. Por encima del tope se vacía; rehacerla cuesta
+                    // una prueba punto-en-polígono por árbol, una vez.
+                    if (this._dentroCache.size > 60_000) this._dentroCache.clear();
                     this._dentroCache.set(clave, dentro);
                 }
                 if (dentro) {
@@ -752,281 +1142,168 @@ export class CapaArboles3D {
                     const hastaA = this._aplastando ? APLASTADO_ALTO : 1;
                     const desdeW = this._aplastando ? 1 : APLASTADO_ANCHO;
                     const hastaW = this._aplastando ? APLASTADO_ANCHO : 1;
-                    aplAlto = desdeA + (hastaA - desdeA) * s;
+                    aplAlto = (desdeA + (hastaA - desdeA) * s) * achatadoPitch;
                     aplAncho = desdeW + (hastaW - desdeW) * s;
                     // Terminada la vuelta a la normalidad, se suelta el anillo
                     // para dejar de comprobar nada en los cuadros siguientes.
-                    if (f >= 1 && !this._aplastando) this._anilloAplastar = null;
+                    //
+                    // `_firmaAplastar` TAMBIÉN se limpia aquí — bug real: sin
+                    // esto, si volvía a llegar EL MISMO polígono (mismo
+                    // contenido, otra referencia — el caso normal en React),
+                    // `aplastarDentroDe` cortaba en el chequeo de firma antes
+                    // de reasignar `_anilloAplastar`, que se quedaba en
+                    // `null` para siempre: el aplastado dejaba de aplicarse
+                    // con ese polígono hasta que el usuario lo modificara.
+                    if (f >= 1 && !this._aplastando) {
+                        this._anilloAplastar = null;
+                        this._firmaAplastar = null;
+                    }
                 }
             }
 
-            const mc = MercatorCoordinate.fromLngLat({ lng, lat }, 0);
             // Metros respecto al origen. La Y de Mercator crece hacia el SUR,
             // y el giro de ejes de render() ya lo tiene en cuenta.
-            const ex = (mc.x - origen.x) / escala;
-            const ez = (mc.y - origen.y) / escala;
+            const ex = (der.mx - origen.x) / escala;
+            const ez = (der.my - origen.y) / escala;
 
-            // ── Árbol LEJANO: sprite 2D, no geometría real ──────────────
-            // Solo guarda los DATOS aquí (posición, tamaño, color) — la
-            // matriz de cada instancia (que necesita la rotación de
-            // billboard, dependiente del bearing de la cámara) se arma en
-            // render(), cuadro a cuadro. Mismo tinte por posición que un
-            // árbol cercano (ver el bloque de color más abajo), para que no
-            // haya un salto de tono al cruzar el umbral 3D↔sprite.
-            if (punto.lejano) {
-                if (this._spriteDatos.length >= TOPE_ARBOLES) continue; // mismo techo que la reserva de GPU
-                const t = azarPos(lng + 7.1, lat - 3.3);
-                const alturaSprite = alto * 0.75;
-                this._spriteDatos.push({
-                    ex, ez,
-                    centroY: suelo + (alturaSprite * crecimientoSuave) / 2,
-                    ancho: radio * 2 * crecimientoSuave,
-                    alto: alturaSprite * crecimientoSuave,
-                    r: 0.86 + t * 0.26, g: 0.90 + t * 0.20, b: 0.80 + t * 0.22,
-                });
+            // ── Qué modelo: nivel, especie y variante ─────────────────────
+            //
+            // El nivel lo decidió `emitir` por el tamaño del árbol en pantalla
+            // (arbolesDatos.js). La especie y la forma vienen del muestreo
+            // (arbolesMuestreo.js); un punto sin ellas (de una caché anterior)
+            // las deriva de su posición, estable igual.
+            const nivel = nivelDe(punto);
+            const { especie, forma, giro } = der;
+            const impostor = esImpostor(nivel);
+            let pieza = null;
+            if (impostor) {
+                if (nImpostor >= reservaImpostor) { desbordes++; continue; }
+            } else {
+                const nVar = VARIANTES_POR_NIVEL[nivel];
+                pieza = this._modelos[nivel][especie][Math.min(nVar - 1, Math.floor(forma * nVar))];
+                if (pieza.n >= pieza.follaje.instanceMatrix.count) {
+                    pieza = this._piezaConHueco(nivel);
+                    if (!pieza) continue;
+                    desbordes++;
+                }
+            }
+
+            // Sombra, solo en las bandas donde el árbol tiene volumen visible.
+            if (nivel !== 'L' && nivel !== 'P') {
+                const rSombra = radio * SOMBRA_POR_COPA * crecimientoSuave * aplAncho;
+                if (nSombra < this._sombra.instanceMatrix.count) {
+                    escribirTRS(this._sombra.instanceMatrix.array, nSombra,
+                        ex + rSombra * 0.22, suelo + 0.35, ez + rSombra * 0.22, 0, rSombra, 1, rSombra);
+                    nSombra++;
+                }
+            }
+
+            // ── La instancia ──────────────────────────────────────────────
+            //
+            // El modelo sale normalizado (suelo en 0, altura 1, copa de radio
+            // 1), así que la escala ES la medida real del árbol. El suelo va
+            // en 0 del modelo: aplastar (pitch o anillo de parcela) escala Y
+            // y el árbol se acuesta sobre su base, sin hundirse ni flotar.
+            const rx = radio * crecimientoSuave * aplAncho;
+            const ry = alto * crecimientoSuave * aplAlto;
+            const sinHojas = PERFILES[especie].caduca ? secas : 0;
+            // En secas la copa de las caducifolias se aclara: se ADELGAZA
+            // (menos hoja, LAI 4.5 → 1.2) sin perder altura, y deja ver sus
+            // ramas. El ramón, perennifolio, no cambia.
+            const anchoFollaje = 1 - 0.32 * sinHojas;
+
+            // Tinte por instancia: variación individual, oscurecido bajo dosel
+            // cerrado, y viraje a pardo-oliva en secas.
+            const t = der.tinte;
+            const sombraDosel = 1 - densidad * 0.18;
+            const r0 = (0.88 + t * 0.22) * sombraDosel;
+            const g0 = (0.90 + t * 0.18) * sombraDosel;
+            const b0 = (0.84 + t * 0.20) * sombraDosel;
+            const tr = r0 * (1 + 0.20 * sinHojas);
+            const tg = g0 * (1 - 0.22 * sinHojas);
+            const tb = b0 * (1 - 0.30 * sinHojas);
+
+            if (impostor) {
+                const o3 = nImpostor * 3;
+                aCentro[o3] = ex; aCentro[o3 + 1] = suelo; aCentro[o3 + 2] = ez;
+                aTam[o3] = rx * anchoFollaje; aTam[o3 + 1] = ry; aTam[o3 + 2] = giro;
+                aCelda[nImpostor] = columnaAtlas(especie,
+                    Math.min(VARIANTES_ATLAS - 1, Math.floor(forma * VARIANTES_ATLAS)), VARIANTES_ATLAS);
+                aColor[o3] = tr; aColor[o3 + 1] = tg; aColor[o3 + 2] = tb;
+                nImpostor++;
+                porNivel[nivel]++;
                 continue;
             }
 
-            // Variante y giro derivados de la POSICIÓN, no del índice en el
-            // array: con el índice, al volver a muestrear (un zoom, un
-            // desplazamiento) el mismo árbol físico caía en otra posición de
-            // la lista y cambiaba de forma y de orientación a la vista —
-            // "aparecen de una forma, hago zoom y vuelven con otra"
-            // (reportado). Por posición, cada árbol conserva su identidad.
-            const semilla = azarPos(lng, lat);
-            const v = Math.min(VARIANTES - 1, Math.floor(semilla * VARIANTES));
-            // Franja `medio` (ver FRACCION_MEDIO, arbolesDatos.js): mismas
-            // variantes/semillas, pero la malla de baja resolución
-            // (`_mallasMedio`, 80 caras) y su propio contador — un árbol
-            // nunca ocupa cupo en las dos mallas a la vez.
-            const mallasCopa = punto.medio ? this._mallasMedio : this._mallas;
-            const cuentaCopa = punto.medio ? cuentaMedio : cuenta;
-            if (cuentaCopa[v] >= MAX_POR_VARIANTE) continue;
+            escribirTRS(pieza.follaje.instanceMatrix.array, pieza.n,
+                ex, suelo, ez, giro, rx * anchoFollaje, ry, rx * anchoFollaje);
+            const col = pieza.follaje.instanceColor.array;
+            const oc = pieza.n * 3;
+            col[oc] = tr;
+            col[oc + 1] = tg;
+            col[oc + 2] = tb;
 
-            const giro = azarPos(lat, lng) * Math.PI * 2;
-            // Centro de copa al 62% de la altura.
-            //
-            // Con la copa achatada de arbolesCopa.js la cima cae en torno a
-            // `alto` y la base sobre el 38%: el tronco asoma en el tercio
-            // inferior y no queda ni el palo largo con bolita (centro muy
-            // alto) ni el matojo enterrado (centro muy bajo).
-            //
-            // Se probó 0.55 al estrenar la copa de lóbulos y salió mal por el
-            // otro lado: junto con el radio sin acotar de arbolesDatos.js, las
-            // copas quedaban medio hundidas en el terreno. La proporción la
-            // sostienen LAS DOS COSAS —este 0.62 y el techo de radio de allá—,
-            // así que no se toca una sin recalcular la otra.
-            let alturaCopa = alto * 0.62;
-
-            // Masa de selva: sin tronco, la copa se POSA en el suelo.
-            //
-            // El umbral de densidad quita el tronco (más abajo) para que un
-            // grupo cerrado lea como masa y no como árboles sueltos muy
-            // juntos. Pero dejar la copa a la altura normal SIN nada debajo la
-            // deja flotando: la densidad se mide en una rejilla 8x8 del chunk,
-            // y una celda puede pasar el umbral con tres o cuatro copas que
-            // todavía se ven separadas — entonces se ven tres bultos en el
-            // aire (el fallo reportado). Si no hay tronco, la copa baja hasta
-            // apoyarse en el terreno.
-            // El mismo achatado que `altoDensidad` aplicará más abajo a la
-            // escala VERTICAL de la copa (1/√fundidos: el techo de cinco
-            // árboles no es cinco veces más alto que uno). Se calcula aquí
-            // porque `alturaCopa` decide DÓNDE se ancla la copa —el punto que
-            // más abajo se escala con `altoDensidad`—, y las dos cuentas
-            // tienen que coincidir o la copa queda flotando o hundida.
-            //
-            // Antes NO coincidían: `alturaCopa` se anclaba asumiendo la
-            // escala SIN achatar, pero la escala de verdad sí llevaba el
-            // achatado. Para una copa fundida grande (radio ~13 m, 5
-            // fundidos) eso dejaba un hueco de casi 4 m entre la base de la
-            // copa y el suelo — una masa de selva flotando, con la sombra
-            // separada del follaje. Verificado con los números reales:
-            //
-            //     radio    fundidos  hueco resultante
-            //      8.2 m      3          1.6-1.7 m
-            //     12.2 m      4.5        3.0-3.2 m
-            //     13.6 m      5          3.5-3.7 m
-            const aplanadoMasa = esMasa ? 1 / Math.sqrt(fundidos) : 1;
-            if (esMasa || densidad > UMBRAL_MASA) {
-                // BASE_COPA es negativo (arbolesCopa.js) y va en unidades
-                // locales: se escala igual que la copa para pasarlo a metros.
-                alturaCopa = -BASE_COPA * radio * 1.05 * (1 + densidad * 0.18) * aplanadoMasa;
+            if (pieza.ramas) {
+                escribirTRS(pieza.ramas.instanceMatrix.array, pieza.n, ex, suelo, ez, giro, rx, ry, rx);
+                nRamas++;
             }
-
-            // ── Masa de selva ────────────────────────────────────────────
-            // En selva cerrada las copas se TOCAN y forman una masa continua
-            // (foto aérea de referencia); solo en el borde se distinguen
-            // árboles sueltos. Se consigue ensanchando la copa con la densidad
-            // local (arbolesDatos.js): a densidad 1 el radio sube un 55%, lo
-            // suficiente para que copas separadas ~7 m (SEPARACION_METROS) se
-            // solapen y su silueta se funda.
-            //
-            // Se ensancha la copa en vez de añadir más árboles a propósito:
-            // más instancias cuestan geometría y el resultado se sigue viendo
-            // como puntos separados hasta que se tocan. Ensanchar es gratis
-            // (es la misma malla escalada) y es lo que de verdad cierra el
-            // dosel.
-            // Una copa fundida YA tiene el radio del grupo que envuelve: el
-            // worker se lo calculó midiendo dónde estaban sus miembros.
-            // Ensancharla otra vez por densidad la sacaría del claro de al
-            // lado — se sumarían dos veces la misma corrección.
-            const anchoDensidad = esMasa ? 1 : anchoDensidadPrevio(densidad);
-            // Vertical bastante menos: si creciera igual, la selva quedaría
-            // como una hilera de globos gigantes en vez de un techo.
-            //
-            // Y una copa fundida se APLASTA además: cubre el suelo de varios
-            // árboles, así que a escala uniforme sería una esfera del ancho
-            // de cinco copas y la altura de un edificio. Lo que representa es
-            // el TECHO de esos cinco, que está a la altura del más alto y no
-            // a cinco veces esa altura.
-            const altoDensidad = (1 + densidad * 0.18) * aplanadoMasa;
-
-            // Sombra en el suelo, desplazada hacia donde cae (opuesto a la
-            // luz clave, que viene del noroeste). Se levanta 0.35 m sobre el
-            // terreno: pegada a 0 el z-fighting con la malla del relieve la
-            // hacía parpadear en las pendientes. Crece en sincronía con la
-            // copa (mismo factor) para que nunca se vea una sombra sin árbol.
-            // Ver `SOMBRA_POR_COPA`: la sombra sigue el ancho de la copa, no
-            // uno menor. Así dos árboles que se tocan tienen las sombras
-            // tocándose, y bajo un techo continuo la sombra es continua — sin
-            // agrupar nada ni decidir cuándo, simplemente porque los discos
-            // se encuentran según van apareciendo las instancias.
-            const rSombra = radio * anchoDensidad
-                * SOMBRA_POR_COPA * crecimientoSuave * aplAncho;
-            m.makeTranslation(ex + rSombra * 0.22, suelo + 0.35, ez + rSombra * 0.22)
-                .multiply(tmp.makeScale(rSombra, 1, rSombra));
-            this._sombra.setMatrixAt(nSombra, m);
-            nSombra++;
-
-            // La escala de la copa lleva el factor de crecimiento: un árbol
-            // nuevo brota desde el punto de anclaje (la escala se aplica EN
-            // LOCAL, después de la traslación) en vez de aparecer de golpe a
-            // tamaño completo.
-            m.makeTranslation(ex, suelo + alturaCopa * aplAlto, ez)
-                .multiply(tmp.makeRotationY(giro))
-                .multiply(tmp.makeScale(
-                    radio * anchoDensidad * crecimientoSuave * aplAncho,
-                    radio * 1.05 * altoDensidad * crecimientoSuave * aplAlto,
-                    radio * anchoDensidad * crecimientoSuave * aplAncho,
-                ));
-            mallasCopa[v].setMatrixAt(cuentaCopa[v], m);
-
-            // Variación de tono por árbol. instanceColor MULTIPLICA al color
-            // de vértice en el shader, así que ronda 1.0: por debajo oscurece
-            // y por encima aclara, manteniendo la profundidad horneada.
-            const t = azarPos(lng + 7.1, lat - 3.3);
-            // Además del azar por individuo, la densidad OSCURECE: en selva
-            // cerrada las copas se dan sombra unas a otras y el dosel se ve
-            // más oscuro que un árbol aislado al sol. Sin esto, una masa
-            // continua de copas claras se leía como un campo de brócoli
-            // gigante en vez de como selva.
-            const sombraDosel = 1 - densidad * 0.22;
-            color.setRGB(
-                (0.86 + t * 0.26) * sombraDosel,
-                (0.90 + t * 0.20) * sombraDosel,
-                (0.80 + t * 0.22) * sombraDosel,
-            );
-            mallasCopa[v].setColorAt(cuentaCopa[v], color);
-            cuentaCopa[v]++;
-
-            // En selva cerrada el tronco NO se dibuja: queda tapado por el
-            // dosel de todas formas, así que dibujarlo es geometría tirada, y
-            // en los pocos huecos que asoma delata que "son árboles sueltos
-            // muy juntos" en vez de una masa. El umbral 0.6 deja tronco en
-            // acahual y milpa, que es donde sí se ven individuos.
-            // Una copa fundida NUNCA lleva tronco: no hay un tronco que
-            // sostenga a cinco árboles. El umbral de densidad ya lo quita en
-            // la mayoría de los casos; esto lo asegura para el que se funde
-            // justo en el borde del umbral.
-            if (esMasa || densidad > UMBRAL_MASA) continue;
-
-            // El tronco llega hasta el centro de la copa: el tramo de arriba
-            // queda oculto dentro de ella, y así nunca se ve un hueco entre
-            // tronco y follaje al mirar desde abajo.
-            // 1.15× el centro de copa, no exactamente el centro: la copa nueva
-            // (arbolesCopa.js) tiene su base más alta que la anterior, y con el
-            // tronco terminando justo en el centro quedaba una rendija de cielo
-            // entre tronco y follaje al mirar desde abajo — el árbol parecía
-            // levitar. El tramo de más queda oculto dentro de la copa.
-            const alturaTronco = Math.max(0.5, alturaCopa * 1.15);
-
-            // ── Empotrado en el terreno, no apoyado sobre él ────────────────
-            // `suelo` es la elevación MUESTREADA en un solo punto (el centro
-            // del árbol), pero la malla de terreno que MapLibre dibuja de
-            // verdad es un triangulado más grueso que ese muestreo: entre dos
-            // vértices de la malla la superficie real puede caer por debajo
-            // del punto consultado, sobre todo en pendiente. El tronco es un
-            // cilindro de base PLANA apoyado justo en `suelo`, así que ese
-            // desajuste deja un hueco de cielo bajo la base — el árbol
-            // "flota" (reportado con foto).
-            //
-            // La solución de videojuego: el tronco no se APOYA en el punto de
-            // muestreo, lo ATRAVIESA. Se hunde HUNDIMIENTO_TRONCO_M por
-            // debajo de `suelo` — de sobra para cualquier pendiente local — y
-            // la parte de más queda bajo la malla, invisible. El extremo de
-            // ARRIBA no se toca (sigue en `suelo + alturaTronco`, para no
-            // desajustar dónde empieza la copa); solo se estira hacia abajo.
-            // El tronco se acorta CON la copa. Faltaba, y era lo que se veía
-            // mal: la copa bajaba al 16% y el tronco seguía a su altura
-            // completa, así que asomaba por encima de una copa aplastada y el
-            // conjunto parecía un árbol hundido en el suelo. Reportado como
-            // "se ponen bajo tierra".
-            //
-            // El hundimiento NO se escala: es el trozo que queda por debajo de
-            // la malla del terreno para que la base no deje ver cielo en
-            // pendiente. Encogerlo con el resto reabriría ese hueco justo
-            // cuando el árbol está más bajo y más se nota.
-            const alturaTroncoApl = alturaTronco * aplAlto;
-            const alturaTroncoTotal = alturaTroncoApl + HUNDIMIENTO_TRONCO_M;
-            const centroTronco = suelo + (alturaTroncoApl - HUNDIMIENTO_TRONCO_M) / 2;
-            m.makeTranslation(ex, centroTronco, ez)
-                .multiply(tmp.makeScale(
-                    radio * 0.9 * crecimientoSuave * aplAncho,
-                    alturaTroncoTotal,
-                    radio * 0.9 * crecimientoSuave * aplAncho,
-                ));
-            this._tronco.setMatrixAt(nTronco, m);
-            this._tronco.setColorAt(nTronco, color.setRGB(1, 1, 1));
-            nTronco++;
+            pieza.n++;
+            porNivel[nivel]++;
         }
 
-        for (let v = 0; v < VARIANTES; v++) {
-            this._mallas[v].count = cuenta[v];
-            this._mallas[v].instanceMatrix.needsUpdate = true;
-            if (this._mallas[v].instanceColor) this._mallas[v].instanceColor.needsUpdate = true;
-
-            this._mallasMedio[v].count = cuentaMedio[v];
-            this._mallasMedio[v].instanceMatrix.needsUpdate = true;
-            if (this._mallasMedio[v].instanceColor) this._mallasMedio[v].instanceColor.needsUpdate = true;
+        // Subir SOLO el tramo usado de cada búfer. Sin rango, three sube el
+        // búfer entero en cada reconstrucción: con el catálogo por especie son
+        // del orden de megas por cuadro durante las animaciones de crecer y
+        // de aplastar, que es exactamente cuando la cámara se mueve.
+        const subir = (attr, n) => {
+            if (!attr) return;
+            attr.clearUpdateRanges();
+            if (n > 0) attr.addUpdateRange(0, n * attr.itemSize);
+            attr.needsUpdate = true;
+        };
+        for (const pieza of this._piezas) {
+            pieza.follaje.count = pieza.n;
+            subir(pieza.follaje.instanceMatrix, pieza.n);
+            subir(pieza.follaje.instanceColor, pieza.n);
+            if (pieza.ramas) {
+                pieza.ramas.count = pieza.n;
+                subir(pieza.ramas.instanceMatrix, pieza.n);
+            }
         }
         this._sombra.count = nSombra;
-        this._sombra.instanceMatrix.needsUpdate = true;
+        subir(this._sombra.instanceMatrix, nSombra);
+        this._impostorGeo.instanceCount = nImpostor;
+        for (const nombre of ['aCentro', 'aTam', 'aCelda', 'aColor']) subir(this._impostorGeo.attributes[nombre], nImpostor);
 
-        this._tronco.count = nTronco;
-        this._tronco.instanceMatrix.needsUpdate = true;
-        if (this._tronco.instanceColor) this._tronco.instanceColor.needsUpdate = true;
-
-        // Sprites lejanos: solo el COLOR se escribe aquí (no cambia con el
-        // bearing) — la matriz de posición/rotación/escala se arma en
-        // render(), cuadro a cuadro. `count` sí se fija aquí: no vuelve a
-        // cambiar hasta el próximo remuestreo/animación.
-        //
-        // `setColorAt` crea `instanceColor` la primera vez que se llama (no
-        // existe de entrada) — por eso va SIN guardia, a diferencia del
-        // `needsUpdate` de después, que si no se llamó ni una vez seguiría
-        // siendo `null`.
-        this._sprites.count = this._spriteDatos.length;
-        for (let i = 0; i < this._spriteDatos.length; i++) {
-            const s = this._spriteDatos[i];
-            this._sprites.setColorAt(i, color.setRGB(s.r, s.g, s.b));
-        }
-        if (this._sprites.instanceColor) this._sprites.instanceColor.needsUpdate = true;
-
-        // Traza (perfLog).
+        // Traza (perfLog). Al resumen va lo que de verdad se necesita leer
+        // seguido: cuántas reconstrucciones hubo y cuántas de ellas NO
+        // cambiaron nada. Esa segunda cifra es el diagnóstico: una
+        // reconstrucción idéntica a la anterior es trabajo tirado, y una
+        // ristra de ellas con la cámara quieta es el bucle de `sourcedata`.
+        // `_nacidos`/`_muriendo` son MEDIDORES, no sucesos: sus entradas viven
+        // mientras dura la animación, así que sumar su tamaño en cada llamada
+        // contaba el mismo árbol decenas de veces. Salía absurdo en el propio
+        // resumen —"nacen 77724" con 3600 árboles en pantalla— y hacía
+        // ilegible justo la cifra que hay que vigilar. Lo que se acumula es
+        // el INCREMENTO desde la llamada anterior: árboles que nacieron o
+        // murieron de verdad en esta ventana.
+        // `_nacidos`/`_muriendo` son MEDIDORES, no sucesos: sus entradas viven
+        // mientras dura la animación, así que sumar su tamaño en cada llamada
+        // contaba el mismo árbol decenas de veces (salía "nacen 77724" con
+        // 3600 árboles en pantalla). Lo que se acumula es el INCREMENTO.
+        const nacidosAhora = this._nacidos.size;
+        const muriendoAhora = this._muriendo.size;
+        perfEvento('árboles', performance.now() - tPerf0, {
+            nacen: Math.max(0, nacidosAhora - (this._nacidosPerfAnterior ?? 0)),
+            mueren: Math.max(0, muriendoAhora - (this._muriendoPerfAnterior ?? 0)),
+        });
+        this._nacidosPerfAnterior = nacidosAhora;
+        this._muriendoPerfAnterior = muriendoAhora;
         perf(
-            `[perf][actualizarArboles] puntos=${puntos.length} instancias=${cuenta.reduce((a, b) => a + b, 0)}` +
-            ` medio=${cuentaMedio.reduce((a, b) => a + b, 0)} tronco=${nTronco}` +
-            ` sombra=${nSombra} sprites=${this._spriteDatos.length}` +
+            `[perf][actualizarArboles] puntos=${puntos.length}`
+            + ` niveles=${NIVELES.map((k) => `${porNivel[k]}${k}`).join('/')}`
+            + ` ramas=${nRamas} sombra=${nSombra}${desbordes ? ` desbordes=${desbordes}` : ''}`
+            + ` secas=${secas}` +
             ` creciendo=${this._nacidos.size} muriendo=${this._muriendo.size}` +
             ` total=${(performance.now() - tPerf0).toFixed(1)}ms`,
         );
@@ -1046,20 +1323,26 @@ export class CapaArboles3D {
         // Billboard de los sprites lejanos — CADA CUADRO, no en cada
         // remuestreo, para que giren en tiempo real mientras se arrastra la
         // cámara (pedido explícito: "que siga a la cámara tipo videojuego").
-        // Ver el comentario grande de cabecera del archivo para la fórmula
-        // (giro = -bearing) y su verificación.
-        if (this._spriteDatos.length) {
-            this._mSpriteRot.makeRotationY(-THREE.MathUtils.degToRad(this.map.getBearing()));
-            for (let i = 0; i < this._spriteDatos.length; i++) {
-                const s = this._spriteDatos[i];
-                this._mSprite
-                    .makeTranslation(s.ex, s.centroY, s.ez)
-                    .multiply(this._mSpriteRot)
-                    .multiply(this._mSpriteScale.makeScale(s.ancho, s.alto, 1));
-                this._sprites.setMatrixAt(i, this._mSprite);
-            }
-            this._sprites.instanceMatrix.needsUpdate = true;
-        }
+        //
+        // ESFÉRICO, no cilíndrico. Antes solo giraba en Y (-bearing): el plano
+        // seguía a la cámara al girar en horizontal, pero se quedaba SIEMPRE
+        // vertical. Mirando en picado (pitch bajo) eso deja el sprite casi de
+        // canto y el árbol se ve como una raya. Pedido explícito: "que giren
+        // en los tres ejes siguiendo rotaciones, movimientos y
+        // desplazamientos de la cámara".
+        //
+        // La normal del `PlaneGeometry` es +Z. Tras el giro en Y apunta en
+        // horizontal hacia la cámara; falta inclinarla hacia arriba lo que
+        // la cámara esté inclinada hacia abajo:
+        //
+        //   rotX(θ) manda +Z a (0, -sen θ, cos θ), con θ = pitch - 90°
+        //     · pitch 0  (cámara cenital) → θ=-90° → normal (0,1,0): el sprite
+        //       se acuesta y se ve la copa desde arriba. ✓
+        //     · pitch 90 (cámara al ras)  → θ=0°   → normal (0,0,1): el sprite
+        //       queda vertical, como antes. ✓
+        // (Aquí estaba el billboard de los sprites, que rehacía la matriz de
+        // cada instancia EN CADA CUADRO. La banda lejana ahora es geometría
+        // real: gira sola con la cámara y no toca nada entre remuestreos.)
 
         // La conversión de METROS LOCALES a Mercator se hace AQUÍ, una sola
         // vez por cuadro y en doble precisión, en vez de repetirla dentro de
@@ -1077,15 +1360,21 @@ export class CapaArboles3D {
             .multiply(new THREE.Matrix4().makeTranslation(this._origen.x, this._origen.y, this._origen.z))
             .multiply(new THREE.Matrix4().makeScale(esc, -esc, esc))
             .multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+        this._hornearSiFalta(gl);
+        const u = this._impostorMat.uniforms;
+        vectoresDeCamara(this.camera.projectionMatrix.elements, u.uDerecha.value, u.uArriba.value, u.uOjo.value);
         this.renderer.resetState();
         this.renderer.render(this.scene, this.camera);
 
         // Traza (perfLog).
         if (medirEsteFrame) {
+            perfEvento('render', performance.now() - tFrame0);
             perf(
-                `[perf][render] copas=${this._mallas.reduce((a, m) => a + m.count, 0)}` +
-                ` copasMedio=${this._mallasMedio.reduce((a, m) => a + m.count, 0)}` +
-                ` troncos=${this._tronco.count} sprites=${this._sprites.count}` +
+                `[perf][render] instancias=${this._piezas.reduce((a, p) => a + p.follaje.count, 0) + this._impostorGeo.instanceCount}`
+                + ` (impostores ${this._impostorGeo.instanceCount})`
+                + ` triángulos≈${Math.round(2 * this._impostorGeo.instanceCount + this._piezas.reduce((a, p) => a
+                    + p.follaje.count * (p.follaje.geometry.attributes.position.count / 3
+                        + (p.ramas ? p.ramas.geometry.attributes.position.count / 3 : 0)), 0))}` +
                 ` frame=${(performance.now() - tFrame0).toFixed(2)}ms`,
             );
         }
@@ -1094,6 +1383,55 @@ export class CapaArboles3D {
 
 // Aleatorio determinístico a partir de la posición geográfica: el mismo
 // árbol saca siempre el mismo número aunque cambie su lugar en el array.
+// ── Lo que se deriva de la POSICIÓN de un punto, calculado una vez ─────
+//
+// Durante la animación de crecer o de aplastar, la reconstrucción corre en
+// CADA cuadro sobre los mismos objetos punto. Medido en navegador real con
+// 10 800 árboles: 14.4 ms por cuadro, casi el presupuesto entero de 60 fps. Y
+// buena parte era rehacer, cuadro tras cuadro, cosas que solo dependen de la
+// posición: un `MercatorCoordinate` nuevo por árbol, la clave con dos
+// `toFixed`, tres `sin()`. Se guardan en el propio objeto, bajo un Symbol para
+// no chocar con ningún campo del dato ni viajar a la caché de disco.
+const DERIVADO = Symbol('derivado');
+function derivado(punto) {
+    let d = punto[DERIVADO];
+    if (d) return d;
+    const mc = MercatorCoordinate.fromLngLat({ lng: punto.lng, lat: punto.lat }, 0);
+    d = {
+        clave: clavePunto(punto),
+        mx: mc.x,
+        my: mc.y,
+        giro: azarPos(punto.lat, punto.lng) * Math.PI * 2,
+        tinte: azarPos(punto.lng + 7.1, punto.lat - 3.3),
+        especie: Number.isInteger(punto.especie) && punto.especie >= 0 && punto.especie < PERFILES.length
+            ? punto.especie
+            : Math.min(PERFILES.length - 1, Math.floor(azarPos(punto.lng, punto.lat) * PERFILES.length)),
+        forma: Number.isFinite(punto.forma) ? punto.forma : azarPos(punto.lat + 1.7, punto.lng),
+    };
+    punto[DERIVADO] = d;
+    return d;
+}
+
+// Matriz T·Ry·S escrita en forma cerrada en el búfer de instancias (orden de
+// columnas de three). Tres `Matrix4.multiply` por árbol eran la otra mitad del
+// coste por cuadro.
+function escribirTRS(arr, i, tx, ty, tz, giro, sx, sy, sz) {
+    const o = i * 16;
+    const c = Math.cos(giro);
+    const sn = Math.sin(giro);
+    arr[o] = c * sx; arr[o + 1] = 0; arr[o + 2] = -sn * sx; arr[o + 3] = 0;
+    arr[o + 4] = 0; arr[o + 5] = sy; arr[o + 6] = 0; arr[o + 7] = 0;
+    arr[o + 8] = sn * sz; arr[o + 9] = 0; arr[o + 10] = c * sz; arr[o + 11] = 0;
+    arr[o + 12] = tx; arr[o + 13] = ty; arr[o + 14] = tz; arr[o + 15] = 1;
+}
+
+// Nivel de detalle de un punto: la banda que escribió `emitir`
+// (arbolesDatos.js), o las banderas sueltas de antes para quien aún las use.
+function nivelDe(p) {
+    if (p.banda) return p.banda;
+    return p.detalle ? 'D' : p.plano ? 'P' : p.lejano ? 'L' : p.medio ? 'M' : 'C';
+}
+
 function azarPos(a, b) {
     const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
     return s - Math.floor(s);

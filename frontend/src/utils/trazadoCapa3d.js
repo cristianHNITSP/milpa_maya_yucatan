@@ -28,17 +28,22 @@
 import * as THREE from 'three';
 import { MercatorCoordinate } from 'maplibre-gl';
 import { segmentosRejilla } from './rejillaMecates';
+import {
+    PASO_M, MAX_NUDOS, GROSOR_PX, GROSOR_REJILLA_PX, ALZADO_M,
+    SALTO_ANIMABLE_M, K_REJILLA_GESTO, DURACION_ELEVACION_MS,
+    distanciaAprox,
+} from './trazadoComun';
 
 // Separación entre nudos al partir un lado, en metros. 6 m es bastante más
 // fino que el relieve yucateco (~200 m de desnivel en todo el estado repartidos
 // en decenas de kilómetros), así que el cordón se pega al suelo sin que se
 // noten los tramos rectos.
-const PASO_M = 6;
+// (`PASO_M`, importada de trazadoComun.js.)
 
 // Techo de nudos por lado. Sin él, un lado de 10 km —que se puede trazar de un
 // toque estando alejado— pediría 1600 consultas de elevación y otras tantas
 // secciones de tubo.
-const MAX_NUDOS = 180;
+// (`MAX_NUDOS`, importada de trazadoComun.js.)
 
 // ── Grosor en PÍXELES, no en metros ─────────────────────────────────────────
 //
@@ -52,8 +57,7 @@ const MAX_NUDOS = 180;
 // zoom actual, y las mallas se rehacen cuando el zoom cambia lo suficiente. Las
 // elevaciones NO se vuelven a consultar en ese caso: se guardan al trazar y se
 // reutilizan, que es la parte cara.
-const GROSOR_PX = 5;
-const GROSOR_REJILLA_PX = 1.6;
+// (`GROSOR_PX`/`GROSOR_REJILLA_PX`, importadas de trazadoComun.js.)
 
 // Cuánto tiene que cambiar el zoom para rehacer las mallas. Bastante fino para
 // que no se note el escalón, bastante grueso para no reconstruir en cada cuadro
@@ -67,14 +71,14 @@ const metrosPorPixel = (zoom, lat) =>
 
 // Cuánto se levanta del suelo. Lo justo para que no pelee con la superficie en
 // las pendientes fuertes; como no hay prueba de profundidad, no hace falta más.
-const ALZADO_M = 0.4;
+// (`ALZADO_M`, importada de trazadoComun.js.)
 
 // Hasta cuánto cambio de altura (metros ya exagerados) se ANIMA la transición
 // en vez de saltar. Ver el porqué completo junto a `_animarElevacion`, en
 // corto: animar sirve para el afinado fino —el DEM gana resolución al acercar
 // el zoom y la cota se corrige unos pocos metros—, no para un cambio de estado
 // del propio terreno.
-const SALTO_ANIMABLE_M = 10;
+// (`SALTO_ANIMABLE_M`, importada de trazadoComun.js.)
 
 // Con la rejilla visible EN GESTO (`mostrarRejillaEnGesto`), cada cuántas
 // llamadas a `actualizar()` se reconstruye de verdad (ver el comentario junto
@@ -82,7 +86,7 @@ const SALTO_ANIMABLE_M = 10;
 // `K_VALIDACION_COMPLETA` en MapPage.jsx, mismo motivo: 1 de cada 3 alcanza
 // para que no se note el escalón y para no competir por el presupuesto de
 // cuadro con el contorno y los vértices.
-const K_REJILLA_GESTO = 3;
+// (`K_REJILLA_GESTO`, importada de trazadoComun.js.)
 
 // ── ¿La rejilla también se apaga durante el pan/zoom/giro de CÁMARA? ────────
 //
@@ -553,7 +557,7 @@ export class CapaTrazado3D {
     _animarElevacion(ladosDesde, rejillaDesde, ladosHasta, rejillaHasta) {
         cancelAnimationFrame(this._animId);
         const t0 = performance.now();
-        const DURACION_MS = 500;
+        const DURACION_MS = DURACION_ELEVACION_MS;
         const paso = () => {
             const t = Math.min(1, (performance.now() - t0) / DURACION_MS);
             const e = 1 - (1 - t) ** 3; // ease-out cúbico: arranca rápido, se asienta suave
@@ -711,13 +715,7 @@ export class CapaTrazado3D {
 // Distancia aproximada en metros. Aproximada BASTA: solo decide en cuántos
 // tramos se parte el lado, no la geometría. El área de verdad la calcula
 // utils/mecates.js con los coeficientes WGS84.
-function distanciaAprox([lng1, lat1], [lng2, lat2]) {
-    const mLat = 111132;
-    const mLng = 111320 * Math.cos((lat1 * Math.PI) / 180);
-    const dx = (lng2 - lng1) * mLng;
-    const dy = (lat2 - lat1) * mLat;
-    return Math.hypot(dx, dy);
-}
+// (`distanciaAprox`, importada de trazadoComun.js.)
 
 // Fusión manual de geometrías: three/examples no está entre las dependencias
 // del proyecto (solo el paquete `three`), así que traerse BufferGeometryUtils

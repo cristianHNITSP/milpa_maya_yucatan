@@ -136,10 +136,19 @@ export const BASE_COPA = (() => {
  *                              por lóbulo). La silueta aguanta porque viene de
  *                              los lóbulos, no de la rugosidad.
  */
-export function geometriaCopa(semilla, subdivision = SUB_LOBULO) {
+export function geometriaCopa(semilla, subdivision = SUB_LOBULO, soloLobulos = 0) {
     const trozos = [];
 
-    LOBULOS.forEach((lob, indice) => {
+    // `soloLobulos` > 0: se queda con los primeros N lóbulos en vez de los
+    // cuatro. Es el nivel de detalle MÁS lejano, y nace de una idea del
+    // usuario que es la correcta: para un árbol de pocos píxeles no hace
+    // falta inventar un sprite con su textura, su billboard y su material
+    // aparte —que ya costó dos bugs seguidos, copas negras y copas blancas—;
+    // basta con la MISMA copa de siempre con menos lóbulos. Misma silueta,
+    // mismo material, mismo atributo de color, misma ruta de sombreado. Un
+    // solo lóbulo a subdivisión 0 son 20 caras.
+    const usados = soloLobulos > 0 ? LOBULOS.slice(0, soloLobulos) : LOBULOS;
+    usados.forEach((lob, indice) => {
         // PolyhedronGeometry viene SIN índices (vértices duplicados por cara),
         // que es justo lo que necesita el flat shading — y como el
         // desplazamiento depende solo de la DIRECCIÓN, los duplicados de un

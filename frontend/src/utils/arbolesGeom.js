@@ -36,62 +36,24 @@ export function azar(a, b) {
     return s - Math.floor(s);
 }
 
-// Índice de verdor sobre RGB. No es NDVI (haría falta infrarrojo), pero
-// separa bien lo verde de techos, calles y suelo desnudo.
-export const verdor = (r, g, b) => (2 * g - r - b) / (2 * g + r + b + 1);
-
 export const ALTURA_MINIMA = 2.5; // m: por debajo es milpa/matorral, no un árbol que valga dibujar
 
-// ── TRES ESTADOS, y nada continuo ───────────────────────────────────────────
+// Las cuatro bandas de DIBUJO. Solo deciden qué malla usa cada árbol en la capa
+// (arbolesCapa3d.js); no tocan el muestreo, ni la identidad del árbol, ni la
+// clave de caché. Se deciden por árbol, por su tamaño en pantalla (ver
+// `bandaDeArbol` y `tamanoArbolEnPantalla` en utils/arbolesDatos.js).
 //
-// Aquí había dos rampas continuas por zoom (`separacionPara` y
-// `factorEscalaPorZoom`) y en la capa una tercera (`factorZoom`). Las tres
-// multiplicaban el TAMAÑO de la misma copa a la vez:
-//
-//     zoom  separación  escalaZoom  factorZoom  producto
-//      13     10.0 m      1.35x       1.60x      2.16x
-//      15      7.0 m      1.18x       1.40x      1.65x
-//      17      4.0 m      1.00x       1.00x      1.00x
-//
-// Tres rampas para lo mismo —"de lejos se ve ralo, agranda"— cada una con su
-// pendiente, sumadas a un cupo en once cubetas, un peso armónico por tesela y
-// un paso adaptativo. Demasiadas perillas para un solo efecto: cualquier
-// movimiento de cámara las movía todas a la vez y por eso el bosque
-// "respiraba" sin que se pudiera señalar qué lo causaba.
-//
-// Se sustituyen por TRES ESTADOS discretos, elegidos por DISTANCIA a la
-// cámara y no por zoom. Es la misma división que la capa ya hacía para
-// decidir cómo dibujar (copa completa / copa de baja resolución / sprite 2D):
-// existía, pero sólo mandaba sobre la geometría, mientras el tamaño y el
-// muestreo iban por su cuenta. Ahora manda sobre las tres cosas.
-//
-//   CERCA  Lo que se tiene delante. Copa completa, muestreo fino, sin fundir
-//          de más: aquí se distinguen los árboles y hay que respetarlo.
-//   MEDIO  Copa de baja resolución. Se funde el doble: a esa distancia el
-//          ojo ya no cuenta ejemplares, ve manchas.
-//   LEJOS  Sprite 2D. Se funde el triple. Es el horizonte: lo único que
-//          importa es que haya monte y no huecos.
-//
-// La fusión sustituye a las rampas de tamaño, y es mejor por lo mismo que
-// discutimos con la densidad: en vez de agrandar un árbol para disimular que
-// faltan nueve, se dibuja UNA copa que de verdad representa a esos diez.
-// `fusionExtra` va 1 → 1.5 → 2 y no 1 → 2 → 3: con el tope de fusión del
-// worker (MAX_FUSION = 5, para que una copa fundida no acabe midiendo 24 m de
-// radio) los saltos grandes chocaban contra el tope y `medio` y `lejos`
-// acababan dando exactamente lo mismo. Con estos, cada estado se distingue
-// del anterior en todo el rango de densidad.
+// Aquí vivían además `verdor`, `SEPARACION_MUESTREO_M`, `FUSION_EXTRA` y
+// `estadoDe`, con varias pantallas de historia de las rampas por zoom. Se
+// quitaron con el muestreo por retícula: el muestreo nuevo
+// (utils/arbolesMuestreo.js) no usa ninguno.
 export const ESTADOS = {
-    cerca: { clave: 'C', separacionM: 4, fusionExtra: 1 },
-    medio: { clave: 'M', separacionM: 6, fusionExtra: 1.5 },
-    lejos: { clave: 'L', separacionM: 9, fusionExtra: 2 },
+    detalle: { clave: 'D' },   // 320 caras: el árbol ocupa >110 px
+    cerca: { clave: 'C' },     // 80 caras + tronco + sombra
+    medio: { clave: 'M' },     // 80 caras
+    lejos: { clave: 'L' },     // 40 caras
+    // El aplastado "tipo sprite", en geometría real: 8 caras con el tono de la
+    // especie, para el horizonte (ver `construirModelo(…, 'P')` en
+    // utils/arbolesModelos.js).
+    plano: { clave: 'P' },
 };
-
-/** El estado a partir de su clave corta, con `cerca` como respaldo.
- *
- *  La clave viaja en el punto y en el mensaje al worker: es una letra, no el
- *  objeto, para que cruzar el `postMessage` no cueste serializar nada. */
-export function estadoDe(clave) {
-    if (clave === ESTADOS.lejos.clave) return ESTADOS.lejos;
-    if (clave === ESTADOS.medio.clave) return ESTADOS.medio;
-    return ESTADOS.cerca;
-}

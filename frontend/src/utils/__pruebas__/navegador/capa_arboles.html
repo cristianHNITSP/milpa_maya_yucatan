@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>prueba capa árboles</title>
+<style>body{margin:0;background:#dfe6cf}canvas{display:block}</style>
+<canvas id="c" width="1200" height="720"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { MercatorCoordinate } from 'maplibre-gl';
+import { CapaArboles3D } from '/src/utils/arbolesCapa3d.js';
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias: true });
+const errores = [];
+window.__errores = errores;
+const mapa = { getCanvas: () => canvas, triggerRepaint() {} };
+const capa = new CapaArboles3D();
+capa.onAdd(mapa, gl);
+
+const LNG0 = -89.62, LAT0 = 21.02;
+const mPorGradoLat = 111320, mPorGradoLng = 111320 * Math.cos(LAT0 * Math.PI / 180);
+function puntos({ n, banda, espaciado = 22, filas = 5 }) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const col = i % 25, fila = Math.floor(i / 25);
+    const dx = (col - 12) * espaciado, dz = (fila) * espaciado;
+    const p = {
+      lng: LNG0 + dx / mPorGradoLng, lat: LAT0 - dz / mPorGradoLat,
+      suelo: 0, radio: 4 + (i % 3), alto: 8 + (i % 4), densidad: 0.3,
+      fundidos: 1, especie: fila % 5, forma: (i * 0.37) % 1,
+    };
+    if (banda === 'D') p.detalle = true; else if (banda === 'M') p.medio = true;
+    else if (banda === 'L') p.lejano = true; else if (banda === 'P') p.plano = true;
+    out.push(p);
+  }
+  return out;
+}
+
+// Cámara: detrás y arriba del origen, mirando al centro de la rejilla.
+//
+// Se construye en un mundo con Y hacia el NORTE (diestro, Z arriba) y luego se
+// pasa a Mercator (Y hacia el sur) con una reflexión. Así la matriz tiene
+// determinante negativo, igual que la `mainMatrix` de MapLibre (que invierte Y
+// para trabajar en píxeles hacia abajo). Sin esa reflexión el recorte de caras
+// quedaba al revés que en el mapa real: la geometría enseñaba sus caras
+// TRASERAS y la comparación de tono contra los impostores salía invertida
+// según el lado desde el que se mirara.
+function matriz(distM, alturaM, objetivoSurM, desdeSur = false) {
+  const o = MercatorCoordinate.fromLngLat({ lng: LNG0, lat: LAT0 }, 0);
+  const u = o.meterInMercatorCoordinateUnits();
+  const cam = new THREE.PerspectiveCamera(40, canvas.width / canvas.height, 1 * u, 5000 * u);
+  cam.up.set(0, 0, 1);
+  const yNorte = (yMerc) => -yMerc;
+  const objetivo = o.y + objetivoSurM * u;
+  cam.position.set(o.x, yNorte(objetivo + (desdeSur ? distM : -distM) * u), alturaM * u);
+  cam.lookAt(o.x, yNorte(objetivo), 0);
+  cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+  const reflejo = new THREE.Matrix4().makeScale(1, -1, 1);
+  const vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).multiply(reflejo);
+  return vp.toArray();
+}
+window.__dibujar = (mainMatrix) => {
+  gl.clearColor(0.87, 0.9, 0.81, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  capa.render(gl, { defaultProjectionData: { mainMatrix } });
+};
+window.__capa = capa; window.__puntos = puntos; window.__matriz = matriz; window.__gl = gl;
+window.__listo = true;
+</script>

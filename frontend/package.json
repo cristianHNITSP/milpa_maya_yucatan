@@ -8,7 +8,9 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "fugas": "bash scripts/buscar-fugas-jsx.sh"
+    "fugas": "bash scripts/buscar-fugas-jsx.sh",
+    "pruebas:arboles": "bash scripts/pruebas-arboles.sh",
+    "pruebas:navegador": "node scripts/prueba-arboles-navegador.cjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.0",
@@ -26,6 +28,7 @@
     "idb-keyval": "^6.3.0",
     "leaflet": "^1.9.4",
     "maplibre-gl": "^5.24.0",
+    "p-queue": "^9.3.3",
     "pmtiles": "^4.4.1",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
@@ -34,6 +37,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.5.0",
+    "@dgreenheck/ez-tree": "^1.1.0",
     "@eslint/js": "^10.0.1",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",

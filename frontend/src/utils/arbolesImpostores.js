@@ -1,0 +1,290 @@
+// Impostores: el árbol medio, lejano y del horizonte como UN rectángulo
+// texturizado (2 triángulos) en vez de geometría.
+//
+// Reportado: "no veo sus versiones sprite, casi todo es 3D sin importar el z
+// ni si es media o lejos... quizá lo lento es que renderizas demasiados
+// polígonos". Medido en su log a zoom 16: `bandas=0D/133C/9558M/1108L/1P`,
+// es decir 9 558 árboles con la copa de 92 triángulos + ramas y 1 108 con
+// la de 40: ~1.2 M de triángulos por cuadro en una Radeon R9 200 que ya
+// pierde el contexto. Con impostores, esos 10 666 árboles son 21 332.
+//
+// Es la técnica estándar de los motores de vegetación (SpeedTree, los
+// "billboard impostors" de Unity/Unreal): se fotografía el modelo real una
+// vez y a lo lejos se dibuja la foto de cara a la cámara. Tres decisiones,
+// cada una contra un fallo que ya costó una ronda con los sprites viejos:
+//
+//   · La foto sale del MODELO REAL con las MISMAS luces y el mismo material
+//     (`hornearAtlas`), renderizada por el mismo three sobre un render target.
+//     Los sprites viejos eran círculos pintados a mano con su propio material
+//     y salieron negros y luego blancos. Aquí el color es el de la geometría
+//     por construcción, y al cruzar de C a M el árbol no cambia de tono.
+//   · La orientación hacia la cámara va en el VERTEX SHADER con dos vectores
+//     por cuadro (`vectoresDeCamara`). Los viejos rehacían miles de matrices
+//     por cuadro en JS.
+//   · Dos fotos por modelo, LATERAL y CENITAL, mezcladas por árbol según el
+//     ángulo con que lo ve la cámara. Con una sola, desde arriba se vería el
+//     tronco de perfil tumbado en el suelo.
+//
+// La corrección de alfa por nivel de mip es la de Ben Golus ("Anti-aliased
+// Alpha Test: The Esoteric Alpha To Coverage", 2017): al reducirse, el
+// promedio de alfa de una copa con huecos cae bajo el umbral y el árbol
+// adelgaza hasta desaparecer. Escalar el alfa con el nivel de mip conserva la
+// cobertura — que es justo "versiones 2D densas". La escala (0.5 por nivel, el
+// artículo sugiere 0.25) está medida contra la geometría con la misma cámara:
+// a 800 m, 0.25 tapaba el 82 % de lo que tapa la malla y 0.5 el 90 %.
+
+import * as THREE from 'three';
+
+/** Lado en píxeles de cada foto del atlas. Un árbol impostor mide como mucho
+ *  el umbral de la banda cerca (~45 px CSS, ~60 de dispositivo): 128 sobra. */
+export const LADO_CELDA = 128;
+// Filas 0-3: foto lateral desde el sur, este, norte y oeste; fila 4: cenital.
+// Cuatro azimuts porque la luz va horneada en la foto: con uno solo, al girar
+// el mapa el impostor enseñaba la cara en sombra con la luz de la cara al sol
+// (medido: salto de tono de 32 contra la geometría mirando desde el norte).
+export const AZIMUTS = 4;
+export const FILAS_ATLAS = AZIMUTS + 1;
+
+// Encuadre de la foto en unidades del modelo normalizado (utils/arbolesModelos.js:
+// copa de radio ~1 centrada en x=z=0, altura 0..1). Las ramas y los racimos de
+// borde pasan un poco del radio unidad; 1.25 los deja dentro sin desperdiciar
+// resolución.
+export const ANCHO_ENCUADRE = 1.25;
+export const BASE_ENCUADRE = -0.02;
+export const TECHO_ENCUADRE = 1.08;
+// Elevación de la foto lateral. A ras (0°) la copa sale de canto y el
+// impostor tapaba el 72 % de lo que tapa la geometría con la misma cámara
+// (medido en scripts/prueba-arboles-navegador.cjs): la cámara del mapa casi
+// nunca mira un árbol medio a ras, sino desde 20-40° con pitch 45-70.
+export const ELEVACION_LATERAL = (30 * Math.PI) / 180;
+// Límites verticales de la foto lateral, en unidades del modelo: la base baja
+// por la profundidad de la copa hacia la cámara, el techo sube por la del lado
+// contrario.
+const SEN_E = Math.sin(ELEVACION_LATERAL);
+const COS_E = Math.cos(ELEVACION_LATERAL);
+
+/** Celda de un modelo en el atlas: una columna por especie × variante. */
+export const columnaAtlas = (especie, variante, variantes) => especie * variantes + variante;
+
+/**
+ * Fotografía cada modelo en su celda del atlas, lateral y cenital.
+ *
+ * `modelos[e][v] = { follaje, ramas }` — geometrías, no mallas. Se renderiza con
+ * `renderer` sobre un render target nuevo y se devuelve su textura. Deja el
+ * renderer apuntando al framebuffer por defecto: quien llama restaura el suyo.
+ */
+export function hornearAtlas(renderer, material, luces, modelos, variantes) {
+    const columnas = modelos.length * variantes;
+    const rt = new THREE.WebGLRenderTarget(columnas * LADO_CELDA, FILAS_ATLAS * LADO_CELDA, {
+        // Los mips se generan UNA vez, en la última foto (ver abajo). Con `true`
+        // desde el principio three los generaba al crear el render target, sin
+        // contenido, y Firefox avisaba "generateMipmap: Tex image TEXTURE_2D
+        // level 0 is incurring lazy initialization" (log del usuario).
+        generateMipmaps: false,
+        minFilter: THREE.LinearMipmapLinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: true,
+    });
+    const escena = new THREE.Scene();
+    for (const luz of luces) escena.add(luz.clone());
+
+    // Cámara ortográfica elevada, desde el sur (como la del mapa sin girar),
+    // con el pie del árbol en v = 0 de la foto: así el impostor se clava en el
+    // suelo por el mismo punto que la geometría.
+    const laterales = [];
+    for (let k = 0; k < AZIMUTS; k++) {
+        const az = (k * 2 * Math.PI) / AZIMUTS; // 0 = cámara al sur (+z local)
+        const cam = new THREE.OrthographicCamera(-ANCHO_ENCUADRE, ANCHO_ENCUADRE,
+            TECHO_ENCUADRE * COS_E + ANCHO_ENCUADRE * SEN_E, BASE_ENCUADRE * COS_E - ANCHO_ENCUADRE * SEN_E, 0.1, 20);
+        cam.position.set(5 * COS_E * Math.sin(az), 5 * SEN_E, 5 * COS_E * Math.cos(az));
+        cam.lookAt(0, 0, 0);
+        laterales.push(cam);
+    }
+    const cenital = new THREE.OrthographicCamera(-ANCHO_ENCUADRE, ANCHO_ENCUADRE, ANCHO_ENCUADRE, -ANCHO_ENCUADRE, 0.1, 20);
+    cenital.position.set(0, 5, 0);
+    cenital.up.set(0, 0, -1); // norte arriba en la foto, como en el mapa sin girar
+    cenital.lookAt(0, 0, 0);
+
+    renderer.setRenderTarget(rt);
+    // Fondo con el tono medio de la copa y alfa 0: al promediar mips, el borde
+    // de la copa se mezcla con verde y no con negro (el halo oscuro típico).
+    //
+    // Con GL directo y no con `renderer.setClearColor`: three PREMULTIPLICA el
+    // color de limpieza por el alfa, así que con alfa 0 el fondo quedaba negro
+    // y los mips pequeños mezclaban la copa con negro. Medido antes de esto: a
+    // 800 m el impostor salía rgb(51,65,42) contra rgb(94,109,81) de la
+    // geometría con la misma cámara. El color va en lineal, que es lo que
+    // escribe el sombreado en un render target.
+    const gl = renderer.getContext();
+    const fondo = new THREE.Color(0x5a6b46); // sRGB → lineal al construir
+    rt.scissorTest = false;
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(fondo.r, fondo.g, fondo.b, 0);
+    gl.clearDepth(1);
+    gl.depthMask(true);
+    gl.colorMask(true, true, true, true);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    renderer.resetState();
+    renderer.setRenderTarget(rt);
+    rt.scissorTest = true;
+    for (let e = 0; e < modelos.length; e++) {
+        for (let v = 0; v < variantes; v++) {
+            const { follaje, ramas } = modelos[e][v];
+            const mallas = [new THREE.Mesh(follaje, material)];
+            if (ramas) mallas.push(new THREE.Mesh(ramas, material));
+            for (const m of mallas) escena.add(m);
+            const x = columnaAtlas(e, v, variantes) * LADO_CELDA;
+            [...laterales, cenital].forEach((camara, fila) => {
+                rt.viewport.set(x, fila * LADO_CELDA, LADO_CELDA, LADO_CELDA);
+                rt.scissor.set(x, fila * LADO_CELDA, LADO_CELDA, LADO_CELDA);
+                const ultima = e === modelos.length - 1 && v === variantes - 1 && fila === AZIMUTS;
+                rt.texture.generateMipmaps = ultima;
+                renderer.setRenderTarget(rt);
+                renderer.render(escena, camara);
+            });
+            for (const m of mallas) escena.remove(m);
+        }
+    }
+    renderer.setRenderTarget(null);
+    return rt;
+}
+
+/**
+ * Derecha y arriba de la PANTALLA, y el ojo, en el espacio local de la capa, a
+ * partir de la matriz combinada (proyección · vista · modelo) de este cuadro.
+ *
+ * Un desplazamiento que no cambie ni la `y` ni la `w` de recorte solo mueve en
+ * horizontal en pantalla: es perpendicular a las filas 1 y 3 de la matriz. Es
+ * exacto con cualquier proyección, incluida la descentrada que usa MapLibre
+ * con padding, y no hace falta separar vista de proyección.
+ *
+ * El ojo es el punto que la matriz manda a `w = 0` con `x = y = 0`: la columna
+ * 2 de la inversa.
+ */
+export function vectoresDeCamara(elementos, derecha, arriba, ojo) {
+    const e = elementos; // column-major
+    const f0 = new THREE.Vector3(e[0], e[4], e[8]);
+    const f1 = new THREE.Vector3(e[1], e[5], e[9]);
+    const f3 = new THREE.Vector3(e[3], e[7], e[11]);
+    derecha.crossVectors(f1, f3).normalize();
+    if (derecha.dot(f0) < 0) derecha.negate();
+    arriba.crossVectors(f3, f0).normalize();
+    if (arriba.dot(f1) < 0) arriba.negate();
+    const inv = new THREE.Matrix4().fromArray(e).invert().elements;
+    const w = inv[11];
+    if (Math.abs(w) > 1e-12) ojo.set(inv[8] / w, inv[9] / w, inv[10] / w);
+}
+
+const VERTEX = /* glsl */ `
+attribute vec3 aCentro;   // pie del árbol (x, suelo, z)
+attribute vec3 aTam;      // radio de copa, alto, giro
+attribute float aCelda;   // columna del atlas
+attribute vec3 aColor;    // tinte por árbol (el mismo que la geometría)
+uniform vec3 uDerecha;
+uniform vec3 uArriba;
+uniform vec3 uOjo;
+uniform vec2 uCeldas;
+varying vec2 vUvLat;
+varying vec2 vUvLat2;
+varying float vGiroMezcla;
+varying vec2 vUvCen;
+varying float vCenital;
+varying vec3 vColor;
+const float ANCHO = ${ANCHO_ENCUADRE.toFixed(4)};
+const float BASE = ${BASE_ENCUADRE.toFixed(4)};
+const float TECHO = ${TECHO_ENCUADRE.toFixed(4)};
+const float SEN_E = ${SEN_E.toFixed(6)};
+const float COS_E = ${COS_E.toFixed(6)};
+const float AZIMUTS = ${AZIMUTS.toFixed(1)};
+void main() {
+    vec3 medio = aCentro + vec3(0.0, aTam.y * 0.5, 0.0);
+    // Qué tan desde arriba lo ve la cámara: seno de la elevación. La foto
+    // lateral es de 30° (0.5); a partir de ~50° se va pasando a la cenital.
+    float cenital = smoothstep(0.75, 0.97, normalize(uOjo - medio).y);
+    vec2 q = position.xy + 0.5;
+    float ancho = 2.0 * ANCHO * aTam.x;
+    // Lateral: pivote en el pie, la foto va de su base a su techo a lo largo
+    // del "arriba" de pantalla (con el alto y el radio de ESTE árbol).
+    float vLat = mix(BASE * COS_E * aTam.y - ANCHO * SEN_E * aTam.x,
+                     TECHO * COS_E * aTam.y + ANCHO * SEN_E * aTam.x, q.y);
+    // Cenital: la copa vista desde arriba, a la altura de la copa.
+    float vCen = position.y * ancho;
+    vec3 p = aCentro + vec3(0.0, aTam.y * 0.7 * cenital, 0.0)
+        + uDerecha * (position.x * ancho) + uArriba * mix(vLat, vCen, cenital);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+
+    // Azimut de la cámara visto desde el árbol, en cuartos de vuelta: se
+    // mezclan las dos fotos laterales más cercanas. Sin giros ni espejos: la
+    // luz va horneada y girar la foto giraría también el lado del sol. La
+    // variedad la ponen especie, variante, tamaño y tinte.
+    vec3 d = uOjo - medio;
+    float f = mod(atan(d.x, d.z) / 6.2831853 * AZIMUTS + AZIMUTS, AZIMUTS);
+    float k0 = floor(f);
+    float k1 = mod(k0 + 1.0, AZIMUTS);
+    vGiroMezcla = smoothstep(0.3, 0.7, f - k0);
+    vUvLat = vec2((aCelda + q.x) / uCeldas.x, (k0 + q.y) / uCeldas.y);
+    vUvLat2 = vec2((aCelda + q.x) / uCeldas.x, (k1 + q.y) / uCeldas.y);
+    vUvCen = vec2((aCelda + q.x) / uCeldas.x, (AZIMUTS + q.y) / uCeldas.y);
+    vCenital = cenital;
+    vColor = aColor;
+}`;
+
+const FRAGMENT = /* glsl */ `
+uniform sampler2D uAtlas;
+uniform vec2 uTexeles;
+varying vec2 vUvLat;
+varying vec2 vUvLat2;
+varying float vGiroMezcla;
+varying vec2 vUvCen;
+varying float vCenital;
+varying vec3 vColor;
+float nivelMip(vec2 uv) {
+    vec2 p = uv * uTexeles;
+    vec2 dx = dFdx(p);
+    vec2 dy = dFdy(p);
+    return max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
+}
+void main() {
+    vec4 lat = mix(texture2D(uAtlas, vUvLat), texture2D(uAtlas, vUvLat2), vGiroMezcla);
+    vec4 t = mix(lat, texture2D(uAtlas, vUvCen), vCenital);
+    float alfa = t.a * (1.0 + nivelMip(vCenital < 0.5 ? vUvLat : vUvCen) * 0.5);
+    if (alfa < 0.5) discard;
+    gl_FragColor = vec4(t.rgb * vColor, 1.0);
+    #include <colorspace_fragment>
+}`;
+
+/** Material de los impostores. `atlas` se asigna al hornear. */
+export function materialImpostor(columnas) {
+    return new THREE.ShaderMaterial({
+        uniforms: {
+            uAtlas: { value: null },
+            uTexeles: { value: new THREE.Vector2(columnas * LADO_CELDA, FILAS_ATLAS * LADO_CELDA) },
+            uCeldas: { value: new THREE.Vector2(columnas, FILAS_ATLAS) },
+            uDerecha: { value: new THREE.Vector3(1, 0, 0) },
+            uArriba: { value: new THREE.Vector3(0, 0, -1) },
+            uOjo: { value: new THREE.Vector3(0, 1e6, 0) },
+        },
+        vertexShader: VERTEX,
+        fragmentShader: FRAGMENT,
+    });
+}
+
+/** Geometría instanciada con `reserva` plazas: un cuadrado de lado 1 centrado. */
+export function geometriaImpostor(reserva) {
+    const g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([
+        -0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0,
+    ], 3));
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    const instanciado = (n) => {
+        const a = new THREE.InstancedBufferAttribute(new Float32Array(reserva * n), n);
+        a.setUsage(THREE.DynamicDrawUsage);
+        return a;
+    };
+    g.setAttribute('aCentro', instanciado(3));
+    g.setAttribute('aTam', instanciado(3));
+    g.setAttribute('aCelda', instanciado(1));
+    g.setAttribute('aColor', instanciado(3));
+    g.instanceCount = 0;
+    return g;
+}

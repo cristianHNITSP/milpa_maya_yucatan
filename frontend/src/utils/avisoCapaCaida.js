@@ -16,6 +16,7 @@ import { avisoInfo } from './avisos';
 
 const NOMBRES_CAPA = {
     calles: 'Calles',
+    puentes3d: 'Puentes',
     agua: 'Agua',
     humedal: 'Humedales',
     oceano: 'Mar abierto',
@@ -23,6 +24,9 @@ const NOMBRES_CAPA = {
     poi: 'Puntos de interés',
     edificios: 'Edificios',
     dosel: 'Vegetación',
+    usosuelo: 'Uso de suelo',
+    historicos: 'Zonas arqueológicas',
+    infraestructura: 'Infraestructura',
 };
 
 function nombreDeArchivo(url) {
