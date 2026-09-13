@@ -16,8 +16,15 @@
 // backend (utils/parcelasGuardadas.js → /api/gis/parcelas). Este archivo se
 // queda solo con el mapeo de estado→color, que es configuración de la UI y
 // no un dato.
+// 'Calculado' y 'Recalculado' son el MISMO estado de fondo (`activo` en
+// `Parcela.estado_parcela`) — la diferencia es solo de palabra, según si
+// el proyecto se guardó una vez o más de una (ver
+// parcelasGuardadas.js::normalizar). "Dimensionado" confundía con
+// "dimensionar" = volver a trazar el terreno (ver el comentario largo en
+// MecateDetalleModal.jsx: "DIMENSIONAR y CALCULAR son cosas distintas").
 export const estadoProyectoColor = {
-    Dimensionado: 'success',
+    Calculado: 'success',
+    Recalculado: 'success',
     Revisión: 'warning',
     Borrador: 'medium',
 };

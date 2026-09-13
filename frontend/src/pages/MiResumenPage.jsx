@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
 import DatoProyecto from '../components/DatoProyecto';
 import { avisoOk, avisoError } from '../utils/avisos';
@@ -79,6 +79,7 @@ import { useEscenario } from '../context/EscenarioContext.jsx';
 import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
     recargarParcelasTrazadas, pedirAbrirDetalle, consumirSenalarProyecto,
+    consumirAbrirProyectos,
 } from '../utils/parcelasGuardadas';
 import {
     eliminarProyecto, obtenerProyectosEliminados, restaurarProyecto, eliminarProyectoPermanente,
@@ -103,7 +104,7 @@ import './MiResumenPage.css';
 // Color por estado de UN PROYECTO calculado (calculos.proyecto_dimensionamiento
 // .estado_proyecto: borrador/calculado/aprobado/instalado) — vocabulario
 // DISTINTO al de `estadoProyectoColor` (que es el de la PARCELA:
-// Borrador/Revisión/Dimensionado), así que no comparten mapa.
+// Borrador/Revisión/Calculado/Recalculado), así que no comparten mapa.
 const estadoProyectoDbColor = {
     borrador: 'medium',
     calculado: 'primary',
@@ -175,6 +176,23 @@ const MiResumenPage = () => {
     // regenera cuando cambian los precios del catálogo).
     const [documentos, setDocumentos] = useState([]);
     const [generando, setGenerando] = useState(null);
+    // Si el documento lleva el anexo con las fórmulas y sus valores
+    // sustituidos. Apagado por omisión: el agricultor que va a comprar una
+    // bomba no necesita ver Darcy-Weisbach, y el documento de siempre no
+    // cambia. Lo enciende quien tiene que REVISAR el cálculo — quien lo
+    // audita, quien lo defiende ante el CICY, quien busca por qué un
+    // número no cuadra.
+    //
+    // Antes había un checkbox suelto aquí mismo (`useState` local, sin
+    // guardarse en ningún lado). Reportado tal cual: "esto no va ahí en
+    // proyectos... va en el modal de calcular" — el checkbox se movió a
+    // MecateDetalleModal.jsx (donde de verdad se elige al calcular/guardar
+    // por primera vez) y quedó como preferencia PERSISTENTE del usuario
+    // (`perfil.incluir_detalle_calculo`, ver auth/models.py). Esta
+    // pantalla solo REGENERA el documento de un proyecto ya guardado, así
+    // que aquí simplemente se respeta esa misma preferencia — sin control
+    // propio, para no tener dos sitios que puedan decir cosas distintas.
+    const detalleTecnico = Boolean(perfil?.incluir_detalle_calculo);
     // El techo de espera del documento. Ver `generarDocumento`.
     const relojGenerandoRef = useRef(null);
     useEffect(() => () => clearTimeout(relojGenerandoRef.current), []);
@@ -227,6 +245,11 @@ const MiResumenPage = () => {
     // un `setState` dentro del efecto —el `set-state-in-effect` que el
     // linter señala— y un render de más para no cambiar nada en pantalla.
     const proyectoPedidoRef = useRef(null);
+    // Igual que `proyectoPedidoRef`, pero para "abre Proyectos" SIN uno en
+    // particular que señalar (ver `pedirAbrirProyectos` en
+    // utils/parcelasGuardadas.js) — el caso de un aviso de acción masiva
+    // bloqueada por VARIOS proyectos distintos.
+    const abrirProyectosPedidoRef = useRef(false);
     // Cuál está marcado AHORA. Se apaga solo: es una indicación, no un estado.
     const [proyectoSenalado, setProyectoSenalado] = useState(null);
     const relojSenalRef = useRef(null);
@@ -267,7 +290,18 @@ const MiResumenPage = () => {
         if (visible) {
             proyectoPedidoRef.current = consumirSenalarProyecto()
                 ?? proyectoPedidoRef.current;
+            abrirProyectosPedidoRef.current = consumirAbrirProyectos()
+                || abrirProyectosPedidoRef.current;
         }
+    }, [visible]);
+
+    // Sin proyecto que señalar: no hace falta esperar a que la lista
+    // termine de cargar para saber si "está" o no, así que este va APARTE
+    // del efecto de abajo y no espera a `cargandoProyectos`.
+    useEffect(() => {
+        if (!visible || !abrirProyectosPedidoRef.current) return;
+        abrirProyectosPedidoRef.current = false;
+        setSegmento('proyectos');
     }, [visible]);
 
     useEffect(() => {
@@ -580,7 +614,10 @@ const MiResumenPage = () => {
     const pedirDocumento = useCallback(async (proyecto, forzar) => {
         setGenerando(proyecto.id);
         try {
-            const r = await solicitarReporte(proyecto.id, { forzar });
+            const r = await solicitarReporte(proyecto.id, {
+                forzar,
+                tipo: detalleTecnico ? 'tecnico' : 'propuesta',
+            });
 
             // ── Puede que no se haya encolado NADA ──────────────────────
             //
@@ -637,7 +674,7 @@ const MiResumenPage = () => {
             avisoError(err, 'No se pudo pedir el documento.');
             return { error: true };
         }
-    }, [cargarDocumentos]);
+    }, [cargarDocumentos, detalleTecnico]);
 
     // Rehacerlo pase lo que pase. Ver el porqué en `generarDocumento`.
     const regenerarDocumento = useCallback(
@@ -840,7 +877,7 @@ const MiResumenPage = () => {
         (s, p) => s + (vistaDeProyectoRaw(p, vistaEscenario)?.costo_total_mxn || 0), 0,
     ), [proyectos, vistaEscenario]);
 
-    // Conteo por estado de PARCELA (Borrador/Revisión/Dimensionado/Inactivo)
+    // Conteo por estado de PARCELA (Borrador/Revisión/Calculado/Recalculado)
     // para la barra de progreso — mismo vocabulario que Mis Parcelas.
     const porEstado = useMemo(() => Object.keys(estadoProyectoColor)
         .map((estado) => ({ estado, cantidad: parcelas.filter((p) => p.estadoProyecto === estado).length }))
@@ -1073,7 +1110,12 @@ const MiResumenPage = () => {
             <IonToolbar>
                 <IonSegment
                     value={segmento}
-                    onIonChange={(e) => setSegmento(e.detail.value)}
+                    // Ver el porqué largo en AdminResumenPage.jsx (mismo patrón,
+                    // mismo `PanelDeSegmento` con `key={valor}`): el remonte del
+                    // contenido de la pestaña compite por el hilo principal con la
+                    // transición CSS del indicador de `ion-segment` justo cuando el
+                    // contenido nuevo hace trabajo sincrónico pesado.
+                    onIonChange={(e) => startTransition(() => setSegmento(e.detail.value))}
                 >
                     {SEGMENTOS.map((s) => (
                         <IonSegmentButton key={s.value} value={s.value}>
@@ -1083,8 +1125,20 @@ const MiResumenPage = () => {
                                 derecha es donde se busca un contador. */}
                             <span className="seg-icono">
                                 <IonIcon icon={s.icon} />
-                                {s.insignia > 0 && (
-                                    <span className="seg-insignia">{s.insignia}</span>
+                                {/* Montada SIEMPRE que la pestaña lleve insignia, nunca
+                                    condicionada al número — así el `:has(.seg-insignia)`
+                                    de index.css (que le quita el recorte a la toolbar)
+                                    queda resuelto desde el primer pintado, y no cambia el
+                                    contain/overflow justo cuando `totalAlertas` pasa de 0
+                                    a un valor real. Lo que sí varía con el dato es solo
+                                    el contenido/visibilidad, nunca la presencia. */}
+                                {s.insignia !== undefined && (
+                                    <span
+                                        className="seg-insignia"
+                                        style={{ visibility: s.insignia > 0 ? 'visible' : 'hidden' }}
+                                    >
+                                        {s.insignia > 0 ? s.insignia : 0}
+                                    </span>
                                 )}
                             </span>
                             <IonLabel>{s.label}</IonLabel>
