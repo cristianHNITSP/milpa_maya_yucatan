@@ -1,0 +1,47 @@
+/* El resto del banner es 100% las clases `aviso-ubicacion__*` (ver el
+   porqué en el propio AvisoMantenimientoProximo.jsx) — esto es lo único
+   que le hace falta aparte: el ícono de aviso, inline con el título, que
+   ningún otro banner de esta familia necesita (los demás lo llevan solo
+   en el pie, con su propia rejilla). */
+.aviso-mantenimiento-proximo .aviso-ubicacion__titulo ion-icon {
+    vertical-align: -0.15em;
+    margin-inline-end: 0.15rem;
+    color: var(--ion-color-warning-shade, var(--ion-color-warning));
+}
+
+/* Variante flotante (Mapa y cualquier otra página con `scrollY={false}`,
+   ver AppLayout.jsx) — ahí no hay scroll normal del que un banner en
+   flujo pueda "empujar" el resto: el mapa llena el content por su cuenta,
+   así que el banner de siempre terminaba flotando encima del mapa y de
+   sus propios controles (chips, "Marcar parcela"...) en vez de correr
+   con la página. Reportado con captura.
+
+   Mismo offset superior que ya usa el botón de buscar del mapa (ver
+   `top: calc(env(safe-area-inset-top...` en MapPage.css) — así, si
+   algún día coinciden en pantallas angostas, se leen como parte del
+   mismo renglón de controles, no como dos convenciones distintas. El
+   z-index es el más alto de todo el mapa (1500) más margen: tiene que
+   ganarle a CUALQUIER control flotante, avisando de algo más urgente que
+   cualquiera de ellos. */
+.aviso-mantenimiento-proximo--flotante {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2000;
+    width: min(92vw, 26rem);
+    /* Tarjeta de verdad, no una franja: aquí no hereda el ancho completo
+       del banner en flujo, así que necesita su propia elevación para
+       leerse como algo flotando sobre el mapa y no pegado a él. */
+    border-radius: var(--radius-sm, 8px);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+    overflow: hidden;
+}
+
+.aviso-mantenimiento-proximo--flotante .aviso-ubicacion__banner {
+    /* La versión en flujo usa un filo interior de 1px como única
+       separación (se apoya en estar pegada al borde del contenido); acá,
+       ya con sombra y esquinas propias, ese filo se veía como una línea
+       suelta sin nada de lo que separarse. */
+    box-shadow: none;
+}

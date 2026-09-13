@@ -445,7 +445,12 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                                 fill="clear"
                                                 onClick={() => {
                                                     onDidDismiss();
-                                                    router.push('/mis-parcelas');
+                                                    // La ruta real es '/Parcelas' (MainTabs.jsx) — '/mis-parcelas'
+                                                    // no existe y caía al Redirect de respaldo, así que este
+                                                    // botón nunca llevaba a ningún lado. Reportado como parte del
+                                                    // mismo bug de redirección; 'forward' es el patrón que ya usa
+                                                    // esta misma pantalla dos líneas más abajo.
+                                                    router.push('/Parcelas', 'forward');
                                                 }}
                                             >
                                                 Ver la parcela

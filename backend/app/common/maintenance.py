@@ -14,6 +14,16 @@ redis_client = redis.from_url(REDIS_URL, decode_responses=True)
 
 MAINTENANCE_KEY = "simdes:status:maintenance"
 
+# El mensaje, UNA sola vez. Lo dicen dos sitios —el 503 del decorador y el
+# endpoint de estado que consulta el frontend al arrancar— y si se
+# separaran, la app enseñaría un texto distinto según por dónde se enterara
+# de lo mismo.
+MENSAJE_MANTENIMIENTO = (
+    "El sistema se encuentra realizando una actualización climática "
+    "mensual. Por favor, intente de nuevo en unos minutos "
+    "(tiempo estimado: 10 min)."
+)
+
 def set_maintenance_mode(active: bool):
     """Activa o desactiva el modo mantenimiento en Redis."""
     redis_client.set(MAINTENANCE_KEY, "true" if active else "false")
@@ -33,9 +43,31 @@ def check_maintenance(f):
         if is_maintenance_mode():
             return jsonify({
                 "status": "maintenance",
-                "message": "El sistema se encuentra realizando una actualización climática mensual. "
-                           "Por favor, intente de nuevo en unos minutos (tiempo estimado: 10 min).",
+                "message": MENSAJE_MANTENIMIENTO,
                 "code": 503
             }), 503
         return f(*args, **kwargs)
     return decorated_function
+
+
+def estado_mantenimiento() -> dict:
+    """El estado, para que el frontend pueda PREGUNTARLO en vez de chocarse.
+
+    ── Por qué hace falta un endpoint aparte ───────────────────────────
+
+    Hasta aquí, la única forma de que la aplicación supiera que hay
+    mantenimiento era pedir una ruta protegida y recibir un 503. Eso llega
+    DESPUÉS del primer pintado: la app se dibujaba entera y, cuando volvía
+    la respuesta, la tapaba la pantalla de mantenimiento. Con red lenta esa
+    ventana no es un parpadeo — da tiempo de sobra a empezar algo que va a
+    fallar.
+
+    Se contesta desde Redis y nada más: sin base de datos, sin sesión y sin
+    permisos, para que la app pueda esperarlo antes de pintar sin pagar una
+    consulta de verdad.
+    """
+    activo = is_maintenance_mode()
+    return {
+        "mantenimiento": activo,
+        "mensaje": MENSAJE_MANTENIMIENTO if activo else None,
+    }
