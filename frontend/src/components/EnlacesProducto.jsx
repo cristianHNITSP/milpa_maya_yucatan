@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { IonButton, IonIcon, IonNote, IonSpinner, useIonAlert } from '@ionic/react';
 import {
@@ -9,9 +9,12 @@ import {
 import {
     listarEnlaces, crearEnlace, actualizarEnlace, eliminarEnlace,
     restaurarEnlace, eliminarEnlacePermanente, historialEnlaces,
+    candidatosPendientesDeProducto,
 } from '../utils/catalogoAdmin';
 import './EnlacesProducto.css';
 import { confirmarDescarte } from '../utils/confirmarDescarte';
+import TablaComparativaCandidatos from './TablaComparativaCandidatos';
+import { RECURSOS_CATALOGO } from '../pages/data/catalogoCampos.data';
 
 const pesos = (n) => `$${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 2 })}`;
 
@@ -61,6 +64,36 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
     // alguien la abre — son datos que la mayoría de las veces nadie mira.
     const [eliminados, setEliminados] = useState(null);
     const [historial, setHistorial] = useState(null);
+
+    // ── Hallazgos de "Buscar más tiendas", pendientes de revisión ───────
+    //
+    // A diferencia de Eliminados/Historial (que se piden solo al abrirlos),
+    // esto se carga EN CUANTO se abre el panel de tiendas: es justo lo que
+    // "Buscar más tiendas" dejó pendiente para ESTE producto, y esconderlo
+    // detrás de otro botón más sería el mismo problema que se está
+    // arreglando —una cosa relacionada, un clic de más para verla—.
+    //
+    // Reportado tal cual: "no quiero que se vaya a candidato, candidato es
+    // otra cosa, no tienen nada que ver con eso". Antes de esto, revisar un
+    // hallazgo de un producto YA en el catálogo obligaba a ir a la pestaña
+    // Candidatos (que es para productos NUEVOS sin descubrir todavía) y
+    // encontrarlo ahí, mezclado con los que sí lo son.
+    const [candidatosPendientes, setCandidatosPendientes] = useState(null);
+    // La tabla comparativa arranca abierta (es justo lo que "Buscar más
+    // tiendas" dejó pendiente), pero se puede cerrar como cualquier panel —
+    // reportado: "no puede cerrarse".
+    const [revisionAbierta, setRevisionAbierta] = useState(true);
+
+    const cargarCandidatosPendientes = () => {
+        candidatosPendientesDeProducto(recurso, producto.id)
+            .then(setCandidatosPendientes)
+            .catch(() => setCandidatosPendientes([]));
+    };
+
+    useEffect(() => {
+        cargarCandidatosPendientes();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [recurso, producto.id]);
 
     const recargar = async () => {
         setCargando(true);
@@ -324,6 +357,38 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                     {historial ? 'Ocultar historial' : 'Historial'}
                 </IonButton>
             </div>
+
+            {/* Siempre visible en cuanto hay algo, no detrás de un tercer
+                botón de "abrir": es justo lo que "Buscar más tiendas" dejó
+                pendiente para ESTE producto, y esconderlo sería el mismo
+                problema que esta sección existe para arreglar.
+
+                La tabla comparativa reemplaza el "Revisar y aprobar" de uno
+                en uno — pedido explícito: "el sistema estaba muy
+                incompleto... una tabla comparativa para decir qué quiero
+                usar de cada tienda que se encontró, aparte de qué tiendas
+                sí saldrá". Ver TablaComparativaCandidatos.jsx. */}
+            {candidatosPendientes?.length > 0 && (
+                <div className="enlaces__panel enlaces__panel--revision">
+                    <button
+                        type="button"
+                        className="enlaces__panel-titulo enlaces__panel-titulo--boton"
+                        onClick={() => setRevisionAbierta((v) => !v)}
+                        aria-expanded={revisionAbierta}
+                    >
+                        Por revisar ({candidatosPendientes.length})
+                    </button>
+                    <TablaComparativaCandidatos
+                        producto={producto}
+                        candidatos={candidatosPendientes}
+                        tipoProducto={RECURSOS_CATALOGO[recurso].tipoProducto}
+                        campos={RECURSOS_CATALOGO[recurso].campos}
+                        abierto={revisionAbierta}
+                        onCerrar={() => setRevisionAbierta(false)}
+                        onGuardado={() => { cargarCandidatosPendientes(); recargar(); }}
+                    />
+                </div>
+            )}
 
             {eliminados && (
                 <div className="enlaces__panel">
@@ -607,6 +672,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                     </div>
                 </div>
             )}
+
         </div>
     );
 };

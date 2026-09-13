@@ -344,6 +344,27 @@
     margin-bottom: 8px;
 }
 
+/* Título como botón para plegar/desplegar la tabla comparativa — mismo
+   aspecto que el <span>, sin el cromo del <button>. */
+.enlaces__panel-titulo--boton {
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+}
+
+/* La sección "Por revisar" no lleva la caja redondeada de .enlaces__panel:
+   su hijo (TablaComparativaCandidatos → .panel-edicion__cuerpo) ya trae su
+   propia superficie hundida, cuadrada y cosida a la fila. Reportado:
+   "esquina muy redondeada". */
+.enlaces__panel--revision {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+}
+
 .enlaces__fila-baja {
     display: flex;
     align-items: center;
