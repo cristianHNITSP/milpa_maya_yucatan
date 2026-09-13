@@ -52,7 +52,16 @@ const escalar = (bajo, alto) => Math.round(bajo + (alto - bajo) * CAPACIDAD);
  * principal (React, MapLibre, las tres capas de Three.js) también necesita el
  * suyo.
  */
-export const WORKERS = Math.max(2, Math.min(NUCLEOS - 1, escalar(2, 6)));
+//
+// Con techo en la MITAD de los hilos, no en todos menos uno. En el log del
+// usuario (8 hilos, pool de 6 que crecía a 7) el mapa caía a 6-7 fps mientras
+// llegaban chunks: además de estos workers corren los de MapLibre (teselas
+// vectoriales y terreno), el hilo principal y el proceso de GPU — con 7 de 8
+// hilos ocupados por los árboles, el cuadro esperaba turno de CPU. Desde que
+// el worker lee el dosel crudo con caché de ancestros, un chunk cuesta del
+// orden de 2-20 ms y la mitad de los hilos sobra.
+const MITAD_HILOS = Math.max(2, Math.floor(NUCLEOS / 2));
+export const WORKERS = Math.max(2, Math.min(MITAD_HILOS - 1, escalar(2, 4)));
 
 /**
  * Hasta dónde puede CRECER el pool bajo ráfaga sostenida. `WORKERS` es el
@@ -71,7 +80,7 @@ export const WORKERS = Math.max(2, Math.min(NUCLEOS - 1, escalar(2, 6)));
  * fijo. No hace falta un caso especial para eso — sería una segunda regla
  * diciendo lo mismo, y de las dos solo una se acordaría de actualizarse.
  */
-export const WORKERS_TOPE = Math.max(WORKERS, escalar(WORKERS, Math.min(8, NUCLEOS - 1)));
+export const WORKERS_TOPE = Math.max(WORKERS, escalar(WORKERS, Math.min(6, MITAD_HILOS)));
 
 /**
  * Trabajos EN VUELO a la vez. Es la contrapresión: cuántas peticiones nuevas
@@ -109,7 +118,13 @@ export const CHUNKS_A_LA_VEZ = escalar(16, 64);
 // cuánta RAM se permite en total según el aparato, y de ahí salen los topes.
 
 /** RAM total que el motor de árboles se permite retener en cachés. */
-export const PRESUPUESTO_RAM_MB = escalar(48, 220);
+// Bajado de 48-220 a 32-96 MB cuando recalcular dejó de ser caro. Los topes
+// se pusieron cuando un chunk tardaba 5-8 s en llegar (superficie de dosel por
+// la cola compartida): valía la pena guardar 395 000 árboles para no repetir.
+// Con el dosel crudo un chunk cuesta 20-100 ms (medido en la cadena completa),
+// y el pulso del usuario mostraba las cachés siempre topadas — "no se libera".
+// 96 MB guardan 2-4 vistas enteras; lo demás se suelta por LRU.
+export const PRESUPUESTO_RAM_MB = escalar(32, 96);
 
 // Bytes de una superficie de dosel: Float32Array de 256×256.
 const BYTES_SUPERFICIE = 256 * 256 * 4;

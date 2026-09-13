@@ -70,6 +70,10 @@ const SAL = { jx: 1, jy: 2, rango: 3, altura: 4, copa: 5, especie: 6, emergente:
 // Nivel de las celdas globales: las de la tesela z21, ~18 m a la latitud de
 // Yucatán. FIJO, independiente del nivel del chunk (ver `muestrearChunk`).
 export const NIVEL_CELDA_GLOBAL = 21;
+// Umbral de ÁRBOL dentro del manglar (ver `minimoArbol` en muestrearChunk).
+export const ALTURA_MINIMA_MANGLAR = 1.2;
+// Nivel de chunk desde el que se muestrea vegetación baja (ver muestrearBaja).
+export const NIVEL_MIN_BAJA = 16;
 // Árboles candidatos por celda: hasta 16 en 320 m² son ~500 por hectárea, muy
 // por encima de lo que el presupuesto de dibujo pide en cualquier zoom.
 export const CANDIDATOS_POR_CELDA = 16;
@@ -106,33 +110,72 @@ export function alturaMaximaRegional(lat) {
     return H_MAX_BAJA + (H_MAX_MEDIANA - H_MAX_BAJA) * t;
 }
 
-// ── Especies ────────────────────────────────────────────────────────────
+// ── Especies, por COMUNIDAD ──────────────────────────────────────────────
 //
-// Proporciones aproximadas del estrato arbóreo visible, con los emblemáticos
-// que describió el usuario. `grupo` agrupa las que crecen juntas: el chaká y el
-// chechén "casi siempre crecen juntos", así que comparten el mismo campo de
-// parches y no se reparten al azar árbol a árbol.
+// Tres comunidades con su propio reparto, y la que toca la decide el uso de
+// suelo de WorldCover bajo cada árbol (utils/usoSueloClases.js):
 //
-// El índice es el que la capa usa para elegir geometría (arbolesCapa3d.js).
+//   · SELVA baja/mediana subcaducifolia: la de siempre, más el álamo (Ficus
+//     cotinifolia, el que abraza las rocas y baja por los cenotes) y el
+//     flamboyán (Delonix regia, introducido pero abundante — sobre todo junto a
+//     pueblos y cultivos, ver `especieEn`).
+//   · MANGLAR (clase 95, y la ciénaga arbolada 90): mangle rojo, negro y
+//     blanco, y botoncillo. Zonación de la costa hacia tierra: el rojo en el
+//     borde del agua, el negro detrás, el blanco y el botoncillo tierra
+//     adentro — `grupo` reparte los parches en ese orden.
+//   · BAJA (sin dosel): arbusto, zacate en macollos, henequén y sibal de
+//     ciénaga, según la clase (ver BAJA_POR_CLASE).
+//
+// `grupo` agrupa las que crecen juntas (chaká y chechén "casi siempre crecen
+// juntos"). `forma` es la geometría que construye utils/arbolesModelos.js; el
+// índice es el mismo en PERFILES de ese archivo.
 export const ESPECIES = [
-    { nombre: 'chaká', proporcion: 0.30, grupo: 0 },     // Bursera simaruba
-    { nombre: 'chechén', proporcion: 0.22, grupo: 0 },   // Metopium brownei
-    { nombre: 'jabín', proporcion: 0.20, grupo: 1 },     // Piscidia piscipula
-    { nombre: 'ramón', proporcion: 0.18, grupo: 2 },     // Brosimum alicastrum (perennifolio)
-    { nombre: 'ceiba', proporcion: 0.10, grupo: 3 },     // Ceiba pentandra
+    { nombre: 'chaká', cientifico: 'Bursera simaruba', comunidad: 'selva', forma: 'arbol', proporcion: 0.28, grupo: 0 },
+    { nombre: 'chechén', cientifico: 'Metopium brownei', comunidad: 'selva', forma: 'arbol', proporcion: 0.21, grupo: 0 },
+    { nombre: 'jabín', cientifico: 'Piscidia piscipula', comunidad: 'selva', forma: 'arbol', proporcion: 0.19, grupo: 1 },
+    { nombre: 'ramón', cientifico: 'Brosimum alicastrum', comunidad: 'selva', forma: 'arbol', proporcion: 0.17, grupo: 2 },
+    { nombre: 'ceiba', cientifico: 'Ceiba pentandra', comunidad: 'selva', forma: 'arbol', proporcion: 0.09, grupo: 3 },
+    { nombre: 'álamo', cientifico: 'Ficus cotinifolia', comunidad: 'selva', forma: 'arbol', proporcion: 0.03, grupo: 2 },
+    { nombre: 'flamboyán', cientifico: 'Delonix regia', comunidad: 'selva', forma: 'arbol', proporcion: 0.03, grupo: 3 },
+    { nombre: 'mangle rojo', cientifico: 'Rhizophora mangle', comunidad: 'manglar', forma: 'mangle', proporcion: 0.40, grupo: 0, altoMax: 9 },
+    { nombre: 'mangle negro', cientifico: 'Avicennia germinans', comunidad: 'manglar', forma: 'mangle', proporcion: 0.35, grupo: 1, altoMax: 8 },
+    { nombre: 'mangle blanco', cientifico: 'Laguncularia racemosa', comunidad: 'manglar', forma: 'mangle', proporcion: 0.17, grupo: 2, altoMax: 7 },
+    { nombre: 'botoncillo', cientifico: 'Conocarpus erectus', comunidad: 'manglar', forma: 'arbusto', proporcion: 0.08, grupo: 3, altoMax: 4, alto: [1.5, 4], ancho: [0.55, 0.75] },
+    { nombre: 'tsiuché', cientifico: 'Pithecellobium keyense', comunidad: 'baja', forma: 'arbusto', alto: [1.2, 3], ancho: [0.55, 0.75] },
+    { nombre: 'zacate', cientifico: 'Megathyrsus maximus', comunidad: 'baja', forma: 'zacate', alto: [0.5, 1.1], ancho: [0.6, 0.8] },
+    { nombre: 'henequén', cientifico: 'Agave fourcroydes', comunidad: 'baja', forma: 'agave', alto: [1.1, 1.6], ancho: [0.8, 0.95] },
+    { nombre: 'sibal', cientifico: 'Cladium jamaicense', comunidad: 'baja', forma: 'mata', alto: [0.7, 1.6], ancho: [0.5, 0.7] },
 ];
+export const INDICE_ESPECIE = Object.fromEntries(ESPECIES.map((e, i) => [e.nombre, i]));
+const indicesDe = (comunidad) => ESPECIES.map((e, i) => (e.comunidad === comunidad ? i : -1)).filter((i) => i >= 0);
+export const POOL_SELVA = indicesDe('selva');
+export const POOL_MANGLAR = indicesDe('manglar');
+
+// Clases WorldCover (ver utils/usoSueloClases.js).
+export const CLASE = { ARBOLADO: 10, MATORRAL: 20, PASTIZAL: 30, CULTIVO: 40, CONSTRUIDO: 50, DESNUDO: 60, AGUA: 80, CIENAGA: 90, MANGLAR: 95 };
+
+// Qué vegetación BAJA crece donde no hay dosel, por clase. Cantidades
+// relativas: el sorteo por individuo elige dentro de la clase.
+export const BAJA_POR_CLASE = {
+    [CLASE.ARBOLADO]: [['tsiuché', 0.75], ['zacate', 0.25]],
+    [CLASE.MATORRAL]: [['tsiuché', 0.62], ['zacate', 0.30], ['henequén', 0.08]],
+    [CLASE.PASTIZAL]: [['zacate', 0.85], ['tsiuché', 0.15]],
+    // El cultivo de hoy es sobre todo milpa y potrero; el henequén queda en
+    // parcelas (en hileras, ver `plantaDeHilera`).
+    [CLASE.CULTIVO]: [['zacate', 0.52], ['henequén', 0.30], ['tsiuché', 0.18]],
+    [CLASE.DESNUDO]: [['zacate', 0.5], ['tsiuché', 0.3], ['henequén', 0.2]],
+    [CLASE.CIENAGA]: [['sibal', 0.8], ['botoncillo', 0.2]],
+    [CLASE.MANGLAR]: [['sibal', 0.45], ['botoncillo', 0.55]],
+};
 
 // Tamaño de los parches de especie, en metros. Un parche de monte dominado por
 // chaká/chechén mide del orden de una hectárea.
 const LADO_PARCHE_M = 90;
 
 /**
- * Índice de especie para un punto del mundo. Un campo de parches suave (ruido
- * de valor sobre una rejilla GLOBAL de LADO_PARCHE_M) decide el grupo
- * dominante, y un sorteo por individuo decide dentro del grupo. Así hay
- * manchas reconocibles —como en el monte— sin ser uniformes.
- *
- * Global y no por tesela: el parche no puede cortarse en la costura.
+ * Campo de parches suave (ruido de valor sobre una rejilla GLOBAL de
+ * LADO_PARCHE_M) que decide el grupo dominante; un sorteo por individuo decide
+ * dentro. Global y no por tesela: el parche no puede cortarse en la costura.
  */
 function campoParches(mx, my, metrosPorUnidad) {
     const escala = metrosPorUnidad / LADO_PARCHE_M;
@@ -155,47 +198,60 @@ function campoParches(mx, my, metrosPorUnidad) {
 }
 
 // El campo sesga las proporciones de forma EXPONENCIAL: donde vale alto
-// dominan los grupos bajos (chaká/chechén), donde vale bajo los altos. Con el
-// sesgo lineal de antes la probabilidad local de chaká/chechén solo iba de
-// ~0.3 a ~0.75 y, medido por vecino más cercano, el agrupamiento quedaba en
-// 57 % frente a 54 % al azar: no se leía como "casi siempre crecen juntos".
+// dominan los grupos bajos, donde vale bajo los altos. Con sesgo lineal el
+// agrupamiento medido por vecino más cercano quedaba en 57 % frente a 54 % al
+// azar: no se leía como "casi siempre crecen juntos".
 const CONTRASTE_PARCHE = 3.2;
 const sesgoCrudo = (c, e) => ESPECIES[e].proporcion * Math.exp(CONTRASTE_PARCHE * (c - 0.5) * (1.5 - ESPECIES[e].grupo));
 
 // El contraste exponencial, al normalizar punto a punto, infla a las especies
 // minoritarias donde dominan (la ceiba salía al 24 % en vez del 10 %). Se
-// corrige con un factor por especie calibrado UNA vez, sobre el propio campo
-// muestreado en miles de puntos del mundo, para que la esperanza global vuelva
-// a las proporciones de ESPECIES.
-const CORRECCION_ESPECIE = (() => {
+// corrige con un factor por especie calibrado UNA vez por comunidad, sobre el
+// propio campo muestreado en miles de puntos, para que la esperanza global
+// vuelva a las proporciones de ESPECIES.
+function calibrar(pool) {
     const muestras = [];
-    for (let k = 0; k < 6000; k++) {
+    for (let k = 0; k < 4000; k++) {
         muestras.push(campoParches(hash01(k, 1, 91), hash01(k, 2, 92), 40_075_016.686 * 0.93));
     }
-    const f = ESPECIES.map(() => 1);
-    for (let it = 0; it < 60; it++) {
-        const media = ESPECIES.map(() => 0);
+    const f = pool.map(() => 1);
+    for (let it = 0; it < 50; it++) {
+        const media = pool.map(() => 0);
         for (const c of muestras) {
-            const w = ESPECIES.map((_, e) => sesgoCrudo(c, e) * f[e]);
+            const w = pool.map((e, j) => sesgoCrudo(c, e) * f[j]);
             const tot = w.reduce((a, b) => a + b, 0);
-            for (let e = 0; e < ESPECIES.length; e++) media[e] += w[e] / tot / muestras.length;
+            for (let j = 0; j < pool.length; j++) media[j] += w[j] / tot / muestras.length;
         }
-        for (let e = 0; e < ESPECIES.length; e++) f[e] *= ESPECIES[e].proporcion / media[e];
+        for (let j = 0; j < pool.length; j++) f[j] *= ESPECIES[pool[j]].proporcion / media[j];
     }
     return f;
-})();
+}
+const CORRECCION = { selva: calibrar(POOL_SELVA), manglar: calibrar(POOL_MANGLAR) };
 
-export function especieEn(mx, my, metrosPorUnidad, rIndividuo) {
+// El flamboyán es ornamental: junto a pueblos, calles y cultivos es de los
+// árboles más comunes; en el monte cerrado, raro.
+const FACTOR_FLAMBOYAN_POBLADO = 8;
+
+/**
+ * Índice de especie ARBÓREA para un punto del mundo, según su clase de uso de
+ * suelo (manglar y ciénaga arbolada → comunidad de manglar; el resto, selva).
+ */
+export function especieEn(mx, my, metrosPorUnidad, rIndividuo, clase = 0) {
+    const manglar = clase === CLASE.MANGLAR || clase === CLASE.CIENAGA;
+    const pool = manglar ? POOL_MANGLAR : POOL_SELVA;
+    const corr = manglar ? CORRECCION.manglar : CORRECCION.selva;
     const c = campoParches(mx, my, metrosPorUnidad);
-    const pesos = ESPECIES.map((_, e) => sesgoCrudo(c, e) * CORRECCION_ESPECIE[e]);
+    const poblado = clase === CLASE.CULTIVO || clase === CLASE.CONSTRUIDO;
+    const pesos = pool.map((e, j) => sesgoCrudo(c, e) * corr[j]
+        * (poblado && e === INDICE_ESPECIE['flamboyán'] ? FACTOR_FLAMBOYAN_POBLADO : 1));
     const total = pesos.reduce((a, b) => a + b, 0);
     const r = rIndividuo * total;
     let acumulado = 0;
     for (let i = 0; i < pesos.length; i++) {
         acumulado += pesos[i];
-        if (r < acumulado) return i;
+        if (r < acumulado) return pool[i];
     }
-    return pesos.length - 1;
+    return pool[pool.length - 1];
 }
 
 // ── Alometría de copa ───────────────────────────────────────────────────
@@ -254,9 +310,11 @@ const FRACCION_VECINO = 1.6;
  * @param {number} p.cupo          máximo de árboles a devolver
  * @param {{alturas: Float32Array, ancho: number, alto: number}} p.sup
  *        alturas de dosel (m) de la tesela, fila 0 = norte
+ * @param {{clases: Uint8Array, ancho: number, alto: number}} [p.clases]
+ *        clase WorldCover por píxel (utils/usoSueloClases.js); sin ella, selva
  * @returns {Array<{lng, lat, radio, alto, densidad, fundidos, especie, forma}>}
  */
-export function muestrearChunk({ z, x, y, cupo, sup }) {
+export function muestrearChunk({ z, x, y, cupo, cupoBaja = cupo, sup, clases = null }) {
     if (!sup || !(cupo > 0) || z > NIVEL_CELDA_GLOBAL) return [];
     const { alturas, ancho, alto } = sup;
     const [, latA] = esquinaTile(x, y, z);
@@ -264,6 +322,17 @@ export function muestrearChunk({ z, x, y, cupo, sup }) {
     const latMedia = (latA + latB) / 2;
     const metrosTesela = (40_075_016.686 * Math.cos((latMedia * Math.PI) / 180)) / 2 ** z;
     const hMaxRegional = alturaMaximaRegional(latMedia);
+    // Clase de uso de suelo en una posición de la tesela (0 = sin dato).
+    const claseEn = (u, v) => {
+        if (!clases) return 0;
+        const cx = Math.min(clases.ancho - 1, (u * clases.ancho) | 0);
+        const cy = Math.min(clases.alto - 1, (v * clases.alto) | 0);
+        return clases.clases[cy * clases.ancho + cx];
+    };
+    // Altura mínima para ser ÁRBOL. El manglar de la costa norte es en buena
+    // parte chaparro (1-3 m): con el umbral de la selva (ALTURA_MINIMA) casi
+    // todo el manglar quedaba como vegetación baja y "no se ven mangles".
+    const minimoArbol = (u, v) => (claseEn(u, v) === CLASE.MANGLAR ? ALTURA_MINIMA_MANGLAR : ALTURA_MINIMA);
 
     // ── Celdas GLOBALES de nivel fijo, no del nivel del chunk ──────────
     //
@@ -293,13 +362,24 @@ export function muestrearChunk({ z, x, y, cupo, sup }) {
     for (let sy = 0; sy < alto; sy++) {
         const by = ((sy * REJ) / alto) | 0;
         for (let sx = 0; sx < ancho; sx++) {
-            if (alturas[sy * ancho + sx] >= ALTURA_MINIMA) {
+            if (alturas[sy * ancho + sx] >= minimoArbol((sx + 0.5) / ancho, (sy + 0.5) / alto)) {
                 conDoselPx++;
                 coberturaBloque[by * REJ + (((sx * REJ) / ancho) | 0)] += 1;
             }
         }
     }
-    if (conDoselPx === 0) return [];
+    // Sin dosel no hay árboles, pero puede haber vegetación baja (un pastizal o
+    // una ciénaga abierta completos): antes esto salía con [] y esas teselas
+    // nunca tenían zacate ni sibal.
+    if (conDoselPx === 0) {
+        return clases && z >= NIVEL_MIN_BAJA && cupoBaja > 0
+            ? muestrearBaja({
+                cupo: cupoBaja, alturas, ancho, alto, celdasLado: 2 ** (NIVEL_CELDA_GLOBAL - z),
+                gx0: x * 2 ** (NIVEL_CELDA_GLOBAL - z), gy0: y * 2 ** (NIVEL_CELDA_GLOBAL - z),
+                nGlobal: 2 ** NIVEL_CELDA_GLOBAL, metrosTesela, claseEn, arboles: [], tesela: { z, x, y }, minimoArbol,
+            })
+            : [];
+    }
     const pxPorBloque = (ancho / REJ) * (alto / REJ);
     for (let k = 0; k < coberturaBloque.length; k++) coberturaBloque[k] /= pxPorBloque;
     const coberturaTotal = conDoselPx / (ancho * alto);
@@ -317,8 +397,18 @@ export function muestrearChunk({ z, x, y, cupo, sup }) {
     // Altura y copa propia de un candidato: salen de su dosel y de sus hashes,
     // no del cupo, así que son las mismas en cualquier llamada.
     const rasgos = (c) => {
-        const emergente = c.h >= 0.7 * hMaxRegional && hash01(c.gx, c.gy, SAL.emergente * 64 + c.k) < P_EMERGENTE;
-        const techo = emergente ? H_EMERGENTE : hMaxRegional;
+        // La especie va PRIMERO: decide el techo (un mangle no pasa de 9 m
+        // aunque el píxel de dosel diga otra cosa).
+        c.clase = claseEn(c.u, c.v);
+        const fx = (c.gx + c.fu) / nGlobal;
+        const fy = (c.gy + c.fv) / nGlobal;
+        const lat = (Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180) / Math.PI;
+        const manglar = c.clase === CLASE.MANGLAR || c.clase === CLASE.CIENAGA;
+        const emergente = !manglar && c.h >= 0.7 * hMaxRegional
+            && hash01(c.gx, c.gy, SAL.emergente * 64 + c.k) < P_EMERGENTE;
+        c.especie = emergente ? INDICE_ESPECIE.ceiba : especieEn(fx, fy,
+            40_075_016.686 * Math.cos((lat * Math.PI) / 180), hash01(c.gx, c.gy, (SAL.especie + 10) * 64 + c.k), c.clase);
+        const techo = emergente ? H_EMERGENTE : Math.min(hMaxRegional, ESPECIES[c.especie].altoMax ?? Infinity);
         c.emergente = emergente;
         c.altoArbol = Math.min(techo, c.h * (0.78 + 0.44 * hash01(c.gx, c.gy, SAL.altura * 64 + c.k))
             * (emergente ? 1.6 : 1));
@@ -347,7 +437,7 @@ export function muestrearChunk({ z, x, y, cupo, sup }) {
                     const sx = Math.min(ancho - 1, (u * ancho) | 0);
                     const sy = Math.min(alto - 1, (v * alto) | 0);
                     const h = alturas[sy * ancho + sx];
-                    if (!(h >= ALTURA_MINIMA)) continue;
+                    if (!(h >= minimoArbol(u, v))) continue;
                     cand.push({ gx, gy, k, fu, fv, u, v, h, rango: r });
                 }
             }
@@ -438,7 +528,7 @@ export function muestrearChunk({ z, x, y, cupo, sup }) {
         const c = elegidos[k];
         // Altura (la del dato, con variación por individuo y acotada por la
         // mecánica regional) y copa propia: ya calculadas en `rasgos`.
-        const { emergente, altoArbol, propio } = c;
+        const { altoArbol, propio } = c;
         const cobertura = coberturaEn(c.u, c.v);
         // Inflado hacia el radio representado, en proporción a lo cerrado que
         // está el dosel alrededor. Con monte abierto, copa propia. Y nunca
@@ -456,7 +546,6 @@ export function muestrearChunk({ z, x, y, cupo, sup }) {
         const fy = (c.gy + c.fv) / nGlobal;
         const lng = fx * 360 - 180;
         const lat = (Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180) / Math.PI;
-        const metrosPorUnidad = 40_075_016.686 * Math.cos((lat * Math.PI) / 180);
         salida[k] = {
             lng,
             lat,
@@ -467,10 +556,259 @@ export function muestrearChunk({ z, x, y, cupo, sup }) {
             // capa que es una MASA (ver arbolesCapa3d.js) solo cuando de
             // verdad se infló la copa por encima de la propia.
             fundidos: radio > propio * 1.35 ? Math.round(individuosPorArbol) : 1,
-            especie: emergente ? 4 : especieEn(fx, fy, metrosPorUnidad, hash01(c.gx, c.gy, (SAL.especie + 10) * 64 + c.k)),
+            especie: c.especie,
             // Semilla de forma por individuo, estable y global.
             forma: hash01(c.gx, c.gy, SAL.forma * 64 + c.k),
         };
     }
+    if (clases && z >= NIVEL_MIN_BAJA && cupoBaja > 0) {
+        const baja = muestrearBaja({
+            cupo: cupoBaja, alturas, ancho, alto, celdasLado, gx0, gy0, nGlobal, metrosTesela, claseEn, arboles: elegidos,
+            tesela: { z, x, y }, minimoArbol,
+        });
+        for (const b of baja) salida.push(b);
+    }
     return salida;
+}
+
+// ── Vegetación BAJA: arbustos, zacate, henequén, sibal ───────────────────
+//
+// Pedido: "poner algo de arbustos y plantas coloquiales yucatecas, un poco de
+// orbustos o sacate", y la vegetación de la ciénaga. Crece donde NO hay dosel
+// (el suelo de laja entre el monte, la sabana, el cultivo, la ciénaga), con la
+// especie que manda la clase de uso de suelo (BAJA_POR_CLASE) y el patrón
+// espacial de cada una:
+//
+//   · ZACATE en macollos siguiendo un patrón de TURING (reacción-difusión de
+//     Gray-Scott): en suelo pobre en agua se autoorganiza en manchas para
+//     maximizar la captura de agua, no cubre parejo.
+//   · SIBAL de ciénaga en matas con densidad GAUSSIANA alrededor de centros
+//     (f = A·exp(−r²/2σ²)).
+//   · HENEQUÉN en hileras dentro del cultivo (la plantación), suelto en
+//     matorral y suelo desnudo.
+//   · ARBUSTOS dispersos.
+//
+// Solo en chunks de nivel ≥ NIVEL_MIN_BAJA: una mata de un metro en un chunk
+// más grueso mide menos de un píxel, y el suelo ya lo pinta la capa de uso de
+// suelo. Misma selección por rango global que los árboles (otra secuencia de
+// hashes), así que también anida entre cupos y entre niveles.
+const SAL_BAJA = 4096;
+// Metros por unidad de Mercator a la latitud de la península: los patrones son
+// campos del mundo continuos entre teselas, no hace falta el coseno exacto.
+const METROS_MERCATOR = 40_075_016.686 * Math.cos((20.8 * Math.PI) / 180);
+
+let patronTuring = null;
+/**
+ * Patrón de manchas por reacción-difusión de Gray-Scott en un toro de 64×64
+ * (Pearson 1993, régimen de manchas: F = 0.035, k = 0.065). Se calcula UNA vez
+ * por hilo, perezoso: solo lo pagan los workers que muestrean vegetación baja.
+ */
+export function turing() {
+    if (patronTuring) return patronTuring;
+    const N = 64;
+    let U = new Float32Array(N * N).fill(1);
+    let V = new Float32Array(N * N);
+    // Siembra como Pearson: cuadros de 4×4 con U=½, V=¼ y un 2 % de ruido.
+    // Semillas de una sola celda se disipan antes de reaccionar (medido: el
+    // campo acababa en V = 0 en todo el toro).
+    for (let s = 0; s < 48; s++) {
+        const cx = Math.floor(hash01(s, 1, 301) * N); const cy = Math.floor(hash01(s, 2, 301) * N);
+        for (let dy = 0; dy < 4; dy++) {
+            for (let dx = 0; dx < 4; dx++) {
+                const k = ((cy + dy) % N) * N + ((cx + dx) % N);
+                U[k] = 0.5 + 0.02 * (hash01(k, 3, 302) - 0.5);
+                V[k] = 0.25 + 0.02 * (hash01(k, 4, 302) - 0.5);
+            }
+        }
+    }
+    const Du = 0.16; const Dv = 0.08; const F = 0.035; const K = 0.065;
+    let U2 = new Float32Array(N * N);
+    let V2 = new Float32Array(N * N);
+    for (let it = 0; it < 2200; it++) {
+        for (let y = 0; y < N; y++) {
+            const yN = ((y + N - 1) % N) * N; const yS = ((y + 1) % N) * N; const yC = y * N;
+            for (let x = 0; x < N; x++) {
+                const xO = (x + N - 1) % N; const xE = (x + 1) % N;
+                const i = yC + x;
+                const u = U[i]; const v = V[i];
+                const lapU = U[yC + xO] + U[yC + xE] + U[yN + x] + U[yS + x] - 4 * u;
+                const lapV = V[yC + xO] + V[yC + xE] + V[yN + x] + V[yS + x] - 4 * v;
+                const uvv = u * v * v;
+                U2[i] = u + Du * lapU - uvv + F * (1 - u);
+                V2[i] = v + Dv * lapV + uvv - (F + K) * v;
+            }
+        }
+        [U, U2] = [U2, U];
+        [V, V2] = [V2, V];
+    }
+    let min = Infinity; let max = -Infinity;
+    for (const v of V) { if (v < min) min = v; if (v > max) max = v; }
+    const salida = new Float32Array(N * N);
+    for (let k = 0; k < N * N; k++) salida[k] = (V[k] - min) / Math.max(1e-6, max - min);
+    patronTuring = { N, datos: salida };
+    return patronTuring;
+}
+
+function muestraTuring(wx, wy) {
+    const { N, datos } = turing();
+    const leer = (px, py) => {
+        const ix = Math.floor(px); const iy = Math.floor(py);
+        const fx = px - ix; const fy = py - iy;
+        const at = (a, b) => datos[(((b % N) + N) % N) * N + (((a % N) + N) % N)];
+        const arriba = at(ix, iy) + (at(ix + 1, iy) - at(ix, iy)) * fx;
+        const abajo = at(ix, iy + 1) + (at(ix + 1, iy + 1) - at(ix, iy + 1)) * fx;
+        return arriba + (abajo - arriba) * fy;
+    };
+    // Dos lecturas del mismo toro, giradas y a otra escala: rompe la repetición
+    // cada 64 celdas sin perder el tamaño de mancha.
+    const a = leer(wx / 1.6, wy / 1.6);
+    const b = leer((wx * 0.64 - wy * 0.77) / 2.3 + 17.3, (wx * 0.77 + wy * 0.64) / 2.3 + 41.9);
+    return 0.62 * a + 0.38 * b;
+}
+
+// Densidad de matas: suma de gaussianas con centro, σ y amplitud por celda de
+// 14 m del mundo, f = A·exp(−r²/2σ²). Se toma el máximo de las 9 vecinas.
+function densidadMatas(wx, wy) {
+    const L = 14;
+    const cx = Math.floor(wx / L); const cy = Math.floor(wy / L);
+    let f = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+            const gx = cx + dx; const gy = cy + dy;
+            const ox = (gx + hash01(gx, gy, 311)) * L; const oy = (gy + hash01(gx, gy, 312)) * L;
+            const sigma = 2.2 + 2.8 * hash01(gx, gy, 313);
+            const A = 0.4 + 0.6 * hash01(gx, gy, 314);
+            const r2 = (wx - ox) ** 2 + (wy - oy) ** 2;
+            f = Math.max(f, A * Math.exp(-r2 / (2 * sigma * sigma)));
+        }
+    }
+    return f;
+}
+
+// Hileras de henequén: parcela de 60 m con orientación propia, calles de 3.2 m
+// y plantas cada 1.6 m. Devuelve la posición de la planta más cercana.
+function plantaDeHilera(wx, wy) {
+    const P = 60;
+    const px = Math.floor(wx / P); const py = Math.floor(wy / P);
+    const theta = hash01(px, py, 321) * Math.PI;
+    const c = Math.cos(theta); const s = Math.sin(theta);
+    const lx = c * wx + s * wy; const ly = -s * wx + c * wy;
+    const i = Math.round(lx / 1.6); const j = Math.round(ly / 3.2);
+    const sx = i * 1.6; const sy = j * 3.2;
+    return { wx: c * sx - s * sy, wy: s * sx + c * sy, clave: `${px},${py},${i},${j}` };
+}
+
+function muestrearBaja({ cupo, alturas, ancho, alto, celdasLado, gx0, gy0, nGlobal, metrosTesela, claseEn, arboles, tesela, minimoArbol }) {
+    const M = CANDIDATOS_POR_CELDA;
+    const totalCeldas = celdasLado * celdasLado;
+    let sinDosel = 0;
+    for (let k = 0; k < alturas.length; k++) {
+        if (!(alturas[k] >= minimoArbol(((k % ancho) + 0.5) / ancho, (((k / ancho) | 0) + 0.5) / alto))) sinDosel++;
+    }
+    const fraccionSinDosel = sinDosel / alturas.length;
+    if (fraccionSinDosel === 0) return [];
+    const fxMin = tesela.x / 2 ** tesela.z; const fxMax = (tesela.x + 1) / 2 ** tesela.z;
+    const fyMin = tesela.y / 2 ** tesela.z; const fyMax = (tesela.y + 1) / 2 ** tesela.z;
+    const CELDA = SEPARACION_MIN * RADIO_MAX * 1.6;
+    let umbral = Math.min(1, (3 * cupo) / (totalCeldas * M * Math.max(0.02, fraccionSinDosel)));
+    for (;;) {
+        const cand = [];
+        const vistos = new Set();
+        for (let j = 0; j < celdasLado; j++) {
+            const gy = gy0 + j;
+            for (let i = 0; i < celdasLado; i++) {
+                const gx = gx0 + i;
+                let r = 0;
+                for (let k = 0; k < M; k++) {
+                    const uk = hash01(gx, gy, (SAL.rango * 64 + k) + SAL_BAJA);
+                    r = 1 - (1 - r) * uk ** (1 / (M - k));
+                    if (r >= umbral) break;
+                    let fx = (gx + hash01(gx, gy, SAL.jx * 64 + k + SAL_BAJA)) / nGlobal;
+                    let fy = (gy + hash01(gx, gy, SAL.jy * 64 + k + SAL_BAJA)) / nGlobal;
+                    const dentro = (u, v) => {
+                        const sx = Math.min(ancho - 1, (u * ancho) | 0);
+                        const sy = Math.min(alto - 1, (v * alto) | 0);
+                        return !(alturas[sy * ancho + sx] >= minimoArbol(u, v));
+                    };
+                    let u = (fx - fxMin) / (fxMax - fxMin);
+                    let v = (fy - fyMin) / (fyMax - fyMin);
+                    if (!dentro(u, v)) continue;
+                    const clase = claseEn(u, v);
+                    const tabla = BAJA_POR_CLASE[clase];
+                    if (!tabla) continue;
+                    const sorteo = hash01(gx, gy, (SAL.especie + 20) * 64 + k + SAL_BAJA);
+                    let acumulado = 0;
+                    let nombre = tabla[tabla.length - 1][0];
+                    for (const [n, w] of tabla) { acumulado += w; if (sorteo < acumulado) { nombre = n; break; } }
+                    const especie = INDICE_ESPECIE[nombre];
+                    const { forma } = ESPECIES[especie];
+                    const wx = fx * METROS_MERCATOR; const wy = fy * METROS_MERCATOR;
+                    const dado = hash01(gx, gy, 331 * 64 + k + SAL_BAJA);
+                    if (forma === 'zacate') {
+                        const t = muestraTuring(wx, wy);
+                        if (dado >= Math.min(1, Math.max(0, (t - 0.32) / 0.3))) continue;
+                    } else if (forma === 'mata') {
+                        if (dado >= 0.1 + 0.9 * densidadMatas(wx, wy)) continue;
+                    } else if (forma === 'arbusto') {
+                        if (dado >= 0.55) continue;
+                    } else if (forma === 'agave' && clase === CLASE.CULTIVO) {
+                        const planta = plantaDeHilera(wx, wy);
+                        if (vistos.has(planta.clave)) continue;
+                        vistos.add(planta.clave);
+                        fx = planta.wx / METROS_MERCATOR; fy = planta.wy / METROS_MERCATOR;
+                        if (fx < fxMin || fx >= fxMax || fy < fyMin || fy >= fyMax) continue;
+                        u = (fx - fxMin) / (fxMax - fxMin);
+                        v = (fy - fyMin) / (fyMax - fyMin);
+                        if (!dentro(u, v) || claseEn(u, v) !== CLASE.CULTIVO) continue;
+                    }
+                    const e = ESPECIES[especie];
+                    const altoPlanta = e.alto[0] + (e.alto[1] - e.alto[0]) * hash01(gx, gy, SAL.altura * 64 + k + SAL_BAJA);
+                    const propio = altoPlanta * (e.ancho[0] + (e.ancho[1] - e.ancho[0]) * hash01(gx, gy, SAL.copa * 64 + k + SAL_BAJA));
+                    cand.push({
+                        gx, gy, k, rango: r, fx, fy, especie, altoPlanta, propio,
+                        xm: u * metrosTesela, ym: v * metrosTesela,
+                    });
+                }
+            }
+        }
+        cand.sort((a, b) => (a.rango - b.rango) || (a.gx - b.gx) || (a.gy - b.gy) || (a.k - b.k));
+        // Separación con los ÁRBOLES ya elegidos y entre sí (ver SEPARACION_MIN).
+        const rejilla = new Map();
+        const meter = (o) => {
+            const clave = Math.floor(o.xm / CELDA) * 65536 + Math.floor(o.ym / CELDA);
+            const lista = rejilla.get(clave);
+            if (lista) lista.push(o); else rejilla.set(clave, [o]);
+        };
+        for (const a of arboles) meter(a);
+        const elegidas = [];
+        for (const c of cand) {
+            const cx = Math.floor(c.xm / CELDA); const cy = Math.floor(c.ym / CELDA);
+            let libre = true;
+            for (let dy = -1; dy <= 1 && libre; dy++) {
+                for (let dx = -1; dx <= 1 && libre; dx++) {
+                    for (const o of rejilla.get((cx + dx) * 65536 + (cy + dy)) ?? []) {
+                        const sep = SEPARACION_MIN * Math.max(c.propio, o.propio);
+                        if ((c.xm - o.xm) ** 2 + (c.ym - o.ym) ** 2 < sep * sep) { libre = false; break; }
+                    }
+                }
+            }
+            if (!libre) continue;
+            elegidas.push(c);
+            meter(c);
+            if (elegidas.length >= cupo) break;
+        }
+        if (elegidas.length >= cupo || umbral >= 1) {
+            return elegidas.map((c) => ({
+                lng: c.fx * 360 - 180,
+                lat: (Math.atan(Math.sinh(Math.PI * (1 - 2 * c.fy))) * 180) / Math.PI,
+                radio: c.propio,
+                alto: c.altoPlanta,
+                densidad: 0,
+                fundidos: 1,
+                especie: c.especie,
+                forma: hash01(c.gx, c.gy, SAL.forma * 64 + c.k + SAL_BAJA),
+            }));
+        }
+        umbral = Math.min(1, umbral * 2);
+    }
 }

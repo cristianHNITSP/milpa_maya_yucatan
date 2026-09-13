@@ -138,11 +138,26 @@ const rutas = leer('../../backend/app/relieve/routes.py');
 // Con interruptores separados, apagar la vegetación dejaría el tinte de
 // pastizal encendido y sin manera evidente de relacionarlos.
 {
-    assert(/setLayoutProperty\('usosuelo', 'visibility', mostrarDosel/.test(mapView),
-        'la capa de uso de suelo debe seguir el mismo interruptor que el dosel');
+    assert(/setLayoutProperty\('usosuelo', 'visibility', doselVisible/.test(mapView)
+        && /setLayoutProperty\('dosel', 'visibility', doselVisible/.test(mapView),
+    'la capa de uso de suelo debe seguir el mismo interruptor que el dosel');
+    // En satélite NUNCA: el interruptor se deriva de la base que el mapa tiene.
+    assert(/const doselVisible = Boolean\(mostrarDosel\) && baseLayer !== BASE_LAYERS\.SATELITE;/.test(mapView),
+        'doselVisible debe apagarse en satélite dentro del propio mapa');
+    assert(!/mostrarDoselRef\.current = mostrarDosel;/.test(mapView), 'la ref de vegetación no puede leer la prop cruda');
+    // Orden: el suelo (uso de suelo y dosel) DEBAJO de las calles de Ciudad 3D,
+    // y las calles de la topográfica redibujadas ENCIMA de la vegetación.
+    const iTunel = mapView.indexOf("id: 'ciudad3d-calles-tunel'");
+    const iDoselCapa = mapView.indexOf("id: 'dosel',");
+    const iUsoCapa = mapView.indexOf("id: 'usosuelo',");
+    const iTopoCalles = mapView.indexOf("id: 'topo-calles'");
+    assert(iUsoCapa > 0 && iDoselCapa > 0 && iTunel > iDoselCapa && iTunel > iUsoCapa,
+        'uso de suelo y dosel deben ir antes de las calles (no comérselas)');
+    assert(iTopoCalles > iDoselCapa, 'las calles de la base topográfica van encima del dosel');
+    console.log('OK: en satélite la vegetación se apaga dentro del mapa; uso de suelo y dosel debajo de las calles; calles topográficas redibujadas encima');
     const fuera = mapView.match(/setLayoutProperty\('usosuelo'[^\n]*/g) ?? [];
-    assert(fuera.every((l) => l.includes('mostrarDosel')),
-        `toda la visibilidad de usosuelo debe colgar de mostrarDosel: ${fuera.join(' | ')}`);
+    assert(fuera.every((l) => l.includes('doselVisible')),
+        `toda la visibilidad de usosuelo debe colgar de doselVisible: ${fuera.join(' | ')}`);
     console.log('OK: usosuelo se enciende y apaga con el mismo interruptor que la vegetación, en todos los sitios donde se toca');
 }
 

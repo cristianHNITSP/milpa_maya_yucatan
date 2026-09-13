@@ -49,10 +49,15 @@ import {
     descargarCiudad3DCompleta,
     eliminarCiudad3DCompleta,
     CAPAS_CIUDAD3D,
+    CAPAS_VEGETACION,
+    descargarVegetacionCompleta,
+    eliminarVegetacionCompleta,
+    vegetacionCompletaDescargada,
+    tamanoVegetacionDescargada,
     progresoPendienteEstado,
 } from '../utils/relieveOffline';
 import { descargarCapasOffline, estanDescargadasCapas, tamanoCapasOffline, eliminarCapasOffline } from '../utils/rasterOffline';
-import { relieveEstadoUrl, doselUrl, URL_ESTATAL_POR_CAPA } from '../utils/relieveConfig';
+import { relieveEstadoUrl, URL_ESTATAL_POR_CAPA } from '../utils/relieveConfig';
 
 // Tamaño remoto REAL (no un número fijo escrito a mano, que se desactualiza
 // en cuanto alguien regenera el archivo — como pasó hace poco con el cambio
@@ -77,14 +82,19 @@ const formatoKB = (bytes) => `${Math.max(1, Math.round(bytes / 1e3))} KB`;
 // el único sitio que sabe la diferencia entre "una capa" y "el paquete".
 const NOMBRE_ESTADO = {
     relieve: 'El relieve del estado completo',
-    dosel: 'La vegetación (dosel) del estado completo',
+    dosel: 'La vegetación (dosel y uso de suelo) del estado completo',
     ciudad3d: 'Ciudad 3D del estado completo',
 };
+// Vegetación también es paquete: dosel + uso de suelo (ver CAPAS_VEGETACION).
 function descargarPorCapaEstado(capa, onProgreso) {
-    return capa === 'ciudad3d' ? descargarCiudad3DCompleta(onProgreso) : descargarEstadoCompleto(capa, onProgreso);
+    if (capa === 'ciudad3d') return descargarCiudad3DCompleta(onProgreso);
+    if (capa === 'dosel') return descargarVegetacionCompleta(onProgreso);
+    return descargarEstadoCompleto(capa, onProgreso);
 }
 function eliminarPorCapaEstado(capa) {
-    return capa === 'ciudad3d' ? eliminarCiudad3DCompleta() : eliminarEstadoDescargado(capa);
+    if (capa === 'ciudad3d') return eliminarCiudad3DCompleta();
+    if (capa === 'dosel') return eliminarVegetacionCompleta();
+    return eliminarEstadoDescargado(capa);
 }
 
 /**
@@ -140,12 +150,15 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
             descargado: relieveDesc, local: relieveLocal, remoto: relieveRemoto, pendiente: relievePendiente,
         });
 
-        const [doselDesc, doselLocal, doselRemoto, doselPendiente] = await Promise.all([
-            estaEstadoDescargado('dosel'), tamanoEstadoDescargado('dosel'), tamanoRemoto(doselUrl()),
-            progresoPendienteEstado('dosel'),
+        const [doselDesc, doselLocal, remotosVeg, pendientesVeg] = await Promise.all([
+            vegetacionCompletaDescargada(), tamanoVegetacionDescargada(),
+            Promise.all(CAPAS_VEGETACION.map((c) => tamanoRemoto(URL_ESTATAL_POR_CAPA[c]()))),
+            Promise.all(CAPAS_VEGETACION.map(progresoPendienteEstado)),
         ]);
         actualizarEstado('dosel', {
-            descargado: doselDesc, local: doselLocal, remoto: doselRemoto, pendiente: doselPendiente,
+            descargado: doselDesc, local: doselLocal,
+            remoto: remotosVeg.reduce((a, b) => a + b, 0),
+            pendiente: pendientesVeg.find(Boolean) ?? null,
         });
 
         const [ciudadDesc, ciudadLocal, tamanosRemotosCiudad, pendientesCiudad] = await Promise.all([
@@ -317,7 +330,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                     </IonListHeader>
                     {[
                         { capa: 'relieve', icono: globeOutline, titulo: 'Relieve — toda la península' },
-                        { capa: 'dosel', icono: leafOutline, titulo: 'Vegetación (dosel) — todo el estado' },
+                        { capa: 'dosel', icono: leafOutline, titulo: 'Vegetación (dosel y uso de suelo) — todo el estado' },
                         { capa: 'ciudad3d', icono: businessOutline, titulo: 'Ciudad 3D — edificios, calles y agua' },
                     ].map(({ capa, icono, titulo }, i, arr) => {
                         const info = estado[capa];

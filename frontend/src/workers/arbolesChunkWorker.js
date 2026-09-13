@@ -46,8 +46,9 @@
 // enrutado ESTABLE por tesela (mismo z/x/y siempre al mismo worker del
 // pool), y aquí solo se RECIBE el resultado ya resuelto — ver
 // `construirCandidatos(z, x, y, cupo, sup)` más abajo.
-import { superficieDosel, usarDoselLocal } from '../utils/doselSuperficie';
+import { superficieDosel, usarDoselLocal, alturasDoselCrudas } from '../utils/doselSuperficie';
 import { muestrearChunk } from '../utils/arbolesMuestreo';
+import { clasesUsoSuelo, usarUsoSueloLocal, esClaveUsoSuelo } from '../utils/usoSueloClases';
 
 // ── La instrumentación, apagada salvo que se pida ───────────────────────────
 // Un worker no ve `localStorage`, así que no puede leer la bandera por su
@@ -96,7 +97,7 @@ const perf = (...partes) => {
  * archivo), así que esta función NO hace ninguna petición de red: solo el
  * bucle de candidatos sobre el raster que le llega.
  */
-async function construirCandidatos(z, x, y, cupo, sup) {
+async function construirCandidatos(z, x, y, cupo, cupoBaja, supDado) {
     // Todo el muestreo vive en utils/arbolesMuestreo.js, puro y probado
     // directamente (__pruebas__/muestreo_selva.check.mjs). Aquí solo se mide.
     //
@@ -105,9 +106,21 @@ async function construirCandidatos(z, x, y, cupo, sup) {
     // que el resultado cacheado no dependa de qué teselas vectoriales habían
     // llegado.
     const t0 = performance.now();
-    const elegidos = muestrearChunk({ z, x, y, cupo, sup });
+    // Clase de uso de suelo por píxel (manglar, ciénaga, matorral, pastizal,
+    // cultivo…): decide la especie y dónde hay vegetación baja. Si falla o no
+    // hay cobertura, el chunk sale como selva, igual que antes.
+    // Dosel crudo leído AQUÍ, en el worker que muestrea (ver
+    // `alturasDoselCrudas`); `supDado` queda para las pruebas que inyectan uno.
+    const [sup, clases] = await Promise.all([
+        supDado ? Promise.resolve(supDado) : alturasDoselCrudas(z, x, y, 128),
+        clasesUsoSuelo(z, x, y).catch(() => null),
+    ]);
+    const tClases = performance.now();
+    // Sin dosel = fuera de cobertura: chunk vacío, y es definitivo.
+    if (!sup) return [];
+    const elegidos = muestrearChunk({ z, x, y, cupo, cupoBaja, sup, clases });
     perf(`[perf][chunk][worker] ${z}/${x},${y} elegidos=${elegidos.length} cupo=${cupo}`
-        + ` muestreo=${(performance.now() - t0).toFixed(1)}ms`);
+        + ` dosel+usoSuelo=${(tClases - t0).toFixed(1)}ms muestreo=${(performance.now() - tClases).toFixed(1)}ms`);
     return elegidos;
 }
 
@@ -117,7 +130,11 @@ self.onmessage = async (e) => {
     // el pool al crear el worker. No se responde nada.
     if (tipo === 'perf') { PERF_ACTIVO = Boolean(e.data.activo); return; }
     // Un dosel descargado para offline (ver `usarDoselLocal`).
-    if (tipo === 'doselLocal') { usarDoselLocal(e.data.clave, e.data.archivo); return; }
+    if (tipo === 'doselLocal') {
+        if (esClaveUsoSuelo(e.data.clave)) usarUsoSueloLocal(e.data.clave, e.data.archivo);
+        else usarDoselLocal(e.data.clave, e.data.archivo);
+        return;
+    }
     // Cuánto tarda ESTE worker, desde que coge el mensaje hasta que responde.
     // Sin este dato el hilo principal solo puede medir "desde que lo pedí
     // hasta que llegó", que mezcla el trabajo con la ESPERA EN COLA — y con
@@ -134,7 +151,7 @@ self.onmessage = async (e) => {
             const sup = await superficieDosel(z, x, y, e.data.tamSalida);
             self.postMessage({ id, ok: true, sup, msWorker: performance.now() - tW0 });
         } else {
-            const elegidos = await construirCandidatos(z, x, y, e.data.cupo, e.data.sup);
+            const elegidos = await construirCandidatos(z, x, y, e.data.cupo, e.data.cupoBaja, e.data.sup);
             self.postMessage({ id, ok: true, elegidos, msWorker: performance.now() - tW0 });
         }
     } catch (err) {

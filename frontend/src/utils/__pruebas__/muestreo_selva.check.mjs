@@ -6,6 +6,7 @@
 // defectos del muestreo anterior como aserción sobre el nuevo.
 import {
     muestrearChunk, hash01, alturaMaximaRegional, ESPECIES, DENSIDAD_INDIVIDUOS_HA,
+    POOL_SELVA, CLASE, INDICE_ESPECIE, NIVEL_MIN_BAJA, turing,
 } from '../arbolesMuestreo.js';
 import { esquinaTile } from '../arbolesGeom.js';
 
@@ -189,8 +190,11 @@ const cuenta = (arr) => arr.length;
         for (const t of arr) { conteo[t.especie]++; c[t.especie]++; total++; }
         porTesela.push(c.map((v) => v / arr.length));
     }
+    // Sin clases de uso de suelo el chunk es selva: solo especies de selva, en
+    // sus proporciones.
     ESPECIES.forEach((e, i) => {
         const obs = conteo[i] / total;
+        if (e.comunidad !== 'selva') { assert(obs === 0, `${e.nombre} no es de selva y salió en selva`); return; }
         assert(Math.abs(obs - e.proporcion) < 0.09, `${e.nombre}: proporción global ${obs.toFixed(2)} contra ${e.proporcion}`);
     });
     // Parches, medidos a SU escala: el vecino más cercano de un chaká o un
@@ -233,7 +237,69 @@ const cuenta = (arr) => arr.length;
     const corr = vecinoChechen / chakas - pChechen;
     assert(corr > 0.02, `el vecino de un chaká debe ser chechén más que al azar (${(vecinoChechen / chakas * 100).toFixed(0)} % frente a ${(pChechen * 100).toFixed(0)} %)`);
     assert(porTesela.length === 12, 'se muestrearon 12 teselas');
-    console.log(`OK: proporciones globales ${ESPECIES.map((e, i) => `${e.nombre} ${(conteo[i] / total * 100).toFixed(0)}%`).join(', ')}; en parches (vecino del mismo grupo +${(sd * 100).toFixed(0)} puntos sobre el azar) y el vecino de un chaká es chechén +${(corr * 100).toFixed(0)} puntos sobre el azar`);
+    // Diversidad de Shannon del estrato arbóreo de selva, H' = −Σ pᵢ ln pᵢ.
+    const shannon = -POOL_SELVA.reduce((a, i) => { const p = conteo[i] / total; return p > 0 ? a + p * Math.log(p) : a; }, 0);
+    assert(shannon > 1.5, `diversidad de Shannon de la selva H' = ${shannon.toFixed(2)} (mínimo 1.5 con ${POOL_SELVA.length} especies)`);
+    console.log(`OK: H' de Shannon ${shannon.toFixed(2)} con ${POOL_SELVA.length} especies de selva (máximo teórico ln ${POOL_SELVA.length} = ${Math.log(POOL_SELVA.length).toFixed(2)})`);
+    console.log(`OK: proporciones globales ${POOL_SELVA.map((i) => `${ESPECIES[i].nombre} ${(conteo[i] / total * 100).toFixed(0)}%`).join(', ')}; en parches (vecino del mismo grupo +${(sd * 100).toFixed(0)} puntos sobre el azar) y el vecino de un chaká es chechén +${(corr * 100).toFixed(0)} puntos sobre el azar`);
+}
+
+// ── 8b. Uso de suelo: manglar, ciénaga y vegetación baja ───────────────
+{
+    // Cuatro cuadrantes: manglar y arbolado con dosel (izquierda), pastizal y
+    // cultivo sin dosel (derecha).
+    const N = 256;
+    const alturas = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) alturas[y * N + x] = x < N / 2 ? 9 : 0;
+    const cl = new Uint8Array(128 * 128);
+    for (let y = 0; y < 128; y++) {
+        for (let x = 0; x < 128; x++) {
+            cl[y * 128 + x] = y < 64 ? (x < 64 ? CLASE.MANGLAR : CLASE.PASTIZAL) : (x < 64 ? CLASE.ARBOLADO : CLASE.CULTIVO);
+        }
+    }
+    const clases = { clases: cl, ancho: 128, alto: 128 };
+    const sup = { alturas, ancho: N, alto: N };
+    const arr = muestrearChunk({ z: Z, x: X0, y: Y0, cupo: 1024, sup, clases });
+    const [lngA, latA] = esquinaTile(X0, Y0, Z);
+    const [lngB, latB] = esquinaTile(X0 + 1, Y0 + 1, Z);
+    const cuadrante = (t) => {
+        const u = (t.lng - lngA) / (lngB - lngA); const v = (latA - t.lat) / (latA - latB);
+        return (v < 0.5 ? 'arriba' : 'abajo') + (u < 0.5 ? '-izq' : '-der');
+    };
+    const de = (q) => arr.filter((t) => cuadrante(t) === q).map((t) => ESPECIES[t.especie]);
+    const manglar = de('arriba-izq'); const selva = de('abajo-izq');
+    const pastizal = de('arriba-der'); const cultivo = de('abajo-der');
+    assert(manglar.length > 20 && manglar.every((e) => e.comunidad === 'manglar'), 'bajo manglar solo mangles y botoncillo');
+    assert(new Set(manglar.map((e) => e.nombre)).size >= 3, 'el manglar trae al menos tres especies');
+    const altos = arr.filter((t) => ESPECIES[t.especie].forma === 'mangle').map((t) => t.alto);
+    assert(Math.max(...altos) <= 9 + 1e-9, `un mangle no pasa de 9 m (máximo ${Math.max(...altos).toFixed(1)})`);
+    assert(selva.length > 20 && selva.every((e) => e.comunidad === 'selva'), 'bajo arbolado, selva');
+    assert(pastizal.length > 10 && pastizal.every((e) => ['zacate', 'tsiuché'].includes(e.nombre)), 'el pastizal sin dosel trae zacate y arbusto');
+    assert(pastizal.filter((e) => e.nombre === 'zacate').length > pastizal.length * 0.5, 'en el pastizal domina el zacate');
+    assert(cultivo.some((e) => e.nombre === 'henequén'), 'en el cultivo hay henequén');
+    assert(arr.every((t) => Number.isFinite(t.lng) && t.radio > 0 && t.alto > 0), 'toda planta con posición y tamaño');
+    // Henequén en HILERAS: las plantas de una misma parcela caen sobre rectas
+    // separadas 3.2 m — medido como distancia a vecino más cercano muy regular
+    // (coeficiente de variación bajo), frente al zacate en manchas de Turing.
+    const cv = (lista) => {
+        const cos0 = Math.cos((lista[0].lat * Math.PI) / 180);
+        const xy = lista.map((t) => [(t.lng - lista[0].lng) * 111320 * cos0, (t.lat - lista[0].lat) * 110574]);
+        const d = xy.map((p, i) => Math.min(...xy.map((q, j) => (i === j ? Infinity : Math.hypot(p[0] - q[0], p[1] - q[1])))));
+        const m = d.reduce((a, b) => a + b, 0) / d.length;
+        return Math.sqrt(d.reduce((a, b) => a + (b - m) ** 2, 0) / d.length) / m;
+    };
+    const henequenes = arr.filter((t) => t.especie === INDICE_ESPECIE['henequén'] && cuadrante(t) === 'abajo-der');
+    const zacates = arr.filter((t) => t.especie === INDICE_ESPECIE.zacate);
+    assert(henequenes.length > 10 && zacates.length > 10, 'hay henequén y zacate para comparar');
+    assert(cv(henequenes) < cv(zacates), `el henequén va en hileras (CV ${cv(henequenes).toFixed(2)}) y el zacate en manchas (CV ${cv(zacates).toFixed(2)})`);
+    // Por debajo de NIVEL_MIN_BAJA no hay vegetación baja (mide menos de un píxel).
+    const grueso = muestrearChunk({ z: NIVEL_MIN_BAJA - 1, x: X0 >> 2, y: Y0 >> 2, cupo: 1024, sup, clases });
+    assert(grueso.every((t) => ESPECIES[t.especie].comunidad !== 'baja'), `sin vegetación baja en chunks z${NIVEL_MIN_BAJA - 1}`);
+    // El patrón de Turing no es uniforme: manchas y claros.
+    const { datos } = turing();
+    const altos2 = datos.filter((v) => v > 0.5).length / datos.length;
+    assert(altos2 > 0.08 && altos2 < 0.6, `el patrón de Turing forma manchas (${(altos2 * 100).toFixed(0)} % del toro alto)`);
+    console.log(`OK: manglar con ${new Set(manglar.map((e) => e.nombre)).size} especies y techo de 9 m; selva bajo arbolado; pastizal de zacate (${pastizal.filter((e) => e.nombre === 'zacate').length}) y arbusto; henequén en hileras (CV ${cv(henequenes).toFixed(2)} frente a ${cv(zacates).toFixed(2)} del zacate); patrón de Turing con ${(altos2 * 100).toFixed(0)} % en manchas`);
 }
 
 // ── 9. Dosel abierto: copa propia; dosel cerrado: copa que cubre ───────

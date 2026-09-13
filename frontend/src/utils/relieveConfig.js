@@ -88,6 +88,10 @@ export const limitesMunicipalesUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}
 export const URL_ESTATAL_POR_CAPA = {
     relieve: relieveEstadoUrl,
     dosel: doselUrl,
+    // Uso de suelo (WorldCover): viaja con el dosel en el paquete de
+    // vegetación — el motor de árboles lo lee para saber dónde hay manglar,
+    // ciénaga, matorral, pastizal o cultivo (ver CAPAS_VEGETACION).
+    usosuelo: usoSueloUrl,
     edificios: edificiosUrl,
     calles: callesUrl,
     puentes3d: puentes3dUrl,

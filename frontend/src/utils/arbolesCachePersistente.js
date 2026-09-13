@@ -67,7 +67,13 @@ const almacen = createStore('simdes-arboles', 'chunks');
 // (SEPARACION_MIN y FRACCION_VECINO en utils/arbolesMuestreo.js): cambia qué
 // candidatos se eligen y el radio. Lo guardado con la 11 traía los árboles
 // apilados.
-const VERSION = 12;
+// 13: especie según uso de suelo (manglar, ciénaga) y vegetación baja (zacate,
+// henequén, arbustos, sibal) en chunks z16+. Los chunks guardados no traen
+// nada de eso.
+// 14: el dosel de los árboles es el CRUDO (sin realce ni ruido de facetas),
+// umbral de árbol de 1.2 m en manglar, cupo propio de vegetación baja y 180
+// árboles/ha: cambian alturas, especies y conteos.
+const VERSION = 14;
 
 // Tope de entradas. Cada chunk son ~56 bytes por árbol (ver `aColumnas`), o
 // sea ~22 KB con el cupo máximo de 400. 600 entradas ≈ 13 MB en disco, que
@@ -113,8 +119,8 @@ let escriturasDesdePoda = 0;
 // Sin `estado`: desde que el muestreo no depende de la banda
 // (SEPARACION_MUESTREO_M en arbolesGeom.js), los tres estados producen
 // exactamente los mismos puntos y no tiene sentido guardarlos por separado.
-export function claveCache(z, x, y, hayTerreno, conMascara, cupo) {
-    return `v${VERSION}|${z}/${x},${y}|${hayTerreno ? 't' : 'p'}|${conMascara ? 'm' : 's'}|c${cupo}`;
+export function claveCache(z, x, y, hayTerreno, conMascara, cupo, cupoBaja = 0) {
+    return `v${VERSION}|${z}/${x},${y}|${hayTerreno ? 't' : 'p'}|${conMascara ? 'm' : 's'}|c${cupo}|b${cupoBaja}`;
 }
 
 /**

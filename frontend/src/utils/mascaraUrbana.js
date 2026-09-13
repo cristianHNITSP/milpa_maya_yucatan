@@ -145,6 +145,7 @@ function caja(geometria) {
 // ni una tesela nueva. Con la versión, solo se vuelve a consultar cuando cambió
 // algo de verdad.
 const rasgosPorMapa = new WeakMap();
+const MS_ENTRE_CONSULTAS = 1500;
 function estadoRasgos(map) {
     let e = rasgosPorMapa.get(map);
     if (!e) {
@@ -174,6 +175,17 @@ export function rasgosConstruidosDeLaVista(map) {
         || Math.abs(z - estado.zoom) >= 1
         || Math.hypot(c.lng - estado.centro.lng, c.lat - estado.centro.lat) > estado.radioGrados;
     if (estado.salida?.completo && estado.consultada === estado.version && !lejos) return estado.salida;
+    // Y como mucho UNA consulta cada MS_ENTRE_CONSULTAS. Mientras una ciudad
+    // descarga teselas, cada una sube la versión y la siguiente consulta
+    // recorría otra vez todo lo cargado: en el log del usuario, `máscara máx
+    // 799 ms` a zoom 16 — un tirón de casi un segundo. Dentro de la ventana se
+    // devuelve la anterior marcada INCOMPLETA: el remuestreo que MapView lanza
+    // al llegar más datos (`mascaraPendiente`) la rehace cuando toque.
+    const ahora = performance.now();
+    if (estado.salida && !lejos && ahora - (estado.tConsulta ?? -Infinity) < MS_ENTRE_CONSULTAS) {
+        return { ...estado.salida, completo: false };
+    }
+    estado.tConsulta = ahora;
 
     const consultar = (fuente, sourceLayer) => {
         if (!map.getSource(fuente)) return [];

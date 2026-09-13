@@ -22,13 +22,17 @@
 // PMTiles ya probada. Pero lo que sale de ahí es el CÓDIGO DE CLASE de
 // WorldCover: decodificar 30 significa "Grassland", no "30 metros".
 import maplibregl from 'maplibre-gl';
-import { PMTiles } from 'pmtiles';
 import { decodeAltura } from './doselSuperficie';
-import { usoSueloUrl } from './relieveConfig';
+import { onPmtilesLocal } from './relieveProtocol';
+import { teselaUsoSuelo, usarUsoSueloLocal, esClaveUsoSuelo } from './usoSueloClases';
 import { registrarSolicitud, registrarResuelto, registrarFallido } from './progresoCarga';
 import { avisarCapaCaida } from './avisoCapaCaida';
 
-export const usoSueloPM = new PMTiles(usoSueloUrl());
+// Las teselas crudas salen de utils/usoSueloClases.js, que también las lee el
+// motor de árboles: archivo descargado si existe, red si hay conexión.
+onPmtilesLocal((clave, archivo) => {
+    if (esClaveUsoSuelo(clave)) usarUsoSueloLocal(clave, archivo);
+});
 
 // Zoom máximo real del archivo — ver `--zoom 6..14` en uso_suelo.py: z14 son
 // 8.9 m/píxel a la latitud de Yucatán, que es donde la pirámide alcanza al
@@ -54,7 +58,7 @@ export const ZOOM_MIN_USO_SUELO = 6;
 //     produciría dos tonos peleándose en el mismo píxel.
 //
 // Los colores de los que SÍ se pintan son fríos y desaturados a propósito:
-// el beige cálido está ocupado por los edificios (#d9d2bf) y el fondo de
+// el blanco cal y el pardo arcilla están ocupados por los edificios (--map-ciudad-edificio-*) y el fondo de
 // ciudad (#ece6d8), y ya costó una ronda que la banda baja del dosel
 // chocara justo contra ellos (ver la nota de `colorNatural` en dosel.js).
 // Estos tonos caen del lado verde/oliva de la temperatura de color, así que
@@ -153,7 +157,7 @@ export function registrarProtocoloUsoSuelo() {
                 return { data };
             }
 
-            const tile = await usoSueloPM.getZxy(z, x, y).catch(() => {
+            const tile = await teselaUsoSuelo(z, x, y).catch(() => {
                 cuenta.falladas++;
                 registrarFallido();
                 avisarCapaCaida('31_usosuelo.pmtiles');
@@ -217,7 +221,7 @@ export async function usoSueloEn(lng, lat) {
     const latRad = (lat * Math.PI) / 180;
     const y = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
 
-    const tile = await usoSueloPM.getZxy(ZOOM_MAX, x, y).catch(() => null);
+    const tile = await teselaUsoSuelo(ZOOM_MAX, x, y).catch(() => null);
     if (!tile) return null;
 
     const bitmap = await createImageBitmap(new Blob([tile.data]));

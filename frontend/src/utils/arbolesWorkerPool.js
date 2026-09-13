@@ -141,7 +141,11 @@ function crearWorker() {
 // Archivos de dosel descargados (clave -> File), para reenviarlos a cada
 // worker, también a los que se creen después al crecer el pool.
 const doselLocal = new Map();
-const esClaveDosel = (clave) => clave === 'estado/dosel' || clave.startsWith('dosel/');
+// Dosel y uso de suelo: los dos los lee el worker de árboles por chunk (ver
+// utils/usoSueloClases.js), así que los dos viajan al pool cuando están
+// descargados.
+const esClaveDosel = (clave) => clave === 'estado/dosel' || clave.startsWith('dosel/')
+    || clave === 'estado/usosuelo' || clave.startsWith('usosuelo/');
 
 function enviarDoselLocal(w, clave, archivo) {
     // Sin `id`: es configuración, no una petición con respuesta.
@@ -292,19 +296,17 @@ export function estadoDelPool() {
 }
 
 
-export function construirCandidatosEnWorker(z, x, y, cupo, sup, mascara) {
+export function construirCandidatosEnWorker(z, x, y, cupo, cupoBaja) {
     const pool = asegurarPool();
     quizaCrecer(pool);
     tUltimoTrabajo = performance.now();
     const i = indiceMenosOcupado(pool);
     cargaPorWorker[i]++;
-    // `mascara` es el recorte de ESTE chunk (un Uint8Array pequeño, ver
-    // `recortarMascaraDeVista` en utils/mascaraUrbana.js), no la máscara de
-    // la vista completa: mandar esa última sería ~1 MB por chunk y por
-    // remuestreo. Puede venir `undefined` — sin teselas vectoriales
-    // cargadas todavía, el worker simplemente no filtra por construido y se
-    // queda con el respaldo de verdor, que es como funcionaba hasta ahora.
-    return enviar(pool[i], { tipo: 'candidatos', z, x, y, cupo, sup, mascara })
+    // La máscara de calles y edificios ya no viaja: se aplica al emitir en el
+    // hilo principal (ver `sobreConstruido` en utils/arbolesDatos.js).
+    // Sin superficie de dosel: el worker la lee cruda él mismo (ver
+    // utils/doselSuperficie.js::alturasDoselCrudas).
+    return enviar(pool[i], { tipo: 'candidatos', z, x, y, cupo, cupoBaja })
         // `msWorker` viaja de vuelta para poder separar trabajo de espera en
         // cola — ver el comentario en arbolesChunkWorker.js::onmessage.
         .then((r) => { ultimoMsWorker = r.msWorker ?? 0; return r.elegidos; })

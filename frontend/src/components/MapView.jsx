@@ -143,8 +143,8 @@ const mapColors = () => ({
     ciudadVerde: token('--map-ciudad-verde', '#cddcc0'),
     ciudadCalle: token('--map-ciudad-calle', '#fbf8f0'),
     ciudadCalleFilo: token('--map-ciudad-calle-filo', '#4a4334'),
-    ciudadEdificioBajo: token('--map-ciudad-edificio-bajo', '#d9d2bf'),
-    ciudadEdificioAlto: token('--map-ciudad-edificio-alto', '#8d8267'),
+    ciudadEdificioBajo: token('--map-ciudad-edificio-bajo', '#fbf7ee'),
+    ciudadEdificioAlto: token('--map-ciudad-edificio-alto', '#7d5a4a'),
     ciudadRotulo: token('--map-ciudad-rotulo', '#4a4334'),
     // Puntos de interés (tienda, iglesia, escuela...) — ver capas
     // 'ciudad3d-poi-*'. Terracota como --map-marker (mismo criterio: tiene
@@ -837,6 +837,90 @@ const buildStyle = (
                 paint: { 'fill-color': colors.ciudadAgua },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
             },
+            // ── Relieve y vegetación DEBAJO de las calles ─────────────────
+            //
+            // Iban después de las vías, así que el tinte de vegetación y el de
+            // praderas se pintaban ENCIMA de las calles de Ciudad 3D: reportado,
+            // "las capas de vegetación y praderas se comen las carreteras". El
+            // suelo (sombreado, uso de suelo, dosel) va primero; las vías, sus
+            // rótulos y los edificios, encima.
+            ...(withTerrain
+                ? [{
+                      id: 'hillshade',
+                      type: 'hillshade',
+                      // 'terrain-hillshade', NO 'terrain' — ver el comentario
+                      // junto a esa fuente en `sources` más arriba.
+                      source: 'terrain-hillshade',
+                      paint: {
+                          'hillshade-exaggeration': 0.9,
+                          // Por defecto la sombra rota con la cámara (viewport) en
+                          // vez de quedar fija al norte geográfico como el sol
+                          // real: al girar el mapa el relieve se ve "artificial".
+                          // 'map' la ancla a la geografía, no a la vista.
+                          'hillshade-illumination-anchor': 'map',
+                          // Tonos mate (nunca negro/blanco puro, §1.1) leídos de
+                          // los tokens --map-shade / --map-highlight. El paint de
+                          // MapLibre no resuelve var(), por eso se pasan ya
+                          // calculados (ver token()/mapColors()).
+                          'hillshade-shadow-color': colors.shade,
+                          'hillshade-highlight-color': colors.highlight,
+                          'hillshade-accent-color': colors.shade,
+                      },
+                  }]
+                : []),
+            // El dosel va DESPUÉS del hillshade, no antes. Con la fusión
+            // activa, los bultos de vegetación forman parte del DEM, así que
+            // el hillshade también los sombrea — con su blanco y negro de
+            // terreno (--map-highlight / --map-shade). Cuando esta capa
+            // quedaba debajo, ese gris se pintaba ENCIMA del verde y los
+            // árboles se veían como cerros de roca gris (bug reportado); su
+            // propio sombreado de copa (utils/dosel.js) quedaba tapado.
+            // Debajo del hillshade solo debe quedar el suelo.
+            // Uso de suelo ENTRE el hillshade y el dosel, a propósito: el
+            // dosel debe pintar ENCIMA, y su clase 10 (Tree cover) va en
+            // `color: null` justo para dejarle ese hueco sin dos tintes
+            // peleándose por el mismo píxel (ver CLASES_USO_SUELO en
+            // utils/usoSuelo.js).
+            //
+            // Responde a lo mismo que el tinte del dosel y con el mismo
+            // interruptor: el dato contesta "qué hay en el suelo" donde el
+            // dosel solo sabe "cuánto mide", así que un pastizal —una quinta
+            // parte de la ventana medida en Sierra Papacal— dejaba de leerse
+            // como "aquí faltan datos" y pasa a leerse como potrero.
+            {
+                id: 'usosuelo',
+                type: 'raster',
+                source: 'usosuelo',
+                layout: { visibility: mostrarDosel ? 'visible' : 'none' },
+            },
+            {
+                id: 'dosel',
+                type: 'raster',
+                source: 'dosel',
+                layout: { visibility: mostrarDosel ? 'visible' : 'none' },
+            },
+            // En la base TOPOGRÁFICA las calles vienen dentro del ráster y no se
+            // pueden reordenar: el tinte las taparía igual. Se redibujan encima
+            // con la misma fuente vectorial de Ciudad 3D, SOLO en esa base y solo
+            // con la vegetación encendida (ver el efecto de `doselVisible`).
+            {
+                id: 'topo-calles-filo',
+                type: 'line',
+                source: 'ciudad3d-calles',
+                'source-layer': 'calles',
+                filter: aRasDeSuelo,
+                paint: { 'line-color': colors.ciudadCalleFilo, 'line-width': ANCHO_FILO, 'line-opacity': 0.5 },
+                layout: { visibility: baseLayer === BASE_LAYERS.TOPO && mostrarDosel ? 'visible' : 'none', 'line-cap': 'round', 'line-join': 'round' },
+            },
+            {
+                id: 'topo-calles',
+                type: 'line',
+                source: 'ciudad3d-calles',
+                'source-layer': 'calles',
+                filter: aRasDeSuelo,
+                paint: { 'line-color': colors.ciudadCalle, 'line-width': ANCHO_CALLE, 'line-opacity': 0.9 },
+                layout: { visibility: baseLayer === BASE_LAYERS.TOPO && mostrarDosel ? 'visible' : 'none', 'line-cap': 'round', 'line-join': 'round' },
+            },
             // ── El FILO de las calles ───────────────────────────────
             //
             // Va ANTES que la calle para pintarse DEBAJO: el orden del array
@@ -1039,61 +1123,6 @@ const buildStyle = (
                     'fill-extrusion-opacity': 0.95,
                 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
-            },
-            ...(withTerrain
-                ? [{
-                      id: 'hillshade',
-                      type: 'hillshade',
-                      // 'terrain-hillshade', NO 'terrain' — ver el comentario
-                      // junto a esa fuente en `sources` más arriba.
-                      source: 'terrain-hillshade',
-                      paint: {
-                          'hillshade-exaggeration': 0.9,
-                          // Por defecto la sombra rota con la cámara (viewport) en
-                          // vez de quedar fija al norte geográfico como el sol
-                          // real: al girar el mapa el relieve se ve "artificial".
-                          // 'map' la ancla a la geografía, no a la vista.
-                          'hillshade-illumination-anchor': 'map',
-                          // Tonos mate (nunca negro/blanco puro, §1.1) leídos de
-                          // los tokens --map-shade / --map-highlight. El paint de
-                          // MapLibre no resuelve var(), por eso se pasan ya
-                          // calculados (ver token()/mapColors()).
-                          'hillshade-shadow-color': colors.shade,
-                          'hillshade-highlight-color': colors.highlight,
-                          'hillshade-accent-color': colors.shade,
-                      },
-                  }]
-                : []),
-            // El dosel va DESPUÉS del hillshade, no antes. Con la fusión
-            // activa, los bultos de vegetación forman parte del DEM, así que
-            // el hillshade también los sombrea — con su blanco y negro de
-            // terreno (--map-highlight / --map-shade). Cuando esta capa
-            // quedaba debajo, ese gris se pintaba ENCIMA del verde y los
-            // árboles se veían como cerros de roca gris (bug reportado); su
-            // propio sombreado de copa (utils/dosel.js) quedaba tapado.
-            // Debajo del hillshade solo debe quedar el suelo.
-            // Uso de suelo ENTRE el hillshade y el dosel, a propósito: el
-            // dosel debe pintar ENCIMA, y su clase 10 (Tree cover) va en
-            // `color: null` justo para dejarle ese hueco sin dos tintes
-            // peleándose por el mismo píxel (ver CLASES_USO_SUELO en
-            // utils/usoSuelo.js).
-            //
-            // Responde a lo mismo que el tinte del dosel y con el mismo
-            // interruptor: el dato contesta "qué hay en el suelo" donde el
-            // dosel solo sabe "cuánto mide", así que un pastizal —una quinta
-            // parte de la ventana medida en Sierra Papacal— dejaba de leerse
-            // como "aquí faltan datos" y pasa a leerse como potrero.
-            {
-                id: 'usosuelo',
-                type: 'raster',
-                source: 'usosuelo',
-                layout: { visibility: mostrarDosel ? 'visible' : 'none' },
-            },
-            {
-                id: 'dosel',
-                type: 'raster',
-                source: 'dosel',
-                layout: { visibility: mostrarDosel ? 'visible' : 'none' },
             },
             // Encima del tinte de dosel (para que se lea con claridad) pero
             // debajo de las etiquetas (nombres de pueblo/carretera siguen
@@ -2429,8 +2458,18 @@ const MapView = ({
     baseLayerRef.current = baseLayer;
     const bloqueadoRef = useRef(bloqueado);
     bloqueadoRef.current = bloqueado;
-    const mostrarDoselRef = useRef(mostrarDosel);
-    mostrarDoselRef.current = mostrarDosel;
+    // ── En satélite NUNCA hay vegetación, decida lo que decida quien llama ──
+    //
+    // La regla ya existía en las preferencias (`doselEfectivo`), pero este mapa
+    // recibe `baseLayer` y `mostrarDosel` por separado: un llamador que los saca
+    // de fuentes distintas, o el selector de base del propio mapa cambiando la
+    // base antes de que llegue la prop, podían dejar el tinte, el uso de suelo o
+    // los árboles 3D encendidos sobre la foto. Aquí se calcula con la base que
+    // el mapa DE VERDAD tiene, y todo lo de vegetación lee de esto: visibilidad
+    // de capas, cambio de paleta, remuestreo de árboles y fuente del terreno.
+    const doselVisible = Boolean(mostrarDosel) && baseLayer !== BASE_LAYERS.SATELITE;
+    const mostrarDoselRef = useRef(doselVisible);
+    mostrarDoselRef.current = doselVisible;
 
     // El estilo de vegetación vive fuera de React (utils/doselEstilo.js, es
     // preferencia persistida) pero aquí sí se necesita como ESTADO: en modo
@@ -2608,7 +2647,7 @@ const MapView = ({
         const tPerfMontaje = performance.now();
         const tPerfBuildStyle0 = performance.now();
         const estiloInicial = buildStyle(
-            terrain, baseLayer, offlineClaves, mostrarDosel, obtenerEstiloDosel(),
+            terrain, baseLayer, offlineClaves, doselVisible, obtenerEstiloDosel(),
             interactive ? obtenerRasterCapa() : RASTER_CAPA_APAGADA, usarLocalCiudad3D,
         );
         perf(`[perf][montaje] buildStyle=${(performance.now() - tPerfBuildStyle0).toFixed(1)}ms`);
@@ -3383,16 +3422,29 @@ const MapView = ({
     // sentido — solo que la capa exista, que ya es cierto desde el montaje.
     useEffect(() => {
         const map = mapRef.current;
-        if (!map || !map.getLayer('dosel')) return;
-        map.setLayoutProperty('dosel', 'visibility', mostrarDosel ? 'visible' : 'none');
+        if (!map) return;
+        // Con `cuandoEstiloUsable`: si el estilo todavía se está rehaciendo
+        // (cambio de base, recarga), esto se aplica en cuanto las capas
+        // existan, en vez de salir sin hacer nada y dejar la vegetación como
+        // estaba.
+        const aplicar = () => {
+            if (!map.getLayer('dosel')) return;
+            map.setLayoutProperty('dosel', 'visibility', doselVisible ? 'visible' : 'none');
         // El uso de suelo es la otra mitad de la misma respuesta ("qué hay en
         // el suelo"), así que sigue al mismo interruptor. Con uno propio, un
         // usuario que apaga la vegetación se quedaría con el tinte de
         // pastizal encendido y sin manera evidente de relacionarlos.
-        if (map.getLayer('usosuelo')) {
-            map.setLayoutProperty('usosuelo', 'visibility', mostrarDosel ? 'visible' : 'none');
-        }
-    }, [mostrarDosel]);
+            if (map.getLayer('usosuelo')) {
+                map.setLayoutProperty('usosuelo', 'visibility', doselVisible ? 'visible' : 'none');
+            }
+            // Calles redibujadas sobre la vegetación, solo en la topográfica.
+            const callesTopo = doselVisible && baseLayer === BASE_LAYERS.TOPO ? 'visible' : 'none';
+            ['topo-calles-filo', 'topo-calles'].forEach((id) => {
+                if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', callesTopo);
+            });
+        };
+        cuandoEstiloUsable(map, aplicar);
+    }, [doselVisible, baseLayer]);
 
     // Tinte de color de la capa de datos GIS: cambia de URL de tile con la
     // DIMENSIÓN (como el dosel cambia con la paleta) — hay que quitar y
@@ -3484,12 +3536,13 @@ const MapView = ({
                 // del relieve el mapa se quedaría pelón otra vez de lejos.
                 map.addSource('dosel', { type: 'raster', tiles: doselColorTiles(paletaDeEstilo(estilo)), tileSize: 256, ...RANGO_DOSEL_COLOR });
                 // beforeId: sin él, addLayer la pone al FINAL (encima de
-                // todo) y las etiquetas de pueblos quedarían tapadas por el
-                // color del dosel. Debe reinsertarse en su sitio: sobre el
-                // hillshade (ver el orden en buildStyle) y bajo etiquetas.
+                // todo) y taparía calles, rótulos y edificios. Se reinserta en
+                // su sitio del orden de buildStyle: sobre el uso de suelo y
+                // DEBAJO de la primera capa de calles.
+                const debajoDe = ['topo-calles-filo', 'ciudad3d-calles-tunel', 'etiquetas'].find((id) => map.getLayer(id));
                 map.addLayer(
                     { id: 'dosel', type: 'raster', source: 'dosel', layout: { visibility: visibilidad } },
-                    map.getLayer('etiquetas') ? 'etiquetas' : undefined,
+                    debajoDe,
                 );
             };
             cuandoEstiloUsable(map, swap);
@@ -3821,7 +3874,7 @@ const MapView = ({
             map.off('sourcedata', alLlegarDatos);
             remuestrearRef.current = null;
         };
-    }, [modo3D, mostrarDosel]);
+    }, [modo3D, doselVisible]);
 
 
 
@@ -3952,7 +4005,7 @@ const MapView = ({
     // dispara — ya pasó una vez con una regla de prioridad que después se
     // quitó (esta capa de datos), y la clave siguió siendo correcta sin
     // tocarla.
-    const fuenteTerreno = fuenteTerrenoActiva(offlineClaves, mostrarDosel, estiloDosel);
+    const fuenteTerreno = fuenteTerrenoActiva(offlineClaves, doselVisible, estiloDosel);
     const swapKey = fuenteTerreno.url ?? (fuenteTerreno.tiles ?? []).join(',');
     const swapKeyRef = useRef(swapKey);
     useEffect(() => {
@@ -3993,7 +4046,7 @@ const MapView = ({
                     'hillshade-highlight-color': c.highlight,
                     'hillshade-accent-color': c.shade,
                 },
-            }, map.getLayer('dosel') ? 'dosel' : undefined);
+            }, ['usosuelo', 'dosel'].find((id) => map.getLayer(id)));
             // Sin volver a activar `setTerrain` aquí — el relieve 3D real
             // está desactivado en todas partes (ver la nota junto a
             // `map.setTerrain(null)` en el 'load' del componente). El

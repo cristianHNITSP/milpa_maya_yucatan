@@ -18,7 +18,7 @@ capa.onAdd(mapa, gl);
 
 const LNG0 = -89.62, LAT0 = 21.02;
 const mPorGradoLat = 111320, mPorGradoLng = 111320 * Math.cos(LAT0 * Math.PI / 180);
-function puntos({ n, banda, espaciado = 22, filas = 5 }) {
+function puntos({ n, banda, espaciado = 22, filas = 5, especie = null }) {
   const out = [];
   for (let i = 0; i < n; i++) {
     const col = i % 25, fila = Math.floor(i / 25);
@@ -26,7 +26,7 @@ function puntos({ n, banda, espaciado = 22, filas = 5 }) {
     const p = {
       lng: LNG0 + dx / mPorGradoLng, lat: LAT0 - dz / mPorGradoLat,
       suelo: 0, radio: 4 + (i % 3), alto: 8 + (i % 4), densidad: 0.3,
-      fundidos: 1, especie: fila % 5, forma: (i * 0.37) % 1,
+      fundidos: 1, especie: especie ?? fila % 5, forma: (i * 0.37) % 1,
     };
     if (banda === 'D') p.detalle = true; else if (banda === 'M') p.medio = true;
     else if (banda === 'L') p.lejano = true; else if (banda === 'P') p.plano = true;

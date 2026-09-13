@@ -94,17 +94,21 @@ import { perf, perfEvento } from './perfLog';
 // Cada especie reserva en proporción a lo que pesa en la selva, con holgura:
 // las especies van en PARCHES (utils/arbolesMuestreo.js), así que una vista
 // dominada por chaká puede llevar mucho más que su 30 % global. Tope del 60 %
-// del total por especie. Si aun así una pieza se llena, el árbol pasa a otra
-// especie del mismo nivel con hueco en vez de desaparecer (ver
-// `_piezaConHueco`).
+// del total por especie. Si aun así una pieza se llena, el árbol baja al nivel
+// cerca de SU especie, y si tampoco cabe, a impostor (ver _reconstruirInstancias).
 //
 // La banda DETALLE reserva poco: es la del zoom de calle, donde caben unas
 // decenas de árboles en pantalla, y es la geometría más pesada.
 const RESERVA_DETALLE = 256;
+// Fracción del tope que puede ocupar una especie. Selva y manglar, por su
+// proporción en la comunidad; la vegetación baja (zacate, henequén, arbusto,
+// sibal) no tiene proporción — en un pastizal visto de cerca puede ser casi
+// todo lo que hay en pantalla —, así que reserva un 35 %.
+const fraccionReserva = (especie) => ESPECIES[especie].proporcion ?? 0.35 / 1.8;
 function reservaPieza(nivel, especie) {
     const base = nivel === 'D'
         ? RESERVA_DETALLE
-        : Math.ceil(TOPE_ARBOLES * Math.min(0.6, ESPECIES[especie].proporcion * 1.8));
+        : Math.ceil(TOPE_ARBOLES * Math.min(0.6, fraccionReserva(especie) * 1.8));
     return Math.max(16, Math.ceil(base / VARIANTES_POR_NIVEL[nivel]));
 }
 // Sombra: una por árbol en las bandas con volumen.
@@ -130,6 +134,11 @@ const RESERVA_IMPOSTOR = Math.ceil(TOPE_ARBOLES * 1.25);
 // (lluvias plenas) a 1 (lo más seco, marzo-abril). Solo afecta a las especies
 // caducifolias: el ramón es perennifolio y se queda igual.
 const SECAS_POR_MES = [0.7, 0.85, 1, 1, 0.8, 0.2, 0, 0, 0, 0, 0.3, 0.5];
+// Floración del flamboyán: roja-anaranjada de mayo a julio, pico en junio.
+const FLORACION_POR_MES = [0, 0, 0, 0, 0.35, 1, 0.7, 0.15, 0, 0, 0, 0];
+export function fraccionFloracion(fecha = new Date()) {
+    return FLORACION_POR_MES[fecha.getMonth()];
+}
 export function fraccionSecas(fecha = new Date()) {
     return SECAS_POR_MES[fecha.getMonth()];
 }
@@ -948,19 +957,6 @@ export class CapaArboles3D {
         paso();
     }
 
-    /** Una pieza del mismo nivel con plazas libres, o null. Para cuando la
-     *  reserva de una especie se llena en una vista dominada por ella: el
-     *  árbol cambia de forma en vez de desaparecer, que es el menor de los
-     *  dos males. */
-    _piezaConHueco(nivel) {
-        for (const variantes of this._modelos[nivel]) {
-            for (const pieza of variantes) {
-                if (pieza.n < pieza.follaje.instanceMatrix.count) return pieza;
-            }
-        }
-        return null;
-    }
-
     /** Mientras haya árboles con su reloj de crecimiento, de desaparición o de
      * APLASTADO corriendo, reconstruye en cada cuadro (los que ya terminaron
      * se escriben en su estado final siempre, así que no se nota que se
@@ -1041,6 +1037,7 @@ export class CapaArboles3D {
         let nSombra = 0;
         // Temporada de este instante (0 lluvias … 1 lo más seco).
         const secas = fraccionSecas();
+        const floracion = fraccionFloracion();
         const ahora = performance.now();
 
         // Achatado por inclinación de cámara, UNA vez por reconstrucción y no
@@ -1174,7 +1171,8 @@ export class CapaArboles3D {
             // las deriva de su posición, estable igual.
             const nivel = nivelDe(punto);
             const { especie, forma, giro } = der;
-            const impostor = esImpostor(nivel);
+            const perfil = PERFILES[especie];
+            let impostor = esImpostor(nivel);
             let pieza = null;
             if (impostor) {
                 if (nImpostor >= reservaImpostor) { desbordes++; continue; }
@@ -1182,15 +1180,28 @@ export class CapaArboles3D {
                 const nVar = VARIANTES_POR_NIVEL[nivel];
                 pieza = this._modelos[nivel][especie][Math.min(nVar - 1, Math.floor(forma * nVar))];
                 if (pieza.n >= pieza.follaje.instanceMatrix.count) {
-                    pieza = this._piezaConHueco(nivel);
-                    if (!pieza) continue;
+                    // Llena: la MISMA especie un nivel más simple, y si tampoco
+                    // cabe, como impostor. Pasarla a otra especie (lo de antes)
+                    // dibujaría un zacate con el modelo de una ceiba.
+                    const menor = nivel === 'D' ? this._modelos.C[especie][0] : null;
                     desbordes++;
+                    if (menor && menor.n < menor.follaje.instanceMatrix.count) {
+                        pieza = menor;
+                    } else if (nImpostor < reservaImpostor) {
+                        pieza = null;
+                        impostor = true;
+                    } else {
+                        continue;
+                    }
                 }
             }
 
             // Sombra, solo en las bandas donde el árbol tiene volumen visible.
             if (nivel !== 'L' && nivel !== 'P') {
-                const rSombra = radio * SOMBRA_POR_COPA * crecimientoSuave * aplAncho;
+                // Lo herbáceo (zacate, sibal, henequén) proyecta una sombra de
+                // mata, no de copa: pegada al pie y más chica.
+                const herbacea = perfil.forma === 'zacate' || perfil.forma === 'mata' || perfil.forma === 'agave';
+                const rSombra = radio * (herbacea ? 0.7 : SOMBRA_POR_COPA) * crecimientoSuave * aplAncho;
                 if (nSombra < this._sombra.instanceMatrix.count) {
                     escribirTRS(this._sombra.instanceMatrix.array, nSombra,
                         ex + rSombra * 0.22, suelo + 0.35, ez + rSombra * 0.22, 0, rSombra, 1, rSombra);
@@ -1206,11 +1217,16 @@ export class CapaArboles3D {
             // y el árbol se acuesta sobre su base, sin hundirse ni flotar.
             const rx = radio * crecimientoSuave * aplAncho;
             const ry = alto * crecimientoSuave * aplAlto;
-            const sinHojas = PERFILES[especie].caduca ? secas : 0;
+            const sinHojas = perfil.caduca ? secas : 0;
             // En secas la copa de las caducifolias se aclara: se ADELGAZA
             // (menos hoja, LAI 4.5 → 1.2) sin perder altura, y deja ver sus
             // ramas. El ramón, perennifolio, no cambia.
             const anchoFollaje = 1 - 0.32 * sinHojas;
+            // Zacate y sibal: en secas se vuelven paja dorada-grisácea sin perder
+            // volumen (el macollo sigue ahí, seco). Verde brillante en lluvias.
+            const paja = perfil.pasto ? secas : 0;
+            // Flamboyán en flor: la copa se tiñe de rojo-naranja.
+            const flor = perfil.flor ? floracion : 0;
 
             // Tinte por instancia: variación individual, oscurecido bajo dosel
             // cerrado, y viraje a pardo-oliva en secas.
@@ -1219,9 +1235,24 @@ export class CapaArboles3D {
             const r0 = (0.88 + t * 0.22) * sombraDosel;
             const g0 = (0.90 + t * 0.18) * sombraDosel;
             const b0 = (0.84 + t * 0.20) * sombraDosel;
-            const tr = r0 * (1 + 0.20 * sinHojas);
-            const tg = g0 * (1 - 0.22 * sinHojas);
-            const tb = b0 * (1 - 0.30 * sinHojas);
+            let tr = r0 * (1 + 0.20 * sinHojas);
+            let tg = g0 * (1 - 0.22 * sinHojas);
+            let tb = b0 * (1 - 0.30 * sinHojas);
+            if (paja > 0) {
+                // Hacia paja (0.80, 0.70, 0.45) relativo al verde de la hoja.
+                const [hr, hg, hb] = perfil.hoja;
+                tr *= 1 + paja * (0.80 / hr - 1) * 0.85;
+                tg *= 1 + paja * (0.70 / hg - 1) * 0.85;
+                tb *= 1 + paja * (0.45 / hb - 1) * 0.85;
+            }
+            if (flor > 0) {
+                const [hr, hg, hb] = perfil.hoja;
+                const [fr, fg, fb] = perfil.flor;
+                const mezcla = flor * (0.45 + 0.3 * der.tinte);
+                tr *= 1 + mezcla * (fr / hr - 1);
+                tg *= 1 + mezcla * (fg / hg - 1);
+                tb *= 1 + mezcla * (fb / hb - 1);
+            }
 
             if (impostor) {
                 const o3 = nImpostor * 3;

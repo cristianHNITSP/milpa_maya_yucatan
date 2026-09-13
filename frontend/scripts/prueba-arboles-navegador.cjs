@@ -149,6 +149,35 @@ async function faseCapa(navegador) {
             `misma cámara ${lado}: tono impostor rgb(${imp.color.join(',')}) contra geometría rgb(${par.C.color.join(',')}), salto ${salto} (tope 25)`);
     }
 
+    // Cada especie del catálogo (selva, manglar y vegetación baja), en detalle
+    // y como impostor: dibuja, sin errores de GL, y con color de planta.
+    const catalogo = await pagina.evaluate(async () => {
+        const { PERFILES } = await import('/src/utils/arbolesModelos.js');
+        return PERFILES.map((p) => p.nombre);
+    });
+    for (let e = 5; e < catalogo.length; e++) {
+        for (const [banda, dist, alt] of [['D', 45, 18], ['M', 300, 120]]) {
+            const r = await pagina.evaluate(async ([esp, b, d, a]) => {
+                const gl = window.__gl;
+                window.__capa.actualizarArboles(window.__puntos({ n: 125, banda: b, especie: esp }));
+                await new Promise((res) => setTimeout(res, 700));
+                window.__capa.actualizarArboles(window.__puntos({ n: 125, banda: b, especie: esp }));
+                window.__dibujar(window.__matriz(d, a, 45, true));
+                const w = gl.drawingBufferWidth; const h = gl.drawingBufferHeight;
+                const px = new Uint8Array(w * h * 4);
+                gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+                let n = 0;
+                for (let i = 0; i < px.length; i += 4) {
+                    if (Math.abs(px[i] - 222) + Math.abs(px[i + 1] - 230) + Math.abs(px[i + 2] - 207) >= 12) n++;
+                }
+                return { error: gl.getError(), tapado: n / (w * h) };
+            }, [e, banda, dist, alt]);
+            await pagina.screenshot({ path: path.join(SALIDA, `especie_${e}_${banda}.png`) });
+            comprobar(r.error === 0 && r.tapado > 0.001,
+                `${catalogo[e]} en banda ${banda}: tapa ${(r.tapado * 100).toFixed(2)} % del lienzo, gl.getError()=${r.error}`);
+        }
+    }
+
     const costes = await pagina.evaluate(async () => {
         const capa = window.__capa;
         const pts = window.__puntos({ n: 10800, banda: 'M', espaciado: 8 });
@@ -369,6 +398,45 @@ async function faseRecorrido(navegador) {
         const nivelMasFino = Math.max(...(lod ?? '').split('/').map((p) => Number(p.slice(1).split(':')[0])));
         comprobar(nivelMasFino >= zoomChunk - 1, `${nombre}: la tesela más fina es z${nivelMasFino} con zoomChunk=${zoomChunk} (debe ser ≥ z${zoomChunk - 1})`);
     }
+
+    // Ciénaga y manglar al sur de Progreso, con el uso de suelo REAL del
+    // backend: tiene que haber mangles y vegetación baja.
+    await pagina.evaluate(() => window.__mapa.jumpTo({ center: [-89.668, 21.262], zoom: 17.5, pitch: 55, bearing: 0 }));
+    await asentar();
+    const flora = await pagina.evaluate(async () => {
+        const { ESPECIES } = await import('/src/utils/arbolesMuestreo.js');
+        const conteo = {};
+        for (const t of window.__capa._ultimosPuntos) {
+            const e = ESPECIES[t.especie];
+            conteo[e.comunidad] = (conteo[e.comunidad] ?? 0) + 1;
+            conteo[e.nombre] = (conteo[e.nombre] ?? 0) + 1;
+        }
+        return conteo;
+    });
+    comprobar((flora.manglar ?? 0) > 0, `ciénaga de Progreso: ${flora.manglar ?? 0} de manglar (${['mangle rojo', 'mangle negro', 'mangle blanco', 'botoncillo'].map((k) => `${k} ${flora[k] ?? 0}`).join(', ')})`);
+    comprobar((flora.baja ?? 0) > 0, `ciénaga de Progreso: ${flora.baja ?? 0} de vegetación baja (${['sibal', 'zacate', 'tsiuché', 'henequén'].map((k) => `${k} ${flora[k] ?? 0}`).join(', ')})`);
+    await pagina.screenshot({ path: path.join(SALIDA, 'cienaga_progreso.png') });
+
+    // Y a ZOOM 20, donde reportó: "los arbustos desaparecen y no hay más
+    // variedad, no veo árboles de manglar". Antes el cupo por hectárea dejaba
+    // 1-4 plantas por tesela z20-21 (30-315 en toda la vista).
+    await pagina.evaluate(() => window.__mapa.jumpTo({ center: [-89.668, 21.262], zoom: 20.2, pitch: 50, bearing: 0 }));
+    await asentar();
+    const flora20 = await pagina.evaluate(async () => {
+        const { ESPECIES } = await import('/src/utils/arbolesMuestreo.js');
+        const conteo = { total: 0 };
+        for (const t of window.__capa._ultimosPuntos) {
+            const e = ESPECIES[t.especie];
+            conteo.total++;
+            conteo[e.comunidad] = (conteo[e.comunidad] ?? 0) + 1;
+            conteo[e.nombre] = (conteo[e.nombre] ?? 0) + 1;
+        }
+        return conteo;
+    });
+    comprobar(flora20.total >= 800, `zoom 20 en la ciénaga: ${flora20.total} plantas en vista (antes 30-315)`);
+    comprobar((flora20.manglar ?? 0) > 0 && (flora20.baja ?? 0) > 0,
+        `zoom 20 en la ciénaga: ${flora20.manglar ?? 0} de manglar y ${flora20.baja ?? 0} de vegetación baja (sibal ${flora20.sibal ?? 0}, botoncillo ${flora20.botoncillo ?? 0}, mangle rojo ${flora20['mangle rojo'] ?? 0})`);
+    await pagina.screenshot({ path: path.join(SALIDA, 'cienaga_z20.png') });
 
     await pagina.evaluate(() => window.__mapa.jumpTo({ center: [-89.73, 21.10], zoom: 16.4, pitch: 60, bearing: 20 }));
     await asentar();

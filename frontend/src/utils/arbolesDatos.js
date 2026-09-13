@@ -33,10 +33,10 @@
 import { isMobile, isPlatform } from './platform';
 import { tileDeLngLat, esquinaTile, ESTADOS } from './arbolesGeom';
 import {
-    construirCandidatosEnWorker, superficieDoselCompartida, estadoDelPool,
+    construirCandidatosEnWorker, estadoDelPool,
     msUltimoWorker, msUltimoDosel,
 } from './arbolesWorkerPool';
-import { rasgosConstruidosDeLaVista, rasterizarVistaCompleta, recortarMascaraDeVista } from './mascaraUrbana';
+import { rasgosConstruidosDeLaVista, rasterizarVistaCompleta } from './mascaraUrbana';
 import { claveCache, leerChunk, guardarChunk } from './arbolesCachePersistente';
 import { perf, perfClave, perfEvento } from './perfLog';
 import { crearPeso, ponerConPeso, quitarConPeso, fijarPeso } from './lruConPeso.js';
@@ -199,8 +199,17 @@ function camaraDeMapa(map) {
  * en pantalla ocupara 30: "lo que está cerca se renderiza como si estuviera
  * lejos".
  */
-function tamanoArbolEnPantalla(cam, lng, lat, diametroM) {
-    const [mx, my] = aMercator(lng, lat);
+function tamanoArbolEnPantalla(cam, lng, lat, diametroM, t = null) {
+    // La posición Mercator de un árbol no cambia: se guarda en el propio punto
+    // la primera vez. `emitir` la pedía para 10-100 mil árboles en CADA emisión
+    // (un seno y un logaritmo por árbol, cada 150 ms mientras llegan chunks).
+    let mx; let my;
+    if (t) {
+        if (t._mx === undefined) [t._mx, t._my] = aMercator(lng, lat);
+        mx = t._mx; my = t._my;
+    } else {
+        [mx, my] = aMercator(lng, lat);
+    }
     const d = Math.hypot(mx - cam.x, my - cam.y, cam.z);
     return (cam.f * diametroM * cam.uPorM) / d;
 }
@@ -397,7 +406,7 @@ let ultimoRepartoBandas = {
 // elevación del terreno) y hay que reintentarlo; esos NO quedan cacheados.
 const cacheChunk = new Map();
 
-async function construirChunk(map, z, x, y, cupo, hayTerreno, mascara) {
+async function construirChunk(map, z, x, y, cupo, hayTerreno) {
     // Instrumentación de rendimiento, apagada salvo que se pida
     // (`localStorage.simdes_perf = '1'`). Ver utils/perfLog.js.
     const clave = `${z}/${x},${y}`;
@@ -451,23 +460,11 @@ async function construirChunk(map, z, x, y, cupo, hayTerreno, mascara) {
         return null;
     }
 
-    // El dosel se pide ANTES de repartir el cómputo de candidatos, y por la
-    // vía COMPARTIDA (utils/arbolesWorkerPool.js::superficieDoselCompartida,
-    // enrutado ESTABLE por tesela): la misma tesela pedida aquí y por
-    // utils/relieveVegetacion.js/dosel.js (hilo principal, terreno+color)
-    // cae SIEMPRE en el mismo worker del pool, así su caché local sirve a
-    // los tres — confirmado en vivo con logs reales que sin esto la misma
-    // tesela se procesaba dos veces, una por hilo, con la segunda pasada
-    // 3-5x más lenta por la contención de red contra el mismo backend.
-    let sup;
-    try {
-        sup = await superficieDoselCompartida(z, x, y);
-    } catch (err) {
-        console.error(`[arboles] fetch de dosel falló para ${clave}`, err);
-        return [];
-    }
+    // El dosel ya no se pide aquí: el worker lo lee CRUDO él mismo, con la
+    // tesela ancestra en caché (utils/doselSuperficie.js::alturasDoselCrudas).
+    // Pedir la superficie estilizada por la cola compartida del pool y
+    // mandarla de vuelta costaba 4.5-8.5 s de espera por chunk (medido).
     const tDosel = performance.now();
-    if (!sup) return []; // fuera de la cobertura del dosel: chunk vacío, y es definitivo
 
     // El bucle de candidatos en sí (foto satelital + recorrido de píxeles +
     // densidad + recorte) SÍ va repartido por turno entre el pool — ver el
@@ -476,7 +473,7 @@ async function construirChunk(map, z, x, y, cupo, hayTerreno, mascara) {
     // puede pedir aquí, con `map.queryTerrainElevation`.
     let elegidos;
     try {
-        elegidos = await construirCandidatosEnWorker(z, x, y, cupo, sup, mascara);
+        elegidos = await construirCandidatosEnWorker(z, x, y, cupo, cupoBajaDe(z, y));
     } catch (err) {
         // Un chunk que falla no debe tumbar el remuestreo entero — se
         // registra y se sigue con los demás, igual que un chunk vacío por
@@ -766,7 +763,8 @@ function porTeselaDeUltimaSalida(z) {
     const mapa = new Map();
     const n = 2 ** z;
     for (const t of ultimaSalida) {
-        const [mx, my] = aMercator(t.lng, t.lat);
+        if (t._mx === undefined) [t._mx, t._my] = aMercator(t.lng, t.lat);
+        const mx = t._mx; const my = t._my;
         const k = `${Math.floor(mx * n)},${Math.floor(my * n)}`;
         const lista = mapa.get(k);
         if (lista) lista.push(t); else mapa.set(k, [t]);
@@ -776,8 +774,23 @@ function porTeselaDeUltimaSalida(z) {
 }
 
 const claveMemoria = (z, x, y, cupo, hayTerreno, mascara) => (
-    `${z}/${x},${y}@${cupo}#${hayTerreno ? 't' : 'p'}${mascara ? 'm' : 's'}`
+    `${z}/${x},${y}@${cupo}b${cupoBajaDe(z, y)}#${hayTerreno ? 't' : 'p'}${mascara ? 'm' : 's'}`
 );
+
+// ── Cupo de vegetación BAJA por tesela ─────────────────────────────────────
+//
+// Aparte del de árboles: un macollo de zacate mide un metro, no diez. Con el
+// mismo cupo que los árboles, en una tesela z21 (18 m de lado) cabían 1-2
+// plantas: reportado, "en z20 los arbustos desaparecen". Sale de la SUPERFICIE
+// de la tesela (1 500 plantas/ha) y del equipo (`cupoHojaVigente`, el cupo por
+// hoja del LOD), así que es determinista por tesela y va en la clave de caché.
+const DENSIDAD_BAJA_HA = 1500;
+let cupoHojaVigente = 512;
+function cupoBajaDe(z, y) {
+    const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / 2 ** z))) * 180) / Math.PI;
+    const ha = ((CIRCUNFERENCIA_M * Math.cos((lat * Math.PI) / 180)) / 2 ** z) ** 2 / 10_000;
+    return Math.max(0, cupoEnCubeta(Math.min(DENSIDAD_BAJA_HA * ha, cupoHojaVigente)));
+}
 
 /** ¿Este chunk ya está en memoria? Síncrono y sin efectos: sirve para decidir
  *  QUÉ pedir sin pedirlo. Un acierto es gratis (la promesa ya está resuelta o
@@ -850,7 +863,7 @@ function chunkCacheado(map, z, x, y, cupo, hayTerreno, vistaMascara) {
     // anterior, se pinta sin tocar red ni worker (200-1100 ms por chunk
     // ahorrados, medido). En fallo de disco se cae al worker como siempre;
     // la caché nunca bloquea ni puede tumbar el remuestreo.
-    const clavePersistente = claveCache(z, x, y, hayTerreno, !!mascara, cupo);
+    const clavePersistente = claveCache(z, x, y, hayTerreno, !!mascara, cupo, cupoBajaDe(z, y));
     // Los límites geográficos de ESTA tesela, para que la caché pueda
     // comprobar que lo que saca del disco de verdad cae aquí dentro y no es
     // el resto de otra tesela o de una versión anterior — ver `validar` en
@@ -865,10 +878,7 @@ function chunkCacheado(map, z, x, y, cupo, hayTerreno, vistaMascara) {
             perf(`[perf][chunk] ${z}/${x},${y} servido de IndexedDB (${guardadoEnDisco.length} árboles, sin worker)`);
             return guardadoEnDisco;
         }
-        // Aquí sí: este chunk se va a construir de verdad, así que ahora
-        // vale la pena pagar el recorte.
-        const recorte = vistaMascara ? recortarMascaraDeVista(vistaMascara, z, x, y) : null;
-        return construirChunk(map, z, x, y, cupo, hayTerreno, recorte).then((calculado) => {
+        return construirChunk(map, z, x, y, cupo, hayTerreno).then((calculado) => {
             // Solo se guarda el resultado DEFINITIVO. `null` = faltó
             // elevación y hay que reintentar: guardarlo dejaría un chunk a
             // medias en disco para siempre.
@@ -1209,7 +1219,12 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
     // cupo que hoy (8.1 ha · 64 = 521 → cubeta 512), que es el zoom donde el
     // usuario confirmó en pantalla que la densidad se ve bien. Los demás
     // zooms se alinean con ese, en vez de cada uno por su cuenta.
-    const ARBOLES_POR_HECTAREA = 64;
+    //
+    // Subido a 180 con el LOD cuádruple. En z17 ya no manda (manda CUPO_HOJA),
+    // y en z19-z21 64/ha dejaba 1-4 árboles por tesela: a zoom 20 la vista
+    // salía con 30-315 árboles (log del usuario). 180/ha es del orden de copas
+    // de 4-5 m tocándose, el máximo que se DISTINGUE como árbol a esa distancia.
+    const ARBOLES_POR_HECTAREA = 180;
     // Por NIVEL de la tesela: con el LOD cuádruple conviven teselas de varios.
     const cosLat = Math.cos((centro.lat * Math.PI) / 180);
     const hectareasDe = (zt) => ((40_075_016.686 * cosLat) / 2 ** zt) ** 2 / 10_000;
@@ -1250,7 +1265,11 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
     // presupuesto/4: con 15-35 hojas en vista, las de pantalla llenan el tope y
     // el aclareo quita lo diminuto del margen. Con /16 la vista quedaba en ~3 000
     // árboles a zoom 17 (medido), menos de la mitad que antes del LOD.
-    const CUPO_HOJA = Math.max(16, cupoEnCubeta(presupuesto / 4));
+    // presupuesto/8 (antes /4): la vista generaba 76-81 mil árboles por
+    // remuestreo para dibujar 10 800 (medido en la cadena completa). Con /8 la
+    // densidad en pantalla se mantiene y los workers producen la mitad.
+    const CUPO_HOJA = Math.max(16, cupoEnCubeta(presupuesto / 8));
+    cupoHojaVigente = CUPO_HOJA;
     const cupoDeChunk = (t) => Math.max(1, cupoEnCubeta(
         Math.min(ARBOLES_POR_HECTAREA * hectareasDe(t.z ?? z), CUPO_HOJA),
     ));
@@ -1585,7 +1604,12 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
     // `mascaraPendiente`).
     let vistaMascara = mascaraCacheada?.clave === claveVista && mascaraCacheada.completa
         ? mascaraCacheada.mascara : undefined;
-    let mascaraCompleta = vistaMascara !== undefined;
+    // Sin caja que filtrar (zoom < 15 o sin teselas cercanas) no hay máscara que
+    // esperar: cuenta como COMPLETA. Marcada incompleta, `mascaraPendiente()`
+    // hacía que MapView remuestreara con cada tesela de calles que llegaba —
+    // en el log del usuario, `(máscara incompleta)` en todas las vistas a zoom
+    // 13-14, donde la máscara ni siquiera se calcula.
+    let mascaraCompleta = vistaMascara !== undefined || bboxMascara === null;
     // Durante el gesto se reusa la última máscara aunque el encuadre haya
     // cambiado: rasterizarla cuesta 15-193 ms de hilo principal (medido en el
     // log del usuario) y con un remuestreo cada medio segundo eso serían
@@ -1593,6 +1617,11 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
     // sale sin filtrar unos cientos de milisegundos, hasta el remuestreo de
     // `moveend`, que la rehace. Se marca incompleta para que ese remuestreo
     // no la reuse.
+    // Sin caja (zoom < 15): ni se reusa ni se calcula. Reusar la vieja aquí la
+    // marcaba incompleta en vistas donde la máscara no aplica — en el log del
+    // usuario, `(máscara incompleta)` a zoom 13 — y cada tesela de calles que
+    // llegaba lanzaba otro remuestreo.
+    if (bboxMascara === null) vistaMascara = null;
     if (vistaMascara === undefined && enMovimiento && mascaraCacheada?.mascara) {
         vistaMascara = mascaraCacheada.mascara;
         mascaraCompleta = false;
@@ -1652,7 +1681,7 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
                 // la misma distancia no piden la misma malla.
                 const diametroM = t.radio > 0 ? t.radio * 2 : DIAMETRO_COPA_M;
                 cand.push(t);
-                px.push(Math.min(ladoMayorLienzo, tamanoArbolEnPantalla(cam, t.lng, t.lat, diametroM)));
+                px.push(Math.min(ladoMayorLienzo, tamanoArbolEnPantalla(cam, t.lng, t.lat, diametroM, t)));
             }
         }
 

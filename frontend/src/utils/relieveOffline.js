@@ -439,6 +439,40 @@ export async function tamanoCiudad3DDescargada() {
 }
 
 /** onProgreso(fracción 0..1) del PAQUETE completo, no de una sola capa. */
+// ── Vegetación como un solo paquete ─────────────────────────────────────────
+//
+// El dosel dice DÓNDE hay copa y a qué altura; el uso de suelo dice QUÉ
+// vegetación es (manglar, ciénaga, matorral, pastizal, cultivo). El motor de
+// árboles necesita los dos para cada chunk, así que sin conexión uno sin el
+// otro deja el manglar y la vegetación baja sin dato. Mismo patrón que Ciudad
+// 3D: un botón, descarga en secuencia.
+export const CAPAS_VEGETACION = ['dosel', 'usosuelo'];
+
+export async function descargarVegetacionCompleta(onProgreso) {
+    for (let i = 0; i < CAPAS_VEGETACION.length; i++) {
+        const capa = CAPAS_VEGETACION[i];
+        await descargarEstadoCompleto(capa, (frac) => onProgreso?.((i + frac) / CAPAS_VEGETACION.length));
+    }
+}
+
+export async function eliminarVegetacionCompleta() {
+    await Promise.all(CAPAS_VEGETACION.map(eliminarEstadoDescargado));
+}
+
+export async function reactivarVegetacionLocal() {
+    await Promise.all(CAPAS_VEGETACION.map(reactivarEstadoLocal));
+}
+
+export async function vegetacionCompletaDescargada() {
+    const estados = await Promise.all(CAPAS_VEGETACION.map(estaEstadoDescargado));
+    return estados.every(Boolean);
+}
+
+export async function tamanoVegetacionDescargada() {
+    const tamanos = await Promise.all(CAPAS_VEGETACION.map(tamanoEstadoDescargado));
+    return tamanos.reduce((a, b) => a + b, 0);
+}
+
 export async function descargarCiudad3DCompleta(onProgreso) {
     for (let i = 0; i < CAPAS_CIUDAD3D.length; i++) {
         const capa = CAPAS_CIUDAD3D[i];

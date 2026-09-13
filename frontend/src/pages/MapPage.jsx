@@ -32,7 +32,7 @@ import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useBreakpoint } from '../hooks/useBreakpoint';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
 import {
-    reactivarDescargasLocales, obtenerMunicipiosActivos, reactivarEstadoLocal, reactivarCiudad3DLocal,
+    reactivarDescargasLocales, obtenerMunicipiosActivos, reactivarVegetacionLocal, reactivarCiudad3DLocal,
 } from '../utils/relieveOffline';
 import { onProgresoCarga, reiniciarProgreso } from '../utils/progresoCarga';
 import { reiniciarAvisosCapaCaida, onCapaCaida, doselEstaCaido } from '../utils/avisoCapaCaida';
@@ -315,7 +315,7 @@ const MapPage = () => {
         // disponible localmente.
         Promise.all([
             reactivarDescargasLocales(),
-            reactivarEstadoLocal('dosel'),
+            reactivarVegetacionLocal(),
             reactivarCiudad3DLocal(),
         ]).finally(() => setMunicipioLocalListo(true));
     }, []);

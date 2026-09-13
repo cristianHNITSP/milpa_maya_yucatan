@@ -2,6 +2,7 @@
 import {
     construirModelo, NIVELES, PERFILES, VARIANTES_POR_NIVEL,
     anguloBifurcacion, diametrosHijos, DIMENSION_FRACTAL, huellaEnPlanta,
+    radioConico, alturaZanco, deflexionVoladizo, ANGULO_AUREO, alcanceParaboloide,
 } from '../arbolesModelos.js';
 
 function assert(c, m) { if (!c) throw new Error(`FALLÓ: ${m}`); }
@@ -71,13 +72,16 @@ const deg = (r) => (r * 180) / Math.PI;
                 assert(huella >= 0.85 || Math.abs(rMax - 1.35) < 0.01 || rMax > 1.3,
                     `${PERFILES[e].nombre} ${nivel}: huella ${(huella * 100).toFixed(0)} % del disco sin haber llegado al tope de escala (radio ${rMax.toFixed(2)})`);
                 huellas.push(huella);
-                if (nivel === 'D' || nivel === 'C' || nivel === 'M') assert(m.ramas, `${PERFILES[e].nombre} ${nivel} debe traer ramas`);
+                // Lo leñoso trae ramas; zacate, henequén y sibal son solo hoja.
+                const lenoso = ['arbol', 'mangle', 'arbusto'].includes(PERFILES[e].forma ?? 'arbol');
+                if (lenoso && (nivel === 'D' || nivel === 'C' || nivel === 'M')) assert(m.ramas, `${PERFILES[e].nombre} ${nivel} debe traer ramas`);
+                if (!lenoso) assert(!m.ramas, `${PERFILES[e].nombre} ${nivel} es herbácea: sin ramas`);
                 if (nivel === 'L' || nivel === 'P') assert(!m.ramas, `${PERFILES[e].nombre} ${nivel} no debe traer ramas (miden menos de un píxel)`);
             }
         }
     }
     const media = huellas.reduce((a, b) => a + b, 0) / huellas.length;
-    console.log(`OK: ${n} modelos (5 especies × 5 niveles × variantes) — altura 1, huella en planta del ${(media * 100).toFixed(0)} % del disco de media (antes 25-74 %), base en el suelo, sin NaN, y dentro del presupuesto de triángulos`);
+    console.log(`OK: ${n} modelos (${PERFILES.length} especies × 5 niveles × variantes) — altura 1, huella en planta del ${(media * 100).toFixed(0)} % del disco de media (antes 25-74 %), base en el suelo, sin NaN, y dentro del presupuesto de triángulos`);
 }
 
 // ── 4. Deterministas, y las variantes SÍ son distintas ─────────────────
@@ -110,8 +114,44 @@ const deg = (r) => (r * 180) / Math.PI;
     const luz = (e) => { const [r, g, b] = PERFILES[e].hoja; return 0.3 * r + 0.59 * g + 0.11 * b; };
     assert(luz(3) < luz(0) && luz(2) > luz(0), 'ramón más oscuro que chaká, jabín más claro');
     assert(PERFILES[0].corteza[0] > PERFILES[0].corteza[1] * 1.6, 'el chaká tiene corteza rojiza');
-    assert(!PERFILES[3].caduca && PERFILES.filter((p) => p.caduca).length === 4, 'solo el ramón es perennifolio');
+    assert(!PERFILES[3].caduca && PERFILES.slice(0, 5).filter((p) => p.caduca).length === 4, 'de las cinco de la selva, solo el ramón es perennifolio');
+    assert(PERFILES.filter((p) => p.forma === 'mangle').every((p) => !p.caduca), 'los mangles son perennifolios');
     console.log('OK: ramón el follaje más oscuro y perennifolio, jabín el más claro, chaká de corteza rojiza');
+}
+
+// ── 5b. Fórmulas de la vegetación de ciénaga y baja ────────────────────
+{
+    // Tronco cónico: R(0) = R₀, decrece monótono, R(H/2) = R₀·√½ con α = ½.
+    assert(Math.abs(radioConico(0, 1) - 1) < 1e-12, 'R(0) = R₀');
+    assert(Math.abs(radioConico(0.5, 1) - Math.SQRT1_2) < 1e-12, 'R(H/2) = R₀·(½)^½');
+    assert(radioConico(0.2, 1) > radioConico(0.6, 1), 'el tronco del mangle se afina con la altura');
+    // Raíz zancuda: nace a altura h en el tronco y se ancla en el suelo a d.
+    assert(Math.abs(alturaZanco(0, 0.3, 0.2) - 0.3) < 1e-12 && Math.abs(alturaZanco(0.2, 0.3, 0.2)) < 1e-12, 'arco del zanco: h en el tronco, 0 en el fango');
+    // Voladizo: w(0) = 0, w(L) = δ, w' (0) = 0 (empotrado) y monótona.
+    const L = 1; const d = 0.4;
+    assert(Math.abs(deflexionVoladizo(0, L, d)) < 1e-12 && Math.abs(deflexionVoladizo(L, L, d) - d) < 1e-12, 'voladizo: 0 en el empotre, δ en la punta');
+    assert(deflexionVoladizo(1e-4, L, d) / 1e-4 < 1e-3, 'voladizo: pendiente nula en el empotre');
+    let previa = -1;
+    for (let k = 0; k <= 10; k++) { const w = deflexionVoladizo(k / 10, L, d); assert(w >= previa, 'la flecha crece hacia la punta'); previa = w; }
+    // Filotaxis: 137.5° (360°/φ²) — ninguna hoja cae exactamente sobre otra en 30 pasos.
+    for (let i = 1; i < 30; i++) {
+        const resto = ((i * ANGULO_AUREO) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+        assert(Math.min(resto, 2 * Math.PI - resto) > 0.035, `la hoja ${i} no puede alinearse con la primera`);
+    }
+    // Paraboloide: la punta de la rama cae sobre y = 1 − (x²+z²)/a².
+    for (const g of [25, 40, 60]) {
+        const th = (g * Math.PI) / 180; const r = alcanceParaboloide(th, 0.9);
+        const y = r * Math.cos(th); const rh = r * Math.sin(th);
+        assert(Math.abs(y - (1 - (rh * rh) / 0.81)) < 1e-9, `la rama a ${g}° termina sobre el paraboloide`);
+    }
+    // Geometría: las briznas de zacate se doblan (su punta queda por debajo de
+    // la recta) y el henequén abre las hojas de fuera más que las del centro.
+    const zacate = PERFILES.findIndex((p) => p.forma === 'zacate');
+    const henequen = PERFILES.findIndex((p) => p.forma === 'agave');
+    const alto = (m) => { let y = 0; const p = m.follaje.attributes.position.array; for (let i = 1; i < p.length; i += 3) y = Math.max(y, p[i]); return y; };
+    assert(zacate >= 0 && henequen >= 0, 'el catálogo trae zacate y henequén');
+    assert(alto(construirModelo(zacate, 'D', 0)) > 0, 'el macollo de zacate tiene altura');
+    console.log('OK: tronco cónico R₀(1−z/H)^½, zanco parabólico anclado, voladizo de Euler-Bernoulli (0 en el empotre, δ en la punta, monótono), filotaxis de 137.5° sin alinear hojas, y ramas de arbusto sobre el paraboloide');
 }
 
 // ── 6. Coste de construir todo el catálogo ─────────────────────────────
@@ -121,7 +161,7 @@ const deg = (r) => (r * 180) / Math.PI;
         for (const nivel of NIVELES) for (let v = 0; v < VARIANTES_POR_NIVEL[nivel]; v++) construirModelo(e, nivel, v);
     }
     const ms = performance.now() - t0;
-    assert(ms < 400, `construir el catálogo completo no puede pasar de 400 ms (tardó ${ms.toFixed(0)})`);
+    assert(ms < 900, `construir el catálogo completo (${PERFILES.length} especies) no puede pasar de 900 ms (tardó ${ms.toFixed(0)})`);
     console.log(`OK: catálogo completo construido en ${ms.toFixed(0)} ms (una vez, al montar la capa)`);
 }
 

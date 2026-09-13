@@ -46,6 +46,29 @@ export const NIVELES = ['D', 'C', 'M', 'L', 'P'];
 // mide unos pocos píxeles y dos formas no se diferenciarían.
 export const VARIANTES_POR_NIVEL = { D: 2, C: 2, M: 2, L: 1, P: 1 };
 
+// Las fórmulas, sueltas para poder probarlas (__pruebas__/modelos_arboles.check.mjs).
+
+/** Radio del tronco cónico del mangle: R(z) = R₀·(1 − z/H)^α. */
+export const radioConico = (z, R0, H = 1, alfa = 0.5) => R0 * Math.max(0.05, 1 - z / H) ** alfa;
+
+/** Altura de una raíz zancuda a distancia x del tronco: h·(1 − (x/d)²). */
+export const alturaZanco = (x, h, d) => h * (1 - (x / d) ** 2);
+
+/** Flecha de una brizna en voladizo con carga repartida (Euler-Bernoulli),
+ *  normalizada a flecha `delta` en la punta: δ·s²(6L² − 4Ls + s²)/(3L⁴). */
+export const deflexionVoladizo = (s, L, delta) => (delta * s * s * (6 * L * L - 4 * L * s + s * s)) / (3 * L ** 4);
+
+/** Ángulo áureo de la filotaxis, en radianes (137.5°). */
+export const ANGULO_AUREO = (137.5 * Math.PI) / 180;
+
+/** Distancia del origen a la envolvente de paraboloide y = 1 − (x²+z²)/a² a lo
+ *  largo de una rama con ángulo θ desde la vertical. */
+export function alcanceParaboloide(theta, a) {
+    const A = Math.sin(theta) ** 2 / (a * a);
+    if (A < 1e-12) return 1;
+    return (-Math.cos(theta) + Math.sqrt(Math.cos(theta) ** 2 + 4 * A)) / (2 * A);
+}
+
 // Cuánto se ramifica cada nivel. `hijos[k]` = ramas por bifurcación en la
 // profundidad k. El presupuesto de triángulos manda: la banda M lleva miles de
 // instancias, la D unas decenas.
@@ -73,6 +96,12 @@ const DETALLE_POR_NIVEL = {
 //   grosor      diámetro de fuste relativo a la altura
 //   grumo       tamaño de los racimos de hoja
 //   caduca      pierde hojas en secas (LAI 4.5 → 1.2)
+//   forma       arbol | mangle | arbusto | zacate | agave | mata (ver construirModelo)
+//   achata      aplastamiento vertical de los racimos (1 hemisferio, 0.3 disco)
+//   angulosPrimario, pisos   ceiba: ramas principales a ~90° en pisos
+//   conico, zancos, elipsoide   mangle: tronco cónico, raíces zancudas, copa elipsoide
+//   pasto       se vuelve paja en secas (zacate, sibal)
+//   flor        color de floración (flamboyán, mayo-julio)
 export const PERFILES = [
     {
         nombre: 'chaká', corteza: [0.58, 0.30, 0.22], hoja: [0.36, 0.55, 0.20],
@@ -93,7 +122,50 @@ export const PERFILES = [
     {
         nombre: 'ceiba', corteza: [0.50, 0.54, 0.46], hoja: [0.30, 0.48, 0.20],
         fuste: 0.55, angulos: [46, 50], acorta: 0.62, foto: -0.32, grosor: 0.075, grumo: 0.92, caduca: true,
-        contrafuertes: true,
+        // Ramas principales en pisos horizontales (~90° del eje): el árbol
+        // joven de la ceiba es un cilindro con pisos bien definidos.
+        contrafuertes: true, angulosPrimario: [84, 90], pisos: 3,
+    },
+    {
+        // Ficus cotinifolia: copa en hemisferio casi perfecto, perennifolio.
+        nombre: 'álamo', corteza: [0.55, 0.52, 0.48], hoja: [0.16, 0.36, 0.14],
+        fuste: 0.28, angulos: [38, 48], acorta: 0.72, foto: 0.30, grosor: 0.085, grumo: 1.4, caduca: false, achata: 1.0,
+    },
+    {
+        // Delonix regia: copa en paraguas, un disco plano z = H.
+        nombre: 'flamboyán', corteza: [0.52, 0.48, 0.42], hoja: [0.30, 0.55, 0.18],
+        fuste: 0.34, angulos: [48, 50], acorta: 0.78, foto: -0.55, grosor: 0.06, grumo: 0.95, caduca: true,
+        achata: 0.32, flor: [0.88, 0.22, 0.08],
+    },
+    {
+        nombre: 'mangle rojo', forma: 'mangle', corteza: [0.47, 0.30, 0.22], hoja: [0.10, 0.30, 0.12],
+        fuste: 0.40, angulos: [38, 48], acorta: 0.68, foto: 0.05, grosor: 0.07, grumo: 1.1, caduca: false,
+        conico: true, zancos: true, elipsoide: true, achata: 0.6,
+    },
+    {
+        nombre: 'mangle negro', forma: 'mangle', corteza: [0.30, 0.27, 0.24], hoja: [0.26, 0.36, 0.26],
+        fuste: 0.35, angulos: [38, 46], acorta: 0.70, foto: 0.10, grosor: 0.065, grumo: 1.0, caduca: false,
+        conico: true, elipsoide: true, achata: 0.62, neumatoforos: true,
+    },
+    {
+        nombre: 'mangle blanco', forma: 'mangle', corteza: [0.50, 0.46, 0.40], hoja: [0.36, 0.52, 0.26],
+        fuste: 0.30, angulos: [36, 46], acorta: 0.72, foto: 0.12, grosor: 0.055, grumo: 0.95, caduca: false,
+        conico: true, elipsoide: true, achata: 0.66,
+    },
+    {
+        nombre: 'botoncillo', forma: 'arbusto', corteza: [0.40, 0.35, 0.30], hoja: [0.25, 0.40, 0.22], grumo: 1.0, caduca: false,
+    },
+    {
+        nombre: 'tsiuché', forma: 'arbusto', corteza: [0.45, 0.38, 0.30], hoja: [0.28, 0.46, 0.20], grumo: 0.9, caduca: true,
+    },
+    {
+        nombre: 'zacate', forma: 'zacate', corteza: [0.45, 0.42, 0.30], hoja: [0.42, 0.62, 0.22], caduca: false, pasto: true,
+    },
+    {
+        nombre: 'henequén', forma: 'agave', corteza: [0.40, 0.44, 0.38], hoja: [0.36, 0.50, 0.44], caduca: false,
+    },
+    {
+        nombre: 'sibal', forma: 'mata', corteza: [0.40, 0.40, 0.30], hoja: [0.34, 0.50, 0.24], caduca: false, pasto: true,
     },
 ];
 
@@ -215,6 +287,10 @@ export function construirModelo(especie, nivel, semilla = 0) {
         oct.dispose();
         return empaquetar(null, null, posF, colF);
     }
+    const forma = perfil.forma ?? 'arbol';
+    if (forma === 'zacate' || forma === 'mata') return construirFilamentos(perfil, nivel, azar, forma === 'mata');
+    if (forma === 'agave') return construirAgave(perfil, nivel, azar);
+    if (forma === 'arbusto') return construirArbusto(perfil, nivel, azar);
 
     // ── Fuste ───────────────────────────────────────────────────────────
     const inclinacion = (azar(1, 1) - 0.5) * 0.12;
@@ -223,8 +299,55 @@ export function construirModelo(especie, nivel, semilla = 0) {
     if (cfg.lados > 0) {
         // Enterrado un poco bajo el suelo: en pendiente, una base plana a ras
         // deja ver cielo.
-        segmento(posR, colR, new THREE.Vector3(0, -0.04, 0), cimaFuste,
-            dFuste / 2, (dFuste / 2) * 0.82, cfg.lados, perfil.corteza, 0.75);
+        if (perfil.conico) {
+            // Tronco cónico del mangle: R(z) = R₀·(1 − z/H)^α, α = 0.5. Cuatro
+            // tramos, cada uno con el radio de la fórmula en sus extremos.
+            const TRAMOS = nivel === 'D' || nivel === 'C' ? 4 : 2;
+            const R0 = dFuste / 2;
+            const radioEn = (zz) => radioConico(zz, R0, H, 0.5);
+            let anterior = new THREE.Vector3(0, -0.04, 0);
+            for (let k = 1; k <= TRAMOS; k++) {
+                const siguiente = new THREE.Vector3().copy(cimaFuste).multiplyScalar(k / TRAMOS);
+                segmento(posR, colR, anterior, siguiente, radioEn(anterior.y), radioEn(siguiente.y),
+                    cfg.lados, perfil.corteza, 0.75);
+                anterior = siguiente;
+            }
+        } else {
+            segmento(posR, colR, new THREE.Vector3(0, -0.04, 0), cimaFuste,
+                dFuste / 2, (dFuste / 2) * 0.82, cfg.lados, perfil.corteza, 0.75);
+        }
+        if (perfil.zancos && (nivel === 'D' || nivel === 'C' || nivel === 'M')) {
+            // Raíces zancudas del mangle rojo: arcos parabólicos
+            // z(x) = h·(1 − (x/d)²) que nacen del tronco a altura h y se anclan
+            // en el fango a distancia d, formando el polígono de sustentación.
+            // Muchas, gruesas y en arco alto: es LO que distingue un mangle rojo a
+            // distancia (y lo que se ve en la foto del impostor). Con 8 raíces
+            // finas no se leían y el manglar parecía selva.
+            const raices = { D: 12, C: 6, M: 4 }[nivel];
+            const TRAMOS = { D: 4, C: 2, M: 1 }[nivel];
+            for (let k = 0; k < raices; k++) {
+                const ang = (k / raices) * Math.PI * 2 + azar(k, 51) * 0.5;
+                const h = alturaFuste * (0.45 + 0.35 * azar(k, 52));
+                const d = H * (0.22 + 0.12 * azar(k, 53));
+                const punto = (x) => new THREE.Vector3(Math.cos(ang) * x, alturaZanco(x, h, d), Math.sin(ang) * x);
+                for (let t = 0; t < TRAMOS; t++) {
+                    segmento(posR, colR, punto((t / TRAMOS) * d), punto(((t + 1) / TRAMOS) * d),
+                        dFuste * 0.24, dFuste * 0.18, 3, perfil.corteza, 0.8);
+                }
+            }
+        }
+        if (perfil.neumatoforos && (nivel === 'D' || nivel === 'C')) {
+            // Neumatóforos del mangle negro: raíces respiratorias verticales que
+            // asoman del fango en un anillo alrededor del tronco.
+            const n = nivel === 'D' ? 28 : 10;
+            for (let k = 0; k < n; k++) {
+                const ang = k * 2.39996 + azar(k, 55);
+                const r = H * (0.08 + 0.22 * Math.sqrt(azar(k, 56)));
+                const base = new THREE.Vector3(Math.cos(ang) * r, 0, Math.sin(ang) * r);
+                const cima = base.clone().setY(H * (0.03 + 0.03 * azar(k, 57)));
+                segmento(posR, colR, base, cima, dFuste * 0.09, dFuste * 0.05, 3, perfil.corteza, 0.85);
+            }
+        }
         if (perfil.contrafuertes && (nivel === 'D' || nivel === 'C')) {
             // Contrafuertes de la ceiba: aletas delgadas que se abren desde la
             // base del fuste, "vectores de soporte sobre la roca caliza".
@@ -269,7 +392,8 @@ export function construirModelo(especie, nivel, semilla = 0) {
             // Murray (que está escrita para dos ramas).
             const dResto = Math.max(1e-6, ds.reduce((acc, di, j) => (j === i ? acc : acc + di ** DIMENSION_FRACTAL), 0))
                 ** (1 / DIMENSION_FRACTAL);
-            const theta = anguloBifurcacion(diametro, ds[i], dResto, perfil.angulos);
+            const rango = nivelActual === 0 && perfil.angulosPrimario ? perfil.angulosPrimario : perfil.angulos;
+            const theta = anguloBifurcacion(diametro, ds[i], dResto, rango);
             // Azimut repartido alrededor de la madre, girado por el ángulo
             // áureo en cada nivel: evita que las ramas de niveles sucesivos
             // se alineen en planos (lo que se leería como un árbol "de rejilla").
@@ -286,7 +410,7 @@ export function construirModelo(especie, nivel, semilla = 0) {
             // —50° × 4 niveles pasa de la horizontal— y las ramas de la ceiba
             // acababan apuntando al suelo, con la copa colgando por debajo del
             // fuste. Lo cazó modelos_arboles.check.mjs.
-            nuevaDir.y += nivelActual === 0 ? perfil.foto : 0.28;
+            nuevaDir.y += nivelActual === 0 ? (perfil.angulosPrimario ? 0 : perfil.foto) : 0.28;
             // Ninguna rama crece hacia abajo.
             if (nuevaDir.y < 0.05) nuevaDir.y = 0.05;
             nuevaDir.normalize();
@@ -301,7 +425,20 @@ export function construirModelo(especie, nivel, semilla = 0) {
     };
     const dirFuste = new THREE.Vector3().copy(cimaFuste).normalize();
     // Diámetro en la cima del fuste, que es donde empieza la ramificación.
-    ramificar(0, cimaFuste, dirFuste, longitudInicial, dFuste * 0.82, azar(3, 3) * Math.PI * 2);
+    if (perfil.pisos && cfg.profundidad > 1) {
+        // Pisos: la ramificación principal sale a varias alturas del fuste, cada
+        // piso más corto que el de abajo (la silueta escalonada de la ceiba).
+        for (let pz = 0; pz < perfil.pisos; pz++) {
+            const f = 0.8 + (0.2 * pz) / (perfil.pisos - 1);
+            const origen = new THREE.Vector3().copy(cimaFuste).multiplyScalar(f);
+            // Los pisos de arriba entran un nivel más abajo en la recursión: mismo
+            // presupuesto de triángulos que un árbol de un solo piso.
+            ramificar(pz === 0 ? 1 : 2, origen, dirFuste, longitudInicial * (1 - 0.22 * pz), dFuste * 0.82 * (1 - 0.15 * pz),
+                azar(3, 3 + pz) * Math.PI * 2 + pz * 2.39996);
+        }
+    } else {
+        ramificar(0, cimaFuste, dirFuste, longitudInicial, dFuste * 0.82, azar(3, 3) * Math.PI * 2);
+    }
     if (puntas.length === 0) puntas.push({ p: cimaFuste, longitud: longitudInicial });
 
     // ── Follaje: un racimo por punta ────────────────────────────────────
@@ -317,10 +454,12 @@ export function construirModelo(especie, nivel, semilla = 0) {
     // una masa cerrada; a 0.66 los racimos cubren el disco entero con solape,
     // y las ramas se siguen viendo por debajo y por los huecos del borde.
     const factorRacimo = Math.sqrt(puntasReferencia / puntas.length) * 0.66;
-    for (let i = 0; i < puntas.length; i++) {
+    // El mangle NO pone racimos en las puntas: su follaje es el esferoide de
+    // abajo. Con los dos, el D pasaba de 1 800 triángulos.
+    for (let i = 0; i < (perfil.elipsoide ? 0 : puntas.length); i++) {
         const t = puntas[i];
         const r = Math.max(0.05, t.longitud * perfil.grumo * factorRacimo * 1.6 * (0.85 + 0.3 * azar(i, 41)));
-        const achata = perfil.foto < 0 ? 0.62 : 0.8;
+        const achata = perfil.achata ?? (perfil.foto < 0 ? 0.62 : 0.8);
         // El racimo se ASIENTA sobre la punta de la rama, no se centra en ella:
         // el follaje crece hacia la luz. Centrado, la mitad colgaba por debajo
         // de la rama — en las especies de ramas horizontales (ceiba, chaká)
@@ -330,8 +469,202 @@ export function construirModelo(especie, nivel, semilla = 0) {
         centro.y += r * 0.5 * achata;
         racimo(posF, colF, centro, r, cfg.grumoDetalle, perfil.hoja, semilla * 101 + i, ejeCopa, achata);
     }
+    if (perfil.elipsoide) {
+        // Copa del mangle como esferoide oblato x²/a² + (y−yc)²/c² + z²/b² = 1:
+        // racimos repartidos sobre su mitad de arriba con la espiral de
+        // Fibonacci (reparto casi uniforme en superficie), c = 0.55·a.
+        let yc = 0; let a = 0;
+        for (const t of puntas) { yc += t.p.y; a = Math.max(a, Math.hypot(t.p.x - ejeCopa.x, t.p.z - ejeCopa.z)); }
+        yc /= puntas.length;
+        a = Math.max(a, 0.2);
+        const c = 0.55 * a;
+        const n = { D: 14, C: 6, M: 2, L: 2 }[nivel] ?? 2;
+        for (let k = 0; k < n; k++) {
+            const yN = 1 - (k + 0.5) / n; // de 1 a 0: solo el hemisferio de arriba
+            const rN = Math.sqrt(1 - yN * yN);
+            const ang = k * 2.39996;
+            const centro = new THREE.Vector3(ejeCopa.x + Math.cos(ang) * rN * a, yc + yN * c, ejeCopa.z + Math.sin(ang) * rN * a);
+            racimo(posF, colF, centro, a * 0.42 * Math.sqrt(12 / n), cfg.grumoDetalle, perfil.hoja, semilla * 211 + k, ejeCopa, perfil.achata ?? 0.6);
+        }
+    }
 
     return empaquetar(posR, colR, posF, colF);
+}
+
+// ── Vegetación baja ─────────────────────────────────────────────────────
+
+const ARRIBA = new THREE.Vector3(0, 1, 0);
+
+
+/** Normal gaussiana (Box-Muller) a partir de dos uniformes. */
+function gauss(u1, u2) {
+    return Math.sqrt(-2 * Math.log(Math.max(1e-9, u1))) * Math.cos(2 * Math.PI * u2);
+}
+
+/**
+ * Tira de hoja siguiendo `puntos`, con ancho que se afila hacia la punta y las
+ * dos caras (una hoja se ve por los dos lados; el material es de una cara).
+ */
+function tiraHoja(pos, col, puntos, lateral, anchoEn, color, luzBase) {
+    const n = puntos.length - 1;
+    for (let i = 0; i < n; i++) {
+        const t0 = i / n; const t1 = (i + 1) / n;
+        const a = puntos[i]; const b = puntos[i + 1];
+        const w0 = anchoEn(t0) / 2; const w1 = anchoEn(t1) / 2;
+        const a0 = a.clone().addScaledVector(lateral, -w0); const a1 = a.clone().addScaledVector(lateral, w0);
+        const b0 = b.clone().addScaledVector(lateral, -w1); const b1 = b.clone().addScaledVector(lateral, w1);
+        const f0 = luzBase + (1.05 - luzBase) * t0; const f1 = luzBase + (1.05 - luzBase) * t1;
+        const cA = color.map((c) => c * f0); const cB = color.map((c) => c * f1);
+        const caras = [
+            [a0, cA], [b0, cB], [a1, cA], [a1, cA], [b0, cB], [b1, cB],
+            [a0, cA], [a1, cA], [b0, cB], [a1, cA], [b1, cB], [b0, cB],
+        ];
+        for (const [p, c] of caras) {
+            pos.push(p.x, p.y, p.z);
+            col.push(c[0], c[1], c[2]);
+        }
+    }
+}
+
+/**
+ * Macollo de ZACATE o mata de SIBAL: filamentos con base gaussiana.
+ *
+ *   · Zacate: cada brizna es una viga en voladizo con carga repartida (su
+ *     peso y el viento). Euler-Bernoulli, EI·w'''' = q, da la deflexión
+ *     w(s) = q·s²(6L² − 4Ls + s²) / (24EI), con flecha en la punta
+ *     δ = qL⁴/8EI. Se fija δ por brizna y se usa w(s) = δ·s²(6L²−4Ls+s²)/(3L⁴).
+ *   · Sibal / junco: más vertical y rígido, como Bézier cuadrática
+ *     B(t) = (1−t)²P₀ + 2(1−t)t·P₁ + t²P₂.
+ *
+ * Las bases se reparten con densidad gaussiana f = A·exp(−r²/2σ²).
+ */
+function construirFilamentos(perfil, nivel, azar, esMata) {
+    const posF = []; const colF = [];
+    // Pocas hojas ANCHAS, no muchos hilos. Con 36-44 filamentos de 1-2 cm el
+    // macollo se leía como rayas oscuras sueltas sobre una sombra grande
+    // (reportado con captura: "no pega mucho con la UI"). Hoja lanceolada de
+    // 5-7 cm y un cojín de follaje en la base: el mismo lenguaje facetado de
+    // los racimos de los árboles.
+    const n = (esMata ? { D: 22, C: 12, M: 6, L: 4 } : { D: 20, C: 11, M: 6, L: 3 })[nivel];
+    const tramos = { D: 4, C: 3, M: 2, L: 1 }[nivel];
+    const sigma = esMata ? 0.12 : 0.1;
+    for (let b = 0; b < n; b++) {
+        const r = sigma * Math.abs(gauss(azar(b, 61), azar(b, 62)));
+        const angBase = azar(b, 63) * Math.PI * 2;
+        const base = new THREE.Vector3(Math.cos(angBase) * r, 0, Math.sin(angBase) * r);
+        const phi = angBase + (azar(b, 64) - 0.5) * 0.8;
+        const fuera = new THREE.Vector3(Math.cos(phi), 0, Math.sin(phi));
+        const lateral = new THREE.Vector3(-Math.sin(phi), 0, Math.cos(phi));
+        const elev = ((esMata ? 3 + 12 * azar(b, 65) : 10 + 28 * azar(b, 65)) * Math.PI) / 180;
+        const L = esMata ? 0.85 + 0.15 * azar(b, 66) : 0.6 + 0.4 * azar(b, 66);
+        const dir = new THREE.Vector3().copy(fuera).multiplyScalar(Math.sin(elev)).addScaledVector(ARRIBA, Math.cos(elev));
+        const puntos = [];
+        if (esMata) {
+            const p1 = base.clone().addScaledVector(ARRIBA, 0.55 * L).addScaledVector(fuera, 0.05 * L);
+            const p2 = base.clone().addScaledVector(dir, L).addScaledVector(fuera, (0.05 + 0.15 * azar(b, 67)) * L);
+            for (let i = 0; i <= tramos; i++) {
+                const t = i / tramos;
+                puntos.push(new THREE.Vector3()
+                    .addScaledVector(base, (1 - t) ** 2)
+                    .addScaledVector(p1, 2 * (1 - t) * t)
+                    .addScaledVector(p2, t * t));
+            }
+        } else {
+            const delta = (0.25 + 0.3 * azar(b, 67)) * L;
+            const flexion = new THREE.Vector3().addScaledVector(fuera, 0.55).addScaledVector(ARRIBA, -0.85);
+            for (let i = 0; i <= tramos; i++) {
+                const sL = (i / tramos) * L;
+                const w = deflexionVoladizo(sL, L, delta);
+                puntos.push(base.clone().addScaledVector(dir, sL).addScaledVector(flexion, w));
+            }
+        }
+        const ancho = esMata ? 0.05 : 0.065;
+        tiraHoja(posF, colF, puntos, lateral,
+            (t) => ancho * (0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, 0.25 + t))) * (1 - t) ** 0.6,
+            perfil.hoja, 0.86 + 0.1 * azar(b, 68));
+    }
+    if (nivel !== 'L') {
+        // Cojín de follaje en la base del macollo, achatado.
+        // Bajo y ancho (achatado a un tercio): con más altura se leía como una
+        // piedra al pie de las hojas.
+        racimo(posF, colF, new THREE.Vector3(0, 0.05, 0), esMata ? 0.17 : 0.19, 0,
+            perfil.hoja.map((c) => c * 0.95), 7, new THREE.Vector3(0, 0, 0), 0.32);
+    }
+    return empaquetar(null, null, posF, colF);
+}
+
+/**
+ * HENEQUÉN (Agave fourcroydes): roseta con filotaxis de ángulo áureo. La hoja k
+ * sale a un azimut k·137.5° y desde la espiral de Fermat r = c·√k, de modo que
+ * ninguna tapa la luz a la de abajo. Las de fuera (viejas) se abren casi
+ * horizontales; las del centro (jóvenes) suben verticales. Hojas rígidas,
+ * lanceoladas, con una leve caída en la punta.
+ */
+function construirAgave(perfil, nivel, azar) {
+    const posF = []; const colF = [];
+    const n = { D: 28, C: 16, M: 9, L: 5 }[nivel];
+    const tramos = { D: 4, C: 3, M: 2, L: 1 }[nivel];
+    const giro0 = azar(1, 71) * Math.PI * 2;
+    for (let i = 0; i < n; i++) {
+        const k = n - i; // la de fuera es la k más alta
+        const phi = giro0 + i * ANGULO_AUREO;
+        const rBase = 0.02 * Math.sqrt(k);
+        const fuera = new THREE.Vector3(Math.cos(phi), 0, Math.sin(phi));
+        const lateral = new THREE.Vector3(-Math.sin(phi), 0, Math.cos(phi));
+        const elev = ((70 - 58 * (i / Math.max(1, n - 1))) * Math.PI) / 180;
+        const L = 0.8 + 0.2 * (1 - i / n) + 0.05 * azar(i, 72);
+        const base = fuera.clone().multiplyScalar(rBase).setY(0.02);
+        const dir = new THREE.Vector3().copy(fuera).multiplyScalar(Math.sin(elev)).addScaledVector(ARRIBA, Math.cos(elev));
+        const caida = 0.08 * Math.sin(elev);
+        const puntos = [];
+        for (let s = 0; s <= tramos; s++) {
+            const t = s / tramos;
+            puntos.push(base.clone().addScaledVector(dir, L * t).addScaledVector(ARRIBA, -caida * t * t));
+        }
+        tiraHoja(posF, colF, puntos, lateral,
+            // Hoja ancha y carnosa (≈ 10-12 cm en una roseta de 1.5 m), no brizna.
+            (t) => 0.17 * (0.45 + 0.55 * Math.sin(Math.PI * Math.min(1, t * 1.1))) * (1 - t) ** 0.45,
+            perfil.hoja, 0.72);
+    }
+    return empaquetar(null, null, posF, colF);
+}
+
+/**
+ * ARBUSTO (tsiuché, botoncillo): sin tronco dominante; ramas que divergen desde
+ * el origen como vectores V = (r·sinθ·cosφ, r·cosθ, r·sinθ·sinφ), con φ por
+ * ángulo áureo y θ entre 25 y 60°. Cada rama termina sobre la envolvente de
+ * paraboloide elíptico y = H − (x² + z²)/a² (H = 1, a = 0.9): r sale de
+ * r·cosθ = 1 − r²·sin²θ/a².
+ */
+function construirArbusto(perfil, nivel, azar) {
+    const posR = []; const colR = []; const posF = []; const colF = [];
+    const n = { D: 9, C: 6, M: 4, L: 2 }[nivel];
+    const lados = { D: 4, C: 3, M: 3, L: 0 }[nivel];
+    const a = 0.9;
+    const grumo = perfil.grumo ?? 1;
+    for (let i = 0; i < n; i++) {
+        const phi = i * 2.39996 + azar(i, 81) * 0.6;
+        const theta = ((25 + 35 * ((i + azar(i, 82)) / n)) * Math.PI) / 180;
+        const r = alcanceParaboloide(theta, a);
+        const dir = new THREE.Vector3(Math.sin(theta) * Math.cos(phi), Math.cos(theta), Math.sin(theta) * Math.sin(phi));
+        const medio = dir.clone().multiplyScalar(r * 0.55).add(new THREE.Vector3(0, 0.04, 0));
+        const fin = dir.clone().multiplyScalar(r * 0.92);
+        if (lados > 0) {
+            if (nivel === 'M') {
+                segmento(posR, colR, new THREE.Vector3(0, -0.02, 0), fin, 0.018, 0.006, lados, perfil.corteza, 0.8);
+            } else {
+                segmento(posR, colR, new THREE.Vector3(0, -0.02, 0), medio, 0.018, 0.012, lados, perfil.corteza, 0.8);
+                segmento(posR, colR, medio, fin, 0.012, 0.006, lados, perfil.corteza, 0.9);
+            }
+        }
+        const rr = 0.2 * grumo * Math.sqrt(9 / n);
+        const eje = new THREE.Vector3(0, 0, 0);
+        racimo(posF, colF, fin, rr * (0.9 + 0.2 * azar(i, 83)), 0, perfil.hoja, i * 17 + 3, eje, 0.8);
+        if (nivel === 'D' || nivel === 'C') {
+            racimo(posF, colF, medio.clone().multiplyScalar(1.15), rr * 0.7, 0, perfil.hoja, i * 23 + 5, eje, 0.8);
+        }
+    }
+    return empaquetar(posR.length ? posR : null, colR, posF, colF);
 }
 
 /**

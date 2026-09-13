@@ -152,8 +152,14 @@
      Es el mismo pardo del rótulo, no un color nuevo: 9.23:1 contra la calle y
      nunca menos de 2.58:1 contra cualquiera de los fondos de esta base. */
   --map-ciudad-calle-filo: #4a4334;
-  --map-ciudad-edificio-bajo: #d9d2bf;
-  --map-ciudad-edificio-alto: #8d8267;
+  /* Edificios: blanco cal a pardo arcilla. Antes beige a pardo oliva
+     (#d9d2bf → #8d8267), del mismo valor que el tinte de vegetación: ΔE 12-21
+     contra el dosel, y "los edificios se pierden con la capa de vegetación".
+     Ahora ΔE 28-34 (bajos) y 29-35 (altos) contra el dosel y 27-64 contra las
+     copas 3D, sin acercarse al terracota de los POI (ΔE 36) ni al gris de
+     infraestructura (ΔE 27). */
+  --map-ciudad-edificio-bajo: #fbf7ee;
+  --map-ciudad-edificio-alto: #7d5a4a;
   --map-ciudad-rotulo: #4a4334;
   /* Límite municipal (Marco Geoestadístico de INEGI, sobre el mapa base —
      no una parcela). Violeta apagado: NINGÚN otro elemento del mapa usa

@@ -66,6 +66,17 @@ const COS_E = Math.cos(ELEVACION_LATERAL);
 /** Celda de un modelo en el atlas: una columna por especie × variante. */
 export const columnaAtlas = (especie, variante, variantes) => especie * variantes + variante;
 
+// El atlas va en REJILLA: como mucho 16 celdas por fila, y los modelos que no
+// caben pasan a otro bloque de filas. Con 15 especies × 2 variantes en una sola
+// fila la textura mediría 3 840 px de ancho, al borde de lo que garantiza
+// WebGL2 (4 096); en rejilla son 2 048 × 1 280.
+export const COLUMNAS_ATLAS_MAX = 16;
+export function dimensionesAtlas(celdas) {
+    const columnas = Math.min(celdas, COLUMNAS_ATLAS_MAX);
+    const bloques = Math.ceil(celdas / columnas);
+    return { columnas, bloques, ancho: columnas * LADO_CELDA, alto: bloques * FILAS_ATLAS * LADO_CELDA };
+}
+
 /**
  * Fotografía cada modelo en su celda del atlas, lateral y cenital.
  *
@@ -74,8 +85,8 @@ export const columnaAtlas = (especie, variante, variantes) => especie * variante
  * renderer apuntando al framebuffer por defecto: quien llama restaura el suyo.
  */
 export function hornearAtlas(renderer, material, luces, modelos, variantes) {
-    const columnas = modelos.length * variantes;
-    const rt = new THREE.WebGLRenderTarget(columnas * LADO_CELDA, FILAS_ATLAS * LADO_CELDA, {
+    const { columnas, ancho, alto } = dimensionesAtlas(modelos.length * variantes);
+    const rt = new THREE.WebGLRenderTarget(ancho, alto, {
         // Los mips se generan UNA vez, en la última foto (ver abajo). Con `true`
         // desde el principio three los generaba al crear el render target, sin
         // contenido, y Firefox avisaba "generateMipmap: Tex image TEXTURE_2D
@@ -133,10 +144,12 @@ export function hornearAtlas(renderer, material, luces, modelos, variantes) {
             const mallas = [new THREE.Mesh(follaje, material)];
             if (ramas) mallas.push(new THREE.Mesh(ramas, material));
             for (const m of mallas) escena.add(m);
-            const x = columnaAtlas(e, v, variantes) * LADO_CELDA;
+            const celda = columnaAtlas(e, v, variantes);
+            const x = (celda % columnas) * LADO_CELDA;
+            const y0 = Math.floor(celda / columnas) * FILAS_ATLAS * LADO_CELDA;
             [...laterales, cenital].forEach((camara, fila) => {
-                rt.viewport.set(x, fila * LADO_CELDA, LADO_CELDA, LADO_CELDA);
-                rt.scissor.set(x, fila * LADO_CELDA, LADO_CELDA, LADO_CELDA);
+                rt.viewport.set(x, y0 + fila * LADO_CELDA, LADO_CELDA, LADO_CELDA);
+                rt.scissor.set(x, y0 + fila * LADO_CELDA, LADO_CELDA, LADO_CELDA);
                 const ultima = e === modelos.length - 1 && v === variantes - 1 && fila === AZIMUTS;
                 rt.texture.generateMipmaps = ultima;
                 renderer.setRenderTarget(rt);
@@ -183,7 +196,8 @@ attribute vec3 aColor;    // tinte por árbol (el mismo que la geometría)
 uniform vec3 uDerecha;
 uniform vec3 uArriba;
 uniform vec3 uOjo;
-uniform vec2 uCeldas;
+uniform vec2 uCeldas;     // columnas del atlas, filas totales
+uniform float uFilasBloque;
 varying vec2 vUvLat;
 varying vec2 vUvLat2;
 varying float vGiroMezcla;
@@ -222,9 +236,11 @@ void main() {
     float k0 = floor(f);
     float k1 = mod(k0 + 1.0, AZIMUTS);
     vGiroMezcla = smoothstep(0.3, 0.7, f - k0);
-    vUvLat = vec2((aCelda + q.x) / uCeldas.x, (k0 + q.y) / uCeldas.y);
-    vUvLat2 = vec2((aCelda + q.x) / uCeldas.x, (k1 + q.y) / uCeldas.y);
-    vUvCen = vec2((aCelda + q.x) / uCeldas.x, (AZIMUTS + q.y) / uCeldas.y);
+    float col = mod(aCelda, uCeldas.x);
+    float fila0 = floor(aCelda / uCeldas.x) * uFilasBloque;
+    vUvLat = vec2((col + q.x) / uCeldas.x, (fila0 + k0 + q.y) / uCeldas.y);
+    vUvLat2 = vec2((col + q.x) / uCeldas.x, (fila0 + k1 + q.y) / uCeldas.y);
+    vUvCen = vec2((col + q.x) / uCeldas.x, (fila0 + AZIMUTS + q.y) / uCeldas.y);
     vCenital = cenital;
     vColor = aColor;
 }`;
@@ -254,12 +270,14 @@ void main() {
 }`;
 
 /** Material de los impostores. `atlas` se asigna al hornear. */
-export function materialImpostor(columnas) {
+export function materialImpostor(celdas) {
+    const { columnas, bloques, ancho, alto } = dimensionesAtlas(celdas);
     return new THREE.ShaderMaterial({
         uniforms: {
             uAtlas: { value: null },
-            uTexeles: { value: new THREE.Vector2(columnas * LADO_CELDA, FILAS_ATLAS * LADO_CELDA) },
-            uCeldas: { value: new THREE.Vector2(columnas, FILAS_ATLAS) },
+            uTexeles: { value: new THREE.Vector2(ancho, alto) },
+            uCeldas: { value: new THREE.Vector2(columnas, bloques * FILAS_ATLAS) },
+            uFilasBloque: { value: FILAS_ATLAS },
             uDerecha: { value: new THREE.Vector3(1, 0, 0) },
             uArriba: { value: new THREE.Vector3(0, 0, -1) },
             uOjo: { value: new THREE.Vector3(0, 1e6, 0) },

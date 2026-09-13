@@ -424,3 +424,66 @@ async function _superficieDoselSinCache(z, x, y, tamSalida) {
 
     return { alturas, ancho, alto };
 }
+
+// ── Alturas CRUDAS para el motor de árboles ──────────────────────────────
+//
+// `superficieDosel` (arriba) es la superficie ESTILIZADA del relieve de
+// vegetación: realce de contraste, suavizado y ruido de facetas, pensada para
+// pintarse. Los árboles solo necesitan la altura REAL de copa en cada punto —
+// el ruido de facetas incluso les metía ±5 m de altura inventada.
+//
+// Y era el cuello de botella medido: cada chunk pedía su superficie a OTRA cola
+// del pool (enrutada por tesela), el worker decodificaba el PNG del ancestro
+// z13, pasaba dos filtros de vecindad y el ruido sobre 256², y el Float32Array
+// viajaba al hilo principal y de vuelta a otro worker. En la cadena completa:
+// 4.5-8.5 s de espera por chunk (p50), con el muestreo en 2-19 ms.
+//
+// Aquí: el PNG de cada tesela z≤13 se decodifica UNA vez por worker (caché de
+// ancestros) y cada chunk recorta su parte al tamaño que pide el muestreo, en el
+// mismo worker que va a muestrear.
+const ancestrosCrudos = new Map(); // "z/x,y" -> Promise<{ alturas: Float32Array, ancho, alto } | null>
+const TOPE_ANCESTROS_CRUDOS = 24; // 24 × 256² × 4 B ≈ 6 MB por worker
+
+function ancestroCrudo(za, xa, ya) {
+    const clave = `${za}/${xa},${ya}`;
+    const vivo = ancestrosCrudos.get(clave);
+    if (vivo) {
+        ancestrosCrudos.delete(clave);
+        ancestrosCrudos.set(clave, vivo);
+        return vivo;
+    }
+    const promesa = (async () => {
+        const tile = await teselaDosel(za, xa, ya);
+        if (!tile || tile === TIEMPO_AGOTADO) return null;
+        const img = await decodificarPng(tile.data);
+        const alturas = new Float32Array(img.width * img.height);
+        const d = img.data;
+        for (let i = 0, k = 0; k < alturas.length; i += 4, k++) {
+            const alt = decodeAltura(d[i], d[i + 1], d[i + 2]);
+            alturas[k] = alt >= SIN_DATO ? 0 : alt;
+        }
+        return { alturas, ancho: img.width, alto: img.height };
+    })().catch(() => null);
+    ancestrosCrudos.set(clave, promesa);
+    if (ancestrosCrudos.size > TOPE_ANCESTROS_CRUDOS) ancestrosCrudos.delete(ancestrosCrudos.keys().next().value);
+    return promesa;
+}
+
+/** Alturas reales de copa (m) de la tesela `z/x,y` a `tam`×`tam`, fila 0 =
+ *  norte, o null fuera de cobertura. Sin realce ni ruido. */
+export async function alturasDoselCrudas(z, x, y, tam = 128) {
+    const anc = z > ZOOM_DOSEL_MAX
+        ? tileAncestro(z, x, y, ZOOM_DOSEL_MAX)
+        : { z, x, y, factor: 1, subX: 0, subY: 0 };
+    const base = await ancestroCrudo(anc.z, anc.x, anc.y);
+    if (!base) return null;
+    const alturas = new Float32Array(tam * tam);
+    for (let py = 0; py < tam; py++) {
+        const sy = Math.min(base.alto - 1, (((anc.subY + (py + 0.5) / tam) / anc.factor) * base.alto) | 0);
+        for (let px = 0; px < tam; px++) {
+            const sx = Math.min(base.ancho - 1, (((anc.subX + (px + 0.5) / tam) / anc.factor) * base.ancho) | 0);
+            alturas[py * tam + px] = base.alturas[sy * base.ancho + sx];
+        }
+    }
+    return { alturas, ancho: tam, alto: tam };
+}
