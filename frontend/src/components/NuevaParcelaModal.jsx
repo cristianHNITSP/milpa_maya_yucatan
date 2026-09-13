@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
     IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonContent,
     IonFooter, IonProgressBar,
     IonList, IonLabel, IonItem, IonInput, IonSelect, IonSelectOption, IonSkeletonText, IonCheckbox,
-    IonNote, IonIcon, IonSpinner, useIonAlert,
+    IonNote, IonIcon, IonSpinner, IonChip, useIonAlert,
 } from '@ionic/react';
-import { resizeOutline, locationOutline, leafOutline } from 'ionicons/icons';
+import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
 import CuadriculaPozo from './CuadriculaPozo';
 import DiagramaSistema from './DiagramaSistema';
@@ -14,6 +14,7 @@ import { esModoIOS } from '../utils/platform';
 import './NuevaParcelaModal.css';
 import { gruposDeCultivo, cultivoPorNombre, cultivoPorId, SIN_USAR } from '../utils/cultivos';
 import PasoRiegoCultivos from './PasoRiegoCultivos';
+import PasoSeparacionGoteros from './PasoSeparacionGoteros';
 import { areaPoligonoM2, textoMecates, textoArea, centroDe } from '../utils/mecates';
 import {
     celdasMecate, microceldasBorde, hojasVisibles, normalizarExpandidas,
@@ -42,6 +43,12 @@ import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 // `avance` es lo que hace falta para PASAR de ese paso. El paso 1 no pide nada
 // (solo confirmar lo medido); el 2 exige al menos un cultivo asignado, porque
 // sin eso no hay nada que dimensionar.
+// Un solo array vacío para toda la vida del módulo. Un `[]` literal en el
+// JSX sería una identidad nueva en cada render, y eso invalida los memos
+// de CuadriculaPozo — el mismo mecanismo que provocó el bucle infinito de
+// "Maximum update depth exceeded" (ver `cambiarRedActiva`, más abajo).
+const VACIO = [];
+
 const PASOS = [
     { n: 1, titulo: 'Lo que marcaste' },
     { n: 2, titulo: 'Qué siembras' },
@@ -101,6 +108,12 @@ const NuevaParcelaModal = ({
     // el efecto de precarga, más abajo) — es el mismo criterio que ya usa
     // `expandidas`.
     anguloRejilla = 0,
+    // "Mover el pozo y la bomba" desde el menú de tres puntos
+    // (MecateCard.jsx) pide entrar DIRECTO al paso 4, en la zona que se
+    // eligió mover — sin esto, editar siempre entraba en el paso 2
+    // (reparto). `null` (por omisión) es el comportamiento de siempre.
+    pasoInicial = null,
+    zonaInicial = 1,
 }) => {
     // ── Etapas ──────────────────────────────────────────────────────────────
     //
@@ -114,6 +127,13 @@ const NuevaParcelaModal = ({
     // render): el mapa no descarga nada hasta que toca repartir. Y cada paso
     // pide una sola decisión, que es como se recorre bien un alta.
     const [paso, setPaso] = useState(1);
+    // Reportado con evidencia de log: dos POST /api/gis/parcelas exitosos
+    // (201, 201) a UN SEGUNDO de diferencia, mismo navegador, misma
+    // sesión — el doble toque en "Guardar" creaba dos filas idénticas
+    // porque nada bloqueaba el segundo mientras el primero seguía en
+    // vuelo (la única guarda que había, `!puedeSeguir`, es de VALIDEZ del
+    // formulario, no de "ya se está guardando"). Ver `guardarDeVerdad`.
+    const [guardando, setGuardando] = useState(false);
     // Hacia dónde fue el último cambio de paso. Solo sirve para orientar la
     // animación (ver NuevaParcelaModal.css): avanzando el paso nuevo crece
     // desde su borde derecho, retrocediendo desde el izquierdo.
@@ -150,6 +170,10 @@ const NuevaParcelaModal = ({
     // {cultivo_id: metodo_riego_id}. Vacío = todos con el de la parcela,
     // que es el caso normal.
     const [riegoPorCultivo, setRiegoPorCultivo] = useState({});
+    // El eje de goteros de la manguera. Es de la PARCELA, no de cada
+    // cultivo: una parcela se tiende con una cinta. Opcional a propósito
+    // — ver `PasoSeparacionGoteros`.
+    const [goteroPresetId, setGoteroPresetId] = useState(null);
     // Qué mecates el usuario partió en micromecates a mano ("Partir" en
     // PintorMecates.jsx) — {clave: tipo}, no un booleano por celda: la
     // inmensa mayoría de una parcela nunca se parte, así que guardar solo
@@ -178,6 +202,118 @@ const NuevaParcelaModal = ({
     // Rumbo del bloque, elegido en el mismo paso ("|"/"_"/diagonal, ocho
     // rumbos) — `null` es automático. Igual de opcional que `puntoEquipo`.
     const [orientacionEquipo, setOrientacionEquipo] = useState(null);
+    // ── Zona 2 en adelante — "Anexar otra infraestructura" ──────────────
+    //
+    // La Zona 1 son las tres variables de arriba, sin tocar: es la parcela
+    // misma (backend/app/parcelas/models.py::ParcelaZona, docstring). Cada
+    // entrada extra es un pozo MÁS, con su propia bomba y su propia
+    // tubería — el caso de dos pozos, uno por conjunto de mecates. Solo
+    // existen en este estado local hasta que se guarda: `parcela_zona`
+    // pide un `parcela_id` que una parcela nueva todavía no tiene, así que
+    // se crean DESPUÉS del alta (ver `MapPage.jsx::handleGuardarParcela`).
+    const [zonasExtra, setZonasExtra] = useState([]); // [{numero, puntoEquipo, orientacion, redConduccion}]
+    // Qué zona edita el paso 4 ahora mismo — 1 por omisión, siempre visible
+    // aunque no haya ninguna extra (pedido: "que se vea siempre como Zona
+    // 1"). El resto de zonas se ven como pines quietos (CuadriculaPozo.jsx
+    // `otrasZonas`) mientras esta es la que trae recinto y tubería.
+    const [zonaActiva, setZonaActiva] = useState(1);
+    // El AJUSTE MANUAL del reparto de zonas: `{claveCelda: numeroZona}`.
+    // Solo los mecates que el agricultor movió A MANO — el resto los
+    // reparte el backend por cercanía a cada pozo. Viajan en el payload de
+    // cada celda (`zona_numero` + `zona_fijada`), que es lo que hace que un
+    // recálculo no los vuelva a mover.
+    const [zonasManuales, setZonasManuales] = useState({});
+    // Los mecates a los que CADA zona no le tiende tubería: `{numeroZona:
+    // [claveCelda]}`. "Eliminar una conexión" del paso 4 — con dos bombas
+    // muy juntas el reparto automático es ambiguo por definición y hace
+    // falta poder mandar a mano. Viaja DENTRO de `red_conduccion` de cada
+    // zona (lo mete CuadriculaPozo al avisar la red), porque es una
+    // propiedad de ese tendido y no del mecate en abstracto.
+    const [sinTuberiaPorZona, setSinTuberiaPorZona] = useState({});
+    // `clave === null` es "devuélvele la tubería a todos los de esta zona".
+    const quitarTuberiaActiva = useCallback((clave) => {
+        setSinTuberiaPorZona((previas) => {
+            const quitarZona = () => Object.fromEntries(
+                Object.entries(previas).filter(([n]) => Number(n) !== zonaActiva));
+            if (clave === null) return quitarZona();
+            const actuales = previas[zonaActiva] ?? [];
+            const siguiente = actuales.includes(clave)
+                ? actuales.filter((c) => c !== clave)
+                : [...actuales, clave];
+            if (!siguiente.length) return quitarZona();
+            return { ...previas, [zonaActiva]: siguiente };
+        });
+    }, [zonaActiva]);
+    // `clave === null` es "olvida los ajustes y vuelve al automático" — el
+    // chip de deshacer lo llama así. No se anula con `numero === null` por
+    // celda a propósito: quitar un mecate de la lista y devolverlo al
+    // reparto automático es justo lo mismo que borrar su entrada.
+    const asignarZonaManual = useCallback((clave, numero) => {
+        if (clave === null) { setZonasManuales({}); return; }
+        setZonasManuales((previas) => {
+            const siguiente = { ...previas };
+            if (siguiente[clave] === numero) delete siguiente[clave];
+            else siguiente[clave] = numero;
+            return siguiente;
+        });
+    }, []);
+
+    const puntoEquipoActivo = zonaActiva === 1
+        ? puntoEquipo : (zonasExtra.find((z) => z.numero === zonaActiva)?.puntoEquipo ?? null);
+    const orientacionActiva = zonaActiva === 1
+        ? orientacionEquipo : (zonasExtra.find((z) => z.numero === zonaActiva)?.orientacion ?? null);
+
+    // Los tres en `useCallback`, y `otrasZonas` (más abajo) en `useMemo`:
+    // no es higiene de estilo, es lo que evita un bucle infinito de render.
+    // `CuadriculaPozo` avisa la tubería calculada en un efecto; con una
+    // función nueva en cada render ese efecto corría siempre, el aviso
+    // llamaba a `setState` con un objeto nuevo y el ciclo se realimentaba
+    // ("Maximum update depth exceeded", con este modal congelado y sin
+    // poder cerrarlo). Antes de las zonas aquí iba `setRedConduccion` a
+    // secas —un setter de React, identidad estable— y por eso no pasaba.
+    // El componente ya se protege por su lado (ver `onRedConduccionRef`
+    // en CuadriculaPozo.jsx); esto quita la otra mitad del problema, que
+    // era invalidar sus memos en cada vuelta.
+    const cambiarPuntoEquipoActivo = useCallback((p) => {
+        if (zonaActiva === 1) { setPuntoEquipo(p); return; }
+        setZonasExtra((zs) => zs.map((z) => (z.numero === zonaActiva ? { ...z, puntoEquipo: p } : z)));
+    }, [zonaActiva]);
+    const cambiarOrientacionActiva = useCallback((o) => {
+        if (zonaActiva === 1) { setOrientacionEquipo(o); return; }
+        setZonasExtra((zs) => zs.map((z) => (z.numero === zonaActiva ? { ...z, orientacion: o } : z)));
+    }, [zonaActiva]);
+    const cambiarRedActiva = useCallback((r) => {
+        if (zonaActiva === 1) { setRedConduccion(r); return; }
+        setZonasExtra((zs) => zs.map((z) => (z.numero === zonaActiva ? { ...z, redConduccion: r } : z)));
+    }, [zonaActiva]);
+    // El botón pedido explícito: "anexar otra infraestructura". Nace vacía
+    // (sin pozo) — se marca tocando el mapa, igual que la 1.
+    const anexarZona = () => {
+        // Del MÁXIMO y no de la cantidad: con `2 + zonasExtra.length`,
+        // quitar la zona 2 teniendo viva la 3 dejaba `[3]` y anexar volvía
+        // a proponer el 3 — dos zonas con el mismo número, y el backend
+        // rechazándolo por `uq_parcela_zona_numero`.
+        const siguiente = zonasExtra.reduce((m, z) => Math.max(m, z.numero), 1) + 1;
+        setZonasExtra((zs) => [...zs, {
+            numero: siguiente, puntoEquipo: null, orientacion: null, redConduccion: null,
+        }]);
+        setZonaActiva(siguiente);
+    };
+    // La 1 no se puede quitar por aquí: es la parcela misma.
+    const quitarZonaActiva = () => {
+        if (zonaActiva === 1) return;
+        setZonasExtra((zs) => zs.filter((z) => z.numero !== zonaActiva));
+        setZonaActiva(1);
+    };
+    // Los pozos de las DEMÁS zonas, para los pines quietos — la activa no
+    // va aquí, esa la dibuja CuadriculaPozo con su recinto y su tubería.
+    // En `useMemo` por lo mismo que los tres callbacks de arriba: un array
+    // literal nuevo en cada render invalidaba `zonaDeCelda` y con él
+    // `conduccion` dentro de CuadriculaPozo, que es la otra pata del bucle.
+    const otrasZonas = useMemo(() => [
+        { numero: 1, puntoEquipo },
+        ...zonasExtra.map((z) => ({ numero: z.numero, puntoEquipo: z.puntoEquipo })),
+    ].filter((z) => z.numero !== zonaActiva), [puntoEquipo, zonasExtra, zonaActiva]);
     // Deshacer/rehacer del REPARTO (celdas + expandidas) — pintar, partir,
     // borrar. No cubre nombre/municipio/paso del asistente/método de riego:
     // eso queda fuera a propósito, es un historial de EDICIÓN DEL MAPA, no
@@ -251,6 +387,18 @@ const NuevaParcelaModal = ({
     const area = vertices.length >= 3 ? areaPoligonoM2(vertices) : 0;
     const centro = centroDe(vertices);
     const grupos = gruposDeCultivo(celdas);
+
+    // ¿Alguno de los cultivos se riega por goteo? Es lo que decide si tiene
+    // sentido preguntar cada cuánto trae goteros la manguera: en aspersión
+    // no hay goteros que contar. Mira el método POR CULTIVO y, para los que
+    // no tengan uno propio, el de la parcela — el mismo respaldo que usa el
+    // guardado (`riegoPorCultivo[id] ?? metodoRiegoId`).
+    const claveMetodo = (id) => metodosRiego.find((m) => m.id === id)?.clave ?? null;
+    const hayGoteo = grupos.some((g) => {
+        const c = cultivoPorNombre(g.cultivo);
+        return claveMetodo(riegoPorCultivo[c?.id] ?? metodoRiegoId) === 'goteo';
+    });
+
     // Sin un solo mecate sembrado no hay nada que dimensionar, así que guardar
     // se bloquea igual que si faltara el nombre.
     const hayCultivos = grupos.length > 0;
@@ -359,12 +507,46 @@ const NuevaParcelaModal = ({
             // El historial de deshacer no sobrevive a cambiar de parcela.
             setPilaDeshacer([]);
             setPilaRehacer([]);
+            // El pozo/bomba/tubería de CADA zona, tal como quedaron
+            // guardados — sin esto, "Mover el pozo y la bomba" abría el
+            // paso 4 con el mapa vacío en vez de la instalación real.
+            setPuntoEquipo(parcelaExistente.punto_equipo ?? null);
+            setOrientacionEquipo(parcelaExistente.orientacion_equipo_grados ?? null);
+            setRedConduccion(parcelaExistente.red_conduccion ?? null);
+            setZonasExtra(
+                (parcelaExistente.zonas ?? [])
+                    .filter((z) => z.numero !== 1)
+                    .map((z) => ({
+                        numero: z.numero,
+                        puntoEquipo: z.punto_equipo ?? null,
+                        orientacion: z.orientacion_equipo_grados ?? null,
+                        redConduccion: z.red_conduccion ?? null,
+                    })),
+            );
+            setZonaActiva(zonaInicial ?? 1);
+            // Los mecates que ya se habían movido A MANO, tal como quedaron
+            // (`zona_fijada` en la base). Sin esto, reabrir la parcela los
+            // presentaba como repartidos automáticamente y el siguiente
+            // guardado los mandaba sin zona explícita — con el arreglo del
+            // backend ya no se perderían, pero la pantalla seguiría sin
+            // poder enseñar cuáles había tocado el agricultor.
+            setSinTuberiaPorZona(Object.fromEntries(
+                (parcelaExistente.zonas ?? [])
+                    .map((z) => [z.numero, z.red_conduccion?.sin_tuberia ?? []])
+                    .filter(([, claves]) => claves.length),
+            ));
+            setZonasManuales(Object.fromEntries(
+                Object.entries(parcelaExistente.celdas ?? {})
+                    .filter(([, c]) => c.zona_fijada)
+                    .map(([clave, c]) => [clave, c.zona_numero ?? 1]),
+            ));
             // Editar es sobre el REPARTO, no sobre el trazo ("El trazo no
             // se toca", ver MecateCard.jsx::editar) — el paso 1 ("Lo que
             // marcaste") es la explicación de la parcela recién trazada,
             // que aquí no aplica: ya se sabe qué se marcó, se saltaba a
-            // mano cada vez. Directo a "Qué siembras".
-            setPaso(2);
+            // mano cada vez. Directo a "Qué siembras" — salvo que se haya
+            // pedido entrar directo a otro paso (`pasoInicial`, ver arriba).
+            setPaso(pasoInicial ?? 2);
         } else if (isOpen) {
             // Parcela NUEVA: el ángulo lo trae "Rotar el trazo"
             // (MapPage.jsx) por la prop — este componente vive montado
@@ -394,6 +576,13 @@ const NuevaParcelaModal = ({
             setPuntoEquipo(null);
             setRedConduccion(null);
             setOrientacionEquipo(null);
+            // Y las zonas: sin esto, la segunda parcela que trazara el
+            // usuario arrancaba con los pozos extra y los ajustes a mano de
+            // la primera.
+            setZonasExtra([]);
+            setZonaActiva(1);
+            setZonasManuales({});
+            setSinTuberiaPorZona({});
         }
     }
 
@@ -416,7 +605,7 @@ const NuevaParcelaModal = ({
         setOrientacionEquipo(null);
     };
 
-    const guardarDeVerdad = async () => {
+    const _guardarDeVerdadInterno = async () => {
         // `celdas` (estado local) es `{clave: nombreCultivo}` — el backend
         // quiere `{clave: {cultivo_id, esquinas}}` (ParcelaCelda.geom se
         // arma con las esquinas reales, no con un cuadro de 400 m² asumido;
@@ -441,9 +630,19 @@ const NuevaParcelaModal = ({
         const celdasPayload = Object.fromEntries(
             [...porClaveGuardado].map(([clave, datosCelda]) => {
                 const nombreCultivo = celdas[clave] ?? SIN_USAR;
+                const zonaManual = zonasManuales[clave];
                 return [clave, {
                     cultivo_id: nombreCultivo === SIN_USAR ? null : (cultivoPorNombre(nombreCultivo)?.id ?? null),
                     esquinas: datosCelda.esquinas,
+                    // Solo los movidos A MANO llevan zona explícita. Los
+                    // demás se omiten para que el backend CONSERVE la que
+                    // ya tenían (ver `_construir_celdas` en gis/routes.py):
+                    // mandar `zona_numero: 1` para todos borraría el
+                    // reparto automático en cada guardado, que es
+                    // exactamente el bug que se está cerrando.
+                    ...(zonaManual != null
+                        ? { zona_numero: zonaManual, zona_fijada: true }
+                        : {}),
                 }];
             }),
         );
@@ -525,6 +724,16 @@ const NuevaParcelaModal = ({
             // con el mismo centroide que la #31 pero sin ubicación. Mejor no
             // mandar nada y que el backend lo resuelva por las coordenadas.
             municipio: municipio?.trim() || null,
+            // La FK, nunca el número copiado: el preset se resuelve al leer
+            // (ver `separacion_con_origen` en el backend). Copiarlo aquí
+            // sería un valor esperando a divergir del catálogo.
+            gotero_preset_id: goteroPresetId ?? null,
+            // Zona 2 en adelante ("Anexar otra infraestructura") — NO viaja
+            // en este mismo POST/PATCH: `parcela_zona` pide un `parcela_id`
+            // que una parcela nueva todavía no tiene. `MapPage.jsx::
+            // handleGuardarParcela` las crea DESPUÉS, ya con el id resuelto,
+            // y de una vez reparte los mecates por cercanía entre todas.
+            zonas_extra: zonasExtra,
         });
         if (guardadoOk) saliendoRef.current = true;
         // NO se llama `limpiar()` aquí: `onGuardar` (handleGuardarParcela en
@@ -536,6 +745,22 @@ const NuevaParcelaModal = ({
         // reinicio real vive en el efecto de arriba, al volver a abrirse
         // para la SIGUIENTE parcela.
     };
+    const guardarDeVerdad = async () => {
+        // Guarda de re-entrada: sin esto, un segundo toque mientras el
+        // primer POST sigue en vuelo disparaba OTRO idéntico — es
+        // justo lo que pasó (ver el comentario junto a `guardando`).
+        if (guardando) return;
+        setGuardando(true);
+        try {
+            await _guardarDeVerdadInterno();
+        } finally {
+            // SIEMPRE, éxito, fallo o excepción inesperada: un guard de
+            // re-entrada que se queda pegado en `true` bloquearía
+            // "Guardar" para siempre, que es peor que el bug que arregla.
+            setGuardando(false);
+        }
+    };
+
 
     // Con mecates a medio repartir, se confirma antes de guardar en vez de
     // guardar directo sin decir nada (reportado: "tampoco avisa de nada,
@@ -561,6 +786,16 @@ const NuevaParcelaModal = ({
     // emisores y la cotización entera. Guardarlo en blanco dejaba que el
     // cálculo cayera al de omisión sin que nadie lo hubiera decidido.
     const puedeSeguir = (() => {
+        // Sin tres vértices no hay polígono que mandar, y el guardado
+        // acabaría en un 400 "GeoJSON inválido" del backend que se lee como
+        // si el agricultor hubiera hecho algo mal. Pasó de verdad: un
+        // guardado que dejó el árbol de React atascado vació `vertices` por
+        // detrás y el segundo toque a Guardar mandó
+        // `coordinates: [[undefined]]`. La causa de fondo ya está arreglada
+        // (ver `cambiarRedActiva`, arriba), pero el trazo es la materia
+        // prima de esta pantalla: si no está, no hay nada que guardar, y eso
+        // vale como guarda por sí solo.
+        if (!Array.isArray(vertices) || vertices.length < 3) return false;
         if (paso === 1) return true;
         // Sin un mecate sembrado no hay nada que dimensionar.
         if (paso === 2) return hayCultivos;
@@ -673,7 +908,9 @@ const NuevaParcelaModal = ({
     const textoAccion = esUltimo ? 'Guardar' : 'Continuar';
     // Por qué está bloqueado. Un botón inerte sin explicación es de los estados
     // más frustrantes que hay, así que el motivo se dice siempre.
-    const motivoBloqueo = paso === 3
+    const motivoBloqueo = (!Array.isArray(vertices) || vertices.length < 3)
+        ? 'Marca al menos tres esquinas en el mapa'
+        : paso === 3
         ? 'Elige cómo vas a regar la parcela'
         : paso === 2
         ? 'Asigna al menos un cultivo para continuar'
@@ -773,8 +1010,8 @@ const NuevaParcelaModal = ({
                         la forma. */}
                     {esModoIOS() && (
                         <IonButtons slot="end">
-                            <IonButton strong disabled={!puedeSeguir} onClick={avanzar}>
-                                {textoAccion}
+                            <IonButton strong disabled={!puedeSeguir || guardando} onClick={avanzar}>
+                                {esUltimo && guardando ? 'Guardando…' : textoAccion}
                             </IonButton>
                         </IonButtons>
                     )}
@@ -887,23 +1124,64 @@ const NuevaParcelaModal = ({
                             riegoPorCultivo={paso === 3 ? riegoPorCultivo : null}
                             metodoParcelaId={metodoRiegoId}
                         />}
-                        {pasoAsentado && paso === 4 && <CuadriculaPozo
-                            vertices={vertices}
-                            celdas={celdas}
-                            angulo={angulo}
-                            expandidas={expandidas}
-                            riegoPorCultivo={riegoPorCultivo}
-                            metodoRiegoId={metodoRiegoId}
-                            mapa={mapa}
-                            onPintorMontado={onPintorMontado}
-                            onPintorDesmontado={onPintorDesmontado}
-                            onCapasCambian={onCapasCambian}
-                            puntoEquipo={puntoEquipo}
-                            onCambiarPuntoEquipo={setPuntoEquipo}
-                            onRedConduccion={setRedConduccion}
-                            orientacionEquipo={orientacionEquipo}
-                            onCambiarOrientacion={setOrientacionEquipo}
-                        />}
+                        {pasoAsentado && paso === 4 && (
+                            <>
+                                {/* "Anexar otra infraestructura" — pedido
+                                    explícito: poder tener mecates repartidos
+                                    en una geometría con suficientes bombas,
+                                    por si hay dos pozos, uno por conjunto de
+                                    mecates. Zona 1 SIEMPRE visible, aunque
+                                    no haya ninguna extra (así se ve igual
+                                    que hoy en el caso normal). */}
+                                <div className="paso-pozo__zonas" role="tablist" aria-label="Zona de riego">
+                                    {[{ numero: 1 }, ...zonasExtra].map(({ numero }) => (
+                                        <IonChip
+                                            key={numero}
+                                            role="tab"
+                                            aria-selected={zonaActiva === numero}
+                                            outline={zonaActiva !== numero}
+                                            className={`chip-tint${zonaActiva === numero ? ' chip-tint--primary' : ''}`}
+                                            onClick={() => setZonaActiva(numero)}
+                                        >
+                                            <IonLabel>Zona {numero}</IonLabel>
+                                        </IonChip>
+                                    ))}
+                                    <IonChip outline onClick={anexarZona}>
+                                        <IonIcon icon={addOutline} />
+                                        <IonLabel>Anexar otra infraestructura</IonLabel>
+                                    </IonChip>
+                                    {zonaActiva !== 1 && (
+                                        <IonChip outline color="danger" onClick={quitarZonaActiva}>
+                                            <IonIcon icon={closeOutline} />
+                                            <IonLabel>Quitar Zona {zonaActiva}</IonLabel>
+                                        </IonChip>
+                                    )}
+                                </div>
+                                <CuadriculaPozo
+                                    vertices={vertices}
+                                    celdas={celdas}
+                                    angulo={angulo}
+                                    expandidas={expandidas}
+                                    riegoPorCultivo={riegoPorCultivo}
+                                    metodoRiegoId={metodoRiegoId}
+                                    mapa={mapa}
+                                    onPintorMontado={onPintorMontado}
+                                    onPintorDesmontado={onPintorDesmontado}
+                                    onCapasCambian={onCapasCambian}
+                                    puntoEquipo={puntoEquipoActivo}
+                                    onCambiarPuntoEquipo={cambiarPuntoEquipoActivo}
+                                    onRedConduccion={cambiarRedActiva}
+                                    orientacionEquipo={orientacionActiva}
+                                    onCambiarOrientacion={cambiarOrientacionActiva}
+                                    otrasZonas={otrasZonas}
+                                    numeroZonaActiva={zonaActiva}
+                                    zonasManuales={zonasManuales}
+                                    onAsignarZona={asignarZonaManual}
+                                    sinTuberia={sinTuberiaPorZona[zonaActiva] ?? VACIO}
+                                    onQuitarTuberia={quitarTuberiaActiva}
+                                />
+                            </>
+                        )}
 
                         {paso === 3 && (
                             <>
@@ -1015,6 +1293,18 @@ const NuevaParcelaModal = ({
                                     onCambio={(cultivoId, metodo) => setRiegoPorCultivo(
                                         (p) => ({ ...p, [cultivoId]: metodo }))}
                                 />}
+
+                                {/* El otro eje del goteo. Va FUERA del
+                                    `!mismoParaTodos` porque es de la parcela
+                                    entera —una parcela se tiende con una
+                                    cinta— y el atajo "todo igual" es
+                                    justamente el caso más común: dentro del
+                                    reparto, la pregunta desaparecería para
+                                    casi todo el mundo. */}
+                                {hayGoteo && <PasoSeparacionGoteros
+                                    valor={goteroPresetId}
+                                    onCambio={setGoteroPresetId}
+                                />}
                             </>
                         )}
                     </div>
@@ -1082,10 +1372,10 @@ const NuevaParcelaModal = ({
                             expand="block"
                             strong
                             className="ion-margin-horizontal"
-                            disabled={!puedeSeguir}
+                            disabled={!puedeSeguir || guardando}
                             onClick={avanzar}
                         >
-                            {textoAccion}
+                            {esUltimo && guardando ? 'Guardando…' : textoAccion}
                         </IonButton>
                         {!puedeSeguir && (
                             <IonNote className="ion-margin-horizontal" style={{ display: 'block', fontSize: '0.75rem', paddingBottom: '0.4rem' }}>

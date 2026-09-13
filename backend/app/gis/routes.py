@@ -120,6 +120,25 @@ def _validar_red_conduccion(parcela_id, cruda):
             return None, (jsonify({"error": "La red de conducción trae demasiados puntos"}), 400)
         limpios.append(puntos)
 
+    # Los mecates que esta red deja fuera a propósito. Se validan contra
+    # las claves que EXISTEN en la parcela: una clave inventada no puede
+    # quedarse guardada excluyendo a nada, sería basura silenciosa.
+    sin_tuberia = []
+    crudas_sin = cruda.get("sin_tuberia")
+    if crudas_sin:
+        if not isinstance(crudas_sin, list):
+            return None, (jsonify({
+                "error": "sin_tuberia debe ser una lista de claves de mecate",
+            }), 400)
+        existentes = {
+            f[0] for f in db.session.execute(text(
+                "SELECT clave_celda FROM parcelas.parcela_celda "
+                " WHERE parcela_id = :p"), {"p": parcela_id}).all()
+        }
+        sin_tuberia = sorted({
+            str(c) for c in crudas_sin[:2000] if str(c) in existentes
+        })
+
     # ── El largo, medido sobre la geometría que mandaron ────────────────
     lat_ref = limpios[0][0][1]
     r = math.radians(lat_ref)
@@ -228,10 +247,25 @@ def _validar_red_conduccion(parcela_id, cruda):
         "longitud_m": round(largo, 2),
         "codos": codos,
         "bloques": len(limpios),
+        # ── Los mecates a los que esta red NO llega, a propósito ────────
+        #
+        # "Eliminar una conexión" del paso 4: con dos bombas muy juntas el
+        # reparto automático es ambiguo por definición —ninguna distancia
+        # decide—, así que hace falta poder decir a mano "a este mecate no
+        # le tiendo tubería desde este pozo". Su agua NO entra en el
+        # dimensionado de esta bomba: la bomba se calcula para lo que de
+        # verdad riega.
+        #
+        # Vive en la red y no en el mecate porque es una propiedad de ESTA
+        # red: el mismo mecate puede quedar fuera del alcance de un pozo y
+        # dentro del de otro. Y de paso sobrevive al PATCH de celdas, que
+        # las borra y las recrea.
+        "sin_tuberia": sin_tuberia,
     }, None
 
 
-def _construir_celdas(parcela_id: int, celdas_payload: dict):
+def _construir_celdas(parcela_id: int, celdas_payload: dict,
+                      zonas_previas: dict | None = None):
     """Arma las filas `ParcelaCelda` a partir de `{clave: {cultivo_id, esquinas}}`.
 
     `esquinas` son los vértices reales que YA calcula el frontend
@@ -249,6 +283,25 @@ def _construir_celdas(parcela_id: int, celdas_payload: dict):
     Se valida en LOTE (un `IN` por los ids distintos, no una consulta por
     celda) porque una parcela grande repite el mismo puñado de cultivos en
     decenas de mecates.
+
+    ── Las zonas no se pierden al guardar ──────────────────────────────
+
+    `zonas_previas` es `{clave_celda: (zona_numero, zona_fijada)}` tal como
+    estaba antes de reemplazar el reparto. Hace falta porque el PATCH de
+    celdas BORRA todas las filas y las vuelve a crear (el frontend manda el
+    objeto `celdas` completo, no un parche), y estas filas nacían sin zona:
+    cada guardado de la parcela devolvía todos los mecates a la zona 1 y
+    borraba el ajuste manual, sin decir nada. Con dos pozos eso es perder
+    el reparto entero por volver a entrar a editar.
+
+    Las claves son estables entre guardados —mismo trazo, misma ancla de
+    rejilla (el primer vértice del polígono)— así que preservar por clave
+    es exacto. Un mecate que antes no existía nace en la zona 1 sin fijar,
+    que es lo mismo que hace la columna por omisión.
+
+    Y si el payload trae `zona_numero`/`zona_fijada` en una celda, MANDA
+    sobre lo preservado: ese es el camino del ajuste manual ("muevo este
+    mecate a la zona 1"), que hasta ahora no tenía por dónde llegar.
     """
     from shapely.geometry import shape as shapely_shape
     from app.parcelas.models import Cultivo
@@ -275,6 +328,7 @@ def _construir_celdas(parcela_id: int, celdas_payload: dict):
                 "error": f"cultivo_id inexistente: {sorted(faltantes)}",
             }), 400)
 
+    previas = zonas_previas or {}
     filas = []
     for clave, info in payload.items():
         esquinas = info.get("esquinas")
@@ -284,12 +338,20 @@ def _construir_celdas(parcela_id: int, celdas_payload: dict):
         geom_wkt = shapely_shape({"type": "Polygon", "coordinates": [anillo]}).wkt
         area_ha = calcular_area_ha({"type": "Polygon", "coordinates": [anillo]})
         cultivo_id = info.get("cultivo_id")
+        # Lo que pide el payload, si lo pide; si no, lo que ya tenía esta
+        # misma clave; y si es un mecate nuevo, la zona 1 sin fijar.
+        zona_antes, fijada_antes = previas.get(str(clave), (1, False))
+        zona_pedida = info.get("zona_numero")
+        fijada_pedida = info.get("zona_fijada")
         filas.append(ParcelaCelda(
             parcela_id=parcela_id,
             clave_celda=str(clave),
             cultivo_id=int(cultivo_id) if cultivo_id is not None else None,
             geom=f"SRID=4326;{geom_wkt}",
             area_m2=round(area_ha * 10_000, 2),
+            zona_numero=int(zona_pedida) if zona_pedida is not None else zona_antes,
+            zona_fijada=(bool(fijada_pedida) if fijada_pedida is not None
+                         else fijada_antes),
         ))
     return filas, None
 
@@ -300,17 +362,22 @@ RADIO_MUNICIPIO_M = 50_000
 
 
 def municipio_de_wkt(punto_wkt: str):
-    """El municipio de un punto, por CENTROIDE MÁS CERCANO.
+    """El municipio de un punto, POR CONTENCIÓN — no por centroide más cercano.
 
-    No por contención: los 106 municipios de `gis.municipio` tienen `geom` en
-    NULL —solo se cargaron los centroides—, así que un `ST_Contains` no casaría
-    nunca. Con el operador `<->` el índice GiST de `centroide` sí entra.
+    `gis.municipio.geom` ya trae el polígono real (Marco Geoestadístico 2020
+    de INEGI, cargado por scripts/cargar_limites_municipales.py): antes
+    estaba NULL en las 106 filas y esta función se conformaba con "¿de qué
+    centroide quedo más cerca?", que en un municipio alargado —hay varios
+    así en la costa— puede señalar al vecino equivocado cerca de la
+    frontera. Con el polígono, la pregunta que se hace es la que
+    corresponde: `ST_Contains`.
 
-    Es una aproximación: el centroide más cercano no siempre es el municipio que
-    te contiene, sobre todo en los alargados. Para elegir clima alcanza —los
-    municipios de Yucatán miden decenas de km y las series climáticas son
-    regionales— y se acota a 50 km para no atribuir un municipio de Yucatán a un
-    punto de otro estado.
+    El respaldo de "el más cercano dentro de 50 km" se conserva para el
+    puñado de puntos que caen JUSTO fuera de cualquier polígono —el límite
+    de INEGI es una simplificación de la costa real, y un punto sobre un
+    manglar o una duna puede quedar a unos metros de la línea sin estar
+    dentro de ninguno—. Es el mismo criterio de siempre, ahora como
+    excepción y no como regla.
 
     Vive aquí y no dentro de `crear_parcela` porque lo usan dos caminos: guardar
     una parcela y resolver dónde está el usuario (endpoint /municipio-en).
@@ -321,6 +388,16 @@ def municipio_de_wkt(punto_wkt: str):
     from app.gis.models import Municipio
 
     punto = db.func.ST_GeomFromEWKT(f"SRID=4326;{punto_wkt}")
+
+    contenido = (
+        Municipio.query
+        .filter(Municipio.geom.isnot(None))
+        .filter(db.func.ST_Contains(Municipio.geom, punto))
+        .first()
+    )
+    if contenido is not None:
+        return contenido
+
     return (
         Municipio.query
         .filter(Municipio.centroide.isnot(None))
@@ -513,6 +590,13 @@ def listar_parcelas():
             "deficit_m3_dia": float(pr.deficit_m3_dia) if pr.deficit_m3_dia is not None else None,
             "cdt_m": float(pr.cdt_m) if pr.cdt_m is not None else None,
             "actualizado_en": pr.updated_at.isoformat() if pr.updated_at else None,
+            # Junto con `actualizado_en`: la diferencia entre los dos es lo
+            # que distingue "recién calculado por primera vez" (los dos
+            # iguales) de "se recalculó al menos una vez desde entonces"
+            # (`actualizado_en` corrió, `creado_en` no) — ver el porqué
+            # largo en parcelasGuardadas.js::normalizar (frontend), que es
+            # quien decide "Calculado" vs "Recalculado" en el chip.
+            "creado_en": pr.created_at.isoformat() if pr.created_at else None,
             # Se guardaban (`campos_de_resultado`, calculos/routes.py) pero
             # nunca salían de aquí — este dict se arma a mano y no llama a
             # `ProyectoDimensionamiento.to_dict()`, así que agregar esas
@@ -552,9 +636,42 @@ def listar_parcelas():
             # ProyectoDimensionamiento.to_dict() para la forma exacta.
             "escenario": pr.escenario,
             "escenarios_calculados": pr.escenarios_calculados,
+            # Si hay con qué armar la memoria de cálculo. Va el BOOLEANO y
+            # no la memoria: son varios kB por fila para una pestaña que se
+            # abre de vez en cuando, y este listado trae todas las parcelas
+            # del usuario. Se pide entera en
+            # `GET /calculos/proyectos/<id>/memoria` al abrirla.
+            #
+            # Sin esto la pantalla no podía distinguir "no hay memoria" de
+            # "no te la mandé", y avisaba de que la propuesta se había
+            # calculado antes de que el sistema guardara el detalle en
+            # propuestas recién hechas, con su detalle guardado.
+            "memoria_disponible": pr.memoria_disponible,
             # Derivado, no guardado: si se guardó con una versión del motor
             # más vieja, la vista de "estudio" puede no existir todavía.
             "desactualizado": (pr.version_capacidades or 0) < VERSION_CAPACIDADES_ACTUAL,
+            # El desglose por pozo de la propuesta guardada. Mismo hueco que
+            # ya tuvieron `materiales`, `precios_referencia` y
+            # `profundidad_pozo_m`: este dict se arma A MANO y no llama a
+            # `ProyectoDimensionamiento.to_dict()`, así que publicarlo allí
+            # no bastaba para que llegara a esta lista, que es la que de
+            # verdad consume el frontend (`parcelasGuardadas.js`).
+            #
+            # Sin esto, una parcela de dos pozos tenía que recalcular las
+            # zonas al vuelo cada vez que se abría su detalle para poder
+            # enseñarlas, aunque ya estuvieran guardadas. Lista vacía en el
+            # caso normal, un solo sistema.
+            #
+            # Va SIN `escenarios_calculados` por zona: son varios kB por
+            # zona y por fila, y este listado trae todas las parcelas del
+            # usuario — el mismo criterio que `memoria_disponible`, unas
+            # líneas arriba. Quien necesite el detalle de una zona lo pide
+            # por `/zonas/dimensionar?detalle=1`.
+            "zonas": [
+                {k: v for k, v in z.to_dict().items()
+                 if k != "escenarios_calculados"}
+                for z in sorted(pr.zonas, key=lambda z: z.numero)
+            ],
         } if pr else None
         salida.append(d)
     return jsonify({"parcelas": salida, "meta": meta}), 200
@@ -586,7 +703,13 @@ def _aplicar_overrides_cultivo(parcela, crudo):
         campos = campos or {}
         fila = ParcelaCultivo(parcela_id=parcela.id,
                               cultivo_id=int(cultivo_id))
+        # Cada eje con SU rango, y ahí está la gracia: de gotero a gotero
+        # nunca pasa de un metro, así que un 0.75 en ese campo es casi
+        # siempre una separación de CINTAS contestada a la pregunta
+        # equivocada — y si se colara, daría una fracción mojada de 1.0
+        # («se riega todo») más 2.5 veces la cinta de más. Revienta aquí.
         for campo, tope in (("separacion_cintas_m", 20),
+                            ("separacion_goteros_m", 1),
                             ("ancho_mojado_m", 20)):
             valor = campos.get(campo)
             if valor is None:
@@ -627,8 +750,8 @@ def _aplicar_overrides_cultivo(parcela, crudo):
 
         # Una fila con todos los campos vacíos no dice nada: sería una
         # herencia escrita a mano, y confundiría al leerla.
-        if any((fila.separacion_cintas_m, fila.ancho_mojado_m,
-                fila.fecha_siembra, fila.metodo_riego_id)):
+        if any((fila.separacion_cintas_m, fila.separacion_goteros_m,
+                fila.ancho_mojado_m, fila.fecha_siembra, fila.metodo_riego_id)):
             db.session.add(fila)
     return None
 
@@ -671,6 +794,34 @@ def crear_parcela():
 
     if not geojson_geom or not nombre:
         return jsonify({"error": "nombre y geometry (GeoJSON) son requeridos"}), 400
+
+    # ── Candado corto contra el doble envío ──────────────────────────────
+    #
+    # Reportado con evidencia de log real: dos POST idénticos, 201 y 201,
+    # de la MISMA sesión — un segundo aparte una vez, siete segundos la
+    # otra. Dos parcelas iguales, mismo nombre, mismo trazo. La causa de
+    # fondo era el frontend (un doble toque en "Guardar" sin nada que lo
+    # bloqueara, ya corregido en NuevaParcelaModal.jsx), pero esto es la
+    # segunda barrera: si algo del lado del cliente vuelve a fallar —una
+    # reconexión que reintenta, un doble toque que se cuele por otro
+    # camino—, aquí se corta también.
+    #
+    # La clave lleva el CONTENIDO (nombre + geometría), no solo el
+    # usuario: un candado por usuario a secas habría bloqueado crear DOS
+    # parcelas DISTINTAS seguidas, que es un caso real y legítimo (varias
+    # parcelas trazadas una tras otra en la misma sesión).
+    import hashlib
+    import json
+
+    from app.common.candado import tomar
+
+    huella = hashlib.sha256(
+        f"{nombre}|{json.dumps(geojson_geom, sort_keys=True)}".encode()
+    ).hexdigest()
+    if not tomar(f"crear-parcela:{identity}:{huella}", 8):
+        return jsonify({
+            "error": "Esta parcela ya se está guardando. Espera un momento.",
+        }), 409
 
     # ── Un invitado, una parcela ────────────────────────────────────────
     #
@@ -804,6 +955,26 @@ def crear_parcela():
         if error is not None:
             db.session.rollback()
             return error
+
+    # El eje de goteros, si el asistente lo trae. Mismo criterio que el
+    # riego por cultivo: es una entrada del cálculo y se pregunta en el
+    # alta, así que no puede quedarse fuera de la parcela recién creada y
+    # obligar a entrar al detalle para volver a contestarlo.
+    #
+    # Se guarda la FK, nunca el número: el preset se resuelve al leer
+    # (`separacion_con_origen`), así que corregir el catálogo corrige todas
+    # las parcelas en vez de dejar copias viejas.
+    if data.get("gotero_preset_id") is not None:
+        from app.parcelas.models import SeparacionCintaPreset
+        fila = SeparacionCintaPreset.query.filter_by(
+            id=int(data["gotero_preset_id"]), activo=True,
+            eje="entre_goteros").first()
+        if fila is None:
+            db.session.rollback()
+            return jsonify({
+                "error": f"gotero_preset_id {data['gotero_preset_id']} no "
+                         f"existe o no es del eje de goteros"}), 400
+        parcela.gotero_preset_id = fila.id
 
     # El tendido de la tubería, AL FINAL y no junto a `punto_equipo`: se
     # valida contra los mecates sembrados (que no los cruce), y esos acaban
@@ -1125,10 +1296,31 @@ def actualizar_parcela(parcela_id: int):
             parcela.separacion_preset_id = None
         else:
             from app.parcelas.models import SeparacionCintaPreset
-            fila = SeparacionCintaPreset.query.filter_by(id=int(sid), activo=True).first()
+            fila = SeparacionCintaPreset.query.filter_by(
+                id=int(sid), activo=True, eje="entre_cintas").first()
             if fila is None:
-                return jsonify({"error": f"separacion_preset_id {sid} no existe"}), 400
+                return jsonify({
+                    "error": f"separacion_preset_id {sid} no existe o no es "
+                             f"del eje de cintas"}), 400
             parcela.separacion_preset_id = fila.id
+
+    if "gotero_preset_id" in data:
+        # El otro eje. Mismo patrón que el de cintas, tabla compartida,
+        # pero solo se admiten los presets de SU eje: aceptar aquí uno de
+        # cintas (0.75 m entre líneas) sería guardar un espaciamiento de
+        # goteros imposible y romper el caudal por metro.
+        gid = data.get("gotero_preset_id")
+        if gid is None:
+            parcela.gotero_preset_id = None
+        else:
+            from app.parcelas.models import SeparacionCintaPreset
+            fila = SeparacionCintaPreset.query.filter_by(
+                id=int(gid), activo=True, eje="entre_goteros").first()
+            if fila is None:
+                return jsonify({
+                    "error": f"gotero_preset_id {gid} no existe o no es del "
+                             f"eje de goteros"}), 400
+            parcela.gotero_preset_id = fila.id
 
     if "accesorios_preset_id" in data:
         # Respaldo de `accesorios` cuando la parcela no los lista a mano.
@@ -1143,8 +1335,17 @@ def actualizar_parcela(parcela_id: int):
                 return jsonify({"error": f"accesorios_preset_id {aid} no existe"}), 400
             parcela.accesorios_preset_id = fila.id
 
-    for campo, etiqueta in (("separacion_cintas_m", "separación entre cintas"),
-                            ("ancho_mojado_m", "ancho de la banda húmeda")):
+    # El tope va por CAMPO y no compartido: de gotero a gotero nunca pasa
+    # de un metro, y ese límite es justo lo que caza el error que este
+    # diseño existe para impedir — contestar la separación de cintas en la
+    # casilla de los goteros. Con un tope común de 20 m, un 0.75 ahí
+    # entraría tan tranquilo y daría un caudal por metro casi tres veces
+    # menor del real.
+    for campo, etiqueta, tope in (
+        ("separacion_cintas_m", "separación entre cintas", 20),
+        ("separacion_goteros_m", "separación entre goteros", 1),
+        ("ancho_mojado_m", "ancho de la banda húmeda", 20),
+    ):
         if campo in data:
             crudo = data.get(campo)
             if crudo is None:
@@ -1154,7 +1355,7 @@ def actualizar_parcela(parcela_id: int):
                 valor = float(crudo)
             except (TypeError, ValueError):
                 return jsonify({"error": f"{campo} debe ser un número"}), 400
-            if not (0 < valor <= 20):
+            if not (0 < valor <= tope):
                 return jsonify({
                     "error": f"{campo} va en METROS: {etiqueta} de {valor} m "
                              "no es plausible. ¿Se capturó en centímetros?",
@@ -1291,7 +1492,16 @@ def actualizar_parcela(parcela_id: int):
     # justo como el frontend lo maneja (todo el objeto `celdas` a la vez,
     # ver NuevaParcelaModal.jsx::guardarDeVerdad).
     if "celdas" in data:
-        celdas_nuevas, error = _construir_celdas(parcela.id, data.get("celdas"))
+        # A qué zona pertenecía cada mecate ANTES de reemplazarlos, para no
+        # perder el reparto ni el ajuste manual al volver a escribirlos.
+        # Ver `_construir_celdas`: sin esto, guardar la parcela devolvía
+        # todos los mecates a la zona 1 en silencio.
+        zonas_previas = {
+            c_.clave_celda: (c_.zona_numero, c_.zona_fijada)
+            for c_ in ParcelaCelda.query.filter_by(parcela_id=parcela.id)
+        }
+        celdas_nuevas, error = _construir_celdas(
+            parcela.id, data.get("celdas"), zonas_previas)
         if error is not None:
             # Antes de la primera escritura: si el reparto que se manda no
             # vale, la parcela existente (nombre, trazo, lo demás que ya
@@ -1312,6 +1522,202 @@ def actualizar_parcela(parcela_id: int):
         salida["mecates_perdidos"] = mecates_perdidos
         salida["proyecto_obsoleto"] = True
     return jsonify(salida), 200
+
+
+# ─────────────────────────────────────────────────────────────
+# Zonas de riego: "Anexar otra infraestructura" — un pozo/bomba MÁS en la
+# misma parcela. La Zona 1 son las columnas de siempre en `Parcela`
+# (nunca se tocan aquí); estos cuatro endpoints manejan la Zona 2 en
+# adelante. Ver ParcelaZona/ZonaVista en parcelas/models.py.
+# ─────────────────────────────────────────────────────────────
+
+def _duena_o_403(parcela_id):
+    """`(parcela, None)` o `(None, (respuesta, código))`. Mismo criterio de
+    dueño/admin que el resto de mutaciones de parcela."""
+    claims = get_jwt()
+    identity = int(get_jwt_identity())
+    parcela = db.session.get(Parcela, parcela_id)
+    if not parcela or parcela.deleted_at is not None:
+        return None, (jsonify({"error": "Parcela no encontrada"}), 404)
+    if parcela.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
+        return None, (jsonify({"error": "Sin permisos sobre esta parcela"}), 403)
+    return parcela, None
+
+
+@gis_bp.post("/parcelas/<int:parcela_id>/zonas")
+@jwt_required()
+def crear_zona(parcela_id: int):
+    """Anexa una zona nueva (numero = la siguiente disponible, empezando
+    en 2 — la 1 es la parcela misma). `punto_equipo` es opcional: se puede
+    crear la zona vacía y marcar el pozo después, igual que la 1."""
+    parcela, error = _duena_o_403(parcela_id)
+    if error:
+        return error
+    data = request.get_json(silent=True) or {}
+
+    punto_wkt = None
+    if "punto_equipo" in data and data["punto_equipo"] is not None:
+        punto_wkt, error_punto = _punto_equipo_wkt(data["punto_equipo"])
+        if error_punto:
+            return error_punto
+
+    from app.parcelas.models import ParcelaZona
+    siguiente = (db.session.query(db.func.coalesce(db.func.max(ParcelaZona.numero), 1))
+                .filter_by(parcela_id=parcela_id).scalar() + 1)
+    zona = ParcelaZona(parcela_id=parcela_id, numero=siguiente, punto_equipo=punto_wkt)
+    db.session.add(zona)
+    db.session.commit()
+    return jsonify({"parcela": parcela.to_dict()}), 201
+
+
+@gis_bp.patch("/parcelas/<int:parcela_id>/zonas/<int:numero>")
+@jwt_required()
+def actualizar_zona(parcela_id: int, numero: int):
+    """Mueve el pozo de esta zona, fija su orientación, guarda su tubería
+    trazada, o la borra a mano (`red_conduccion: null` con
+    `red_borrada: true` — el recálculo NO la vuelve a trazar sola hasta que
+    se pida "Volver a trazar", pedido explícito).
+
+    La Zona 1 se actualiza por el PATCH normal de la parcela
+    (`actualizar_parcela`, arriba) — sus columnas ya existían antes de que
+    hubiera zonas, y este endpoint es solo para la 2 en adelante.
+    """
+    parcela, error = _duena_o_403(parcela_id)
+    if error:
+        return error
+    if numero < 2:
+        return jsonify({"error": "La Zona 1 se edita con PATCH /parcelas/<id>"}), 400
+
+    from app.parcelas.models import ParcelaZona
+    zona = ParcelaZona.query.filter_by(parcela_id=parcela_id, numero=numero).first()
+    if not zona:
+        return jsonify({"error": f"No existe la zona {numero} en esta parcela"}), 404
+
+    data = request.get_json(silent=True) or {}
+    from datetime import datetime, timezone
+
+    if "punto_equipo" in data:
+        punto_wkt, error_punto = _punto_equipo_wkt(data["punto_equipo"])
+        if error_punto:
+            return error_punto
+        zona.punto_equipo = punto_wkt
+        # Mover el pozo deja de considerar borrada su tubería. Es lo que
+        # `ParcelaZona.red_borrada_en` documenta ("se limpia sola … o mueve
+        # el pozo de esta zona") y el código no hacía: quien borraba la
+        # tubería a mano y luego movía el pozo se quedaba sin trazo para
+        # siempre, porque el recálculo seguía viendo la marca de borrado.
+        # Una tubería que salía del pozo viejo no dice nada del nuevo.
+        zona.red_borrada_en = None
+    if "orientacion_equipo_grados" in data:
+        orientacion, error_or = _orientacion_o_none(data["orientacion_equipo_grados"])
+        if error_or:
+            return error_or
+        zona.orientacion_equipo_grados = orientacion
+    if "red_conduccion" in data:
+        if data["red_conduccion"] is None:
+            zona.red_conduccion = None
+            if data.get("red_borrada"):
+                zona.red_borrada_en = datetime.now(timezone.utc)
+        else:
+            red_limpia, error_red = _validar_red_conduccion(parcela_id, data["red_conduccion"])
+            if error_red:
+                return error_red
+            zona.red_conduccion = red_limpia
+            zona.red_borrada_en = None  # una red nueva de verdad reactiva el trazo automático
+    db.session.commit()
+    return jsonify({"parcela": parcela.to_dict()}), 200
+
+
+@gis_bp.delete("/parcelas/<int:parcela_id>/zonas/<int:numero>")
+@jwt_required()
+def eliminar_zona(parcela_id: int, numero: int):
+    """Quita una zona. Sus mecates vuelven a la Zona 1 (nunca quedan sin
+    zona) y pierden su `zona_fijada`, para que la próxima asignación
+    automática los pueda repartir de verdad."""
+    parcela, error = _duena_o_403(parcela_id)
+    if error:
+        return error
+    if numero < 2:
+        return jsonify({"error": "La Zona 1 no se puede eliminar"}), 400
+
+    from app.parcelas.models import ParcelaZona, ParcelaCelda
+    zona = ParcelaZona.query.filter_by(parcela_id=parcela_id, numero=numero).first()
+    if not zona:
+        return jsonify({"error": f"No existe la zona {numero} en esta parcela"}), 404
+
+    ParcelaCelda.query.filter_by(parcela_id=parcela_id, zona_numero=numero).update(
+        {"zona_numero": 1, "zona_fijada": False})
+    db.session.delete(zona)
+    db.session.flush()
+    # La colección en memoria todavía trae la zona que se acaba de borrar;
+    # sin expirarla, `todas_las_zonas()` la sigue viendo y el reparto de
+    # abajo devuelve los mecates a una zona que ya no existe.
+    db.session.expire(parcela, ["zonas_extra"])
+    # Y se vuelve a repartir. Devolverlos a la zona 1 es solo para que
+    # nadie quede sin zona: con una zona 3 viva, esos mecates pueden estar
+    # pegados a SU pozo y se quedaban en la 1 —regados desde el otro
+    # extremo— hasta que alguien entrara a repartir a mano.
+    from app.calculos.trazado import asignar_zonas
+    for clave, zona_numero in asignar_zonas(parcela).items():
+        ParcelaCelda.query.filter_by(
+            parcela_id=parcela_id, clave_celda=clave).update(
+                {"zona_numero": zona_numero})
+    db.session.commit()
+    return jsonify({"parcela": parcela.to_dict()}), 200
+
+
+@gis_bp.post("/parcelas/<int:parcela_id>/zonas/reasignar")
+@jwt_required()
+def reasignar_zonas(parcela_id: int):
+    """Reparte los mecates entre las zonas por cercanía SOBRE LA TUBERÍA
+    (`trazado.asignar_zonas`), y aplica el resultado. Las celdas que el
+    agricultor ya reasignó a mano (`zona_fijada`) no se tocan — es el
+    "ajuste manual" sobre el reparto automático.
+
+    Body opcional `{"fijar": [{"clave": "12,7", "zona_numero": 1}, ...]}` —
+    mueve esas celdas a esa zona y las marca fijadas ANTES de correr la
+    asignación, en el mismo viaje: es lo que hace "este mecate lo riega la
+    otra bomba".
+
+    Antes `fijar` era una lista de claves a secas y solo ponía
+    `zona_fijada = True`, dejando el `zona_numero` que la celda ya tenía.
+    O sea que fijaba la zona EQUIVOCADA: blindaba contra el reparto
+    automático la asignación vieja, justo la que el agricultor estaba
+    intentando cambiar. El docstring daba por hecho un "PATCH de celdas
+    por zona" que no existía. Se acepta también la forma vieja (una cadena
+    suelta) por compatibilidad: ahí sí es "solo fija lo que ya tiene".
+    """
+    parcela, error = _duena_o_403(parcela_id)
+    if error:
+        return error
+    data = request.get_json(silent=True) or {}
+    fijar = data.get("fijar") or []
+    if fijar:
+        from app.parcelas.models import ParcelaCelda
+        for entrada in fijar:
+            if isinstance(entrada, str):
+                clave, zona_pedida = entrada, None
+            else:
+                clave = entrada.get("clave")
+                zona_pedida = entrada.get("zona_numero")
+            if not clave:
+                continue
+            valores = {"zona_fijada": True}
+            if zona_pedida is not None:
+                valores["zona_numero"] = int(zona_pedida)
+            ParcelaCelda.query.filter_by(
+                parcela_id=parcela_id, clave_celda=str(clave),
+            ).update(valores, synchronize_session=False)
+        db.session.flush()
+
+    from app.calculos.trazado import asignar_zonas
+    from app.parcelas.models import ParcelaCelda
+    cambios = asignar_zonas(parcela)
+    for clave, zona_numero in cambios.items():
+        ParcelaCelda.query.filter_by(parcela_id=parcela_id, clave_celda=clave).update(
+            {"zona_numero": zona_numero})
+    db.session.commit()
+    return jsonify({"parcela": parcela.to_dict(incluir_celdas=True), "cambios": len(cambios)}), 200
 
 
 def _dar_de_baja_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None:
@@ -1808,6 +2214,59 @@ def interpolacion_clima():
         return safe_500("GIS endpoint")
 
     return jsonify(resultado), 200
+
+
+@gis_bp.post("/climatologia/resincronizar")
+@jwt_required()
+@admin_required
+def resincronizar_climatologia():
+    """
+    Fuerza la re-ingesta de la climatología desde NASA POWER (sólo admin).
+    ---
+    post:
+      summary: Resincronizar climatología
+      tags: [GIS]
+      security:
+        - BearerAuth: []
+      responses:
+        '202':
+          description: Tarea encolada
+        '503':
+          description: Celery no disponible
+
+    No decide nada: encola la MISMA tarea que corre a diario
+    (`sync_climatology_nasa_power`), que es la que sabe qué municipios se
+    quedaron atrás. Existe porque, sin él, la única forma de disparar una
+    re-ingesta tras corregir la física era entrar al contenedor a mano — y
+    una corrección que depende de que alguien se acuerde de entrar al
+    contenedor es una corrección que no se aplica.
+
+    La tarea entra en modo mantenimiento por su cuenta (avisando antes),
+    así que aquí no hay nada que coordinar.
+    """
+    from sqlalchemy import text
+
+    from app.tasks import VERSION_CLIMATOLOGIA_ACTUAL, sync_climatology_nasa_power
+
+    estado = db.session.execute(text(
+        "SELECT COUNT(DISTINCT municipio_id) AS municipios "
+        "FROM gis.climatologia_et0_municipio "
+        "WHERE version_metodo < :v"
+    ), {"v": VERSION_CLIMATOLOGIA_ACTUAL}).fetchone()
+
+    try:
+        tarea = sync_climatology_nasa_power.delay()
+    except Exception:
+        return jsonify({
+            "error": "No se pudo encolar la tarea (¿Celery/Redis arriba?)"
+        }), 503
+
+    return jsonify({
+        "mensaje": "Resincronización encolada.",
+        "tarea_id": tarea.id,
+        "version_metodo_actual": VERSION_CLIMATOLOGIA_ACTUAL,
+        "municipios_desactualizados": estado.municipios if estado else 0,
+    }), 202
 
 
 # ---------------------------------------------------------------------------

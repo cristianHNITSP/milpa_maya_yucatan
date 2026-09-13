@@ -4,11 +4,12 @@ import {
 import maplibregl from 'maplibre-gl';
 import {
     IonButton, IonIcon, IonNote, IonChip, IonLabel, useIonAlert,
-    IonGrid, IonRow, IonCol,
+    IonGrid, IonRow, IonCol, IonSegment, IonSegmentButton,
 } from '@ionic/react';
 import {
     locateOutline, checkmarkCircleOutline, warningOutline, closeCircleOutline,
     navigateOutline, appsOutline, waterOutline, sunnyOutline, gitCommitOutline,
+    refreshOutline,
 } from 'ionicons/icons';
 import { pointInFeature, pointInRing } from '../utils/geo';
 import { redDeConduccion } from '../utils/redConduccion';
@@ -21,7 +22,9 @@ import {
 } from '../utils/rejillaMecates';
 import {
     colorDeCultivo, cultivoPorNombre, iconoDeCultivo, gruposDeCultivo, SIN_USAR,
+    colorZonaInactiva,
 } from '../utils/cultivos';
+import { asignarZonas } from '../utils/asignarZonas';
 import { obtenerCatalogos } from '../utils/catalogos';
 import {
     puntoColisionaConCultivo, mecatesLibresAlrededor, panelesQueCaben,
@@ -294,13 +297,47 @@ const CuadriculaPozo = ({
     // Vienen de una propuesta YA calculada (edición posterior). En el alta
     // no existen todavía — ver limitación conocida arriba.
     numPaneles = null, anchoPanelM = null,
+    // Los pozos de las DEMÁS zonas (parcela con más de un pozo) — pines
+    // simples y quietos, sin recinto ni tubería propia dibujada aquí (esa
+    // es la zona ACTIVA nada más, con todo el detalle de siempre). Cambiar
+    // de zona activa —en quien monta este componente— es lo que trae su
+    // recinto/tubería a este mismo dibujo. `[{numero, puntoEquipo}]`.
+    otrasZonas = [],
+    // Qué número de zona es ESTA (la que se está editando aquí). Junto con
+    // `otrasZonas` es lo que hace falta para repartir los mecates en vivo
+    // mientras se arrastra el pozo — ver `zonaDeCelda`, más abajo.
+    numeroZonaActiva = 1,
+    // El AJUSTE MANUAL del reparto: `{claveCelda: numeroZona}` con los
+    // mecates que el agricultor movió a mano, y el aviso para cambiarlos.
+    // El reparto automático por cercanía es un buen punto de partida, no un
+    // dogma: quien conoce su terreno sabe que ese mecate lo riega la otra
+    // bomba aunque el mapa diga otra cosa. Lo movido a mano no lo vuelve a
+    // mover ningún recálculo (`zona_fijada` en la base).
+    zonasManuales = {},
+    onAsignarZona = null,
+    // ── "Eliminar una conexión" ──────────────────────────────────────
+    //
+    // `claveCelda[]` de los mecates a los que esta zona NO le tiende
+    // tubería, porque el agricultor quitó esa conexión a mano. Hace falta
+    // porque con dos bombas muy juntas el reparto automático es ambiguo
+    // por definición —ninguna distancia decide— y sin una salida manual
+    // no hay forma de arreglarlo. Su agua no entra en el dimensionado de
+    // esta bomba (ver `reparto_por_cultivo(excluir=...)` en el backend).
+    sinTuberia = [],
+    onQuitarTuberia = null,
 }) => {
     const [presentAlert] = useIonAlert();
     const contenedorRef = useRef(null);
     const canvasMallaRef = useRef(null);
     const marcadorRef = useRef(null);
+    const marcadoresOtrasZonasRef = useRef(new Map());
     const [escala, setEscala] = useState(null);
     const [aviso, setAviso] = useState(null);
+    // Qué hace un toque en el mapa: colocar el pozo (lo de siempre) o mover
+    // un mecate de zona. Dos cosas distintas sobre la misma superficie, así
+    // que hay que poder decir cuál — el selector solo aparece cuando de
+    // verdad hay más de una zona con pozo (ver `puedeAjustarZonas`).
+    const [modoToque, setModoToque] = useState('pozo');
 
     const origen = vertices?.[0] ?? null;
 
@@ -385,15 +422,70 @@ const CuadriculaPozo = ({
         () => new Map(celdasParcela.map((c) => [c.clave, c])),
         [celdasParcela],
     );
+    // ── Reparto de mecates por zona, EN VIVO ─────────────────────────────
+    //
+    // Con más de un pozo, cada mecate es de la zona que lo alcanza primero
+    // por la retícula (gemelo de `trazado.py::asignar_zonas`, ver
+    // `utils/asignarZonas.js`) — recalculado en cada arrastre, para que se
+    // vea la reasignación mientras se mueve el pozo y no solo después de
+    // guardar. `cambios[clave]` trae el número de la zona GANADORA solo
+    // cuando NO es `numeroZonaActiva`; las claves ausentes son de esta
+    // zona (ver el contrato de `asignarZonas`).
+    const zonaDeCelda = useMemo(() => {
+        const zonasConPozo = [
+            { numero: numeroZonaActiva, puntoEquipo },
+            ...otrasZonas.filter((z) => z.puntoEquipo && z.numero !== numeroZonaActiva),
+        ].filter((z) => z.puntoEquipo);
+        if (zonasConPozo.length < 2 || !celdasParcela.length) return null;
+        // `zonaFijada` de verdad, no `false` a la fuerza. Forzarlo hacía que
+        // esta vista previa IGNORARA las reasignaciones a mano mientras el
+        // gemelo del backend (`trazado.py::asignar_zonas`) sí las respeta:
+        // los dos tienen que decir lo mismo o la previa miente sobre lo que
+        // va a quedar guardado.
+        const cambios = asignarZonas({
+            celdas: celdasParcela.map((c) => ({
+                clave: c.clave,
+                esquinas: c.esquinas,
+                zonaNumero: zonasManuales[c.clave] ?? numeroZonaActiva,
+                zonaFijada: zonasManuales[c.clave] != null,
+            })),
+            zonas: zonasConPozo,
+        });
+        // Lo movido a mano MANDA sobre el reparto automático — y aquí hay
+        // que añadirlo explícitamente: `asignarZonas` devuelve solo lo que
+        // CAMBIA, y una celda fijada a la zona 2 no "cambia" (ya está ahí),
+        // así que no vendría en el diff y se leería como de esta zona.
+        for (const [clave, numero] of Object.entries(zonasManuales)) {
+            if (numero === numeroZonaActiva) delete cambios[clave];
+            else cambios[clave] = numero;
+        }
+        return cambios;
+    }, [celdasParcela, puntoEquipo, otrasZonas, numeroZonaActiva, zonasManuales]);
+    const esDeOtraZona = (clave) => Boolean(zonaDeCelda && clave in zonaDeCelda);
+
+    const sinTuberiaSet = useMemo(() => new Set(sinTuberia), [sinTuberia]);
     const pintadas = useMemo(
         () => Object.entries(celdas ?? {})
             .filter(([clave]) => porClaveParcela.has(clave))
-            .map(([clave, cultivo]) => ({
-                clave,
-                esquinas: porClaveParcela.get(clave).esquinas,
-                color: colorDeCultivo(cultivo),
-            })),
-        [celdas, porClaveParcela],
+            .map(([clave, cultivo]) => {
+                const color = colorDeCultivo(cultivo);
+                return {
+                    clave,
+                    esquinas: porClaveParcela.get(clave).esquinas,
+                    // Relajado si ya no es de esta zona — mismo criterio y
+                    // mismo helper que "Ver detalles" (MecateDetalleModal).
+                    // Y también si se le quitó la tubería: está sembrado
+                    // pero esta bomba no lo riega, así que se lee igual que
+                    // uno de otra zona — apagado, no ausente. Que la
+                    // tubería no llegue ya se ve solo (la red se retraza),
+                    // pero un mecate suelto sin línea se confunde con uno
+                    // al que el trazo aún no ha llegado.
+                    color: (esDeOtraZona(clave) || sinTuberiaSet.has(clave))
+                        ? colorZonaInactiva(color) : color,
+                };
+            }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [celdas, porClaveParcela, zonaDeCelda, sinTuberiaSet],
     );
     const rejilla = useMemo(() => {
         if (!origen) return [];
@@ -422,7 +514,17 @@ const CuadriculaPozo = ({
     const conduccion = useMemo(() => {
         if (!puntoEquipo || !celdasParcela.length) return null;
         const sembradas = new Set(Object.entries(celdas ?? {})
-            .filter(([, cultivo]) => cultivo && cultivo !== SIN_USAR)
+            .filter(([clave, cultivo]) => cultivo && cultivo !== SIN_USAR
+                // Con varias zonas, la tubería de ESTA solo llega a SUS
+                // propios mecates — igual que hará el backend al guardar
+                // (`trazado.ruta_de_conduccion(..., celdas_incluidas=...)`).
+                // Sin este filtro la vista previa trazaba hacia mecates que
+                // en realidad va a regar el otro pozo.
+                && !esDeOtraZona(clave)
+                // Y a los que se les quitó la tubería a mano: la red se
+                // retraza sin ellos, así que el ramal que los alimentaba
+                // desaparece del dibujo en el momento.
+                && !sinTuberiaSet.has(clave))
             .map(([clave]) => clave));
         // Con la bomba FUERA del trazo, la red arranca por el punto del
         // perímetro más cercano; dentro, engancha directo con la retícula.
@@ -434,7 +536,8 @@ const CuadriculaPozo = ({
             pozo: puntoEquipo,
             entrada: cerca?.lngLat ?? null,
         });
-    }, [celdasParcela, celdas, puntoEquipo, vertices]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [celdasParcela, celdas, puntoEquipo, vertices, zonaDeCelda, sinTuberiaSet]);
     const tuberiaM = conduccion?.longitudM ?? null;
 
     // Hacia arriba en cuanto cambia, con la forma que espera el backend
@@ -442,9 +545,31 @@ const CuadriculaPozo = ({
     // no dentro del `useMemo`: avisar al padre es un efecto secundario, y
     // hacerlo durante el render dispara un aviso de React por actualizar
     // otro componente mientras este se pinta.
+    // Por REF y no leyendo la prop directo, con `[conduccion]` como única
+    // dependencia. El motivo es un bucle infinito de render medido en
+    // vivo ("Maximum update depth exceeded", con el modal congelado y sin
+    // poder cerrarlo ni cancelarlo): mientras `NuevaParcelaModal` pasaba
+    // aquí el `setRedConduccion` de React, la identidad del callback era
+    // estable y `[conduccion, onRedConduccion]` disparaba solo cuando la
+    // tubería cambiaba de verdad. Con varias zonas pasa `cambiarRedActiva`
+    // —una función nueva en CADA render, porque tiene que decidir a qué
+    // zona escribir—, así que el efecto corría siempre, avisaba con un
+    // objeto nuevo, el padre hacía `setState`, y vuelta a empezar.
+    //
+    // Arreglarlo AQUÍ y no en el padre es lo que importa: cualquier otro
+    // que monte este componente con un callback en línea caería en el
+    // mismo bucle, y el aviso al padre no tiene por qué re-dispararse
+    // porque el padre se haya vuelto a pintar — solo cuando la tubería
+    // cambia. Mismo recurso que `evaluarYFijarRef`, más abajo, con la
+    // misma razón (`react-hooks/refs` prohíbe tocar el ref en el render).
+    const onRedConduccionRef = useRef(onRedConduccion);
     useEffect(() => {
-        if (!onRedConduccion) return;
-        onRedConduccion(conduccion ? {
+        onRedConduccionRef.current = onRedConduccion;
+    });
+
+    useEffect(() => {
+        if (!onRedConduccionRef.current) return;
+        onRedConduccionRef.current(conduccion ? {
             tramos: conduccion.tramos,
             // Cuánto mide cada ramal y a qué bloque alimenta, y qué número
             // lleva cada mecate. Se guardan para que el mapa, el documento
@@ -456,8 +581,13 @@ const CuadriculaPozo = ({
             longitud_m: conduccion.longitudM,
             codos: conduccion.codos,
             bloques: conduccion.bloques,
+            // Dentro de la red y no aparte: es una propiedad de ESTE
+            // tendido —el mismo mecate puede quedar fuera del alcance de
+            // un pozo y dentro del de otro— y así sobrevive al PATCH de
+            // celdas, que las borra y las recrea.
+            sin_tuberia: [...sinTuberiaSet],
         } : null);
-    }, [conduccion, onRedConduccion]);
+    }, [conduccion, sinTuberiaSet]);
 
     const resumenRiego = useMemo(() => {
         const metodos = obtenerCatalogos().metodosRiego;
@@ -1105,20 +1235,121 @@ const CuadriculaPozo = ({
             }
         }
 
-        setAviso(avisoDistancia ?? {
-            tono: 'success',
-            texto: 'Pozo marcado. Se puede ajustar arrastrando el marcador.',
-        });
+        // El éxito ya NO se guarda como texto fijo: se DERIVA de
+        // `puntoEquipo` al pintar (ver el chip más abajo). Guardado aquí
+        // como texto, sobrevivía a un cambio de zona activa —CuadriculaPozo
+        // no se desmonta al cambiar de pestaña, solo cambian sus props— y
+        // seguía diciendo "Pozo marcado" sobre una Zona 2 que en realidad
+        // no tenía ninguno. Aquí solo se limpia un aviso de warning/danger
+        // que ya no aplica.
+        setAviso(avisoDistancia ?? null);
         onCambiarPuntoEquipo([lng, lat]);
     };
 
+    // ¿Se puede ajustar el reparto a mano aquí? Solo con DOS zonas con pozo
+    // de verdad: con una sola no hay a dónde mover nada, y ofrecer el
+    // selector sería ofrecer una acción que no hace nada.
+    const zonasConPozoN = [
+        puntoEquipo, ...otrasZonas.map((z) => z.puntoEquipo),
+    ].filter(Boolean).length;
+    const puedeAjustarZonas = Boolean(onAsignarZona) && zonasConPozoN >= 2;
+    // Quitar tubería NO pide dos pozos: también vale con uno ("este mecate
+    // lo riego a mano, no le tiendo tubo"). Pide un pozo marcado, porque
+    // sin él no hay red de la que quitar nada.
+    const puedeQuitarTuberia = Boolean(onQuitarTuberia) && Boolean(puntoEquipo);
+
+    // Qué mecate se tocó. Recorre las celdas y devuelve la que contiene el
+    // punto — `pointInRing` es la misma prueba que ya usa `conduccion` para
+    // decidir si el pozo cayó dentro del trazo.
+    const asignarPorToque = (lng, lat) => {
+        const celda = celdasParcela.find(
+            (c) => pointInRing(lng, lat, c.esquinas));
+        if (!celda) {
+            setAviso({ tono: 'warning',
+                texto: 'Ahí no hay ningún mecate. Toca uno de los cuadros del trazo.' });
+            return;
+        }
+        onAsignarZona(celda.clave, numeroZonaActiva);
+        setAviso(null);
+    };
+
+    // Toca un mecate y la tubería deja de llegarle (o vuelve a llegarle).
+    // Se hace por MECATE y no tocando la línea: la línea es un ramal que
+    // alimenta a varios, y quitar de golpe más de lo que se tocó sorprende.
+    // Tocando mecates el ramal desaparece solo cuando ya no alimenta a
+    // nadie, y se ve en el momento porque la red se retraza en vivo.
+    const alternarTuberia = (lng, lat) => {
+        const celda = celdasParcela.find(
+            (c) => pointInRing(lng, lat, c.esquinas));
+        if (!celda) {
+            setAviso({ tono: 'warning',
+                texto: 'Ahí no hay ningún mecate. Toca uno de los cuadros del trazo.' });
+            return;
+        }
+        const cultivo = celdas?.[celda.clave];
+        if (!cultivo || cultivo === SIN_USAR) {
+            setAviso({ tono: 'warning',
+                texto: 'Ese mecate no está sembrado, así que no le llega tubería.' });
+            return;
+        }
+        onQuitarTuberia(celda.clave);
+        setAviso(null);
+    };
+
+    // El mapa vive fuera de React (maplibre): `mapa.on('click', ...)` se
+    // registra UNA vez y no vuelve a correr solo porque cambien otras
+    // props. Sin este ref, el oyente se quedaba con el `evaluarYFijar` (y
+    // por tanto el `onCambiarPuntoEquipo`) de la ZONA que estaba activa
+    // cuando el mapa se montó — cambiar a la Zona 2 y tocar el mapa movía
+    // en silencio el pozo de la Zona 1, que es justo donde nunca se
+    // notaba porque esa zona sí tenía ya un punto que "confirmaba" el
+    // toque. Reportado tal cual: "no sale la opción para poner la bomba
+    // de la zona dos". El ref siempre apunta a la versión más reciente.
+    const evaluarYFijarRef = useRef(evaluarYFijar);
+    // Refs no se leen ni escriben durante el render (react-hooks/refs): se
+    // actualiza en un efecto SIN dependencias, que corre después de CADA
+    // render — es lo que mantiene el ref siempre al día sin volver a
+    // enganchar el oyente del mapa.
+    //
+    // El mismo recurso para el toque de AJUSTE: qué hace un click depende
+    // de `modoToque`, que cambia sin que el oyente se vuelva a enganchar.
+    const alTocarRef = useRef(null);
+    useEffect(() => {
+        evaluarYFijarRef.current = evaluarYFijar;
+        alTocarRef.current = (lng, lat) => {
+            if (modoToque === 'zonas' && puedeAjustarZonas) asignarPorToque(lng, lat);
+            else if (modoToque === 'tuberia' && puedeQuitarTuberia) alternarTuberia(lng, lat);
+            else evaluarYFijar(lng, lat);
+        };
+    });
+
     useEffect(() => {
         if (!mapaVivo(mapa) || !origen) return undefined;
-        const alTocar = (e) => evaluarYFijar(e.lngLat.lng, e.lngLat.lat);
+        const alTocar = (e) => alTocarRef.current?.(e.lngLat.lng, e.lngLat.lat);
         mapa.on('click', alTocar);
         return () => mapa.off('click', alTocar);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [mapa, vertices, celdas, origen, angulo, numPaneles, anchoPanelM]);
+    }, [mapa, origen]);
+
+    // Al quedarse con una sola zona con pozo (se borró la otra) el modo de
+    // ajuste dejaría de tener sentido y el mapa se quedaría sordo al toque
+    // que coloca el pozo. Diferido, igual que el resto de los setState en
+    // efectos de este archivo (`react-hooks/set-state-in-effect`).
+    useEffect(() => {
+        const sigueValiendo = modoToque === 'pozo'
+            || (modoToque === 'zonas' && puedeAjustarZonas)
+            || (modoToque === 'tuberia' && puedeQuitarTuberia);
+        if (!sigueValiendo) Promise.resolve().then(() => setModoToque('pozo'));
+    }, [modoToque, puedeAjustarZonas, puedeQuitarTuberia]);
+
+    // Mismo motivo que arriba, para el aviso en sí: un "fuera de Yucatán"
+    // o "ahí es agua" de la zona anterior no tiene por qué seguir siendo
+    // cierto (ni falso) de la zona que se acaba de activar — se limpia al
+    // cambiar, así cada zona empieza su propia lectura. Diferido (no en
+    // línea): setState síncrono en el cuerpo del efecto encadena un
+    // render extra — mismo recurso que ya usa NuevaParcelaModal.jsx.
+    useEffect(() => {
+        Promise.resolve().then(() => setAviso(null));
+    }, [numeroZonaActiva]);
 
     // ── El marcador, arrastrable, igual de espíritu que el de MapView.jsx
     //     para reubicar el equipo tras guardar — aquí sin pegado al borde:
@@ -1146,17 +1377,60 @@ const CuadriculaPozo = ({
             marcadorRef.current = new maplibregl.Marker({
                 draggable: true, color: token('--map-marker', '#c0553f'),
             }).setLngLat(puntoEquipo).addTo(mapa);
+            // Por el ref y no por `evaluarYFijar` directo: el marcador NO
+            // se recrea al cambiar de zona si la zona nueva YA tenía su
+            // propio punto (el `if (!marcadorRef.current)` de arriba se
+            // salta y solo se mueve con `setLngLat`) — así que un
+            // `dragend` capturado aquí en línea se quedaría arrastrando
+            // el pozo de OTRA zona. Mismo motivo que el clic del mapa,
+            // más abajo.
             marcadorRef.current.on('dragend', () => {
                 const { lng, lat } = marcadorRef.current.getLngLat();
-                evaluarYFijar(lng, lat);
+                evaluarYFijarRef.current(lng, lat);
             });
         }
         marcadorRef.current.setLngLat(puntoEquipo);
         return undefined;
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [mapa, puntoEquipo]);
 
     useEffect(() => () => marcadorRef.current?.remove(), []);
+
+    // ── Pines quietos de las OTRAS zonas — solo para ubicarse, no se
+    //     arrastran ni traen recinto: eso es privilegio de la zona activa.
+    //     Reconcilia por número (crea/mueve/quita) en vez de tirar todo y
+    //     rehacer, para no parpadear al cambiar de zona activa si esta
+    //     zona no cambió de pozo.
+    useEffect(() => {
+        if (!mapaVivo(mapa)) return undefined;
+        const vivos = new Set();
+        for (const z of otrasZonas) {
+            if (!z.puntoEquipo) continue;
+            vivos.add(z.numero);
+            let m = marcadoresOtrasZonasRef.current.get(z.numero);
+            if (!m) {
+                const el = document.createElement('div');
+                el.className = 'cuadricula-pozo__pin-otra-zona';
+                el.textContent = String(z.numero);
+                m = new maplibregl.Marker({ element: el })
+                    .setLngLat(z.puntoEquipo).addTo(mapa);
+                marcadoresOtrasZonasRef.current.set(z.numero, m);
+            } else {
+                m.setLngLat(z.puntoEquipo);
+            }
+        }
+        for (const [numero, m] of marcadoresOtrasZonasRef.current) {
+            if (!vivos.has(numero)) {
+                m.remove();
+                marcadoresOtrasZonasRef.current.delete(numero);
+            }
+        }
+        return undefined;
+    }, [mapa, otrasZonas]);
+
+    useEffect(() => () => {
+        for (const m of marcadoresOtrasZonasRef.current.values()) m.remove();
+        marcadoresOtrasZonasRef.current.clear();
+    }, []);
 
     // ── Pedir prestado el lienzo del mapa principal — mismo apretón de
     //     manos que PintorMecates.jsx, ver el comentario grande de allá.
@@ -1230,19 +1504,107 @@ const CuadriculaPozo = ({
                             color={aviso.tono}
                             onClick={() => setAviso(null)}
                         >
-                            <IonIcon icon={aviso.tono === 'success'
-                                ? checkmarkCircleOutline
-                                : aviso.tono === 'danger' ? closeCircleOutline : warningOutline} />
+                            <IonIcon icon={aviso.tono === 'danger'
+                                ? closeCircleOutline : warningOutline} />
                             <IonLabel className="ion-text-wrap">{aviso.texto}</IonLabel>
                         </IonChip>
                     )}
-                    {!puntoEquipo && !aviso && (
+                    {/* "Pozo marcado" ya no es un aviso guardado — se LEE de
+                        `puntoEquipo`, la misma prop que dice de qué zona es
+                        este dibujo. Así cambia solo al cambiar de zona, sin
+                        arrastrar el texto de la zona anterior. */}
+                    {puntoEquipo && !aviso && (
+                        <IonChip className="cuadricula-pozo__aviso" color="success">
+                            <IonIcon icon={checkmarkCircleOutline} />
+                            <IonLabel className="ion-text-wrap">
+                                Pozo marcado. Se puede ajustar arrastrando el marcador.
+                            </IonLabel>
+                        </IonChip>
+                    )}
+                    {!puntoEquipo && !aviso && modoToque === 'pozo' && (
                         <IonNote className="cuadricula-pozo__ayuda">
                             Toca el mapa donde está tu pozo. Puedes marcarlo
                             dentro o fuera del trazo.
                         </IonNote>
                     )}
                 </div>
+
+                {/* ── Qué hace tocar el mapa ─────────────────────────────
+                    Solo con dos pozos o más: ahí el toque tiene dos
+                    sentidos posibles y hay que poder decir cuál. Con un
+                    solo pozo no aparece y todo sigue como siempre.
+
+                    El reparto por cercanía es un punto de partida, no un
+                    dogma: el agricultor sabe que ese mecate lo riega la
+                    otra bomba aunque la tubería más corta diga otra cosa.
+                    Lo que mueva a mano no lo vuelve a mover ningún
+                    recálculo. */}
+                {(puedeAjustarZonas || puedeQuitarTuberia) && (
+                    <div className="cuadricula-pozo__seccion">
+                        <IonSegment
+                            value={modoToque}
+                            onIonChange={(e) => setModoToque(e.detail.value)}
+                        >
+                            <IonSegmentButton value="pozo">
+                                <IonLabel>Mover el pozo</IonLabel>
+                            </IonSegmentButton>
+                            {puedeAjustarZonas && (
+                                <IonSegmentButton value="zonas">
+                                    <IonLabel>Ajustar mecates</IonLabel>
+                                </IonSegmentButton>
+                            )}
+                            {puedeQuitarTuberia && (
+                                <IonSegmentButton value="tuberia">
+                                    <IonLabel>Quitar tubería</IonLabel>
+                                </IonSegmentButton>
+                            )}
+                        </IonSegment>
+                        {modoToque === 'zonas' && (
+                            <IonNote className="cuadricula-pozo__ayuda">
+                                {`Toca un mecate para que lo riegue la bomba de la `
+                                 + `Zona ${numeroZonaActiva}. Los que muevas a mano `
+                                 + `se quedan como los dejes.`}
+                            </IonNote>
+                        )}
+                        {modoToque === 'tuberia' && (
+                            <IonNote className="cuadricula-pozo__ayuda">
+                                Toca un mecate para que la tubería no le llegue, y
+                                otra vez para devolvérsela. Lo que quites deja de
+                                contar para esta bomba: se dimensiona para lo que
+                                de verdad riega.
+                            </IonNote>
+                        )}
+                        {Object.keys(zonasManuales).length > 0 && (
+                            <IonChip
+                                className="cuadricula-pozo__aviso"
+                                color="medium"
+                                onClick={() => onAsignarZona(null, null)}
+                            >
+                                <IonIcon icon={refreshOutline} />
+                                <IonLabel className="ion-text-wrap">
+                                    {`${Object.keys(zonasManuales).length} mecate`
+                                     + `${Object.keys(zonasManuales).length === 1 ? '' : 's'} `
+                                     + 'movido a mano. Toca para volver al reparto automático.'}
+                                </IonLabel>
+                            </IonChip>
+                        )}
+                        {sinTuberiaSet.size > 0 && (
+                            <IonChip
+                                className="cuadricula-pozo__aviso"
+                                color="warning"
+                                onClick={() => onQuitarTuberia(null)}
+                            >
+                                <IonIcon icon={warningOutline} />
+                                <IonLabel className="ion-text-wrap">
+                                    {`${sinTuberiaSet.size} mecate`
+                                     + `${sinTuberiaSet.size === 1 ? '' : 's'} sin tubería`
+                                     + ` en la Zona ${numeroZonaActiva}: están sembrados y esta`
+                                     + ' bomba no los riega. Toca para volver a tenderla.'}
+                                </IonLabel>
+                            </IonChip>
+                        )}
+                    </div>
+                )}
                 <IonGrid className="cuadricula-pozo__grid">
                         <IonRow>
                             {/* Con qué se riega cada cultivo — lo que ya se

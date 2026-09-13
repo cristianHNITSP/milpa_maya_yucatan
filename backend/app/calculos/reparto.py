@@ -76,22 +76,38 @@ class CultivoEnParcela:
     motivo_metodo: str | None = None
 
 
-def reparto_por_cultivo(parcela: Parcela) -> list[CultivoEnParcela]:
+def reparto_por_cultivo(parcela: Parcela, zona_numero: int | None = None,
+                        excluir: set[str] | None = None) -> list[CultivoEnParcela]:
     """Los cultivos de la parcela con su superficie, de mayor a menor.
 
     Lista vacía si la parcela no tiene mecates pintados. Quien llame
     decide qué hacer con eso: hoy se cae al `cultivo_id` de la parcela
     entera, que es el comportamiento de siempre.
+
+    `zona_numero` — para zonas de riego: recorta el `GROUP BY` a los
+    mecates de ESA zona (`ParcelaCelda.zona_numero`). `None` (por omisión)
+    sigue siendo la parcela entera, sin cambio de comportamiento.
+
+    `excluir` — `clave_celda` que NO cuentan: los mecates a los que el
+    agricultor quitó la tubería a mano en el paso 4
+    (`ZonaVista.celdas_sin_tuberia`). Están sembrados, pero esta bomba no
+    los riega, así que su agua no puede entrar en su dimensionado — la
+    bomba se calcula para lo que de verdad riega.
     """
     from app.calculos.desde_parcela import etapas_de
 
+    condiciones = [ParcelaCelda.parcela_id == parcela.id,
+                  ParcelaCelda.cultivo_id.isnot(None)]
+    if zona_numero is not None:
+        condiciones.append(ParcelaCelda.zona_numero == zona_numero)
+    if excluir:
+        condiciones.append(ParcelaCelda.clave_celda.notin_(list(excluir)))
     filas = (
         db.session.query(
             ParcelaCelda.cultivo_id,
             func.sum(ParcelaCelda.area_m2).label("area_m2"),
         )
-        .filter(ParcelaCelda.parcela_id == parcela.id,
-                ParcelaCelda.cultivo_id.isnot(None))
+        .filter(*condiciones)
         .group_by(ParcelaCelda.cultivo_id)
         .all()
     )
@@ -190,7 +206,7 @@ def fraccion_mojada_ponderada(reparto: list[CultivoEnParcela],
     que no hay medida y lo pueda decir en vez de inventar un 1.0 que
     parecería medido.
     """
-    from app.calculos.desde_parcela import FW_MAX, FW_MIN
+    from app.data import fraccion_mojada as _fw
 
     superficie = sum(c.area_ha for c in reparto)
     if superficie <= 0:
@@ -199,13 +215,14 @@ def fraccion_mojada_ponderada(reparto: list[CultivoEnParcela],
     hay_medida = False
     acumulado = 0.0
     for c in reparto:
-        sep = c.separacion_cintas_m or separacion_parcela
-        ancho = c.ancho_mojado_m or ancho_parcela
-        if sep and ancho and sep > 0:
-            fw = min(max(ancho / sep, FW_MIN), FW_MAX)
-            hay_medida = True
-        else:
+        fw = _fw(c.ancho_mojado_m or ancho_parcela,
+                 c.separacion_cintas_m or separacion_parcela)
+        if fw is None:
+            # Sin geometría no se puede afirmar que se moje menos: ese
+            # bloque cuenta entero.
             fw = 1.0
+        else:
+            hay_medida = True
         acumulado += fw * c.area_ha
 
     return round(acumulado / superficie, 4) if hay_medida else None

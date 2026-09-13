@@ -313,3 +313,22 @@
     float: none;
     margin: 0;
 }
+
+/* Pin quieto de una zona que NO es la activa — solo dice "aquí hay otro
+   pozo", sin el peso visual del marcador arrastrable (rojo, con sombra
+   de arrastre). Círculo tintado con el número de zona, mismo tono que el
+   resto de "identidad" de la app (.ident-ic, theme/info-patterns.css). */
+.cuadricula-pozo__pin-otra-zona {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: 50%;
+    background: var(--surface-solid, #fff);
+    border: 2px solid var(--text-muted);
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+    box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 0, 0, 0.25));
+}

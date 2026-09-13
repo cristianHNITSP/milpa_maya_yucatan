@@ -54,12 +54,27 @@ def metros_por_grado(lat: float) -> tuple[float, float]:
     return m_lat, m_lng
 
 
-def _union_por_cultivo(parcela_id: int) -> dict[int, object]:
+def _union_por_cultivo(parcela_id: int,
+                       zona_numero: int | None = None,
+                       excluir: set[str] | None = None) -> dict[int, object]:
     """La superficie continua de cada cultivo, uniendo sus mecates.
 
     Se unen para que las cintas no se corten en cada frontera de mecate:
     una cinta atraviesa varios seguidos, y si se recortara celda por celda
     saldrían tramos sueltos que no existen en el campo.
+
+    `zona_numero` limita la superficie a los mecates de ESA zona — lo que
+    riega ESA bomba. `None` (por omisión) es toda la parcela, el
+    comportamiento de siempre.
+
+    `excluir` saca los mecates a los que se quitó la tubería a mano: no se
+    dibujan emisores sobre tierra que esta bomba no riega.
+
+    Sin el filtro, el trazado de cada zona salía con los cultivos de TODAS:
+    al fundir las zonas para la vista "Total" cada emisor se dibujaba N
+    veces, superpuesto, y las insignias de cultivo se tapaban unas a otras
+    en coordenadas idénticas. Reportado tal cual: "sale tanto aspersión
+    como goteo sobre los mecates" y "ambos cultivos dicen zona 2".
     """
     from sqlalchemy import text
     from shapely import wkb
@@ -68,8 +83,11 @@ def _union_por_cultivo(parcela_id: int) -> dict[int, object]:
         SELECT cultivo_id, ST_AsBinary(ST_Union(geom)) AS geom
           FROM parcelas.parcela_celda
          WHERE parcela_id = :p AND cultivo_id IS NOT NULL
+           AND (:z IS NULL OR zona_numero = :z)
+           AND NOT (clave_celda = ANY(:fuera))
          GROUP BY cultivo_id
-    """), {"p": parcela_id}).all()
+    """), {"p": parcela_id, "z": zona_numero,
+           "fuera": sorted(excluir or ())}).all()
     return {f.cultivo_id: wkb.loads(bytes(f.geom)) for f in filas if f.geom}
 
 
@@ -219,16 +237,21 @@ def _repartir_en_sectores(piezas: list, caudal_pieza_m3h: float,
 
 
 def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None,
-                  separacion_parcela_m: float | None = None) -> dict | None:
+                  separacion_parcela_m: float | None = None,
+                  zona_numero: int | None = None,
+                  sin_tuberia: set[str] | None = None) -> dict | None:
     """GeoJSON con dónde va cada emisor y a qué sector pertenece.
 
     Devuelve None si no hay mecates pintados o si el método no tiene
     trazado que dibujar — sin celdas no hay superficie sobre la que
     colocar nada.
+
+    `zona_numero` dibuja SOLO lo que riega la bomba de esa zona. `None` es
+    toda la parcela — el caso de un solo pozo, que es el 99%.
     """
     if not reparto or not distribucion:
         return None
-    superficies = _union_por_cultivo(parcela.id)
+    superficies = _union_por_cultivo(parcela.id, zona_numero, sin_tuberia)
     if not superficies:
         return None
 
@@ -646,8 +669,18 @@ def _metros_para_salir(parcela, lng: float, lat: float, ux: float, uy: float) ->
     return max(distancias) if distancias else 0.0
 
 
-def ruta_de_conduccion(parcela, desde=None) -> dict | None:
+def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = None) -> dict | None:
     """La RED de tubería: de la bomba a todos los bloques sembrados.
+
+    `celdas_incluidas` — para zonas de riego (varios pozos en la misma
+    parcela): un conjunto de `clave_celda` que restringe a qué mecates
+    llega ESTA red. `None` (por omisión) es el comportamiento de siempre,
+    toda la siembra de la parcela. La RETÍCULA por donde se traza (los
+    lados de TODOS los mecates) y la superficie que no se puede cruzar
+    (`siembra`, TODA la parcela) se quedan sin filtrar a propósito: una
+    zanja no debe cruzar el cultivo de la zona vecina aunque no vaya a
+    regarlo, y el camino hacia un mecate de esta zona puede pasar de largo
+    por uno "sin usar" que resulta ser de otra.
 
     ── Qué problema resuelve ───────────────────────────────────────────
 
@@ -719,7 +752,7 @@ def ruta_de_conduccion(parcela, desde=None) -> dict | None:
         lng0, lat0, dentro = float(fila[0]), float(fila[1]), bool(fila[2])
 
     celdas = db.session.execute(text("""
-        SELECT cultivo_id, ST_AsBinary(geom::geometry)
+        SELECT clave_celda, cultivo_id, ST_AsBinary(geom::geometry)
           FROM parcelas.parcela_celda
          WHERE parcela_id = :p
     """), {"p": parcela.id}).all()
@@ -761,7 +794,7 @@ def ruta_de_conduccion(parcela, desde=None) -> dict | None:
          WHERE parcela_id = :p AND cultivo_id IS NOT NULL
     """), {"p": parcela.id}).first()
     siembra = wkb.loads(bytes(union[0])) if union and union[0] else None
-    for cultivo_id, geom_wkb in celdas:
+    for clave_celda, cultivo_id, geom_wkb in celdas:
         if not geom_wkb:
             continue
         anillo = list(wkb.loads(bytes(geom_wkb)).exterior.coords)
@@ -784,7 +817,8 @@ def ruta_de_conduccion(parcela, desde=None) -> dict | None:
                 grafo.setdefault(x, []).append((y, d))
                 grafo.setdefault(y, []).append((x, d))
             de_esta.update((a, medio, b))
-        if cultivo_id is not None:
+        if cultivo_id is not None and (
+                celdas_incluidas is None or clave_celda in celdas_incluidas):
             celdas_sembradas.append(de_esta)
     if not grafo or not celdas_sembradas:
         return None
@@ -970,7 +1004,199 @@ def ruta_de_conduccion(parcela, desde=None) -> dict | None:
             "bloques": len(bloques)}
 
 
-def longitud_tuberia_en_escuadra(parcela) -> float | None:
+def asignar_zonas(parcela) -> dict[str, int]:
+    """A qué zona pertenece cada mecate, por cercanía SOBRE LA RETÍCULA (no
+    en línea recta) al pozo de cada zona — así la asignación coincide con
+    lo que de verdad cuesta la tubería, no con una distancia que ignora que
+    el agua tiene que rodear la siembra. Es un Voronoi de grafo: Dijkstra
+    de una sola pasada, sembrado con TODOS los pozos a la vez, donde cada
+    nodo se queda con la etiqueta de quien lo alcanzó primero.
+
+    GEMELO de `utils/asignarZonas.js` (frontend) — mismo criterio que
+    `ruta_de_conduccion`/`redConduccion.js`: cualquier cambio aquí se hace
+    también allá.
+
+    Las celdas con `zona_fijada = true` en la base se RESPETAN tal cual —
+    el agricultor las reasignó a mano y esto no las mueve — así que ni
+    siquiera entran a la cuenta.
+
+    Con UNA sola zona con pozo, todos los mecates son suyos: es la única
+    bomba que puede regarlos. Eso incluye el caso de la zona 1 sin pozo y
+    la 2 con pozo — antes devolvía `{}` y el pozo de la 2 se ignoraba
+    entero, sin decir nada, dejando los mecates en una zona 1 que no tiene
+    de dónde sacar agua. Sin NINGÚN pozo no hay nada que decidir: `{}`.
+
+    Devuelve `{clave_celda: zona_numero}` — SOLO las celdas que cambian de
+    zona respecto de lo que ya tienen guardado; quien llama aplica el
+    UPDATE con esto tal cual.
+    """
+    from sqlalchemy import text
+
+    zonas = [z for z in parcela.todas_las_zonas() if z.punto_equipo is not None]
+    if not zonas:
+        return {}
+
+    filas = db.session.execute(text("""
+        SELECT clave_celda, zona_numero, zona_fijada, ST_AsBinary(geom::geometry)
+          FROM parcelas.parcela_celda
+         WHERE parcela_id = :p
+    """), {"p": parcela.id}).all()
+    if not filas:
+        return {}
+
+    if len(zonas) == 1:
+        unica = zonas[0].numero
+        return {f[0]: unica for f in filas if not f[2] and f[1] != unica}
+
+    from shapely import wkb as _wkb
+
+    lat0 = None
+    for z in zonas:
+        from geoalchemy2.shape import to_shape
+        lat0 = to_shape(z.punto_equipo).y
+        break
+    m_lat, m_lng = metros_por_grado(lat0)
+    m_lat = m_lat or 111_320.0
+    ESCALA = 1e7
+
+    def nodo(p):
+        return (round(p[0] * ESCALA), round(p[1] * ESCALA))
+
+    def metros(a, b):
+        return math.hypot((b[0] - a[0]) / ESCALA * m_lng,
+                          (b[1] - a[1]) / ESCALA * m_lat)
+
+    grafo: dict = {}
+    nodos_de: dict[str, set] = {}
+    fijadas: dict[str, int] = {}
+    for clave_celda, zona_actual, fijada, geom_wkb in filas:
+        if fijada:
+            fijadas[clave_celda] = zona_actual
+            continue
+        anillo = list(_wkb.loads(bytes(geom_wkb)).exterior.coords)
+        nodos = [nodo(p) for p in anillo]
+        de_esta = set()
+        for a, b in zip(nodos, nodos[1:]):
+            if a == b:
+                continue
+            medio = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
+            for x, y in ((a, medio), (medio, b)):
+                d = metros(x, y)
+                grafo.setdefault(x, []).append((y, d))
+                grafo.setdefault(y, []).append((x, d))
+            de_esta.update((a, medio, b))
+        nodos_de[clave_celda] = de_esta
+    if not grafo or not nodos_de:
+        return {}
+
+    import heapq
+    from geoalchemy2.shape import to_shape
+
+    # Una raíz DISTINTA por zona. Si dos pozos caen sobre el mismo nodo más
+    # cercano —pozos próximos, o una parcela chica— las dos semillas
+    # entraban con el mismo nodo y distancia 0: la primera en salir lo
+    # marcaba y la segunda se descartaba entera (`actual in visto`), así que
+    # una zona se quedaba SIN NINGUNA celda y su bomba no regaba nada. El
+    # desempate lo ganaba siempre la de número menor, o sea que el pozo que
+    # el agricultor acababa de anexar era el que desaparecía.
+    monton = []
+    pozos = {}
+    tomados = set()
+    for z in zonas:
+        p = to_shape(z.punto_equipo)
+        pozos[z.numero] = (p.x, p.y)
+        centro = nodo((p.x, p.y))
+        libres = [n for n in grafo if n not in tomados]
+        if not libres:
+            break
+        raiz = min(libres, key=lambda n: metros(n, centro))
+        tomados.add(raiz)
+        heapq.heappush(monton, (0.0, raiz, z.numero))
+    visto: dict = {}
+    while monton:
+        d, actual, zona = heapq.heappop(monton)
+        if actual in visto:
+            continue
+        visto[actual] = zona
+        for vecino, peso in grafo.get(actual, ()):
+            if vecino not in visto:
+                heapq.heappush(monton, (d + peso, vecino, zona))
+
+    cambios: dict[str, int] = {}
+    for clave_celda, zona_actual, fijada, _ in filas:
+        if fijada:
+            continue
+        nodos_celda = nodos_de.get(clave_celda)
+        if not nodos_celda:
+            continue
+        # Voto por mayoría entre los nodos de ESTA celda — casi siempre
+        # coinciden todos (son contiguos en su propio borde); cuando no,
+        # gana la zona que alcanzó más de ellos primero.
+        conteo: dict[int, int] = {}
+        for n in nodos_celda:
+            z = visto.get(n)
+            if z is not None:
+                conteo[z] = conteo.get(z, 0) + 1
+        if not conteo:
+            # Celda inalcanzable por la retícula: cuantizar a 1e-7 grados no
+            # une dos mecates cuyos vértices no coinciden, y el grafo puede
+            # quedar en trozos. Antes se hacía `continue` y la celda se
+            # quedaba CALLADA con la zona que ya tuviera —normalmente la 1—
+            # aunque su pozo estuviera al otro extremo. Mejor la respuesta
+            # aproximada que la equivocada: el pozo más cercano en línea
+            # recta. Se marca en el nombre de la variable, no en la fila: es
+            # un reparto, no una medida.
+            centro_celda = next(iter(nodos_celda))
+            ganadora = min(
+                pozos, key=lambda num: metros(centro_celda, nodo(pozos[num])))
+            if ganadora != zona_actual:
+                cambios[clave_celda] = ganadora
+            continue
+        ganadora = max(conteo.items(), key=lambda kv: kv[1])[0]
+        if ganadora != zona_actual:
+            cambios[clave_celda] = ganadora
+
+    # ── Ninguna bomba se queda sin nada que regar ───────────────────────
+    #
+    # El Voronoi de grafo puede dejar una zona con cero celdas: con los dos
+    # pozos casi en el mismo punto, el frente de onda de uno gana el voto de
+    # mayoría en TODAS. El resultado es una bomba comprada que no riega
+    # nada, y la zona sale marcada como vacía en el dimensionado —
+    # reportado tal cual: "hice una bomba para ambos... o solo se toma en
+    # cuenta una y la otra quedó vacía, sin bomba".
+    #
+    # Marcar un pozo es una decisión explícita del agricultor, así que la
+    # regla es: toda zona con pozo se lleva al menos un mecate, el más
+    # cercano al suyo, y solo se le quita a una zona que quede con más de
+    # uno. Si no hay de dónde sacarlo (hay más pozos que mecates), se queda
+    # como esté: repartir a la fuerza sería inventar.
+    if len(pozos) > 1:
+        libres = {f[0]: f[1] for f in filas if not f[2] and nodos_de.get(f[0])}
+        final = {c: cambios.get(c, z) for c, z in libres.items()}
+        cuantas: dict[int, int] = {}
+        for z in final.values():
+            cuantas[z] = cuantas.get(z, 0) + 1
+        for numero in sorted(pozos):
+            if cuantas.get(numero):
+                continue
+            candidatas = sorted(
+                (c for c, z in final.items() if cuantas.get(z, 0) > 1),
+                key=lambda c: metros(next(iter(nodos_de[c])), nodo(pozos[numero])),
+            )
+            if not candidatas:
+                continue
+            elegida = candidatas[0]
+            cuantas[final[elegida]] -= 1
+            final[elegida] = numero
+            cuantas[numero] = 1
+            if libres[elegida] != numero:
+                cambios[elegida] = numero
+            else:
+                cambios.pop(elegida, None)
+    return cambios
+
+
+def longitud_tuberia_en_escuadra(parcela, zona=None) -> float | None:
     """Cuánta tubería pide llegar de la bomba a la siembra, en metros.
 
     Es el largo de la ruta que se DIBUJA (`ruta_de_conduccion`), no una
@@ -978,11 +1204,40 @@ def longitud_tuberia_en_escuadra(parcela) -> float | None:
     con otro número, uno de los dos miente. Aquí solo se lee el largo de
     ese mismo camino.
 
+    `zona` (un `ZonaVista`, ver parcelas/models.py) — mide DESDE el pozo de
+    esa zona y SOLO hasta sus propios mecates sembrados. `None` (por
+    omisión) es el comportamiento de siempre: desde `parcela.punto_equipo`,
+    hasta toda la siembra.
+
     `None` sin pozo marcado, sin trazo o sin mecates sembrados — quien
     llama cae entonces a su respaldo (ver `_longitud_conduccion_real`).
     """
-    ruta = ruta_de_conduccion(parcela)
+    if zona is not None:
+        desde = zona.punto_equipo_lnglat()
+        if desde is None:
+            return None
+        # Menos los mecates a los que el agricultor quitó la tubería a mano
+        # ("eliminar una conexión", paso 4): si no se les tiende tubería,
+        # sus metros no se compran ni cuentan para la pérdida de carga.
+        claves = _claves_de_zona(parcela, zona.numero) - zona.celdas_sin_tuberia()
+        if not claves:
+            return None
+        ruta = ruta_de_conduccion(parcela, desde=desde, celdas_incluidas=claves)
+    else:
+        ruta = ruta_de_conduccion(parcela)
     return None if ruta is None else ruta["longitud_m"]
+
+
+def _claves_de_zona(parcela, numero: int) -> set[str]:
+    """`clave_celda` de los mecates SEMBRADOS que pertenecen a la zona
+    `numero`, para restringir `ruta_de_conduccion` a lo que esa bomba
+    riega. Consulta directa (no via ORM) porque solo hace falta la clave."""
+    from sqlalchemy import text
+    filas = db.session.execute(text("""
+        SELECT clave_celda FROM parcelas.parcela_celda
+         WHERE parcela_id = :p AND zona_numero = :z AND cultivo_id IS NOT NULL
+    """), {"p": parcela.id, "z": numero}).all()
+    return {f[0] for f in filas}
 
 
 def _esquina_para_el_equipo(parcela):
@@ -1014,8 +1269,19 @@ def _esquina_para_el_equipo(parcela):
 
 
 def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
-                   panel: dict | None) -> dict | None:
+                   panel: dict | None, zona=None) -> dict | None:
     """Bomba, controlador, arreglo y estructura, plantados en el pozo.
+
+    `zona` es un `ZonaVista` (ver parcelas/models.py): el equipo se planta
+    en el pozo de ESA zona y los rótulos de cultivo son solo los de sus
+    mecates. `None` (por omisión) es la parcela entera y su `punto_equipo`
+    — el caso de un solo pozo.
+
+    Sin esto, el equipo de todas las zonas caía en el MISMO punto (el de la
+    zona 1): al fundirlas para la vista "Total" salían dos bombas, dos
+    controladores y dos arreglos superpuestos píxel a píxel, que es lo que
+    se leía como "Panel solar x2, Controlador x2" duplicando el sistema en
+    vez de calcular cada zona.
 
     ── Cuando nadie ha marcado el pozo ─────────────────────────────────
 
@@ -1039,8 +1305,16 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
     """
     origen_punto = "marcado"
     lng0 = lat0 = None
+    zona_numero = getattr(zona, "numero", None)
 
-    if parcela.punto_equipo is not None:
+    if zona is not None:
+        # `ZonaVista.punto_equipo_lnglat()` ya resuelve la zona 1 (columnas
+        # de la parcela) y las demás (filas de `parcela_zona`) con el mismo
+        # contrato, así que aquí no hay que distinguirlas.
+        punto = zona.punto_equipo_lnglat()
+        if punto is not None:
+            lng0, lat0 = float(punto[0]), float(punto[1])
+    elif parcela.punto_equipo is not None:
         # Se lee con SQL y no con `to_shape` sobre el atributo: recién
         # asignado todavía es la cadena EWKT y no una geometría, y ahí
         # `to_shape` revienta. Postgres siempre devuelve el punto.
@@ -1443,11 +1717,18 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
     # funciones, y esto la cierra sin tocar el resto.
     from sqlalchemy import text as _sql
 
+    # Filtrado por zona cuando hay zona: cada bomba rotula lo que ELLA
+    # riega. Sin esto, el rótulo "Maíz" salía en el trazado de las dos
+    # zonas, en el mismo punto, y al fundirlas una insignia tapaba a la
+    # otra — el síntoma de "la zona 1 quedó vacía" cuando en realidad
+    # estaba debajo.
     manchas = db.session.execute(_sql("""
         WITH por_cultivo AS (
             SELECT c.cultivo_id, ST_Union(c.geom::geometry) AS g
               FROM parcelas.parcela_celda c
              WHERE c.parcela_id = :p AND c.cultivo_id IS NOT NULL
+               AND (:z IS NULL OR c.zona_numero = :z)
+               AND NOT (c.clave_celda = ANY(:fuera))
              GROUP BY c.cultivo_id
         )
         SELECT cu.nombre,
@@ -1456,7 +1737,9 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
                ST_Area((ST_Dump(pc.g)).geom::geography) AS area_m2
           FROM por_cultivo pc
           JOIN parcelas.cultivo cu ON cu.id = pc.cultivo_id
-    """), {"p": parcela.id}).all()
+    """), {"p": parcela.id, "z": zona_numero,
+           "fuera": sorted(getattr(zona, "celdas_sin_tuberia", set)() or ())
+                    if zona is not None else []}).all()
     for fila in manchas:
         if fila.lng is None:
             continue
@@ -1596,3 +1879,133 @@ def accesorios_de_red(red: dict | None) -> dict | None:
     # la cabecera, que es la que traen todos los presets.
     piezas["te"] = max(1, len(tramos) - 1)
     return piezas
+
+
+# ── Camino hidráulico ───────────────────────────────────────────────────
+
+# Cuánto puede separarse el arranque de un tramo de la geometría de su
+# padre y seguir considerándose enganchado. Prim engancha sobre nodos de la
+# retícula, así que en teoría la distancia es 0; medio metro absorbe el
+# redondeo de coordenadas y el tensado sin llegar a emparentar tramos que
+# de verdad no se tocan.
+_TOLERANCIA_ENGANCHE_M = 0.5
+
+
+def _proyeccion_en_polilinea(punto, polilinea, m_lat, m_lng):
+    """(distancia al punto, metros recorridos por la polilínea hasta ahí).
+
+    Se recorre la polilínea segmento a segmento proyectando el punto sobre
+    cada uno. Lo que interesa no es solo si engancha, sino DÓNDE: un ramal
+    que sale a la mitad del tronco solo hereda la mitad del tronco.
+    """
+    px = punto[0] * m_lng
+    py = punto[1] * m_lat
+
+    mejor_dist = float("inf")
+    mejor_recorrido = 0.0
+    recorrido = 0.0
+
+    for a, b in zip(polilinea, polilinea[1:]):
+        ax, ay = a[0] * m_lng, a[1] * m_lat
+        bx, by = b[0] * m_lng, b[1] * m_lat
+        dx, dy = bx - ax, by - ay
+        largo2 = dx * dx + dy * dy
+        if largo2 == 0:
+            continue
+        t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / largo2))
+        cx, cy = ax + t * dx, ay + t * dy
+        dist = math.hypot(px - cx, py - cy)
+        if dist < mejor_dist:
+            mejor_dist = dist
+            mejor_recorrido = recorrido + t * math.sqrt(largo2)
+        recorrido += math.sqrt(largo2)
+
+    return mejor_dist, mejor_recorrido
+
+
+def _largo_polilinea(polilinea, m_lat, m_lng) -> float:
+    return sum(
+        math.hypot((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
+        for a, b in zip(polilinea, polilinea[1:])
+    )
+
+
+def camino_hidraulico_mas_largo(red: dict | None) -> float | None:
+    """Metros de tubería que recorre el agua hasta el punto MÁS LEJANO.
+
+    ── Por qué no vale el total ────────────────────────────────────────
+
+    La fricción se venía calculando sobre `longitud_m`, o sea la SUMA de
+    todos los tramos, y a caudal completo. Eso es dos cosas a la vez: cobra
+    metros que el agua nunca recorre seguidos, y los cobra todos al gasto
+    máximo. El total sirve para COMPRAR tubería; para la pérdida de carga
+    hay que saber por dónde va el agua.
+
+    ── Por qué hay que reconstruir el árbol ────────────────────────────
+
+    La red no es un tronco con ramas colgando. `red_conduccion` cuelga cada
+    mecate del nodo YA TENDIDO más cercano, que suele ser el mecate de al
+    lado, así que los ramales se ENCADENAN. Un ramal de 40 m que cuelga de
+    uno de 20, que cuelga de uno de 15, que cuelga del tronco de 9, da un
+    camino de 84 m y no de 49.
+
+    Y `ramales` no guarda de quién cuelga cada uno, así que el árbol no se
+    puede leer: hay que reconstruirlo de la GEOMETRÍA. Se puede, porque por
+    construcción de Prim el primer punto del tramo *i* cae sobre la
+    polilínea de algún tramo anterior. Se hace en el servidor y de lo
+    guardado, sin volver a trazar y sin pedirle nada al frontend — mismo
+    criterio que `accesorios_de_red`.
+
+    ── Qué representa el número ────────────────────────────────────────
+
+    El camino raíz→hoja más largo, a caudal completo. Es una COTA
+    SUPERIOR, no una simulación de turnos: los sectores salen de la
+    capacidad de la bomba y no de la topología, y un sector puede abarcar
+    mecates de ramales distintos. Conservador por construcción, que es lo
+    que se quiere de una pérdida de carga — quedarse corto de fricción es
+    quedarse corto de bomba.
+
+    Devuelve `None` si no hay red utilizable, para que el llamador decida
+    su respaldo.
+    """
+    if not isinstance(red, dict):
+        return None
+    tramos = red.get("tramos")
+    if not isinstance(tramos, list) or not tramos:
+        return None
+
+    limpios = [t for t in tramos if isinstance(t, list) and len(t) >= 2]
+    if not limpios:
+        return None
+
+    m_lat, m_lng = metros_por_grado(limpios[0][0][1])
+    m_lat = m_lat or 111_320.0
+
+    largos = [_largo_polilinea(t, m_lat, m_lng) for t in limpios]
+
+    # `acumulado[i]` = metros desde la bomba hasta el FINAL del tramo i.
+    # El tramo 0 arranca en la bomba (`red_conduccion` lo inserta delante),
+    # así que es la raíz por construcción.
+    acumulado = [0.0] * len(limpios)
+    acumulado[0] = largos[0]
+
+    for i in range(1, len(limpios)):
+        arranque = limpios[i][0]
+        mejor = None
+        for j in range(i):
+            dist, recorrido = _proyeccion_en_polilinea(
+                arranque, limpios[j], m_lat, m_lng
+            )
+            if mejor is None or dist < mejor[0]:
+                mejor = (dist, acumulado[j] - largos[j] + recorrido)
+
+        # Si no engancha con nadie, se cuelga de la raíz. Es lo
+        # conservador: un tramo huérfano suelto por ahí NO puede costar
+        # menos fricción de la que costaría llegando desde la bomba.
+        distancia_padre, hasta_el_enganche = mejor
+        if distancia_padre > _TOLERANCIA_ENGANCHE_M:
+            hasta_el_enganche = acumulado[0]
+
+        acumulado[i] = hasta_el_enganche + largos[i]
+
+    return round(max(acumulado), 2)

@@ -453,11 +453,19 @@ def estructura(componentes: list[dict], paneles_que_cumplen: list[dict] | None,
         return None
 
     def _precio(p):
-        # El riel se publica en DÓLARES, así que `precio_mxn` viene vacío
-        # y el número vive en el enlace con su moneda. `precio_referencia`
-        # es el más barato de los enlaces — se usa tal cual, sin convertir
-        # a un tipo de cambio que nadie ha fijado.
-        return p.get("precio_mxn") or p.get("precio_referencia_mxn")
+        # `precio_referencia_mxn` PRIMERO, y no `precio_mxn`.
+        #
+        # Los dos deberían valer lo mismo —el de referencia es el más
+        # barato de los enlaces, y la columna del producto es un derivado
+        # de eso—, pero solo el de referencia descarta los enlaces que no
+        # constan en pesos (`enlace_en_pesos`, catalogo/models.py). El riel
+        # Aluminex se publica en DÓLARES: mientras su columna estuvo vacía
+        # este `or` caía sola en el de referencia y salía $1,497; en cuanto
+        # la rutina de precios la rellenó con los 36 sin convertir, la
+        # estructura de montaje empezó a costar $36.
+        #
+        # Se prefiere el que aplica la guarda, no el que llega antes.
+        return p.get("precio_referencia_mxn") or p.get("precio_mxn")
 
     metros_por_panel = [
         float(rieles_por_fila) * (float(p["ancho_mm"]) / 1000.0) * int(p["piezas"])

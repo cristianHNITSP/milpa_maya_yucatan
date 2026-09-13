@@ -1,0 +1,60 @@
+/* Stepper propio para los campos numéricos (InputNumero.jsx). Los chevrones
+   viven a la derecha del input, discretos hasta que se pasa el ratón o el
+   campo tiene foco — no dos botones gritando siempre. */
+
+.input-numero {
+    position: relative;
+    display: block;
+}
+
+.input-numero ion-input {
+    /* Sitio para los chevrones sin que el texto se meta debajo. */
+    --padding-end: 1.6rem;
+}
+
+.input-numero__pasos {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    width: 1.5rem;
+    opacity: 0.35;
+    transition: opacity 0.15s ease;
+}
+
+.input-numero:hover .input-numero__pasos,
+.input-numero:focus-within .input-numero__pasos {
+    opacity: 1;
+}
+
+.input-numero__paso {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ion-color-medium);
+    cursor: pointer;
+}
+
+.input-numero__paso:hover {
+    color: var(--ion-color-primary);
+}
+
+.input-numero__paso:active {
+    transform: scale(0.86);
+}
+
+.input-numero__paso ion-icon {
+    font-size: 0.8rem;
+}
+
+/* Campo deshabilitado: sin stepper (ya no se renderiza) y sin reservar su
+   hueco — el valor se lee de corrido. */
+.input-numero--inerte ion-input {
+    --padding-end: 0;
+}

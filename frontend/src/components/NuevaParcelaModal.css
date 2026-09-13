@@ -178,3 +178,13 @@ ion-modal.alta-parcela::part(handle):active {
     font-weight: 400;
     color: var(--text-muted);
 }
+
+/* Fila de zonas del paso "Marca tu pozo" — Zona 1/2/…, siempre encima del
+   mapa, para que cambiar cuál se edita quede a la mano sin tapar el
+   dibujo. */
+.paso-pozo__zonas {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.5rem 0.75rem;
+}

@@ -251,6 +251,18 @@ class Parcela(db.Model):
     # (`separacion_cintas_m`, abajo). Mismo criterio que `textura_suelo_id`.
     separacion_preset_id = db.Column(
         db.Integer, db.ForeignKey("parcelas.separacion_cinta_preset.id"), nullable=True)
+
+    # ── El otro eje: de gotero a gotero, a lo largo de la manguera ──────
+    #
+    # Espejo exacto del par de arriba, y separado a propósito. Los dos ejes
+    # alimentan cosas distintas —el de cintas va a la fracción mojada y a
+    # los metros que se compran; el de goteros al caudal por metro, hoy
+    # supuesto en 3.33 L/h·m (`data/riego.py::CAUDAL_CINTA`)— así que
+    # guardarlos en el mismo campo con una bandera dejaría que una
+    # respuesta a la pregunta equivocada rompiera las dos.
+    separacion_goteros_m = db.Column(db.Numeric(5, 3), nullable=True)
+    gotero_preset_id = db.Column(
+        db.Integer, db.ForeignKey("parcelas.separacion_cinta_preset.id"), nullable=True)
     # ── La conducción de ESTA parcela ───────────────────────────────────
     # Darcy-Weisbach calculaba todas con los mismos 24 m de 2" y una "Te",
     # que son los de la instalación de Valladolid porque es la única
@@ -345,7 +357,10 @@ class Parcela(db.Model):
     usuario = db.relationship("Usuario", foreign_keys=[usuario_id])
     cultivo = db.relationship("Cultivo", back_populates="parcelas")
     textura_suelo = db.relationship("TexturaSuelo")
-    separacion_preset = db.relationship("SeparacionCintaPreset")
+    separacion_preset = db.relationship(
+        "SeparacionCintaPreset", foreign_keys=[separacion_preset_id])
+    gotero_preset = db.relationship(
+        "SeparacionCintaPreset", foreign_keys=[gotero_preset_id])
     accesorios_preset = db.relationship("AccesoriosPreset")
     estado = db.relationship("Estado", foreign_keys=[estado_id])
     municipio = db.relationship("Municipio", foreign_keys=[municipio_id])
@@ -356,6 +371,11 @@ class Parcela(db.Model):
     celdas = db.relationship(
         "ParcelaCelda", back_populates="parcela",
         cascade="all, delete-orphan",
+    )
+    # Zona 2 en adelante — ver ParcelaZona y todas_las_zonas() más abajo.
+    zonas_extra = db.relationship(
+        "ParcelaZona", back_populates="parcela",
+        cascade="all, delete-orphan", lazy="selectin",
     )
 
     def _centroide_lnglat(self) -> list[float] | None:
@@ -415,6 +435,9 @@ class Parcela(db.Model):
             "textura_suelo_id": self.textura_suelo_id,
             "separacion_preset_id": self.separacion_preset_id,
             "separacion_preset": self.separacion_preset.nombre if self.separacion_preset else None,
+            "separacion_goteros_m": _num(self.separacion_goteros_m),
+            "gotero_preset_id": self.gotero_preset_id,
+            "gotero_preset": self.gotero_preset.nombre if self.gotero_preset else None,
             "textura_suelo": self.textura_suelo.nombre if self.textura_suelo else None,
             "longitud_tuberia_m": _num(self.longitud_tuberia_m),
             "diametro_tuberia_pulg": _num(self.diametro_tuberia_pulg),
@@ -436,6 +459,11 @@ class Parcela(db.Model):
             "estado_parcela": self.estado_parcela,
             "rejilla_meta": self.rejilla_meta,
             "red_conduccion": self.red_conduccion,
+            # Todas las zonas, la 1 incluida, en la MISMA forma — ver
+            # ZonaVista.to_dict(). Con una sola zona (el caso normal hoy)
+            # esto trae un elemento; el frontend la pinta igual como
+            # "Zona 1" siempre visible, según lo pedido.
+            "zonas": [z.to_dict() for z in self.todas_las_zonas()],
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
         }
@@ -460,6 +488,132 @@ class Parcela(db.Model):
 
     def __repr__(self):
         return f"<Parcela {self.nombre}>"
+
+    def todas_las_zonas(self) -> list["ZonaVista"]:
+        """La Zona 1 (esta misma parcela) + cada `ParcelaZona`, como una
+        lista uniforme de `ZonaVista` — para que quien dimensiona/traza no
+        tenga que tratar "las columnas de la parcela" y "las filas de
+        parcela_zona" como dos casos distintos. Siempre trae al menos una
+        (la 1), incluso en una parcela recién trazada sin pozo."""
+        zonas = [ZonaVista(
+            numero=1, punto_equipo=self.punto_equipo,
+            orientacion_equipo_grados=self.orientacion_equipo_grados,
+            red_conduccion=self.red_conduccion,
+            red_borrada_en=None,
+            fila_bd=None,
+        )]
+        for z in sorted(self.zonas_extra, key=lambda z: z.numero):
+            zonas.append(ZonaVista(
+                numero=z.numero, punto_equipo=z.punto_equipo,
+                orientacion_equipo_grados=z.orientacion_equipo_grados,
+                red_conduccion=z.red_conduccion,
+                red_borrada_en=z.red_borrada_en,
+                fila_bd=z,
+            ))
+        return zonas
+
+
+class ZonaVista:
+    """Una zona ya resuelta —sea la 1 (columnas de `Parcela`) o una de
+    `ParcelaZona`— con el MISMO contrato para quien la consume. `fila_bd` es
+    `None` para la zona 1 (no tiene fila propia) o la instancia de
+    `ParcelaZona` para las demás, por si hace falta escribir en ella."""
+
+    def __init__(self, *, numero, punto_equipo, orientacion_equipo_grados,
+                red_conduccion, red_borrada_en, fila_bd):
+        self.numero = numero
+        self.punto_equipo = punto_equipo
+        self.orientacion_equipo_grados = orientacion_equipo_grados
+        self.red_conduccion = red_conduccion
+        self.red_borrada_en = red_borrada_en
+        self.fila_bd = fila_bd
+
+    def punto_equipo_lnglat(self):
+        if self.punto_equipo is None:
+            return None
+        from geoalchemy2.shape import to_shape
+        try:
+            p = to_shape(self.punto_equipo)
+        except Exception:
+            return None
+        return [p.x, p.y]
+
+    def celdas_sin_tuberia(self) -> set[str]:
+        """`clave_celda` de los mecates a los que esta red NO llega, porque
+        el agricultor quitó esa conexión a mano en el paso 4.
+
+        Con dos bombas muy juntas el reparto automático es ambiguo por
+        definición —ninguna distancia decide— así que tiene que haber una
+        forma de mandar a mano. Un mecate de aquí no lo riega ESTA bomba, y
+        por tanto su agua no entra en su dimensionado.
+
+        Se guarda dentro de `red_conduccion` y no en el mecate porque es
+        una propiedad de esta RED: el mismo mecate puede quedar fuera del
+        alcance de un pozo y dentro del de otro.
+        """
+        return set((self.red_conduccion or {}).get("sin_tuberia") or ())
+
+    def to_dict(self) -> dict:
+        return {
+            "numero": self.numero,
+            "punto_equipo": self.punto_equipo_lnglat(),
+            "orientacion_equipo_grados": (
+                float(self.orientacion_equipo_grados)
+                if self.orientacion_equipo_grados is not None else None),
+            "red_conduccion": self.red_conduccion,
+            "red_borrada": self.red_borrada_en is not None,
+        }
+
+
+# ─────────────────────────────────────────────────────────────
+# parcelas.parcela_zona — Zona 2 en adelante (la 1 es la parcela misma)
+# ─────────────────────────────────────────────────────────────
+
+class ParcelaZona(db.Model):
+    """Un pozo/bomba MÁS en la misma parcela, con su propia tubería.
+
+    La Zona 1 nunca tiene fila aquí — son las columnas de siempre en
+    `Parcela` (`punto_equipo`/`orientacion_equipo_grados`/`red_conduccion`),
+    sin tocar: así ninguna parcela existente cambia con esta tabla. Desde
+    la Zona 2 en adelante, cada una es una fila con las MISMAS tres
+    columnas. Ver `Parcela.todas_las_zonas()`.
+    """
+    __tablename__ = "parcela_zona"
+    __table_args__ = (
+        db.CheckConstraint("numero >= 2", name="ck_parcela_zona_numero"),
+        db.UniqueConstraint("parcela_id", "numero", name="uq_parcela_zona_numero"),
+        db.Index("ix_parcela_zona_parcela_id", "parcela_id"),
+        {"schema": "parcelas"},
+    )
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    parcela_id = db.Column(
+        db.BigInteger, db.ForeignKey("parcelas.parcela.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    numero = db.Column(db.SmallInteger, nullable=False)
+    punto_equipo = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
+    orientacion_equipo_grados = db.Column(db.Numeric(5, 1), nullable=True)
+    red_conduccion = db.Column(JSONB, nullable=True)
+    # Puesta = el agricultor borró la tubería de ESTA zona a mano; el
+    # recálculo no se la vuelve a trazar sola (pedido explícito). Se limpia
+    # sola en cuanto alguien pide "Volver a trazar la tubería" o mueve el
+    # pozo de esta zona.
+    red_borrada_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    created_at = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    parcela = db.relationship("Parcela", back_populates="zonas_extra")
+
+    def __repr__(self):
+        return f"<ParcelaZona parcela={self.parcela_id} numero={self.numero}>"
 
 
 # ─────────────────────────────────────────────────────────────
@@ -510,6 +664,17 @@ class ParcelaCelda(db.Model):
     # `flask db migrate` no lo vuelva a proponer.
     geom = db.Column(Geometry(geometry_type="POLYGON", srid=4326, spatial_index=False), nullable=False)
     area_m2 = db.Column(db.Numeric(10, 2), nullable=True)
+    # A qué ZONA de riego pertenece este mecate — 1 por omisión: toda celda
+    # que no declara otra cosa es de la Zona 1, que es la parcela misma (ver
+    # ParcelaZona más abajo). Nunca NULL: una celda siempre es de alguna
+    # zona, aunque la parcela solo tenga una.
+    zona_numero = db.Column(db.SmallInteger, nullable=False, default=1,
+                            server_default="1")
+    # Se reasignó A MANO (arrastrando el mecate a otra zona en el paso 4).
+    # La asignación automática por cercanía (trazado.py::asignar_zonas) NO
+    # toca las celdas fijadas — es el "ajuste manual" pedido.
+    zona_fijada = db.Column(db.Boolean, nullable=False, default=False,
+                            server_default=db.text("false"))
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -523,6 +688,13 @@ class ParcelaCelda(db.Model):
         data = {
             "cultivo_id": self.cultivo_id,
             "area_m2": float(self.area_m2) if self.area_m2 is not None else None,
+            "zona_numero": self.zona_numero,
+            # Si el agricultor movió ESTE mecate a mano. Se publica para
+            # que la pantalla pueda distinguirlo de uno repartido solo —
+            # sin esto el frontend no tenía forma de saber cuáles había
+            # tocado, ni de devolverlos tal cual al guardar, así que el
+            # ajuste manual no podía ni verse ni conservarse.
+            "zona_fijada": bool(self.zona_fijada),
         }
         if incluir_esquinas:
             from geoalchemy2.shape import to_shape
@@ -579,6 +751,31 @@ class TexturaSuelo(db.Model):
     nombre = db.Column(db.String(80), nullable=False)
     como_se_reconoce = db.Column(db.String(300), nullable=True)
     ancho_mojado_m = db.Column(db.Numeric(5, 3), nullable=False)
+
+    # De dónde salió `ancho_mojado_m`. NULLABLE y SIN valor por omisión a
+    # propósito: hoy los tres anchos (0.45 / 0.75 / 1.10) no están anclados
+    # a ninguna fuente citable, y un NULL es la marca honesta de eso.
+    # Rellenarlo con "FAO-56" sin haberlo comprobado sería fabricar la
+    # auditoría, que es peor que no tenerla.
+    #
+    # Importa más de lo que parece: este número es el numerador de la
+    # fracción mojada, y de las 13 parcelas del sistema NINGUNA ha medido
+    # su banda húmeda — o sea que hoy todo el goteo se dimensiona con
+    # estos tres valores.
+    fuente = db.Column(db.String(400), nullable=True)
+
+    # El nombre maya y su equivalencia internacional, de la clasificación
+    # publicada para todo el estado (Palma-López & Bautista 2019). Es lo
+    # que hace que la pregunta y la referencia hablen el mismo idioma: el
+    # agricultor piensa en kankab o en akalche, no en «franco-arcilloso»,
+    # y la WRB es lo que permite citar el suelo fuera de la península.
+    #
+    # Ojo con lo que anclan y lo que no: la CLASIFICACIÓN, no el
+    # `ancho_mojado_m`. Ver la migración `c1f7a5e230b6` para por qué ese
+    # número sigue sin fuente y por qué no se le puso una prestada.
+    nombre_maya = db.Column(db.String(60), nullable=True)
+    equivalencia_wrb = db.Column(db.String(80), nullable=True)
+
     orden = db.Column(db.SmallInteger, nullable=False, default=0)
     activo = db.Column(db.Boolean, nullable=False, default=True)
 
@@ -589,6 +786,9 @@ class TexturaSuelo(db.Model):
             "nombre": self.nombre,
             "como_se_reconoce": self.como_se_reconoce,
             "ancho_mojado_m": _num(self.ancho_mojado_m),
+            "nombre_maya": self.nombre_maya,
+            "equivalencia_wrb": self.equivalencia_wrb,
+            "fuente": self.fuente,
         }
 
 
@@ -606,13 +806,40 @@ class SeparacionCintaPreset(db.Model):
     la medida real.
     """
     __tablename__ = "separacion_cinta_preset"
-    __table_args__ = {"schema": "parcelas"}
+    __table_args__ = (
+        db.CheckConstraint("eje IN ('entre_cintas', 'entre_goteros')",
+                           name="ck_separacion_preset_eje"),
+        {"schema": "parcelas"},
+    )
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     clave = db.Column(db.String(30), unique=True, nullable=False)
     nombre = db.Column(db.String(80), nullable=False)
     como_se_reconoce = db.Column(db.String(300), nullable=True)
+
+    # QUÉ mide `separacion_m`, y esto no es etiquetado: es enrutamiento.
+    #
+    #   'entre_cintas'  — de una manguera a la siguiente. Va al denominador
+    #                     de la fracción mojada Y a los metros de cinta que
+    #                     hay que comprar.
+    #   'entre_goteros' — de un gotero al siguiente A LO LARGO de la misma
+    #                     manguera. Va al caudal por metro, que dimensiona
+    #                     la bomba.
+    #
+    # Son magnitudes de órdenes distintos (0.30-3.00 m contra 0.10-1.00 m)
+    # que alimentan consumidores distintos, y confundirlas rompe las dos
+    # cosas a la vez: un 0.30 guardado como separación de cintas da una
+    # fracción mojada de 1.0 —«se riega todo»— y 2.5 veces la cinta de más.
+    # Por eso el eje es una columna y los dos ejes son campos separados en
+    # la parcela, no un mismo campo con una bandera.
+    eje = db.Column(db.String(20), nullable=False)
+
     separacion_m = db.Column(db.Numeric(5, 3), nullable=False)
+
+    # Igual que en `TexturaSuelo`: de dónde sale el número, o NULL si no
+    # se puede citar. Ver el comentario largo de allí.
+    fuente = db.Column(db.String(400), nullable=True)
+
     orden = db.Column(db.SmallInteger, nullable=False, default=0)
     activo = db.Column(db.Boolean, nullable=False, default=True)
 
@@ -622,7 +849,9 @@ class SeparacionCintaPreset(db.Model):
             "clave": self.clave,
             "nombre": self.nombre,
             "como_se_reconoce": self.como_se_reconoce,
+            "eje": self.eje,
             "separacion_m": _num(self.separacion_m),
+            "fuente": self.fuente,
         }
 
 
@@ -693,6 +922,13 @@ class ParcelaCultivo(db.Model):
             "separacion_cintas_m IS NULL OR "
             "(separacion_cintas_m > 0 AND separacion_cintas_m <= 20)",
             name="ck_parcela_cultivo_separacion"),
+        # El otro eje, con su propio rango: de gotero a gotero nunca pasa
+        # de un metro. Un valor mayor aquí es casi siempre una separación
+        # de CINTAS contestada a la pregunta equivocada.
+        db.CheckConstraint(
+            "separacion_goteros_m IS NULL OR "
+            "(separacion_goteros_m > 0 AND separacion_goteros_m <= 1)",
+            name="ck_parcela_cultivo_separacion_goteros"),
         db.CheckConstraint(
             "ancho_mojado_m IS NULL OR "
             "(ancho_mojado_m > 0 AND ancho_mojado_m <= 20)",
@@ -707,6 +943,9 @@ class ParcelaCultivo(db.Model):
     cultivo_id = db.Column(
         db.Integer, db.ForeignKey("parcelas.cultivo.id"), primary_key=True)
     separacion_cintas_m = db.Column(db.Numeric(5, 3), nullable=True)
+    # El eje de goteros, también por cultivo: un bloque de hortaliza puede
+    # llevar cinta de goteros juntos y el maíz de al lado la común.
+    separacion_goteros_m = db.Column(db.Numeric(5, 3), nullable=True)
     ancho_mojado_m = db.Column(db.Numeric(5, 3), nullable=True)
     fecha_siembra = db.Column(db.Date, nullable=True)
     # Con qué se riega ESTE cultivo. NULL = el de la parcela, que es el
