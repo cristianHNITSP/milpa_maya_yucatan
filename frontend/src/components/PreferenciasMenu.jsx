@@ -42,14 +42,26 @@ import {
     personCircleOutline,
     colorPaletteOutline,
     cloudDownloadOutline,
+    cloudOfflineOutline,
     layersOutline,
 } from 'ionicons/icons';
 
 import { useTheme } from '../context/ThemeContext';
+import { usarSoloDescargas, establecerUsarSoloDescargas } from '../hooks/useNetworkStatus';
 import { PALETAS } from '../context/themeOptions';
 import { useAccessibility, ESCALA_MIN, ESCALA_MAX, ESCALA_PASO } from '../context/AccessibilityContext';
 import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { useBreakpoint } from '../hooks/useBreakpoint';
+// `sinTacto`: si el gesto de arrastre tiene sentido aquí. Importado aparte
+// del `isDesktop` de useBreakpoint() de abajo, que es OTRA cosa (ancho de
+// pantalla, para elegir popover vs. action-sheet más abajo) — mezclarlas
+// fue justo el error: un portátil táctil ancho y una tableta angosta
+// quedan cada uno del lado CONTRARIO al que le toca, porque el ancho no
+// dice nada de si hay o no un dedo con el que arrastrar. `isDesktop` de
+// `utils/platform.js` SÍ pregunta eso — es Ionic nativo, `isPlatform
+// ('desktop')`, que por dentro es literalmente `matchMedia('(any-pointer:
+// coarse)')` negado: "no hay un puntero basto (dedo) disponible".
+import { isDesktop as sinTacto } from '../utils/platform';
 import { mapaEstaAbierto, onCambioMapaAbierto } from '../utils/mapaAbierto';
 import { ROLES } from '../pages/data/perfil.data';
 import { useAuth } from '../context/AuthContext';
@@ -123,6 +135,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     const [acercaAbierto, setAcercaAbierto] = useState(false);
     const [descargasAbierto, setDescargasAbierto] = useState(false);
     const [ajustesMapaAbierto, setAjustesMapaAbierto] = useState(false);
+    const [soloDescargas, setSoloDescargas] = useState(usarSoloDescargas);
     // Vegetación + capas de datos GIS del mapa: modal propio
     // (components/AjustesMapaModal.jsx), igual que "Acerca de" y "Relieve por
     // municipio". Ver ahí por qué dejó de ser una pantalla con ruta.
@@ -181,13 +194,18 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             contentId="main-content"
             type={type}
             side="start"
-            // En escritorio el arrastre no tiene sentido —el mouse/trackpad
-            // no tiene "borde de pantalla" que deslizar, y ahí ya está el
-            // rail lateral propio— y quedaba ARMADO igual: un arrastre
-            // horizontal cualquiera (dentro de un mapa, un carrusel, lo que
-            // fuera) podía abrir el menú sin que el usuario lo buscara.
-            // Reportado tal cual: "en desktop con mouse y mousepad queda
-            // completamente deshabilitado ese gesto".
+            // Con mouse/trackpad el arrastre no tiene sentido —no hay un
+            // dedo que deslice un "borde de pantalla"— y ahí ya está el
+            // rail lateral propio. La condición correcta es esa, tener o
+            // no tacto (`sinTacto`, Ionic nativo: `isPlatform('desktop')`,
+            // que por dentro es `!matchMedia('(any-pointer:coarse)')`), NO
+            // el ancho de pantalla: un portátil táctil ancho SÍ tiene dedo
+            // con qué arrastrar, y una tableta angosta también — el ancho
+            // no dice nada de eso. Antes se usaba el `isDesktop` de
+            // useBreakpoint() (ancho), y quedaba ARMADO en portátiles
+            // anchos sin pantalla táctil igual: un arrastre horizontal
+            // cualquiera (dentro de un mapa, un carrusel, lo que fuera)
+            // podía abrir el menú sin que el usuario lo buscara.
             //
             // Mientras hay un mapa interactivo montado (el grande o el de un
             // modal, ver utils/mapaAbierto.js) también se apaga: ahí el
@@ -196,7 +214,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             //
             // El botón de abrir (menuController.open) sigue funcionando
             // siempre en los dos casos — esto solo apaga el ARRASTRE.
-            swipeGesture={!isDesktop && !mapaAbierto}
+            swipeGesture={!sinTacto() && !mapaAbierto}
             // El borde por defecto de Ionic (`maxEdgeStart`, 50 px) es justo
             // la franja que en muchos teléfonos reclama el gesto nativo de
             // "atrás" del sistema — empezar el arrastre AHÍ manda para atrás
@@ -425,14 +443,40 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 </IonNote>
                             </IonLabel>
                         </IonItem>
-                        <IonItem button detail lines="none" onClick={() => setDescargasAbierto(true)}>
+                        <IonItem button detail onClick={() => setDescargasAbierto(true)}>
                             <IonIcon slot="start" icon={cloudDownloadOutline} color="medium" aria-hidden="true" />
                             <IonLabel>
-                                Relieve por municipio
+                                Descargas para trabajar sin internet
                                 <IonNote className="prefs-hint">
-                                    Descarga el terreno de tu zona para usarlo en el mapa sin internet.
+                                    Relieve, vegetación y capas de Ciudad 3D — por municipio o el estado completo.
                                 </IonNote>
                             </IonLabel>
+                        </IonItem>
+                        {/* "Usar solo lo descargado", NO "modo sin conexión" — el punto no
+                            es simular estar desconectado, es forzar a la app a comportarse
+                            como si SOLO existiera lo ya guardado en el dispositivo, aunque
+                            haya red de sobra, para comprobar qué tanto del mapa funciona
+                            offline sin cortar la conexión de verdad (modo avión, devtools).
+                            Ver hooks/useNetworkStatus.js para el porqué del nombre y el
+                            mecanismo. Va AQUÍ, en "Mapa y datos" — no dentro del modal de
+                            descargas, porque no descarga nada, cambia cómo se COMPORTA el
+                            mapa con lo que ya se descargó. */}
+                        <IonItem lines="none">
+                            <IonIcon slot="start" icon={cloudOfflineOutline} color="medium" aria-hidden="true" />
+                            <IonToggle
+                                checked={soloDescargas}
+                                onIonChange={(e) => {
+                                    establecerUsarSoloDescargas(e.detail.checked);
+                                    setSoloDescargas(e.detail.checked);
+                                }}
+                            >
+                                <IonLabel className="ion-text-wrap">
+                                    Usar solo lo descargado
+                                    <IonNote className="prefs-hint">
+                                        Para probar el mapa sin internet, sin desconectarte de verdad.
+                                    </IonNote>
+                                </IonLabel>
+                            </IonToggle>
                         </IonItem>
                     </IonList>
 

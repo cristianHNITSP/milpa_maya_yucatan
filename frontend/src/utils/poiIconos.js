@@ -39,6 +39,11 @@ import {
     business,
     restaurant,
     bus,
+    library,
+    flag,
+    water,
+    cube,
+    radio,
 } from 'ionicons/icons';
 
 // Agrupa las clases del esquema OpenMapTiles (las mismas que ya filtra
@@ -84,6 +89,51 @@ export const CLASE_A_ICONO_POI = Object.fromEntries(
 // (una clase filtrada ahí pero sin grupo aquí se quedaría sin ícono).
 export const CLASES_CON_ICONO_POI = Object.keys(CLASE_A_ICONO_POI);
 
+// ── Zonas arqueológicas, ruinas y monumentos ────────────────────────────────
+//
+// Capa aparte (`ciudad3d-historicos`, MapView.jsx), no otro grupo dentro de
+// GRUPOS_POI de arriba: es una fuente vectorial DISTINTA (osm_calles.py,
+// consulta `historic=*`, no `shop=*`/`amenity=*`) y una referencia de otra
+// naturaleza — un agricultor no busca una zona arqueológica igual que busca
+// la tienda más cercana. Mismo mecanismo de insignia (círculo + glifo
+// horneados), solo dos categorías: no hace falta más para lo que hoy trae
+// el dato (ver la nota en osm_calles.py sobre por qué se acotó a 5 valores
+// de `historic`).
+const GRUPOS_HISTORICOS = {
+    ruinas: ['archaeological_site', 'ruins', 'castle', 'city_gate'],
+    monumento: ['monument'],
+};
+export const GRUPOS_CON_ICONO_HISTORICO = ['ruinas', 'monumento'];
+const ICONO_POR_GRUPO_HISTORICO = { ruinas: library, monumento: flag };
+export const CLASE_A_ICONO_HISTORICO = Object.fromEntries(
+    Object.entries(GRUPOS_HISTORICOS).flatMap(([grupo, clases]) =>
+        clases.map((clase) => [clase, `historico-${grupo}`])
+    )
+);
+export const CLASES_CON_ICONO_HISTORICO = Object.keys(CLASE_A_ICONO_HISTORICO);
+
+// ── Infraestructura vertical ─────────────────────────────────────────────
+//
+// Torres de agua, silos, tanques de almacenamiento y torres de comunicación
+// (Overture Maps — ver backend/scripts/infraestructura_overture.py). Otra
+// fuente vectorial más ('ciudad3d-infraestructura'), mismo mecanismo de
+// insignia. Silo y tanque de almacenamiento comparten grupo: los dos son
+// "algo que guarda" en la silueta de un cilindro vertical, y separarlos en
+// dos íconos no ayudaría a nadie a distinguirlos de un vistazo sobre el mapa.
+const GRUPOS_INFRAESTRUCTURA = {
+    agua: ['water_tower'],
+    almacenamiento: ['silo', 'storage_tank'],
+    antena: ['communication_tower'],
+};
+export const GRUPOS_CON_ICONO_INFRAESTRUCTURA = ['agua', 'almacenamiento', 'antena'];
+const ICONO_POR_GRUPO_INFRAESTRUCTURA = { agua: water, almacenamiento: cube, antena: radio };
+export const CLASE_A_ICONO_INFRAESTRUCTURA = Object.fromEntries(
+    Object.entries(GRUPOS_INFRAESTRUCTURA).flatMap(([grupo, clases]) =>
+        clases.map((clase) => [clase, `infraestructura-${grupo}`])
+    )
+);
+export const CLASES_CON_ICONO_INFRAESTRUCTURA = Object.keys(CLASE_A_ICONO_INFRAESTRUCTURA);
+
 function svgConEstilo(svgIonicon, atributosExtra) {
     const svg = decodeURIComponent(svgIonicon.replace(/^data:image\/svg\+xml;utf8,/, ''));
     // `width`/`height` explícitos, no solo `viewBox` — sin ellos
@@ -119,11 +169,11 @@ const PROPORCION_GLIFO = 0.58;
 // rasteriza SVG sin problema — es un camino de decodificación distinto al
 // de `createImageBitmap`) y se le pasan los píxeles ya listos a
 // `map.addImage`, que los acepta directo sin volver a decodificar nada.
-function construirIcono(map, grupo, colorFondo, colorBorde) {
-    const id = `poi-${grupo}`;
+function construirIcono(map, grupo, colorFondo, colorBorde, prefijo = 'poi', iconoPorGrupo = ICONO_POR_GRUPO) {
+    const id = `${prefijo}-${grupo}`;
     if (!map?.style || !map.hasImage || map.hasImage(id)) return;
     const uri = `data:image/svg+xml;utf8,${encodeURIComponent(
-        svgConEstilo(ICONO_POR_GRUPO[grupo], 'fill="#ffffff"')
+        svgConEstilo(iconoPorGrupo[grupo], 'fill="#ffffff"')
     )}`;
     const imagen = new Image();
     imagen.onload = () => {
@@ -220,4 +270,34 @@ export function registrarIconosPoi(map, colorFondo, colorBorde) {
 export function manejarIconoPoiFaltante(map, id, colorFondo, colorBorde) {
     const grupo = id.startsWith('poi-') ? id.slice(4) : null;
     if (grupo && ICONO_POR_GRUPO[grupo]) construirIcono(map, grupo, colorFondo, colorBorde);
+}
+
+/** Mismas dos funciones que arriba, para las 2 insignias de históricos —
+ *  ver la nota junto a `GRUPOS_HISTORICOS`. */
+export function registrarIconosHistoricos(map, colorFondo, colorBorde) {
+    Object.keys(ICONO_POR_GRUPO_HISTORICO).forEach(
+        (grupo) => construirIcono(map, grupo, colorFondo, colorBorde, 'historico', ICONO_POR_GRUPO_HISTORICO)
+    );
+}
+
+export function manejarIconoHistoricoFaltante(map, id, colorFondo, colorBorde) {
+    const grupo = id.startsWith('historico-') ? id.slice(10) : null;
+    if (grupo && ICONO_POR_GRUPO_HISTORICO[grupo]) {
+        construirIcono(map, grupo, colorFondo, colorBorde, 'historico', ICONO_POR_GRUPO_HISTORICO);
+    }
+}
+
+/** Mismas dos funciones, para las 3 insignias de infraestructura — ver la
+ *  nota junto a `GRUPOS_INFRAESTRUCTURA`. */
+export function registrarIconosInfraestructura(map, colorFondo, colorBorde) {
+    Object.keys(ICONO_POR_GRUPO_INFRAESTRUCTURA).forEach(
+        (grupo) => construirIcono(map, grupo, colorFondo, colorBorde, 'infraestructura', ICONO_POR_GRUPO_INFRAESTRUCTURA)
+    );
+}
+
+export function manejarIconoInfraestructuraFaltante(map, id, colorFondo, colorBorde) {
+    const grupo = id.startsWith('infraestructura-') ? id.slice(16) : null;
+    if (grupo && ICONO_POR_GRUPO_INFRAESTRUCTURA[grupo]) {
+        construirIcono(map, grupo, colorFondo, colorBorde, 'infraestructura', ICONO_POR_GRUPO_INFRAESTRUCTURA);
+    }
 }

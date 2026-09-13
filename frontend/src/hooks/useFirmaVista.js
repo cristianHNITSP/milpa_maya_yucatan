@@ -14,14 +14,14 @@ import { obtenerEstiloDosel, onCambioEstiloDosel } from '../utils/doselEstilo';
  * enseñando la configuración anterior mientras el detalle, que dibuja en vivo,
  * ya obedecía. Se reportó justo así.
  *
- * Las dos preferencias viven en módulos distintos —la capa base y el relieve
- * en `preferenciasMapa`, el estilo del dosel en `doselEstilo`— y se escuchan
+ * Las dos preferencias viven en módulos distintos —la capa base en
+ * `preferenciasMapa`, el estilo del dosel en `doselEstilo`— y se escuchan
  * las dos: quien mira esto quiere saber si cambió ALGO de cómo se ve el mapa.
  */
 export default function useFirmaVista() {
     const leer = () => {
         const p = preferenciasMapa();
-        return [p.baseLayer, p.relieve ? 'r' : '-', obtenerEstiloDosel()].join(';');
+        return [p.baseLayer, obtenerEstiloDosel()].join(';');
     };
     const [firma, setFirma] = useState(leer);
 

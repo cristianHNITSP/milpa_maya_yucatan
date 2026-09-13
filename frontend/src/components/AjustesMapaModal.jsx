@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
     IonModal,
     IonHeader,
@@ -92,6 +92,118 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
     const [doselCaido, setDoselCaido] = useState(doselEstaCaido);
     useEffect(() => onCapaCaida(() => setDoselCaido(doselEstaCaido())), []);
 
+    // Los dos acordeones de abajo (capa de datos, lluvia) van CONTROLADOS
+    // por su interruptor, no por sí mismos — ver el porqué largo junto a
+    // cada uno. `ion-accordion` de fábrica alterna con tocar CUALQUIER
+    // parte de su `slot="header"` (`onClick: () => this.toggleExpanded()`
+    // en accordion.js, en un div DENTRO de su propio shadow root que
+    // envuelve el slot entero), y eso pasa aunque el interruptor esté
+    // apagado. Reportado tal cual, dos veces: "aunque la capa no esté
+    // activa [se puede] extender el acordeón... no está correctamente
+    // validado".
+    //
+    // ── Los DOS intentos que no sirvieron (comprobados con Playwright,
+    // no a ojo — cada uno se dio por bueno una vez y se reportó roto
+    // después) ──────────────────────────────────────────────────────────
+    //
+    //   1. `stopPropagation` en el `onClick` de React del header: no
+    //      sirve porque el div de Ionic que alterna el acordeón vive
+    //      DENTRO de su shadow root, un ANCESTRO real del `slot="header"`
+    //      — React delega sus eventos sintéticos desde la raíz de la app,
+    //      mucho más arriba en el árbol real, así que para cuando React
+    //      llega a despachar nuestro `onClick`, el div de Ionic (que
+    //      escucha el clic NATIVO, en fase de burbuja, mucho antes) ya
+    //      alternó el acordeón.
+    //   2. Revertir `value` a mano en el `ionChange` del grupo (que SÍ se
+    //      dispara, confirmado con logs): entra en carrera con la propia
+    //      animación de Ionic (transición CSS de 300ms en
+    //      `accordion.md.css`) — pedir el colapso mientras la apertura
+    //      sigue en curso deja al acordeón atascado a medio camino
+    //      (`accordion-expanding` para siempre, o resolviendo igual a
+    //      `accordion-expanded`, según cuánto se esperara antes de
+    //      revertir). Ponerle un retraso fijo (350ms) para dejar que la
+    //      apertura TERMINE antes de pedir el colapso tampoco alcanzó:
+    //      Ionic seguía sin completar esa segunda transición
+    //      (`accordion-collapsing` atascado, comprobado hasta 4s
+    //      después) — probablemente porque `collapseAccordion()` calcula
+    //      el alto de partida a partir de un `contentEl.offsetHeight` que
+    //      la transición anterior, interrumpida, había dejado en un
+    //      estado intermedio.
+    //
+    // ── La que sí funciona ───────────────────────────────────────────────
+    //
+    // En vez de reaccionar DESPUÉS de que el clic ya disparó algo, se
+    // corta el clic ANTES de que le llegue al div de Ionic — con un
+    // listener NATIVO (no de React) en fase de CAPTURA, puesto en el
+    // propio `<ion-accordion>` (el host, un ANCESTRO del div de Ionic en
+    // el árbol compuesto). La fase de captura visita a los ancestros de
+    // afuera hacia adentro ANTES de que el evento llegue a su objetivo —
+    // así que un listener de captura en `ion-accordion` corre ANTES de
+    // que el evento entre siquiera a su shadow root, mucho antes del div
+    // que alterna el acordeón (que escucha en burbuja, la fase que viene
+    // después). `stopPropagation()` ahí corta el evento en seco: el div
+    // de Ionic nunca llega a verlo, así que `toggleExpanded()` nunca
+    // corre, y sin eso no hay ninguna animación que revertir ni con la
+    // que pelear.
+    //
+    // OJO: el interruptor está DENTRO del mismo header que se bloquea, así
+    // que `stopPropagation()` en fase de captura también le corta el paso
+    // A ÉL si no se distingue — comprobado: la primera versión de esto
+    // bloqueaba el header entero sin mirar el objetivo, y el interruptor
+    // se quedaba sin ninguna forma de prenderse. Por eso cada listener
+    // primero revisa con `composedPath()` si el clic cayó dentro del
+    // propio `ion-toggle` (ver `cayoEnElInterruptor`) y, si es así, lo
+    // deja pasar igual — solo se corta cuando el clic fue a CUALQUIER
+    // OTRA parte del header.
+    //
+    // Un `useRef` + `useEffect` normal (la primera versión de esto) se
+    // quedó pegado en el elemento SIEMPRE null: `IonModal` sin
+    // `keepContentsMounted` no monta su contenido en el DOM mientras está
+    // cerrado, así que el efecto —que solo corre al montar el componente
+    // o cuando cambia `rasterCapa.activo`— agarraba la ref ANTES de que
+    // el acordeón existiera de verdad, y nunca volvía a correr cuando por
+    // fin se abría el modal. Comprobado con Playwright: el listener nunca
+    // llegó a agregarse.
+    //
+    // Una ref de CALLBACK sí sirve, porque React la llama exactamente
+    // cuando el nodo aparece/desaparece del DOM —sin importar CUÁNDO
+    // pasa eso—, no solo al montar el componente. El "valor más
+    // reciente" de `activo` se guarda aparte (`rasterActivoRef`/
+    // `lluviaActivoRef`) porque el propio callback de la ref solo corre
+    // una vez por aparición del nodo, no en cada render — sin esto, el
+    // listener se quedaría leyendo para siempre el valor de `activo` del
+    // instante en que el acordeón se montó.
+    const rasterActivoRef = useRef(rasterCapa.activo);
+    useEffect(() => { rasterActivoRef.current = rasterCapa.activo; }, [rasterCapa.activo]);
+    const lluviaActivoRef = useRef(lluviaActiva);
+    useEffect(() => { lluviaActivoRef.current = lluviaActiva; }, [lluviaActiva]);
+
+    // El interruptor está DENTRO del mismo header que se bloquea, así que
+    // hace falta distinguir "el clic cayó en el interruptor" (dejarlo
+    // pasar, es la única forma de prender la capa) de "el clic cayó en
+    // cualquier otra parte del header" (bloquearlo). La primera versión de
+    // esto bloqueaba TODO el header sin distinguir, y el interruptor se
+    // quedaba sin forma de prenderse — comprobado con Playwright:
+    // `toggle.click()` ya no cambiaba nada. `composedPath()` trae la ruta
+    // completa del evento, atravesando shadow roots, así que encuentra el
+    // `ion-toggle` aunque el clic haya caído en un nodo de SU PROPIO
+    // interior (el riel, la bolita).
+    const cayoEnElInterruptor = (ev) =>
+        (ev.composedPath?.() ?? [ev.target]).some((n) => n?.tagName === 'ION-TOGGLE');
+
+    const asignarAccordionRaster = (el) => {
+        if (!el) return;
+        el.addEventListener('click', (ev) => {
+            if (!rasterActivoRef.current && !cayoEnElInterruptor(ev)) ev.stopPropagation();
+        }, true);
+    };
+    const asignarAccordionLluvia = (el) => {
+        if (!el) return;
+        el.addEventListener('click', (ev) => {
+            if (!lluviaActivoRef.current && !cayoEnElInterruptor(ev)) ev.stopPropagation();
+        }, true);
+    };
+
     return (
         <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
             <IonHeader>
@@ -158,12 +270,16 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                         la animación de la plataforma, que es lo que se espera
                         cuando un ajuste revela sus opciones.
 
-                        Va CONTROLADO por `rasterCapa.activo`: quien manda es el
-                        interruptor, no el acordeón. Así no hay dos estados que
-                        puedan discrepar — abierto pero apagado, o al revés. */}
+                        Va CONTROLADO por `rasterCapa.activo`: quien manda es
+                        el interruptor, no el acordeón — ver el porqué largo
+                        (con los dos intentos que no sirvieron) junto a
+                        `useBloqueoAcordeon`, arriba del todo. */}
                     <IonAccordionGroup value={rasterCapa.activo ? 'opacidad' : undefined}>
-                        <IonAccordion value="opacidad">
-                            <IonItem slot="header" lines={rasterCapa.activo ? 'full' : 'none'}>
+                        <IonAccordion ref={asignarAccordionRaster} value="opacidad">
+                            <IonItem
+                                slot="header"
+                                lines={rasterCapa.activo ? 'full' : 'none'}
+                            >
                                 <IonIcon slot="start" icon={layersOutline} color="medium" aria-hidden="true" />
                                 <IonToggle
                                     checked={rasterCapa.activo}
@@ -224,11 +340,14 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                         <IonLabel>Lluvia animada</IonLabel>
                     </IonListHeader>
                     {/* Mismo criterio que la capa de datos de arriba: el
-                        acordeón lo controla el propio interruptor, no hay
-                        dos estados que puedan discrepar. */}
+                        acordeón lo controla el propio interruptor (ver
+                        `useBloqueoAcordeon`, arriba del todo). */}
                     <IonAccordionGroup value={lluviaActiva ? 'modo' : undefined}>
-                        <IonAccordion value="modo">
-                            <IonItem slot="header" lines={lluviaActiva ? 'full' : 'none'}>
+                        <IonAccordion ref={asignarAccordionLluvia} value="modo">
+                            <IonItem
+                                slot="header"
+                                lines={lluviaActiva ? 'full' : 'none'}
+                            >
                                 <IonIcon slot="start" icon={rainyOutline} color="medium" aria-hidden="true" />
                                 <IonToggle
                                     checked={lluviaActiva}

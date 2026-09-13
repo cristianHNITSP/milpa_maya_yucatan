@@ -96,14 +96,17 @@
    para que se sienta parte de la misma familia visual. */
 .denue-cargando-chip {
     position: absolute;
-    /* Este `top` fijo es solo el ARRANQUE — antes de que
-       CoordinateChips.jsx mida su propio borde inferior (ResizeObserver,
-       ver `onBordeCambia` en MapPage.jsx) y lo pise con un `style` en
-       línea. Sin el pisado, un desplazamiento fijo se desincroniza en
-       cuanto la fila de chips cambia de alto (con/sin `readout`, texto que
-       envuelve distinto) y el chip terminaba montado encima de ella
-       (reportado con captura). En móvil no hace falta: ahí este chip vive
-       en el PIE, ver la regla de más abajo, lejos de los chips. */
+    /* Este `top` fijo es solo el ARRANQUE, antes de la primera medición.
+       MapPage.jsx mide con ResizeObserver el borde inferior REAL de los
+       chips de coordenadas Y del botón "Marcar parcela" (los dos ocupan esa
+       esquina, uno al lado del otro) y lo pisa con un `style` en línea,
+       usando el que llegue más abajo. Antes, en móvil, se mandaba directo
+       al PIE con un desplazamiento fijo, y ahí abajo ya conviven la
+       leyenda de datos, la de vegetación, la columna de controles y la
+       barra de pestañas: con la leyenda de datos desplegada, el aviso se
+       montaba encima de ella (reportado con captura). Ahora es el MISMO
+       cálculo dinámico en cualquier ancho de pantalla, no dos rutas
+       distintas. Ver el `style` inline en MapPage.jsx. */
     top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
     /* Centrado por CAJA, no con `translateX(-50%)` (§1.4): anclado a los dos
        lados con ancho ajustado al contenido, el margen automático lo centra
@@ -123,21 +126,6 @@
     font-size: 0.8rem;
     color: var(--text-strong);
     pointer-events: none;
-}
-
-/* En MÓVIL el aviso baja al PIE. Arriba se cruzaba con la barra de chips de
-   coordenadas y con "Marcar parcela", que ya ocupan ese borde: tres cosas
-   pidiendo la misma franja, y la que aparece sola y sin avisar es esta. Abajo
-   y centrada tiene la franja para ella, es donde el sistema pone los avisos
-   pasajeros, y queda lejos del pulgar que está tocando el mapa.
-
-   Se sube por encima de la fila de controles con la misma cuenta que usa todo
-   lo que flota, así que acompaña sola si cambia el alto de la barra de
-   pestañas. En escritorio se queda arriba: allí sobra sitio y el pie lo ocupan
-   los créditos. */
-html:not(.armazon-ancho) .denue-cargando-chip {
-    top: auto;
-    bottom: calc(var(--map-ctrl-bottom) + var(--map-ctrl-size) + 0.5rem);
 }
 
 .denue-cargando-chip ion-spinner {

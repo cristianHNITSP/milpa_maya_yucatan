@@ -85,6 +85,16 @@
     padding-right: 1.1rem;
 }
 
+/* Separa las bandas de ALTURA de dosel de las clases de USO DE SUELO. Son dos
+   cosas distintas en la misma tarjeta: unas son metros, las otras categorías.
+   Una regla fina basta — un subtítulo por sección haría la tarjeta más alta y
+   más ruidosa, que es justo de lo que huye el poder plegarla. */
+.leyenda-veg__separador {
+    height: 1px;
+    margin: 0.3rem 0;
+    background: var(--border-light);
+}
+
 /* Plegada: un botón cuadrado del tamaño de un control de mapa, en el MISMO
    sitio donde estaba la tarjeta. Así al desplegarla vuelve a aparecer donde
    estaba y no hay que buscarla. */

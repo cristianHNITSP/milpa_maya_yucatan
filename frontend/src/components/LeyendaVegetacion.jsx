@@ -3,6 +3,7 @@ import { IonIcon } from '@ionic/react';
 import { removeOutline } from 'ionicons/icons';
 import { obtenerEstiloDosel, onCambioEstiloDosel } from '../utils/doselEstilo';
 import { CATEGORIAS_DOSEL, colorDoselCss } from '../utils/dosel';
+import { CLASES_USO_SUELO } from '../utils/usoSuelo';
 import { LEYENDA_VEGETACION, estaPlegada, alternarPlegada, onCambioPlegadas } from '../utils/leyendasPlegadas';
 import './LeyendaVegetacion.css';
 
@@ -19,6 +20,17 @@ import './LeyendaVegetacion.css';
 // colores. Se pliega a un botón del tamaño de un control de mapa y se recuerda
 // entre sesiones (utils/leyendasPlegadas.js), para no tener que plegarla cada
 // vez que se vuelve al mapa.
+
+// Las clases de uso de suelo que SE PINTAN (las de `color: null` las pinta
+// otra capa o no se pintan nunca, ver utils/usoSuelo.js). Se derivan del mismo
+// objeto que tiñe el mapa, no de una lista paralela: así una clase que cambie
+// de color —o que deje de pintarse— no puede quedarse mintiendo en la
+// leyenda. Cuatro filas, que caben como una sección más aquí en vez de pedir
+// una leyenda nueva.
+const CLASES_PINTADAS = Object.values(CLASES_USO_SUELO)
+    .filter((c) => c.color)
+    .map((c) => ({ nombre: c.nombre, css: `rgb(${c.color.join(',')})` }));
+
 const LeyendaVegetacion = () => {
     const [estilo, setEstilo] = useState(obtenerEstiloDosel);
     useEffect(() => onCambioEstiloDosel(setEstilo), []);
@@ -82,6 +94,23 @@ const LeyendaVegetacion = () => {
                         aria-hidden="true"
                     />
                     <span className="leyenda-veg__texto">{c.label}</span>
+                </div>
+            ))}
+
+            {/* Uso de suelo, en la misma tarjeta y no en una nueva: responde
+                a la misma pregunta del usuario ("qué es esa mancha") y se
+                enciende con el mismo interruptor que la vegetación. Separado
+                por una regla para que no parezca que son más bandas de altura
+                — estas no son alturas, son clases. */}
+            <div className="leyenda-veg__separador" role="presentation" />
+            {CLASES_PINTADAS.map((c) => (
+                <div key={c.nombre} className="leyenda-veg__fila">
+                    <span
+                        className="leyenda-veg__muestra"
+                        style={{ background: c.css }}
+                        aria-hidden="true"
+                    />
+                    <span className="leyenda-veg__texto">{c.nombre}</span>
                 </div>
             ))}
         </div>

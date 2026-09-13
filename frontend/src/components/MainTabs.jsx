@@ -14,9 +14,9 @@ import { rutaInicioPorRol } from '../pages/data/perfil.data';
 
 import {
     map, mapOutline,
-    statsChart, statsChartOutline,
     leaf, leafOutline,
-    grid, gridOutline,
+    speedometer, speedometerOutline,
+    statsChart, statsChartOutline,
     person, personOutline,
     settingsOutline,
     notificationsOutline,
@@ -30,15 +30,35 @@ import NotificacionesPage from '../pages/NotificacionesPage';
 import ProfilePage      from '../pages/ProfilePage';
 
 // Cada tab con su icono relleno (activo) y outline (inactivo).
+//
+// ── Orden e íconos, revisados ────────────────────────────────────────────
+//
+// Antes: Mapa, Mi Resumen, Mis Parcelas, Dashboard, Perfil — con Mi Resumen
+// llevando el ícono de gráfica de barras (`statsChart`) y el Dashboard de
+// administración uno de cuadrícula (`grid`), al revés de lo que cada uno
+// ES: el Dashboard de admin (AdminResumenPage.jsx) es el que está lleno de
+// gráficas —dona, barras, dispersión—, y Mi Resumen es un tablero de
+// MÉTRICAS propias (parcelas, hectáreas, kWp, inversión), no una lista de
+// categorías. Reportado tal cual: "los íconos no son los correctos para
+// representar cada sección".
+//
+// Orden nuevo, por flujo de trabajo: se traza en el MAPA, se administra en
+// MIS PARCELAS, se revisa el resultado en MI RESUMEN — "hacer" antes que
+// "revisar". Dashboard (solo admin) y Perfil se quedan al final, que es
+// donde ya estaban y donde tiene sentido lo que no es tarea del día a día.
+//
+// Solo esto: el orden del arreglo y el ícono de cada fila. La pastilla
+// (TabPill.jsx) y el resto del maquetado no se tocan — miden estos mismos
+// botones, sea cual sea su ORDEN, así que no hay nada que ajustar ahí.
 const TABS = [
-    { tab: 'map',       href: '/map',       label: 'Mapa',         on: map,        off: mapOutline },
-    { tab: 'miresumen', href: '/miresumen', label: 'Mi Resumen',   on: statsChart, off: statsChartOutline },
-    { tab: 'Parcelas',  href: '/Parcelas',  label: 'Mis Parcelas', on: leaf,       off: leafOutline },
+    { tab: 'map',       href: '/map',       label: 'Mapa',         on: map,         off: mapOutline },
+    { tab: 'Parcelas',  href: '/Parcelas',  label: 'Mis Parcelas', on: leaf,        off: leafOutline },
+    { tab: 'miresumen', href: '/miresumen', label: 'Mi Resumen',   on: speedometer, off: speedometerOutline },
     // `soloAdmin`: se oculta a quien no tiene permiso (invitado o rol sin
     // acceso). Una pestaña que siempre lleva a un cartel de "no puedes" es
     // peor que no tenerla.
-    { tab: 'admin',     href: '/admin',     label: 'Dashboard',    on: grid,       off: gridOutline, soloAdmin: true },
-    { tab: 'perfil',    href: '/perfil',    label: 'Mi perfil',    on: person,     off: personOutline },
+    { tab: 'admin',     href: '/admin',     label: 'Dashboard',    on: statsChart,  off: statsChartOutline, soloAdmin: true },
+    { tab: 'perfil',    href: '/perfil',    label: 'Mi perfil',    on: person,      off: personOutline },
 ];
 
 const esActivo = (pathname, href) => pathname.toLowerCase() === href.toLowerCase();
@@ -71,8 +91,15 @@ const DesktopRail = ({ pathname, tabs, onAvisos, pendientes }) => {
     const navTabs = tabs.filter((t) => t.tab !== 'perfil');
     const perfil = tabs.find((t) => t.tab === 'perfil');
 
+    // `lq-stagger`: los íconos entran uno tras otro, escala+opacidad, SIN el
+    // desenfoque de la entrada normal —se pidió expreso "sin entrar en lo
+    // que respecta a blur"—, así que `--fx-blur: 0` lo apaga aquí mismo
+    // (ver theme/desktop-nav.css). Solo corre una vez, al montar el raíl
+    // —esta lista no se vuelve a montar entre pantallas—, y solo en
+    // Material: en iOS estas clases se desactivan enteras desde
+    // ios-overlays.css (§11 del sistema de diseño, "Solo Material").
     return (
-        <div className="desktop-rail">
+        <div className="desktop-rail lq-stagger">
             {navTabs.map((t) => (
                 <RailItem key={t.tab} {...t} activo={esActivo(pathname, t.href)} />
             ))}
@@ -231,7 +258,12 @@ const MainTabs = () => {
                     </IonRouterOutlet>
 
                     {/* Tab bar inferior (móvil). Se oculta en escritorio vía CSS. */}
-                    <IonTabBar slot="bottom" className="mobile-tab-bar">
+                    {/* Mismo criterio que el raíl de escritorio: entrada
+                        escalonada de los botones, sin blur (ver
+                        theme/ios-tabbar.css / material.css para el
+                        `--fx-blur: 0` local). Solo Material — en iOS
+                        ios-overlays.css apaga estas clases. */}
+                    <IonTabBar slot="bottom" className="mobile-tab-bar lq-stagger">
                         {tabsVisibles.map(({ tab, href, label, on, off }) => {
                             const activo = esActivo(pathname, href);
                             return (

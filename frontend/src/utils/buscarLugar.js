@@ -76,15 +76,62 @@ function distanciaLevenshtein(a, b) {
 // Exportado además de usarse aquí: ProfilePage.jsx lo reutiliza para el
 // <IonSelect> de municipio (antes una lista fija de 6 nombres a mano) — es
 // el mismo catálogo completo, no hace falta pedirlo dos veces por separado.
+//
+// ── Por qué esto se congelaba en el primer uso, y a veces pedía refrescar ──
+//
+// Reportado tal cual: "la primera vez que abro la web... el buscador tarda
+// demasiado, parece que se congela... a veces hasta tengo que refrescar".
+// Dos bugs reales en la versión anterior, los dos en esta misma función:
+//
+//   1. El `fetch` no tenía LÍMITE DE TIEMPO. Si la primera petición —justo
+//      la más propensa a toparse con una conexión fría, un contenedor
+//      recién levantado, o una red móvil floja— tardaba más de la cuenta,
+//      el buscador se quedaba esperando sin ningún tope: eso ES el
+//      "congelado" reportado, no una impresión.
+//   2. Peor: `.catch(() => [])` no solo tapaba el error, GUARDABA el
+//      resultado vacío en `promesaMunicipios` PARA SIEMPRE — un solo fallo
+//      de red en la primera petición dejaba el buscador local sin
+//      municipios el resto de la sesión, sin ningún reintento posible.
+//      Cerrar y reabrir el MODAL no limpia esta variable (vive a nivel de
+//      módulo, no de componente) así que no debería haber arreglado nada
+//      por sí solo — lo que de verdad arreglaba las cosas era el tiempo que
+//      pasaba mientras tanto, dejando que la petición ORIGINAL (todavía en
+//      vuelo, nadie la cancelaba) terminara de resolver sola. Y cuando esa
+//      petición fallaba de plano, ya no quedaba nada que esperar: solo un
+//      refresco de página crea una `promesaMunicipios` nueva.
+//
+// Arreglado con las dos piezas de siempre para una petición de red que
+// puede colgarse: un timeout con AbortController, y NO cachear el fallo —
+// dejar `promesaMunicipios` en null para que el siguiente intento (la
+// próxima tecla, la próxima apertura del buscador) vuelva a intentarlo en
+// vez de quedarse con una lista vacía de por vida.
+const TIMEOUT_MUNICIPIOS_MS = 8000;
+
 let promesaMunicipios = null;
 export function municipios() {
     if (!promesaMunicipios) {
-        promesaMunicipios = fetch(`${GIS_BASE}/municipios`)
+        const controlador = new AbortController();
+        const timeout = setTimeout(() => controlador.abort(), TIMEOUT_MUNICIPIOS_MS);
+        promesaMunicipios = fetch(`${GIS_BASE}/municipios`, { signal: controlador.signal })
             .then((res) => (res.ok ? res.json() : []))
             .then((lista) => lista.map((m) => ({ ...m, _norm: normalizar(m.nombre) })))
-            .catch(() => []);
+            .catch(() => {
+                promesaMunicipios = null; // sin caché de fallo: el próximo intento vuelve a pedirlo
+                return [];
+            })
+            .finally(() => clearTimeout(timeout));
     }
     return promesaMunicipios;
+}
+
+// Precarga de buena fe: se llama al montar el mapa (MapPage.jsx), no
+// solo cuando se abre el buscador — así, si el primer intento va lento (el
+// caso que se está resolviendo aquí mismo), tiene toda la exploración del
+// mapa por delante para terminar en segundo plano, y para cuando el usuario
+// de verdad abre el buscador ya está resuelto. No bloquea nada: es la misma
+// promesa cacheada de arriba, el resultado se descarta si nadie lo usa.
+export function precargarMunicipios() {
+    municipios();
 }
 
 /**
@@ -191,9 +238,49 @@ async function buscarPhoton(query, signal) {
 // entrar. El modal de búsqueda (MapaBuscadorModal.jsx) es una pantalla
 // completa con espacio de sobra, no un cuadrito angosto — 10 es un default
 // razonable sin que se sienta abarrotado.
+// ── Pegar coordenadas directo ────────────────────────────────────────────
+//
+// El mismo dato que ya se puede copiar del readout del mapa ("Progreso /
+// 21.282055, -89.666559 / 10.0 m de dosel", ver MapView.jsx) tiene que poder
+// pegarse aquí y llevar a ese punto — sin eso, copiar una coordenada del
+// mapa para volver a ella no servía de nada, había que ir por Google Maps.
+//
+// Se exige la LÍNEA completa (`^...$` por línea, no en cualquier parte del
+// texto): así "calle 12, 34, Mérida" —una dirección real, dos números
+// separados por coma— NO se confunde con una coordenada. Pero si se pega el
+// bloque ENTERO del readout (tres líneas: nombre, coordenada, dosel), la
+// línea de en medio SÍ calza sola contra el patrón y las otras dos se
+// ignoran — no hace falta que el usuario recorte el texto a mano.
+const RE_LINEA_COORDENADA = /^(-?\d{1,3}(?:\.\d+)?)\s*[,;]\s*(-?\d{1,3}(?:\.\d+)?)$/;
+
+function comoCoordenada(texto) {
+    for (const linea of texto.split('\n')) {
+        const m = linea.trim().match(RE_LINEA_COORDENADA);
+        if (!m) continue;
+        const lat = parseFloat(m[1]);
+        const lng = parseFloat(m[2]);
+        if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+        return { lat, lng };
+    }
+    return null;
+}
+
 export async function buscarLugar(query, signal, limite = 10) {
     const texto = query.trim();
     if (texto.length < 2) return [];
+
+    // Coordenadas ganan sobre cualquier otra búsqueda: si el texto es (o
+    // contiene) un par lat,lng válido, es exactamente ahí donde se quiere
+    // ir — no tiene sentido además consultar municipios/Photon con eso.
+    const coordenada = comoCoordenada(texto);
+    if (coordenada) {
+        return [{
+            tipo: 'coordenadas',
+            nombre: `${coordenada.lat.toFixed(6)}, ${coordenada.lng.toFixed(6)}`,
+            lat: coordenada.lat,
+            lng: coordenada.lng,
+        }];
+    }
 
     const locales = await buscarMunicipios(texto, limite);
     if (locales.length >= limite) return locales;

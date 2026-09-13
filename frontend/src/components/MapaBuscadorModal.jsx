@@ -151,7 +151,7 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                         ref={searchbarRef}
                         value={texto}
                         onIonInput={(e) => setTexto(e.detail.value ?? '')}
-                        placeholder="Municipio, pueblo, comisaría..."
+                        placeholder="Municipio, pueblo, comisaría o coordenadas..."
                         debounce={0}
                     />
                 </IonToolbar>
@@ -188,8 +188,10 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                                     {r.nombre}
                                     {r.capital ? (
                                         <IonNote className="prefs-hint">Capital del estado</IonNote>
-                                    ) : r.tipo === 'municipio' && (
+                                    ) : r.tipo === 'municipio' ? (
                                         <IonNote className="prefs-hint">Municipio</IonNote>
+                                    ) : r.tipo === 'coordenadas' && (
+                                        <IonNote className="prefs-hint">Coordenadas</IonNote>
                                     )}
                                 </IonLabel>
                             </IonItem>
@@ -227,8 +229,10 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                                         utils/buscarLugar.js, único caso especial). */}
                                     {r.capital ? (
                                         <IonNote className="prefs-hint">Capital del estado</IonNote>
-                                    ) : r.tipo === 'municipio' && (
+                                    ) : r.tipo === 'municipio' ? (
                                         <IonNote className="prefs-hint">Municipio</IonNote>
+                                    ) : r.tipo === 'coordenadas' && (
+                                        <IonNote className="prefs-hint">Coordenadas</IonNote>
                                     )}
                                 </IonLabel>
                             </IonItem>

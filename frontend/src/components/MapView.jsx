@@ -6,8 +6,10 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './MapView.css';
 import { BASE_LAYERS } from './mapBaseLayers';
 import { fuentePmtilesLocal, fuentePmtilesCombo, fuentePmtilesRemota, registrarProtocoloCombo } from '../utils/relieveProtocol';
+import { fuenteCapaSegunConexion } from '../utils/relieveOffline';
 import {
     registrarSpritesRiego, quitarSpritesRiego,
+    CUADROS_POR_SEGUNDO,
 } from '../utils/spritesRiego';
 import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
 import { IonIcon, IonButton, IonSpinner } from '@ionic/react';
@@ -16,24 +18,53 @@ import {
     webglDisponible, webglSoloBasico, marcarSinWebgl, MOTIVO_SIN_MAPA,
 } from '../utils/webglDisponible';
 import './MapViewSinWebgl.css';
-import { edificiosUrl, callesUrl, aguaUrl, humedalUrl, oceanoUrl, rotulosUrl, poiUrl } from '../utils/relieveConfig';
+import { limitesMunicipalesUrl } from '../utils/relieveConfig';
 import { registrarProtocoloHibrido, HYBRID_DEM_TILES, ZOOM_DEM } from '../utils/relieveHybrid';
 import { registrarProtocoloDoselColor, doselColorTiles } from '../utils/dosel';
+import {
+    registrarProtocoloUsoSuelo, usoSueloTiles, resumenUsoSuelo,
+    ZOOM_MIN_USO_SUELO, ZOOM_MAX_USO_SUELO,
+} from '../utils/usoSuelo';
 import { registrarProtocoloFusion, RELIEVE_VEG_TILES } from '../utils/relieveVegetacion';
 import { obtenerEstiloDosel, onCambioEstiloDosel, esModoArboles3D, paletaDeEstilo } from '../utils/doselEstilo';
-import { CapaArboles3D } from '../utils/arbolesCapa3d';
-import { CapaTrazado3D } from '../utils/trazadoCapa3d';
-import { CapaLluvia3D } from '../utils/lluviaCapa3d';
+// Las tres capas 3D no se construyen aquí a mano: las da `utils/motor3d.js`.
+// Desde aquí las tres se piden y se sueltan igual.
+import {
+    crearCapaArboles, crearCapaLluvia, crearCapaInfra,
+    crearCapaTrazado, quitarCapaTrazado,
+} from '../utils/motor3d';
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, onCambioLluviaActiva } from '../utils/lluviaEstilo';
 import { obtenerLluviaModo, onCambioLluviaModo } from '../utils/lluviaModo';
 import LluviaOverlay from './LluviaOverlay';
-import { puntosArbolesEnVista, ZOOM_MINIMO_ARBOLES } from '../utils/arbolesDatos';
+import {
+    puntosArbolesEnVista, mascaraPendiente, registrarMovimiento, resumenMemoriaArboles,
+} from '../utils/arbolesDatos';
+import {
+    ZOOM_DESVANECE_ARBOLES, PITCH_SIN_VOLUMEN, PITCH_VOLUMEN_PLENO,
+} from '../data/arbolesAjustes';
+import { iconoDeCultivo } from '../utils/cultivos';
+import {
+    preferenciasMapa, guardarPreferenciaMapa, onCambioPreferenciasMapa,
+    motivoDoselApagado,
+} from '../utils/preferenciasMapa';
+import {
+    UMBRAL_ZOOM_GOTEROS, TAMANO_ICONO_GOTEROS_LEJOS, ESPACIADO_GOTEROS_CERCA, TAMANO_ICONO_GOTEROS_CERCA,
+    UMBRAL_ZOOM_ASPERSORES, TAMANO_ICONO_ASPERSORES_LEJOS, TAMANO_ICONO_ASPERSORES_CERCA,
+    TAMANO_ICONO_EQUIPO, TAMANO_ICONO_MECATE,
+} from '../data/riegoAjustes';
 import { registrarIconoMecate, quitarIconosMecate } from '../utils/iconosMecate';
 import { obtenerRasterCapa, onCambioRasterCapa } from '../utils/rasterCapaEstilo';
 import { calidadEfectiva, onCambioCalidadVisual } from '../utils/calidadVisual';
-import { registrarProtocoloRasterColor, rasterColorTiles } from '../utils/rasterCapaColor';
+import { registrarProtocoloRasterColor, rasterColorTiles, muestraGrilla } from '../utils/rasterCapaColor';
+import { obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
+import { colorEnRampa } from '../utils/rasterColorRampas';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
-import { CLASE_A_ICONO_POI, CLASES_CON_ICONO_POI, GRUPOS_CON_ICONO, registrarIconosPoi, manejarIconoPoiFaltante } from '../utils/poiIconos';
+import {
+    CLASE_A_ICONO_POI, CLASES_CON_ICONO_POI, GRUPOS_CON_ICONO, registrarIconosPoi, manejarIconoPoiFaltante,
+    CLASE_A_ICONO_HISTORICO, CLASES_CON_ICONO_HISTORICO, registrarIconosHistoricos, manejarIconoHistoricoFaltante,
+    CLASE_A_ICONO_INFRAESTRUCTURA, CLASES_CON_ICONO_INFRAESTRUCTURA,
+    registrarIconosInfraestructura, manejarIconoInfraestructuraFaltante,
+} from '../utils/poiIconos';
 import { celdasDeVista, celdaCargada, cargarCelda, negociosAcumulados, enEspera } from '../utils/denueDatos';
 import { esArmazonAncho, onCambioArmazon } from '../utils/armazon';
 import { ENTORNO } from '../utils/entorno';
@@ -42,61 +73,24 @@ import { mapaVivo } from '../utils/mapaVivo';
 import { estadoDelPool } from '../utils/arbolesWorkerPool';
 import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 import { distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng } from '../utils/mecates';
+import { resumenCapacidad } from '../utils/capacidadDispositivo';
 
 registrarProtocoloHibrido();
 registrarProtocoloDoselColor();
+registrarProtocoloUsoSuelo();
 registrarProtocoloCombo();
 registrarProtocoloFusion();
 registrarProtocoloRasterColor();
 
-// Exageración vertical: Yucatán es casi plano (planicie kárstica), así que
-// sin exagerar el relieve real (sur, colinas Puuc) no se percibiría. Estuvo
-// en 1.75 (subido a petición, para que el terreno se leyera más) pero se
-// pasaba de la raya hacia el look "plástico"/deformado, con laderas que no
-// existen — reportado, pedido bajarlo. 1.3 sigue notándose (el objetivo
-// original) sin caer en esa deformación. La elevación del readout se
-// consulta SIN exageración, así que este número es solo visual y nunca
-// contamina el dato que ve el usuario.
-const TERRAIN_EXAGGERATION = 1.3;
-
-// ── Exageración según el zoom (opcional) ─────────────────────────────────
-//
-// Yucatán es casi plano salvo el sur (colinas Puuc): al alejar la cámara
-// para ver la región entera, la exageración fija de arriba apenas se nota
-// frente a la escala del encuadre. Al acercarse a una parcela, esa MISMA
-// exageración deforma el terreno bajo la rejilla de mecates —que sí es
-// una medida real y exacta—, y cuanto más cerca, más se nota el desajuste.
-// Pedido explícito: más exageración alejado, a escala real (1×) acercado.
-//
-// ── Por qué son ESCALONES y no una rampa continua ────────────────────────
-// `map.setTerrain()` vuelve a teselar la malla del relieve cada vez que se
-// llama —no es gratis—, y todo lo que se apoya sobre el terreno con
-// `{ exaggerated: true }` (el trazo 3D, los árboles, la lluvia) necesita
-// reconsultar su altura y reposicionarse cuando este número cambia.
-// Ligarlo a CADA fotograma de un pellizco de zoom sería redibujar todo eso
-// muchas veces por segundo —en una GPU débil (el mismo entorno donde ya se
-// vio perderse el contexto WebGL) es precisamente el tipo de carga que lo
-// dispara—, así que el número se recalcula SOLO al SOLTAR el gesto
-// (`zoomend`, nunca en `zoom`) y en pocos tramos fijos, no en una curva.
-// Mismo criterio que ya usa el resto del mapa para todo lo que es caro de
-// repetir (`moveend` para guardar la vista, `sourcedata` con espera para
-// el dosel): recalcular en el punto de control, nunca por fotograma.
-//
-// `EXAGERACION_DINAMICA` en `false` apaga esto entero y deja
-// `TERRAIN_EXAGGERATION` fijo, como estaba antes — el respaldo pedido "por
-// si deja de gustar", un solo booleano que tocar aquí, sin buscar en el
-// resto del archivo.
-const EXAGERACION_DINAMICA = true;
-const TRAMOS_EXAGERACION = [
-    { hastaZoom: 12, exaggeration: 2.0 }, // vista regional/estatal: realzado
-    { hastaZoom: 16, exaggeration: 1.6 }, // el valor de siempre
-    { hastaZoom: Infinity, exaggeration: 1.0 }, // sobre una parcela: a escala real
-];
-const exageracionParaZoom = (zoom) => {
-    if (!EXAGERACION_DINAMICA) return TERRAIN_EXAGGERATION;
-    return (TRAMOS_EXAGERACION.find((t) => zoom < t.hastaZoom) ?? {}).exaggeration
-        ?? TERRAIN_EXAGGERATION;
-};
+// El relieve 3D real (`map.setTerrain()`, el mesh que de verdad inclina el
+// terreno) está DESACTIVADO en todas partes — pedido explícito. La
+// exageración vertical (`TERRAIN_EXAGGERATION`/`EXAGERACION_DINAMICA`/
+// `TRAMOS_EXAGERACION`/`exageracionParaZoom`, lo que vivía aquí) solo tenía
+// sentido para ese mesh, así que se quitó entero con él. Lo que da la
+// impresión de relieve ahora es solo el `hillshade` (sombra/luz según la
+// pendiente del DEM, una capa de PINTADO — ver 'hillshade' más abajo), que
+// no tiene "exageración vertical" que ajustar porque no hay ninguna
+// geometría que inclinar.
 
 // Referencia ESTABLE (módulo, no un literal en cada render): el div que
 // lleva `containerRef` monta el mapa real de MapLibre — si este objeto
@@ -158,6 +152,14 @@ const mapColors = () => ({
     // claras), pero un tono aparte para no confundirse con el marcador de
     // "aquí estoy" del propio usuario.
     ciudadPoi: token('--map-ciudad-poi', '#b5502f'),
+    ciudadHistorico: token('--map-ciudad-historico', '#3a6b64'),
+    ciudadInfraestructura: token('--map-ciudad-infraestructura', '#5b6b73'),
+    // Límite municipal — violeta apagado, sin relación con ningún otro tono
+    // del mapa (ni el azul del trazo, ni los pardos/verdes de Ciudad 3D, ni
+    // el terracota del marcador/POI): es una línea ADMINISTRATIVA, no
+    // geografía física, y por eso no comparte familia con nada que sí lo
+    // sea. Ver la nota junto a las capas 'municipios-limite*'.
+    limiteMunicipal: token('--map-limite-municipal', '#6f5a80'),
 });
 
 // ── Calidad visual: cielo, niebla y sombreado ───────────────────────────────
@@ -376,9 +378,50 @@ function aplicarPoiOsm(map, visible) {
 const CAPAS_CIUDAD3D = [
     'ciudad3d-fondo', 'ciudad3d-oceano', 'ciudad3d-humedal-wc',
     'ciudad3d-humedal-osm', 'ciudad3d-agua',
+    'ciudad3d-calles-tunel',
     'ciudad3d-calles-filo', 'ciudad3d-calles',
-    'ciudad3d-edificios', 'ciudad3d-rotulos',
+    'ciudad3d-puentes-volumen',
+    'ciudad3d-edificios-huella', 'ciudad3d-edificios', 'ciudad3d-rotulos',
+    'ciudad3d-historicos-huella', 'ciudad3d-historicos-volumen', 'ciudad3d-historicos-iconos', 'ciudad3d-historicos-rotulos',
+    'ciudad3d-infraestructura-iconos', 'ciudad3d-infraestructura-rotulos',
 ];
+
+// ── Puentes y túneles ───────────────────────────────────────────────────────
+//
+// El dato YA venía en el PMTiles propio de calles y nadie lo leía:
+// `backend/scripts/osm_calles.py` reenvía los tags de OSM en crudo, así que
+// `bridge`, `tunnel` y `layer` están en el archivo que ya sirve producción
+// (comprobado con `pmtiles show --metadata` sobre 31_calles.pmtiles). No hace
+// falta volver a consultar Overpass ni re-tilear nada para calles/túneles.
+//
+// El túnel es un signo cartográfico (línea punteada a ras de suelo, ver
+// 'ciudad3d-calles-tunel' abajo) — lo que hay que comunicar ahí es "va
+// oculto", no una altura. El puente es otra historia: pedido explícito
+// "quiero ver literalmente el puente 3D", así que ese SÍ es volumen real,
+// con su propia consulta y su propia geometría — ver 'ciudad3d-puentes-
+// volumen' más abajo y backend/scripts/osm_calles.py::construir_puentes3d.
+//
+// OSM etiqueta `bridge`/`tunnel` solo cuando el tramo LO ES; el `!= 'no'`
+// cubre el caso raro del que sí escribe el negativo explícito.
+const esTunel = ['all', ['has', 'tunnel'], ['!=', ['get', 'tunnel'], 'no']];
+const aRasDeSuelo = ['all',
+    ['any', ['!', ['has', 'bridge']], ['==', ['get', 'bridge'], 'no']],
+    ['any', ['!', ['has', 'tunnel']], ['==', ['get', 'tunnel'], 'no']],
+];
+
+// El ancho de vía, en un solo sitio: lo comparten la calle a ras de suelo y el
+// puente, que es la MISMA carretera y tiene que medir igual. Estaba escrito dos
+// veces (calle y filo) con los mismos números; con el puente serían cuatro
+// copias del mismo dato, y la primera que se olvidara de actualizar dejaría el
+// puente más flaco que su propia carretera justo en el empalme.
+const anchoVia = (base, ancha) => [
+    'interpolate', ['exponential', 2], ['zoom'],
+    12, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], ancha[0], base[0]],
+    16, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], ancha[1], base[1]],
+    20, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], ancha[2], base[2]],
+];
+const ANCHO_CALLE = anchoVia([0.5, 2.5, 40], [1.2, 6, 96]);
+const ANCHO_FILO = anchoVia([1.3, 4.5, 44], [2.0, 8.5, 100]);
 
 // Fuente de EDIFICIOS de 'ciudad3d' (calles/agua/rótulos/poi ya no dependen
 // de esto — desde que se reemplazó OpenFreeMap por PMTiles propio, ver el
@@ -446,6 +489,35 @@ const ICONO_DENUE_EXPR = [
     'poi-servicios',
 ];
 
+// Zonas arqueológicas, ruinas y monumentos — ver 'ciudad3d-historicos' más
+// abajo y utils/poiIconos.js::GRUPOS_HISTORICOS. Mismo patrón que
+// CLASES_POI/ICONO_POI_EXPR de arriba: la lista y el `match` salen del
+// mismo mapeo, no de una copia propia aquí.
+const CLASES_HISTORICOS = CLASES_CON_ICONO_HISTORICO;
+// Ninguna se extruye como volumen — pedido explícito: "solo deja puentes,
+// lo demás pura insignia". Los puentes tienen su PROPIA capa de volumen
+// real ('ciudad3d-puentes-volumen', más abajo), con su propia geometría
+// medida — no salen de aquí. Toda zona arqueológica/ruina/castillo/
+// monumento/puerta se queda solo con su ícono + rótulo.
+const CLASES_HISTORICOS_CON_VOLUMEN = [];
+const ICONO_HISTORICO_EXPR = [
+    'match',
+    ['get', 'class'],
+    ...Object.entries(CLASE_A_ICONO_HISTORICO).flat(),
+    'historico-ruinas', // fallback — no debería alcanzarse: el filtro ya deja pasar solo clases con ícono
+];
+
+// Infraestructura vertical (torres de agua, silos, tanques, antenas) — ver
+// 'ciudad3d-infraestructura' más abajo y utils/poiIconos.js::
+// GRUPOS_INFRAESTRUCTURA. Mismo patrón que los dos bloques de arriba.
+const CLASES_INFRAESTRUCTURA = CLASES_CON_ICONO_INFRAESTRUCTURA;
+const ICONO_INFRAESTRUCTURA_EXPR = [
+    'match',
+    ['get', 'class'],
+    ...Object.entries(CLASE_A_ICONO_INFRAESTRUCTURA).flat(),
+    'infraestructura-almacenamiento', // fallback — no debería alcanzarse
+];
+
 // Relieve real fusionado con altura de dosel (utils/relieveVegetacion.js) —
 // el terreno desnudo (arriba) más los bultos de vegetación, ya integrados
 // en la MISMA malla 3D que dibuja MapLibre (no una capa aparte). Solo tiene
@@ -484,7 +556,10 @@ const RASTER_CAPA_APAGADA = { activo: false, dimension: 'aptitud', opacidad: 0 }
 //   · 'topo'     → OpenTopoMap (curvas de nivel + altitudes), keyless
 //   · 'ciudad3d' → vectorial (OpenFreeMap), edificios extruidos por altura real
 // Más (opcional) DEM para el relieve 3D y el hillshade.
-const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves = [], mostrarDosel = false, estiloDosel = 'natural', rasterCapa = obtenerRasterCapa()) => {
+const buildStyle = (
+    withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves = [], mostrarDosel = false,
+    estiloDosel = 'natural', rasterCapa = obtenerRasterCapa(), usarLocalCiudad3D = false,
+) => {
     const vis = (layer) => (baseLayer === layer ? 'visible' : 'none');
     const colors = mapColors();
     return {
@@ -536,6 +611,18 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             // el color se ve de lejos aunque el relieve no. Ver la nota de esa
             // constante.
             dosel: { type: 'raster', tiles: doselColorTiles(paletaDeEstilo(estiloDosel)), tileSize: 256, ...RANGO_DOSEL_COLOR },
+            // Uso de suelo (ESA WorldCover 10 m). El `minzoom`/`maxzoom` son
+            // los REALES del archivo (`--zoom 6..14` en uso_suelo.py) y se
+            // declaran a propósito: sin ellos MapLibre sobrezooma y pide
+            // teselas por encima de z14 que el protocolo solo puede contestar
+            // con un PNG transparente — trabajo y peticiones para nada.
+            usosuelo: {
+                type: 'raster',
+                tiles: usoSueloTiles(),
+                tileSize: 256,
+                minzoom: ZOOM_MIN_USO_SUELO,
+                maxzoom: ZOOM_MAX_USO_SUELO,
+            },
             // Tinte de color de la capa de datos GIS (irradiación/
             // precipitación/ET0/evaporación/nivel freático/aptitud) — 2D
             // plana, no toca el terreno (ver utils/rasterCapaColor.js).
@@ -555,26 +642,39 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             // propio para eso en esta primera pasada (haría falta otra
             // consulta a Overpass, natural=wood/scrub + landuse=farmland,
             // etc.); el fondo llano (`ciudad3d-fondo`) se queda como base.
-            'ciudad3d-calles': { type: 'vector', url: fuentePmtilesRemota(callesUrl()) },
-            'ciudad3d-agua': { type: 'vector', url: fuentePmtilesRemota(aguaUrl()) },
+            // `fuenteCapaSegunConexion`: local (pmtiles://estado/<capa>) si
+            // no hay red (o "Usar solo lo descargado") Y ya se bajó el
+            // paquete de Ciudad 3D — ver utils/relieveOffline.js. Remota de
+            // siempre en cualquier otro caso, IDÉNTICO a como era antes.
+            'ciudad3d-calles': { type: 'vector', url: fuenteCapaSegunConexion('calles', usarLocalCiudad3D) },
+            // Losas de puente en 3D — ver backend/scripts/osm_calles.py::
+            // construir_puentes3d y 'ciudad3d-puentes-volumen' más abajo.
+            'ciudad3d-puentes3d-fuente': { type: 'vector', url: fuenteCapaSegunConexion('puentes3d', usarLocalCiudad3D) },
+            'ciudad3d-agua': { type: 'vector', url: fuenteCapaSegunConexion('agua', usarLocalCiudad3D) },
             // Humedales de ESA WorldCover, fuente APARTE de `agua` porque no
             // salen de OSM: OSM no tiene mapeada la ciénaga de la costa
             // norte (comprobado contra los tiles de openstreetmap.org, ahí
             // también sale vacía). Ver backend/scripts/humedal_worldcover.py.
-            'ciudad3d-humedal': { type: 'vector', url: fuentePmtilesRemota(humedalUrl()) },
+            'ciudad3d-humedal': { type: 'vector', url: fuenteCapaSegunConexion('humedal', usarLocalCiudad3D) },
             // Mar abierto, fuente aparte del agua interior: llega solo a z10
             // (relleno plano de un área enorme — a z15 serían cientos de
             // miles de teselas idénticas). MapLibre reescala la tesela del
             // maxzoom al acercarse, así que el color liso se ve igual.
-            'ciudad3d-oceano': { type: 'vector', url: fuentePmtilesRemota(oceanoUrl()) },
-            'ciudad3d-rotulos-fuente': { type: 'vector', url: fuentePmtilesRemota(rotulosUrl()) },
-            'ciudad3d-poi-fuente': { type: 'vector', url: fuentePmtilesRemota(poiUrl()) },
+            'ciudad3d-oceano': { type: 'vector', url: fuenteCapaSegunConexion('oceano', usarLocalCiudad3D) },
+            'ciudad3d-rotulos-fuente': { type: 'vector', url: fuenteCapaSegunConexion('rotulos', usarLocalCiudad3D) },
+            'ciudad3d-poi-fuente': { type: 'vector', url: fuenteCapaSegunConexion('poi', usarLocalCiudad3D) },
+            // Zonas arqueológicas, ruinas y monumentos — ver
+            // backend/scripts/osm_calles.py::CAPAS['historicos'].
+            'ciudad3d-historicos-fuente': { type: 'vector', url: fuenteCapaSegunConexion('historicos', usarLocalCiudad3D) },
+            // Torres de agua, silos, tanques, antenas — ver
+            // backend/scripts/infraestructura_overture.py.
+            'ciudad3d-infraestructura-fuente': { type: 'vector', url: fuenteCapaSegunConexion('infraestructura', usarLocalCiudad3D) },
             // Edificios alternativos (Overture, auto-hospedado) — ver
             // FUENTE_EDIFICIOS más arriba. Se declara SIEMPRE (no solo
             // cuando está activa esa rama): así cambiar la constante y
             // recargar basta, sin tener que reconstruir el estilo desde
             // cero por faltar la fuente.
-            'ciudad3d-edificios-overture': { type: 'vector', url: fuentePmtilesRemota(edificiosUrl()) },
+            'ciudad3d-edificios-overture': { type: 'vector', url: fuenteCapaSegunConexion('edificios', usarLocalCiudad3D) },
             // Negocios reales de DENUE/INEGI — complemento a los POI de OSM
             // de arriba (utils/denueDatos.js explica el porqué completo).
             // Arranca vacía a propósito: no hay bounds fijos que pedirle de
@@ -582,6 +682,13 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             // así que el efecto de más abajo la llena tras el primer
             // 'moveend' — mismo patrón que el remuestreo de árboles.
             'denue-poi': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+            // Límites municipales (Marco Geoestadístico 2020 de INEGI, ya
+            // cargado también en gis.municipio.geom — ver
+            // backend/scripts/cargar_limites_municipales.py y su hermana
+            // generar_limites_pmtiles.py, que arma este mismo archivo para
+            // el mapa). Pedido explícito: "límites geográficos en ver
+            // mapa" — es del mapa base, no de ninguna parcela en concreto.
+            'municipios': { type: 'vector', url: fuentePmtilesRemota(limitesMunicipalesUrl()) },
         },
         layers: [
             // ── Capas de CONSULTA: invisibles, pero siempre presentes ───────
@@ -749,19 +856,43 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             // El ancho es el de la calle más un par de píxeles, no un
             // porcentaje: un contorno se lee por su grosor EN PANTALLA, y a
             // z20 un 10 % de una calle de 96 px sería una banda absurda.
+            // Túneles: PRIMERO de las tres capas de vía, o sea el más abajo.
+            //
+            // Punteado y a media tinta, sin filo propio. Un túnel no compite
+            // por la superficie —está por debajo de ella—, así que dibujarlo
+            // con el mismo trazo macizo que una calle era decir lo contrario
+            // de lo que pasa: en el periférico de Mérida y en los pasos bajo
+            // vía quedaban dos calles cruzándose a nivel.
+            //
+            // El guion es fijo en píxeles y no en metros a propósito: es un
+            // signo cartográfico ("aquí no ves la vía"), no una medida del
+            // terreno, y tiene que leerse igual de cerca que de lejos.
+            {
+                id: 'ciudad3d-calles-tunel',
+                type: 'line',
+                source: 'ciudad3d-calles',
+                'source-layer': 'calles',
+                filter: esTunel,
+                paint: {
+                    'line-color': colors.ciudadCalleFilo,
+                    'line-width': ANCHO_CALLE,
+                    'line-opacity': 0.45,
+                    'line-dasharray': [2, 2],
+                },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'butt', 'line-join': 'round' },
+            },
             {
                 id: 'ciudad3d-calles-filo',
                 type: 'line',
                 source: 'ciudad3d-calles',
                 'source-layer': 'calles',
+                // Solo lo que va a ras de suelo: puentes y túneles tienen sus
+                // propias capas, ver la nota junto a `esTunel` (arriba) y a
+                // 'ciudad3d-puentes-volumen' (abajo).
+                filter: aRasDeSuelo,
                 paint: {
                     'line-color': colors.ciudadCalleFilo,
-                    'line-width': [
-                        'interpolate', ['exponential', 2], ['zoom'],
-                        12, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 2.0, 1.3],
-                        16, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 8.5, 4.5],
-                        20, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 100, 44],
-                    ],
+                    'line-width': ANCHO_FILO,
                     // Translúcido: a plena tinta el pardo compite con los
                     // rótulos y con los edificios altos, que son del mismo
                     // color. Al 55 % marca el borde sin volverse otro trazo.
@@ -801,14 +932,10 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                 // Entre z12 y z16 la curva va por debajo de la recta anterior,
                 // y está bien: de lejos una calle a su anchura real sería
                 // invisible, y ahí manda que se vea, no que mida.
+                filter: aRasDeSuelo,
                 paint: {
                     'line-color': colors.ciudadCalle,
-                    'line-width': [
-                        'interpolate', ['exponential', 2], ['zoom'],
-                        12, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 1.2, 0.5],
-                        16, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 6, 2.5],
-                        20, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], 96, 40],
-                    ],
+                    'line-width': ANCHO_CALLE,
                 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'round', 'line-join': 'round' },
             },
@@ -819,6 +946,40 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             // Sin esto el mapa se queda sin la referencia más básica para
             // ubicarse en un pueblo, y había que acercarse hasta z14 —
             // donde recién aparecen los POI— para reconocer dónde estás.
+            // ── Sondas: cargan la geometría sin dibujarla ────────────────
+            //
+            // El motor de vegetación 3D lee calles y edificios con
+            // `querySourceFeatures` para no sembrar árboles sobre el asfalto
+            // ni sobre una nave industrial (utils/mascaraUrbana.js). Pero
+            // MapLibre solo descarga teselas de una fuente si HAY alguna capa
+            // visible que la use, y todas las capas `ciudad3d-*` se ocultan
+            // cuando el mapa base no es Ciudad 3D. Resultado medido en vivo:
+            // `[perf][mascara] vias=0 edificios=0 hayVector=false`, o sea la
+            // máscara vacía y árboles encima de la carretera.
+            //
+            // Estas dos capas existen SOLO para que la fuente se descargue.
+            // Están visibles (si no, no cargarían) pero su filtro no puede
+            // cumplirse nunca, así que no pintan un solo pixel: el filtro se
+            // evalúa al dibujar y al consultar, no al decidir qué teselas
+            // bajar. Cuesta cero fill rate y no interfiere con ningún estilo.
+            {
+                id: 'sonda-calles-para-arboles',
+                type: 'line',
+                source: 'ciudad3d-calles',
+                'source-layer': 'calles',
+                minzoom: 12,
+                filter: ['==', ['get', '__sonda_nunca'], 1],
+                paint: { 'line-opacity': 0 },
+            },
+            {
+                id: 'sonda-edificios-para-arboles',
+                type: 'fill',
+                source: FUENTE_EDIFICIOS === 'overture' ? 'ciudad3d-edificios-overture' : 'ciudad3d',
+                'source-layer': FUENTE_EDIFICIOS === 'overture' ? 'edificios' : 'building',
+                minzoom: 12,
+                filter: ['==', ['get', '__sonda_nunca'], 1],
+                paint: { 'fill-opacity': 0 },
+            },
             {
                 id: 'ciudad3d-calles-rotulos',
                 type: 'symbol',
@@ -849,6 +1010,35 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                     'text-halo-color': colors.ciudadFondo,
                     'text-halo-width': 1.4,
                 },
+            },
+            // Puentes: LOSA 3D de verdad, no un truco de línea.
+            //
+            // Segunda vuelta de esto — la primera versión era la MISMA
+            // carretera pintada dos veces (una a ras, otra encima con más
+            // prioridad de dibujo), sin geometría propia: simulaba "pasa
+            // por arriba" con el ORDEN de pintado, pero seguía siendo un
+            // plano a 0 m de altura. Pedido explícito: "yo quiero ver
+            // literalmente el puente 3D". Ahora el dato SÍ es volumen real
+            // (backend/scripts/osm_calles.py::construir_puentes3d — la
+            // línea de OSM ensanchada al ancho real de la vía con
+            // OGR/GEOS, reproyectada a metros; `base`/`altura` en metros,
+            // salidos de `layer` × 5 m entre niveles).
+            {
+                id: 'ciudad3d-puentes-volumen',
+                type: 'fill-extrusion',
+                source: 'ciudad3d-puentes3d-fuente',
+                'source-layer': 'puentes3d',
+                minzoom: 13,
+                paint: {
+                    'fill-extrusion-base': ['get', 'base'],
+                    'fill-extrusion-height': ['get', 'altura'],
+                    // Mismo color que la calle a ras de suelo: es la MISMA
+                    // vía, solo que levantada — no un tipo de estructura
+                    // distinto que amerite su propia paleta.
+                    'fill-extrusion-color': colors.ciudadCalle,
+                    'fill-extrusion-opacity': 0.95,
+                },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
             },
             ...(withTerrain
                 ? [{
@@ -882,6 +1072,23 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             // árboles se veían como cerros de roca gris (bug reportado); su
             // propio sombreado de copa (utils/dosel.js) quedaba tapado.
             // Debajo del hillshade solo debe quedar el suelo.
+            // Uso de suelo ENTRE el hillshade y el dosel, a propósito: el
+            // dosel debe pintar ENCIMA, y su clase 10 (Tree cover) va en
+            // `color: null` justo para dejarle ese hueco sin dos tintes
+            // peleándose por el mismo píxel (ver CLASES_USO_SUELO en
+            // utils/usoSuelo.js).
+            //
+            // Responde a lo mismo que el tinte del dosel y con el mismo
+            // interruptor: el dato contesta "qué hay en el suelo" donde el
+            // dosel solo sabe "cuánto mide", así que un pastizal —una quinta
+            // parte de la ventana medida en Sierra Papacal— dejaba de leerse
+            // como "aquí faltan datos" y pasa a leerse como potrero.
+            {
+                id: 'usosuelo',
+                type: 'raster',
+                source: 'usosuelo',
+                layout: { visibility: mostrarDosel ? 'visible' : 'none' },
+            },
             {
                 id: 'dosel',
                 type: 'raster',
@@ -916,6 +1123,38 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
             //                  respaldo si el campo falta del todo.
             // Da la variación real pedida, nunca una altura pareja inventada
             // salvo como último recurso sin ningún dato.
+            // ── La HUELLA plana, debajo del volumen ─────────────────────
+            //
+            // Mirando en picado el edificio se aplasta hasta altura cero, y
+            // una extrusión de altura cero no dibuja NADA: el sitio quedaba
+            // vacío y la transición no se veía por ningún lado. Reportado
+            // tal cual: "si lo hace, es tan rápido que no se ve".
+            //
+            // Esta capa es el nivel de detalle bajo: la planta del edificio
+            // pintada en el suelo, del mismo tono. Es lo que se ve desde
+            // arriba —que es exactamente lo que se ve de un edificio real
+            // desde un avión— y de ella BROTA el volumen al inclinar, en vez
+            // de aparecer de la nada.
+            //
+            // Debajo de la extrusión en el orden de capas: cuando el
+            // edificio está levantado, su propio cuerpo la tapa y no se
+            // nota; cuando está aplastado, es lo único que queda.
+            {
+                id: 'ciudad3d-edificios-huella',
+                type: 'fill',
+                source: FUENTE_EDIFICIOS === 'overture' ? 'ciudad3d-edificios-overture' : 'ciudad3d',
+                'source-layer': FUENTE_EDIFICIOS === 'overture' ? 'edificios' : 'building',
+                minzoom: FUENTE_EDIFICIOS === 'overture' ? 12 : 13,
+                paint: {
+                    // El tono BAJO de la misma rampa: es la planta, no una
+                    // torre. Usar la rampa entera aquí pintaría de taupe
+                    // oscuro la huella de un rascacielos, que en plano se
+                    // leería como una mancha sin motivo.
+                    'fill-color': colors.ciudadEdificioBajo,
+                    'fill-opacity': 0.85,
+                },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
+            },
             {
                 id: 'ciudad3d-edificios',
                 type: 'fill-extrusion',
@@ -1081,6 +1320,161 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                     'text-halo-width': 1.2,
                 },
             },
+            // Zonas arqueológicas, ruinas y monumentos — ver
+            // backend/scripts/osm_calles.py::CAPAS['historicos'] y la nota
+            // junto a GRUPOS_HISTORICOS en utils/poiIconos.js.
+            //
+            // `minzoom` más bajo que los negocios (9, no 12.5): son 209 en
+            // toda la península —no cientos por pueblo— así que no hay
+            // amontonamiento que evitar, y al contrario, es justo el tipo de
+            // referencia que interesa ver de LEJOS antes de acercarse (una
+            // zona arqueológica orienta a escala regional, un abarrote no).
+            //
+            // ── Volumen real, no solo insignia ──────────────────────────
+            //
+            // Pedido explícito: "infraestructura 3D... que la ciudad se
+            // vea más viva, no solo edificones". El dato YA es polígono
+            // (backend/scripts/osm_calles.py::normalizar_historicos_a_
+            // poligono — un octágono pequeño alrededor del punto, radio y
+            // altura por clase, OSM no trae ninguna de las dos), así que se
+            // extruye igual que 'ciudad3d-edificios': un pedazo de volumen
+            // de verdad en la escena, no un pin plano flotando encima.
+            // La huella, plana, DEBAJO del volumen — mismo par de capas que
+            // ya usan los edificios ('ciudad3d-edificios-huella' +
+            // 'ciudad3d-edificios') y por el mismo motivo: sin ella, un
+            // volumen aislado se ve flotando sobre el suelo en vez de
+            // apoyado en él. Reportado con capturas: "no están correctamente
+            // integrados, sigue saliendo como este cilindro".
+            {
+                id: 'ciudad3d-historicos-huella',
+                type: 'fill',
+                source: 'ciudad3d-historicos-fuente',
+                'source-layer': 'historicos',
+                minzoom: 12,
+                filter: ['in', ['get', 'class'], ['literal', CLASES_HISTORICOS_CON_VOLUMEN]],
+                paint: { 'fill-color': colors.ciudadEdificioBajo, 'fill-opacity': 0.85 },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
+            },
+            {
+                id: 'ciudad3d-historicos-volumen',
+                type: 'fill-extrusion',
+                source: 'ciudad3d-historicos-fuente',
+                'source-layer': 'historicos',
+                minzoom: 12,
+                filter: ['in', ['get', 'class'], ['literal', CLASES_HISTORICOS_CON_VOLUMEN]],
+                paint: {
+                    'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'],
+                        12, 0,
+                        13, ['match', ['get', 'class'],
+                            'archaeological_site', 3, 'ruins', 3,
+                            'castle', 9,
+                            3]],
+                    // El mismo tono de piedra que un edificio bajo
+                    // ('ciudad3d-edificios', el extremo claro de su rampa) —
+                    // no el teal/acero de la insignia. El color de
+                    // IDENTIFICACIÓN va en el ícono y el rótulo (ver más
+                    // abajo); el volumen tiene que leerse como parte del
+                    // mismo material de la ciudad, no como un objeto ajeno
+                    // de un color que no existe en ningún otro lado del
+                    // mapa — que es justo lo reportado ("no está integrado").
+                    'fill-extrusion-color': colors.ciudadEdificioBajo,
+                    'fill-extrusion-opacity': 0.92,
+                },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
+            },
+            {
+                id: 'ciudad3d-historicos-iconos',
+                type: 'symbol',
+                source: 'ciudad3d-historicos-fuente',
+                'source-layer': 'historicos',
+                minzoom: 9,
+                filter: ['in', ['get', 'class'], ['literal', CLASES_HISTORICOS]],
+                layout: {
+                    visibility: vis(BASE_LAYERS.CIUDAD3D),
+                    'icon-image': ICONO_HISTORICO_EXPR,
+                    'icon-size': ['interpolate', ['linear'], ['zoom'], 9, 0.14, 14, 0.24],
+                    // Mismo criterio que 'ciudad3d-poi-iconos': SIN
+                    // allow-overlap, para que el sistema de colisión de
+                    // MapLibre (no un `circle` aparte, ver la nota grande de
+                    // utils/poiIconos.js) decida solo qué insignia mostrar.
+                },
+            },
+            {
+                id: 'ciudad3d-historicos-rotulos',
+                type: 'symbol',
+                source: 'ciudad3d-historicos-fuente',
+                'source-layer': 'historicos',
+                minzoom: 10,
+                filter: ['in', ['get', 'class'], ['literal', CLASES_HISTORICOS]],
+                layout: {
+                    visibility: vis(BASE_LAYERS.CIUDAD3D),
+                    'text-field': ['get', 'name'],
+                    'text-font': ['Noto Sans Regular'],
+                    'text-size': 11,
+                    'text-offset': [0, 0.9],
+                    'text-anchor': 'top',
+                    'text-optional': true,
+                },
+                paint: {
+                    'text-color': colors.ciudadHistorico,
+                    'text-halo-color': colors.ciudadCalle,
+                    'text-halo-width': 1.2,
+                },
+            },
+            // Infraestructura vertical: torres de agua, silos, tanques,
+            // antenas — ver backend/scripts/infraestructura_overture.py.
+            //
+            // Igual de disperso que 'ciudad3d-historicos' (413 en toda la
+            // península, no cientos por pueblo), mismo `minzoom` bajo. Solo
+            // 22 de los 413 traen `name` en el dato de Overture (sobre todo
+            // antenas de telefonía) — el rótulo se pone igual, con
+            // 'text-optional' y el propio dato vacío simplemente no dibuja
+            // nada para el resto, no hace falta un filtro aparte.
+            //
+            // Sin volumen extruido: una antena, un tanque o un silo NO son
+            // una caja sólida — el dato de Overture es solo su huella (o un
+            // octágono) + una altura, y extruir eso da un pilar gris que no
+            // se parece a la estructura real. Reportado: "la antena 3d... no
+            // son los modelos exactos, se ve muy maqueta". Queda el ícono
+            // 3D + rótulo, que sí ubica QUÉ hay y DÓNDE sin fingir un modelo.
+            {
+                id: 'ciudad3d-infraestructura-iconos',
+                type: 'symbol',
+                source: 'ciudad3d-infraestructura-fuente',
+                'source-layer': 'infraestructura',
+                minzoom: 9,
+                filter: ['in', ['get', 'class'], ['literal', CLASES_INFRAESTRUCTURA]],
+                layout: {
+                    visibility: vis(BASE_LAYERS.CIUDAD3D),
+                    'icon-image': ICONO_INFRAESTRUCTURA_EXPR,
+                    'icon-size': ['interpolate', ['linear'], ['zoom'], 9, 0.14, 14, 0.24],
+                },
+            },
+            {
+                id: 'ciudad3d-infraestructura-rotulos',
+                type: 'symbol',
+                source: 'ciudad3d-infraestructura-fuente',
+                'source-layer': 'infraestructura',
+                minzoom: 12,
+                filter: ['all',
+                    ['in', ['get', 'class'], ['literal', CLASES_INFRAESTRUCTURA]],
+                    ['has', 'name'],
+                ],
+                layout: {
+                    visibility: vis(BASE_LAYERS.CIUDAD3D),
+                    'text-field': ['get', 'name'],
+                    'text-font': ['Noto Sans Regular'],
+                    'text-size': 11,
+                    'text-offset': [0, 0.9],
+                    'text-anchor': 'top',
+                    'text-optional': true,
+                },
+                paint: {
+                    'text-color': colors.ciudadInfraestructura,
+                    'text-halo-color': colors.ciudadCalle,
+                    'text-halo-width': 1.2,
+                },
+            },
             // Negocios de DENUE/INEGI — mismas insignias que arriba (la
             // `categoria` que ya trae cada feature, de utils/denueDatos.js,
             // es directamente uno de los 6 grupos de utils/poiIconos.js, así
@@ -1161,8 +1555,58 @@ const buildStyle = (withTerrain, baseLayer = BASE_LAYERS.SATELITE, offlineClaves
                     'text-halo-width': 1.2,
                 },
             },
+            // ── Límites municipales ──────────────────────────────────────
+            //
+            // SIEMPRE visibles (sin `vis(BASE_LAYERS...)`): a diferencia de
+            // calles/edificios/rótulos de 'ciudad3d', que son parte de ESA
+            // base, un límite administrativo orienta igual sobre la foto de
+            // satélite, sobre topográfico o sobre Ciudad 3D — es la misma
+            // pregunta ("¿de qué municipio es esto?") en cualquier vista.
+            //
+            // Halo claro debajo y línea de color encima, MISMO recurso que
+            // ya usa 'ciudad3d-calles-filo'/'ciudad3d-calles': sin el halo,
+            // un trazo violeta se pierde contra la selva oscura de una foto
+            // satelital tanto como contra el fondo claro de Ciudad 3D — un
+            // solo color no lee bien contra los dos a la vez.
+            //
+            // Punteada y no sólida: es la convención de cualquier atlas
+            // para "esto es una línea administrativa", y así no se confunde
+            // con el trazo SÓLIDO azul de una parcela dibujándose
+            // (--map-dibujo) ni con las calles.
+            {
+                id: 'municipios-limite-halo',
+                type: 'line',
+                source: 'municipios',
+                'source-layer': 'municipios',
+                minzoom: 5,
+                paint: {
+                    'line-color': '#ffffff',
+                    'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1.2, 14, 3],
+                    'line-opacity': 0.55,
+                },
+                layout: { visibility: 'visible', 'line-join': 'round' },
+            },
+            {
+                id: 'municipios-limite',
+                type: 'line',
+                source: 'municipios',
+                'source-layer': 'municipios',
+                minzoom: 5,
+                paint: {
+                    'line-color': colors.limiteMunicipal,
+                    'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 14, 1.6],
+                    'line-dasharray': [3, 2],
+                },
+                layout: { visibility: 'visible', 'line-join': 'round' },
+            },
         ],
-        ...(withTerrain && { terrain: { source: 'terrain', exaggeration: TERRAIN_EXAGGERATION } }),
+        // SIN `terrain: {...}` aquí a propósito — ese campo del ESTILO es lo
+        // que activa el mesh 3D automáticamente en cuanto MapLibre lo carga
+        // (antes de que corra ningún código propio). El relieve 3D real
+        // está desactivado en todas partes (ver la nota junto a
+        // `map.setTerrain(null)` en el 'load' del componente); la fuente
+        // 'terrain' se sigue declarando arriba (`withTerrain`) para que el
+        // hillshade tenga de dónde sombrear, pero nada la activa como mesh.
     };
 };
 
@@ -1176,6 +1620,8 @@ const SVG_CIUDAD3D =
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><line x1="2" y1="21" x2="22" y2="21"></line><rect x="4" y="10" width="5" height="11"></rect><rect x="11" y="4" width="6" height="17"></rect><rect x="19" y="13" width="3" height="8"></rect></svg>';
 const SVG_LAYERS =
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>';
+const SVG_HOJA =
+    '<svg viewBox="0 0 512 512" width="18" height="18" fill="none" stroke="currentColor" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><path d="M321.89 171.42C233 114 141 155.22 56 65.22c-19.8-21-8.3 235.5 98.1 332.7 77.79 71 197.9 63.08 238.4-5.92s18.28-163.17-70.61-220.58"></path><path d="M173 253c86 81 175 129 292 147"></path></svg>';
 const SVG_SEARCH =
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>';
 
@@ -1342,6 +1788,58 @@ class RasterCapaControl {
 }
 
 /**
+ * Encender y apagar la VEGETACIÓN, en todos los mapas.
+ *
+ * Era un `IonFab` de MapPage, así que solo existía en el mapa grande: las
+ * miniaturas y el mapa del detalle heredaban el estado pero no tenían con
+ * qué cambiarlo. Como control de MapLibre viaja con el mapa, y aparece
+ * donde aparezca el mapa.
+ *
+ * Lee y escribe la preferencia COMPARTIDA (`utils/preferenciasMapa.js`), no
+ * un estado propio: cambiarlo aquí lo cambia en todas partes, que es lo que
+ * se pidió.
+ *
+ * En satélite se deshabilita con su motivo (`motivoDoselApagado`) en vez de
+ * esconderse: un botón que desaparece se lee como un fallo. Y el color
+ * activo sale de la INTENCIÓN del usuario, no de lo que se dibuja — en
+ * satélite la preferencia sigue puesta y va a reaparecer al cambiar de capa.
+ */
+class DoselControl {
+    onAdd() {
+        this._container = document.createElement('div');
+        this._container.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+        this._btn = document.createElement('button');
+        this._btn.type = 'button';
+        this._btn.innerHTML = SVG_HOJA;
+        this._btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const p = preferenciasMapa();
+            if (motivoDoselApagado(p)) return;
+            guardarPreferenciaMapa({ dosel: !p.dosel });
+        });
+        this._container.appendChild(this._btn);
+        this._unsub = onCambioPreferenciasMapa((p) => this._render(p));
+        return this._container;
+    }
+    _render(prefs) {
+        const c = mapColors();
+        const motivo = motivoDoselApagado(prefs);
+        const texto = motivo
+            ?? (prefs.dosel ? 'Ocultar vegetación' : 'Mostrar vegetación');
+        this._btn.title = texto;
+        this._btn.setAttribute('aria-label', texto);
+        this._btn.disabled = Boolean(motivo);
+        this._btn.setAttribute('aria-pressed', String(Boolean(prefs.dosel)));
+        this._btn.style.color = (prefs.dosel && !motivo) ? c.ctrlActive : c.ctrlInactive;
+        this._btn.style.opacity = motivo ? '0.45' : '';
+    }
+    onRemove() {
+        this._unsub?.();
+        this._container?.remove();
+    }
+}
+
+/**
  * Ejecuta `fn` en cuanto el estilo del mapa se puede MANIPULAR.
  *
  * NO usa `map.isStyleLoaded()`, y es importante: ese método devuelve `true`
@@ -1379,6 +1877,46 @@ const NOMBRE_PIEZA = {
     cable_bomba: 'Cable del controlador a la bomba',
     tuberia: 'Tubería: el agua al terreno',
     zona_equipo: 'Zona del equipo',
+};
+
+// Rasgos que son RÓTULOS, no piezas. Van en el mismo GeoJSON que la bomba y
+// los paneles porque comparten fuente, pero no son cosas que se compren ni
+// se instalen: son el metraje escrito sobre la zanja y el nombre del cultivo
+// sobre su mancha.
+//
+// Sin esta lista se colaban en la fila de chips del resumen, y encima con su
+// clave interna cruda: "tuberia_total", "tuberia_ramal x4", "cultivo x2".
+// Reportado con captura. Nombrarlos no arreglaba nada — el problema no es
+// cómo se llaman, es que no pintan nada en una lista de equipo.
+const RASGOS_ROTULO = new Set(['tuberia_total', 'tuberia_ramal', 'cultivo']);
+
+/**
+ * La misma expresión de altura, con las SALIDAS multiplicadas por `factor`.
+ *
+ * No vale envolverla entera en `['*', expr, factor]`: MapLibre lo rechaza con
+ * «"zoom" expression may only be used as input to a top-level "step" or
+ * "interpolate" expression», y la propiedad se queda como estaba —el edificio
+ * no se aplasta y nada lo dice salvo un error en consola—. Comprobado en el
+ * navegador; fue lo que hizo que esto no funcionara varias veces seguidas.
+ *
+ * La altura de los edificios es una rampa por zoom
+ * (`['interpolate', ['linear'], ['zoom'], z1, alto1, z2, alto2]`, ver
+ * `ciudad3d-edificios` en buildStyle). Así que se conserva la rampa tal cual
+ * —con `zoom` en su sitio, arriba del todo— y se multiplica cada ALTURA de
+ * salida. El resultado es válido y hace exactamente lo mismo.
+ *
+ * Genérica a propósito: no sabe qué rampa es ni cuántas paradas tiene, así
+ * que si mañana cambia el estilo esto sigue funcionando sin tocarse.
+ */
+const escalarAltura = (expr, factor) => {
+    // Un número suelto se multiplica y ya.
+    if (typeof expr === 'number') return expr * factor;
+    if (!Array.isArray(expr)) return expr;
+    const [op, interp, entrada, ...resto] = expr;
+    if (op !== 'interpolate' && op !== 'step') return ['*', expr, factor];
+    // Las paradas van en pares (valor de entrada, salida): se toca la salida.
+    const paradas = resto.map((v, i) => (i % 2 === 1 ? ['*', v, factor] : v));
+    return [op, interp, entrada, ...paradas];
 };
 
 const cuandoEstiloUsable = (map, fn) => {
@@ -1466,6 +2004,16 @@ const MapView = ({
     // de streamearlo — pensado para el modo sin conexión (MapPage decide
     // cuándo pasarlo, según useNetworkStatus + obtenerMunicipiosActivos()).
     offlineClaves = [],
+    // Sin conexión (o "Usar solo lo descargado") Y ya se descargó el estado
+    // completo de dosel/Ciudad 3D — ver utils/relieveOffline.js::
+    // fuenteCapaSegunConexion. A diferencia de `offlineClaves` (relieve, que
+    // SÍ se reaplica en caliente vía fuenteTerrenoActiva), esto se lee UNA
+    // vez al montar (buildStyle) — mismo ciclo de vida que las demás fuentes
+    // 'ciudad3d-*', que tampoco se reconstruyen si la conectividad cambia a
+    // media sesión. false por defecto: los mini-mapas (FabricaMiniaturas,
+    // PintorMecates) no pasan esta prop y no tienen por qué preocuparse de
+    // sin conexión.
+    usarLocalCiudad3D = false,
     // Capa de color de altura de dosel (utils/dosel.js) — informativa,
     // independiente del terreno 3D. false por defecto: es una capa densa de
     // leer encima del satélite, mejor que el usuario la prenda a propósito.
@@ -1760,6 +2308,8 @@ const MapView = ({
     const mapRef = useRef(null);
     const markerRef = useRef(null);
     const baseCtrlRef = useRef(null);
+    // Las insignias de cultivo que flotan sobre cada mancha sembrada.
+    const insigniasCultivoRef = useRef([]);
     // El control de zoom y compás. Se guarda porque no se queda quieto: cuando
     // el lienzo se presta a un mini-mapa hay que llevarlo a otra esquina y
     // traerlo de vuelta al devolverlo. Ver `esquinaDelNav` justo abajo.
@@ -1910,6 +2460,7 @@ const MapView = ({
     // montan — ver agregarCapaArboles/agregarCapaLluvia3D más abajo, ya
     // separadas en dos funciones independientes por el mismo motivo.
     const capaLluviaRef = useRef(null);
+    const capaInfraRef = useRef(null);
     // `precipitacionMm` puede cambiar (p. ej. si el padre todavía no tenía
     // el dato al montar) y el efecto de montaje solo corre una vez — ver el
     // mismo patrón de ref para mostrarDosel/estiloDosel más abajo.
@@ -2034,6 +2585,20 @@ const MapView = ({
         if (!interactive) return undefined;
         return onCambioRasterCapa(setRasterCapa);
     }, [interactive]);
+    // Para el `mousemove` del valor bajo el cursor (más abajo): ese listener
+    // se registra UNA vez al montar, así que necesita leer el valor MÁS
+    // RECIENTE de `rasterCapa` sin volver a suscribirse cada vez que cambia.
+    // En un `useEffect`, no directo en el cuerpo del componente (a
+    // diferencia de `onClickRef`/`baseLayerRef` de más abajo, que sí lo
+    // hacen así): ese patrón dispara "Cannot access refs during render" —
+    // aquí se evita a propósito, no hace falta repetirlo.
+    const rasterCapaRef = useRef(rasterCapa);
+    useEffect(() => { rasterCapaRef.current = rasterCapa; }, [rasterCapa]);
+    // La insignia se crea/oculta con DOM directo (ver el efecto grande más
+    // abajo) — esta ref le da a OTRO efecto (el de "se apagó la capa
+    // mientras el cursor seguía encima") una forma de ocultarla sin
+    // duplicar el nodo ni su lógica.
+    const ocultarRasterCursorRef = useRef(null);
 
     useEffect(() => {
         if (!containerRef.current) return;
@@ -2044,7 +2609,7 @@ const MapView = ({
         const tPerfBuildStyle0 = performance.now();
         const estiloInicial = buildStyle(
             terrain, baseLayer, offlineClaves, mostrarDosel, obtenerEstiloDosel(),
-            interactive ? obtenerRasterCapa() : RASTER_CAPA_APAGADA,
+            interactive ? obtenerRasterCapa() : RASTER_CAPA_APAGADA, usarLocalCiudad3D,
         );
         perf(`[perf][montaje] buildStyle=${(performance.now() - tPerfBuildStyle0).toFixed(1)}ms`);
 
@@ -2146,9 +2711,13 @@ const MapView = ({
                     ancho: lienzo?.width ?? null,
                     alto: lienzo?.height ?? null,
                     pool: estadoDelPool(),
+                    usosuelo: resumenUsoSuelo(),
+                    memoria: resumenMemoriaArboles(),
+                    capacidad: resumenCapacidad(),
                     arboles: capaArbolesRef.current?.cuantosArboles?.() ?? null,
+                    contextosPerdidos: capaArbolesRef.current?.contextosPerdidos?.() ?? null,
                 };
-            })
+            }, map.painter?.context?.gl ?? null)
             : null;
 
         // Aplica el bloqueo inicial AQUÍ, no solo en el efecto reactivo de
@@ -2202,6 +2771,31 @@ const MapView = ({
             navCtrlRef.current = new maplibregl.NavigationControl({ visualizePitch: true });
             map.addControl(navCtrlRef.current, esquinaDelNav());
 
+            // ── Vegetación: en TODOS los mapas ──────────────────────────
+            //
+            // Estaba dentro de `if (juegoCompleto)`, o sea solo en el mapa
+            // grande. El del detalle de parcela (`controles="basicos"`)
+            // heredaba el estado pero no tenía con qué cambiarlo, y eso es
+            // lo que hacía sentir el ajuste inconsistente.
+            //
+            // Fuera del juego completo se quedan las herramientas que SÍ son
+            // del mapa grande: buscar un lugar, las capas de datos GIS y la
+            // ubicación. Esas no se heredan, como se pidió.
+            //
+            // El botón de relieve 3D (`maplibregl.TerrainControl`) se quitó
+            // de aquí por completo — pedido explícito: el relieve 3D real
+            // (`map.setTerrain()`) queda desactivado en todas partes, así
+            // que un botón para encenderlo ya no tiene nada que hacer. El
+            // hillshade (el sombreado que sigue dando la impresión de
+            // relieve) no se controla con un botón, siempre está.
+
+            // La vegetación, en TODOS los mapas con controles —no solo en
+            // el grande—. Va con los de capa: cambia lo que se VE, no la
+            // cámara.
+            const ctrlDosel = new DoselControl();
+            map.addControl(ctrlDosel, esquinaDeCapas());
+            ctrlsCapaRef.current.push(ctrlDosel);
+
             // ── DÓNDE ESTOY, y un botón para ir ahí ────────────────────
             //
             // Era lo que faltaba: el mapa podía abrir cerca de tu municipio,
@@ -2231,25 +2825,12 @@ const MapView = ({
                 showUserLocation: true,
                 showAccuracyCircle: true,
             }), 'bottom-right');
-            if (terrain) {
-                const ctrlTerreno =
-                    // El valor de este control nativo (el botón de montaña)
-                    // se fija UNA vez, al crearlo — MapLibre no deja
-                    // cambiarlo después. Si el usuario lo apaga y lo
-                    // vuelve a prender con la cámara en otro tramo de
-                    // zoom, queda con este valor hasta el siguiente
-                    // `zoomend`, que lo corrige solo (ver el listener más
-                    // abajo). Se parte del zoom inicial y no del fijo de
-                    // siempre para que el primer prendido ya acierte.
-                    new maplibregl.TerrainControl({ source: 'terrain', exaggeration: exageracionParaZoom(zoom) });
-                map.addControl(ctrlTerreno, esquinaDeCapas());
-                ctrlsCapaRef.current.push(ctrlTerreno);
-            }
             // Se agrega AL FINAL a propósito: MapLibre apila cada control
             // nuevo ARRIBA de los anteriores en una esquina (por eso
-            // TerrainControl, aunque se agrega después de NavigationControl,
-            // ya aparecía por encima de él) — así este queda el más visible
+            // `ctrlDosel`, aunque se agrega después de NavigationControl,
+            // ya aparece por encima de él) — así este queda el más visible
             // de la columna, tal como se pidió.
+
             const ctrlCapas = new RasterCapaControl(() => onAbrirCapasRef.current?.());
             map.addControl(ctrlCapas, esquinaDeCapas());
             ctrlsCapaRef.current.push(ctrlCapas);
@@ -2323,8 +2904,7 @@ const MapView = ({
             // (0 instancias) mientras no toque poblarla. Es más simple y
             // más robusto que añadirla y quitarla según el modo — el
             // efecto de más abajo decide cuándo tiene árboles y cuándo no.
-            capaArbolesRef.current = new CapaArboles3D();
-            map.addLayer(capaArbolesRef.current);
+            capaArbolesRef.current = crearCapaArboles(map);
             // El anillo a aplastar puede haberse decidido ANTES de que la
             // capa exista —en el detalle de la parcela el polígono llega
             // con el primer render y la capa solo cuando carga el estilo—,
@@ -2333,6 +2913,23 @@ const MapView = ({
             if (anilloAplastarRef.current) {
                 capaArbolesRef.current.aplastarDentroDe(anilloAplastarRef.current);
             }
+            // Mismo motivo: el volumen (tronco/sombra/sprite, ver
+            // ajustarDetallePorInclinacion) también depende de que la capa
+            // YA exista, y esto se crea DENTRO de un handler de 'load' —
+            // el otro handler de 'load' que llama a ajustarDetallePorInclinacion
+            // (más abajo, `alInclinar`) puede correr antes o después de este
+            // según el orden de registro, y confiar en eso es frágil. Se
+            // aplica aquí, de una vez, con el pitch que YA tenga la cámara en
+            // este instante — si no, la capa nace "de pie" (volumen sin
+            // inicializar) y se queda así hasta el primer gesto de cámara,
+            // reportado tal cual: "sí sigue la cámara [en bearing] pero no se
+            // inclina para mirar hacia arriba, está incompleto".
+            // `?.()` sobre el MÉTODO, no solo sobre la capa: el motor de
+            // árboles de producción no trae `ajustarDetallePorInclinacion`
+            // (su detalle por inclinación va por otro camino), así que un
+            // `capa?.metodo(...)` seguiría lanzando TypeError — el `?.` de
+            // ahí solo cubre que la capa sea nula, no que le falte el método.
+            capaArbolesRef.current.ajustarDetallePorInclinacion?.(map.getPitch());
 
             // ── Y AHORA sí, a colocar los árboles ──────────────────────
             //
@@ -2372,8 +2969,7 @@ const MapView = ({
             // `establecerPrecipitacion` deciden si de verdad hay algo que
             // animar) y el efecto de más arriba la actualiza si el prop llega
             // después del montaje.
-            capaLluviaRef.current = new CapaLluvia3D();
-            map.addLayer(capaLluviaRef.current);
+            capaLluviaRef.current = crearCapaLluvia(map);
             capaLluviaRef.current.establecerPrecipitacion(precipitacionMmRef.current);
             capaLluviaRef.current.establecerActivo(lluvia3dActivaRef.current);
         };
@@ -2395,9 +2991,20 @@ const MapView = ({
                 .forEach((id) => { if (map.getLayer(id)) map.moveLayer(id); });
         };
 
+        const agregarCapaInfra = () => {
+            // Infraestructura vertical 3D (antenas, torres, silos, tanques) —
+            // geometría procedural, ver utils/infraCapa3d.js. Nace oculta;
+            // el efecto [baseLayer] la enciende solo en Ciudad 3D, y le pasa
+            // el pitch actual para que no arranque "de pie" en vista de pájaro.
+            capaInfraRef.current = crearCapaInfra(map, mapColors().ciudadInfraestructura);
+            capaInfraRef.current.setVisible(baseLayerRef.current === BASE_LAYERS.CIUDAD3D);
+            capaInfraRef.current.ajustarVolumen(map.getPitch());
+        };
+
         const agregarCapasCustom = () => {
             agregarCapaArboles();
             agregarCapaLluvia3D();
+            agregarCapaInfra();
             subirRotulosPoiSobreArboles();
         };
 
@@ -2406,13 +3013,23 @@ const MapView = ({
             // dispara 'load' (estilo + fuentes iniciales resueltos) — si el
             // atasco reportado está aquí, es carga de red/estilo, no dibujo.
             perf(`[perf][montaje] evento 'load'=${(performance.now() - tPerfMontaje).toFixed(1)}ms desde new Map`);
-            if (terrain) {
-                const tPerfTerreno = performance.now();
-                map.setTerrain({ source: 'terrain', exaggeration: exageracionParaZoom(map.getZoom()) });
-                perf(`[perf][montaje] setTerrain=${(performance.now() - tPerfTerreno).toFixed(1)}ms`);
-            }
+            // El relieve se ENCIENDE aquí solo si la preferencia lo pide.
+            //
+            // El relieve 3D real (`map.setTerrain()`, el mesh que inclina el
+            // terreno) queda DESACTIVADO en todas partes — pedido explícito.
+            // `terrain` (la prop) solo decide si el estilo trae la FUENTE
+            // del DEM (para el hillshade, ver 'hillshade' más abajo y
+            // buildStyle) — eso sí se mantiene: el sombreado por pendiente
+            // sigue dando la impresión de relieve sobre el mapa PLANO, sin
+            // que el terreno esté literalmente inclinado. `setTerrain(null)`
+            // explícito y no solo "no llamarlo": con la fuente en el estilo,
+            // MapLibre puede dar el terreno por activo solo, así que decir
+            // lo que se quiere sale más barato que confiar en la ausencia.
+            if (terrain) map.setTerrain(null);
             agregarCapasCustom();
             registrarIconosPoi(map, mapColors().ciudadPoi, mapColors().ciudadCalle); // ver utils/poiIconos.js — idempotente, seguro llamar de nuevo abajo
+            registrarIconosHistoricos(map, mapColors().ciudadHistorico, mapColors().ciudadCalle);
+            registrarIconosInfraestructura(map, mapColors().ciudadInfraestructura, mapColors().ciudadCalle);
             onReadyRef.current?.(map);
         });
 
@@ -2429,6 +3046,8 @@ const MapView = ({
         // suscribirse una vez basta).
         map.on('styleimagemissing', (e) => {
             manejarIconoPoiFaltante(map, e.id, mapColors().ciudadPoi, mapColors().ciudadCalle);
+            manejarIconoHistoricoFaltante(map, e.id, mapColors().ciudadHistorico, mapColors().ciudadCalle);
+            manejarIconoInfraestructuraFaltante(map, e.id, mapColors().ciudadInfraestructura, mapColors().ciudadCalle);
         });
 
         // Ver el comentario de `estadoLienzo`. Se registra aquí y no en la
@@ -2460,34 +3079,92 @@ const MapView = ({
             // llama de todos modos, por las dudas: es idempotente
             // (`hasImage`), así que si ya estaban no hace nada de más.
             registrarIconosPoi(map, mapColors().ciudadPoi, mapColors().ciudadCalle);
+            registrarIconosHistoricos(map, mapColors().ciudadHistorico, mapColors().ciudadCalle);
+            registrarIconosInfraestructura(map, mapColors().ciudadInfraestructura, mapColors().ciudadCalle);
             capaTrazadoRef.current = null;
         });
 
-        // ── Exageración del relieve por tramo de zoom ────────────────────
+        // El listener de 'zoomend' que reajustaba la exageración por tramo
+        // de zoom se quitó de aquí: existía solo para el relieve 3D real
+        // (`map.setTerrain()`), que ahora está desactivado en todas
+        // partes — nada que reajustar.
+
+        // ── El VOLUMEN de la ciudad, según la inclinación ───────────────
         //
-        // Solo en 'zoomend' (el gesto YA terminó), nunca en 'zoom' — ver el
-        // porqué completo junto a `TRAMOS_EXAGERACION`, arriba. Y solo si
-        // el tramo de verdad CAMBIÓ: sin esto, cada `zoomend` dentro del
-        // mismo tramo (p. ej. moverse de zoom 17 a 18, ambos "a escala
-        // real") volvería a llamar `setTerrain` —con su reteselado— para
-        // pedir exactamente el mismo número que ya estaba puesto.
-        // Variable de cierre normal, no un ref de React: esta misma
-        // función de efecto ya se vuelve a montar entera (y con ella este
-        // valor) cada vez que cambia algo de lo que depende crear el mapa,
-        // así que no hace falta más que eso para que el `zoomend` de un
-        // mapa viejo no pise el de uno nuevo.
-        let ultimoTramoAplicado = terrain ? exageracionParaZoom(zoom) : null;
-        map.on('zoomend', () => {
-            if (!terrain || !EXAGERACION_DINAMICA || !mapaVivo(map)) return;
-            const tramo = exageracionParaZoom(map.getZoom());
-            if (tramo === ultimoTramoAplicado) return;
-            ultimoTramoAplicado = tramo;
-            map.setTerrain({ source: 'terrain', exaggeration: tramo });
-        });
+        // AQUÍ, en el efecto de montaje, y no en uno propio: un efecto con
+        // `[]` corre antes de que exista el mapa (`mapRef.current` todavía
+        // es null) y no se vuelve a ejecutar nunca — comprobado con trazas,
+        // cero llamadas. Antes de eso estuvo dentro del efecto de árboles,
+        // que tiene sus propias salidas tempranas y tampoco lo registraba.
+        // Dos sitios equivocados por el mismo motivo: colgarlo de algo que
+        // podía no estar.
+        //
+        // Qué hace: mirando en picado, de un edificio solo se ve su planta,
+        // y esa ya la pinta `ciudad3d-edificios-huella`. Así que el volumen
+        // se aplasta contra el suelo y crece al inclinar, con la curva del
+        // documento de liquid glass (entrada larga, salida corta, sin
+        // overshoot) y respetando `prefers-reduced-motion`.
+        let alturaOriginal = null;
+        let volAplicado = null;
+        let volAnim = 0;
+        let volDestino = null;
+        const aplicarVolumenCiudad = (v) => {
+            if (!mapaVivo(map) || !map.getLayer('ciudad3d-edificios')) return;
+            const val = Math.round(v * 100) / 100;
+            if (val === volAplicado) return;
+            volAplicado = val;
+            // La expresión original se lee UNA vez del estilo: es una rampa
+            // por zoom con varios `coalesce`, y reescribirla aquí serían dos
+            // copias que se separan a la primera de cambio.
+            if (alturaOriginal === null) {
+                alturaOriginal = map.getPaintProperty(
+                    'ciudad3d-edificios', 'fill-extrusion-height') ?? 0;
+            }
+            map.setPaintProperty('ciudad3d-edificios', 'fill-extrusion-height',
+                val >= 0.999 ? alturaOriginal : escalarAltura(alturaOriginal, val));
+        };
+        const alInclinar = () => {
+            if (!mapaVivo(map)) return;
+            // Los ÁRBOLES tienen su propio `ajustarDetallePorInclinacion`
+            // (arbolesCapa3d.js), con la MISMA fórmula/constantes/curva que
+            // el volumen de edificios de aquí abajo — pero nadie lo llamaba:
+            // se quedó huérfano al escribir esta versión para edificios, así
+            // que tronco y sombra nunca se ajustaban con el pitch (bug real,
+            // reportado). Se llama aparte (no comparte el `paso()` de abajo)
+            // porque la capa ya trae su propia animación interna completa;
+            // duplicar la lógica de easing aquí no aporta nada, y las dos
+            // usan la misma fórmula así que no se notan como "dos cosas
+            // separadas" pese a animar en paralelo.
+            capaArbolesRef.current?.ajustarDetallePorInclinacion?.(map.getPitch());
+            capaInfraRef.current?.ajustarVolumen(map.getPitch());
+            const meta = Math.min(1, Math.max(0,
+                (map.getPitch() - PITCH_SIN_VOLUMEN)
+                / (PITCH_VOLUMEN_PLENO - PITCH_SIN_VOLUMEN)));
+            if (meta === volDestino) return;
+            volDestino = meta;
+            const sinMovimiento = typeof matchMedia === 'function'
+                && matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (sinMovimiento) { aplicarVolumenCiudad(meta); return; }
+            const desde = volAplicado ?? meta;
+            const dur = meta > desde ? 550 : 300;
+            const t0 = performance.now();
+            cancelAnimationFrame(volAnim);
+            const paso = () => {
+                const q = Math.min(1, (performance.now() - t0) / dur);
+                aplicarVolumenCiudad(desde + (meta - desde) * (1 - (1 - q) ** 3));
+                if (q < 1) volAnim = requestAnimationFrame(paso);
+            };
+            paso();
+        };
+        // Al montar también: si nadie mueve la cámara, el estado inicial
+        // tiene que quedar puesto igual.
+        map.on('load', alInclinar);
+        map.on('move', alInclinar);
 
         map.on('click', (e) => onClickRef.current?.(e, map));
 
         return () => {
+            cancelAnimationFrame(volAnim);
             pararPulso?.();
             clearTimeout(esperaLienzoRef.current);
             map.remove();
@@ -2495,6 +3172,7 @@ const MapView = ({
             markerRef.current = null;
             capaArbolesRef.current = null;
             capaLluviaRef.current = null;
+            capaInfraRef.current = null;
             navCtrlRef.current = null;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2506,11 +3184,6 @@ const MapView = ({
     // añadidos (ni se destruyen ni se recrean), así que consultarlos de
     // nuevo cada vez que cambia `ocultarControlesExtra` es tan barato como
     // guardar refs y no exige tocar el código que los añade en el montaje.
-    //
-    // El de terreno 3D es nativo de MapLibre (`maplibregl.TerrainControl`) y
-    // no expone una clase propia en su CONTENEDOR — solo en el botón interno
-    // (`maplibregl-ctrl-terrain`, clase estable de la librería) — así que se
-    // oculta el grupo que lo envuelve subiendo al padre.
     useEffect(() => {
         const map = mapRef.current;
         if (!map) return;
@@ -2530,13 +3203,6 @@ const MapView = ({
         cont.querySelectorAll('.buscador-ctrl').forEach((el) => {
             el.style.display = (ocultarControlesExtra || enDibujo) ? 'none' : '';
         });
-        // El botón cambia de clase según su propio estado —
-        // `maplibregl-ctrl-terrain` apagado, `maplibregl-ctrl-terrain-enabled`
-        // encendido (que es como arranca esta app, ver MapView.jsx más
-        // abajo)— así que hace falta "contiene", no la clase exacta.
-        const grupoTerreno = cont.querySelector('[class*="maplibregl-ctrl-terrain"]')?.closest('.maplibregl-ctrl-group');
-        if (grupoTerreno) grupoTerreno.style.display = visibilidad;
-
         // Zoom + compás (lo único que queda) tenían el mismo anclaje fijo al
         // borde inferior que traían YA CON los demás controles encima —
         // ocultar esos otros no los reacomoda solo (cada `.maplibregl-ctrl-
@@ -2547,6 +3213,94 @@ const MapView = ({
         const columnaEsquina = cont.querySelector('.maplibregl-ctrl-bottom-right');
         elevarSobrePanel(columnaEsquina, ocultarControlesExtra ? topeTrazado : null);
     }, [ocultarControlesExtra, topeTrazado, enDibujo]);
+
+    // ── Valor de la capa de datos bajo el cursor, en vivo ────────────────
+    //
+    // Pedido explícito: "una especie de elemento flotante siguiendo el
+    // mouse indicando el valor actual" — el mismo dato que ya se pinta como
+    // color (utils/rasterCapaColor.js), leído en el punto exacto del
+    // cursor en vez de mirado en el mapa.
+    //
+    // La grilla se cachea AQUÍ (un ref, no en cada `mousemove`):
+    // `obtenerCapaRaster` ya cachea en memoria por su cuenta, pero seguiría
+    // siendo una promesa que resolver, y un `mousemove` dispara docenas de
+    // veces por segundo — nada de async en ese camino. Se resuelve UNA vez
+    // por cambio de dimensión y se guarda ya lista.
+    const capaRasterActualRef = useRef(null);
+    useEffect(() => {
+        if (!rasterCapa.activo) return undefined;
+        let cancelado = false;
+        obtenerCapaRaster(rasterCapa.dimension).then((capa) => {
+            if (!cancelado) capaRasterActualRef.current = { dimension: rasterCapa.dimension, capa };
+        });
+        return () => { cancelado = true; };
+    }, [rasterCapa.activo, rasterCapa.dimension]);
+
+    // El elemento en sí: creado y movido con DOM directo, no JSX — un
+    // `mousemove` real puede disparar más rápido que un frame de React, y
+    // ahí un `setState` por evento se notaría (mismo criterio de
+    // rendimiento que ya usa este archivo para todo lo que se mueve con el
+    // cursor/la cámara). Se cuelga de `containerRef.current`, que es
+    // `position: absolute` — sus hijos absolutos se posicionan relativos a
+    // ÉL, así que `e.point` (relativo al lienzo del mapa) sirve tal cual,
+    // sin ninguna resta de offsets.
+    useEffect(() => {
+        const map = mapRef.current;
+        const cont = containerRef.current;
+        if (!map || !cont) return undefined;
+
+        const el = document.createElement('div');
+        el.className = 'raster-cursor-valor';
+        el.innerHTML = '<span class="raster-cursor-valor__muestra"></span>'
+            + '<span class="raster-cursor-valor__texto"></span>';
+        cont.appendChild(el);
+        const muestraEl = el.querySelector('.raster-cursor-valor__muestra');
+        const textoEl = el.querySelector('.raster-cursor-valor__texto');
+
+        const ocultar = () => el.classList.remove('raster-cursor-valor--visible');
+        ocultarRasterCursorRef.current = ocultar;
+
+        const alMover = (e) => {
+            if (!rasterCapaRef.current.activo) { ocultar(); return; }
+            const actual = capaRasterActualRef.current;
+            // Dimensión distinta a la que ya se resolvió: la grilla nueva
+            // está en camino (el efecto de arriba), mejor no mostrar el
+            // valor de la variable VIEJA bajo el ícono de la nueva.
+            if (!actual || actual.dimension !== rasterCapaRef.current.dimension || !actual.capa?.grid) {
+                ocultar();
+                return;
+            }
+            const { capa } = actual;
+            const valor = muestraGrilla(capa.grid, e.lngLat.lng, e.lngLat.lat);
+            el.style.left = `${e.point.x}px`;
+            el.style.top = `${e.point.y}px`;
+            if (valor == null) { ocultar(); return; } // fuera de Yucatán, o celda sin dato
+            const t = capa.max > capa.min ? (valor - capa.min) / (capa.max - capa.min) : 0.5;
+            const [r, g, b] = colorEnRampa(rasterCapaRef.current.dimension, t);
+            muestraEl.style.background = `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
+            const dim = dimensionPorId(rasterCapaRef.current.dimension);
+            textoEl.textContent = `${valor.toFixed(1)} ${dim.unidad}`;
+            el.classList.add('raster-cursor-valor--visible');
+        };
+
+        map.on('mousemove', alMover);
+        map.on('mouseout', ocultar);
+
+        return () => {
+            map.off('mousemove', alMover);
+            map.off('mouseout', ocultar);
+            ocultarRasterCursorRef.current = null;
+            el.remove();
+        };
+    }, []);
+
+    // Capa apagada MIENTRAS el cursor seguía encima: sin esto la insignia se
+    // quedaba pegada con el último valor hasta el próximo `mousemove`, que a
+    // veces no llega (cursor quieto tras soltar el interruptor en
+    // Preferencias). `ocultarRasterCursorRef` la puso el efecto de arriba.
+    useEffect(() => {
+        if (!rasterCapa.activo) ocultarRasterCursorRef.current?.();
+    }, [rasterCapa.activo]);
 
     // Alterna la base visible (satélite ↔ topográfico ↔ ciudad 3D) sin
     // recrear el mapa ni perder el terreno 3D: solo cambia la visibilidad de
@@ -2563,6 +3317,10 @@ const MapView = ({
             CAPAS_CIUDAD3D.forEach((id) => {
                 if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ciudad ? 'visible' : 'none');
             });
+            // La infra 3D es capa custom (Three.js), no de estilo: no la
+            // alcanza el `setLayoutProperty` de arriba, se enciende aparte.
+            capaInfraRef.current?.setVisible(ciudad);
+            if (ciudad) capaInfraRef.current?.ajustarVolumen(map.getPitch());
             // Los POI de OSM se apagan si DENUE ya trajo negocios — ver
             // `aplicarPoiOsm` más abajo (el mismo negocio salía DOS veces).
             aplicarPoiOsm(map, ciudad && !denueConDatosRef.current);
@@ -2627,6 +3385,13 @@ const MapView = ({
         const map = mapRef.current;
         if (!map || !map.getLayer('dosel')) return;
         map.setLayoutProperty('dosel', 'visibility', mostrarDosel ? 'visible' : 'none');
+        // El uso de suelo es la otra mitad de la misma respuesta ("qué hay en
+        // el suelo"), así que sigue al mismo interruptor. Con uno propio, un
+        // usuario que apaga la vegetación se quedaría con el tinte de
+        // pastizal encendido y sin manera evidente de relacionarlos.
+        if (map.getLayer('usosuelo')) {
+            map.setLayoutProperty('usosuelo', 'visibility', mostrarDosel ? 'visible' : 'none');
+        }
     }, [mostrarDosel]);
 
     // Tinte de color de la capa de datos GIS: cambia de URL de tile con la
@@ -2773,13 +3538,44 @@ const MapView = ({
         const MAX_REINTENTOS_ELEVACION = 5;
         let intentosElevacion = 0;
 
-        const remuestrear = async (esReintento = false) => {
+        const remuestrear = async (esReintento = false, enMovimiento = false) => {
             // En pausa no se remuestrea. Es lo más caro que hace este mapa
             // —recorre los trozos de vegetación, los pasa por el trabajador
             // y rehace las instancias— y no tiene sentido pagarlo por una
             // vista que nadie está mirando. Al despertar se remuestrea con
             // la cámara que haya entonces, que es la que importa.
             if (enPausaRef.current) return;
+            // Cámara EN VUELO (flyTo del buscador/"ubícame", easeTo, inercia
+            // del arrastre, o simplemente el usuario todavía moviendo/
+            // haciendo zoom): no vale la pena calcular para un encuadre que
+            // se va a abandonar en el siguiente frame. Bug real, reportado:
+            // `alLlegarDatos` (más abajo, evento 'sourcedata' del terreno)
+            // disparaba esto sin comprobar esto, así que un `flyTo` de 900ms
+            // podía lanzar varios remuestreos completos a mitad de vuelo,
+            // cada uno pidiendo su propia ráfaga de teselas para una
+            // posición que ya no existía cuando terminaban. No hace falta
+            // reencolar nada explícito: en cuanto el vuelo/arrastre termina
+            // de verdad, `moveend` (`alMoveend` más abajo) dispara un
+            // remuestreo fresco con la posición FINAL, que es la única que
+            // importa.
+            // ── Salvo el remuestreo que se pide A PROPÓSITO en movimiento ──
+            //
+            // Reportado: "no prepara escenario, simplemente tiene delay". Con
+            // esta guarda a secas, durante un paneo de tres segundos no se
+            // calculaba NADA: los árboles de lo que iba entrando esperaban al
+            // `moveend` + 200 ms de rebote. `alMover` (más abajo) pide uno cada
+            // medio segundo mientras la cámara se mueve, con el rebote y la
+            // guarda de "uno a la vez" que evitan el problema de arriba.
+            if (!enMovimiento && (map.isMoving() || map.isZooming() || map.isRotating())) return;
+            // Sin guarda de "uno a la vez" durante el gesto. La había porque
+            // cada remuestreo invalida al anterior (`generacion`), pero eso ya
+            // no tira nada: cada uno PINTA al arrancar con lo que hay en
+            // memoria, y los chunks que el anterior dejó en vuelo siguen
+            // llegando a la caché (la promesa es la misma). Con la guarda, un
+            // remuestreo esperaba a su chunk más lento (hasta 2 s en el log)
+            // y durante ese tiempo lo que entraba en pantalla no se pintaba:
+            // "zonas que entran dentro del view y no se renderiza la capa".
+            // El ritmo lo sigue acotando `alMover` (uno cada 500 ms).
             const capa = capaArbolesRef.current;
             if (!capa) {
                 // Sin capa de árboles NO hay vegetación que esperar, y hay
@@ -2795,11 +3591,10 @@ const MapView = ({
             if (!esReintento) intentosElevacion = 0; // vista nueva de verdad (moveend/montaje), no un reintento — arranca de cero
             const mia = ++generacion;
 
-            // El botón de terreno 3D (maplibregl.TerrainControl, el de la
-            // montaña) es NATIVO de MapLibre — apaga el terreno llamando a
-            // `map.setTerrain(null)` por su cuenta, sin pasar por ningún
-            // estado de React que este efecto pueda ver, así que
-            // `alCambiarTerreno` de más abajo existe para enterarse igual.
+            // El relieve 3D real está desactivado en todas partes (ver la
+            // nota junto a `map.setTerrain(null)` en el 'load' del
+            // componente) — `map.getTerrain()` nunca vuelve a ser distinto
+            // de null, así que esta rama es la única que corre.
             //
             // Sin terreno NO se salta el remuestreo — se pidió explícito:
             // sin terreno el mapa se ve realmente PLANO (los edificios se
@@ -2807,7 +3602,13 @@ const MapView = ({
             // árbol a altura 0 encaja con lo que se ve. `puntosArbolesEnVista`
             // (utils/arbolesDatos.js) ya decide esto solo mirando
             // `map.getTerrain()` — no hace falta repetir el chequeo aquí.
-            if (!modo3D || !mostrarDoselRef.current || map.getZoom() < ZOOM_MINIMO_ARBOLES) {
+            // El corte real es ZOOM_DESVANECE_ARBOLES (el piso donde la
+            // vegetación ya llegó a cero, ver arbolesAjustes.js), NO
+            // ZOOM_MINIMO_ARBOLES (donde solo EMPIEZA el desvanecido
+            // continuo) — vaciar la escena en ese punto anterior repetiría
+            // el corte de golpe que se acaba de quitar, solo que un
+            // escalón más arriba.
+            if (!modo3D || !mostrarDoselRef.current || map.getZoom() < ZOOM_DESVANECE_ARBOLES) {
                 capa.actualizarArboles([]);
                 // También aquí: quien espera vegetación tiene que enterarse
                 // de que no va a haber ninguna, o se queda esperando hasta
@@ -2825,15 +3626,51 @@ const MapView = ({
                 if (cancelado || mia !== generacion) return;
                 capa.actualizarArboles(puntosHastaAhora);
             };
-            const { puntos, elevacionCompleta } = await puntosArbolesEnVista(map, alProgresar);
+            const { puntos, elevacionCompleta } = await puntosArbolesEnVista(map, alProgresar, { enMovimiento });
             if (cancelado || mia !== generacion) return;
             capa.actualizarArboles(puntos);
             // La vegetación de ESTA vista ya está sembrada. Lo usa la
             // fábrica de miniaturas para saber cuándo tiene sentido
             // capturar: en 'idle' todavía no hay un solo árbol.
-            onVegetacionListaRef.current?.({
-                arboles: puntos.length, elevacionCompleta,
-            });
+            //
+            // ── Y "sembrada" espera a que TERMINEN de crecer, no solo a que
+            //    existan ────────────────────────────────────────────────
+            //
+            // `capa.actualizarArboles` arranca la animación de nacimiento
+            // de los árboles nuevos (`DURACION_CRECER`, 450ms) — no los deja
+            // ya a su tamaño final. Antes se avisaba en el mismo instante, y
+            // quien esperaba esta señal (la fábrica de miniaturas) tenía que
+            // adivinar cuánto más aguantar con un número fijo. Cualquier
+            // número fijo es o de más (espera sin necesidad cuando ya
+            // terminaron antes) o de menos (como pasó: medido en vivo,
+            // `arboles=797` con `creciendo=397` en el instante exacto de la
+            // captura — el dato ya estaba, la animación no había terminado
+            // ni de lejos).
+            //
+            // La cura: preguntarle a la CAPA, no adivinar un tiempo. Se
+            // sondea (mismo patrón que su propio bucle de animación interno,
+            // `_animarCrecimiento`) hasta que no quede nada `creciendoOMuriendo`,
+            // y AHÍ se avisa. Sin tope de intentos a propósito: si de verdad
+            // se queda algo animando para siempre sería un bug de la propia
+            // animación, no algo que este sondeo deba silenciar con un
+            // timeout — y el techo de la fábrica de miniaturas (MS_MAXIMO)
+            // ya cubre el caso de que esta señal tarde más de la cuenta.
+            //
+            // Sin `await`: no debe retrasar nada de lo que sigue en
+            // `remuestrear` (el reintento de elevación, sobre todo) — es una
+            // notificación aparte, de fondo.
+            (async () => {
+                while (capa.creciendoOMuriendo?.()) {
+                    await new Promise((r) => requestAnimationFrame(r));
+                    // La vista pudo cambiar mientras se esperaba — avisar de
+                    // una vegetación que ya no es la actual sería peor que
+                    // no avisar.
+                    if (cancelado || mia !== generacion) return;
+                }
+                onVegetacionListaRef.current?.({
+                    arboles: puntos.length, elevacionCompleta,
+                });
+            })();
 
             // Si el terreno de parte del recuadro aún no había cargado, la
             // altura del suelo de esos árboles es una estimación y quedarían
@@ -2855,7 +3692,29 @@ const MapView = ({
             if (!elevacionCompleta && intentosElevacion < MAX_REINTENTOS_ELEVACION) {
                 intentosElevacion++;
                 clearTimeout(reintento);
-                reintento = setTimeout(() => { if (!cancelado) remuestrear(true); }, 1200);
+                // 2500ms, no 1200 — medido en vivo por qué 1200 se quedaba
+                // corto: cada llamada a `remuestrear` (esta incluida) hace
+                // `mia = ++generacion` ANTES de esperar nada, y
+                // `chunkCacheado` descarta el resultado de cualquier chunk
+                // cuya generación ya no sea la actual cuando por fin
+                // resuelve. Una tesela lenta de bajar (medido:
+                // `fetch(dosel+img)=1121.0ms`, otras hasta 1816ms) casi
+                // siempre pierde esa carrera contra un reintento a 1200ms —
+                // el worker SÍ encuentra árboles reales
+                // (`candidatosCrudos=1556 elegidos=400`), pero llega tarde y
+                // se tira: `[perf][chunk] descartado (resultado obsoleto: la
+                // vista cambió mientras esperaba el worker)`. Reportado tal
+                // cual: una parcela concreta, con selva real confirmada
+                // (dosel e imagen de satélite comprobados directamente, no
+                // "tierra pelada"), salía SIEMPRE sin un solo árbol en su
+                // miniatura, sin importar en qué posición de la cola
+                // estuviera — porque su tesela en particular es de las más
+                // lentas en bajar, y CUALQUIER intervalo de reintento más
+                // corto que ese tiempo de bajada la condena a perder
+                // siempre. Con margen de sobra sobre el peor caso medido, la
+                // tesela tiene una vuelta real para llegar antes de que el
+                // siguiente reintento la invalide.
+                reintento = setTimeout(() => { if (!cancelado) remuestrear(true); }, 2500);
             }
         };
 
@@ -2869,6 +3728,18 @@ const MapView = ({
         const alMoveend = () => {
             clearTimeout(rebote);
             rebote = setTimeout(remuestrear, 200);
+        };
+
+        // Durante el gesto: medir la velocidad (sin eso la precarga no sabe a
+        // dónde vas) y remuestrear como mucho cada MS_REMUESTREO_EN_MOVIMIENTO.
+        const MS_REMUESTREO_EN_MOVIMIENTO = 500;
+        let ultimoEnMovimiento = 0;
+        const alMover = () => {
+            registrarMovimiento(map);
+            const ahora = performance.now();
+            if (ahora - ultimoEnMovimiento < MS_REMUESTREO_EN_MOVIMIENTO) return;
+            ultimoEnMovimiento = ahora;
+            remuestrear(false, true);
         };
 
         // El botón nativo de terreno 3D no dispara 'moveend' al apretarlo —
@@ -2899,7 +3770,18 @@ const MapView = ({
         // remuestreos completos.
         let reboteTerreno = null;
         const alLlegarDatos = (e) => {
-            if (e.sourceId !== 'terrain' || !e.isSourceLoaded) return;
+            if (!e.isSourceLoaded) return;
+            // El terreno, como siempre. Y ADEMÁS calles y edificios, pero solo
+            // si la última máscara urbana se hizo con ellas todavía bajando:
+            // con la cámara quieta no hay ningún otro disparador, y esa
+            // máscara incompleta es la que dejaba árboles sobre los techos
+            // (ver `mascaraPendiente` en utils/arbolesDatos.js). Sin la
+            // condición, cada tesela de edificios que llega —cientos al
+            // entrar a Mérida— lanzaría un remuestreo.
+            const esTerreno = e.sourceId === 'terrain';
+            const esUrbana = (e.sourceId === 'ciudad3d-calles'
+                || e.sourceId === 'ciudad3d-edificios-overture') && mascaraPendiente();
+            if (!esTerreno && !esUrbana) return;
             clearTimeout(reboteTerreno);
             reboteTerreno = setTimeout(() => { if (!cancelado) remuestrear(); }, 250);
         };
@@ -2911,7 +3793,21 @@ const MapView = ({
         remuestrearRef.current = () => remuestrear();
 
         remuestrear();
+        // ── Detalle según la inclinación, NO encendido/apagado ──────────
+        //
+        // Mirando en picado de un árbol solo se ve la copa: el tronco y la
+        // sombra proyectada no aportan nada a esa vista, y son MÁS
+        // instancias que las copas (medido en las trazas: 1189 troncos y
+        // 1310 sombras contra 916 copas). Al inclinar sí se ven, y entonces
+        // se pagan.
+        //
+        // Lo que NO se hace es quitar los árboles: se probó y estaba mal —
+        // el mapa se quedaba pelado y volvían de golpe al inclinar. Los
+        // árboles se quedan siempre; lo que cambia es cuánto volumen
+        // llevan, y cambia con una transición.
+
         map.on('moveend', alMoveend);
+        map.on('move', alMover);
         map.on('terrain', alCambiarTerreno);
         map.on('sourcedata', alLlegarDatos);
         return () => {
@@ -2920,11 +3816,14 @@ const MapView = ({
             clearTimeout(rebote);
             clearTimeout(reboteTerreno);
             map.off('moveend', alMoveend);
+            map.off('move', alMover);
             map.off('terrain', alCambiarTerreno);
             map.off('sourcedata', alLlegarDatos);
             remuestrearRef.current = null;
         };
     }, [modo3D, mostrarDosel]);
+
+
 
     // Negocios reales de DENUE/INEGI (utils/denueDatos.js) — se piden por
     // radio alrededor del CENTRO de la cámara, no por los bounds del mapa:
@@ -3095,7 +3994,11 @@ const MapView = ({
                     'hillshade-accent-color': c.shade,
                 },
             }, map.getLayer('dosel') ? 'dosel' : undefined);
-            map.setTerrain({ source: 'terrain', exaggeration: exageracionParaZoom(map.getZoom()) });
+            // Sin volver a activar `setTerrain` aquí — el relieve 3D real
+            // está desactivado en todas partes (ver la nota junto a
+            // `map.setTerrain(null)` en el 'load' del componente). El
+            // `setTerrain(null)` de arriba ya deja el mesh apagado; esta
+            // función solo recrea la fuente y el hillshade.
             // El hillshade se acaba de recrear con el paint por defecto de
             // buildStyle: sin esto, cualquier swap de terreno tiraba el
             // sombreado del modo detallado y el mapa volvía a verse plano.
@@ -3158,6 +4061,7 @@ const MapView = ({
     useLayoutEffect(() => {
         const map = mapRef.current;
         if (!map) return;
+        const tEfectoTrazo0 = performance.now();
 
         // El CONTORNO ya no es una capa `line`: se dibuja en 3D siguiendo el
         // relieve (utils/trazadoCapa3d.js). Una `line` con terreno se plancha
@@ -3177,7 +4081,7 @@ const MapView = ({
             for (const id of IDS) if (map.getLayer(id)) map.removeLayer(id);
             if (map.getSource('dibujo')) map.removeSource('dibujo');
             if (capaTrazadoRef.current) {
-                if (map.getLayer('trazado-3d')) map.removeLayer('trazado-3d');
+                quitarCapaTrazado(map, capaTrazadoRef.current);
                 capaTrazadoRef.current = null;
             }
         };
@@ -3188,6 +4092,12 @@ const MapView = ({
         }
 
         const cerrable = dibujoCerrable && !dibujoCerrado;
+
+        // Reintento del contorno 3D mientras falte terreno. Vive en el ámbito
+        // del EFECTO —no dentro de `pintar`, que se llama muchas veces— para
+        // que haya UNA sola cadena viva y la limpieza de abajo pueda
+        // cancelarla. Ver el comentario largo en `pintarTrazado`.
+        let reintentoTrazado = null;
 
         const pintar = () => {
             // GUARDA propia, no solo en el llamador de arriba.
@@ -3617,7 +4527,7 @@ const MapView = ({
                 // relieve. Se quita igual que hace `quitar()` al vaciar el
                 // trazo.
                 if (capaTrazadoRef.current) {
-                    if (map.getLayer('trazado-3d')) map.removeLayer('trazado-3d');
+                    quitarCapaTrazado(map, capaTrazadoRef.current);
                     capaTrazadoRef.current = null;
                 }
                 return;
@@ -3629,11 +4539,11 @@ const MapView = ({
             // sin elevación, el cordón se colocaría a cota 0 y se vería hundido
             // bajo el suelo. Mismo criterio que la colocación de los árboles.
             if (!capaTrazadoRef.current) {
-                capaTrazadoRef.current = new CapaTrazado3D();
-                map.addLayer(capaTrazadoRef.current);
+                capaTrazadoRef.current = crearCapaTrazado(map);
             }
             const colorHex = Number.parseInt(color.replace('#', ''), 16);
             const pintarTrazado = () => {
+                const tActualizar0 = performance.now();
                 const listo = capaTrazadoRef.current?.actualizar({
                     vertices: dibujo,
                     cerrado: dibujoCerrado,
@@ -3646,7 +4556,36 @@ const MapView = ({
                     enGesto: arrastrandoTrazo,
                     mostrarRejillaEnGesto,
                 });
-                if (listo === false) setTimeout(pintarTrazado, 400);
+                // ── El reintento, con su temporizador GUARDADO ──────────
+                //
+                // `actualizar` devuelve `false` mientras falte terreno en la
+                // zona (sin elevación el cordón se colocaría a cota 0), así
+                // que se reintenta hasta que la tesela llegue.
+                //
+                // El id del temporizador SE GUARDA, y esto no es puntillismo:
+                // antes era un `setTimeout` suelto, sin cancelar ni aquí ni en
+                // la limpieza del efecto. Como este efecto se vuelve a ejecutar
+                // con CADA esquina que se coloca (`dibujo` está en sus
+                // dependencias), cada esquina arrancaba una cadena de
+                // reintentos NUEVA E INMORTAL, y cada una tenía capturado su
+                // propio `dibujo` — el de cuando se creó.
+                //
+                // Con cuatro esquinas eso son cuatro cadenas vivas llamando a
+                // `actualizar()` cada 400 ms, cada una con un prefijo distinto
+                // del trazo: la capa recibía 1, 2, 3, 4, 1, 2, 3, 4… lados en
+                // bucle, para siempre. Se veía como un contorno al que le
+                // faltan lados (en realidad parpadea entre estados), y quedaba
+                // llamando a la capa incluso después de salir del modo dibujo.
+                // Confirmado con las trazas `[perf][trazadoDeck]` del usuario:
+                //
+                //     lados=1 → 2 → 3 → 1 → 2 → 3 → 1 …  (nudos idénticos)
+                //
+                // Cancelar antes de cada reintento Y en la limpieza deja UNA
+                // sola cadena viva, la del trazo actual.
+                clearTimeout(reintentoTrazado);
+                if (listo === false) reintentoTrazado = setTimeout(pintarTrazado, 400);
+                perf(`[perf][trazoEfecto] capaTrazadoRef.actualizar=${(performance.now() - tActualizar0).toFixed(1)}ms`
+                    + ` nudos=${dibujo.length} listo=${listo}`);
             };
             pintarTrazado();
         };
@@ -3734,6 +4673,7 @@ const MapView = ({
 
         cuandoEstiloUsable(map, () => {
             pintar();
+            perf(`[perf][trazoEfecto] TOTAL (pintar+contorno)=${(performance.now() - tEfectoTrazo0).toFixed(1)}ms`);
             // Solo al AÑADIR una esquina: deshacer, cerrar o un repintado por
             // otra causa (cambio de color, de estilo) no deben pulsar nada.
             //
@@ -3764,14 +4704,11 @@ const MapView = ({
         // más (reportado: "se pone mega lento... no renderizar todo").
         map.on('zoomend', pintar);
 
-        // Mismo motivo que 'zoomend' arriba, pero para el botón NATIVO de
-        // terreno 3D (maplibregl.TerrainControl): apaga/prende el terreno
-        // llamando a `map.setTerrain()` por su cuenta, sin pasar por React,
-        // así que nada volvía a llamar a `pintar()` — reportado con
-        // capturas: el cordón se quedaba SUSPENDIDO en el aire a la altura
-        // vieja al apagar el terreno (el árbol tenía el mismo vacío, ya
-        // corregido con este mismo patrón). MapLibre sí dispara 'terrain'
-        // apenas cambia, así que basta con escucharlo igual que 'zoomend'.
+        // Respaldo sin costo: el relieve 3D real está desactivado en todas
+        // partes (nada vuelve a llamar `map.setTerrain({...})`), así que
+        // este evento no debería volver a dispararse — se deja el listener
+        // de todos modos, por si alguna vez se reactiva, mismo patrón que
+        // 'zoomend' arriba.
         map.on('terrain', pintar);
 
         // Y cuando de verdad LLEGA la elevación — mismo patrón que
@@ -3807,6 +4744,10 @@ const MapView = ({
             // que ya no existe.
             if (rafPulso != null) cancelAnimationFrame(rafPulso);
             clearTimeout(reboteTerreno);
+            // Sin esto, la cadena de reintentos del contorno sobrevivía al
+            // efecto y seguía llamando a la capa después de salir del modo
+            // dibujo — ver el comentario largo en `pintarTrazado`.
+            clearTimeout(reintentoTrazado);
             map.off('zoomend', pintar);
             map.off('terrain', pintar);
             map.off('sourcedata', alLlegarDatosTerreno);
@@ -4110,7 +5051,6 @@ const MapView = ({
                      // el mapa entero.
                      'riego-tuberia-etiqueta', 'riego-tuberia-ramal',
                      'riego-tuberia-ejemplo',
-                     'riego-cultivo-etiqueta',
                      'riego-gotas-lejos', 'riego-gotas', 'riego-emisores-lejos',
                      'riego-emisores', 'riego-equipo'];
         const quitar = () => {
@@ -4219,16 +5159,16 @@ const MapView = ({
             // en el campo, en vez de quedarse a un punteado fijo.
             map.addLayer({
                 id: 'riego-gotas-lejos', type: 'symbol', source: 'riego-trazado',
-                maxzoom: 18,
+                maxzoom: UMBRAL_ZOOM_GOTEROS,
                 filter: ['==', ['geometry-type'], 'LineString'],
                 layout: {
                     'icon-image': 'riego-cinta',
                     // UNA por línea, en su centro, y GRANDE: es la única
                     // marca que dice "esta tira se riega por goteo", así que
                     // tiene que verse. A 0.7 quedaba como una mota.
+                    // (`TAMANO_ICONO_GOTEROS_LEJOS`, data/riegoAjustes.js).
                     'symbol-placement': 'line-center',
-                    'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  14, 1.1, 18, 1.7],
+                    'icon-size': ['interpolate', ['linear'], ['zoom'], ...TAMANO_ICONO_GOTEROS_LEJOS],
                     'icon-allow-overlap': false,
                     'icon-padding': 12,
                     'icon-pitch-alignment': 'viewport',
@@ -4239,7 +5179,7 @@ const MapView = ({
             });
             map.addLayer({
                 id: 'riego-gotas', type: 'symbol', source: 'riego-trazado',
-                minzoom: 18,
+                minzoom: UMBRAL_ZOOM_GOTEROS,
                 filter: ['==', ['geometry-type'], 'LineString'],
                 layout: {
                     'icon-image': 'riego-cinta',
@@ -4259,8 +5199,9 @@ const MapView = ({
                     // ese suelo y cada marca vuelve a ser un gotero, en su
                     // sitio exacto. La geometría no se toca: lo que cambia
                     // es cada cuántos se dibuja uno.
-                    // El suelo va en las PARADAS, no envolviendo la
-                    // expresión con un `max`.
+                    // El suelo va en las PARADAS (`ESPACIADO_GOTEROS_CERCA`,
+                    // data/riegoAjustes.js), no envolviendo la expresión con
+                    // un `max`.
                     //
                     // Estaba escrito como `['max', ['interpolate', …
                     // ['zoom'] …], 34]`, y MapLibre lo rechaza: "zoom
@@ -4269,7 +5210,10 @@ const MapView = ({
                     // `addLayer` LANZA y esta capa no llega a existir — o
                     // sea que los goteros de cerca no se dibujaban en
                     // absoluto. `vite build` no lo ve: la validación es del
-                    // motor, en ejecución.
+                    // motor, en ejecución. El `...ESPACIADO_GOTEROS_CERCA`
+                    // de abajo reconstruye el MISMO arreglo plano que
+                    // llevaba escrito a mano — solo cambia de dónde vienen
+                    // los números, no la forma final que ve MapLibre.
                     //
                     // Los valores son los mismos: la separación real entre
                     // goteros duplicándose por nivel (18 px a z18, 288 a
@@ -4277,19 +5221,14 @@ const MapView = ({
                     // lejos cada marca represente varios y de cerca vuelva a
                     // ser uno por gotero. Aquí ese mínimo ya está aplicado
                     // parada por parada.
-                    'symbol-spacing': ['interpolate', ['linear'], ['zoom'],
-                                       18, 34,     // 18 px reales -> el suelo
-                                       19, 36,     // desde aquí manda lo real
-                                       20, 72,
-                                       21, 144,
-                                       22, 288],
+                    'symbol-spacing': ['interpolate', ['linear'], ['zoom'], ...ESPACIADO_GOTEROS_CERCA],
                     // Grandes y sin esconderse: aquí se está mirando dónde
                     // cae cada gotero.
                     // Ya no hace falta contenerlos: con el suelo de
                     // separación de arriba no se amontonan, así que pueden
                     // tener el tamaño con el que de verdad se ven.
-                    'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  18, 1.0, 21, 1.7],
+                    // (`TAMANO_ICONO_GOTEROS_CERCA`, data/riegoAjustes.js).
+                    'icon-size': ['interpolate', ['linear'], ['zoom'], ...TAMANO_ICONO_GOTEROS_CERCA],
                     'icon-allow-overlap': true,
                     'icon-ignore-placement': true,
                     // DE PIE, no tumbadas sobre el terreno: sin esto el
@@ -4318,12 +5257,12 @@ const MapView = ({
             //          está mirando la posición final de cada pieza.
             map.addLayer({
                 id: 'riego-emisores-lejos', type: 'symbol', source: 'riego-trazado',
-                maxzoom: 17,
+                maxzoom: UMBRAL_ZOOM_ASPERSORES,
                 filter: ['==', ['geometry-type'], 'Point'],
                 layout: {
                     'icon-image': 'riego-aspersor',
-                    'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  13, 0.55, 17, 0.9],
+                    // (`TAMANO_ICONO_ASPERSORES_LEJOS`, data/riegoAjustes.js).
+                    'icon-size': ['interpolate', ['linear'], ['zoom'], ...TAMANO_ICONO_ASPERSORES_LEJOS],
                     // Que se pisen y se escondan: eso ES el nivel de
                     // detalle de lejos.
                     'icon-allow-overlap': false,
@@ -4336,14 +5275,14 @@ const MapView = ({
             });
             map.addLayer({
                 id: 'riego-emisores', type: 'symbol', source: 'riego-trazado',
-                minzoom: 17,
+                minzoom: UMBRAL_ZOOM_ASPERSORES,
                 filter: ['==', ['geometry-type'], 'Point'],
                 layout: {
                     'icon-image': 'riego-aspersor',
                     // Grandes: un aspersor es UNA pieza que hay que poder
                     // señalar con el dedo, no un punto.
-                    'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  17, 1.0, 20, 1.9],
+                    // (`TAMANO_ICONO_ASPERSORES_CERCA`, data/riegoAjustes.js).
+                    'icon-size': ['interpolate', ['linear'], ['zoom'], ...TAMANO_ICONO_ASPERSORES_CERCA],
                     'icon-allow-overlap': true,
                     'icon-ignore-placement': true,
                     // De pie y encarando la cámara, como los de verdad.
@@ -4540,23 +5479,14 @@ const MapView = ({
             //
             // En tinta y no en el azul del agua: habla de la siembra, no de
             // la instalación, y compartir color los mezclaría.
-            map.addLayer({
-                id: 'riego-cultivo-etiqueta', type: 'symbol', source: 'riego-equipo-src',
-                filter: ['==', ['get', 'tipo'], 'cultivo'],
-                layout: {
-                    'text-field': ['get', 'etiqueta'],
-                    'text-size': 12,
-                    'text-font': ['Noto Sans Regular'],
-                    'text-pitch-alignment': 'viewport',
-                    'text-rotation-alignment': 'viewport',
-                    'text-allow-overlap': false,
-                },
-                paint: {
-                    'text-color': RIEGO_TINTA,
-                    'text-halo-color': '#ffffff',
-                    'text-halo-width': 1.8,
-                },
-            });
+            // El nombre del cultivo NO va como capa de texto: se pinta con
+            // marcadores HTML (ver el efecto de `insigniasCultivoRef`). El
+            // motivo es concreto: la insignia lleva el emoji del cultivo, y
+            // `text-field` se dibuja con las fuentes del estilo (Noto Sans),
+            // que no traen emoji — saldrían cuadros vacíos. En HTML se ve
+            // igual que la insignia del paso de pintar, que es lo que se
+            // pidió, y de paso es el mismo mecanismo que ya usan los
+            // rótulos de arista.
             map.addLayer({
                 id: 'riego-cableado', type: 'line', source: 'riego-equipo-src',
                 filter: ['in', ['get', 'tipo'],
@@ -4580,7 +5510,19 @@ const MapView = ({
                 // Solo las PIEZAS: las conexiones son líneas y ya las
                 // pintan las dos capas de arriba. Sin este filtro, cada
                 // cable pedía una imagen 'riego-cable_cc' que no existe.
-                filter: ['==', ['geometry-type'], 'Point'],
+                //
+                // Y tampoco los RÓTULOS. Son puntos, así que el filtro de
+                // geometría los dejaba pasar y pedían sprites que no
+                // existen: medido en consola, `Image "riego-tuberia_ramal"
+                // could not be loaded`. Es el mismo fallo que el del cable
+                // —un tipo sin sprite colándose en la capa de iconos— con
+                // los tipos que ya están declarados como rótulo arriba
+                // (`RASGOS_ROTULO`), en vez de una lista nueva que pueda
+                // divergir de esa.
+                filter: ['all',
+                    ['==', ['geometry-type'], 'Point'],
+                    ['!', ['in', ['get', 'tipo'],
+                           ['literal', [...RASGOS_ROTULO]]]]],
                 layout: {
                     // `estructura` no es UN sprite, son cuatro
                     // (`riego-estructura-1` a `-4`, ver spritesRiego.js):
@@ -4611,8 +5553,8 @@ const MapView = ({
                     // tamaño, así que la bomba no se distinguía de un emisor
                     // y todo se leía como un montón de figuritas iguales. Lo
                     // que hay que comprar tiene que pesar más en pantalla.
-                    'icon-size': ['interpolate', ['linear'], ['zoom'],
-                                  14, 1.5, 18, 2.8],
+                    // (`TAMANO_ICONO_EQUIPO`, data/riegoAjustes.js).
+                    'icon-size': ['interpolate', ['linear'], ['zoom'], ...TAMANO_ICONO_EQUIPO],
                     'icon-pitch-alignment': 'viewport',
                     'icon-rotation-alignment': 'viewport',
                     'icon-anchor': 'bottom',
@@ -4746,14 +5688,15 @@ const MapView = ({
         // Tres límites, y ninguno se nota:
         //
         //   · a 12 repintados por segundo, que es la cadencia a la que
-        //     animan los sprites (CUADROS_POR_SEGUNDO en spritesRiego.js).
+        //     animan los sprites (`CUADROS_POR_SEGUNDO`, importada de
+        //     utils/spritesRiego.js — el número vive en un solo sitio).
         //     Pedir sesenta para dibujar doce es tirar cinco de cada seis;
         //   · nada con la pestaña oculta — no hay nada que animar para
         //     nadie, y es justo el caso que rompía;
         //   · nada en pausa ni con `prefers-reduced-motion`.
         let vivo = true;
         let latido = 0;
-        const MS_LATIDO = 1000 / 12;
+        const MS_LATIDO = 1000 / CUADROS_POR_SEGUNDO;
 
         const debeLatir = () => !enPausa
             && !document.hidden
@@ -5012,7 +5955,8 @@ const MapView = ({
                 source: ID_FUENTE,
                 layout: {
                     'icon-image': ['get', 'icono'],
-                    'icon-size': ['interpolate', ['linear'], ['zoom'], 15, 0.22, 19, 0.42],
+                    // (`TAMANO_ICONO_MECATE`, data/riegoAjustes.js).
+                    'icon-size': ['interpolate', ['linear'], ['zoom'], ...TAMANO_ICONO_MECATE],
                     'icon-anchor': 'center',
                     // De frente aunque la cámara esté inclinada — que es
                     // como se ve la miniatura, con pitch.
@@ -5073,6 +6017,7 @@ const MapView = ({
         const porTipo = new Map();
         for (const f of ordenadas) {
             const t = f.properties.tipo;
+            if (RASGOS_ROTULO.has(t)) continue; // rótulos, no piezas
             const previo = porTipo.get(t);
             if (previo) previo.n += 1;
             else porTipo.set(t, { n: 1, etiqueta: f.properties.etiqueta ?? null });
@@ -5086,6 +6031,85 @@ const MapView = ({
             supuesto: ordenadas[0]?.properties?.origen_punto === 'supuesto',
         });
     }, [trazadoRiego, onResumenEquipo]);
+
+    // ── La insignia de cultivo, flotando sobre su mancha ────────────────
+    //
+    // Emoji + nombre, igual que la que sale al repartir los mecates
+    // (PintorMecates.jsx). Se pidió tal cual: "se ve cool, pero una vez
+    // salgo del dimensionamiento ya nunca más vuelve a salir".
+    //
+    // Con marcadores HTML y no con una capa `symbol` porque el emoji se
+    // dibujaría con las fuentes del estilo (Noto Sans), que no lo traen:
+    // saldrían cuadros vacíos. Es además el mismo mecanismo que ya usan los
+    // rótulos de arista, así que no se inventa una tercera forma de poner
+    // texto sobre el mapa.
+    //
+    // Los puntos vienen del backend (`sprites_equipo` emite un rasgo
+    // `cultivo` por mancha, con `ST_PointOnSurface` para que caiga DENTRO
+    // aunque la mancha tenga forma de L).
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !mapaVivo(map)) return undefined;
+        const limpiar = () => {
+            for (const m of insigniasCultivoRef.current) m.remove();
+            insigniasCultivoRef.current = [];
+        };
+        const rasgos = (trazadoRiego?.equipo?.features ?? [])
+            .filter((f) => f.properties?.tipo === 'cultivo');
+
+        // MISMO criterio que los rótulos de arista: con la misma cantidad de
+        // manchas se REPOSICIONAN los marcadores que ya existen, y solo se
+        // recrean cuando cambia el número. Destruir y rehacer el DOM en cada
+        // render hace parpadear las insignias por cosas que no tienen nada
+        // que ver con ellas —tocar una casilla de "qué documentos generar",
+        // por ejemplo—, y eso ya se reportó una vez con los números de
+        // esquina.
+        if (insigniasCultivoRef.current.length === rasgos.length) {
+            insigniasCultivoRef.current.forEach((m, i) => {
+                m.setLngLat(rasgos[i].geometry.coordinates);
+                const texto = rasgos[i].properties.etiqueta ?? '';
+                const el = m.getElement();
+                if (el.lastChild && el.lastChild.textContent !== texto) {
+                    el.lastChild.textContent = texto;
+                    // El EMOJI también, no solo el nombre. Reutilizar por
+                    // cantidad da por hecho que el rasgo `i` sigue siendo el
+                    // mismo cultivo, y al cambiar de pestaña de zona (mismo
+                    // número de manchas, otro reparto) el nombre se
+                    // actualizaba y el emoji se quedaba del cultivo
+                    // anterior: "🌽 Calabaza". Va dentro del `if` a
+                    // propósito — si el nombre no cambió, el emoji tampoco.
+                    if (el.firstChild) {
+                        el.firstChild.textContent = iconoDeCultivo(texto) ?? '';
+                    }
+                }
+            });
+            // `limpiar` y no `undefined`: si esta rama no devolviera la
+            // limpieza, al desmontar el mapa los marcadores se quedarían
+            // colgados del DOM. Reutilizarlos no exime de tirarlos al final.
+            return limpiar;
+        }
+
+        limpiar();
+        insigniasCultivoRef.current = rasgos.map((f) => {
+            const el = document.createElement('div');
+            el.className = 'insignia-cultivo';
+            const emoji = document.createElement('span');
+            emoji.className = 'insignia-cultivo__emoji';
+            emoji.textContent = iconoDeCultivo(f.properties.etiqueta) ?? '';
+            const nombre = document.createElement('span');
+            nombre.textContent = f.properties.etiqueta ?? '';
+            el.append(emoji, nombre);
+            return new maplibregl.Marker({
+                element: el,
+                anchor: 'center',
+                opacityWhenCovered: '1',
+                // Plana respecto a la pantalla y sin robar el toque, igual
+                // que el rótulo de arista: es una etiqueta, no un control.
+                pitchAlignment: 'viewport',
+            }).setLngLat(f.geometry.coordinates).addTo(map);
+        });
+        return limpiar;
+    }, [trazadoRiego]);
 
     // ── Arrastrar el equipo para reubicarlo ─────────────────────────────
     //

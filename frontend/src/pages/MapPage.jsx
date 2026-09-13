@@ -1,17 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import { IonSpinner, IonFab, IonFabButton, IonButton, IonIcon, useIonToast, useIonActionSheet, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
-import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline, moveOutline, syncOutline } from 'ionicons/icons';
+import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline, moveOutline, syncOutline, chevronUpOutline, chevronDownOutline } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
 import { AVISO_DESCARTABLE, avisoInfo } from '../utils/avisos';
 import { clasificarPunto, impideMarcar } from '../utils/aguaEnMapa';
-import { hayRelieveEn } from '../utils/relieveHybrid';
+import { elevacionEnPunto } from '../utils/relieveHybrid';
+import { precargarMunicipios } from '../utils/buscarLugar';
 import { BASE_LAYERS } from '../components/mapBaseLayers';
-import {
-    obtenerEstiloDosel, establecerEstiloDosel, esModoArboles3D, ESTILO_SIN_ARBOLES,
-} from '../utils/doselEstilo';
 import CreditosMapaModal from '../components/CreditosMapaModal';
 import MapaBuscadorModal from '../components/MapaBuscadorModal';
 import CoordinateChips from '../components/CoordinateChips';
@@ -25,14 +23,17 @@ import {
     centroDe, rotarVertices, metrosPorGradoLat, metrosPorGradoLng, anguloDominante,
 } from '../utils/mecates';
 import { useIonRouter } from '@ionic/react';
-import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, pedirAbrirDetalle } from '../utils/parcelasGuardadas';
+import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, consumirModoPozo, pedirAbrirDetalle } from '../utils/parcelasGuardadas';
+import { crearZona, actualizarZona, reasignarZonas } from '../utils/zonas';
 import { pointInFeature, pointInRing } from '../utils/geo';
 import { mapaVivo } from '../utils/mapaVivo';
 import yucatanFrontera from './data/yucatan-frontera.json';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useBreakpoint } from '../hooks/useBreakpoint';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
-import { reactivarDescargasLocales, obtenerMunicipiosActivos } from '../utils/relieveOffline';
+import {
+    reactivarDescargasLocales, obtenerMunicipiosActivos, reactivarEstadoLocal, reactivarCiudad3DLocal,
+} from '../utils/relieveOffline';
 import { onProgresoCarga, reiniciarProgreso } from '../utils/progresoCarga';
 import { reiniciarAvisosCapaCaida, onCapaCaida, doselEstaCaido } from '../utils/avisoCapaCaida';
 import { alturaDoselEn } from '../utils/dosel';
@@ -42,11 +43,15 @@ import { useAuth } from '../context/AuthContext';
 import {
     consumirPuntoParaElMapa, ubicacionSiYaHayPermiso,
 } from '../utils/ubicarUsuario';
-import { DIMENSIONES_RASTER } from '../utils/gisRasterDatos';
-import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establecerDimension as establecerRasterDimension } from '../utils/rasterCapaEstilo';
+import { DIMENSIONES_RASTER, obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
+import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establecerDimension as establecerRasterDimension, establecerOpacidad as establecerRasterOpacidad } from '../utils/rasterCapaEstilo';
+import { muestraGrilla } from '../utils/rasterCapaColor';
 import './MapPage.css';
 import { leerVista, guardarVista } from '../utils/vistaMapa';
-import { preferenciasMapa, guardarPreferenciaMapa } from '../utils/preferenciasMapa';
+import {
+    preferenciasMapa, guardarPreferenciaMapa, onCambioPreferenciasMapa,
+    doselEfectivo,
+} from '../utils/preferenciasMapa';
 import { marcarMapaAbierto, marcarMapaCerrado } from '../utils/mapaAbierto';
 
 // Avisos de punto inválido: icono grande + texto corto sin jerga técnica
@@ -113,6 +118,18 @@ const MapPage = () => {
         : null;
     const [presentActionSheet] = useIonActionSheet();
     const [readout, setReadout] = useState(null);
+
+    // Precarga del catálogo de municipios (utils/buscarLugar.js) en cuanto
+    // se monta el mapa, no solo cuando se abre el buscador. Reportado tal
+    // cual: "la primera vez que abro la web... el buscador tarda demasiado,
+    // parece que se congela". Si el primer intento tropieza con una
+    // conexión fría, esto le da toda la exploración del mapa por delante
+    // para resolver en segundo plano — para cuando el usuario de verdad
+    // toca la lupa, ya está listo. No bloquea nada: es "fire and forget",
+    // el resultado se cachea en el propio módulo y se descarta si nadie lo
+    // usa.
+    useEffect(() => { precargarMunicipios(); }, []);
+
     // Ciudad 3D por defecto (pedido explícito). A la vista general de todo
     // el estado (zoom 8 inicial, ver YUCATAN_CENTER/zoom más abajo) se ve
     // plana porque los edificios ni se piden hasta zoom 12+ y las calles son
@@ -217,7 +234,21 @@ const MapPage = () => {
     // Capa de color de altura de dosel (utils/dosel.js) — prendida por
     // defecto (ver components/dosel.js); el usuario la puede apagar con el
     // botón de la hoja si prefiere ver el satélite sin el tinte.
-    const [mostrarDosel, setMostrarDosel] = useState(true);
+    // De las preferencias COMPARTIDAS, no de un estado de esta pantalla: así
+    // lo heredan las miniaturas y el mapa del detalle, y sobrevive a recargar.
+    //
+    //   · `quiereDosel`   lo que el usuario pidió — es lo que se guarda.
+    //   · `mostrarDosel`  lo que de verdad se dibuja, ya con la regla del
+    //                     satélite aplicada.
+    //
+    // Separarlos es lo que permite que el botón se vea apagado en satélite
+    // SIN perder la preferencia: al volver a otra capa reaparece como estaba.
+    const [prefsMapa, setPrefsMapa] = useState(preferenciasMapa);
+    useEffect(() => onCambioPreferenciasMapa(setPrefsMapa), []);
+    // Solo lo que se DIBUJA: el botón (con su estado activo y su motivo) se
+    // fue al propio mapa, así que esta pantalla ya no necesita saber qué
+    // quiso el usuario ni cómo cambiarlo — solo qué pintar.
+    const mostrarDosel = doselEfectivo(prefsMapa);
     // Mismo respaldo que la base "Ciudad 3D" (ver el efecto de arriba): si
     // el dosel no tiene datos, el botón de la hoja se deshabilita en vez de
     // quedar prendido sobre un mapa sin nada que mostrar. Reportado tal
@@ -226,52 +257,27 @@ const MapPage = () => {
     const [doselCaido, setDoselCaido] = useState(doselEstaCaido);
     useEffect(() => onCapaCaida(() => setDoselCaido(doselEstaCaido())), []);
 
-    // ── Foto realista: se apaga lo que la tapa ──────────────────────────
+    // ── Foto realista: la regla vive en las preferencias ────────────────
     //
-    // La vista de satélite es una FOTO del terreno. Encima de ella, el tinte
-    // de vegetación, las copas 3D y los edificios extruidos no aportan nada:
-    // repiten con símbolos lo que la foto ya enseña, y de paso la esconden.
-    // Los edificios ya se apagaban solos (ver CAPAS_CIUDAD3D en MapView);
-    // faltaban los otros dos, así que había que apagarlos a mano cada vez.
+    // Aquí había un `useRef` que, al entrar en satélite, APAGABA la
+    // vegetación y el estilo de copas 3D, y al salir los restauraba desde
+    // lo que hubiera guardado. Se ha quitado entero, y con él cuatro fallos
+    // que parecían no tener relación:
     //
-    // Al volver a otra capa se RESTAURA lo que había, no un valor fijo: si
-    // alguien tenía la vegetación apagada por su cuenta, no se le enciende
-    // sola al salir del satélite.
-    const antesDeLaFoto = useRef(null);
-    useEffect(() => {
-        const esFoto = baseLayer === BASE_LAYERS.SATELITE;
-        if (esFoto) {
-            if (antesDeLaFoto.current === null) {
-                antesDeLaFoto.current = {
-                    dosel: mostrarDosel,
-                    estilo: obtenerEstiloDosel(),
-                };
-            }
-            // Diferido un microtask: encender/apagar estado dentro del
-            // cuerpo del efecto encadena un render extra
-            // (react-hooks/set-state-in-effect). Mismo recurso que ya usan
-            // las demás pantallas.
-            Promise.resolve().then(() => {
-                setMostrarDosel(false);
-                // Las copas 3D viven en el estilo del dosel, no en un
-                // booleano aparte: salir de 'arboles3d' es lo que las apaga.
-                if (esModoArboles3D(obtenerEstiloDosel())) establecerEstiloDosel(ESTILO_SIN_ARBOLES);
-            });
-            return;
-        }
-        if (antesDeLaFoto.current !== null) {
-            const previo = antesDeLaFoto.current;
-            antesDeLaFoto.current = null;
-            Promise.resolve().then(() => {
-                setMostrarDosel(previo.dosel);
-                establecerEstiloDosel(previo.estilo);
-            });
-        }
-        // `mostrarDosel` NO va en las dependencias a propósito: si estuviera,
-        // apagarlo aquí dispararía el efecto otra vez y el usuario no podría
-        // volver a encenderlo mientras la foto esté puesta.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [baseLayer]);
+    //   · La regla solo corría en ESTA pantalla. Cambiar de capa desde otro
+    //     mapa se la saltaba y quedaban satélite y vegetación a la vez.
+    //   · Al restaurar reescribía el estilo del dosel con el que había
+    //     guardado antes, pisando el que el usuario hubiera elegido entre
+    //     medias: el preset que "se cambiaba solo" de árboles 3D a natural.
+    //   · Mutaba una preferencia de verdad para conseguir un efecto de
+    //     presentación, así que ir y volver del satélite podía dejarla
+    //     distinta de como estaba.
+    //   · Y no se heredaba: ninguna miniatura sabía nada de esto.
+    //
+    // Ahora se guarda la INTENCIÓN (`prefs.dosel`) y se deriva lo que se
+    // PINTA (`doselEfectivo`, en utils/preferenciasMapa.js). La regla vale
+    // en todos los mapas a la vez sin que nadie la aplique a mano, y la
+    // preferencia sobrevive intacta a ir y volver del satélite.
     // Créditos del mapa: cerrado al montar, y sin persistencia — solo se abre
     // si el usuario toca el botón.
     const [creditos, setCreditos] = useState(false);
@@ -299,9 +305,29 @@ const MapPage = () => {
     const conectado = useNetworkStatus();
     const [municipioLocalListo, setMunicipioLocalListo] = useState(false);
     useEffect(() => {
-        reactivarDescargasLocales().finally(() => setMunicipioLocalListo(true));
+        // Las tres reactivaciones en paralelo: registran en el protocolo
+        // pmtiles:// (relieveProtocol.js) lo que ya se había descargado en
+        // una sesión anterior — el registro en MEMORIA no sobrevive un
+        // refresh, aunque el archivo en disco sí. `dosel`/Ciudad 3D usan el
+        // MISMO flag de "listo" que relieve: las tres deben resolver antes
+        // de que el mapa arme su estilo inicial (buildStyle, MapView.jsx),
+        // o esa primera versión del estilo se arma sin saber qué hay
+        // disponible localmente.
+        Promise.all([
+            reactivarDescargasLocales(),
+            reactivarEstadoLocal('dosel'),
+            reactivarCiudad3DLocal(),
+        ]).finally(() => setMunicipioLocalListo(true));
     }, []);
     const offlineClaves = !conectado && municipioLocalListo ? obtenerMunicipiosActivos() : [];
+    // Mismo criterio que `offlineClaves` arriba (sin red Y ya se leyó del
+    // disco lo que había) pero para dosel/Ciudad 3D — que no se combinan por
+    // municipio como el relieve, se usan como "todo el estado" o nada (ver
+    // utils/relieveOffline.js::fuenteCapaSegunConexion). Se evalúa UNA vez al
+    // montar el mapa (buildStyle, MapView.jsx) — igual que las demás fuentes
+    // 'ciudad3d-*', que tampoco se reconstruyen en caliente si la
+    // conectividad cambia a media sesión.
+    const usarLocalCiudad3D = !conectado && municipioLocalListo;
 
     // ── Modo "marcar parcela" ───────────────────────────────────────────
     //
@@ -325,6 +351,23 @@ const MapPage = () => {
     // (`registrarEstadoAnteriorTrazo`), que se confundiría con los dos
     // modos armados a la vez.
     const [rotandoTrazo, setRotandoTrazo] = useState(false);
+    // La insignia flotante "Moviendo"/"Rotando" (creada más abajo, cerca de
+    // donde se usa por primera vez) — declarada aquí arriba, antes de los
+    // efectos de "Mover"/"Rotar", para que sus propios `alBajar` puedan
+    // leer `marcadorModoRef.current` al vuelo (en el momento del toque, no
+    // al montar el efecto) y aceptar un toque en LA INSIGNIA MISMA como
+    // otra forma de agarrar el trazo, además de tocar dentro del área.
+    // Pedido explícito: "que si los presiono, tanto click como touch,
+    // mueva o rote — adicionalmente a presionar el área".
+    const marcadorModoRef = useRef(null);
+    // El `alBajar` de ESTE MODO (el de "Mover" o el de "Rotar", los dos más
+    // abajo), expuesto para que la insignia pueda llamarlo directo cuando
+    // el toque cae en ella — su propio `pointerdown` está en el LIENZO del
+    // mapa, no en la insignia (un elemento HTML aparte que MapLibre
+    // posiciona por su cuenta, sin relación de padre/hijo con el lienzo),
+    // así que un toque en la insignia nunca llega ahí por burbujeo. Cada
+    // efecto lo puebla mientras está activo y lo limpia al desactivarse.
+    const alBajarActivoRef = useRef(null);
     // Girar SOLO la rejilla (el ángulo interior de los mecates), dejando el
     // contorno quieto — distinto de "Rotar" de arriba, que mueve las dos
     // cosas como una sola pieza. Pedido explícito: el contorno puede ya
@@ -409,6 +452,11 @@ const MapPage = () => {
     // normal. Con esto puesto, `handleGuardarParcela` hace PATCH en vez de
     // POST y el trazo no se pide de nuevo: ya existe (`parcela.vertices`).
     const [parcelaEnEdicion, setParcelaEnEdicion] = useState(null);
+    // Puesto solo cuando se entra por "Mover el pozo y la bomba" (menú de
+    // tres puntos) — le dice a NuevaParcelaModal que salte directo al paso
+    // 4, en esta zona. `null` el resto de las veces (comportamiento normal:
+    // Editar entra en el paso de reparto).
+    const [pozoAMover, setPozoAMover] = useState(null);
 
     // La "limpieza de pantalla" del modo dibujo (ocultar capa base/capas/
     // terreno/buscador/dosel, subir zoom+compás y créditos) es SOLO para
@@ -435,6 +483,26 @@ const MapPage = () => {
     // más alta que sin él, y el propio contenido puede envolver distinto
     // según el idioma/tamaño de fuente).
     const [bordeChips, setBordeChips] = useState(null);
+    // Borde inferior real de "Marcar parcela" — vive a la DERECHA de los
+    // chips, no debajo, así que su alto no lo cubre `bordeChips`. En móvil
+    // angosto (icono solo, sin texto) es más chico; en pantallas altas con
+    // fuente grande puede ser más alto que la fila de chips. Reportado con
+    // captura: "buscando negocios cercanos" se montaba sobre la leyenda de
+    // abajo porque en móvil se anclaba al PIE con un desplazamiento fijo
+    // (`--map-ctrl-bottom` + alto de un control) en vez de leer lo que de
+    // verdad ocupa esa esquina — que es justo lo que aquí se mide.
+    const [bordeAccion, setBordeAccion] = useState(null);
+    const accionCrearRef = useRef(null);
+    useEffect(() => {
+        const el = accionCrearRef.current;
+        if (!el) { setBordeAccion(null); return undefined; }
+        const medir = () => setBordeAccion(el.getBoundingClientRect().bottom);
+        medir();
+        const ro = new ResizeObserver(medir);
+        ro.observe(el);
+        window.addEventListener('resize', medir);
+        return () => { ro.disconnect(); window.removeEventListener('resize', medir); };
+    }, [modoDibujo]);
     const creditosFabRef = useRef(null);
     useEffect(() => {
         elevarSobrePanel(creditosFabRef.current, topeParaControles);
@@ -490,6 +558,7 @@ const MapPage = () => {
                 setPilaRehacerTrazo([]);
                 setModoDibujo(true);
                 setParcelaEnEdicion(parcela);
+                setPozoAMover(null);
                 presentToast({
                     message: `Vuelve a marcar las esquinas de ${parcela.nombre}.`,
                     duration: 3400, position: 'top', ...AVISO_DESCARTABLE,
@@ -509,6 +578,30 @@ const MapPage = () => {
             setPilaRehacerTrazo([]);
             setModoDibujo(true);
             setParcelaEnEdicion(parcela);
+            setPozoAMover(null);
+            setFormAbierto(true);
+            return;
+        }
+
+        // MOVER EL POZO: mismo camino que EDITAR (el trazo ya existe), pero
+        // saltando directo al paso 4 en vez del reparto — ver
+        // `pedirModoPozo` en utils/parcelasGuardadas.js.
+        const pedidoPozo = consumirModoPozo();
+        if (pedidoPozo && (!esInvitado || invitadoPuedeDimensionar)) {
+            setReadout(null);
+            setMarker(null);
+            setVertices(pedidoPozo.parcela.vertices ?? []);
+            setDibujoCerrado(true);
+            setMoviendoTrazo(false);
+            setRotandoTrazo(false);
+            setAjustandoRejilla(false);
+            setAnguloRejillaTrazo(0);
+            setPresetElegido(null);
+            setPilaDeshacerTrazo([]);
+            setPilaRehacerTrazo([]);
+            setModoDibujo(true);
+            setParcelaEnEdicion(pedidoPozo.parcela);
+            setPozoAMover({ numeroZona: pedidoPozo.numeroZona });
             setFormAbierto(true);
             return;
         }
@@ -563,6 +656,58 @@ const MapPage = () => {
         setModoDibujo(true);
     };
 
+    // Las zonas 2 en adelante ("Anexar otra infraestructura", paso 4) no
+    // viajan en el POST/PATCH de la parcela —`parcela_zona` pide un
+    // `parcela_id` que una parcela nueva todavía no tiene—, así que se
+    // crean AQUÍ, justo después, ya con el id resuelto. Y de una vez se
+    // reparten los mecates entre todas por cercanía ("automático por
+    // cercanía", lo pedido): sin este último paso, una parcela con dos
+    // pozos guardaría el segundo pozo pero ningún mecate sabría que es
+    // suyo hasta que alguien entrara a repartirlos a mano.
+    //
+    // NO propaga: cuando esto se llama, la parcela YA está guardada. Que
+    // falle una zona extra no puede convertirse en "no se pudo guardar la
+    // parcela" —el aviso que sale del `catch` de abajo— porque es mentira y
+    // deja al usuario reintentando un alta que ya existe. Devuelve si todo
+    // cuajó, para poder decir la verdad más pequeña ("la parcela sí, las
+    // zonas extra no") en su propio aviso.
+    const _crearZonasExtra = async (parcelaId, zonasExtra) => {
+        if (!zonasExtra?.length) return true;
+        try {
+            for (const z of zonasExtra) {
+                const creada = await crearZona(parcelaId, z.puntoEquipo);
+                const numeroReal = creada.zonas?.at(-1)?.numero;
+                if (numeroReal && (z.orientacion != null || z.redConduccion != null)) {
+                    await actualizarZona(parcelaId, numeroReal, {
+                        orientacion: z.orientacion, redConduccion: z.redConduccion,
+                    });
+                }
+            }
+        } catch {
+            return false;
+        }
+        try {
+            await reasignarZonas(parcelaId);
+        } catch {
+            // El reparto automático es una comodidad, no un requisito: las
+            // zonas y sus pozos ya quedaron guardados aunque esto falle.
+            // Se puede repartir a mano después.
+        }
+        return true;
+    };
+
+    // El aviso de "la parcela sí, sus zonas extra no". Aparte del `catch`
+    // general a propósito: ese dice que no se guardó nada y mantiene el
+    // modal abierto para reintentar; esto es lo contrario, el alta está
+    // hecha y lo único pendiente es volver a marcar los otros pozos.
+    const _avisarZonasExtraFallidas = () => {
+        presentToast({
+            message: 'La parcela se guardó, pero no se pudieron anexar los '
+                + 'otros pozos. Ábrela y vuelve a marcarlos.',
+            duration: 5000, position: 'top', color: 'warning', ...AVISO_DESCARTABLE,
+        });
+    };
+
     const handleGuardarParcela = async (datos) => {
         // Editando: mismo trazo, mismo id — PATCH sobre la parcela existente.
         // Nueva: POST crea una fila. `geometry` viaja igual en los dos casos
@@ -577,6 +722,7 @@ const MapPage = () => {
             if (editando) {
                 const idNumerico = Number(parcelaEnEdicion.id.split('-')[1]);
                 const res = await actualizarParcelaTrazada(idNumerico, datos);
+                const zonasOk = await _crearZonasExtra(idNumerico, datos.zonas_extra);
                 // Redimensionar tiene un costo que no se ve: los mecates que
                 // caen fuera del trazo nuevo se pierden, y el
                 // dimensionamiento guardado deja de valer porque se calculó
@@ -592,6 +738,7 @@ const MapPage = () => {
                         duration: 4200, position: 'top', color: 'warning', ...AVISO_DESCARTABLE,
                     });
                 }
+                if (!zonasOk) _avisarZonasExtraFallidas();
                 salirDeDibujo();
                 // Con su botón, igual que al crear. Cambiar el trazo obliga a
                 // volver a dimensionar —la propuesta anterior deja de valer,
@@ -619,7 +766,16 @@ const MapPage = () => {
                 });
             } else {
                 const creada = await guardarParcelaTrazada(datos);
+                // Las zonas extra ANTES de `salirDeDibujo()`: esa función
+                // vacía `vertices` y cierra el modal, así que hacerlas
+                // después dejaba el trazo borrado mientras todavía podía
+                // fallar algo — y un segundo toque a Guardar mandaba un
+                // polígono vacío ("GeoJSON inválido").
+                const idCreada = creada?.parcela?.id ?? creada?.id ?? null;
+                const zonasOk = idCreada
+                    ? await _crearZonasExtra(idCreada, datos.zonas_extra) : true;
                 salirDeDibujo();
+                if (!zonasOk) _avisarZonasExtraFallidas();
                 // ── Y AHORA, ¿qué? ───────────────────────────────────────
                 //
                 // Marcar la parcela es la mitad del trabajo: sirve para
@@ -632,7 +788,6 @@ const MapPage = () => {
                 // anterior. Dura más porque hay algo que decidir, no solo
                 // que leer, y se puede ignorar: quien quiera marcar tres
                 // parcelas seguidas sigue donde está.
-                const idCreada = creada?.parcela?.id ?? creada?.id ?? null;
                 presentToast({
                     message: `${datos.nombre} guardada en Mis Parcelas`,
                     duration: idCreada ? 6000 : 2600,
@@ -839,16 +994,6 @@ const MapPage = () => {
         // segundo, y solo interesa dónde se quedó.
         map.on('moveend', () => guardarVista(map));
 
-        // El relieve se enciende y apaga con el TerrainControl NATIVO de
-        // MapLibre, que llama a `map.setTerrain(...)` por su cuenta sin
-        // pasar por React. Su evento 'terrain' es la única forma de
-        // enterarse — y hace falta enterarse porque es una preferencia del
-        // usuario que otras pantallas tienen que respetar: quien apaga el
-        // relieve porque su aparato va justo no quiere que la miniatura de
-        // Mis Parcelas se lo vuelva a encender.
-        map.on('terrain', () => {
-            guardarPreferenciaMapa({ relieve: Boolean(map.getTerrain()) });
-        });
         // El salto pendiente va DESPUÉS de enganchar 'moveend', no antes: si se
         // concedió la ubicación mientras el mapa se construía, este salto es el
         // único movimiento que va a haber, y con el escucha aún sin poner su
@@ -861,83 +1006,31 @@ const MapPage = () => {
             map.jumpTo({ center: centroPendienteRef.current, zoom: 14 });
             centroPendienteRef.current = null;
         }
-        // Se comprueba lo que de verdad importa —que el DEM ya responda— en
-        // vez de esperar al evento 'idle'.
-        //
-        // Antes era `map.once('idle', ...)`. Ese evento exige que NINGUNA
-        // fuente tenga trabajo pendiente, y con los protocolos propios de este
-        // mapa (dosel, relieve híbrido, rasters GIS) puede tardar muchísimo o
-        // no llegar. Síntoma reproducido: la tarjeta "Cargando terreno…" se
-        // quedaba clavada en 100% para siempre y, como
-        // `bloqueado={!terrainReady}` desactiva pan y zoom, el mapa quedaba
-        // congelado y sin árboles. Es el mismo fallo que `cuandoEstiloUsable`
-        // corrige en MapView.
-        //
-        // La condición correcta es más estrecha: que `queryTerrainElevation`
-        // devuelva un número en el centro de la vista. Eso es exactamente lo
-        // que necesitan el readout y la colocación de los árboles.
-        // ── Y NO se espera relieve donde no hay relieve ─────────────────────
-        //
-        // Este sondeo bloqueaba el mapa (`bloqueado={!terrainReady}` desactiva
-        // pan y zoom) hasta que `queryTerrainElevation` devolviera un número.
-        // Pero las fuentes de relieve empiezan en z10 (`ZOOM_DEM`) y esta
-        // pantalla ABRE en z8 y permite bajar a z7: por debajo de z10 no hay
-        // una sola tesela, así que la respuesta no iba a llegar nunca y el
-        // usuario se comía los 30 s completos con el mapa muerto — sin poder
-        // acercarse, que era justo lo único que lo habría arreglado.
-        //
-        // Se reportó como "ya no carga, se queda así; tengo que mover el zoom
-        // para que empiece, y a distancia grande no lo hace". Era esto.
-        //
-        // Ahora se pregunta primero si a este zoom PUEDE haber elevación. Si
-        // no, el mapa está listo: a esa escala Yucatán es plano y no hay nada
-        // que esperar. Al acercarse, el efecto de abajo vuelve a mirar.
-        let intentos = 0;
-        const comprobar = () => {
-            if (map._removed) return;
-            if (!hayRelieveEn(map.getZoom())) {
-                setTerrainReady(true);
-                return;
-            }
-            // `queryTerrainElevation` puede LANZAR (no solo devolver null) si
-            // se le pregunta justo en el instante en que la fuente de
-            // terreno se está reemplazando — cambiar de fuente de relieve
-            // (local↔remota, con/sin dosel fusionado) exige quitar y volver
-            // a poner `terrain` entero, no admite cambiarse en caliente (ver
-            // el efecto de más abajo). Sin este `try/catch`, esa excepción
-            // moría aquí y se llevaba con ella el `setTimeout` que sigue —
-            // la cadena de reintentos se cortaba para siempre, ANTES de
-            // llegar a los 60 intentos que iban a desbloquear el mapa de
-            // todos modos. Reportado tal cual: se queda pegado en el
-            // "Cargando terreno…" pase lo que pase, y solo se destraba si
-            // algo AJENO obliga a un `resize` del mapa (pantalla completa) —
-            // que de rebote deja el terreno en un estado consistente de
-            // nuevo. Una excepción aquí es tan "todavía no" como un null.
-            let e = null;
-            try {
-                e = map.queryTerrainElevation(map.getCenter(), { exaggerated: false });
-            } catch { /* todavía no — se reintenta abajo */ }
-            // Techo de ~30 s: si el DEM no llega (sin red, fuente caída), es
-            // preferible desbloquear el mapa a dejarlo inutilizable. El
-            // readout ya tolera una elevación nula.
-            if (e != null || ++intentos > 60) {
-                setTerrainReady(true);
-                return;
-            }
-            setTimeout(comprobar, 500);
-        };
-        comprobar();
+        // Antes esto esperaba a que `queryTerrainElevation` respondiera
+        // (el DEM cargado, el mesh 3D activo) antes de dejar interactuar con
+        // el mapa — toda una máquina de reintentos con techo de 30 s. El
+        // relieve 3D real está desactivado en todas partes ahora (pedido
+        // explícito): no hay ningún mesh que esperar, así que no hay nada
+        // que bloquee el mapa. La elevación del readout se resuelve aparte,
+        // de forma asíncrona y sin bloquear nada — ver `elevacionEnPunto`
+        // en utils/relieveHybrid.js y `handleClick` más abajo.
+        setTerrainReady(true);
     };
 
     const handleClick = (e, map) => {
         if (!terrainReady) return; // aún cargando terreno
         const { lng, lat } = e.lngLat;
 
-        // Elevación real sobre el nivel del mar (nuestro DEM/Terrarium ya
-        // vienen referenciados al mar; { exaggerated: false } → metros
-        // reales, sin la exageración visual). Devuelve null si los tiles
-        // DEM no han cargado.
-        const elevation = map.queryTerrainElevation(e.lngLat, { exaggerated: false });
+        // La elevación YA NO se pregunta aquí, síncrona, contra el mesh 3D
+        // (`map.queryTerrainElevation()` — el relieve 3D real está
+        // desactivado en todas partes, así que siempre habría devuelto
+        // null). `clasificarPunto` recibe `null` y usa su camino principal
+        // (consultar los polígonos de agua/manglar/océano, ver
+        // utils/aguaEnMapa.js) — la elevación ahí era solo un RESPALDO
+        // para cuando esos polígonos todavía no habían cargado. El número
+        // real para el readout se pide aparte, asíncrono, más abajo (ver
+        // `elevacionEnPunto`).
+        const elevation = null;
 
         // Dos validaciones DISTINTAS, cada una con su aviso (icono + texto
         // simple, ver AVISOS arriba — nada de jerga técnica para el usuario).
@@ -1048,7 +1141,7 @@ const MapPage = () => {
             return;
         }
 
-        setReadout({ x: lng, y: lat, elev: elevation, dosel: undefined, lugar: undefined });
+        setReadout({ x: lng, y: lat, elev: undefined, dosel: undefined, lugar: undefined, raster: undefined });
         setMarker([lng, lat]);
 
         // Altura de dosel: consulta aparte (lee el pixel del PMTiles, ver
@@ -1064,6 +1157,17 @@ const MapPage = () => {
         // capa no está activa", y el chip la distingue de las demás (ver
         // ChipDosel en CoordinateChips.jsx). Reportado tal cual.
         const idToque = ++toqueIdRef.current;
+
+        // Elevación real: consulta aparte, asíncrona (utils/relieveHybrid.js
+        // — decodifica el tile DEM a mano, sin pasar por el mesh 3D que
+        // ahora está siempre apagado). Mismo patrón que dosel/lugar debajo:
+        // no bloquea el resto del readout, y `toqueIdRef` descarta la
+        // respuesta si el usuario ya tocó otro punto mientras tanto.
+        elevacionEnPunto(lng, lat).then((elev) => {
+            if (toqueIdRef.current !== idToque) return;
+            setReadout((r) => (r ? { ...r, elev } : r));
+        });
+
         if (mostrarDosel && !doselCaido) {
             alturaDoselEn(lng, lat).then((dosel) => {
                 if (toqueIdRef.current !== idToque) return;
@@ -1071,6 +1175,25 @@ const MapPage = () => {
             });
         } else {
             setReadout((r) => (r ? { ...r, dosel: false } : r));
+        }
+
+        // Capa de datos GIS (aptitud/irradiación/precipitación/ET0/
+        // evaporación/nivel freático): un chip MÁS, contextual a la variable
+        // que se esté viendo — mismo patrón que dosel arriba. Solo si la
+        // capa está activa; `false` (ni número, ni `null`) es la misma señal
+        // de "no se consultó" que ya usa el chip de dosel.
+        const rasterCapa = obtenerRasterCapa();
+        if (rasterCapa.activo) {
+            obtenerCapaRaster(rasterCapa.dimension).then((capa) => {
+                if (toqueIdRef.current !== idToque) return;
+                const valor = capa?.grid ? muestraGrilla(capa.grid, lng, lat) : null;
+                setReadout((r) => (r ? {
+                    ...r,
+                    raster: { valor, dim: dimensionPorId(rasterCapa.dimension) },
+                } : r));
+            });
+        } else {
+            setReadout((r) => (r ? { ...r, raster: false } : r));
         }
 
         // Nombre del poblado más cercano (utils/lugarCercano.js, Nominatim).
@@ -1102,8 +1225,7 @@ const MapPage = () => {
     // pregunta a MapLibre con `queryRenderedFeatures` (utils/aguaEnMapa.js),
     // que camina el índice de rasgos renderizados y no es barato —documentado
     // como tal en la propia librería—, y aquí se llamaba UNA VEZ POR VÉRTICE
-    // EN CADA FOTOGRAMA del arrastre de "Mover"/"Rotar el trazo" (más
-    // `queryTerrainElevation`, más barato pero tampoco gratis). Con una
+    // EN CADA FOTOGRAMA del arrastre de "Mover"/"Rotar el trazo". Con una
     // parcela de una docena de esquinas eso es más de una decena de
     // consultas nativas por cuadro, 60 veces por segundo, y competía por el
     // mismo hilo principal que ya está pintando el arrastre — el "delay" que
@@ -1118,9 +1240,12 @@ const MapPage = () => {
     const verticesValidos = (map, verts, { completo = true } = {}) => verts.every(([lng, lat]) => {
         if (!pointInFeature(lng, lat, yucatanFrontera)) return false;
         if (!completo) return true;
-        const elevation = map.queryTerrainElevation({ lng, lat }, { exaggerated: false });
+        // `null`, no una consulta al mesh 3D: el relieve 3D real está
+        // desactivado en todas partes, así que esa consulta siempre volvía
+        // null de todos modos — `clasificarPunto` ya sabe resolver esto
+        // solo con los polígonos (ver la nota junto a `handleClick`).
         const punto = map.project([lng, lat]);
-        const { tipo } = clasificarPunto(map, { lng, lat }, elevation, punto);
+        const { tipo } = clasificarPunto(map, { lng, lat }, null, punto);
         return !impideMarcar(tipo);
     });
 
@@ -1146,16 +1271,14 @@ const MapPage = () => {
     const avisarPorQueInvalido = (map, verts) => {
         const invalido = verts.find(([lng, lat]) => {
             if (!pointInFeature(lng, lat, yucatanFrontera)) return true;
-            const elevation = map.queryTerrainElevation({ lng, lat }, { exaggerated: false });
             const punto = map.project([lng, lat]);
-            return impideMarcar(clasificarPunto(map, { lng, lat }, elevation, punto).tipo);
+            return impideMarcar(clasificarPunto(map, { lng, lat }, null, punto).tipo);
         });
         if (!invalido) return; // no debería pasar: solo se llama tras `!verticesValidos`
         const [lng, lat] = invalido;
         if (!pointInFeature(lng, lat, yucatanFrontera)) { setAviso('fueraDeYucatan'); return; }
-        const elevation = map.queryTerrainElevation({ lng, lat }, { exaggerated: false });
         const punto = map.project([lng, lat]);
-        const { tipo } = clasificarPunto(map, { lng, lat }, elevation, punto);
+        const { tipo } = clasificarPunto(map, { lng, lat }, null, punto);
         setAviso(tipo === 'manglar' ? 'manglar' : tipo === 'cienaga' ? 'cienaga' : 'agua');
     };
 
@@ -1283,11 +1406,16 @@ const MapPage = () => {
             if (gesto) return;
             const rect = lienzo.getBoundingClientRect();
             const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
-            // Solo arranca el gesto si el toque cae DENTRO del trazo actual —
-            // fuera de él no pasa nada (el paneo nativo ya está apagado
-            // mientras "Mover" está armado, así que no hace falta dejar
-            // pasar el evento para eso).
-            if (!pointInRing(lng, lat, verticesRef.current)) return;
+            // Arranca si el toque cae DENTRO del trazo actual, o si cayó en
+            // la insignia flotante "Moviendo" (`marcadorModoRef` — es
+            // también un asa, ver el porqué largo junto a su creación más
+            // abajo). Pedido explícito: "que además de presionar el área
+            // también funcione [presionar la insignia]". El punto de
+            // partida (fuera del trazo, arriba de él) no importa: lo único
+            // que hace falta es un ancla desde la que medir el arrastre, y
+            // eso lo da igual de bien.
+            const tocoLaInsignia = marcadorModoRef.current?.getElement()?.contains(ev.target);
+            if (!tocoLaInsignia && !pointInRing(lng, lat, verticesRef.current)) return;
             lienzo.setPointerCapture?.(ev.pointerId);
             registrarEstadoAnteriorTrazo(); // UNA vez, al empezar el gesto
             gesto = {
@@ -1349,6 +1477,10 @@ const MapPage = () => {
         // se quedaría "moviendo" para siempre.
         window.addEventListener('pointerup', alSoltar, true);
         window.addEventListener('pointercancel', alSoltar, true);
+        // Para que la insignia "Moviendo" pueda arrancar este mismo gesto
+        // (ver su `pointerdown` más abajo) — no le llega por burbujeo, así
+        // que lo llama directo por esta ref mientras el modo esté armado.
+        alBajarActivoRef.current = alBajar;
 
         return () => {
             mapa.dragPan.enable();
@@ -1357,6 +1489,7 @@ const MapPage = () => {
             lienzo.removeEventListener('pointermove', alMover);
             window.removeEventListener('pointerup', alSoltar, true);
             window.removeEventListener('pointercancel', alSoltar, true);
+            if (alBajarActivoRef.current === alBajar) alBajarActivoRef.current = null;
             // Por si el modo se desarma con un arrastre a medias (se soltó
             // "Mover" sin soltar el dedo primero): no dejar la rejilla
             // oculta para siempre.
@@ -1463,7 +1596,18 @@ const MapPage = () => {
             if (gesto) return;
             const rect = lienzo.getBoundingClientRect();
             const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
-            if (!pointInRing(lng, lat, verticesRef.current)) return;
+            // Mismo bypass que "Mover" (ver el porqué largo ahí): también
+            // arranca si el toque cayó en la insignia "Rotando", aunque su
+            // posición (offset arriba del vértice 1) caiga fuera del
+            // polígono. A ESTE `alBajar` (el de rotar) le faltaba este
+            // bypass — se puso solo en "Mover" por error — y por eso la
+            // insignia de rotar no hacía NADA al tocarla: `alBajar`
+            // devolvía antes de crear `gesto`, así que ningún movimiento
+            // posterior (arriba, abajo, lo que fuera) tenía nada que
+            // mover. Reportado tal cual: "el de rotar no sirve, hago
+            // arriba o abajo y no funciona".
+            const tocoLaInsignia = marcadorModoRef.current?.getElement()?.contains(ev.target);
+            if (!tocoLaInsignia && !pointInRing(lng, lat, verticesRef.current)) return;
             lienzo.setPointerCapture?.(ev.pointerId);
             registrarEstadoAnteriorTrazo();
             const centro = centroDe(verticesRef.current);
@@ -1516,6 +1660,10 @@ const MapPage = () => {
         lienzo.addEventListener('pointermove', alMover);
         window.addEventListener('pointerup', alSoltar, true);
         window.addEventListener('pointercancel', alSoltar, true);
+        // Mismo motivo que en "Mover": la insignia "Rotando" llama a este
+        // mismo `alBajar` por esta ref, porque el toque en ella no le
+        // llega al lienzo por burbujeo.
+        alBajarActivoRef.current = alBajar;
 
         return () => {
             mapa.dragPan.enable();
@@ -1526,6 +1674,7 @@ const MapPage = () => {
             lienzo.removeEventListener('pointermove', alMover);
             window.removeEventListener('pointerup', alSoltar, true);
             window.removeEventListener('pointercancel', alSoltar, true);
+            if (alBajarActivoRef.current === alBajar) alBajarActivoRef.current = null;
             setArrastrandoTrazo(false);
         };
     }, [rotandoTrazo, mapaListo]);
@@ -1555,7 +1704,17 @@ const MapPage = () => {
     // que el chip de grados (vértice 1, offset -52) — Mover/Rotar/Ajustar
     // rejilla son mutuamente excluyentes (TrazadoPanel.jsx), así que nunca
     // compiten por el mismo sitio.
-    const marcadorModoRef = useRef(null);
+    //
+    // Y ahora TAMBIÉN es un asa: tocar/hacer clic AQUÍ arranca el mismo
+    // arrastre que tocar dentro del área (ver el `pointerdown` de los
+    // efectos de "Mover"/"Rotar" — comprueban `marcadorModoRef` al vuelo).
+    // Un rótulo normal NO roba el toque (`.vertice-rotulo-ancla{pointer-
+    // events:none}`, MapView.css — es solo informativo), así que aquí se
+    // le devuelve con `--interactivo` y se le pone cursor de agarre, para
+    // que se note que este SÍ se puede tomar.
+    // (`marcadorModoRef` se declara arriba del todo, junto a
+    // `moviendoTrazo`/`rotandoTrazo` — los efectos de "Mover"/"Rotar" lo
+    // necesitan ANTES de que este efecto corra por primera vez.)
     useEffect(() => {
         if (!mapaListo) return undefined;
         const modo = moviendoTrazo ? 'mover' : rotandoTrazo ? 'rotar' : null;
@@ -1565,9 +1724,13 @@ const MapPage = () => {
             return undefined;
         }
         const el = document.createElement('div');
-        el.className = 'vertice-rotulo-ancla';
+        // `--interactivo`: a diferencia de un rótulo normal (que no roba
+        // el toque, `pointer-events:none`), este SÍ se puede tocar/hacer
+        // clic — ver el porqué largo arriba del efecto.
+        el.className = 'vertice-rotulo-ancla vertice-rotulo-ancla--interactivo';
         const pastilla = document.createElement('div');
         pastilla.className = 'vertice-rotulo vertice-rotulo--entra';
+        pastilla.style.cursor = 'grab';
         el.appendChild(pastilla);
         const icono = document.createElement('ion-icon');
         icono.setAttribute('icon', modo === 'mover' ? moveOutline : syncOutline);
@@ -1578,6 +1741,12 @@ const MapPage = () => {
         pie.className = 'vertice-rotulo__pie';
         pie.textContent = modo === 'mover' ? 'Moviendo' : 'Rotando';
         pastilla.appendChild(pie);
+        // El toque en la insignia no le llega al lienzo del mapa por
+        // burbujeo (son elementos hermanos, no padre/hijo), así que se
+        // llama directo al `alBajar` del modo activo — ver
+        // `alBajarActivoRef`, poblado por los efectos de "Mover"/"Rotar".
+        const alTocarInsignia = (ev) => alBajarActivoRef.current?.(ev);
+        el.addEventListener('pointerdown', alTocarInsignia);
         marcadorModoRef.current = new maplibregl.Marker({
             element: el,
             anchor: 'bottom',
@@ -1586,6 +1755,7 @@ const MapPage = () => {
             pitchAlignment: 'viewport',
         }).setLngLat(verticesRef.current[0]).addTo(mapaListo);
         return () => {
+            el.removeEventListener('pointerdown', alTocarInsignia);
             marcadorModoRef.current?.remove();
             marcadorModoRef.current = null;
         };
@@ -1811,8 +1981,39 @@ const MapPage = () => {
     // La capa activa se marca con un icono de palomita (icono real, no un
     // carácter decorativo — §3), y hay una salida explícita para apagarla en
     // vez de "vuelve a tocar la que ya está activa", que no se adivina.
+    //
+    // ── Opacidad, aquí también ───────────────────────────────────────────
+    //
+    // El control DE VERDAD (un `IonRange` deslizable) vive en
+    // AjustesMapaModal.jsx — un action sheet nativo es solo una lista de
+    // botones de texto, no puede llevar un deslizador. Pedido explícito de
+    // todos modos: "me gustaría que ese ajuste de opacidad también esté
+    // aquí", y luego "un botón que suba y otro que baje" — dos botones,
+    // uno por sentido, cada uno un escalón fijo por toque. Sin vuelta al
+    // extremo opuesto (a diferencia del primer intento, un solo botón que
+    // envolvía): con los dos sentidos disponibles, envolver solo
+    // confundiría ("le di subir y bajó a 10 %"). Cada botón desaparece
+    // solo al llegar a su propio tope — no tiene sentido ofrecer "subir"
+    // ya en el máximo. Mismos topes que el deslizador de escritorio
+    // (10 %–80 %), así que los dos controles llegan a los mismos valores
+    // por caminos distintos.
+    //
+    // Cierra el menú en cada toque, como cualquier botón de un action
+    // sheet — para moverla varios escalones hay que volver a abrirlo y
+    // tocarla otra vez. Es la limitación real de usar el componente nativo
+    // (no hay forma de "quedarse abierto" y refrescar solo un renglón), y
+    // se acepta a cambio de no inventar un panel propio para esto.
+    const MIN_OPACIDAD_RASTER = 0.1;
+    const MAX_OPACIDAD_RASTER = 0.8;
+    const PASO_OPACIDAD_RASTER = 0.1;
     const abrirCapasDatos = () => {
         const estado = obtenerRasterCapa();
+        // Redondeo a 2 decimales: sumar/restar 0.1 en punto flotante deja
+        // basura (0.30000000000000004) que luego se compara mal contra
+        // MAX/MIN.
+        const mover = (paso) => establecerRasterOpacidad(
+            Math.round((estado.opacidad + paso) * 100) / 100,
+        );
         presentActionSheet({
             header: 'Capas de datos',
             buttons: [
@@ -1827,6 +2028,20 @@ const MapPage = () => {
                         },
                     };
                 }),
+                ...(estado.activo && estado.opacidad < MAX_OPACIDAD_RASTER
+                    ? [{
+                        text: `Subir opacidad (${Math.round(estado.opacidad * 100)}%)`,
+                        icon: chevronUpOutline,
+                        handler: () => mover(PASO_OPACIDAD_RASTER),
+                    }]
+                    : []),
+                ...(estado.activo && estado.opacidad > MIN_OPACIDAD_RASTER
+                    ? [{
+                        text: `Bajar opacidad (${Math.round(estado.opacidad * 100)}%)`,
+                        icon: chevronDownOutline,
+                        handler: () => mover(-PASO_OPACIDAD_RASTER),
+                    }]
+                    : []),
                 ...(estado.activo
                     ? [{
                         text: 'Quitar la capa',
@@ -1917,6 +2132,7 @@ const MapPage = () => {
                 maxBounds={YUCATAN_BOUNDS}
                 terrain
                 offlineClaves={offlineClaves}
+                usarLocalCiudad3D={usarLocalCiudad3D}
                 mostrarDosel={mostrarDosel}
                 // PROVISIONAL: en Mis Parcelas cada mini-mapa usa la
                 // precipitación real de SU parcela (parcela.precipitacionMm).
@@ -1930,6 +2146,13 @@ const MapPage = () => {
                 precipitacionMm={150}
                 bloqueado={!terrainReady}
                 controles="completos"
+                // `terrain` a secas (true): esta prop solo decide si el
+                // estilo lleva la fuente del DEM (para el hillshade, ver
+                // buildStyle en MapView.jsx) — el relieve 3D real
+                // (`map.setTerrain()`) está desactivado en todas partes,
+                // pedido explícito, así que ya no hay preferencia que
+                // pasarle aquí. Ver utils/preferenciasMapa.js.
+                terrain
                 baseLayer={baseLayer}
                 onBaseLayerChange={setBaseLayer}
                 onAbrirCapas={abrirCapasDatos}
@@ -2005,6 +2228,7 @@ const MapPage = () => {
                 arriba y otro abajo— haciendo lo mismo. */}
             {!modoDibujo && (
                 <IonButton
+                    ref={accionCrearRef}
                     className="map-accion-crear"
                     onClick={entrarEnDibujo}
                     size="small"
@@ -2071,6 +2295,8 @@ const MapPage = () => {
                 vertices={vertices}
                 anguloRejilla={anguloRejillaTrazo}
                 parcelaExistente={parcelaEnEdicion}
+                pasoInicial={pozoAMover ? 4 : null}
+                zonaInicial={pozoAMover?.numeroZona ?? 1}
                 onGuardar={handleGuardarParcela}
                 // Cancelar el formulario NO tira el trazado: se vuelve al mapa
                 // con el polígono puesto para poder ajustarlo. Perder el dibujo
@@ -2138,27 +2364,15 @@ const MapPage = () => {
                 (queda sin nombre accesible aunque el `title` sí vuelve —
                 verificado, es un quirk real del web component, no algo
                 aleatorio). Ocultarlo sin desmontarlo lo evita de raíz. */}
-            <IonFab
-                vertical="bottom"
-                horizontal="end"
-                slot="fixed"
-                className="map-fab-stack"
-                style={{ display: limpiarEnDibujo ? 'none' : undefined }}
-            >
-                <IonFabButton
-                    className={mostrarDosel && !doselCaido ? 'map-ctrl--activo' : undefined}
-                    disabled={doselCaido}
-                    onClick={() => { if (!doselCaido) setMostrarDosel((v) => !v); }}
-                    aria-label={doselCaido
-                        ? 'Vegetación no disponible: el servidor no tiene este dato ahora mismo'
-                        : (mostrarDosel ? 'Ocultar vegetación' : 'Mostrar vegetación')}
-                    title={doselCaido
-                        ? 'Vegetación no disponible: el servidor no tiene este dato ahora mismo'
-                        : (mostrarDosel ? 'Ocultar vegetación' : 'Mostrar vegetación')}
-                >
-                    <IonIcon icon={leafOutline} />
-                </IonFabButton>
-            </IonFab>
+            {/* El botón de VEGETACIÓN ya no vive aquí.
+                
+                Era un `IonFab` de esta pantalla, así que existía solo en el
+                mapa grande: las miniaturas y el mapa del detalle heredaban
+                el estado pero no tenían con qué cambiarlo. Ahora es un
+                control del propio mapa (`DoselControl` en MapView.jsx), y
+                por tanto aparece en TODAS las instancias, con su regla del
+                satélite y su motivo. Dejarlo aquí además habría puesto dos
+                botones para lo mismo en esta pantalla. */}
             {/* Ambas leyendas se excluyen en modo dibujo (mismo motivo que
                 CoordinateChips, arriba): con el panel de trazado abierto
                 (TrazadoPanel, centrado abajo) no hay hueco para ellas y se
@@ -2191,14 +2405,18 @@ const MapPage = () => {
             {cargandoDenue && (
                 <div
                     className="denue-cargando-chip"
-                    // En escritorio (donde este chip vive ARRIBA, ver el CSS)
-                    // se ancla al borde real de la fila de chips de
-                    // coordenadas, medido por CoordinateChips.jsx — no a un
-                    // desplazamiento fijo, que se desincroniza en cuanto esa
-                    // fila cambia de alto. En móvil el CSS ya lo manda al PIE
-                    // (lejos de los chips), así que ahí no hace falta tocar
-                    // nada y se deja el `top` de siempre.
-                    style={!isMobile && bordeChips != null ? { top: `${bordeChips + 12}px` } : undefined}
+                    // Se ancla al borde REAL de lo que ocupa esa esquina —
+                    // chips de coordenadas o el botón "Marcar parcela", el
+                    // que llegue más abajo — medido con ResizeObserver, no a
+                    // un desplazamiento fijo. Antes, en móvil, se mandaba al
+                    // PIE con un número fijo y ahí abajo ya hay controles,
+                    // leyendas y la barra de pestañas: con la leyenda de
+                    // datos desplegada (gradiente + texto), este aviso se
+                    // montaba encima de ella (reportado con captura). Mismo
+                    // cálculo en las dos anchuras de pantalla ahora.
+                    style={(bordeChips != null || bordeAccion != null)
+                        ? { top: `${Math.max(bordeChips ?? 0, bordeAccion ?? 0) + 12}px` }
+                        : undefined}
                 >
                     <IonSpinner name={esModoIOS() ? 'lines' : 'crescent'} />
                     <span>Buscando negocios cercanos…</span>

@@ -32,13 +32,28 @@
  * sobre la misma instancia, en el orden en que se pidieron.
  */
 
+import { get, set, createStore } from 'idb-keyval';
 import { webglDisponible } from './webglDisponible';
-import { preferenciasMapa } from './preferenciasMapa';
+import { preferenciasMapa, doselEfectivo } from './preferenciasMapa';
 import { obtenerEstiloDosel } from './doselEstilo';
 
 // ── Caché ───────────────────────────────────────────────────────────────
 // Por FIRMA, no por id: si cambia el reparto de mecates o el trazado del
 // riego, la miniatura vieja ya no representa la parcela y hay que rehacerla.
+//
+// EN MEMORIA (`cache`) y en IndexedDB (`miniaturaStore`), a propósito las
+// dos: la de memoria resuelve instantáneo mientras dura la pestaña; la de
+// disco es lo que hace que una miniatura no se vuelva a pagar —mapa,
+// terreno, vegetación, todo el costo de esta sesión— la PRÓXIMA vez que se
+// abra la app. Antes solo existía la de memoria: cerrar la pestaña o
+// recargar bastaba para perderla entera, y "Mis Parcelas" volvía a montar
+// el mapa único y a encolar TODAS las miniaturas otra vez, cada vez.
+//
+// Mismo patrón que `relieveOffline.js` (`createStore` con nombre propio,
+// no el store por defecto de idb-keyval) para no compartir base de datos
+// con las descargas de relieve — son cosas distintas que conviene poder
+// vaciar por separado.
+const miniaturaStore = createStore('simdes-miniaturas', 'por-firma');
 const cache = new Map();
 const enCurso = new Map();
 const cola = [];
@@ -62,13 +77,37 @@ export function firmaDeParcela(parcela) {
     // vuelve a capturar sola, sin que nadie tenga que acordarse de vaciar
     // nada.
     const prefs = preferenciasMapa();
-    const vista = [prefs.baseLayer, prefs.relieve ? 'r' : '-',
+    // `dosel` entra también: es una preferencia nueva y compartida, y sin
+    // ella apagar la vegetación dejaba las miniaturas con árboles hasta
+    // recargar — el mismo defecto que ya tuvo el trazado.
+    const vista = [prefs.baseLayer,
+                   doselEfectivo(prefs) ? 'v' : '-',
                    obtenerEstiloDosel()].join(';');
     return [
         parcela?.id,
         JSON.stringify(parcela?.vertices ?? null),
         celdas,
-        parcela?.trazado ? 'T' : '-',
+        // ── CUÁL trazado, no solo SI hay uno ────────────────────────────
+        //
+        // Aquí ponía `parcela?.trazado ? 'T' : '-'`, y con eso la firma solo
+        // distinguía "sin dimensionar" de "dimensionado". La primera vez
+        // funcionaba —pasaba de '-' a 'T' y la miniatura se rehacía—, pero
+        // CUALQUIER recálculo posterior dejaba la firma idéntica: el caché
+        // devolvía la imagen vieja y la tarjeta seguía enseñando el sistema
+        // anterior. Solo se arreglaba recargando la página, porque eso vacía
+        // el caché entero. Reportado tal cual: "guardo, cierro el modal y la
+        // preview se queda con un modelo que no es".
+        //
+        // `actualizado_en` del proyecto cambia en cada guardado, así que es
+        // la marca natural. Se acompaña de cuántas piezas y emisores trae el
+        // dibujo, para que un trazado distinto con la misma marca de tiempo
+        // —dos guardados en el mismo segundo— tampoco se confunda.
+        parcela?.trazado
+            ? ['T',
+               parcela?.propuesta?.actualizadoEn ?? '',
+               parcela.trazado.equipo?.features?.length ?? 0,
+               parcela.trazado.emisores?.features?.length ?? 0].join(':')
+            : '-',
         vista,
     ].join('|');
 }
@@ -89,10 +128,26 @@ export function miniaturaDe(parcela) {
     if (cache.has(firma)) return Promise.resolve(cache.get(firma));
     if (enCurso.has(firma)) return enCurso.get(firma);
 
-    const promesa = new Promise((resolve) => {
-        cola.push({ parcela, firma, resolve });
-        atender?.();
-    });
+    const promesa = (async () => {
+        // Antes de encolar una captura real —cara: es el único mapa de la
+        // fábrica, con terreno y vegetación, turnándose entre encargos—
+        // preguntar si esta FIRMA exacta ya se guardó en una sesión
+        // anterior. `undefined` es "nunca se guardó"; `null` es "se guardó
+        // que la captura falló", y en los dos casos entrar aquí es
+        // correcto: solo el primero re-encola, el segundo respeta el "no
+        // reintentar sin que algo haya cambiado" que ya tenía la caché en
+        // memoria.
+        const guardada = await get(firma, miniaturaStore).catch(() => undefined);
+        if (guardada !== undefined) {
+            cache.set(firma, guardada);
+            enCurso.delete(firma);
+            return guardada;
+        }
+        return new Promise((resolve) => {
+            cola.push({ parcela, firma, resolve });
+            atender?.();
+        });
+    })();
     enCurso.set(firma, promesa);
     return promesa;
 }
@@ -137,6 +192,12 @@ export function entregar(firma, dataUrl) {
     // tarjeta aparece en pantalla, y la cola no se vaciaría nunca.
     cache.set(firma, dataUrl);
     enCurso.delete(firma);
+    // A disco, en segundo plano — no bloquea a quien ya está esperando esta
+    // miniatura (`enCurso` ya se resolvió arriba). Si falla (cupo de
+    // almacenamiento, modo privado), la miniatura sigue funcionando esta
+    // sesión igual: solo se pierde la persistencia entre sesiones, no la
+    // miniatura en sí.
+    set(firma, dataUrl, miniaturaStore).catch(() => {});
 }
 
 /** Cuántos encargos quedan — para que la lista pueda decir "preparando". */

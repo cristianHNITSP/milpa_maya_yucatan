@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import MapView from './MapView';
+import { perf } from '../utils/perfLog';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
 import { colorDeCultivoId } from '../utils/cultivos';
 // El MISMO helper que usa el detalle: duplicarlo dejaría que la miniatura y
 // el mapa grande enseñaran cosas distintas de la misma parcela.
 import { etiquetasDeMecates } from '../utils/etiquetasMecates';
-import { preferenciasMapa, onCambioPreferenciasMapa } from '../utils/preferenciasMapa';
+import {
+    preferenciasMapa, onCambioPreferenciasMapa, doselEfectivo,
+} from '../utils/preferenciasMapa';
 import { leerVista } from '../utils/vistaMapa';
 import {
     registrarFabrica, siguienteEncargo, entregar,
@@ -44,9 +47,34 @@ const FUERA_DE_PANTALLA = {
 // Techo de espera por miniatura. El mapa avisa con 'idle' cuando no le queda
 // nada pendiente, pero en una zona nueva y con red lenta eso puede tardar:
 // mejor una miniatura con el terreno a medio cargar que una tarjeta en
-// blanco para siempre. Nueve segundos y no seis porque en un teléfono con
-// relieve y vegetación la primera tanda de teselas tarda de verdad.
-const MS_MAXIMO = 9000;
+// blanco para siempre.
+//
+// ── La causa de fondo NO era este techo ──────────────────────────────────
+//
+// Subir esto de 9 a 14s (commit anterior) fue un primer arreglo INCOMPLETO:
+// tapaba el síntoma de una sesión fría en general, pero una parcela concreta
+// seguía saliendo pelona SIEMPRE, sin importar en qué posición de la cola
+// estuviera — descartaba la teoría de "cola fría". La causa real vivía en
+// `MapView.jsx::remuestrear`: su reintento de elevación (`esReintento`)
+// arrancaba una GENERACIÓN nueva cada 1200ms, y cualquier chunk cuyo worker
+// tardara más que eso perdía la carrera y se descartaba —aunque hubiera
+// encontrado árboles reales—: `[perf][chunk] descartado (resultado
+// obsoleto: la vista cambió mientras esperaba el worker)`. Comprobado
+// bajando el dosel y la foto satelital REALES de esa tesela exacta: selva
+// de verdad (88% de píxeles con dosel, foto uniformemente verde), no tierra
+// pelada — el bug estaba en la cancelación, no en los datos.
+//
+// Ya arreglado en origen: el intervalo del reintento subió a 2500ms (más
+// que el peor caso medido de una tesela lenta, ~1.8s), así que una tesela
+// lenta pero real ahora tiene margen para llegar antes de que el siguiente
+// reintento la invalide.
+//
+// Este techo sigue existiendo como RED DE SEGURIDAD, no como mecanismo
+// principal — y su número tiene que seguir cubriendo el peor caso real:
+// `evento 'load'=4701.0ms` (el propio mapa) + hasta 5 reintentos de 2500ms
+// (12500ms) = ~17.2s en el peor caso. 20s deja margen de sobra sin
+// convertirse en una espera eterna si de plano el DEM nunca llega.
+const MS_MAXIMO = 20000;
 
 
 // El centro de un polígono, para nacer ya encima de él. La media de los
@@ -100,6 +128,12 @@ const FabricaMiniaturas = () => {
     // ¿La vegetación de la vista actual ya está sembrada? Se reinicia con
     // cada encargo: la del encargo anterior no dice nada del nuevo.
     const vegetacionRef = useRef(false);
+    // Cuántos árboles traía el ÚLTIMO aviso de `onVegetacionLista`, sea cual
+    // sea su `elevacionCompleta` — solo para la traza de diagnóstico
+    // `[perf][miniatura]`. No gobierna nada: 0 puede ser una respuesta
+    // legítima (una parcela de verdad sin vegetación cerca), así que no se
+    // usa para decidir si esperar más.
+    const ultimoArbolesRef = useRef(null);
     // Si la cámara ya está sobre ESTA parcela. Se pone a falso en cada
     // encargo, como la vegetación: lo que valía para la parcela anterior no
     // vale para la siguiente.
@@ -113,6 +147,7 @@ const FabricaMiniaturas = () => {
         if (!siguiente) return;
         ocupadoRef.current = true;
         vegetacionRef.current = false;
+        ultimoArbolesRef.current = null;
         encuadradoRef.current = false;
         pendienteRef.current = null;
         setNEncargo((n) => n + 1);
@@ -125,11 +160,27 @@ const FabricaMiniaturas = () => {
     useEffect(() => {
         const map = mapa;
         if (!map || !encargo) return undefined;
+        // Traza NUEVA: para saber si una miniatura sale pelona por el TECHO
+        // de tiempo (MS_MAXIMO) ganándole a la vegetación, o por otra causa.
+        // Mide desde que ESTE encargo arrancó (no desde que cargó el mapa),
+        // que es lo que de verdad compite contra MS_MAXIMO.
+        const tEncargo0 = performance.now();
 
         let cerrado = false;
-        const terminar = (dataUrl) => {
+        const terminar = (dataUrl, motivo) => {
             if (cerrado) return;
             cerrado = true;
+            perf(`[perf][miniatura] parcela=${encargo?.parcela?.id ?? '?'}`
+                + ` motivo=${motivo}`
+                + ` vegetacionLista=${vegetacionRef.current}`
+                // ÚLTIMO conteo real de árboles que mandó MapView, sea cual
+                // sea su elevación — la pregunta que la traza anterior no
+                // contestaba: "vegetación lista" solo decía que la señal
+                // llegó con `elevacionCompleta:true`, nunca cuántos árboles
+                // traía esa señal.
+                + ` arboles=${ultimoArbolesRef.current}`
+                + ` encuadrado=${encuadradoRef.current}`
+                + ` tardo=${(performance.now() - tEncargo0).toFixed(0)}ms`);
             entregar(encargo.firma, dataUrl);
             encargo.resolve(dataUrl);
             ocupadoRef.current = false;
@@ -197,17 +248,22 @@ const FabricaMiniaturas = () => {
             try {
                 // ── Dos cuadros para que la vegetación llegue al lienzo ──
                 //
-                // `onVegetacionLista` dice que los DATOS de los árboles están
-                // listos, no que se hayan pintado: las copas las dibuja una
-                // capa propia de Three.js, que pinta en su siguiente vuelta.
-                // Capturando en el mismo instante salía el terreno pelado
-                // aunque los árboles ya estuvieran calculados — que es como
-                // se veía la miniatura.
+                // `onVegetacionLista` YA espera, del lado de MapView, a que
+                // ningún árbol siga con su animación de nacer o morir en
+                // marcha (ver el comentario grande junto a esa llamada,
+                // `creciendoOMuriendo()` en arbolesCapa3d.js) — antes esta
+                // capa esperaba un número fijo de milisegundos adivinando
+                // cuánto tardaba esa animación, y salió corto: medido en
+                // vivo, `arboles=797` con 397 todavía a medio crecer en el
+                // instante de la captura. Ya no hace falta adivinar nada
+                // aquí: la señal misma es la garantía.
                 //
-                // No es una espera a ciegas: son los dos cuadros que separan
-                // "hay datos" de "están en pantalla", y con `redraw()`
-                // después para forzar el pintado final.
-                // La cámara, a su sitio, justo antes de leer el lienzo.
+                // Lo que SÍ sigue haciendo falta son estos dos cuadros: son
+                // el retraso de UN cuadro entre "los datos ya están" y
+                // "Three.js pintó su copa", que es un problema distinto y
+                // más chico (un cuadro de WebGL, no una animación de
+                // cientos de ms) — capturando en el mismo instante que la
+                // señal llega, el lienzo podía traer el pintado ANTERIOR.
                 encuadrarAhora();
                 if (!forzar) {
                     await new Promise((r) => {
@@ -239,13 +295,13 @@ const FabricaMiniaturas = () => {
                 // Un lienzo que todavía no ha pintado nada devuelve un PNG
                 // mínimo. Entregarlo dejaría la tarjeta con un rectángulo en
                 // blanco para siempre, que es peor que reintentar.
-                if (url.length < 1024) { terminar(null); return; }
-                terminar(url);
+                if (url.length < 1024) { terminar(null, forzar ? 'techo-lienzo-vacio' : 'vegetacion-lienzo-vacio'); return; }
+                terminar(url, forzar ? 'techo-de-tiempo' : 'vegetacion-lista');
             } catch {
                 // Un lienzo "sucio" (una tesela de otro origen sin CORS) hace
                 // que toDataURL lance. No es recuperable reintentando, así
                 // que se entrega `null` y la tarjeta enseña su respaldo.
-                terminar(null);
+                terminar(null, 'excepcion-toDataURL');
             }
         };
 
@@ -314,15 +370,20 @@ const FabricaMiniaturas = () => {
                 //
                 // Antes iban `terrain` y `mostrarDosel` forzados aquí. Se
                 // veía bien, y estaba mal: si alguien puso el mapa
-                // principal en foto plana sin relieve ni árboles es porque
-                // así lo quiere ver —o porque su aparato no da para más— y
-                // devolvérselo en 3D en otra pantalla es ignorar una
-                // decisión suya.
+                // principal sin árboles es porque así lo quiere ver —o
+                // porque su aparato no da para más— y devolvérselo en otra
+                // pantalla es ignorar una decisión suya.
                 //
-                // Ahora sale de `preferenciasMapa()`, que es donde el mapa
-                // principal las deja.
-                terrain={prefs.relieve}
-                mostrarDosel={prefs.relieve}
+                // `terrain` a secas (true), no una preferencia: esta prop
+                // solo decide si el estilo lleva la fuente del DEM (para el
+                // hillshade) — el relieve 3D real está desactivado en todas
+                // partes, así que ya no hay nada que "preferir" aquí. Ver
+                // utils/preferenciasMapa.js.
+                terrain
+                // La preferencia de VEGETACIÓN sí sale de `preferenciasMapa()`,
+                // que es donde el mapa principal la deja. Ver el mismo
+                // criterio en MecateDetalleModal.jsx.
+                mostrarDosel={doselEfectivo(prefs)}
                 baseLayer={prefs.baseLayer}
                 // La cámara también: si mira en plano, la miniatura en
                 // plano. `vistaMapa` guarda el pitch de su última vista.
@@ -380,7 +441,40 @@ const FabricaMiniaturas = () => {
                     encuadradoRef.current = true;
                     pendienteRef.current?.();
                 }}
-                onVegetacionLista={() => {
+                onVegetacionLista={({ arboles, elevacionCompleta }) => {
+                    // Se guarda SIEMPRE, encaje o no la condición de abajo —
+                    // es lo único que permite ver, en la traza final, cuántos
+                    // árboles había la ÚLTIMA vez que MapView avisó, sin
+                    // importar si esa llamada llegó a marcar "listo". Antes
+                    // no se registraba en absoluto: la traza confirmaba que
+                    // `elevacionCompleta` había llegado a `true`, pero nunca
+                    // decía si `arboles` era 0 en ese mismo instante — que es
+                    // justo la pregunta que hacía falta responder.
+                    ultimoArbolesRef.current = arboles;
+                    // ── El argumento importa, y antes se descartaba ─────
+                    //
+                    // MapView.jsx manda `{ arboles, elevacionCompleta }` en
+                    // CADA remuestreo, incluidos los que se quedan a medias
+                    // porque el terreno de parte del recuadro aún no había
+                    // cargado (`elevacionCompleta: false`) — y ÉL MISMO ya
+                    // reintenta solo hasta `MAX_REINTENTOS_ELEVACION`,
+                    // volviendo a llamar aquí cuando el reintento resuelve.
+                    //
+                    // Aquí se ignoraba el argumento por completo: cualquier
+                    // llamada, completa o no, ponía `vegetacionRef.current =
+                    // true` y disparaba la captura. Medido en vivo con la
+                    // traza `[perf][miniatura]`: la primera miniatura de una
+                    // sesión capturaba con `puntos=0 elevacionCompleta=false`
+                    // —cero árboles, terreno aún sin resolver del todo— y
+                    // aun así se entregaba como "vegetación lista", 634ms
+                    // después de arrancar. Es justo la tarjeta que salía
+                    // pelona, sin ningún error ni excepción de por medio.
+                    //
+                    // Con la condición, una llamada incompleta simplemente
+                    // NO marca listo — se espera al reintento (que ya existe
+                    // y ya funciona) o, si de verdad nunca llega, al techo
+                    // de MS_MAXIMO de siempre, que sigue cubriendo ese caso.
+                    if (!elevacionCompleta) return;
                     vegetacionRef.current = true;
                     // Si la captura ya había llegado y se aplazó por falta de
                     // árboles, ahora sí.

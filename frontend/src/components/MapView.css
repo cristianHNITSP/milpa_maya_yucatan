@@ -230,18 +230,21 @@ html.ion-palette-dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
     margin-bottom: var(--map-ctrl-bottom);
 }
 
-/* La columna derecha se sube una celda más: DEBAJO de ella va el toggle de
-   dosel (ver pages/MapPage.jsx), que es un control de capa y por eso vive de
-   ese lado, no con los créditos. Sin este hueco se solaparían.
-
-   El `- 10px` compensa el `margin: 10px` que MapLibre pone en cada
-   `.maplibregl-ctrl` por su cuenta: sin restarlo, el último grupo quedaba a
-   18px del FAB de abajo en vez de los 8px (0.5rem) que separan al resto de
-   celdas entre sí. Es el mismo tipo de ajuste que el `bottom` de
-   `.map-fab-stack` en MapPage.css — cada librería mete su propio hueco y aquí
-   se normalizan los dos contra --map-ctrl-bottom. */
+/* La columna derecha, PEGADA al fondo.
+ 
+   Aquí se le sumaba una celda entera (`+ var(--map-ctrl-size) + 0.5rem`) para
+   dejar hueco al FAB de vegetación, que vivía justo debajo. Ese FAB ya no
+   existe: la vegetación pasó a ser un control del propio mapa
+   (`DoselControl` en MapView.jsx) para que apareciera también en los
+   mini-mapas. Al quitarlo, la reserva se quedó vacía y la columna flotaba a
+   media altura, despegada del borde — se veía en el mapa grande y en el
+   detalle de parcela.
+ 
+   Queda solo el inset del área segura. El `- 10px` sigue compensando el
+   `margin: 10px` que MapLibre pone en cada `.maplibregl-ctrl` por su cuenta:
+   sin restarlo, el último grupo quedaría 10 px más arriba de lo pedido. */
 .maplibregl-ctrl-bottom-right {
-    margin-bottom: calc(var(--map-ctrl-bottom) + var(--map-ctrl-size) + 0.5rem - 10px);
+    margin-bottom: calc(var(--map-ctrl-bottom) - 10px);
 }
 
 /* ── Control de capas de datos (MapView.jsx: RasterCapaControl) ──────────────
@@ -369,6 +372,17 @@ html.armazon-ancho .maplibregl-ctrl-top-left .buscador-ctrl {
     pointer-events: none;
 }
 
+/* La insignia de "Moviendo"/"Rotando" (pages/MapPage.jsx) es la única
+   excepción: a diferencia de un rótulo normal (solo informa), esta
+   también es un asa — se puede tocar/hacer clic para arrancar el mismo
+   arrastre que tocar dentro del área. Sin esto, el toque le pasaba de
+   largo hasta el mapa de abajo (heredado de `.vertice-rotulo-ancla`, que
+   a propósito no roba el toque para los rótulos que sí son solo
+   informativos). */
+.vertice-rotulo-ancla--interactivo {
+    pointer-events: auto;
+}
+
 .vertice-rotulo {
     display: flex;
     flex-direction: column;
@@ -389,16 +403,25 @@ html.armazon-ancho .maplibregl-ctrl-top-left .buscador-ctrl {
     font-size: 0.875rem;
     font-weight: 700;
     /* Casi negro y no el color de marca: el número tiene que leerse de un
-       vistazo y el contraste manda sobre la coherencia cromática aquí. */
-    color: #1c1c1e;
+       vistazo y el contraste manda sobre la coherencia cromática aquí.
+       `--text-strong` y no un hex fijo: el fondo de la píldora SÍ cambia
+       con el tema (`html.md .vertice-rotulo` usa `--surface-solid`, que
+       en oscuro es un gris-verdoso oscuro), y un texto "casi negro" fijo
+       sobre un fondo que se oscurece se vuelve gris sobre gris — sin
+       contraste, justo lo reportado: "se ponen gris opaco... no se puede
+       ver qué dice". `--text-strong` sigue siendo casi negro en claro y
+       pasa a casi blanco en oscuro, que es lo que de verdad pedía el
+       comentario de arriba (contraste, no un color concreto). */
+    color: var(--text-strong);
 }
 
 /* La palabra va DEBAJO del número y más pequeña, como un pie: el número es lo
-   que se busca, la palabra solo aclara cuál de los dos extremos es. */
+   que se busca, la palabra solo aclara cuál de los dos extremos es.
+   Mismo motivo que `__n` de arriba para no dejarlo en un hex fijo. */
 .vertice-rotulo__pie {
     font-size: 0.6875rem;
     font-weight: 600;
-    color: #48484a;
+    color: var(--text-secondary);
 }
 
 /* Las dos esquinas que hacen algo distinto se tiñen de ámbar, el mismo color
@@ -458,7 +481,10 @@ html.ios .vertice-rotulo__pie {
     font-size: 0.6875rem;
     font-weight: 500;
     letter-spacing: -0.005em;
-    color: #3c3c43;
+    /* Mismo motivo que la base (`.vertice-rotulo__pie` sin `html.ios`,
+       arriba): el vidrio de fondo (`--surface-glass`) también se oscurece
+       con el tema, y un gris fijo encima se perdía en oscuro. */
+    color: var(--text-secondary);
     opacity: 0.75;
 }
 
@@ -555,6 +581,68 @@ html.ios .arista-rotulo {
     box-shadow:
         inset 0 0 0 0.5px rgb(255 255 255 / 60%),
         0 1px 3px rgb(0 0 0 / 22%);
+    /* El vidrio de fondo SÍ se oscurece con el tema (`--surface-glass`);
+       el `color: #3c3c43` de la base (fijo, pensado para el blanco de
+       ahí) se perdía contra ese vidrio oscuro — mismo bug que ya se
+       arregló en `.vertice-rotulo__n`/`__pie`. */
+    color: var(--text-secondary);
+}
+
+/* ── Valor de la capa de datos bajo el cursor ─────────────────────────────
+   Mismo material que `.arista-rotulo` (píldora clara, texto oscuro, sombra
+   corta) — se crea/posiciona a mano en MapView.jsx (no es JSX de React: se
+   mueve en cada `mousemove`, y un re-render de React por fotograma sí se
+   notaría). Oculta por defecto; JS le agrega `.raster-cursor-valor--visible`
+   solo mientras la capa de datos está activa Y el cursor cae sobre un punto
+   con dato real.
+
+   `left`/`top` los pone JS en cada `mousemove` (posición real del cursor
+   dentro del lienzo del mapa); el offset de 14px es aquí, en CSS con
+   `transform`, no sumado a mano en JS, para no acoplar el desplazamiento
+   visual al cálculo de posición. */
+.raster-cursor-valor {
+    position: absolute;
+    display: none;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.2rem 0.5rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
+    pointer-events: none;
+    user-select: none;
+    white-space: nowrap;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #3c3c43;
+    line-height: 1.2;
+    transform: translate(14px, 14px);
+    z-index: 5;
+}
+
+.raster-cursor-valor--visible {
+    display: inline-flex;
+}
+
+/* La muestra de color: el mismo punto de la rampa que está pintando el
+   píxel bajo el cursor (utils/rasterColorRampas.js::colorEnRampa) — JS le
+   pone el color exacto vía `style.background`, esto solo fija la forma. */
+.raster-cursor-valor__muestra {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 999px;
+    flex: none;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 20%);
+}
+
+html.ios .raster-cursor-valor {
+    background: var(--surface-glass);
+    backdrop-filter: var(--fx-lente);
+    -webkit-backdrop-filter: var(--fx-lente);
+    box-shadow:
+        inset 0 0 0 0.5px rgb(255 255 255 / 60%),
+        0 1px 3px rgb(0 0 0 / 22%);
+    color: var(--text-secondary);
 }
 
 /* ── Chip de grados de "Ajustar rejilla" (pages/MapPage.jsx) ─────────────────
@@ -712,7 +800,6 @@ html.ios .arista-rotulo {
  * estado (el seguimiento de la ubicación, el relieve encendido), y esto es
  * reversible en el acto cuando se devuelve el lienzo. */
 .mapa--prestado .maplibregl-ctrl-geolocate,
-.mapa--prestado .maplibregl-ctrl-terrain,
 .mapa--prestado .raster-ctrl,
 .mapa--prestado .buscador-ctrl {
     display: none;
@@ -790,4 +877,37 @@ html.ios .arista-rotulo {
 
 .globo-pieza .maplibregl-popup-tip {
     display: none;
+}
+
+/* ── Insignia de cultivo sobre su mancha ────────────────────────────────
+   El nombre del cultivo con su emoji, flotando sobre los mecates donde
+   está sembrado. La misma pastilla que sale al repartir los mecates
+   (`.pintor__riego-chip` en PintorMecates.css): se pidió que ese elemento
+   siguiera viéndose después de dimensionar, no solo mientras se pinta.
+
+   En HTML (un marcador de MapLibre) y no como capa `symbol` porque el
+   emoji se dibujaría con las fuentes del estilo, que no lo traen — ver el
+   efecto de `insigniasCultivoRef` en MapView.jsx.
+
+   Sin `pointer-events`: es una etiqueta, y el toque tiene que llegar al
+   mapa de abajo. */
+.insignia-cultivo {
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--ion-color-dark, #1c1c1c);
+    background: var(--ion-background-color, #fdfdf7);
+    border: 1px solid var(--ion-color-medium, #92949c);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 22%);
+}
+
+.insignia-cultivo__emoji {
+    font-size: 0.95rem;
+    line-height: 1;
 }

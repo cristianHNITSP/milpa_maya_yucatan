@@ -1,6 +1,6 @@
 import { useRef, useEffect } from 'react';
 import { IonChip, IonIcon, IonLabel } from '@ionic/react';
-import { navigateOutline, locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline } from 'ionicons/icons';
+import { navigateOutline, locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline, layersOutline } from 'ionicons/icons';
 import './CoordinateChips.css';
 
 // Sin dato se dice con palabras, no con un guion (§3 del sistema de diseño).
@@ -95,6 +95,44 @@ const ChipDosel = ({ altura }) => {
                     </>
                 ) : (
                     <span className="map-chip__unit">Sin vegetación</span>
+                )}
+            </IonLabel>
+        </IonChip>
+    );
+};
+
+// Capa de datos GIS activa (aptitud/irradiación/precipitación/ET0/
+// evaporación/nivel freático) — CONTEXTUAL: solo existe este chip mientras
+// el usuario tiene una capa seleccionada, a diferencia de ChipDosel (que
+// siempre está y avisa "capa no activada"). Aquí el chip entero no se monta
+// cuando no hay capa activa (ver `readout.raster !== false` en el render de
+// abajo), porque a diferencia del dosel esto no es un ajuste que casi
+// siempre está prendido — es una consulta que el usuario pide a propósito.
+//
+// `raster` es `{ valor, dim }` o `undefined` mientras se consulta (mismo
+// criterio que ChipLugar/ChipDosel): la grilla ya está cacheada en memoria
+// para pintar el tinte de color, así que esta espera es casi instantánea.
+const ChipRaster = ({ raster }) => {
+    if (!raster) {
+        return (
+            <IonChip className="map-chip">
+                <IonIcon icon={layersOutline} className="map-chip__ic map-chip__ic--medium" aria-hidden="true" />
+                <IonLabel><span className="map-chip__unit">Consultando…</span></IonLabel>
+            </IonChip>
+        );
+    }
+    const { valor, dim } = raster;
+    return (
+        <IonChip className="map-chip">
+            <IonIcon icon={layersOutline} className="map-chip__ic map-chip__ic--medium" aria-hidden="true" />
+            <IonLabel>
+                {valor === null ? (
+                    <span className="map-chip__unit">Sin dato</span>
+                ) : (
+                    <>
+                        <span className="map-chip__val">{fmt(valor, 1)}</span>
+                        <span className="map-chip__unit">{dim.unidad}</span>
+                    </>
                 )}
             </IonLabel>
         </IonChip>
@@ -197,6 +235,7 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir, onBordeCambia }) => {
                             unidad="° latitud"
                         />
                         <ChipDosel altura={readout.dosel} />
+                        {readout.raster !== false && <ChipRaster raster={readout.raster} />}
                         <ChipCopiar onCopiar={onCopiar} />
                         {onCompartir && <ChipCompartir onCompartir={onCompartir} />}
                     </div>
