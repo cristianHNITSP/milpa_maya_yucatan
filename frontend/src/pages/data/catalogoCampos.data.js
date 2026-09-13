@@ -119,21 +119,28 @@ export const CAMPOS_CONTROLADOR = [
 // el nominal: un tubo "de 2 pulgadas" mide 51 mm por dentro, no 50.8, y
 // la fricción va con la quinta potencia inversa de ese número. El nominal
 // queda como el nombre con el que se pide en la ferretería.
+// Los 7 valores reales de `Tuberia.material` (ck_tuberia_material en
+// backend/app/catalogo/models.py) — UNA sola lista para el campo del
+// formulario de alta/edición Y para el filtro del listado (más abajo, en
+// RECURSOS_CATALOGO.tuberias), para que agregar un material no signifique
+// acordarse de tocar dos arreglos que deberían decir lo mismo.
+export const MATERIALES_TUBERIA = [
+    { valor: 'pvc', label: 'PVC hidráulico' },
+    { valor: 'pead', label: 'Polietileno de alta densidad' },
+    { valor: 'poliducto', label: 'Poliducto' },
+    { valor: 'manguera', label: 'Manguera' },
+    { valor: 'cinta_goteo', label: 'Cinta de goteo' },
+    { valor: 'aspersor', label: 'Aspersor' },
+    { valor: 'estructura', label: 'Estructura de montaje' },
+];
+
 export const CAMPOS_TUBERIA = [
     { clave: 'marca', label: 'Marca', tipo: 'texto' },
     { clave: 'modelo', label: 'Modelo o descripción', tipo: 'texto', requerido: true },
     {
         clave: 'material', label: 'Material', tipo: 'select', requerido: true,
         placeholder: 'Elige el material',
-        opciones: [
-            { valor: 'pvc', label: 'PVC hidráulico' },
-            { valor: 'pead', label: 'Polietileno de alta densidad' },
-            { valor: 'poliducto', label: 'Poliducto' },
-            { valor: 'manguera', label: 'Manguera' },
-            { valor: 'cinta_goteo', label: 'Cinta de goteo' },
-            { valor: 'aspersor', label: 'Aspersor' },
-            { valor: 'estructura', label: 'Estructura de montaje' },
-        ],
+        opciones: MATERIALES_TUBERIA,
     },
     {
         clave: 'diametro_interior_mm', label: 'Diámetro INTERIOR (mm)',
@@ -316,34 +323,59 @@ const CAMPOS_PARAMETRO_ALTA = [
 // y la eficiencia de un método de riego no se compran en ninguna parte, se
 // consultan en la FAO. Tenerlos bajo "Catálogo" hacía pensar que había que
 // darles precio y proveedor.
-// `titulo` es el de la SECCIÓN (siempre plural: "Bombas", "Tuberías"…) — para
+// `titulo` es el de la SECCIÓN (siempre plural: "Bombas", "Accesorios"…) — para
 // las pestañas y el paginador. `nuevoTitulo` es aparte y en singular:
 // reportado tal cual, "Nuevo Parámetros del cálculo" (y lo mismo le pasaba a
 // las demás: "Nuevo Bombas", "Nueva Tuberías"…) porque el panel de alta
 // armaba su encabezado pegando "Nuevo " al título de la sección. Aquí cada
 // uno lleva ya resuelto el género y el número.
+// `tipoProducto` (solo en los 4 recursos de EQUIPO): el singular que
+// espera el backend en /api/catalogo/candidatos/... ('bomba'/'panel_solar'/
+// 'controlador'/'tuberia' — ver _RECURSOS en catalogo/routes.py). Lo usa
+// el botón "Buscar" de cada categoría (busca candidatos NUEVOS solo de
+// esa, ver buscarCandidatosDeCategoria en utils/catalogoAdmin.js) — sin
+// esto habría que repetir el mapa recurso→tipo_producto en el
+// componente, y dos copias son dos copias que se separan.
 export const RECURSOS_CATALOGO = {
     bombas: {
         ambito: 'catalogo', titulo: 'Bombas', nuevoTitulo: 'Nueva bomba',
         campos: CAMPOS_BOMBA, tituloItem: (b) => `${b.marca} ${b.modelo}`,
+        tipoProducto: 'bomba',
     },
     paneles: {
         ambito: 'catalogo', titulo: 'Paneles solares', nuevoTitulo: 'Nuevo panel solar',
         campos: CAMPOS_PANEL, tituloItem: (p) => `${p.marca} ${p.modelo}`,
+        tipoProducto: 'panel_solar',
     },
     controladores: {
         ambito: 'catalogo', titulo: 'Controladores', nuevoTitulo: 'Nuevo controlador',
         campos: CAMPOS_CONTROLADOR, tituloItem: (c) => `${c.marca ?? ''} ${c.modelo}`.trim(),
+        tipoProducto: 'controlador',
     },
     tuberias: {
         ambito: 'catalogo',
-        titulo: 'Tuberías',
-        nuevoTitulo: 'Nueva tubería',
+        tipoProducto: 'tuberia',
+        // "Tuberías" se quedaba corto: el mismo recurso guarda manguera,
+        // cinta de goteo, aspersores y hasta la estructura de montaje —
+        // ver `material` en CAMPOS_TUBERIA/MATERIALES_TUBERIA arriba y el
+        // comentario del mismo desajuste en catalogo/models.py::Tuberia.
+        // Reportado tal cual: "tuberia no debería llamarse tuberías, quizá
+        // accesorios o extras". La clave del recurso ('tuberias', usada en
+        // toda la URL del backend y en tests) NO se toca — es una
+        // migración aparte y más riesgosa por el número de sitios que la
+        // usan; esto es solo la ETIQUETA que se lee en pantalla.
+        titulo: 'Accesorios',
+        nuevoTitulo: 'Nuevo accesorio',
         campos: CAMPOS_TUBERIA,
         // El diámetro va en el título porque es como se distinguen entre
         // sí: dos tubos de la misma marca y clase solo se diferencian en
         // eso, y el modelo por sí solo no lo dice.
         tituloItem: (t) => `${t.marca ?? ''} ${t.modelo}`.trim(),
+        // Filtro server-side por material, para el pill/dropdown de la
+        // pestaña Catálogo — ver dónde se consume en AdminResumenPage.jsx.
+        // Ningún otro recurso lo necesita: bombas/paneles/controladores no
+        // mezclan clases de producto distintas bajo un mismo endpoint.
+        filtroMaterial: MATERIALES_TUBERIA,
     },
     cultivos: {
         ambito: 'agronomia', titulo: 'Cultivos y Kc', nuevoTitulo: 'Nuevo cultivo',
