@@ -54,3 +54,28 @@
     color: var(--text-muted);
     pointer-events: none;
 }
+
+/* Refrescar con las tarjetas YA en pantalla NO las desmonta (ver el porqué
+   largo junto a `lista-parcelas` en MiParcelasPage.jsx — desmontarlas
+   cerraba de golpe cualquier detalle abierto dentro de una de ellas). Pero
+   eso dejaba el refresco sin NINGUNA señal sobre el propio contenido: solo
+   el botón de arriba giraba. Reportado tal cual, primero: "no hay skeleton
+   en el contenido... no sé si realmente se actualizó, está un poco al
+   aire" — y tras un primer intento con un atenuado + spinner, otra vez:
+   "yo skeletons no spinner".
+   `<Mecates>` sigue montado DEBAJO, intacto (con cualquier modal que
+   tuviera abierto); esto solo lo TAPA con un esqueleto igual al de la
+   primera carga mientras dura el refresco — mismo aviso que ahí, sin
+   desmontar nada. */
+.lista-parcelas {
+    position: relative;
+}
+.lista-parcelas__esqueleto {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    /* Opaco: de verdad TAPA lo de abajo, no es una capa translúcida
+       encima — si se transparentara se leería como el atenuado que ya se
+       probó y se pidió quitar. */
+    background: var(--ion-background-color);
+}

@@ -49,15 +49,95 @@ SEPARACION_CINTAS_DEFECTO_M: float = 0.75
 FW_MIN: float = 0.20
 FW_MAX: float = 1.00
 
+
+# ── Lo que FAO-56 tabula para el goteo (Tabla 20) ───────────────────────
+#
+# La fracción de superficie mojada típica del riego por goteo. Sirve de
+# CONTRASTE, no de sustituto: nuestra fracción sale de la geometría real
+# de cada parcela y esa es la que se usa. Pero cuando la geometría dice
+# 0.94 —«prácticamente no queda franja seca», que es la descripción de la
+# aspersión— hay que decirlo, porque uno de los dos números está mal y no
+# se sabe cuál.
+#
+# Que estemos por encima tiene una parte legítima: la Tabla 20 describe
+# emisores PUNTUALES cuyos bulbos no se tocan, en cultivos de marco ancho.
+# Una cinta con goteros cada 0.30 m es una fuente LINEAL y produce banda
+# continua; sobre hileras a 0.80 m la geometría prohíbe que dé 0.30-0.40.
+# Y FAO define su fracción a 0.15 m de PROFUNDIDAD, no en superficie.
+#
+# Y una parte que no lo es: el ancho de banda del que sale nuestro número
+# no tiene fuente comprobada (ver `TexturaSuelo.fuente`).
+FW_GOTEO_FAO_MIN: float = 0.30
+FW_GOTEO_FAO_MAX: float = 0.40
+
+# Desde dónde vale la pena avisar. 2× el techo de FAO deja pasar la
+# diferencia explicable por la fuente lineal y caza el caso en que la
+# fracción dice, en la práctica, «se moja todo».
+FW_GOTEO_AVISO: float = 0.80
+
+
+def fraccion_mojada(ancho_mojado_m, separacion_m) -> float | None:
+    """`fw = ancho de la banda húmeda / separación entre líneas`, acotada.
+
+    Qué parte de la superficie moja de verdad el goteo. Devuelve `None`
+    cuando falta cualquiera de los dos datos: quien llama tiene que poder
+    decir "no lo sé" en vez de inventar un 1.0 que se leería como medido.
+
+    ── Por qué vive AQUÍ y no en quien la usa ──────────────────────────
+
+    Estaba escrita tres veces: en `calculos/desde_parcela.py`, en
+    `calculos/reparto.py` y —traducida a JS— en el panel de riego del
+    frontend. Tres copias de una fórmula de dos líneas no parecen un
+    problema hasta que una de las tres cambia; y este número escala la
+    demanda de agua, así que divergir aquí es dimensionar dos bombas
+    distintas para la misma parcela según por dónde entre el cálculo.
+    Las dos de Python quedan resueltas con esta función. La de JS es un
+    GEMELO declarado (ver `RiegoMedidoPanel.jsx`): calcula lo mismo para
+    poder enseñarlo mientras se escribe, sin ir al servidor.
+
+    Que las bandas se toquen (ancho ≥ separación) significa que se moja
+    todo: la fracción es 1.0 y no más, de ahí el tope.
+    """
+    if ancho_mojado_m is None or separacion_m is None:
+        return None
+    ancho = float(ancho_mojado_m)
+    separacion = float(separacion_m)
+    if ancho <= 0 or separacion <= 0:
+        return None
+    return round(min(max(ancho / separacion, FW_MIN), FW_MAX), 4)
+
 # m². Un mecate son 20 × 20 m. En Yucatán la tierra se mide así: la
 # parcela de Valladolid son 4 mecates y media hectárea son 12.5.
 AREA_MECATE_M2: float = 400.0
 
-# Días con los que se convierte la demanda mensual en diaria. Es una
-# aproximación: 104 de los 106 municipios tienen su mes crítico en abril
-# (30 días, exacto) y los 2 restantes en marzo, donde el volumen diario
-# sale 3.33 % ALTO — el lado seguro.
-DIAS_MES: int = 30
+# ── Los días del mes, donde de verdad hacen falta ───────────────────────
+#
+# Aquí vivía `DIAS_MES = 30`, la mitad de un par: la ingesta multiplicaba la
+# ET0 diaria por 30 (`tasks.py`) y el motor volvía a dividir entre 30 con esta
+# constante. Se cancelaban, así que el dimensionamiento salía bien — pero los
+# dos extremos estaban en archivos distintos y nada los ataba. Arreglar UNO
+# solo dejaba febrero 6.7 % corto y los meses de 31 días 3.3 % largos, y eso
+# no es cosmético: medido, 7 de los 106 municipios tienen menos de 7 % de
+# margen entre su mes crítico y el segundo, o sea dentro de la banda en que
+# ese sesgo VOLTEA cuál es el mes que dimensiona el sistema.
+#
+# La corrección no fue "usar días reales" sino quitar el par de en medio: la
+# climatología guarda TASAS DIARIAS (`gis.climatologia_et0_municipio.
+# et0_mm_dia`) y el motor trabaja en tasas de principio a fin. Así el
+# calendario aparece UNA sola vez, aquí, y solo donde de verdad significa
+# algo: convertir una tasa en un volumen de un periodo concreto.
+def dias_del_mes(mes: int, anio: int | None = None) -> int:
+    """Días que tiene ESE mes, del calendario y no de una convención.
+
+    `anio` opcional porque solo cambia algo en febrero. Sin él se asume un
+    año común (28), que es el lado prudente: un febrero bisiesto pediría un
+    metro cúbico más de agua al mes, no uno menos.
+
+    Mismo criterio que `engine.kc_del_mes`, que ya promedia el Kc sobre los
+    días reales en vez de suponer treinta.
+    """
+    import calendar
+    return calendar.monthrange(anio or 2001, mes)[1]
 
 # Cuánto puede sobrar una bomba para seguir mereciendo estar en la lista.
 #

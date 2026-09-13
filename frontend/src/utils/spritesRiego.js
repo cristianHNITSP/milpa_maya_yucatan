@@ -40,7 +40,13 @@ const TAM = 96;
 // El lienzo para el que se escribieron los dibujos. No se toca: es la
 // referencia contra la que se escala.
 const LADO_BASE = 48;
-const CUADROS_POR_SEGUNDO = 12;    // suficiente para leerse, barato de pintar
+// Cadencia a la que animan los sprites: suficiente para leerse, barato de
+// pintar. EXPORTADA porque no la usa este módulo — la usa el latido de
+// repintado de MapView.jsx, que hasta ahora escribía el 12 a mano y solo
+// citaba esta constante en un comentario. Con el número en dos sitios, mover
+// uno dejaba el otro mintiendo (y de paso esta quedaba sin uso, que es lo que
+// eslint señalaba).
+export const CUADROS_POR_SEGUNDO = 12;
 
 /** ¿El sistema pidió menos movimiento? Se consulta en cada registro y no una
  *  sola vez: la preferencia se puede cambiar con la app abierta. */

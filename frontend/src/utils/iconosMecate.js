@@ -1,4 +1,4 @@
-import { water, closeCircle, leaf } from 'ionicons/icons';
+import { water, removeCircle, leaf } from 'ionicons/icons';
 
 /**
  * Una insignia por mecate: qué se siembra y con qué se riega.
@@ -40,7 +40,10 @@ import { water, closeCircle, leaf } from 'ionicons/icons';
 const GLIFO = {
     goteo: water,          // la gota
     // aspersion NO está aquí: se dibuja aparte, ver `aspersorEnBlanco`.
-    sinusar: closeCircle,  // "aquí no se siembra"
+    // Antes era `closeCircle` (una equis): leía "error"/"prohibido", no
+    // "aquí no se siembra" — reportado junto con el rojo de COLOR_SIN_USAR.
+    // Una raya sola dice "apagado" sin la carga de una alarma.
+    sinusar: removeCircle, // "aquí no se siembra"
     ninguno: leaf,         // hay cultivo pero no se sabe con qué se riega
 };
 

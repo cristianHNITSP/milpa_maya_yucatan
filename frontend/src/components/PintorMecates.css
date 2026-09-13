@@ -92,8 +92,22 @@
    compensaba: ahí ya vive bien y no estorba. */
 .pintor__control--expandir {
     top: auto;
-    left: 0.6rem;
-    bottom: 0.6rem;
+    /* ── Después de la columna de capas, no encima ────────────────────
+       Estaba en `left: 0.6rem`, que era su sitio cuando esa esquina no
+       llevaba nada. Al repartir el hub del mapa en dos columnas —capas
+       abajo a la izquierda, cámara abajo a la derecha— quedaron los dos
+       en el mismo punto y el hub se comía este botón. Reportado.
+
+       Se corre lo que mide esa columna más un respiro, con los mismos
+       tokens que la posicionan a ella (`--map-gutter`, `--map-ctrl-size`):
+       si cambia el tamaño de los controles, esto se mueve solo en vez de
+       quedarse con un número a mano que ya no corresponde. */
+    left: calc(var(--map-gutter, 0.5rem) + var(--map-ctrl-size, 2.75rem) + 0.6rem);
+    /* El MISMO borde inferior que la columna de controles, no un valor
+       propio: con `0.6rem` quedaba unos píxeles por debajo y se leía como
+       desalineado justo al lado de ella. Ahora los dos salen del mismo
+       token, así que no pueden separarse. */
+    bottom: var(--map-gutter, 0.5rem);
     background: var(--ion-color-primary);
     border-color: transparent;
     color: var(--ion-color-primary-contrast);
@@ -698,14 +712,41 @@ html.ios .pintor__control--expandir {
    Estaba oculta de cuando esta esquina no llevaba nada, y dejarla así habría
    hecho desaparecer media columna sin que nada lo dijera; es exactamente lo
    que ya pasó una vez con `bottom-right`. */
-.pintor__mapa .maplibregl-ctrl-bottom-left {
-    margin-inline-start: var(--map-gutter, 0.5rem);
+/* ── Las dos columnas, ALINEADAS ────────────────────────────────────────
+   MapLibre le pone `float: left` y `margin: 10px` a cada control por su
+   cuenta. Con el contenedor sin `display: flex`, esos márgenes se aplican
+   uno a uno y los botones quedan a alturas y sangrías distintas: unos más
+   adentro que otros, con huecos desiguales entre ellos. Se veía en cuanto
+   la columna pasó a tener cuatro celdas (capa base, relieve, vegetación y
+   capas) en vez de una.
+
+   En flex con `gap` el espaciado lo pone el contenedor una sola vez, así
+   que todos los botones comparten borde izquierdo y separación. Mismo
+   tratamiento que ya tiene `.cuadricula-pozo__mapa`. */
+.pintor__mapa .maplibregl-ctrl-bottom-left,
+.pintor__mapa .maplibregl-ctrl-bottom-right {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 0.35rem;
     margin-bottom: var(--map-gutter, 0.5rem);
 }
 
+.pintor__mapa .maplibregl-ctrl-bottom-left {
+    align-items: flex-start;
+    margin-inline-start: var(--map-gutter, 0.5rem);
+}
+
 .pintor__mapa .maplibregl-ctrl-bottom-right {
+    align-items: flex-end;
     margin-inline-end: var(--map-gutter, 0.5rem);
-    margin-bottom: var(--map-gutter, 0.5rem);
+}
+
+/* Sin el `float` ni el margen propio de MapLibre: dentro de un flex sobran
+   los dos y son justo lo que descuadraba la columna. */
+.pintor__mapa .maplibregl-ctrl-bottom-left .maplibregl-ctrl,
+.pintor__mapa .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+    float: none;
+    margin: 0;
 }
 
 /* ── Enfrentados y a la misma altura ─────────────────────────────────────────
@@ -857,4 +898,20 @@ html.ios .pintor__control--expandir {
     opacity: 0.55;
     pointer-events: none;
     cursor: default;
+}
+
+
+/* En pantallas angostas, el botón se queda con el icono: la columna de
+   capas ya se llevó su sitio por la izquierda y la palabra «Partir» empuja
+   la pastilla contra los controles de cámara del otro lado. El icono con su
+   `aria-label` sigue diciendo lo que hace a quien use lector de pantalla. */
+@media (max-width: 480px) {
+    .pintor__control--expandir .pintor__control-texto {
+        display: none;
+    }
+
+    .pintor__control--expandir {
+        width: var(--map-ctrl-size, 2.75rem);
+        padding: 0;
+    }
 }

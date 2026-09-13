@@ -79,13 +79,34 @@ const RiegoMedidoPanel = forwardRef(({
     const [separacionesDisponibles, setSeparacionesDisponibles] = useState([]);
     const [midiendo, setMidiendo] = useState(false);
     const [guardando, setGuardando] = useState(false);
+    // ── Lo que de verdad está guardado, según este panel ────────────────
+    //
+    // `hayCambio` se comparaba contra la PARCELA que llega por prop, y esa
+    // no se refresca mientras el modal está abierto: al guardar, el panel
+    // seguía viendo el valor viejo, `hayQueGuardar` se quedaba en cierto y
+    // el pie del modal dejaba «Calcular» apagado hasta cerrar y volver a
+    // entrar. Reportado tal cual: "ya guardé todo y no me deja calcular;
+    // salí y volví a entrar y ya me deja".
+    //
+    // El panel SABE lo que acaba de escribir, así que lleva su propia
+    // referencia y no depende de que la prop se ponga al día. Nace de la
+    // parcela y se actualiza al guardar.
+    const [guardado, setGuardado] = useState(() => ({
+        textura: parcela?.textura_suelo_id ?? null,
+        preset: parcela?.separacion_preset_id ?? null,
+        separacion: parcela?.separacion_cintas_m ?? '',
+        ancho: parcela?.ancho_mojado_m ?? '',
+    }));
     // De qué parcela son los valores que hay ahora en el formulario. Cambiar
     // de parcela SIEMPRE resincroniza, aunque hubiera algo a medio editar:
     // conservar lo tecleado para otro terreno sería peor que perderlo.
     const idSincronizadoRef = useRef(null);
 
     useEffect(() => { texturasSuelo().then(setTexturas).catch(() => setTexturas([])); }, []);
-    useEffect(() => { separacionesPreset().then(setSeparacionesDisponibles).catch(() => setSeparacionesDisponibles([])); }, []);
+    // Este panel pregunta por la separación ENTRE CINTAS. El otro eje —de
+    // gotero a gotero— se pide en el paso 3 del alta, y pedir la lista sin
+    // filtrar mezclaría aquí valores diez veces más chicos.
+    useEffect(() => { separacionesPreset('entre_cintas').then(setSeparacionesDisponibles).catch(() => setSeparacionesDisponibles([])); }, []);
 
     // Lo que el usuario está editando AHORA, para no pisárselo. Un ref y no
     // estado: solo hace falta leerlo dentro del efecto de abajo, y guardarlo
@@ -114,6 +135,12 @@ const RiegoMedidoPanel = forwardRef(({
         setAncho(parcela?.ancho_mojado_m ?? '');
         setTextura(parcela?.textura_suelo_id ?? null);
         setSeparacionPreset(parcela?.separacion_preset_id ?? null);
+        setGuardado({
+            textura: parcela?.textura_suelo_id ?? null,
+            preset: parcela?.separacion_preset_id ?? null,
+            separacion: parcela?.separacion_cintas_m ?? '',
+            ancho: parcela?.ancho_mojado_m ?? '',
+        });
         // Si ya midió, se entra en modo medida: es su dato y manda.
         setMidiendo(parcela?.separacion_cintas_m != null
             || parcela?.ancho_mojado_m != null);
@@ -175,6 +202,14 @@ const RiegoMedidoPanel = forwardRef(({
                     separacion_cintas_m: null,
                     ancho_mojado_m: null,
                 });
+            // La referencia se mueve AQUÍ, con lo que se acaba de escribir:
+            // así `hayCambio` cae a falso en el acto y el pie del modal
+            // habilita «Calcular» sin esperar a que la prop se refresque.
+            setGuardado(midiendo
+                ? { ...guardado,
+                    separacion: separacion === '' ? null : Number(separacion),
+                    ancho: ancho === '' ? null : Number(ancho) }
+                : { textura, preset: separacionPreset, separacion: '', ancho: '' });
             avisoOk(midiendo ? 'Medidas guardadas' : 'Suelo guardado');
             onGuardado?.();
         } catch (e) {
@@ -188,11 +223,12 @@ const RiegoMedidoPanel = forwardRef(({
     // se comparan como texto porque el formulario los tiene como cadena y la
     // parcela como número: 0.8 y "0.8" son el mismo dato.
     const comoTexto = (v) => (v == null || v === '' ? '' : String(v));
+    // Contra `guardado` y no contra la prop: ver el porqué donde se declara.
     const hayCambio = midiendo
-        ? (comoTexto(separacion) !== comoTexto(parcela?.separacion_cintas_m)
-            || comoTexto(ancho) !== comoTexto(parcela?.ancho_mojado_m))
-        : (textura ?? null) !== (parcela?.textura_suelo_id ?? null)
-            || (separacionPreset ?? null) !== (parcela?.separacion_preset_id ?? null);
+        ? (comoTexto(separacion) !== comoTexto(guardado.separacion)
+            || comoTexto(ancho) !== comoTexto(guardado.ancho))
+        : (textura ?? null) !== (guardado.textura ?? null)
+            || (separacionPreset ?? null) !== (guardado.preset ?? null);
 
     // Al día en cada render: `hayCambio` ya compara el formulario contra la
     // parcela, así que es exactamente "hay algo sin guardar".
@@ -227,7 +263,7 @@ const RiegoMedidoPanel = forwardRef(({
         // Se compara con lo que tiene la parcela, que es lo guardado.
         hayQueGuardar: !bloqueado && hayCambio,
         guardar,
-    }), [bloqueado, midiendo, textura, separacionPreset, separacion, ancho]);
+    }), [bloqueado, midiendo, textura, separacionPreset, separacion, ancho, guardado]);
 
     // Lo que el usuario decidió, dicho como lo decidió. NO es lo mismo haber
     // elegido un tipo de suelo —una estimación nuestra a partir de su
@@ -351,7 +387,20 @@ const RiegoMedidoPanel = forwardRef(({
                                         className="ion-text-wrap"
                                     >
                                         <IonLabel className="ion-text-wrap">
-                                            <h3>{t.nombre}</h3>
+                                            {/* El nombre maya junto al genérico. No es
+                                                adorno: es el nombre con el que quien
+                                                trabaja esa tierra la reconoce, y el que
+                                                permite citar de dónde sale la
+                                                clasificación (Palma-López y Bautista,
+                                                2019, con mapa de todo el estado). */}
+                                            <h3>
+                                                {t.nombre}
+                                                {t.nombre_maya && (
+                                                    <span style={{ fontWeight: 400, opacity: 0.75 }}>
+                                                        {` · ${t.nombre_maya}`}
+                                                    </span>
+                                                )}
+                                            </h3>
                                             <IonNote>{t.como_se_reconoce}</IonNote>
                                         </IonLabel>
                                     </IonRadio>

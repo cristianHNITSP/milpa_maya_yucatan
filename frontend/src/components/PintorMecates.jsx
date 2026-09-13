@@ -3,7 +3,7 @@ import {
     IonLabel, IonIcon, IonChip, IonSpinner, IonSkeletonText, useIonActionSheet,
 } from '@ionic/react';
 import {
-    closeCircleOutline, closeOutline, informationCircleOutline, checkmarkCircleOutline,
+    removeCircleOutline, closeOutline, informationCircleOutline, checkmarkCircleOutline,
     cubeOutline, imageOutline, gridOutline,
     waterOutline, sunnyOutline, swapVerticalOutline, swapHorizontalOutline, appsOutline,
     arrowUndoOutline, arrowRedoOutline, compassOutline, syncOutline, shuffleOutline,
@@ -60,7 +60,7 @@ const PROFUNDIDAD_MAX_EXPANDIR = 2;
 // (utils/catalogos.js) — calcularlo aquí arriba lo habría congelado VACÍO
 // (la petición todavía no resuelve en el primer render de la app), así que
 // se arma DENTRO del componente, reaccionando a `onCambioCultivos`.
-const opcionSinUsar = { valor: SIN_USAR, etiqueta: 'Sin usar', icono: closeCircleOutline };
+const opcionSinUsar = { valor: SIN_USAR, etiqueta: 'Sin usar', icono: removeCircleOutline };
 
 /**
  * Reparto de cultivos mecate a mecate, pintando sobre el mapa.
@@ -883,33 +883,55 @@ const PintorMecates = ({
         const UMBRAL_PX = 6;
         let gesto = null; // { modo, pointerId, x0, y0, xUlt, yUlt, temporizador }
 
-        const pintarEn = (ev) => {
+        // `fijar = false`: lo usa el ARRASTRE de pintado (ver `alMover`, los
+        // dos sitios que llaman con esto en `false`) — mientras se pinta un
+        // TRAZO por varios mecates seguidos, cada uno de esos mecates NO
+        // debe fijarse ni soltar el que ya estuviera fijado: sin esto,
+        // "Partir"/"Quitar" (que solo tienen sentido para UN mecate elegido
+        // a propósito) aparecían y cambiaban de mecate en cada paso del
+        // arrastre, y de paso el toggle de "tocar el ya fijado lo suelta"
+        // podía cortar el trazo a medias si el arrastre pasaba dos veces
+        // por el mismo mecate. Reportado tal cual: "'Quitar' y 'Partir
+        // mecate' no debería[n] estar habilitados... esos elementos no
+        // deberían salir si mantengo presionado mucho tiempo... es
+        // básicamente la acción para pintar varios mecates de un cultivo".
+        // El toque SUELTO de siempre (`alSubir`, sin arrastre) sigue
+        // fijando normal — es la única vía real para llegar a "Partir"/
+        // "Quitar".
+        const pintarEn = (ev, { fijar = true } = {}) => {
             const clave = celdaEnPunto(ev.clientX, ev.clientY);
             if (clave === null) {
-                // Toque en tierra sin mecate: suelta lo que hubiera fijado, que
-                // es la forma natural de "quitar la selección".
-                fijadaRef.current = null;
-                setCeldaFijada(null);
+                if (fijar) {
+                    // Toque en tierra sin mecate: suelta lo que hubiera
+                    // fijado, que es la forma natural de "quitar la
+                    // selección".
+                    fijadaRef.current = null;
+                    setCeldaFijada(null);
+                }
                 setUltimaCelda(null);
                 return;
             }
 
             setUltimaCelda(clave);
-            // Un toque FIJA el mecate: se queda señalado aunque el puntero se
-            // vaya. Sin esto, alejar el ratón borraba la selección y con ella
-            // el botón "Partir", así que era imposible llegar a pulsarlo.
-            //
-            // Y tocar el que YA está fijado lo SUELTA: es el mismo gesto de ida
-            // y vuelta que los chips de cultivo, y sin él la única forma de
-            // deseleccionar era tocar fuera de la parcela, que no es evidente.
-            if (fijadaRef.current === clave) {
-                fijadaRef.current = null;
-                setCeldaFijada(null);
-                setUltimaCelda(null);
-                return;
+            if (fijar) {
+                // Un toque FIJA el mecate: se queda señalado aunque el
+                // puntero se vaya. Sin esto, alejar el ratón borraba la
+                // selección y con ella el botón "Partir", así que era
+                // imposible llegar a pulsarlo.
+                //
+                // Y tocar el que YA está fijado lo SUELTA: es el mismo
+                // gesto de ida y vuelta que los chips de cultivo, y sin él
+                // la única forma de deseleccionar era tocar fuera de la
+                // parcela, que no es evidente.
+                if (fijadaRef.current === clave) {
+                    fijadaRef.current = null;
+                    setCeldaFijada(null);
+                    setUltimaCelda(null);
+                    return;
+                }
+                fijadaRef.current = clave;
+                setCeldaFijada(clave);
             }
-            fijadaRef.current = clave;
-            setCeldaFijada(clave);
 
             // SIN PINCEL no se pinta: solo se señala qué mecate hay bajo el
             // dedo (`setUltimaCelda` de arriba, que es lo que alimenta la
@@ -1064,12 +1086,23 @@ const PintorMecates = ({
                 lienzo.classList.add('pintor__lienzo--moviendo');
                 return;
             }
-            // Con la cámara BLOQUEADA y un pincel armado, este temporizador
-            // no se arma: `gesto` se queda 'indeciso' hasta que de verdad se
-            // mueva, y ahí `alMover` decide con pincel armado → pintar
-            // (nunca 'mover' por haberse quedado quieto un instante). Ver
-            // `camaraBloqueadaRef`, arriba, para el porqué completo.
-            if (camaraBloqueadaRef.current && pincelRef.current !== null) return;
+            // Con la cámara BLOQUEADA, este temporizador no se arma —
+            // NUNCA, haya o no pincel armado. `gesto` se queda 'indeciso'
+            // hasta que de verdad se mueva, y ahí `alMover` decide (ver el
+            // chequeo de candado que hay también en la rama "SIN PINCEL",
+            // más abajo).
+            //
+            // Antes solo se comprobaba con un pincel armado
+            // (`&& pincelRef.current !== null`): SIN pincel, este
+            // temporizador se armaba igual con el candado puesto, y aunque
+            // en la práctica `alMover` decidía antes de que el temporizador
+            // llegara a disparar (ver esa rama), el lienzo SÍ llegaba a
+            // marcarse con la clase de "moviendo" — una promesa visual de
+            // que arrastrar iba a mover la cámara, con el candado puesto.
+            // Reportado tal cual: "no sirve el candado en ningún caso,
+            // mouse o touch" — el hueco de verdad estaba en `alMover` (ver
+            // ahí), pero este chequeo quedaba corto para lo mismo.
+            if (camaraBloqueadaRef.current) return;
             gesto.temporizador = setTimeout(() => {
                 if (gesto?.modo === 'indeciso') {
                     gesto.modo = 'mover';
@@ -1090,7 +1123,32 @@ const PintorMecates = ({
                 // pintar. Se decide aquí, en el primer movimiento, y no al
                 // bajar el puntero, para que un toque limpio siga señalando el
                 // mecate (ver `alSubir`).
+                //
+                // ── EXCEPTO con la cámara bloqueada ──────────────────────
+                //
+                // Esta rama nunca miraba `camaraBloqueadaRef`: sin pincel
+                // armado, un arrastre se volvía "mover" siempre, candado
+                // puesto o no. Era el hueco real detrás de "no sirve el
+                // candado en ningún caso, mouse o touch" — el candado sí
+                // apagaba `dragRotate`/`touchZoomRotate`/`touchPitch`/
+                // `keyboard` (los gestos NATIVOS de MapLibre), pero el
+                // paneo de ESTE pincel es manual (`dragPan` está apagado
+                // siempre, se hace con `panBy` aquí abajo) y nunca se le
+                // preguntó al candado. En cuanto no había un cultivo
+                // elegido —que es el estado normal entre una pincelada y
+                // otra, o simplemente al entrar— arrastrar volvía a mover
+                // la cámara como si el candado no existiera.
+                //
+                // Bloqueada, el arrastre sin pincel se queda sin hacer
+                // nada (ni mueve ni pinta, porque no hay qué pintar): se
+                // queda 'indeciso' para siempre mientras dure ESTE gesto,
+                // y el toque SUELTO al final (`alSubir`) sigue señalando
+                // el mecate igual, eso no depende de esto. El chequeo va
+                // DENTRO de esta rama y no antes: con pincel armado el
+                // candado no debe tocar nada de esto, es pintar sin
+                // condición (esa es la otra rama, más abajo).
                 if (pincelRef.current === null) {
+                    if (camaraBloqueadaRef.current) return;
                     gesto.modo = 'mover';
                     lienzo.classList.add('pintor__lienzo--moviendo');
                     gesto.xUlt = ev.clientX;
@@ -1099,12 +1157,13 @@ const PintorMecates = ({
                 }
 
                 // Con pincel: se movió antes de sostenerse, arrastre franco,
-                // es pintar.
+                // es pintar. `fijar: false` — ver el porqué largo junto a
+                // `pintarEn`: un TRAZO no fija mecates uno por uno.
                 gesto.modo = 'pintar';
-                pintarEn(ev);
+                pintarEn(ev, { fijar: false });
                 return;
             }
-            if (gesto.modo === 'pintar') { pintarEn(ev); return; }
+            if (gesto.modo === 'pintar') { pintarEn(ev, { fijar: false }); return; }
             // 'mover': desplaza la cámara por el delta desde el último punto.
             const dx = ev.clientX - gesto.xUlt;
             const dy = ev.clientY - gesto.yUlt;
