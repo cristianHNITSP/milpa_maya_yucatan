@@ -155,10 +155,36 @@
   --map-ciudad-edificio-bajo: #d9d2bf;
   --map-ciudad-edificio-alto: #8d8267;
   --map-ciudad-rotulo: #4a4334;
+  /* Límite municipal (Marco Geoestadístico de INEGI, sobre el mapa base —
+     no una parcela). Violeta apagado: NINGÚN otro elemento del mapa usa
+     esta familia de color (los azules son el trazo de parcela y el agua,
+     los pardos/verdes son Ciudad 3D, el terracota es el marcador/POI), así
+     que una línea administrativa se lee como lo que es y no se confunde
+     con nada físico. Va siempre con halo blanco por debajo (ver
+     'municipios-limite-halo' en MapView.jsx) porque un solo color no
+     contrasta a la vez contra la selva oscura de una foto satelital y
+     contra el fondo claro de Ciudad 3D. */
+  --map-limite-municipal: #6f5a80;
   /* Puntos de interés (tienda, iglesia, escuela...) — terracota, la misma
      familia que --map-marker, para distinguirse del verde/agua de fondo y
      de las calles claras sin confundirse con el marcador de "aquí estoy". */
   --map-ciudad-poi: #b5502f;
+  /* Zonas arqueológicas, ruinas y monumentos (ver osm_calles.py::historicos,
+     capa 'ciudad3d-historicos' en MapView.jsx). Verde azulado (teal), fuera
+     de las cinco familias que ya ocupa el resto del mapa: los azules del
+     agua/trazo, los pardos/verdes tierra de Ciudad 3D, el terracota de
+     POI/marcador/instalación y el violeta del límite municipal. Un sitio
+     arqueológico es una referencia de otra naturaleza que una tienda o un
+     pueblo — necesita su propio color para no confundirse con ninguno de
+     esos, no una variación de alguno ya usado. */
+  --map-ciudad-historico: #3a6b64;
+  /* Infraestructura vertical: torres de agua, silos, tanques, antenas (ver
+     osm_calles.py::historicos como referencia de patrón; el dato en sí sale
+     de infraestructura_overture.py, capa 'ciudad3d-infraestructura'). Gris
+     azulado metálico — ni el teal de arriba (verde) ni el azul saturado de
+     --map-dibujo/agua: es una lectura "industrial/metal", distinta a
+     propósito de la vegetal/acuática que ya ocupan esas dos familias. */
+  --map-ciudad-infraestructura: #5b6b73;
 
   /* ── La INSTALACIÓN sobre el mapa (equipo, zanja, recinto) ──────────────
      Bomba, paneles, recinto del equipo y la tubería que los une, tanto en
