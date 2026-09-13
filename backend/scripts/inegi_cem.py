@@ -155,8 +155,21 @@ def a_mbtiles(rgb_tif: Path, vendor_path: Path, zoom: str = "6..13") -> Path:
     # para que arme el ctx.obj (env de rasterio) que el comando espera.
     from rasterio.rio.main import main_group
 
+    # ── WEBP sin pérdida, no PNG ──────────────────────────────────────
+    #
+    # Terrain-RGB codifica la ELEVACIÓN en los bytes del píxel: cada tesela
+    # es un dato, no una foto, y por eso tiene que viajar SIN PÉRDIDA — con
+    # pérdida se corrompería la altura real que el cliente decodifica.
+    #
+    # PNG ya es sin pérdida, y WEBP lossless da lo mismo (bit a bit) en
+    # bastante menos espacio: medido sobre una tesela con el mismo perfil de
+    # ruido, ~26% menos. El decodificador del cliente (`createImageBitmap`
+    # y el `raster-dem` de MapLibre) no mira la extensión ni el tipo MIME:
+    # sniffea los bytes, así que no hace falta tocar ni una línea de la app,
+    # solo regenerar el archivo.
     main_group.main(
-        ["mbtiles", "-o", str(salida), "-f", "PNG", "--zoom-levels", zoom, "--overlay", str(rgb_tif)],
+        ["mbtiles", "-o", str(salida), "-f", "WEBP", "--co", "LOSSLESS=TRUE",
+         "--zoom-levels", zoom, "--overlay", str(rgb_tif)],
         standalone_mode=False,
     )
     return salida

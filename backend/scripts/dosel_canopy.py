@@ -112,6 +112,17 @@ def mosaico_recortado_3857() -> Path:
             "gdalwarp", "-t_srs", "EPSG:3857",
             "-te", *map(str, YUCATAN_BBOX), "-te_srs", "EPSG:4326",
             "-r", "near", "-dstnodata", "255", "-overwrite",
+            # TILED=YES (bloques cuadrados 512x512), NO el default de GDAL:
+            # sin esto, un GeoTIFF sale en FRANJAS del ancho COMPLETO de la
+            # imagen (medido: "Block=200x40" en una prueba chica, y a escala
+            # real del mosaico esto es una franja de decenas de miles de
+            # píxeles de ancho por unas pocas filas). Extraer una tesela de
+            # zoom bajo de un archivo así obliga a leer casi la imagen
+            # entera una y otra vez — medido en vivo: 435 GB leídos en 30
+            # min para un archivo de 8 GB, sin terminar de tilear z6..14.
+            # Con bloques cuadrados, una tesela solo toca los bloques que
+            # de verdad la cubren.
+            "-co", "TILED=YES", "-co", "BLOCKXSIZE=512", "-co", "BLOCKYSIZE=512",
             *tifs, str(salida),
         ],
         check=True, env=_env_sistema(),
@@ -152,11 +163,23 @@ def a_terrain_rgb(tif_3857: Path, vendor_path: Path) -> Path:
     salida = tif_3857.with_name(tif_3857.stem + "_rgb.tif")
     sys.path.insert(0, str(vendor_path))
     from rio_rgbify.scripts.cli import rgbify
-    rgbify.main(["-b", "-65792", "-i", "1", str(tif_3857), str(salida)], standalone_mode=False)
+    # Mismo motivo que en `mosaico_recortado_3857`: sin `--co TILED=YES` el
+    # GeoTIFF de salida sale en franjas del ancho completo, y `a_mbtiles`
+    # (rio-mbtiles, más abajo) necesita acceso por regiones cuadradas para
+    # generar cada zoom — con franjas, cada tesela de zoom bajo relee casi
+    # todo el archivo.
+    rgbify.main(
+        [
+            "-b", "-65792", "-i", "1",
+            "--co", "TILED=YES", "--co", "BLOCKXSIZE=512", "--co", "BLOCKYSIZE=512",
+            str(tif_3857), str(salida),
+        ],
+        standalone_mode=False,
+    )
     return salida
 
 
-def a_mbtiles(rgb_tif: Path, vendor_path: Path, zoom: str = "6..13", workers: int = 2) -> Path:
+def a_mbtiles(rgb_tif: Path, vendor_path: Path, zoom: str = "6..14", workers: int = 2) -> Path:
     # workers=2, no el default (todos los núcleos): esta máquina tiene 5.5GB
     # de RAM. El raster regional (45461x36130) con 8 workers en paralelo
     # entró en swap thrashing severo (9GB+ en swap, 45-81% de espera de I/O,
@@ -168,8 +191,22 @@ def a_mbtiles(rgb_tif: Path, vendor_path: Path, zoom: str = "6..13", workers: in
     salida.unlink(missing_ok=True)
     sys.path.insert(0, str(vendor_path))
     from rasterio.rio.main import main_group
+    # ── WEBP sin pérdida, no PNG ──────────────────────────────────────
+    #
+    # Terrain-RGB codifica la altura del dosel en los bytes del píxel: cada
+    # tesela es un dato, no una foto, así que tiene que viajar SIN PÉRDIDA
+    # — con pérdida se corrompería el valor que decodifica el cliente.
+    #
+    # PNG ya es sin pérdida, y WEBP lossless da lo mismo (bit a bit) en
+    # bastante menos espacio: medido sobre una tesela con el mismo perfil de
+    # ruido, ~26% menos — sobre los 148 MB de este archivo, decenas de MB.
+    # El decodificador del cliente (`createImageBitmap`, en
+    # utils/doselSuperficie.js) no mira la extensión ni el tipo MIME:
+    # sniffea los bytes, así que no hace falta tocar ni una línea de la app,
+    # solo regenerar el archivo.
     main_group.main(
-        ["mbtiles", "-o", str(salida), "-f", "PNG", "--zoom-levels", zoom, "-j", str(workers), "--overlay", str(rgb_tif)],
+        ["mbtiles", "-o", str(salida), "-f", "WEBP", "--co", "LOSSLESS=TRUE",
+         "--zoom-levels", zoom, "-j", str(workers), "--overlay", str(rgb_tif)],
         standalone_mode=False,
     )
     return salida
@@ -184,7 +221,18 @@ def a_pmtiles(mbtiles_path: Path, pmtiles_bin: Path, salida: Path) -> Path:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--zoom", default="6..13")
+        # 6..14, no 6..13. La fuente (ETH Lang et al. 2022) es de 10 m NATIVOS y
+    # tilear solo hasta z13 da 17.8 m/pixel a la latitud de Yucatan: se estaba
+    # tirando la mitad de la resolucion que ya teniamos descargada. z14 son
+    # 8.9 m/pixel, que es donde la piramide alcanza al dato y por encima de
+    # lo cual ya solo se estaria guardando dato sobremuestreado.
+    #
+    # OJO: subir esto obliga a subir ZOOM_DOSEL_MAX en
+    # frontend/src/utils/doselSuperficie.js DESPUES de regenerar y publicar el
+    # pmtiles, no antes — el cliente pide el tile del zoom exacto y si no
+    # existe se queda sin dosel (superficieDosel devuelve null y no se dibuja
+    # vegetacion).
+    ap.add_argument("--zoom", default="6..14")
     ap.add_argument("--vendor", default=str(ROOT / ".vendor"))
     ap.add_argument("--pmtiles-bin", default=str(ROOT / ".vendor-bin" / "pmtiles"))
     ap.add_argument("--skip-download", action="store_true")

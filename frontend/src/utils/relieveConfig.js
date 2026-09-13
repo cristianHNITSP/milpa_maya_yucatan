@@ -18,6 +18,14 @@ export const relieveEstadoUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_15m.
 // que el DEM, así que se lee con el mismo terrainSource()/registrarPmtilesLocal.
 export const doselUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_dosel.pmtiles`;
 
+// Uso de suelo / cobertura terrestre (ESA WorldCover 10m, 2021) — QUÉ hay en
+// el suelo, frente al dosel que dice CUÁNTO mide. Resuelve el caso que el
+// dosel no puede: un pastizal, una carretera y un techo miden todos 0 m de
+// vegetación y ahí eran indistinguibles. Ver backend/scripts/uso_suelo.py.
+// Mismo formato Terrain-RGB que el dosel (el valor decodificado es el CÓDIGO
+// DE CLASE, no metros — ver utils/usoSuelo.js).
+export const usoSueloUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_usosuelo.pmtiles`;
+
 // Huellas de edificio (Overture Maps, altura real cuando existe) para la
 // base "Ciudad 3D" — ver backend/scripts/overture_edificios.py y
 // MapView.jsx::FUENTE_EDIFICIOS. Vectorial, no Terrain-RGB.
@@ -28,6 +36,10 @@ export const edificiosUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_edificio
 // tile) con el mismo patrón PMTiles ya usado arriba. Ver
 // backend/scripts/osm_calles.py y MapView.jsx.
 export const callesUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_calles.pmtiles`;
+
+// Losas de puente en 3D (Polygon, ancho real + altura por nivel) — ver
+// backend/scripts/osm_calles.py::construir_puentes3d.
+export const puentes3dUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_puentes3d.pmtiles`;
 export const aguaUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_agua.pmtiles`;
 // Humedales (manglar/ciénaga) de ESA WorldCover. Fuente aparte de `agua`
 // porque no viene de OSM — ver backend/scripts/humedal_worldcover.py.
@@ -39,10 +51,59 @@ export const humedalUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_humedal.pm
 // backend/scripts/osm_calles.py::ZOOM_MAX_OCEANO.
 export const oceanoUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_oceano.pmtiles`;
 export const rotulosUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_rotulos.pmtiles`;
+
+// Límites municipales para el MAPA (línea, no relleno) — el Marco
+// Geoestadístico 2020 de INEGI, el mismo polígono que ya vive en
+// `gis.municipio.geom` (backend/scripts/cargar_limites_municipales.py) y
+// que este archivo empaqueta aparte para teselas vectoriales
+// (backend/scripts/generar_limites_pmtiles.py). Nombre distinto de
+// `relieveMunicipioUrl` a propósito: esa es el recorte de RELIEVE por
+// municipio para el modo offline (un .pmtiles por CVEGEO); esto es UN
+// archivo con los 106 límites, para dibujar sobre el mapa.
 export const poiUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_poi.pmtiles`;
+
+// Zonas arqueológicas, ruinas y monumentos (OSM: historic=*, con nombre) —
+// ver backend/scripts/osm_calles.py y MapView.jsx::CAPAS_CIUDAD3D.
+export const historicosUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_historicos.pmtiles`;
+
+// Infraestructura vertical: torres de agua, silos, tanques, antenas
+// (Overture Maps) — ver backend/scripts/infraestructura_overture.py.
+export const infraestructuraUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_infraestructura.pmtiles`;
 
 // Manifiesto de recortes por municipio: [{clave, nombre, size_bytes, archivo}]
 // — lo que se puede descargar completo para el modo sin conexión.
 export const relieveManifestUrl = () => `${RELIEVE_BASE}/municipios/manifest.json`;
 
 export const relieveMunicipioUrl = (claveMunicipio) => `${RELIEVE_BASE}/municipios/${claveMunicipio}.pmtiles`;
+
+export const limitesMunicipalesUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_municipios.pmtiles`;
+
+// ── Descargas offline, generalizadas a cualquier capa ───────────────────────
+// (ver utils/relieveOffline.js). "relieve" es la única que ya estaba en
+// producción con este patrón — se le respeta su URL plana de siempre
+// (`relieveManifestUrl`/`relieveMunicipioUrl`, arriba); el resto usa la
+// subcarpeta por capa que genera
+// backend/scripts/generar_relieve_offline.py --capa <capa> y sirve
+// backend/app/relieve/routes.py (`/municipios/<capa>/...`).
+export const URL_ESTATAL_POR_CAPA = {
+    relieve: relieveEstadoUrl,
+    dosel: doselUrl,
+    edificios: edificiosUrl,
+    calles: callesUrl,
+    puentes3d: puentes3dUrl,
+    agua: aguaUrl,
+    humedal: humedalUrl,
+    oceano: oceanoUrl,
+    rotulos: rotulosUrl,
+    poi: poiUrl,
+    historicos: historicosUrl,
+    infraestructura: infraestructuraUrl,
+};
+
+export const municipioManifestUrl = (capa) => (
+    capa === 'relieve' ? relieveManifestUrl() : `${RELIEVE_BASE}/municipios/${capa}/manifest.json`
+);
+
+export const municipioCapaUrl = (capa, clave) => (
+    capa === 'relieve' ? relieveMunicipioUrl(clave) : `${RELIEVE_BASE}/municipios/${capa}/${clave}.pmtiles`
+);

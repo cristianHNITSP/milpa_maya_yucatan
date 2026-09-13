@@ -53,6 +53,7 @@ cuando.
 """
 import argparse
 import json
+import math
 import subprocess
 import sys
 import urllib.request
@@ -133,6 +134,17 @@ CAPAS = {
         way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
         out geom;
     """,
+    # Losa de PUENTE en 3D de verdad — no la línea con filo/orden-de-dibujo
+    # que ya dibuja 'calles' (MapView.jsx::esPuente/ORDEN_NIVEL, que solo
+    # simula "pasa por arriba" con el orden de pintado). Pedido explícito:
+    # "yo quiero ver literalmente el puente 3D... su edificación". Mismo
+    # filtro de clase de vía que 'calles' (así el ancho coincide en el
+    # empalme), acotado a `bridge` presente y distinto de "no".
+    "puentes3d": f"""
+        [out:json][timeout:180];
+        way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"]["bridge"]["bridge"!="no"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+        out geom;
+    """,
     # `relation[...]` además de `way[...]`, y no es un detalle: en OSM los
     # humedales y lagunas GRANDES casi siempre se mapean como multipolígono
     # —el contorno se parte en varios ways y una relación los agrupa—, y
@@ -155,6 +167,39 @@ CAPAS = {
         [out:json][timeout:180];
         node["place"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
         out;
+    """,
+    # Zonas arqueológicas, ruinas y monumentos — referencias de verdad para
+    # ubicarse en Yucatán, y hoy NO estaban: `rotulos` de arriba solo pide
+    # `place=*` (pueblos), y esas etiquetas de zonas arqueológicas les caían
+    # encima por casualidad en el tilestats de vez en cuando, no por una
+    # consulta propia. Comprobado en vivo contra Overpass (bbox completo):
+    # 826 elementos con `historic=*`.
+    #
+    # `historic` se limita a 5 valores — se probó el tag sin filtrar y la
+    # mayoría eran `memorial`/`wayside_cross`/`wayside_shrine`: placas y
+    # cruces de vereda, sin valor como referencia de ubicación y que
+    # habrían llenado el mapa de ruido. `["name"]` como filtro de Overpass
+    # (no se resuelve después en Python): un sitio sin nombre no es una
+    # referencia utilizable ("cerca de la zona arqueológica X"), es un
+    # punto sin etiqueta.
+    #
+    # node + way + relation, los tres — pedido explícito: "el contorno REAL
+    # de infraestructura como de zona arqueológica, un mapa detallado". Los
+    # `way`/`relation` (257 con nombre en las 5 clases, comprobado en vivo)
+    # SÍ traen el contorno de verdad — Uxmal, Edzná, Kabáh, Oxkintoc, Santa
+    # Rosa Xtampak entre ellos —, y antes se descartaban enteros (el mismo
+    # límite que 'rotulos'/'poi', solo nodos). Ahora se conservan: ver
+    # `construir_historicos`, que arma Point para los nodos (bustos,
+    # estatuas — ahí SÍ no hay huella real que pedir, un busto no tiene
+    # contorno) y Polygon/MultiPolygon para way/relation.
+    "historicos": f"""
+        [out:json][timeout:180];
+        (
+          node["historic"~"^(archaeological_site|ruins|castle|city_gate|monument)$"]["name"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+          way["historic"~"^(archaeological_site|ruins|castle|city_gate|monument)$"]["name"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+          relation["historic"~"^(archaeological_site|ruins|castle|city_gate|monument)$"]["name"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+        );
+        out geom;
     """,
     # Puntos de interés — mismas categorías que MapView.jsx::CLASES_POI /
     # utils/poiIconos.js::GRUPOS_POI (esquema OpenMapTiles). Se piden por
@@ -617,6 +662,214 @@ def _poi_a_clase(tags: dict) -> str | None:
     return None
 
 
+# ── Volumen sintético para 'historicos' ─────────────────────────────────────
+#
+# Mismo problema y misma solución que backend/scripts/infraestructura_
+# overture.py: `historic=*` en OSM llega como NODO (un punto), y un punto no
+# tiene volumen que extruir. Pedido explícito: "infraestructura 3D", no
+# insignias planas — así que cada sitio se convierte en un octágono pequeño
+# alrededor de su punto, con radio y altura de RESPALDO por clase (OSM no
+# trae altura para ninguno de estos, a diferencia de Overture que sí traía
+# unos pocos casos reales).
+#
+# Radios/alturas por CRITERIO, no por dato medido (no existe): una ruina o
+# zona arqueológica es un montículo bajo y ancho; un monumento es angosto y
+# más alto (una estatua, un busto); castillo/puerta de ciudad es la
+# estructura más grande de las cuatro.
+RADIO_M_POR_HISTORICO = {
+    "archaeological_site": 6.0,
+    "ruins": 5.0,
+    "castle": 7.0,
+    "city_gate": 4.0,
+    "monument": 2.0,
+}
+ALTURA_M_POR_HISTORICO = {
+    "archaeological_site": 3.0,
+    "ruins": 3.0,
+    "castle": 9.0,
+    "city_gate": 6.0,
+    "monument": 4.0,
+}
+
+
+def _octagono(lon: float, lat: float, radio_m: float) -> dict:
+    """Mismo cálculo que infraestructura_overture.py::_octagono — duplicado
+    a propósito, no importado: estos scripts viven fuera del paquete `app` y
+    no se importan entre sí, mismo criterio que el resto de constantes
+    duplicadas de este archivo (ver la nota del bbox, arriba)."""
+    lat_rad = math.radians(lat)
+    m_por_grado_lat = 111_320.0
+    m_por_grado_lon = 111_320.0 * math.cos(lat_rad)
+    anillo = []
+    for i in range(8):
+        ang = 2 * math.pi * i / 8
+        dx_m = radio_m * math.cos(ang)
+        dy_m = radio_m * math.sin(ang)
+        anillo.append([lon + dx_m / m_por_grado_lon, lat + dy_m / m_por_grado_lat])
+    anillo.append(anillo[0])
+    return {"type": "Polygon", "coordinates": [anillo]}
+
+
+def construir_historicos(osm_json: dict) -> dict:
+    """`historic=*` de Overpass (node + way + relation, ver CAPAS['historicos'])
+    -> FeatureCollection con la geometría que cada uno de verdad trae:
+
+        node     -> Point (un busto, una estatua — no HAY huella real que
+                    pedir; se vuelve octágono después, en
+                    `normalizar_historicos_a_poligono`).
+        way      -> Polygon, si el contorno cierra (`overpass_a_geojson` ya
+                    exige esto para 'agua'; mismo criterio aquí).
+        relation -> MultiPolygon vía `_anillos_de_relacion` — MISMA función
+                    que ya arma los manglares de 'agua', reutilizada tal
+                    cual: un multipolígono es un multipolígono, no importa
+                    qué tag lo trajo.
+
+    No se reutiliza `overpass_a_geojson` a secas porque esa función recibe
+    UN `tipo_geom` para TODOS los elementos de la consulta — no puede decir
+    "node así, way asá" en la misma pasada, que es justo lo que hace falta
+    aquí (pedido explícito: contorno real cuando existe, sin descartar los
+    puntos que no lo tienen)."""
+    features = []
+    for el in osm_json.get("elements", []):
+        tags = el.get("tags", {})
+        clase = tags.get("historic")
+        nombre = tags.get("name", "")
+
+        if el["type"] == "node":
+            geometry = {"type": "Point", "coordinates": [el["lon"], el["lat"]]}
+        elif el["type"] == "way" and "geometry" in el:
+            coords = [[p["lon"], p["lat"]] for p in el["geometry"]]
+            if not (len(coords) >= 4 and coords[0] == coords[-1]):
+                continue  # contorno abierto: no es un área real, se descarta (no un punto inventado)
+            geometry = {"type": "Polygon", "coordinates": [coords]}
+        elif el["type"] == "relation":
+            poligonos = _anillos_de_relacion(el)
+            if not poligonos:
+                continue
+            geometry = {"type": "MultiPolygon", "coordinates": poligonos}
+        else:
+            continue
+
+        features.append({"type": "Feature", "properties": {"class": clase, "name": nombre}, "geometry": geometry})
+    return {"type": "FeatureCollection", "features": features}
+
+
+def normalizar_historicos_a_poligono(geojson: dict) -> None:
+    """Punto (los `node` sin huella real — ver `construir_historicos`) ->
+    octágono, in place. Un `way`/`relation` ya llega como Polygon/
+    MultiPolygon y esta función lo deja intacto: esos SÍ traen el contorno
+    real, no hay nada que sintetizar."""
+    for f in geojson["features"]:
+        if f["geometry"]["type"] != "Point":
+            continue
+        clase = f["properties"].get("class")
+        radio = RADIO_M_POR_HISTORICO.get(clase, 4.0)
+        lon, lat = f["geometry"]["coordinates"]
+        f["geometry"] = _octagono(lon, lat, radio)
+
+
+# ── Losa de puente: línea -> polígono con ancho real, vía OGR/OSR ──────────
+#
+# Un `fill-extrusion` (lo que usa 'ciudad3d-edificios', y ahora también
+# 'ciudad3d-puentes-volumen' más abajo) exige POLÍGONO — la carretera llega
+# como LineString. Ensanchar una línea "a mano" (offsets perpendiculares por
+# segmento) se rompe en curvas y esquinas sin un cuidado real de uniones —
+# se usa el `Buffer()` de OGR/GEOS en su lugar, que ya resuelve eso bien.
+#
+# Y el buffer se hace en METROS de verdad, no en grados: 1° de longitud no
+# mide lo mismo que 1° de latitud (ni lo mismo en Yucatán que en el
+# ecuador), así que se reproyecta a UTM 16N (EPSG:32616, la zona de
+# Yucatán) antes de aplicar el radio y se regresa a WGS84 (4326, lo que
+# espera GeoJSON) después. Con vías desviándose unos grados hacia zona 15N
+# en el extremo oeste del bbox, seguir en 16N para todo el estado no
+# introduce distorsión perceptible a esta escala (un buffer de unos pocos
+# metros) — no vale la pena manejar dos zonas para eso.
+#
+# Ancho real por clase de vía — LOS MISMOS METROS que ya usa MapView.jsx
+# (ver el comentario de `ANCHO_FILO` ahí: "a z16... 2.5 px son los 7 m de
+# una calle vecinal y 6 px los 14 m de una principal"), para que la losa
+# del puente mida lo mismo que la carretera con la que empalma.
+ANCHO_M_POR_VIA = {"motorway": 14, "trunk": 14, "primary": 14}
+ANCHO_M_RESPALDO = 7
+
+# Altura de la losa: `layer` de OSM (1 o 2 en los puentes de Yucatán, ver
+# ORDEN_NIVEL en MapView.jsx) × 5 m de separación entre niveles, con una
+# losa de 1 m de espesor — visible, sin exagerar.
+ALTO_ENTRE_NIVELES_M = 5.0
+GROSOR_LOSA_M = 1.0
+
+
+def _transformador_a_utm():
+    from osgeo import osr
+
+    origen = osr.SpatialReference()
+    origen.ImportFromEPSG(4326)
+    destino = osr.SpatialReference()
+    destino.ImportFromEPSG(32616)  # UTM 16N — zona de Yucatán
+    # Sin esto, GDAL 3+ puede interpretar EPSG:4326 en orden lat,lon
+    # (orden "de autoridad") en vez de lon,lat (el de GeoJSON/OSM) — el
+    # mismo tipo de trampa que ya documenta la nota de COPY...TO GDAL en
+    # infraestructura_overture.py, aquí resuelta a mano en vez de con
+    # `geometry_always_xy` (eso es una opción de DuckDB, esto es OGR puro).
+    origen.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    destino.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    return osr.CoordinateTransformation(origen, destino), osr.CoordinateTransformation(destino, origen)
+
+
+def _losa_puente(coords: list, ancho_m: float, transformadores) -> dict | None:
+    """Un `way["highway"]["bridge"]` (lista de [lon, lat]) -> Polygon del
+    ancho real de la vía, en WGS84. `None` si la línea es degenerada (un
+    solo punto, o el buffer sale vacío)."""
+    from osgeo import ogr
+
+    a_utm, a_wgs84 = transformadores
+    linea = ogr.Geometry(ogr.wkbLineString)
+    for lon, lat in coords:
+        linea.AddPoint(lon, lat)
+    if linea.GetPointCount() < 2:
+        return None
+    linea.Transform(a_utm)
+    # `quadsecs=4`: suficiente redondeo en las puntas/curvas para que no se
+    # note como polígono, sin inflar el número de vértices — esto es una
+    # losa de carretera, no una geometría que necesite precisión de diseño.
+    poligono = linea.Buffer(ancho_m / 2, 4)
+    if poligono is None or poligono.IsEmpty():
+        return None
+    poligono.Transform(a_wgs84)
+    anillo = poligono.GetGeometryRef(0)
+    coords_out = [[anillo.GetX(i), anillo.GetY(i)] for i in range(anillo.GetPointCount())]
+    return {"type": "Polygon", "coordinates": [coords_out]}
+
+
+def construir_puentes3d(osm_json: dict) -> dict:
+    """Ways de `bridge` de Overpass -> FeatureCollection de losas (Polygon),
+    con `base`/`altura` ya resueltos en metros a partir de `layer`."""
+    transformadores = _transformador_a_utm()
+    features = []
+    for el in osm_json.get("elements", []):
+        if el["type"] != "way" or "geometry" not in el:
+            continue
+        tags = el.get("tags", {})
+        coords = [[p["lon"], p["lat"]] for p in el["geometry"]]
+        ancho = ANCHO_M_POR_VIA.get(tags.get("highway"), ANCHO_M_RESPALDO)
+        geometry = _losa_puente(coords, ancho, transformadores)
+        if geometry is None:
+            continue
+        try:
+            nivel = max(1, int(tags.get("layer", 1)))
+        except ValueError:
+            nivel = 1
+        base = nivel * ALTO_ENTRE_NIVELES_M
+        props = {
+            "highway": tags.get("highway"),
+            "name": tags.get("name", ""),
+            "base": base,
+            "altura": base + GROSOR_LOSA_M,
+        }
+        features.append({"type": "Feature", "properties": props, "geometry": geometry})
+    return {"type": "FeatureCollection", "features": features}
+
+
 def consultar_overpass(query: str) -> dict:
     req = urllib.request.Request(
         OVERPASS_URL,
@@ -722,6 +975,12 @@ def overpass_a_geojson(osm_json: dict, tipo_geom: str, capa: str) -> dict:
             if clase is None:
                 continue
             props = {"class": clase, "name": tags.get("name", "")}
+        elif capa == "historicos":
+            # Mismo criterio que 'poi': `class` limpio (el propio valor de
+            # `historic`, ya viene acotado a 5 por la consulta de arriba) en
+            # vez de los tags crudos — la capa 'ciudad3d-historicos' del
+            # frontend hace `match` directo sobre esto para elegir ícono.
+            props = {"class": tags.get("historic", ""), "name": tags.get("name", "")}
         else:
             props = tags
 
@@ -770,7 +1029,16 @@ def main():
     tmp_dir = DATA_DIR / "calles_tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    tipo_geom = {"calles": "LineString", "agua": "Polygon", "rotulos": "Point", "poi": "Point"}
+    # "puentes3d" no aparece aquí (como tampoco "oceano"): su GeoJSON no sale
+    # de `overpass_a_geojson`, tiene su propio armado — ver
+    # `construir_puentes3d` y la rama `elif nombre == "puentes3d"` de abajo.
+    # "historicos" no aparece aquí (como tampoco "oceano"/"puentes3d"): su
+    # GeoJSON tiene su propio armado — ver construir_historicos y la rama
+    # `elif nombre == "historicos"` de abajo.
+    tipo_geom = {
+        "calles": "LineString", "agua": "Polygon",
+        "rotulos": "Point", "poi": "Point",
+    }
 
     # El océano se procesa como una capa más, pero con su propia consulta
     # (QUERY_COSTA, recuadro OCEANO_BBOX) y su propio armado geométrico.
@@ -790,8 +1058,21 @@ def main():
                 # grande, ver _construir_oceano.
                 oceano = _construir_oceano(osm_json.get("elements", []))
                 geojson = {"type": "FeatureCollection", "features": oceano}
+            elif nombre == "puentes3d":
+                # Losa de verdad (Polygon con ancho real), no el LineString
+                # crudo de Overpass — ver construir_puentes3d.
+                geojson = construir_puentes3d(osm_json)
+            elif nombre == "historicos":
+                # node/way/relation, cada uno con su geometría real — ver
+                # construir_historicos.
+                geojson = construir_historicos(osm_json)
             else:
                 geojson = overpass_a_geojson(osm_json, tipo_geom[nombre], nombre)
+            if nombre == "historicos":
+                # Solo los NODE (sin huella real) se vuelven octágono; los
+                # way/relation ya traen Polygon/MultiPolygon real y quedan
+                # intactos — ver normalizar_historicos_a_poligono.
+                normalizar_historicos_a_poligono(geojson)
             geojson_path.write_text(json.dumps(geojson))
             print(f"  {len(geojson['features'])} features -> {geojson_path}")
         elif not geojson_path.exists():

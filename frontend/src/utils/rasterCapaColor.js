@@ -109,7 +109,11 @@ function pixelALngLat(z, x, y, px, py, ancho, alto) {
 // fraccionario de columna/fila. Esto es lo que hace que el color se lea
 // como un degradado continuo entre las ~800 celdas reales y no como un
 // mosaico de cuadros: cada píxel se mezcla entre sus 4 celdas vecinas.
-function muestraGrilla(grid, lon, lat) {
+// Exportada: MapView.jsx la reutiliza para el valor bajo el cursor (la
+// insignia que sigue al mouse) y MapPage.jsx para el valor del punto tocado
+// (el chip nuevo en el panel de coordenadas) — MISMA interpolación que
+// pinta el color, así que lo que se lee siempre coincide con lo que se ve.
+export function muestraGrilla(grid, lon, lat) {
     if (!grid) return null;
     const { ancho, alto, valores, lonMin, latMin, res } = grid;
     const fx = (lon - lonMin) / res - 0.5;

@@ -15,7 +15,10 @@
 import maplibregl from 'maplibre-gl';
 import { registrarSolicitud, registrarResuelto, registrarFallido } from './progresoCarga';
 import { avisarCapaCaida } from './avisoCapaCaida';
-import { doselPM, decodeAltura, SIN_DATO, metrosPorPixel } from './doselSuperficie';
+import {
+    doselPM, decodeAltura, SIN_DATO, metrosPorPixel, teselaDosel, usarDoselLocal,
+} from './doselSuperficie';
+import { onPmtilesLocal } from './relieveProtocol';
 // La superficie procesada SÍ va por la vía compartida (arbolesWorkerPool.js,
 // enrutado estable por tesela) — no directo a doselSuperficie.js, para
 // compartir caché con relieveVegetacion.js y los árboles. `doselPM` de
@@ -23,6 +26,13 @@ import { doselPM, decodeAltura, SIN_DATO, metrosPorPixel } from './doselSuperfic
 // abajo), no la superficie procesada completa, y no tiene el mismo problema
 // de duplicado porque nadie más la pide.
 import { superficieDoselCompartida } from './arbolesWorkerPool';
+
+// El hilo principal también tiene su copia de doselSuperficie.js (la consulta
+// puntual de abajo): se entera de los archivos descargados igual que los
+// workers, para que el chip de altura funcione sin conexión.
+onPmtilesLocal((clave, archivo) => {
+    if (clave === 'estado/dosel' || clave.startsWith('dosel/')) usarDoselLocal(clave, archivo);
+});
 
 // Re-exportados por comodidad: este es el módulo "público" del dosel, quien
 // lo consume no tiene por qué saber que la superficie vive en otro archivo.
@@ -302,8 +312,8 @@ function lngLatATile(lng, lat, z) {
 
 export async function alturaDoselEn(lng, lat) {
     const [x, y] = lngLatATile(lng, lat, ZOOM_CONSULTA);
-    const tile = await doselPM.getZxy(ZOOM_CONSULTA, x, y);
-    if (!tile) return null;
+    const tile = await teselaDosel(ZOOM_CONSULTA, x, y);
+    if (!tile || typeof tile === 'symbol') return null;
 
     const bitmap = await createImageBitmap(new Blob([tile.data]));
     const lienzo = new OffscreenCanvas(bitmap.width, bitmap.height);

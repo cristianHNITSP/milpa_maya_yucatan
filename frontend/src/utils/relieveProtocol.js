@@ -43,15 +43,34 @@ export const fuentePmtilesRemota = (url) => `pmtiles://${url}`;
 // `url: pmtiles://<clave>` en MapView. Debe registrarse ANTES de que
 // MapLibre pida el primer tile con esa key, o cae en el intento de
 // FetchSource (fallará: "31050" no es una URL).
+// Archivos locales registrados, observables. El protocolo `pmtiles://` solo
+// sirve al hilo principal (a MapLibre); los workers de árboles leen el dosel
+// por su cuenta y necesitan enterarse de que hay un archivo descargado (ver
+// `usarDoselLocal` en utils/doselSuperficie.js).
+const archivosLocales = new Map();   // clave -> File
+const oyentesLocales = new Set();
+
+/** Suscribe a altas y bajas de archivos locales. Llama de inmediato con los
+ *  que ya hay. Devuelve la función para darse de baja. */
+export function onPmtilesLocal(cb) {
+    for (const [clave, archivo] of archivosLocales) cb(clave, archivo);
+    oyentesLocales.add(cb);
+    return () => oyentesLocales.delete(cb);
+}
+
 export function registrarPmtilesLocal(clave, bytes) {
     const archivo = new File([bytes], clave);
     const instancia = new PMTiles(new FileSource(archivo));
     protocol.add(instancia);
+    archivosLocales.set(clave, archivo);
+    for (const cb of oyentesLocales) cb(clave, archivo);
     return instancia;
 }
 
 export function quitarPmtilesLocal(clave) {
     protocol.tiles.delete(clave);
+    archivosLocales.delete(clave);
+    for (const cb of oyentesLocales) cb(clave, null);
 }
 
 export const fuentePmtilesLocal = (clave) => `pmtiles://${clave}`;

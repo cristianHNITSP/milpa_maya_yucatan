@@ -14,6 +14,7 @@ Datasets soportados:
 from sqlalchemy import text
 
 from app import db
+from app.data import dias_del_mes
 from app.gis._helpers import FUENTE_IRRADIACION_PREFERIDA
 
 # ── Mapeo de meses ────────────────────────────────────────────────────────────
@@ -143,21 +144,24 @@ def interpolar_evaporacion(lat: float, lon: float, mes: int, n: int = 6) -> floa
 
 def interpolar_precipitacion(lat: float, lon: float, mes: int, n: int = 6) -> float | None:
     """
-    IDW de precipitación mensual (mm) para el mes indicado.
+    IDW de la TASA DIARIA de precipitación (mm/día) para el mes indicado.
+
+    Igual que `interpolar_et0`: la tabla guarda la tasa, no el total del mes.
+    Quien necesite el volumen del mes lo multiplica por `app.data.dias_del_mes`.
     Usa los N municipios más cercanos con datos de precipitación.
     """
     if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
     sql = text("""
-        SELECT precipitacion::float AS valor,
+        SELECT precipitacion_mm_dia::float AS valor,
                ST_Distance(
                    ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
                    m.centroide::geography
                ) AS dist_m
         FROM gis.climatologia_et0_municipio c
         JOIN gis.municipio m ON m.id = c.municipio_id
-        WHERE c.precipitacion IS NOT NULL AND c.mes = :mes
+        WHERE c.precipitacion_mm_dia IS NOT NULL AND c.mes = :mes
         ORDER BY dist_m
         LIMIT :n
     """)
@@ -166,22 +170,25 @@ def interpolar_precipitacion(lat: float, lon: float, mes: int, n: int = 6) -> fl
 
 
 def interpolar_et0(lat: float, lon: float, mes: int, n: int = 6) -> float | None:
-    """
-    IDW de ET0 mensual (mm) para el mes indicado.
-    Usa los N municipios más cercanos con datos de ET0.
+    """IDW de la TASA DIARIA de ET0 (mm/día) para el mes indicado.
+
+    Devolvía el total de un mes de 30 días; ahora devuelve la tasa, que es
+    lo que la tabla guarda desde que se quitó el par ×30/÷30 (ver
+    `gis.models.ClimatologiaET0`). Quien necesite el volumen del mes lo
+    multiplica por `app.data.dias_del_mes`.
     """
     if not (1 <= mes <= 12):
         raise ValueError(f"mes debe ser 1-12, recibido: {mes}")
 
     sql = text("""
-        SELECT valor::float AS valor,
+        SELECT et0_mm_dia::float AS valor,
                ST_Distance(
                    ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
                    m.centroide::geography
                ) AS dist_m
         FROM gis.climatologia_et0_municipio c
         JOIN gis.municipio m ON m.id = c.municipio_id
-        WHERE c.valor IS NOT NULL AND c.mes = :mes
+        WHERE c.et0_mm_dia IS NOT NULL AND c.mes = :mes
         ORDER BY dist_m
         LIMIT :n
     """)
@@ -238,22 +245,36 @@ def clima_punto(lat: float, lon: float, mes: int) -> dict:
             "lon": float,
             "mes": int,
             "nombre_mes": str,
-            "irradiacion_hsp": float | None,   # kWh/m²/día
-            "evaporacion_mm": float | None,     # mm/mes
-            "precipitacion_mm": float | None,   # mm/mes
-            "et0_mm": float | None,             # mm/mes
-            "nivel_freatico_m": float | None,   # metros de profundidad
+            "irradiacion_hsp": float | None,      # kWh/m²/día
+            "evaporacion_mm": float | None,        # mm/mes (cubeta, mes calendario)
+            "precipitacion_mm_dia": float | None,  # mm/día
+            "precipitacion_mm": float | None,      # mm/mes = tasa × días reales
+            "et0_mm_dia": float | None,            # mm/día
+            "et0_mm": float | None,                # mm/mes = tasa × días reales
+            "dias_mes": int,
+            "nivel_freatico_m": float | None,      # metros de profundidad
         }
+
+    ET0 y precipitación se guardan como TASA DIARIA desde que se quitó el par
+    ×30/÷30. Aquí se devuelven las dos formas: la tasa, que es el dato, y el
+    total del mes con los días REALES del calendario —no 30— para quien lo
+    presente en mm/mes. Febrero ya no sale inflado un 7 %.
     """
+    dias = dias_del_mes(mes)
+    et0_dia = interpolar_et0(lat, lon, mes)
+    prec_dia = interpolar_precipitacion(lat, lon, mes)
     return {
         "lat": lat,
         "lon": lon,
         "mes": mes,
         "nombre_mes": NOMBRES_MES.get(mes, ""),
+        "dias_mes": dias,
         "irradiacion_hsp": interpolar_irradiacion(lat, lon, mes),
         "evaporacion_mm": interpolar_evaporacion(lat, lon, mes),
-        "precipitacion_mm": interpolar_precipitacion(lat, lon, mes),
-        "et0_mm": interpolar_et0(lat, lon, mes),
+        "precipitacion_mm_dia": prec_dia,
+        "precipitacion_mm": None if prec_dia is None else round(prec_dia * dias, 2),
+        "et0_mm_dia": et0_dia,
+        "et0_mm": None if et0_dia is None else round(et0_dia * dias, 2),
         "nivel_freatico_m": interpolar_nivel_freatico(lat, lon),
     }
 

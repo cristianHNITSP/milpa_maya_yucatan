@@ -63,7 +63,37 @@ async function pedirTesela(url) {
     return otra.ok ? otra : null;
 }
 
-async function terrariumComoMapbox(z, x, y) {
+// ── Memoria de teselas Terrarium ya re-codificadas ──────────────────────────
+//
+// Re-codificar una tesela NO es barato: descargarla de AWS, decodificar el
+// PNG, recorrer sus 65 536 píxeles uno por uno en JS, y volver a comprimir
+// otro PNG. Y hasta ahora eso se repetía entero cada vez que alguien pedía
+// la MISMA tesela, que en este mapa pasa constantemente por tres motivos
+// distintos que se suman:
+//
+//   1. Hay DOS fuentes `raster-dem` declaradas sobre este mismo protocolo
+//      —'terrain' (elevación) y 'terrain-hillshade' (sombreado)— y MapLibre
+//      las trata como independientes a propósito (ver la nota junto a ellas
+//      en MapView.jsx). O sea: cada tesela se resolvía DOS veces, en paralelo.
+//   2. `relieveVegetacion.js` llama además a `resolverTileElevacion` por su
+//      cuenta para fusionar el dosel sobre la elevación real.
+//   3. Fuera de Yucatán TODO es Terrarium, y ahí es donde más pesa: el DEM
+//      propio del estado son 10x8 teselas a z10, mientras que un escritorio
+//      con la cámara inclinada pide del orden de 140 — la mayoría, mar y
+//      estados vecinos. Sobre el Golfo y el Caribe ese trabajo entero
+//      devuelve elevación 0.
+//
+// Se memoriza la PROMESA, no solo el resultado: las peticiones de los puntos
+// 1 y 2 salen a la vez, así que un caché de resultados llegaría tarde para
+// ellas. Con la promesa, la primera hace el trabajo y las demás se cuelgan
+// de esa misma.
+//
+// Un fallo NO se queda guardado: se borra la entrada para que un problema
+// pasajero de red no condene esa tesela por el resto de la sesión.
+const TOPE_CACHE_TERRARIUM = 128;
+const cacheTerrarium = new Map();
+
+async function terrariumComoMapboxSinCache(z, x, y) {
     const res = await pedirTesela(TERRARIUM_URL(z, x, y));
     if (!res) return null;
     const bitmap = await createImageBitmap(await res.blob());
@@ -79,6 +109,37 @@ async function terrariumComoMapbox(z, x, y) {
     }
     ctx.putImageData(img, 0, 0);
     return (await lienzo.convertToBlob({ type: 'image/png' })).arrayBuffer();
+}
+
+function terrariumComoMapbox(z, x, y) {
+    const clave = `${z}/${x}/${y}`;
+    let promesa = cacheTerrarium.get(clave);
+
+    if (promesa) {
+        // Reinsertar en cada acierto para que el desalojo sea por USO y no por
+        // orden de alta: `Map.set()` sobre una clave que ya existe no la mueve
+        // al final del orden de iteración, así que sin el `delete` previo
+        // `keys().next().value` sería la más ANTIGUA en insertarse, no la menos
+        // usada — y se desalojaría justo la tesela que se está mirando.
+        cacheTerrarium.delete(clave);
+        cacheTerrarium.set(clave, promesa);
+    } else {
+        promesa = terrariumComoMapboxSinCache(z, x, y).catch((err) => {
+            cacheTerrarium.delete(clave);
+            throw err;
+        });
+        cacheTerrarium.set(clave, promesa);
+        if (cacheTerrarium.size > TOPE_CACHE_TERRARIUM) {
+            cacheTerrarium.delete(cacheTerrarium.keys().next().value);
+        }
+    }
+
+    // Una COPIA por consumidor, nunca el búfer guardado: quien recibe estos
+    // bytes puede pasarlos a un worker con lista de transferencia, y eso
+    // DESACOPLA el ArrayBuffer original — dejaría la entrada del caché vacía
+    // y al siguiente que la pidiera con una tesela de cero bytes. Copiar es
+    // un memcpy de ~200 KB frente a repetir descarga + PNG + 65 536 píxeles.
+    return promesa.then((datos) => (datos ? datos.slice(0) : datos));
 }
 
 // Header del PMTiles de Yucatán: sus bounds reales (no un bbox inventado)
@@ -212,3 +273,57 @@ export const ZOOM_DEM = { min: 10, max: 13 };
 
 /** ¿A este zoom existe relieve que consultar? Ver `ZOOM_DEM`. */
 export const hayRelieveEn = (zoom) => zoom >= ZOOM_DEM.min;
+
+// ── Elevación de un punto, SIN el mesh 3D ───────────────────────────────
+//
+// `map.queryTerrainElevation()` (lo que se usaba antes) exige que
+// `map.setTerrain()` esté activo — pregunta a la malla 3D ya construida.
+// El relieve 3D real está desactivado en todas partes ahora (pedido
+// explícito: el hillshade da la impresión de relieve sin inclinar el
+// terreno de verdad), así que esa consulta siempre devolvería null.
+//
+// Esto resuelve la MISMA elevación por otro camino: pide el tile DEM del
+// punto (`resolverTileElevacion`, el híbrido Yucatán/Terrarium de arriba —
+// ni siquiera hace falta que MapLibre lo tenga cargado, es una petición
+// aparte) y decodifica el píxel exacto a mano — mismo formato Terrain-RGB
+// (mapbox) que ya decodifican relieveVegetacion.js/doselSuperficie.js bajo
+// el mismo nombre de función, duplicado aquí por el mismo motivo que el
+// resto de este archivo: nadie importa nada de nadie entre estos módulos.
+//
+// Es ASÍNCRONA (una descarga + decodificación de PNG, no una consulta a
+// una malla ya en memoria) — a diferencia de `queryTerrainElevation`, que
+// era síncrona. Pensada para UN punto a la vez (el readout de coordenadas),
+// no para un bucle de validación en caliente durante un arrastre — ahí la
+// latencia de red sí importaría.
+const BASE_MAPBOX = -10000;
+const INTERVAL_MAPBOX = 0.1;
+const decodeMapbox = (r, g, b) => BASE_MAPBOX + (r * 65536 + g * 256 + b) * INTERVAL_MAPBOX;
+
+export async function elevacionEnPunto(lng, lat, z = ZOOM_DEM.max) {
+    const n = 2 ** z;
+    const x = ((lng + 180) / 360) * n;
+    const latRad = (lat * Math.PI) / 180;
+    const y = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+    const tileX = Math.floor(x);
+    const tileY = Math.floor(y);
+    // 256 = tileSize de la fuente 'terrain' (MapView.jsx). Clamp a 255: un
+    // punto justo en el borde derecho/inferior del tile puede redondear a
+    // 256, un píxel fuera de la imagen.
+    const px = Math.min(255, Math.floor((x - tileX) * 256));
+    const py = Math.min(255, Math.floor((y - tileY) * 256));
+
+    let datos;
+    try {
+        datos = await resolverTileElevacion(z, tileX, tileY);
+    } catch {
+        return null;
+    }
+    if (!datos) return null;
+
+    const bitmap = await createImageBitmap(new Blob([datos]));
+    const lienzo = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = lienzo.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    const { data } = ctx.getImageData(px, py, 1, 1);
+    return decodeMapbox(data[0], data[1], data[2]);
+}

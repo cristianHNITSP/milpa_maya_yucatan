@@ -11,9 +11,10 @@
 // Tienen que salir de la MISMA función o la sombra pintada no coincidiría
 // con las facetas de la geometría, y el efecto se rompe: verías luces y
 // sombras "pegadas" en lugares que no corresponden al relieve real.
-import { PMTiles } from 'pmtiles';
+import { PMTiles, FileSource } from 'pmtiles';
 import { doselUrl } from './relieveConfig';
 import { perf } from './perfLog';
+import { TOPE_CACHE_DOSEL } from './capacidadDispositivo';
 
 // ── Tope de tiempo por tesela ────────────────────────────────────────────
 // Encontrado en vivo con un volcado de logs real: una sola tesela de dosel
@@ -59,6 +60,57 @@ export const decodeAltura = (r, g, b) => BASE + (r * 65536 + g * 256 + b) * INTE
 export const SIN_DATO = 255;
 
 export const doselPM = new PMTiles(doselUrl());
+
+// ── Dosel DESCARGADO: usarlo antes que la red ───────────────────────────
+//
+// Reportado: "usar la base indexada y la caché, y la red cuando haga falta —
+// compatible con la descarga: si está descargado, usar eso". El motor de
+// árboles lee el dosel en los workers con `doselPM`, que es SIEMPRE HTTP. La
+// descarga offline (utils/relieveOffline.js) registraba el archivo solo en el
+// protocolo `pmtiles://` del hilo principal: la capa de color lo usaba, los
+// árboles no — y sin conexión se quedaban sin salir.
+//
+// Cada archivo descargado llega aquí como `File` (a los workers, por mensaje:
+// el clon estructurado de un Blob comparte los bytes, no los copia). Se lee con
+// `FileSource`, que pide rangos con `slice` — un dosel estatal de 216 MB no se
+// carga entero. Se elige el archivo cuyos límites (cabecera PMTiles) contienen
+// la tesela; un municipio descargado sirve para sus teselas y la red para el
+// resto.
+const fuentesLocales = new Map(); // clave -> { pm, cabecera: Promise }
+
+export function usarDoselLocal(clave, archivo) {
+    if (!archivo) { fuentesLocales.delete(clave); return; }
+    const pm = new PMTiles(new FileSource(archivo));
+    fuentesLocales.set(clave, { pm, cabecera: pm.getHeader().catch(() => null) });
+}
+
+/** Tesela cruda de dosel: archivo descargado si lo cubre, red si no. La usan
+ *  la superficie (aquí) y la consulta puntual del hilo principal (dosel.js). */
+export async function teselaDosel(z, x, y) {
+    if (fuentesLocales.size) {
+        const [lngO, latN] = esquinaTileDosel(x + 0.5, y + 0.5, z);
+        for (const { pm, cabecera } of fuentesLocales.values()) {
+            const h = await cabecera;
+            if (h && lngO >= h.minLon && lngO <= h.maxLon && latN >= h.minLat && latN <= h.maxLat) {
+                const t = await pm.getZxy(z, x, y).catch(() => null);
+                if (t) return t;
+            }
+        }
+    }
+    // Sin archivo que la cubra: la red — salvo que no la haya. Esperar el
+    // tiempo límite para cada tesela sin conexión eran diez segundos de
+    // chunk colgado por tesela.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+    return conTope(doselPM.getZxy(z, x, y));
+}
+
+// Esquina geográfica de un punto de tesela (x e y fraccionarios permitidos).
+function esquinaTileDosel(x, y, z) {
+    const n = 2 ** z;
+    const lng = (x / n) * 360 - 180;
+    const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n)));
+    return [lng, (latRad * 180) / Math.PI];
+}
 
 // El dosel real solo llega a este zoom (backend/scripts/dosel_canopy.py) —
 // más cerca reutilizamos EL MISMO tile ancestro (a esa resolución no hay
@@ -249,7 +301,16 @@ const cacheSuperficie = new Map();
 
 export function superficieDosel(z, x, y, tamSalida = 256) {
     const claveCache = `${z}/${x}/${y}/${tamSalida}`;
-    if (cacheSuperficie.has(claveCache)) return cacheSuperficie.get(claveCache);
+    // LRU de verdad: el acierto PROMUEVE la entrada. Sin esto era FIFO, y con
+    // el tope nuevo por bytes (ver TOPE_CACHE_DOSEL en capacidadDispositivo.js,
+    // de 300 a ~50 por worker) se expulsaba justo la tesela que se está
+    // mirando si se había pedido la primera.
+    if (cacheSuperficie.has(claveCache)) {
+        const viva = cacheSuperficie.get(claveCache);
+        cacheSuperficie.delete(claveCache);
+        cacheSuperficie.set(claveCache, viva);
+        return viva;
+    }
     const promesa = _superficieDoselSinCache(z, x, y, tamSalida).then((r) => {
         // `null` cubre DOS casos: "no hay dato de dosel ahí" (definitivo) y
         // "se agotó el tiempo esperando la tesela" (ver TIEMPO_LIMITE_TESELA_MS
@@ -261,9 +322,11 @@ export function superficieDosel(z, x, y, tamSalida = 256) {
         return r;
     });
     cacheSuperficie.set(claveCache, promesa);
-    // Cada entrada son 256×256 floats (~256 KB) — 150 entradas rondan 38 MB,
-    // aceptable frente a lo que ya reserva la capa de árboles (arbolesCapa3d.js).
-    if (cacheSuperficie.size > 150) cacheSuperficie.delete(cacheSuperficie.keys().next().value);
+    // Cada entrada son 256×256 floats (262 KB), y esta caché existe UNA VEZ
+    // POR WORKER: el tope sale del presupuesto de RAM repartido entre workers
+    // (capacidadDispositivo.js). Con el tope viejo de 300 por worker eran
+    // ~550 MB entre todos.
+    if (cacheSuperficie.size > TOPE_CACHE_DOSEL) cacheSuperficie.delete(cacheSuperficie.keys().next().value);
     return promesa;
 }
 
@@ -282,7 +345,7 @@ async function _superficieDoselSinCache(z, x, y, tamSalida) {
         ? tileAncestro(z, x, y, ZOOM_DOSEL_MAX)
         : { z, x, y, factor: 1, subX: 0, subY: 0 };
 
-    const tile = await conTope(doselPM.getZxy(anc.z, anc.x, anc.y));
+    const tile = await teselaDosel(anc.z, anc.x, anc.y);
     if (!tile || tile === TIEMPO_AGOTADO) return null;
     const tPM = performance.now();
     const img = await decodificarPng(tile.data);

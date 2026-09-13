@@ -8,6 +8,8 @@ No usa scipy — implementa IDW vectorizado con numpy puro.
 """
 
 import numpy as np
+
+from app.data import dias_del_mes
 from sqlalchemy import text
 
 from app import db
@@ -204,11 +206,11 @@ def raster_precipitacion(mes: int, res: float = 0.1) -> dict:
     rows = db.session.execute(text("""
         SELECT ST_X(m.centroide::geometry) AS x,
                ST_Y(m.centroide::geometry) AS y,
-               c.precipitacion::float AS val
+               (c.precipitacion_mm_dia * :dias)::float AS val
         FROM gis.climatologia_et0_municipio c
         JOIN gis.municipio m ON m.id = c.municipio_id
-        WHERE c.precipitacion IS NOT NULL AND c.mes = :mes
-    """), {"mes": mes}).fetchall()
+        WHERE c.precipitacion_mm_dia IS NOT NULL AND c.mes = :mes
+    """), {"mes": mes, "dias": dias_del_mes(mes)}).fetchall()
 
     if not rows:
         return {"type": "FeatureCollection", "features": []}
@@ -239,11 +241,11 @@ def raster_et0(mes: int, res: float = 0.1) -> dict:
     rows = db.session.execute(text("""
         SELECT ST_X(m.centroide::geometry) AS x,
                ST_Y(m.centroide::geometry) AS y,
-               c.valor::float AS val
+               (c.et0_mm_dia * :dias)::float AS val
         FROM gis.climatologia_et0_municipio c
         JOIN gis.municipio m ON m.id = c.municipio_id
-        WHERE c.valor IS NOT NULL AND c.mes = :mes
-    """), {"mes": mes}).fetchall()
+        WHERE c.et0_mm_dia IS NOT NULL AND c.mes = :mes
+    """), {"mes": mes, "dias": dias_del_mes(mes)}).fetchall()
 
     if not rows:
         return {"type": "FeatureCollection", "features": []}
