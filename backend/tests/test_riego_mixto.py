@@ -203,7 +203,7 @@ def test_cada_cultivo_divide_por_la_eficiencia_de_su_metodo():
     assert {c["nombre"]: c["eficiencia_riego"] for c in desglose} == {
         "Maíz": 0.75, "Calabaza": 0.90}
 
-    a_mano = sum((c["deficit_mm"] / 1000.0) * (c["area_ha"] * 10_000.0)
+    a_mano = sum((c["deficit_mm_dia"] / 1000.0) * (c["area_ha"] * 10_000.0)
                  / c["eficiencia_riego"] for c in desglose)
     assert demanda == pytest.approx(a_mano, abs=0.01)
 
@@ -220,7 +220,7 @@ def test_promediar_la_eficiencia_daria_menos_agua():
     area = sum(c["area_ha"] for c in desglose)
     eta_promedio = sum(c["area_ha"] * c["eficiencia_riego"]
                        for c in desglose) / area
-    como_antes = sum((c["deficit_mm"] / 1000.0) * (c["area_ha"] * 10_000.0)
+    como_antes = sum((c["deficit_mm_dia"] / 1000.0) * (c["area_ha"] * 10_000.0)
                      for c in desglose) / eta_promedio
 
     assert como_antes < demanda            # subdimensionaba, no sobredimensionaba
@@ -466,13 +466,23 @@ def test_el_marco_de_referencia_cae_dentro_de_su_propio_rango():
 # ─────────────────────────────────────────────────────────────
 
 def _patch_parcela(app, parcela_id, usuario_id, cuerpo):
+    # `previo` se restaura SIEMPRE, no solo si esta función revienta: sin
+    # el try/finally, el flag quedaba en False para el resto de la sesión
+    # de pytest (`app` es de scope='session') y tumbaba el CSRF de
+    # cualquier prueba de OTRO archivo que corriera después — reproducido:
+    # dejaba `get_csrf_token()` de test_usuarios_admin_tipo.py con
+    # KeyError('csrf'). Mismo patrón que test_ejes_separacion.py.
     from flask_jwt_extended import create_access_token
+    previo = app.config.get("JWT_COOKIE_CSRF_PROTECT")
     app.config["JWT_COOKIE_CSRF_PROTECT"] = False
-    token = create_access_token(identity=str(usuario_id),
-                                additional_claims={"nivel": 20})
-    cliente = app.test_client()
-    cliente.set_cookie("access_token_cookie", token, domain="localhost")
-    return cliente.patch(f"/api/gis/parcelas/{parcela_id}", json=cuerpo)
+    try:
+        token = create_access_token(identity=str(usuario_id),
+                                    additional_claims={"nivel": 20})
+        cliente = app.test_client()
+        cliente.set_cookie("access_token_cookie", token, domain="localhost")
+        return cliente.patch(f"/api/gis/parcelas/{parcela_id}", json=cuerpo)
+    finally:
+        app.config["JWT_COOKIE_CSRF_PROTECT"] = previo
 
 
 @pytest.mark.parametrize("cuerpo,porque", [
@@ -508,14 +518,19 @@ def test_el_servidor_rechaza_accesorios_invalidos(app, cuerpo, porque):
 # ─────────────────────────────────────────────────────────────
 
 def _get_dimensionar(app, parcela_id, usuario_id, extra=""):
+    # Ver el comentario de `_patch_parcela`: mismo restore obligatorio.
     from flask_jwt_extended import create_access_token
+    previo = app.config.get("JWT_COOKIE_CSRF_PROTECT")
     app.config["JWT_COOKIE_CSRF_PROTECT"] = False
-    token = create_access_token(identity=str(usuario_id),
-                                additional_claims={"nivel": 20})
-    cliente = app.test_client()
-    cliente.set_cookie("access_token_cookie", token, domain="localhost")
-    return cliente.get(f"/api/calculos/dimensionar?parcela_id={parcela_id}"
-                       f"&municipio_id=59{extra}")
+    try:
+        token = create_access_token(identity=str(usuario_id),
+                                    additional_claims={"nivel": 20})
+        cliente = app.test_client()
+        cliente.set_cookie("access_token_cookie", token, domain="localhost")
+        return cliente.get(f"/api/calculos/dimensionar?parcela_id={parcela_id}"
+                           f"&municipio_id=59{extra}")
+    finally:
+        app.config["JWT_COOKIE_CSRF_PROTECT"] = previo
 
 
 def test_sin_pozo_ni_tuberia_medida_dimensionar_cae_al_respaldo(app):
@@ -779,7 +794,25 @@ def test_guardar_dos_veces_la_misma_parcela_no_duplica_ni_revienta(app):
     from app.calculos.models import ProyectoProducto
     from app import db as _db
 
+    # Ver el comentario de `_patch_parcela`: mismo restore obligatorio, y
+    # aquí con más razón — hay un `pytest.skip()` a mitad que también debe
+    # pasar por el restore antes de saltarse la prueba.
+    previo_csrf = app.config.get("JWT_COOKIE_CSRF_PROTECT")
     app.config["JWT_COOKIE_CSRF_PROTECT"] = False
+    try:
+        _cuerpo_de_test_guardar_dos_veces(app)
+    finally:
+        app.config["JWT_COOKIE_CSRF_PROTECT"] = previo_csrf
+
+
+def _cuerpo_de_test_guardar_dos_veces(app):
+    import json
+    from sqlalchemy import text
+    from flask_jwt_extended import create_access_token
+    from app.parcelas.models import Parcela
+    from app.calculos.models import ProyectoProducto
+    from app import db as _db
+
     with app.app_context():
         parcela = Parcela.query.filter(
             Parcela.deleted_at.is_(None),

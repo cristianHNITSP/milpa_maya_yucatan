@@ -89,20 +89,32 @@ def fraccion_mojada(parcela) -> float | None:
     """Qué parte de la superficie moja el goteo, medida en la parcela.
 
     En goteo no se riega toda la superficie: se moja una banda a lo largo
-    de cada cinta y entre banda y banda el suelo queda seco. La planta
-    solo evapotranspira de lo que se mojó, así que la demanda real es una
-    fracción de la que da el balance de superficie completa.
+    de cada cinta y entre banda y banda el suelo queda seco.
 
     La fracción tiene una definición física, no una convención:
 
         fw = ancho de la banda húmeda / separación entre cintas
 
-    Los dos se miden con una cinta métrica. Por eso se guardan esos dos
-    en la parcela y este número se calcula: un valor tecleado a mano en
-    `fraccion_riego` no dice de dónde salió, y este parámetro es
-    demasiado sensible para eso — es el que reconcilia nuestro modelo con
-    el informe de Valladolid, y ajustarlo a ojo sería hacer que el
-    resultado cuadre en vez de calcularlo.
+    Los dos se miden con una cinta métrica. Por eso se guardan esos dos en
+    la parcela y este número se calcula, en vez de teclearse: un valor a
+    mano no dice de dónde salió, y este parámetro es demasiado sensible
+    para eso.
+
+    ── QUÉ reduce, exactamente ─────────────────────────────────────────
+
+    Reduce la EVAPORACIÓN del suelo, no la transpiración de la planta: la
+    raíz bebe del bulbo húmedo tenga o no mojado el pasillo de al lado.
+    Por eso entra en la CURVA de Kc y solo en la etapa inicial y el
+    desarrollo (FAO-56 ec. 60; ver `engine.factor_mojado_del_dia`), y no
+    multiplicando la demanda de los doce meses como hacía antes.
+
+    Ese "antes" tenía un efecto secundario que conviene decir: era la
+    pieza que hacía que nuestro número se pareciera al del informe de
+    Valladolid. Al ponerla en su sitio, esa coincidencia se pierde. No se
+    recalibra para recuperarla — la diferencia se atribuye a lo que sí es
+    atribuible (la lluvia efectiva y la eficiencia de riego del escenario
+    'estudio', que el informe no divide) o se publica como diferencia.
+    Hacer que el resultado cuadre no es calcularlo.
 
     ── Y cuando todavía NO hay riego que medir ─────────────────────────
 
@@ -119,7 +131,8 @@ def fraccion_mojada(parcela) -> float | None:
            (`cultivo.separacion_cintas_sugerida_m`: una cinta por hilera) y
            el ancho de banda de la textura del suelo declarada
            (`textura_suelo.ancho_mojado_m`).
-        3. nada: reposición sobre la superficie entera, como antes.
+        3. nada: se dimensiona como si se mojara todo, que es lo
+           prudente, y la propuesta lo dice.
 
     `origen_fraccion_mojada` dice cuál de los tres se usó, porque una
     estimación y una medida no valen lo mismo y la propuesta tiene que
@@ -128,28 +141,78 @@ def fraccion_mojada(parcela) -> float | None:
     return _fraccion_mojada_con_origen(parcela)[0]
 
 
+EJE_CINTAS = "entre_cintas"
+EJE_GOTEROS = "entre_goteros"
+
+
+def separacion_con_origen(parcela, eje: str = EJE_CINTAS) -> tuple[float | None, str]:
+    """`(metros, origen)` de la separación pedida, con una sola precedencia.
+
+    Los dos ejes se resuelven igual y por eso comparten función:
+
+        1. medida a mano en la parcela      → 'medida'
+        2. el preset que eligió el agricultor → 'preset'
+        3. lo que sugiere el cultivo dominante (solo el eje de CINTAS: el
+           espaciamiento de goteros es propiedad de la manguera, no de la
+           planta)                          → 'estimada'
+        4. nada                             → 'sin_dato'
+
+    ── Por qué el preset va ANTES que el cultivo ───────────────────────
+
+    Porque el preset lo eligió una persona mirando SU parcela, y la
+    sugerencia del cultivo es un valor de catálogo igual para todo el
+    estado. Una elección explícita no puede perder contra un promedio.
+
+    ── El hueco que esto cierra ────────────────────────────────────────
+
+    La fracción mojada leía `parcela.separacion_cintas_m` a secas y no
+    consultaba el preset, mientras que los metros de cinta a comprar sí
+    lo hacían. O sea que la misma parcela usaba una separación para
+    comprar y otra para calcular el agua. Con 4 de los 7 cultivos sin
+    separación sugerida, esas parcelas perdían el dato entero y su
+    fracción mojada caía a 'sin_dato' —se riega todo— aunque el
+    agricultor hubiera contestado la pregunta.
+    """
+    if eje == EJE_GOTEROS:
+        medida = parcela.separacion_goteros_m
+        preset = getattr(parcela, "gotero_preset", None)
+    else:
+        medida = parcela.separacion_cintas_m
+        preset = getattr(parcela, "separacion_preset", None)
+
+    if medida:
+        return float(medida), "medida"
+    if preset and preset.separacion_m:
+        return float(preset.separacion_m), "preset"
+    if eje == EJE_CINTAS:
+        sugerida = _separacion_sugerida(parcela)
+        if sugerida:
+            return float(sugerida), "estimada"
+    return None, "sin_dato"
+
+
 def _fraccion_mojada_con_origen(parcela) -> tuple[float | None, str]:
     """`(fw, origen)` — 'medida', 'estimada' o 'sin_dato'."""
-    sep = parcela.separacion_cintas_m
-    ancho = parcela.ancho_mojado_m
-    origen = "medida"
+    sep, origen_sep = separacion_con_origen(parcela, EJE_CINTAS)
 
-    if not sep:
-        # Del marco de siembra del cultivo con MÁS superficie: es una cinta
-        # por hilera, y la hilera la fija el cultivo.
-        sep = _separacion_sugerida(parcela)
-        origen = "estimada"
+    ancho = parcela.ancho_mojado_m
+    origen_ancho = "medida"
     if not ancho:
         textura = getattr(parcela, "textura_suelo", None)
         ancho = textura.ancho_mojado_m if textura else None
-        origen = "estimada"
+        origen_ancho = "estimada"
 
-    if not sep or not ancho or float(sep) <= 0:
-        return None, "sin_dato"
-    fw = float(ancho) / float(sep)
-    # Más ancho que la separación significa que las bandas se tocan: se
-    # moja todo, y la fracción es 1.0, no más.
-    return round(min(max(fw, FW_MIN), FW_MAX), 4), origen
+    # El origen del CONJUNTO es el más débil de los dos: una medida
+    # dividida entre una estimación sigue siendo una estimación, y decir
+    # "medida" ahí sería prometer más de lo que hay.
+    origen = "medida" if (origen_sep == "medida" and origen_ancho == "medida") \
+        else "estimada"
+
+    # La fórmula y su recorte viven en `app.data.riego`, una sola vez.
+    # Estaban escritos aquí, en `reparto.py` y en el panel del frontend;
+    # tres copias de un número que escala la demanda de agua.
+    fw = _d.fraccion_mojada(ancho, sep)
+    return (fw, origen) if fw is not None else (None, "sin_dato")
 
 
 def _separacion_sugerida(parcela):
@@ -177,8 +240,12 @@ def _separacion_sugerida(parcela):
         return None
 
 
-def _longitud_conduccion_real(parcela: Parcela) -> tuple[float | None, str | None]:
+def _longitud_conduccion_real(parcela: Parcela, zona=None) -> tuple[float | None, str | None]:
     """Distancia real del equipo al borde de la parcela, en metros.
+
+    `zona` (un `ZonaVista`) mide desde el pozo de ESA zona; `None` (por
+    omisión) sigue siendo la Zona 1 — `parcela.punto_equipo`, sin cambio de
+    comportamiento para quien no pasa zona.
 
     El sistema YA sabe dónde está el equipo (`punto_equipo`, si se marcó
     en el mapa) y el polígono trazado — solo faltaba cruzarlos. Antes
@@ -219,17 +286,67 @@ def _longitud_conduccion_real(parcela: Parcela) -> tuple[float | None, str | Non
     # dibujado (validado al guardarse, ver `_validar_red_conduccion` en
     # gis/routes.py). Recalcularlo aquí daría otro número para el mismo
     # dibujo, y el que manda tiene que ser el que se enseñó.
-    red = parcela.red_conduccion or {}
+    red = (zona.red_conduccion if zona is not None else parcela.red_conduccion) or {}
     if isinstance(red, dict) and red.get("longitud_m"):
         return float(red["longitud_m"]), "marcado"
 
     # Sin red guardada —una parcela de antes de que existiera, o un pozo
     # marcado por API— se cae al cálculo propio del motor, que llega al
     # mismo sitio por su cuenta.
-    metros = longitud_tuberia_en_escuadra(parcela)
+    metros = longitud_tuberia_en_escuadra(parcela, zona=zona)
     if metros is None:
         return None, None
     return metros, "marcado"
+
+
+def _longitud_hidraulica(parcela: Parcela, zona=None) -> tuple[float | None, str | None]:
+    """Los metros que el AGUA recorre, que no son los que se compran.
+
+    Dos números distintos que llevaban un año siendo el mismo:
+
+    | dato                    | de dónde              | para qué  |
+    |-------------------------|-----------------------|-----------|
+    | `longitud_conduccion_m` | el total de la red    | COMPRAR   |
+    | `longitud_hidraulica_m` | el camino más largo   | FRICCIÓN  |
+
+    Cobrarle a la fricción el total de la red suma metros que el agua
+    nunca recorre seguidos, y además los cobra todos a caudal completo.
+    Ver `trazado.camino_hidraulico_mas_largo` para cómo se reconstruye el
+    árbol y por qué no basta con "tronco + una rama".
+
+    Cascada, y en los tres últimos casos el comportamiento es IDÉNTICO al
+    de antes: red con dos o más tramos → el camino; un solo tramo → ese
+    tramo; sin red → el total de siempre; nada → el respaldo fijo.
+    """
+    from app.calculos.trazado import camino_hidraulico_mas_largo
+
+    red = (zona.red_conduccion if zona is not None else parcela.red_conduccion) or {}
+    camino = camino_hidraulico_mas_largo(red) if isinstance(red, dict) else None
+    if camino is None:
+        return _longitud_conduccion_real(parcela, zona=zona)
+
+    # ── Guardas EN PRODUCCIÓN, no solo en las pruebas ───────────────────
+    #
+    # Quedarse corto de fricción es quedarse corto de bomba, así que si la
+    # reconstrucción del árbol da algo incoherente se cae al total de
+    # siempre y se deja dicho. Las dos cotas salen de la definición: el
+    # camino no puede ser menor que el ramal más largo (ese ramal está
+    # dentro de algún camino) ni mayor que la red entera.
+    total = red.get("longitud_m")
+    ramales = red.get("ramales") or []
+    mayor_ramal = max(
+        (r.get("longitud_m") or 0.0) for r in ramales
+    ) if ramales else 0.0
+
+    if total and not (mayor_ramal - 0.5 <= camino <= float(total) + 0.5):
+        logger.warning(
+            "Camino hidráulico incoherente en la parcela %s: %.2f m fuera de "
+            "[%.2f, %.2f]. Se usa el total de la red.",
+            getattr(parcela, "id", "?"), camino, mayor_ramal, float(total),
+        )
+        return _longitud_conduccion_real(parcela, zona=zona)
+
+    return camino, "marcado"
 
 
 def _metodo_de(reparto) -> tuple[str | None, bool]:
@@ -347,11 +464,21 @@ def contexto(parcela: Parcela) -> dict:
     if parcela.criterio_riego == "auxilio" and parcela.fraccion_auxilio:
         auxilio = float(parcela.fraccion_auxilio)
 
-    fraccion = round((mojada if mojada is not None else 1.0) * auxilio, 4)
-    origen_fraccion = "-".join(filter(None, [
-        "geometria" if mojada is not None else None,
-        "auxilio" if auxilio < 1.0 else None,
-    ])) or "reposicion_total"
+    # `fraccion_riego` deja de llevar la MOJADA dentro.
+    #
+    # Era `mojada × auxilio`, y ese producto multiplicaba la demanda los
+    # doce meses. Pero mojar menos superficie reduce la evaporación del
+    # suelo, no la transpiración de la planta: FAO-56 aplica la fracción
+    # mojada a `Kc ini` (ec. 60) y dice que `Kc mid` apenas se ve afectado.
+    # Ahora la mojada viaja aparte y corrige la CURVA
+    # (`engine.factor_mojado_del_dia`); aquí queda solo el manejo, que es
+    # lo que el nombre siempre dijo.
+    fraccion = round(auxilio, 4)
+    # `origen_fraccion` describe ahora SOLO lo que queda en
+    # `fraccion_riego`. La geometría dejó de estar dentro, así que
+    # nombrarla aquí sería decir que participa en un número del que ya
+    # salió; su propio origen viaja aparte en `origen_fraccion_mojada`.
+    origen_fraccion = "auxilio" if auxilio < 1.0 else "reposicion_total"
 
     # Mismo criterio que arriba, no una segunda lectura que se pueda
     # desincronizar: `clave_riego` ya resolvió parcela o cultivos.
@@ -381,14 +508,14 @@ def contexto(parcela: Parcela) -> dict:
     # caso CON cultivo); sin ninguno de los dos, `None` cae al respaldo
     # fijo de siempre (`parametros.separacion_cintas_defecto_m`) en
     # `brain.py`, mismo comportamiento que antes de este preset.
-    if parcela.separacion_cintas_m is not None:
-        separacion_cintas_m = float(parcela.separacion_cintas_m)
-    elif parcela.separacion_preset_id is not None:
-        separacion_cintas_m = (
-            float(parcela.separacion_preset.separacion_m)
-            if parcela.separacion_preset else None)
-    else:
-        separacion_cintas_m = None
+    # Una sola precedencia para los dos ejes, en `separacion_con_origen`.
+    # Antes esto vivía aquí y la fracción mojada resolvía por su cuenta,
+    # con lo que la misma parcela podía comprar cinta con una separación y
+    # calcular el agua con otra.
+    separacion_cintas_m, origen_separacion_cintas = separacion_con_origen(
+        parcela, EJE_CINTAS)
+    separacion_goteros_m, origen_separacion_goteros = separacion_con_origen(
+        parcela, EJE_GOTEROS)
 
     # Medida a mano SIEMPRE manda — el tendido real rara vez es línea
     # recta (rodea un camino, un cerco), así que nunca se sobreescribe con
@@ -397,8 +524,13 @@ def contexto(parcela: Parcela) -> dict:
     if parcela.longitud_tuberia_m is not None:
         longitud_tuberia_m = float(parcela.longitud_tuberia_m)
         origen_longitud_tuberia = "medido"
+        # Una medida a mano es la del tendido que se compró; no dice por
+        # dónde va el agua. Se usa para las dos cosas, como hasta ahora.
+        longitud_hidraulica_m = longitud_tuberia_m
+        origen_longitud_hidraulica = "medido"
     else:
         longitud_tuberia_m, origen_longitud_tuberia = _longitud_conduccion_real(parcela)
+        longitud_hidraulica_m, origen_longitud_hidraulica = _longitud_hidraulica(parcela)
 
     return {
         "lat": lat,
@@ -423,10 +555,18 @@ def contexto(parcela: Parcela) -> dict:
         "origen_fraccion_mojada": origen_mojada,
         "fraccion_auxilio": auxilio,
         "separacion_cintas_m": separacion_cintas_m,
+        "origen_separacion_cintas": origen_separacion_cintas,
+        # El eje de goteros. Todavía no entra en ningún cálculo —el caudal
+        # por metro sigue siendo el supuesto de `data/riego.py`— pero se
+        # captura y se publica ya, para que cuando entre haya con qué.
+        "separacion_goteros_m": separacion_goteros_m,
+        "origen_separacion_goteros": origen_separacion_goteros,
         "ancho_mojado_m": (float(parcela.ancho_mojado_m)
                            if parcela.ancho_mojado_m else None),
         "longitud_tuberia_m": longitud_tuberia_m,
         "origen_longitud_tuberia": origen_longitud_tuberia,
+        "longitud_hidraulica_m": longitud_hidraulica_m,
+        "origen_longitud_hidraulica": origen_longitud_hidraulica,
         "diametro_tuberia_pulg": (float(parcela.diametro_tuberia_pulg)
                                   if parcela.diametro_tuberia_pulg else None),
         # Por orden de qué sabe más del terreno:
@@ -452,6 +592,144 @@ def contexto(parcela: Parcela) -> dict:
             "parcela_id": parcela.id,
             "cultivo_dominante": dominante.clave if dominante else None,
             "criterio_riego": parcela.criterio_riego,
+            # El suelo con su nombre maya y su unidad internacional, para
+            # que el anexo pueda decir de dónde sale la clasificación
+            # (Palma-López y Bautista 2019, con mapa de todo el estado).
+            "suelo": (
+                f"{parcela.textura_suelo.nombre} — "
+                f"{parcela.textura_suelo.nombre_maya} "
+                f"({parcela.textura_suelo.equivalencia_wrb})"
+                if getattr(parcela, "textura_suelo", None)
+                and parcela.textura_suelo.nombre_maya else None),
+            "conduccion": origen_longitud_tuberia or "valores por omisión",
+        },
+    }
+
+
+def contexto_de_zona(parcela: Parcela, zona, reparto_zona: list) -> dict:
+    """Lo mismo que `contexto()`, pero para UNA ZONA (un pozo, una bomba,
+    su tubería) en vez de la parcela entera.
+
+    Lo que es del TERRENO se comparte con las demás zonas, sin recalcular
+    — decisión explícita, confirmada con el usuario: "el suelo es
+    compartido para toda la parcela". Eso es clima, freático, suelo y
+    lat/lng del centroide: exactamente lo que `contexto()` ya resuelve una
+    vez y esta función no repite.
+
+    Lo que es de la BOMBA se resuelve para ESTA zona:
+    `reparto_zona` (ya filtrado, ver `reparto.reparto_por_cultivo(parcela,
+    zona_numero=...)`), el área que riega, el método (el de mayor presión
+    ENTRE SUS PROPIOS cultivos — cada zona puede tener un turno distinto),
+    la fracción mojada (ponderada sobre sus propios cultivos) y la
+    tubería/conducción (desde el pozo de ESTA zona, solo hasta sus propios
+    mecates — `_longitud_conduccion_real(parcela, zona=zona)`).
+
+    `brain.dimensionar_proyecto` no sabe que existen las zonas: se le llama
+    una vez por cada una con el dict que esto devuelve, igual que antes se
+    le llamaba una vez por parcela.
+    """
+    from app.calculos.reparto import fraccion_mojada_ponderada
+
+    dominante_clave = reparto_zona[0].clave if reparto_zona else None
+    dominante_etapas = reparto_zona[0].etapas if reparto_zona else None
+    dominante_siembra = reparto_zona[0].fecha_siembra if reparto_zona else None
+    # Kc ponderado por SUPERFICIE dentro de esta zona — mismo criterio que
+    # `reparto.kc_medio_ponderado`, sin importarlo aparte para no repetir
+    # el filtro de `kc_medio is None`.
+    con_kc = [c for c in reparto_zona if c.kc_medio is not None and c.area_ha > 0]
+    area_kc = sum(c.area_ha for c in con_kc)
+    kc = (sum(c.kc_medio * c.area_ha for c in con_kc) / area_kc) if area_kc else None
+
+    clave_riego, hay_goteo = _metodo_de(reparto_zona)
+
+    mojada = None
+    origen_mojada = "sin_dato"
+    if hay_goteo:
+        mojada = fraccion_mojada_ponderada(
+            reparto_zona,
+            float(parcela.separacion_cintas_m) if parcela.separacion_cintas_m else None,
+            float(parcela.ancho_mojado_m) if parcela.ancho_mojado_m else None,
+        )
+        origen_mojada = "medida" if mojada is not None else "sin_dato"
+        if mojada is None:
+            # Mismo respaldo que `contexto()`: suelo/marco de la PARCELA
+            # (compartido), no de la zona.
+            mojada, origen_mojada = _fraccion_mojada_con_origen(parcela)
+
+    auxilio = 1.0
+    if parcela.criterio_riego == "auxilio" and parcela.fraccion_auxilio:
+        auxilio = float(parcela.fraccion_auxilio)
+    fraccion = round(auxilio, 4)
+    origen_fraccion = "auxilio" if auxilio < 1.0 else "reposicion_total"
+
+    # Lo compartido de la parcela: clima/freático por el centroide, suelo,
+    # separaciones — igual que `contexto()`.
+    lat = lng = None
+    if parcela.centroide is not None:
+        from sqlalchemy import text
+        punto = db.session.execute(
+            text("SELECT ST_Y(centroide::geometry) AS lat, "
+                 "       ST_X(centroide::geometry) AS lon "
+                 "  FROM parcelas.parcela WHERE id = :id"),
+            {"id": parcela.id},
+        ).first()
+        if punto and punto.lat is not None:
+            lat, lng = float(punto.lat), float(punto.lon)
+
+    separacion_cintas_m, origen_separacion_cintas = separacion_con_origen(parcela, EJE_CINTAS)
+    separacion_goteros_m, origen_separacion_goteros = separacion_con_origen(parcela, EJE_GOTEROS)
+
+    # `parcela.longitud_tuberia_m` (medida a mano) NO se hereda aquí a
+    # propósito: con dos pozos sería ambiguo de cuál zona es esa medida.
+    # Cada zona mide la suya, de su propio tendido dibujado o calculado.
+    longitud_tuberia_m, origen_longitud_tuberia = _longitud_conduccion_real(parcela, zona=zona)
+    longitud_hidraulica_m, origen_longitud_hidraulica = _longitud_hidraulica(parcela, zona=zona)
+
+    area_ha = sum(c.area_ha for c in reparto_zona) if reparto_zona else None
+
+    return {
+        "lat": lat,
+        "lng": lng,
+        "area_ha": area_ha,
+        "kc": kc,
+        "tipo_riego": clave_riego,
+        "municipio_id": parcela.municipio_id,
+        "fecha_siembra": dominante_siembra,
+        "etapas_cultivo": dominante_etapas,
+        "reparto": reparto_zona,
+        "fraccion_riego": fraccion,
+        "origen_fraccion_riego": origen_fraccion,
+        "fraccion_mojada": mojada,
+        "origen_fraccion_mojada": origen_mojada,
+        "fraccion_auxilio": auxilio,
+        "separacion_cintas_m": separacion_cintas_m,
+        "origen_separacion_cintas": origen_separacion_cintas,
+        "separacion_goteros_m": separacion_goteros_m,
+        "origen_separacion_goteros": origen_separacion_goteros,
+        "ancho_mojado_m": (float(parcela.ancho_mojado_m)
+                           if parcela.ancho_mojado_m else None),
+        "longitud_tuberia_m": longitud_tuberia_m,
+        "origen_longitud_tuberia": origen_longitud_tuberia,
+        "longitud_hidraulica_m": longitud_hidraulica_m,
+        "origen_longitud_hidraulica": origen_longitud_hidraulica,
+        "diametro_tuberia_pulg": (float(parcela.diametro_tuberia_pulg)
+                                  if parcela.diametro_tuberia_pulg else None),
+        "accesorios": (parcela.accesorios
+                       or accesorios_de_red(zona.red_conduccion)
+                       or (parcela.accesorios_preset.accesorios
+                           if parcela.accesorios_preset else None)
+                       or None),
+        "_origen": {
+            "parcela_id": parcela.id,
+            "zona_numero": zona.numero,
+            "cultivo_dominante": dominante_clave,
+            "criterio_riego": parcela.criterio_riego,
+            "suelo": (
+                f"{parcela.textura_suelo.nombre} — "
+                f"{parcela.textura_suelo.nombre_maya} "
+                f"({parcela.textura_suelo.equivalencia_wrb})"
+                if getattr(parcela, "textura_suelo", None)
+                and parcela.textura_suelo.nombre_maya else None),
             "conduccion": origen_longitud_tuberia or "valores por omisión",
         },
     }
@@ -459,7 +737,8 @@ def contexto(parcela: Parcela) -> dict:
 
 def calcular_escenario(escenario: str, *, municipio_id, lat, lng, kc, area_ha,
                        tipo_riego, fraccion_riego, fecha_siembra, etapas_cultivo,
-                       de_parcela: dict, reparto, parcela_obj=None) -> dict:
+                       de_parcela: dict, reparto, parcela_obj=None,
+                       zona=None) -> dict:
     """`dimensionar_proyecto()` para UN escenario, con el resto de los
     argumentos ya armados — el mismo bloque de kwargs que antes vivía
     escrito DOS VECES en `calculos/routes.py` (una para el escenario
@@ -484,8 +763,16 @@ def calcular_escenario(escenario: str, *, municipio_id, lat, lng, kc, area_ha,
         etapas_cultivo=etapas_cultivo,
         longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
         origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
+        longitud_hidraulica_m=de_parcela.get("longitud_hidraulica_m"),
+        origen_longitud_hidraulica=de_parcela.get("origen_longitud_hidraulica"),
+        fraccion_mojada=de_parcela.get("fraccion_mojada"),
+        origen_fraccion_mojada=de_parcela.get("origen_fraccion_mojada"),
+        suelo=(de_parcela.get("_origen") or {}).get("suelo"),
         diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
         accesorios=de_parcela.get("accesorios"),
         separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
         reparto=reparto, parcela_obj=parcela_obj,
+        # Solo para el TRAZADO: que el dibujo salga de esta zona y no de la
+        # parcela entera. Ver `dimensionar_proyecto(zona=...)`.
+        zona=zona,
     )

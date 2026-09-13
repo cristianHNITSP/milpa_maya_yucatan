@@ -268,7 +268,8 @@ export async function dimensionarParcela(parcela) {
  * 'neutro' en sí SIEMPRE se calcula y persiste, se pida o no aquí — esto
  * solo decide para cuáles se genera PDF. */
 export function guardarProyecto(
-    parcelaId, resultado, nombreProyecto, generarReportes, { soloDocumento = false } = {},
+    parcelaId, resultado, nombreProyecto, generarReportes,
+    { soloDocumento = false, detalleTecnico = false, separarPorZona = false } = {},
 ) {
     const body = { parcela_id: parcelaId, resultado };
     if (nombreProyecto) body.nombre_proyecto = nombreProyecto;
@@ -278,6 +279,16 @@ export function guardarProyecto(
     // Con esta bandera pide lo primero: se calcula y se genera el
     // documento, y no le queda un proyecto en ninguna lista suya.
     if (soloDocumento) body.solo_documento = true;
+    // El checkbox "Incluir el detalle del cálculo" de MecateDetalleModal.jsx
+    // — sin esto, `guardar_proyecto` en el backend siempre pedía el PDF
+    // tipo "propuesta" (sin el anexo de fórmulas), sin importar lo que
+    // dijera el usuario en el modal.
+    if (detalleTecnico) body.detalle_tecnico = true;
+    // "Separar por zona" — el documento combinado (todas las zonas juntas)
+    // ya sale por defecto en una parcela con varios pozos; esta bandera
+    // PIDE ADEMÁS un PDF por cada zona. Sin efecto en una parcela de una
+    // sola zona (el backend la ignora ahí).
+    if (separarPorZona) body.separar_por_zona = true;
     return apiFetch('/api/calculos/proyectos/guardar', {
         method: 'POST',
         body: JSON.stringify(body),
@@ -289,7 +300,7 @@ export function guardarProyecto(
  * pages/data/mecates.data.js, mismos nombres de campo — se adapta el dato
  * que llega, no esas pantallas). */
 export function resultadoAPropuesta(resultado) {
-    const { ingenieria, propuesta, hidraulica, comparacion, supuestos } = resultado;
+    const { ingenieria, propuesta, hidraulica, comparacion, supuestos, agronomia } = resultado;
     const requisitos = propuesta?.requisitos ?? {};
     const costo = propuesta?.costo_estimado ?? null;
     // El mismo costo a precio NORMAL, no al de la tienda más barata de cada
@@ -328,6 +339,21 @@ export function resultadoAPropuesta(resultado) {
         // 'medido' (lo capturaste a mano) o 'respaldo' (ninguno de los
         // dos, se usó el valor fijo de siempre).
         origenLongitudConduccion: hidraulica?.origen_longitud_conduccion ?? null,
+        // Qué parte de la superficie moja el goteo, y si eso se MIDIÓ o se
+        // estimó del tipo de suelo. El backend lo calculaba desde hace
+        // tiempo y no lo publicaba nadie: es el dato que más mueve el agua
+        // y el único cuyo origen no llegaba a ninguna pantalla.
+        // Cuánto se puede creer el número de agua, derivado del origen de
+        // lo que entró en él. NO corrige nada: va al lado. Ver
+        // backend/app/calculos/incertidumbre.py.
+        bandaDemanda: agronomia?.banda_demanda ?? null,
+        // El cálculo paso a paso. Viene ARMADO del backend
+        // (app/calculos/memoria.py), el mismo módulo que alimenta el anexo
+        // del PDF: si esta pantalla lo reconstruyera, el papel y la app
+        // acabarían diciendo cosas distintas del mismo cálculo.
+        memoria: resultado?.memoria ?? null,
+        fraccionMojada: supuestos?.fraccion_mojada ?? null,
+        origenFraccionMojada: supuestos?.origen_fraccion_mojada ?? null,
         // La MEDIANA del sistema completo, con su rango y el desglose por
         // categoría. Ver backend/app/calculos/estimacion.py para por qué no
         // es un promedio.
@@ -501,7 +527,11 @@ export function resumenClimaticoDe(resultado) {
     const desglose = resultado?.agronomia?.desglose_mensual ?? [];
     if (!desglose.length) return { hsp: null, precipitacionMm: null };
     const hsp = desglose.reduce((s, r) => s + (r.hsp ?? 0), 0) / desglose.length;
-    const precipitacionMm = desglose.reduce((s, r) => s + (r.precipitacion_mm ?? 0), 0) / desglose.length;
+    // `precipitacion_mm_mes` y no la tasa diaria: esto se enseña como
+    // "llueve tanto al mes". El motor razona en mm/día desde que la
+    // climatología guarda tasas (ver gis.models.ClimatologiaET0), y manda
+    // las dos cifras en el desglose justamente para no tener que elegir.
+    const precipitacionMm = desglose.reduce((s, r) => s + (r.precipitacion_mm_mes ?? 0), 0) / desglose.length;
     return { hsp: Math.round(hsp * 10) / 10, precipitacionMm: Math.round(precipitacionMm) };
 }
 

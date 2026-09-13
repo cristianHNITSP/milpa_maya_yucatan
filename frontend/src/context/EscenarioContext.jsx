@@ -32,8 +32,20 @@ export const EscenarioProvider = ({ children }) => {
     // ya cae a mostrar la clave cruda (`ETIQUETA_ESCENARIO[clave] ??
     // clave`, ver utils/escenarios.js), así que no hace falta bloquearla
     // aquí también.
+    // `null` significa "vuelve al de por omisión", no "no hagas nada". Antes
+    // era un no-op silencioso, y sus dos llamadores creían lo contrario:
+    // `MecateDetalleModal` hace `setEscenario(null)` al calcular para dejar
+    // de mirar un escenario que puede no existir en el cálculo nuevo, y eso
+    // nunca ocurría. Como esto se guarda en `localStorage`, el escenario
+    // elegido una vez quedaba pegado en toda la app y entre recargas: si el
+    // proyecto no lo tenía guardado, la pantalla avisaba de que había que
+    // "recalcular pidiéndolo" y no había forma de volver atrás.
     const setEscenario = useCallback((nuevo) => {
-        if (!nuevo) return;
+        if (!nuevo) {
+            localStorage.removeItem(STORAGE_KEY);
+            setEscenarioState(ESCENARIO_POR_DEFECTO);
+            return;
+        }
         localStorage.setItem(STORAGE_KEY, nuevo);
         setEscenarioState(nuevo);
     }, []);

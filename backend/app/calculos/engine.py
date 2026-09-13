@@ -28,20 +28,34 @@ _FACTOR_CONVERSION_KWH: float = _d.FACTOR_CONVERSION_KWH
 
 
 class ResultadoAgronomico(NamedTuple):
-    """Contenedor para balance hídrico mensual.
+    """Balance hídrico de un mes, en TASAS DIARIAS más su volumen.
 
-    `et0_mm` y `etc_mm` son del MES, no del día. Se dice porque la columna
-    donde se guardaba se llama `eto_mm_dia`, y ahí acabó un valor mensual
-    presentado como diario: el documento enseñaba «ET0 171.25 mm/d», que
-    serían más de cinco metros de agua al mes.
+    Los campos que terminan en `_dia` son tasas; `demanda_m3_mes` es el
+    volumen de ESE mes, con sus días de calendario de verdad (28, 30 o 31),
+    no de un mes de 30 supuesto.
+
+    La distinción no es pedante: la columna donde esto se guardaba se
+    llamaba `eto_mm_dia` y contenía un valor mensual, y el documento acabó
+    enseñando «ET0 171.25 mm/d» — más de cinco metros de agua al mes. Desde
+    entonces la regla es que el nombre diga la unidad, y por eso aquí no hay
+    ningún `et0_mm` a secas que pueda significar las dos cosas.
+
+    Lo que dimensiona el sistema son las TASAS: la bomba tiene que poder con
+    el día que más pide, no con el mes que más acumula. El volumen mensual
+    es para el documento y para el balance anual.
     """
     mes: int
-    et0_mm: float
+    et0_mm_dia: float
     kc_mes: float
-    etc_mm: float
-    precipitacion_mm: float
-    deficit_mm: float
-    demanda_m3: float
+    etc_mm_dia: float
+    precipitacion_mm_dia: float
+    # La lluvia del mes, con sus días de calendario. Se guarda junto a la
+    # tasa porque la pantalla la enseña en mm/mes ("llueve tanto en abril")
+    # y el motor razona en mm/día: las dos son ciertas y hacen falta.
+    precipitacion_mm_mes: float
+    deficit_mm_dia: float
+    demanda_m3_dia: float
+    demanda_m3_mes: float
     hsp: float
     potencia_hidraulica_w: float = 0.0
     potencia_fv_kwp: float = 0.0
@@ -60,6 +74,66 @@ class ResultadoAgronomico(NamedTuple):
 # Funciones Puras
 # ─────────────────────────────────────────────────────────────
 
+def factor_mojado_del_dia(
+    dias_desde_siembra: int,
+    fraccion_mojada: float,
+    dias_inicial: int,
+    dias_desarrollo: int,
+) -> float:
+    """Cuánto reduce el riego localizado la demanda, EN ESTE DÍA del ciclo.
+
+        etapa inicial   fw          (FAO-56 ec. 60: `Kc ini = fw · Kc ini`)
+        desarrollo      fw → 1.0, interpolado igual que el propio Kc
+        media y final   1.0
+
+    ── Por qué no se aplica los doce meses ─────────────────────────────
+
+    Mojar menos superficie reduce la EVAPORACIÓN del suelo, no la
+    transpiración de la planta: la raíz bebe del bulbo húmedo tenga o no
+    tenga mojado el pasillo de al lado. FAO-56 lo dice de dos formas:
+
+      · la ec. 60 aplica `fw` a `Kc ini`, la etapa en que el suelo está
+        desnudo y casi todo lo que se va es evaporación;
+      · y el texto añade que «Kc mid is less affected by wetting frequency
+        than is Kc ini».
+
+    El motor multiplicaba TODA la demanda por `fw` los doce meses. En
+    etapa media, con el dosel cerrado, eso recortaba la transpiración
+    —hasta un 44 % en maíz sobre suelo arenoso— y ese recorte no abarata
+    el sistema: deja el cultivo sin agua justo en el mes que lo
+    dimensiona. Un sobrecosto se discute; una bomba que no alcanza en
+    mayo, no.
+
+    El tramo de desarrollo usa la MISMA interpolación que `kc_del_dia`
+    aplica entre `kc_inicial` y `kc_medio`. No es un parámetro nuevo: sin
+    él habría un escalón de 0.56 a 1.00 en un solo día, y la corrección
+    viaja pegada a la curva que ya existe.
+
+    ── La cota, comprobada contra fuente externa ───────────────────────
+
+    Los factores publicados para riego localizado —Keller & Karmeli
+    `Kr = GC/0.85`, Decroix `Kr = 0.1 + GC`— van todos POR ENCIMA del
+    valor lineal. Aquí no se adoptan (están indexados por cobertura del
+    suelo, que este modelo no guarda) pero sirven de cota inferior en
+    `tests/test_fw_fao56.py`: cualquier factor nuestro tiene que quedar
+    por encima de los suyos.
+    """
+    if fraccion_mojada is None or fraccion_mojada >= 1.0:
+        return 1.0
+    if dias_desde_siembra < 0:
+        return 1.0
+
+    fin_inicial = dias_inicial
+    fin_desarrollo = fin_inicial + dias_desarrollo
+
+    if dias_desde_siembra < fin_inicial:
+        return fraccion_mojada
+    if dias_desde_siembra < fin_desarrollo and dias_desarrollo > 0:
+        avance = (dias_desde_siembra - fin_inicial) / dias_desarrollo
+        return fraccion_mojada + (1.0 - fraccion_mojada) * avance
+    return 1.0
+
+
 def kc_del_dia(
     dias_desde_siembra: int,
     kc_inicial: float,
@@ -69,6 +143,7 @@ def kc_del_dia(
     dias_desarrollo: int,
     dias_media: int,
     dias_final: int,
+    fraccion_mojada: float | None = None,
 ) -> float:
     """Coeficiente de cultivo en un día del ciclo — curva de FAO-56.
 
@@ -81,6 +156,11 @@ def kc_del_dia(
     Devolver 0 fuera del ciclo NO es un detalle: aplicar kc_medio los doce
     meses, que es lo que se hacía, pone al maíz transpirando a pleno
     desarrollo en enero, cuando la milpa se siembra con las lluvias.
+
+    `fraccion_mojada` corrige la curva por riego localizado, y solo donde
+    FAO-56 dice que se corrige — ver `factor_mojado_del_dia`. Sin ella
+    (aspersión, o goteo sin geometría declarada) la curva es la de
+    siempre.
     """
     if dias_desde_siembra < 0:
         return 0.0
@@ -91,16 +171,20 @@ def kc_del_dia(
     fin_ciclo = fin_media + dias_final
 
     if dias_desde_siembra < fin_inicial:
-        return kc_inicial
-    if dias_desde_siembra < fin_desarrollo:
+        kc = kc_inicial
+    elif dias_desde_siembra < fin_desarrollo:
         avance = (dias_desde_siembra - fin_inicial) / dias_desarrollo
-        return kc_inicial + (kc_medio - kc_inicial) * avance
-    if dias_desde_siembra < fin_media:
-        return kc_medio
-    if dias_desde_siembra < fin_ciclo:
+        kc = kc_inicial + (kc_medio - kc_inicial) * avance
+    elif dias_desde_siembra < fin_media:
+        kc = kc_medio
+    elif dias_desde_siembra < fin_ciclo:
         avance = (dias_desde_siembra - fin_media) / dias_final
-        return kc_medio + (kc_final - kc_medio) * avance
-    return 0.0
+        kc = kc_medio + (kc_final - kc_medio) * avance
+    else:
+        return 0.0
+
+    return kc * factor_mojado_del_dia(
+        dias_desde_siembra, fraccion_mojada, dias_inicial, dias_desarrollo)
 
 
 def kc_del_mes(
@@ -108,6 +192,7 @@ def kc_del_mes(
     fecha_siembra,
     etapas: dict,
     anio: int | None = None,
+    fraccion_mojada: float | None = None,
 ) -> float:
     """Kc medio del mes: el promedio de los Kc diarios.
 
@@ -130,20 +215,30 @@ def kc_del_mes(
             etapas["kc_inicial"], etapas["kc_medio"], etapas["kc_final"],
             etapas["dias_inicial"], etapas["dias_desarrollo"],
             etapas["dias_media"], etapas["dias_final"],
+            fraccion_mojada=fraccion_mojada,
         )
     return round(suma / dias_del_mes, 4)
 
 
 def calcular_deficit_hidrico(
-    et0_mm: float,
+    et0_mm_dia: float,
     kc: float,
-    precipitacion_mm: float,
+    precipitacion_mm_dia: float,
     area_ha: float,
     eficiencia_riego: float,
     lluvia_efectiva: float,
     fraccion_riego: float = 1.0,
 ) -> tuple[float, float, float]:
-    """Balance hídrico del mes. `deficit_mm = max(0, ETc − Pe)`.
+    """Balance hídrico de un día del mes. `deficit = max(0, ETc − Pe)`.
+
+    Todo en TASAS: entran mm/día y sale m³/día. Antes entraban totales de un
+    mes de 30 días y salía un volumen mensual que quien llamaba volvía a
+    dividir entre 30. Se cancelaba, pero obligaba a mantener el mismo 30 en
+    dos archivos distintos — ver `gis.models.ClimatologiaET0`.
+
+    El cambio es NEUTRO por construcción, porque el clamp escala:
+
+        max(0, ETc·d − Pe·d) = d · max(0, ETc − Pe)
 
     `eficiencia_riego` y `lluvia_efectiva` son OBLIGATORIOS a propósito.
     Los dos tenían valor por defecto —0.85 y un 0.50 escrito dentro— y ese
@@ -154,19 +249,23 @@ def calcular_deficit_hidrico(
     `fraccion_riego` es el criterio: 1.0 repone todo el déficit,
     valores menores son riego de auxilio (ver Parcela.criterio_riego).
     """
-    etc_mm = et0_mm * kc
-    pe_mm = precipitacion_mm * lluvia_efectiva
-    deficit_mm = max(0.0, etc_mm - pe_mm) * fraccion_riego
+    etc_mm_dia = et0_mm_dia * kc
+    pe_mm_dia = precipitacion_mm_dia * lluvia_efectiva
+    deficit_mm_dia = max(0.0, etc_mm_dia - pe_mm_dia) * fraccion_riego
 
     area_m2 = area_ha * 10_000.0
-    demanda_m3 = (deficit_mm / 1_000.0) * area_m2 / eficiencia_riego
+    demanda_m3_dia = (deficit_mm_dia / 1_000.0) * area_m2 / eficiencia_riego
 
-    return round(etc_mm, 2), round(deficit_mm, 2), round(demanda_m3, 2)
+    # Tres decimales y no dos: una tasa diaria es treinta veces menor que el
+    # total mensual que aquí se devolvía antes, así que redondear a dos
+    # perdería precisión que sí importa al multiplicar de vuelta.
+    return (round(etc_mm_dia, 3), round(deficit_mm_dia, 3),
+            round(demanda_m3_dia, 3))
 
 
 def balance_por_cultivo(
-    et0_mm: float,
-    precipitacion_mm: float,
+    et0_mm_dia: float,
+    precipitacion_mm_dia: float,
     mes: int,
     reparto: list,
     *,
@@ -176,6 +275,7 @@ def balance_por_cultivo(
     fecha_siembra_defecto=None,
     eficiencia_por_metodo: dict | None = None,
     metodo_defecto: str | None = None,
+    fraccion_mojada_defecto: float | None = None,
 ) -> tuple[float, float, float, list[dict]]:
     """Balance del mes con VARIOS cultivos, cada uno con su Kc y su área.
 
@@ -201,7 +301,7 @@ def balance_por_cultivo(
 
     `etc_mm` y `deficit_mm` son medias ponderadas por área, para que el
     desglose mensual siga estando en milímetros interpretables. El que
-    manda es `demanda_m3`, que es una SUMA y no un promedio.
+    manda es `demanda_m3_dia`, que es una SUMA y no un promedio.
 
     Se acumula sin redondear y se redondea una sola vez al final: sumar N
     valores ya redondeados mete una deriva que rompería la paridad exacta
@@ -230,14 +330,14 @@ def balance_por_cultivo(
     `{clave: aprovechamiento}`; sin él se usa `eficiencia_riego` para
     todos, que es el camino de una sola técnica y no cambia en nada.
     """
-    pe_mm = precipitacion_mm * lluvia_efectiva
+    pe_mm_dia = precipitacion_mm_dia * lluvia_efectiva
     superficie_ha = sum(c.area_ha for c in reparto)
     if superficie_ha <= 0:
         return 0.0, 0.0, 0.0, []
 
     etc_pesado = 0.0
     deficit_pesado = 0.0
-    demanda_m3 = 0.0
+    demanda_m3_dia = 0.0
     desglose: list[dict] = []
 
     for c in reparto:
@@ -249,10 +349,31 @@ def balance_por_cultivo(
             c.etapas.get(k) for k in
             ("dias_inicial", "dias_desarrollo", "dias_media", "dias_final")
         )
-        kc_i = kc_del_mes(mes, siembra, c.etapas) if usa_curva else c.kc_medio
+        # La fracción mojada de ESTE cultivo, resuelta aquí y no antes.
+        #
+        # Ponderarla por superficie y meter una sola al Kc repetiría el
+        # error que esta función existe para evitar: la curva de Kc no es
+        # lineal y cada cultivo tiene su propia fenología, así que un
+        # promedio de fracciones aplicado a un promedio de curvas no es lo
+        # mismo que la suma de cada cultivo con la suya.
+        # `getattr` y no acceso directo: el reparto lo construyen también
+        # las pruebas y los llamadores que no vienen de una parcela real,
+        # y la geometría del goteo es una AFINACIÓN — no puede exigirse a
+        # todo el que quiera un balance por cultivo.
+        fw_i = _d.fraccion_mojada(getattr(c, "ancho_mojado_m", None),
+                                  getattr(c, "separacion_cintas_m", None))
+        if fw_i is None:
+            fw_i = fraccion_mojada_defecto
 
-        etc_i = et0_mm * kc_i
-        deficit_i = max(0.0, etc_i - pe_mm) * fraccion_riego
+        # Sin fenología no hay dónde aplicarla: `kc_medio` REPRESENTA la
+        # etapa media, que es justo donde FAO-56 dice que la fracción
+        # mojada ya no corrige. Se deja sin corregir, que además es lo
+        # prudente (dimensiona hacia arriba).
+        kc_i = (kc_del_mes(mes, siembra, c.etapas, fraccion_mojada=fw_i)
+                if usa_curva else c.kc_medio)
+
+        etc_i = et0_mm_dia * kc_i
+        deficit_i = max(0.0, etc_i - pe_mm_dia) * fraccion_riego
 
         # La eficiencia de SU método, no la media de la parcela. Ver el
         # bloque de la desigualdad recíproca en el docstring.
@@ -264,7 +385,7 @@ def balance_por_cultivo(
 
         etc_pesado += etc_i * c.area_ha
         deficit_pesado += deficit_i * c.area_ha
-        demanda_m3 += demanda_i
+        demanda_m3_dia += demanda_i
 
         desglose.append({
             "cultivo_id": c.cultivo_id,
@@ -272,20 +393,24 @@ def balance_por_cultivo(
             "area_ha": round(c.area_ha, 4),
             "kc": round(kc_i, 4),
             "origen_kc": "curva" if usa_curva else "kc_medio",
-            "etc_mm": round(etc_i, 2),
-            "deficit_mm": round(deficit_i, 2),
-            "demanda_m3": round(demanda_i, 2),
+            # Qué fracción mojada entró en la curva de ESTE cultivo, y si
+            # llegó a entrar: sin fenología no hay etapa inicial que
+            # corregir. Ver `factor_mojado_del_dia`.
+            "fraccion_mojada": fw_i if usa_curva else None,
+            "etc_mm_dia": round(etc_i, 3),
+            "deficit_mm_dia": round(deficit_i, 3),
+            "demanda_m3_dia": round(demanda_i, 3),
             # Con qué se riega y qué aprovecha. Va en el desglose para que
             # el agua de cada cultivo se pueda comprobar a mano: sin la
-            # eficiencia, `demanda_m3` no se puede reproducir desde
+            # eficiencia, `demanda_m3_dia` no se puede reproducir desde
             # `deficit_mm` y `area_ha`.
             "metodo_riego": metodo_i,
             "eficiencia_riego": round(eta_i, 4),
         })
 
-    return (round(etc_pesado / superficie_ha, 2),
-            round(deficit_pesado / superficie_ha, 2),
-            round(demanda_m3, 2),
+    return (round(etc_pesado / superficie_ha, 3),
+            round(deficit_pesado / superficie_ha, 3),
+            round(demanda_m3_dia, 3),
             desglose)
 
 # Conducción por omisión, para quien no sepa qué manguera tiene. Son los
@@ -411,22 +536,26 @@ def calcular_cdt(
 
 
 def calcular_potencia_bombeo(
-    demanda_m3_mes: float,
+    demanda_m3_dia: float,
     cdt_m: float,
     hsp: float,
     eta_bomba: float,
     eta_transporte: float,
     eta_panel: float,
-    dias_mes: int = _d.DIAS_MES,
 ) -> tuple[float, float]:
-    """Potencia hidráulica (W) y fotovoltaica (kWp) del mes.
+    """Potencia hidráulica (W) y fotovoltaica (kWp) del día que más pide.
+
+    Recibe el volumen DIARIO. Antes recibía el del mes y un `dias_mes` con
+    el que volvía a dividir; ese parámetro era la otra mitad del par que la
+    ingesta multiplicaba, y se ha quitado de raíz — ver
+    `gis.models.ClimatologiaET0`. Quien llama ya tiene la tasa.
 
     Las tres eficiencias entran como argumento; ver la cabecera del módulo.
     """
-    if hsp <= 0 or dias_mes <= 0:
+    if hsp <= 0:
         return 0.0, 0.0
 
-    vol_diario_m3 = demanda_m3_mes / dias_mes
+    vol_diario_m3 = demanda_m3_dia
 
     # Eh (kWh) = (V * CDT) / (3.6e6/(ρ·g) * η_bomba * η_transporte)
     eh_kwh = (vol_diario_m3 * cdt_m) / (

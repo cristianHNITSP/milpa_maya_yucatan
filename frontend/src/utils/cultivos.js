@@ -26,25 +26,48 @@ import { obtenerCatalogos, onCambioCatalogos } from './catalogos';
 /** Marca de "este mecate no se siembra". No es un cultivo: no consume agua. */
 export const SIN_USAR = '__sin_usar__';
 
-// ── Dos colores, no uno ─────────────────────────────────────────────────────
+// ── Dos grises, no uno (y ninguno rojo) ──────────────────────────────────────
 //
 // Empezaron siendo el mismo gris, y eso escondía dos cosas distintas:
 //
 //   · SIN USAR es una DECISIÓN: el agricultor dijo "aquí no siembro". Ese
 //     mecate no consume agua, no lleva cinta y no entra en el presupuesto, y
-//     como esa decisión cambia el dimensionamiento hay que verla de lejos.
-//     Rojo intenso: no es una advertencia de error, es "aquí no va nada" —
-//     el mismo lenguaje que un tachado.
+//     como esa decisión cambia el dimensionamiento hay que poder verla de
+//     lejos. Antes iba en rojo intenso con una equis — pero eso es el
+//     lenguaje de "error"/"prohibido", no el de "aquí no va nada" que se
+//     quería decir. Reportado tal cual: se veía "muy roja para indicar que
+//     algo está deshabilitado", pidiendo una rejilla apagada en vez de una
+//     alarma. Ahora es un gris NEUTRO más oscuro que el de "desconocido" —
+//     se distingue de lejos sin leerse como un fallo.
 //
 //   · DESCONOCIDO es falta de DATOS: un cultivo que la celda referencia y el
-//     catálogo no tiene (borrado, o todavía sin cargar). Ahí el gris es lo
-//     honesto, porque no se sabe.
+//     catálogo no tiene (borrado, o todavía sin cargar). Gris más claro: ahí
+//     lo honesto es "no se sabe", ni siquiera es una decisión tomada.
 //
 // Pintarlos igual hacía que un catálogo a medio cargar tiñera la parcela
-// entera de "sin usar" sin dar ningún error — y ahora, con el rojo, ese
-// mismo fallo se leería como que el agricultor decidió no sembrar nada.
-export const COLOR_SIN_USAR = '#c62828';
+// entera de "sin usar" sin dar ningún error — y con los dos como grises
+// DISTINTOS (no un rojo y un gris) ese mismo fallo sigue sin poder
+// confundirse con una decisión real del agricultor.
+export const COLOR_SIN_USAR = '#5c6660';
 export const COLOR_CULTIVO_DESCONOCIDO = '#8b8f8a';
+
+// Zonas de riego: un mecate que NO pertenece a la zona que se está mirando
+// (en "Ver detalles" o en el paso 4 del asistente, arrastrando otro pozo)
+// se lee "relajado" — el color de su cultivo se funde hacia un gris
+// neutro, en vez de perderse o seguir pintado igual que el de la zona
+// activa. Compartido entre MecateDetalleModal.jsx y CuadriculaPozo.jsx.
+const ZONA_INACTIVA_GRIS = [158, 158, 158];
+export function colorZonaInactiva(hex, factor = 0.65) {
+    const n = parseInt((hex || '').replace('#', ''), 16);
+    if (Number.isNaN(n)) return hex;
+    const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    const mezcla = (c, gris) => Math.round(c + (gris - c) * factor);
+    return `#${[
+        mezcla(r, ZONA_INACTIVA_GRIS[0]),
+        mezcla(g, ZONA_INACTIVA_GRIS[1]),
+        mezcla(b, ZONA_INACTIVA_GRIS[2]),
+    ].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
 
 /** Cultivos del catálogo (vacío hasta que `cargarCatalogos()` resuelve). */
 export const obtenerCultivos = () => obtenerCatalogos().cultivos;

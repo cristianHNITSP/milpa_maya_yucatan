@@ -33,6 +33,7 @@ import {
     resizeOutline,
     trashOutline,
     calculatorOutline,
+    navigateOutline,
 } from 'ionicons/icons';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
 import useFirmaVista from '../hooks/useFirmaVista';
@@ -43,8 +44,8 @@ import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
 import { puedeDimensionar } from '../utils/dimensionamiento';
 import {
-    pedirModoEdicion, pedirModoRedimensionar, borrarParcelaTrazada, restaurarParcelaTrazada,
-    recargarParcelasTrazadas,
+    pedirModoEdicion, pedirModoRedimensionar, pedirModoPozo, borrarParcelaTrazada,
+    restaurarParcelaTrazada, recargarParcelasTrazadas,
 } from '../utils/parcelasGuardadas';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { vistaDeProyecto } from '../utils/parcelasGuardadas';
@@ -162,7 +163,16 @@ const MecateCard = ({
     // (el trazo ya existe, no hay nada que dibujar — ver MapPage.jsx).
     const irAEditar = () => {
         pedirModoEdicion(parcela);
-        router.push('/map', 'root', 'replace');
+        // 'forward' (no 'root'/'replace'): con esa tripleta el StackManager
+        // de Ionic fuerza duration:0 y el outlet nunca cambia la página
+        // visible (aunque la pestaña sí se enciende, porque MainTabs la
+        // calcula aparte con useLocation()) — así `useIonViewWillEnter` de
+        // MapPage nunca dispara y la bandera de edición se queda puesta
+        // hasta que el usuario cambia de pestaña a mano. Reportado tal
+        // cual: "se queda trabado en Mis Parcelas... debo refrescar".
+        // 'forward' es el mismo patrón que SÍ funciona en toda la app
+        // (MapPage.jsx, MiResumenPage.jsx, NotificacionesModal.jsx).
+        router.push('/map', 'forward');
     };
 
     // ── Las tres acciones piden confirmación ────────────────────────────
@@ -199,11 +209,38 @@ const MecateCard = ({
                 text: 'Continuar',
                 handler: () => {
                     pedirModoRedimensionar(parcela);
-                    router.push('/map', 'root', 'replace');
+                    // Ver el comentario grande en `irAEditar`, arriba.
+                    router.push('/map', 'forward');
                 },
             },
         ],
     });
+
+    // "Mover el pozo y la bomba" — pedido explícito: vivía como un chip
+    // suelto ("chip-mapa chip-mapa--aviso") sobre el mapa del detalle;
+    // ahora es una acción más del menú de tres puntos, junto a Editar y
+    // Volver a trazar. Con una sola zona (el caso normal) va directo al
+    // paso 4; con varias, primero pregunta cuál bomba mover — mismo
+    // mecanismo de bandera que `irAEditar`.
+    const zonas = parcela.zonas ?? [{ numero: 1 }];
+    const irAMoverPozo = (numeroZona) => {
+        pedirModoPozo(parcela, numeroZona);
+        router.push('/map', 'forward');
+    };
+    const moverPozo = () => {
+        if (zonas.length < 2) { irAMoverPozo(1); return; }
+        presentActionSheet({
+            header: '¿Cuál bomba deseas mover?',
+            buttons: [
+                ...zonas.map((z) => ({
+                    text: `Zona ${z.numero}`,
+                    icon: navigateOutline,
+                    handler: () => irAMoverPozo(z.numero),
+                })),
+                { text: 'Cancelar', role: 'cancel' },
+            ],
+        });
+    };
 
     // Eliminar va a la PAPELERA, no se borra. El backend ya lo hacía así
     // (soft delete + /restaurar + /permanente) y la pantalla no lo usaba.
@@ -280,6 +317,11 @@ const MecateCard = ({
     useEffect(() => {
         if (!mapaVisible) return undefined;
         let vigente = true;
+        // NO se borra la que hay mientras llega la nueva. Vaciar aquí dejaría
+        // el hueco gris cada vez que se recalcula, y la anterior sigue siendo
+        // una imagen válida de la misma parcela: se sustituye cuando la
+        // nueva está lista, no antes. Es lo mismo que se hizo con la lista
+        // de Mis Parcelas, que dejó de tirar las tarjetas al refrescar.
         miniaturaDe(parcela).then((url) => { if (vigente) setMiniatura(url); });
         return () => { vigente = false; };
         // Por FIRMA y no por el objeto: `parcela` es nuevo en cada recarga de
@@ -292,9 +334,10 @@ const MecateCard = ({
         presentActionSheet({
             header: parcela.nombre,
             buttons: [
-                // Recalcular sin pasar por Editar (reparto) ni Redimensionar
-                // (trazo) — pedido explícito: "que no tengamos que pasar por
-                // editar o dimensionar". Abre el detalle ya calculando.
+                // Recalcular sin pasar por Editar (reparto) ni Volver a
+                // trazar (trazo) — pedido explícito: "que no tengamos que
+                // pasar por editar o dimensionar". Abre el detalle ya
+                // calculando.
                 //
                 // Deshabilitado si la parcela no tiene ni superficie ni
                 // ubicación con qué calcular (`puedeDimensionar`, MISMA
@@ -314,7 +357,8 @@ const MecateCard = ({
                     disabled: !puedeDimensionar(parcela), handler: calcularAhora,
                 },
                 { text: 'Editar', icon: createOutline, handler: editar },
-                { text: 'Redimensionar', icon: resizeOutline, handler: redimensionar },
+                { text: 'Volver a trazar', icon: resizeOutline, handler: redimensionar },
+                { text: 'Mover el pozo y la bomba', icon: navigateOutline, handler: moverPozo },
                 { text: 'Eliminar', icon: trashOutline, role: 'destructive', handler: eliminar },
                 { text: 'Cancelar', role: 'cancel' },
             ],
@@ -334,9 +378,24 @@ const MecateCard = ({
             }}
         >
             {/* Ubicación de la parcela (mini-mapa) */}
-            <div style={mapWrap} ref={refMapa}>
+            <div
+                style={seleccionActiva ? { ...mapWrap, cursor: 'pointer' } : mapWrap}
+                ref={refMapa}
+                // En modo selección, TODO el mini-mapa marca/desmarca — no
+                // solo la casilla de 28px de la esquina. Reportado tal cual:
+                // "debo ser exacto en presionar un check... son elementos
+                // grandes, son cartas". El check sigue existiendo (es lo que
+                // lee un lector de pantalla y lo que se enfoca con teclado),
+                // pero para el dedo/mouse el objetivo real es esta miniatura
+                // entera — de las más grandes de la tarjeta.
+                onClick={seleccionActiva ? () => onAlternarSeleccion?.() : undefined}
+            >
                 {seleccionActiva && (
-                    <div style={checkboxWrap}>
+                    // `stopPropagation`: sin esto, tocar la casilla dispara SU
+                    // PROPIO onIonChange Y ADEMÁS burbujea hasta el onClick de
+                    // arriba — dos alternancias por un solo toque, que se
+                    // cancelan entre sí y la casilla no responde.
+                    <div style={checkboxWrap} onClick={(e) => e.stopPropagation()}>
                         <IonCheckbox
                             checked={seleccionada}
                             onIonChange={onAlternarSeleccion}

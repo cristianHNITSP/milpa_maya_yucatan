@@ -18,9 +18,23 @@ from app.gis._helpers import FUENTE_IRRADIACION_PREFERIDA
 class DatoClimatico:
     """Estructura de datos para inyectar al engine puro."""
     mes: int
-    et0_mm_mes: float          # mm/mes (ET0 NASA Penman)
-    precipitacion_mm_mes: float # mm/mes (NASA PRECTOTCORR)
+    # TASAS DIARIAS. Antes eran totales de un mes de 30 días; ver el
+    # comentario largo de `gis.models.ClimatologiaET0`. El motor trabaja
+    # en tasas de principio a fin y solo convierte a volumen donde de
+    # verdad hace falta, con los días del calendario.
+    et0_mm_dia: float           # mm/día (ET0 Penman-Monteith FAO-56)
+    precipitacion_mm_dia: float # mm/día (NASA PRECTOTCORR)
     hsp: float                  # kWh/m2/día (Horas Solar Pico)
+
+    # La altitud del municipio, del modelo digital de elevación. Solo se
+    # usa para saber si la celda es COSTERA: ahí la precipitación de
+    # satélite mezcla mar y tierra y deja de sostenerse (Progreso sale un
+    # 62 % alta contra pluviómetro; tierra adentro POWER acierta dentro
+    # de ±10 %). Ver `services/lluvia_observada.py`.
+    #
+    # `None` en las filas anteriores a que la ingesta la guardara: se
+    # tratan como interior, que es lo que son 96 de los 106.
+    altitud_m: float | None = None
 
 
 def obtener_clima_municipio(municipio_id: int) -> list[DatoClimatico]:
@@ -68,9 +82,10 @@ def obtener_clima_municipio(municipio_id: int) -> list[DatoClimatico]:
     return [
         DatoClimatico(
             mes=c.mes,
-            et0_mm_mes=float(c.valor),
-            precipitacion_mm_mes=float(c.precipitacion or 0.0),
+            et0_mm_dia=float(c.et0_mm_dia),
+            precipitacion_mm_dia=float(c.precipitacion_mm_dia or 0.0),
             hsp=hsp_map.get(c.mes, 5.5),
+            altitud_m=float(c.altitud_m) if c.altitud_m is not None else None,
         )
         for c in clima
     ]
@@ -124,8 +139,8 @@ def obtener_clima_coordenadas(lat: float, lon: float) -> list[DatoClimatico]:
 
         resultados.append(DatoClimatico(
             mes=mes,
-            et0_mm_mes=et0,
-            precipitacion_mm_mes=precip,
+            et0_mm_dia=et0,
+            precipitacion_mm_dia=precip,
             hsp=hsp
         ))
     return resultados

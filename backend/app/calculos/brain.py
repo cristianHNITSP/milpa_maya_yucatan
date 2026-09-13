@@ -23,18 +23,24 @@ from app.calculos.engine import (
     kc_del_mes,
     perdidas_por_friccion,
 )
-# La conversión volumen·carga → kWh y los días del mes, de una sola
-# fuente. Estaban escritos a mano abajo (`367.0`, `/ 30`) y esa copia era
-# el problema de verdad: al derivar el factor en `data/fisica.py` este
-# se habría quedado con el valor viejo sin que nada fallara, y el balance
-# mensual habría dejado de cuadrar con la potencia que lo dimensionó.
-from app.data import DIAS_MES, FACTOR_CONVERSION_KWH
+# La conversión volumen·carga → kWh, de una sola fuente. Estaba escrita a
+# mano abajo (`367.0`) y esa copia era el problema de verdad: al derivar el
+# factor en `data/fisica.py` esta se habría quedado con el valor viejo sin
+# que nada fallara.
+#
+# `dias_del_mes` sustituye al viejo `DIAS_MES = 30`: ahora el motor trabaja
+# en TASAS DIARIAS de principio a fin y el calendario solo aparece al
+# convertir una tasa en el volumen de un mes concreto — ver
+# `gis.models.ClimatologiaET0`.
+from app.data import FACTOR_CONVERSION_KWH, dias_del_mes
+from app import data as _d
 from app.calculos.parametros import (
     cargar as cargar_parametros, eficiencia_panel, factores_k,
 )
 from app.calculos.queries import profundidad_de_municipio
 from app.calculos.reparto import area_sembrada_ha
 from app.calculos import estimacion
+from app.calculos import incertidumbre as _incert
 from app.calculos.selector import equipo_que_cumple
 
 logger = logging.getLogger(__name__)
@@ -179,6 +185,17 @@ def dimensionar_proyecto(
     profundidad_pozo_m: Optional[float] = None,
     escenario: Optional[str] = None,
     fraccion_riego: float = 1.0,
+    # Las DOS piezas de `fraccion_riego`, por separado y SOLO para poder
+    # contarlas: no entran en ningún cálculo, el producto ya viene hecho
+    # en `fraccion_riego`. Van aquí porque el origen de la mojada —si se
+    # midió con cinta o se estimó del catálogo— es lo que decide cuánto
+    # creerle al número, y hasta ahora se calculaba y se tiraba.
+    fraccion_mojada: Optional[float] = None,
+    origen_fraccion_mojada: Optional[str] = None,
+    # El suelo declarado, con su nombre maya y su unidad internacional.
+    # Descriptivo: no entra en ningún cálculo, pero es de donde sale el
+    # ancho de banda húmeda y el documento tiene que poder citarlo.
+    suelo: Optional[str] = None,
     longitud_tuberia_m: Optional[float] = None,
     # De dónde salió `longitud_tuberia_m`: 'medido' (lo capturó una
     # persona), 'marcado'/'supuesto' (se calculó de la geometría real —
@@ -187,6 +204,13 @@ def dimensionar_proyecto(
     # respaldo fijo de siempre. Solo para que la respuesta pueda decirlo;
     # no cambia ningún número.
     origen_longitud_tuberia: Optional[str] = None,
+    # Los metros que el AGUA recorre hasta el punto más lejano, que NO son
+    # los que se compran: la red entera se compra, pero el agua no la
+    # recorre seguida. Ver `desde_parcela._longitud_hidraulica`. Si viene
+    # `None` se usa la longitud de compra, que es el comportamiento de
+    # siempre y la cota conservadora.
+    longitud_hidraulica_m: Optional[float] = None,
+    origen_longitud_hidraulica: Optional[str] = None,
     diametro_tuberia_pulg: Optional[float] = None,
     accesorios: Optional[dict] = None,
     separacion_cintas_m: Optional[float] = None,
@@ -201,14 +225,24 @@ def dimensionar_proyecto(
     # celdas y el punto del equipo, que no caben en escalares. El cálculo
     # no la toca — si es None todo lo demás funciona igual.
     parcela_obj=None,
+    # De qué ZONA es este cálculo — un `ZonaVista` (parcelas/models.py) o
+    # None para la parcela entera. Como `parcela_obj`, solo lo usa el
+    # TRAZADO: dibuja el equipo en el pozo de esta zona y sus emisores
+    # sobre los mecates que esta bomba riega, en vez de sobre la parcela
+    # completa. Sin él, con dos pozos las dos zonas devolvían el mismo
+    # dibujo y al fundirlas todo salía duplicado y superpuesto.
+    zona=None,
 ) -> dict:
     """Dimensionamiento completo: agronomía → mes crítico → ingeniería → equipo.
 
     `escenario` elige el juego de parámetros ('neutro' o 'estudio', ver
-    calculos/parametros.py). `fraccion_riego` es el PRODUCTO de las dos
-    fracciones que decide la parcela —la mojada, que es física, por la de
-    auxilio, que es manejo— resuelto en `desde_parcela.contexto`: 1.0
-    repone todo el déficit, menos es riego de auxilio.
+    calculos/parametros.py). `fraccion_riego` es SOLO manejo: 1.0 repone
+    todo el déficit, menos es riego de auxilio (`Parcela.criterio_riego`).
+
+    Era el producto de esa fracción por la MOJADA, y multiplicaba la
+    demanda los doce meses. Ya no: la mojada corrige la curva de Kc y solo
+    donde FAO-56 dice que corrige — ver `engine.factor_mojado_del_dia`.
+    El nombre vuelve a ser cierto.
 
     Los tres últimos describen la conducción de la parcela. Sin ellos se
     usan los valores por omisión de `engine.py`, marcados como supuesto.
@@ -230,6 +264,14 @@ def dimensionar_proyecto(
             profundidad_pozo_m, origen_profundidad = profundidad_de_municipio(municipio_id)
     else:
         raise ValueError("Se requiere municipio_id o coordenadas (lat, lng)")
+
+    # La altitud, SOLO para saber si la celda de clima es costera: ahí la
+    # precipitación de satélite no se sostiene y la banda de
+    # incertidumbre tiene que ser más ancha. No entra en ningún cálculo.
+    # Ver `services/lluvia_observada.py`.
+    altitud_climatologia = next(
+        (d.altitud_m for d in datos_clima if getattr(d, "altitud_m", None) is not None),
+        None)
 
     if not datos_clima:
         raise ValueError("No se pudieron obtener datos climáticos para la ubicación")
@@ -378,6 +420,17 @@ def dimensionar_proyecto(
     # reales (medido/marcado/supuesto) aplicó — cayó al respaldo fijo.
     origen_longitud_conduccion = (
         origen_longitud_tuberia if longitud_tuberia_m is not None else "respaldo")
+
+    # Lo que se compra y lo que roza son dos cosas. `longitud_conduccion_m`
+    # sigue siendo la red entera —es lo que se cotiza— y la fricción pasa a
+    # usar el camino que el agua recorre de verdad. Sin dato, las dos
+    # valen lo mismo que antes: ninguna parcela empeora.
+    longitud_friccion_m = (
+        longitud_hidraulica_m if longitud_hidraulica_m is not None
+        else longitud_conduccion_m)
+    origen_longitud_friccion = (
+        origen_longitud_hidraulica if longitud_hidraulica_m is not None
+        else origen_longitud_conduccion)
     diametro_supuesto_pulg = (
         diametro_tuberia_pulg if diametro_tuberia_pulg is not None
         else float(parametros.get("diametro_tuberia_pulg")
@@ -415,7 +468,7 @@ def dimensionar_proyecto(
         for d in datos_clima:
             if reparto:
                 etc, deficit, demanda, por_cultivo = balance_por_cultivo(
-                    d.et0_mm_mes, d.precipitacion_mm_mes, d.mes, reparto,
+                    d.et0_mm_dia, d.precipitacion_mm_dia, d.mes, reparto,
                     eficiencia_riego=eficiencia_riego,
                     lluvia_efectiva=parametros["lluvia_efectiva"],
                     fraccion_riego=fraccion_riego,
@@ -427,6 +480,10 @@ def dimensionar_proyecto(
                     # la desigualdad recíproca en `balance_por_cultivo`.
                     eficiencia_por_metodo=eficiencia_por_metodo,
                     metodo_defecto=metodo.get("clave") or tipo_riego,
+                    # La de la parcela, para los cultivos que no traigan
+                    # geometría propia. Entra en la CURVA de cada uno, no
+                    # en el déficit — ver `factor_mojado_del_dia`.
+                    fraccion_mojada_defecto=fraccion_mojada,
                 )
                 # Derivado, solo para la respuesta: el cálculo nunca pasa
                 # por él. Si se usara como entrada volvería el sesgo.
@@ -437,11 +494,12 @@ def dimensionar_proyecto(
             else:
                 por_cultivo = None
                 kc_mes = (
-                    kc_del_mes(d.mes, fecha_siembra, etapas_cultivo)
+                    kc_del_mes(d.mes, fecha_siembra, etapas_cultivo,
+                               fraccion_mojada=fraccion_mojada)
                     if usa_curva else kc
                 )
                 etc, deficit, demanda = calcular_deficit_hidrico(
-                    d.et0_mm_mes, kc_mes, d.precipitacion_mm_mes,
+                    d.et0_mm_dia, kc_mes, d.precipitacion_mm_dia,
                     area_efectiva_ha,
                     eficiencia_riego=eficiencia_riego,
                     lluvia_efectiva=parametros["lluvia_efectiva"],
@@ -449,18 +507,24 @@ def dimensionar_proyecto(
                 )
             serie.append({
                 "mes": d.mes,
-                "et0_mm": d.et0_mm_mes,
+                "et0_mm_dia": d.et0_mm_dia,
                 "kc_mes": kc_mes,
-                "etc_mm": etc,
-                "precipitacion_mm": d.precipitacion_mm_mes,
-                "deficit_mm": deficit,
-                "demanda_m3": demanda,
+                "etc_mm_dia": etc,
+                "precipitacion_mm_dia": d.precipitacion_mm_dia,
+                "precipitacion_mm_mes": round(
+                    d.precipitacion_mm_dia * dias_del_mes(d.mes), 2),
+                "deficit_mm_dia": deficit,
+                "demanda_m3_dia": demanda,
+                # El volumen de ESTE mes, con sus días de calendario. Es
+                # para el documento y para el total anual; el que dimensiona
+                # es el de arriba.
+                "demanda_m3_mes": round(demanda * dias_del_mes(d.mes), 2),
                 "por_cultivo": por_cultivo,
                 "hsp": d.hsp,
                 # El volumen del día repartido en las horas de sol. Sale
                 # aquí porque tampoco depende del diámetro: es lo que hay
                 # que mover, no lo que cuesta moverlo.
-                "caudal_m3_h": (demanda / DIAS_MES) / d.hsp if d.hsp else 0.0,
+                "caudal_m3_h": demanda / d.hsp if d.hsp else 0.0,
             })
         return serie
 
@@ -488,7 +552,7 @@ def dimensionar_proyecto(
             # pudiera cambiar sin desplegar.
             perdidas = perdidas_por_friccion(
                 caudal_m3_h,
-                longitud_m=longitud_conduccion_m,
+                longitud_m=longitud_friccion_m,
                 diametro_pulg=diametro_pulg,
                 accesorios=accesorios if accesorios else accesorios_por_defecto,
                 factores_k=tabla_k,
@@ -500,7 +564,7 @@ def dimensionar_proyecto(
                 perdidas_m=perdidas["total_m"],
             )
             ph_mes, pfv_mes = calcular_potencia_bombeo(
-                fila["demanda_m3"], cdt_mes, fila["hsp"],
+                fila["demanda_m3_dia"], cdt_mes, fila["hsp"],
                 eta_bomba=parametros["eta_bomba"],
                 eta_transporte=parametros["eta_transporte"],
                 eta_panel=eta_panel,
@@ -619,7 +683,7 @@ def dimensionar_proyecto(
     resultados_mensuales = []
     for r in temp_resultados:
         e_disp = pfv_kwp * r["hsp"] * eta_panel
-        eh_req = (r["demanda_m3"] / DIAS_MES * r["cdt_m"]) / (
+        eh_req = (r["demanda_m3_dia"] * r["cdt_m"]) / (
             FACTOR_CONVERSION_KWH * parametros["eta_bomba"]
             * parametros["eta_transporte"]
         )
@@ -627,12 +691,14 @@ def dimensionar_proyecto(
 
         resultados_mensuales.append(ResultadoAgronomico(
             mes=r["mes"],
-            et0_mm=r["et0_mm"],
+            et0_mm_dia=r["et0_mm_dia"],
             kc_mes=r["kc_mes"],
-            etc_mm=r["etc_mm"],
-            precipitacion_mm=r["precipitacion_mm"],
-            deficit_mm=r["deficit_mm"],
-            demanda_m3=r["demanda_m3"],
+            etc_mm_dia=r["etc_mm_dia"],
+            precipitacion_mm_dia=r["precipitacion_mm_dia"],
+            precipitacion_mm_mes=r["precipitacion_mm_mes"],
+            deficit_mm_dia=r["deficit_mm_dia"],
+            demanda_m3_dia=r["demanda_m3_dia"],
+            demanda_m3_mes=r["demanda_m3_mes"],
             hsp=r["hsp"],
             potencia_hidraulica_w=r["ph_w"],
             potencia_fv_kwp=r["pfv_kwp"],
@@ -731,7 +797,12 @@ def dimensionar_proyecto(
             from app.calculos.trazado import sprites_equipo, trazado_riego
             emisores = trazado_riego(
                 parcela_obj, reparto, metodo.get("clave") or tipo_riego,
-                reparto_riego, separacion)
+                reparto_riego, separacion,
+                zona_numero=getattr(zona, "numero", None),
+                # Sin emisores donde no llega la tubería: el agricultor
+                # quitó esa conexión a mano (paso 4).
+                sin_tuberia=(zona.celdas_sin_tuberia()
+                             if zona is not None else None))
             # El plano se dibuja con magnitudes REPRESENTATIVAS, no con
             # las de un equipo elegido: cuántos módulos y de qué ancho sale
             # de la mediana de los paneles que cumplen. Un plano previo a
@@ -743,7 +814,8 @@ def dimensionar_proyecto(
                 estimacion.mediana([p["piezas"] for p in cumple_panel
                                     if p.get("piezas")]),
                 {"ancho_mm": estimacion.mediana(
-                    [p.get("ancho_mm") for p in cumple_panel])})
+                    [p.get("ancho_mm") for p in cumple_panel])},
+                zona=zona)
             if emisores or equipo:
                 trazado = {"emisores": emisores, "equipo": equipo}
         except Exception:
@@ -774,7 +846,11 @@ def dimensionar_proyecto(
                     "volumen_anual_m3": 0.0,
                     "kc_por_mes": {},
                 })
-                r["volumen_anual_m3"] += x["demanda_m3"]
+                # Tasa diaria por los días QUE TIENE ese mes. Antes se
+                # sumaban doce totales de un mes de 30, o sea un año de
+                # 360 días: el agua anual salía 1.4 % corta.
+                r["volumen_anual_m3"] += (
+                    x["demanda_m3_dia"] * dias_del_mes(fila["mes"]))
                 r["kc_por_mes"][fila["mes"]] = x["kc"]
         superficie = sum(c.area_ha for c in reparto) or 1.0
         resumen_cultivos = []
@@ -803,9 +879,22 @@ def dimensionar_proyecto(
             "tipo_riego": tipo_riego,
             "longitud_conduccion_m": longitud_conduccion_m,
             "origen_longitud_conduccion": origen_longitud_conduccion,
+            # La que entró en Darcy-Weisbach. Se publica aparte porque es
+            # OTRO número: la red entera se compra, pero el agua recorre
+            # solo el camino más largo hasta la hoja.
+            "longitud_friccion_m": longitud_friccion_m,
+            "origen_longitud_friccion": origen_longitud_friccion,
         },
         "agronomia": {
             "mes_critico": mes_critico._asdict(),
+            # Cuánto se puede creer el número de agua, derivado del ORIGEN
+            # de lo que entró en él. No es un intervalo de confianza —no
+            # hay con qué— y NO corrige nada: se publica al lado. Ver
+            # `calculos/incertidumbre.py`.
+            "banda_demanda": _incert.rango(
+                mes_critico.demanda_m3_dia,
+                _incert.banda_del_agua(origen_fraccion_mojada, tipo_riego,
+                                       altitud_m=altitud_climatologia)),
             "desglose_mensual": [r._asdict() for r in resultados_mensuales],
             # Qué pide cada cultivo. None cuando no hay mecates pintados y
             # el cálculo corrió con un solo Kc, que es el caso de siempre.
@@ -818,11 +907,29 @@ def dimensionar_proyecto(
             # motivo. Vacío si no hay nada que decir. No bloquea: es para
             # que la decisión sea del agricultor y esté tomada a sabiendas.
             "avisos_metodo": avisos_metodo,
+            # Cuando la geometría declarada dice que el goteo moja casi
+            # toda la superficie. No corrige nada —el número sale de la
+            # parcela y ese es el que manda— pero lo dice, porque una
+            # fracción de 0.94 en goteo describe una aspersión, y el
+            # propio documento dibuja franjas secas entre cintas. Uno de
+            # los dos está mal y hace falta ir a mirar.
+            "aviso_fraccion_mojada": (
+                {
+                    "codigo": "fw_alta_para_goteo",
+                    "valor": fraccion_mojada,
+                    "origen": origen_fraccion_mojada,
+                    "rango_fao": [_d.FW_GOTEO_FAO_MIN, _d.FW_GOTEO_FAO_MAX],
+                }
+                if (tipo_riego == "goteo"
+                    and fraccion_mojada is not None
+                    and fraccion_mojada >= _d.FW_GOTEO_AVISO)
+                else None
+            ),
         },
         "ingenieria": {
             "potencia_hidraulica_w": round(ph_w, 2),
             "potencia_fv_kwp": round(pfv_kwp, 3),
-            "demanda_max_m3_dia": round(mes_critico.demanda_m3 / DIAS_MES, 2),
+            "demanda_max_m3_dia": round(mes_critico.demanda_m3_dia, 2),
             "eficiencia_panel": round(eta_panel, 4),
             # Los arreglos POSIBLES, no uno. Los módulos vienen en piezas
             # enteras, así que cada panel del catálogo da una potencia
@@ -887,6 +994,12 @@ def dimensionar_proyecto(
             "kc": (f"reparto por cultivo ({len(reparto)})" if reparto
                    else "curva fenológica" if usa_curva else f"fijo {kc}"),
             "eficiencia_riego": eficiencia_riego,
+            # La mojada aparte del producto: `fraccion_riego` es
+            # `mojada × auxilio` y con solo verlo no se sabe cuál de las
+            # dos lo movió.
+            "fraccion_mojada": fraccion_mojada,
+            "origen_fraccion_mojada": origen_fraccion_mojada,
+            "suelo": suelo,
             "origen_eficiencia_riego": (
                 "escenario" if parametros.get("eficiencia_riego") else "metodo_riego"
             ),

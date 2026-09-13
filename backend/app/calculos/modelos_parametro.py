@@ -87,7 +87,73 @@ ESCENARIOS = ("neutro", "estudio")
 #        · El factor de conversión a kWh deja de ser el 367 redondeado y se
 #          deriva de la física (3.6e6/(ρ·g) = 367.3469). Son 0.094 %, poco,
 #          pero mueve la cifra igual.
-VERSION_CAPACIDADES_ACTUAL = 6
+#   7  la climatología y la hidráulica se corrigen a la vez, y las dos
+#      mueven las cifras. Un proyecto de la 6 dice una CDT y unos paneles
+#      que el motor de hoy no firma:
+#        · La ET0 deja de guardarse como el total de un mes FICTICIO de 30
+#          días y pasa a ser la TASA diaria. El dimensionamiento de un mes
+#          no cambia (el déficit escala con los mismos días), pero el
+#          volumen ANUAL sí: sumar doce meses de 30 daba un año de 360, un
+#          1.4 % de agua de menos todos los años.
+#        · Penman-Monteith usa ahora el viento a 10 m trasladado a 2 m por
+#          la ec. 47 de FAO-56, en vez del WS2M de NASA — que tierra
+#          adentro es viento DENTRO del dosel (Valladolid 0.01 m/s contra
+#          1.23 de WS10M, una razón de 0.008 que ningún perfil produce).
+#        · El factor de nubosidad deja de estar clavado en 0.8 y se calcula
+#          de Rs/Rso (FAO-56 ec. 39). El real va de 0.544 a 0.720 en
+#          Yucatán: el 0.8 sobreestimaba la pérdida de onda larga entre
+#          10 % y 32 %, o sea una ET0 sistemáticamente corta.
+#        · La climatología se calcula sobre la serie DIARIA 2015-2024 y no
+#          sobre promedios mensuales, porque `T2M_MAX/MIN` del endpoint
+#          `climatology` son extremos absolutos y no las medias que pide
+#          FAO-56, y porque la ecuación no es lineal en T.
+#        · La fricción deja de cobrarse sobre la SUMA de todos los tramos
+#          de la red y pasa a usar el camino que el agua recorre de verdad
+#          (`trazado.camino_hidraulico_mas_largo`). En una parcela con red
+#          ramificada son 103.96 m en vez de 163.96, o sea otra CDT.
+#      Medido en Valladolid: la ET0 de abril sube de 131 a 155 mm/mes. En
+#      una parcela de 0.5 ha eso son 4 paneles donde antes salían 4 o 5
+#      según el caso — la propuesta tiene que poder decir POR QUÉ subió, y
+#      esta bitácora es donde está escrito.
+#   8  la fracción mojada deja de recortar la demanda los doce meses.
+#      Multiplicaba TODA la demanda por `fw`, y FAO-56 no dice eso: la
+#      ec. 60 la aplica a `Kc ini` («Kc ini = fw · Kc ini»), y el texto
+#      añade que «Kc mid is less affected by wetting frequency than is
+#      Kc ini». La razón física es que mojar menos superficie reduce la
+#      EVAPORACIÓN del suelo, no la transpiración: la planta bebe del
+#      bulbo húmedo tenga o no mojado el pasillo de al lado.
+#
+#      Ahora `fw` corrige la CURVA de Kc y solo en la etapa inicial y el
+#      desarrollo (`engine.factor_mojado_del_dia`); `fraccion_riego` se
+#      queda con el auxilio, que es manejo — el nombre vuelve a ser
+#      cierto. Medido sobre las 13 parcelas del sistema, 22 casos
+#      (dos escenarios cada una):
+#
+#        fw = 1.0 o sin dato   8 parcelas   sin cambio, ni un decimal
+#        fw = 0.9375           3 parcelas   +6.7 % de agua
+#        fw = 0.75             1 parcela    +46.5 % / +33.3 %
+#        fw = 0.5625           1 parcela    +77.8 %
+#
+#      Y UN mes crítico voltea: la 12711 pasa de marzo a abril en el
+#      escenario prudente. Era el riesgo que había que contar y no
+#      suponer — la corrección cambia la FORMA del perfil mensual, no
+#      solo su escala, así que el mes que dimensiona puede cambiar y con
+#      él el equipo entero, de golpe y no de a poco.
+#
+#      La dirección importa: sube. Recortar la transpiración en etapa
+#      media no abarataba el sistema, dejaba el cultivo sin agua justo en
+#      el mes que lo dimensiona. Un sobrecosto se discute; una bomba que
+#      no alcanza en mayo, no.
+#   9  zonas de riego: una parcela puede tener MÁS de un pozo/bomba. No es
+#      un cambio de física —`brain.dimensionar_proyecto` sigue siendo la
+#      misma llamada, ahora una vez por zona en vez de una por parcela—
+#      pero SÍ cambia qué significa `ProyectoDimensionamiento`: antes era
+#      el resultado, ahora es el AGREGADO (suma) de sus `ProyectoZona`. Un
+#      proyecto calculado con la versión 8 no tiene filas en `proyecto_zona`
+#      y no se puede comparar zona por zona con uno nuevo — de ahí el
+#      salto de versión, aunque el número de una parcela de un solo pozo
+#      no cambie ni un decimal.
+VERSION_CAPACIDADES_ACTUAL = 9
 
 
 class ParametroIngenieria(db.Model):

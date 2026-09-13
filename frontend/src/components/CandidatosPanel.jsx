@@ -16,8 +16,13 @@ import BarraSeleccionMasiva from './BarraSeleccionMasiva';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
 import './CandidatosPanel.css';
 import CatalogoItemPanel from './CatalogoItemPanel';
+import TablaComparativaCandidatos from './TablaComparativaCandidatos';
+import FilaDesplegable from './FilaDesplegable';
 import EnlacesCandidato from './EnlacesCandidato';
+import EstadoBusquedaTiendas from './EstadoBusquedaTiendas';
+import LqBtn from './ui/LqBtn';
 import HistorialCandidato from './HistorialCandidato';
+import useBusquedaTiendas from '../hooks/useBusquedaTiendas';
 import {
     listarCandidatos, descartarCandidato, descartarVariosCandidatos, aprobarCandidato,
     editarCandidato, listarCatalogo, buscarMasTiendasCandidato,
@@ -148,6 +153,21 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     const [soloVariasTiendas, setSoloVariasTiendas] = useState(false);
     const [cargando, setCargando] = useState(true);
     const [enRevision, setEnRevision] = useState(null); // { candidato, item, prefill, modo, recurso }
+    // El panel de revisión es UNA sola instancia compartida, renderizada
+    // DESPUÉS de la lista entera (ver más abajo) — no "debajo de su fila"
+    // como haría CatalogoItemPanel en el catálogo normal, porque aquí hay
+    // un candidato distinto en cada fila y solo se abre uno a la vez. Con
+    // una lista larga, tocar "Revisar y aprobar" en una fila que no es la
+    // última abre el panel BIEN ABAJO, fuera de lo que se ve en pantalla
+    // — reportado tal cual: "presiono para aceptar... no sale nada,
+    // no se quita" (sí pasaba algo, solo que fuera de vista). Se lleva la
+    // vista ahí solo, apenas se abre.
+    const revisionRef = useRef(null);
+    useEffect(() => {
+        if (!enRevision) return;
+        const menosMovimiento = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+        revisionRef.current?.scrollIntoView({ behavior: menosMovimiento ? 'auto' : 'smooth', block: 'start' });
+    }, [enRevision]);
     // id (del producto real) → producto, SOLO para los candidatos de la
     // página actual que sugieren una actualización. No es un veredicto —
     // el propio `_producto_relacionado` del backend ya avisa que es una
@@ -355,30 +375,49 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     // no instantánea), por eso el estado de carga por fila y no un
     // spinner global: el resto de la lista sigue usándose mientras esta
     // fila busca.
-    const [buscandoTiendas, setBuscandoTiendas] = useState(() => new Set());
+    // El paso a paso, el recuento del final y el "estoy buscando" salen del
+    // MISMO hook que usa la pestaña Catálogo: por dentro es la misma
+    // búsqueda del servidor, y un botón que se comporta de dos maneras
+    // según desde dónde se pulse es un botón distinto.
+    const busquedaTiendas = useBusquedaTiendas();
+    // La clave la fija el servidor al publicar. Lleva 'candidato:' delante
+    // para que el candidato 14 no se coma el progreso del producto 14.
+    const claveTiendas = (id) => `candidato:${id}`;
     const buscarMasTiendas = async (c) => {
-        if (buscandoTiendas.has(c.id)) return;
-        setBuscandoTiendas((s) => new Set(s).add(c.id));
         try {
-            const { fuentes_agregadas: agregadas } = await buscarMasTiendasCandidato(c.id);
-            avisoOk(agregadas > 0
-                ? `Se encontraron ${agregadas} tienda${agregadas === 1 ? '' : 's'} nueva${agregadas === 1 ? '' : 's'}.`
-                : 'No se encontraron tiendas nuevas esta vez.');
-            cargar(pagina);
+            // `buscar` devuelve el AVISO FINAL, no la respuesta HTTP: la
+            // búsqueda corre en el worker y la petición solo la encola.
+            const r = await busquedaTiendas.buscar(
+                claveTiendas(c.id), () => buscarMasTiendasCandidato(c.id));
+            const agregadas = r?.fuentes_agregadas ?? 0;
+            // El toast se queda con lo que hay que celebrar. El porqué de
+            // un cero se cuenta abajo, en el mini-estado de la fila: cabe
+            // entero y no se desvanece a los tres segundos.
+            if (agregadas > 0) {
+                avisoOk(`Se encontraron ${agregadas} tienda${agregadas === 1 ? '' : 's'} nueva${agregadas === 1 ? '' : 's'}.`);
+            }
+            // Se recarga igual con cero: la fila guarda la fecha del último
+            // intento (`ultima_busqueda_manual_en`), que la ruta escribe AL
+            // ENCOLAR y es lo que sostiene la espera de una hora entre
+            // búsquedas. Solo si la búsqueda llegó a terminar: recargar tras
+            // agotarse la espera pisaría el aviso con datos de antes.
+            if (r) cargar(pagina);
         } catch (err) {
             avisoError(err, 'No se pudo buscar más tiendas.');
-        } finally {
-            setBuscandoTiendas((s) => {
-                const siguiente = new Set(s);
-                siguiente.delete(c.id);
-                return siguiente;
-            });
         }
     };
 
     const abrirRevision = async (candidato) => {
         const recurso = RECURSO_DE_TIPO[candidato.tipo_producto];
-        if (!recurso) return;
+        // Mismo criterio que el resto de esta pantalla: un clic que no hace
+        // nada visible es indistinguible de un botón roto (reportado tal
+        // cual). `tipo_producto` no debería salir de las cuatro claves de
+        // arriba nunca — pero si algún día lo hace, mejor un aviso que un
+        // silencio total.
+        if (!recurso) {
+            avisoError(`Tipo de producto sin soporte: "${candidato.tipo_producto}".`);
+            return;
+        }
 
         if (candidato.producto_relacionado_id) {
             // El producto YA existe — se trae la lista completa y se busca
@@ -794,34 +833,71 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                             <IonIcon slot="start" icon={timeOutline} />
                             Historial
                         </IonButton>
-                        <IonButton
+                        {/* Con `keepLabel`: sin él, el botón se leía como
+                            desaparecido junto a "Tiendas"/"Historial", aunque
+                            el detalle ya esté contado abajo en
+                            EstadoBusquedaTiendas. Reportado con captura. */}
+                        <LqBtn
                             slot="end" fill="clear"
-                            disabled={buscandoTiendas.has(c.id) || !c.marca || !c.modelo}
+                            icon={searchOutline}
+                            loading={busquedaTiendas.buscando(claveTiendas(c.id))}
+                            keepLabel
+                            disabled={!c.marca || !c.modelo}
                             onClick={(e) => { e.stopPropagation(); buscarMasTiendas(c); }}
                             title={!c.marca || !c.modelo ? 'Completa marca y modelo primero' : undefined}
                             aria-label={`Buscar más tiendas de ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}
-                        >
-                            <IonIcon slot="start" icon={searchOutline} />
-                            {buscandoTiendas.has(c.id) ? 'Buscando…' : 'Buscar más tiendas'}
-                        </IonButton>
+                            label={busquedaTiendas.buscando(claveTiendas(c.id)) ? 'Buscando…' : 'Buscar más tiendas'}
+                        />
+                        {/* Antes iban con `slot="icon-only"`: junto a "Tiendas"/
+                            "Historial"/"Buscar más tiendas" (que sí llevan texto),
+                            dos íconos sueltos se leían como decorativos, no como
+                            botones — mismo síntoma que ya se había diagnosticado
+                            y arreglado en "Buscar más tiendas" con `keepLabel`
+                            (ver el comentario ahí arriba). Reportado otra vez tal
+                            cual: "presiono para aceptar al candidato... no pasa
+                            nada" — sí pasaba (abría el panel), solo que el botón
+                            no se veía como algo que se pudiera pulsar. */}
                         <IonButton slot="end" fill="clear" color="danger"
                             onClick={(e) => { e.stopPropagation(); confirmarDescarte(c); }} aria-label="Descartar">
-                            <IonIcon icon={closeCircleOutline} slot="icon-only" />
+                            <IonIcon slot="start" icon={closeCircleOutline} />
+                            Descartar
                         </IonButton>
+                        {/* La etiqueta dice DE ANTEMANO qué va a pasar al
+                            tocarla — antes las dos rutas ("alta nueva" vs
+                            "actualizar un producto que ya existe", ver el
+                            docstring de este archivo) se escondían detrás
+                            del mismo texto "Revisar y aprobar" hasta que se
+                            abría el panel. Reportado: "no se entiende...
+                            no sé si estoy actualizando un producto". */}
                         <IonButton slot="end" fill="clear" color="success"
-                            onClick={(e) => { e.stopPropagation(); abrirRevision(c); }} aria-label="Revisar y aprobar">
-                            <IonIcon icon={checkmarkCircleOutline} slot="icon-only" />
+                            onClick={(e) => { e.stopPropagation(); abrirRevision(c); }}
+                            aria-label={c.producto_relacionado_id
+                                ? 'Revisar y actualizar producto existente'
+                                : 'Revisar y aprobar como producto nuevo'}>
+                            <IonIcon slot="start" icon={checkmarkCircleOutline} />
+                            {c.producto_relacionado_id ? 'Revisar y actualizar' : 'Revisar y aprobar'}
                         </IonButton>
                     </IonItem>
+
+                    {/* Por dónde va la búsqueda y qué salió, bajo SU fila.
+                        Fuera del <IonItem> a propósito: ion-item maqueta su
+                        contenido con flex dentro de su shadow DOM y recorta
+                        cualquier bloque que se le meta dentro — el mismo
+                        motivo por el que el panel de enlaces del catálogo
+                        tampoco va envuelto. */}
+                    <EstadoBusquedaTiendas
+                        {...(busquedaTiendas.estadoDe(claveTiendas(c.id)) || {})}
+                        onCerrar={() => busquedaTiendas.limpiar(claveTiendas(c.id))}
+                    />
                     {enlacesAbiertos.has(c.id) && (
-                        <div className="catalogo-enlaces-fila">
+                        <FilaDesplegable titulo="Tiendas" onCerrar={() => alternarEnlaces(c.id)}>
                             <EnlacesCandidato candidato={c} onCambio={() => cargar(pagina)} />
-                        </div>
+                        </FilaDesplegable>
                     )}
                     {historialAbiertos.has(c.id) && (
-                        <div className="catalogo-enlaces-fila">
+                        <FilaDesplegable titulo="Historial" onCerrar={() => alternarHistorial(c.id)}>
                             <HistorialCandidato candidatoId={c.id} />
-                        </div>
+                        </FilaDesplegable>
                     )}
                     <CatalogoItemPanel
                         ref={(el) => {
@@ -844,9 +920,79 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                         // ya detectó.
                         item={{ ...c, ...(c.specs_detectadas || {}) }}
                         recurso="candidatos"
+                        // Mismo motivo que en "Revisar y aprobar" más abajo:
+                        // pulsar "Completar" ya es la intención de escribir
+                        // algo, no de mirar — el modo lectura por defecto
+                        // (correcto para el catálogo normal) aquí solo
+                        // escondía el paso siguiente.
+                        editarDeEntrada
+                        // "Guardar" a secas, junto al "Aprobar"/"Actualizar
+                        // producto real" de los otros dos paneles de esta
+                        // misma fila, no decía que ESTE no toca el catálogo
+                        // — reportado junto con la confusión de arriba.
+                        // Este solo corrige lo que el candidato trae ANTES
+                        // de aprobarlo; se queda 'pendiente' igual.
+                        textoGuardar="Guardar (sigue pendiente)"
+                        textoGuardando="Guardando…"
                         onGuardar={(datos) => guardarCompletar(c, datos)}
                         onCerrar={() => cerrarCompletar(c.id)}
                     />
+
+                    {/* "Revisar y aprobar" — bajo SU fila, no al final de la
+                        lista entera. Antes era una sola instancia después
+                        del <IonList>: pulsar en una fila que no fuera la
+                        última abría el panel fuera de la pantalla y el
+                        scroll "mandaba hasta abajo". Reportado tal cual.
+                        Ahora sale acordeón bajo la fila, igual que
+                        "Completar" y que el catálogo. */}
+                    {enRevision?.candidato.id === c.id && (
+                        <div ref={revisionRef} className="catalogo-enlaces-fila">
+                            {enRevision.modo === 'actualizar_ficha' ? (
+                                // El candidato SUGIERE cambiar un producto que
+                                // ya existe → tabla comparativa Actual vs
+                                // Candidato, un radio por campo, en vez del
+                                // formulario plano. Es el MISMO componente que
+                                // usa "Por revisar" del catálogo, con un solo
+                                // candidato. Reportado: "si es para sustituir
+                                // datos debería salir una comparativa... no veo
+                                // comparativa mediante las tabs". Y así el
+                                // precio sale antes→después solo, sin código
+                                // aparte.
+                                <TablaComparativaCandidatos
+                                    key={`cmp-${c.id}`}
+                                    producto={enRevision.item}
+                                    candidatos={[enRevision.candidato]}
+                                    tipoProducto={c.tipo_producto}
+                                    campos={RECURSOS_CATALOGO[enRevision.recurso].campos}
+                                    abierto
+                                    onCerrar={() => setEnRevision(null)}
+                                    onGuardado={() => {
+                                        setEnRevision(null);
+                                        cargar(pagina);
+                                        onCambio?.();
+                                    }}
+                                />
+                            ) : (
+                                <CatalogoItemPanel
+                                    key={`candidato-rev-${c.id}`}
+                                    abierto
+                                    titulo={RECURSOS_CATALOGO[enRevision.recurso].nuevoTitulo}
+                                    campos={RECURSOS_CATALOGO[enRevision.recurso].campos}
+                                    item={null}
+                                    prefill={enRevision.prefill}
+                                    recurso={enRevision.recurso}
+                                    editarDeEntrada
+                                    // El clic no guarda un borrador, APRUEBA el
+                                    // candidato — reportado: "el botón debería
+                                    // decir aprobar no guardar".
+                                    textoGuardar="Aprobar"
+                                    textoGuardando="Aprobando…"
+                                    onGuardar={guardarRevision}
+                                    onCerrar={() => setEnRevision(null)}
+                                />
+                            )}
+                        </div>
+                    )}
                     </Fragment>
                     );
                 })}
@@ -869,26 +1015,6 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                 />
             )}
 
-            {enRevision && (
-                <CatalogoItemPanel
-                    key={`candidato-${enRevision.candidato.id}`}
-                    abierto
-                    // `titulo` se usa cuando `item` es null (alta, modo
-                    // 'nuevo'); `tituloEditar` cuando hay un producto real
-                    // de por medio (modo 'actualizar_ficha') — ver el
-                    // contrato en CatalogoItemPanel.jsx.
-                    titulo={RECURSOS_CATALOGO[enRevision.recurso].nuevoTitulo}
-                    tituloEditar={enRevision.modo === 'actualizar_ficha'
-                        ? `Actualizar ficha: ${RECURSOS_CATALOGO[enRevision.recurso].tituloItem(enRevision.item)}`
-                        : undefined}
-                    campos={RECURSOS_CATALOGO[enRevision.recurso].campos}
-                    item={enRevision.modo === 'actualizar_ficha' ? enRevision.item : null}
-                    prefill={enRevision.prefill}
-                    recurso={enRevision.recurso}
-                    onGuardar={guardarRevision}
-                    onCerrar={() => setEnRevision(null)}
-                />
-            )}
         </>
     );
 };

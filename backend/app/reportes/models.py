@@ -47,6 +47,16 @@ class Reporte(db.Model):
     # (`ProyectoDimensionamiento.escenarios_calculados`), hacía falta poder
     # distinguir CUÁL de los dos documentos es cuál sin abrir el PDF.
     escenario = db.Column(db.String(20), nullable=True)
+    # NULL = documento COMBINADO (todas las zonas, el que se genera por
+    # omisión). Con un número, es el documento de ESA zona sola — la
+    # opción de "separar" que pidió el usuario. `SET NULL` y no CASCADE:
+    # el PDF ya generado sigue siendo un documento válido aunque la zona
+    # que lo originó se borre después.
+    proyecto_zona_id = db.Column(
+        db.BigInteger,
+        db.ForeignKey("calculos.proyecto_zona.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     titulo = db.Column(db.String(200), nullable=True)
     # Nullable: un documento GENERÁNDOSE todavía no tiene archivo. Era
     # obligatorio cuando la fila solo nacía al terminar.
@@ -117,6 +127,8 @@ class Reporte(db.Model):
             "leido": self.leido_en is not None,
             "tipo": self.tipo,
             "escenario": self.escenario,
+            # None = combinado (todas las zonas). Ver la columna.
+            "proyecto_zona_id": self.proyecto_zona_id,
             "titulo": self.titulo,
             "archivo_url": self.archivo_url,
             "estado": self.estado,

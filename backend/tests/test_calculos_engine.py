@@ -37,7 +37,7 @@ ESTUDIO = {**NEUTRO, "perdida_suciedad": 0.04}
 
 def test_deficit_sin_lluvia_es_la_etc_entera():
     etc, deficit, demanda = calcular_deficit_hidrico(
-        et0_mm=100.0, kc=1.2, precipitacion_mm=0.0, area_ha=1.0,
+        et0_mm_dia=100.0, kc=1.2, precipitacion_mm_dia=0.0, area_ha=1.0,
         eficiencia_riego=0.9, lluvia_efectiva=0.5,
     )
     assert etc == 120.0
@@ -188,8 +188,10 @@ def test_potencia_con_los_valores_del_informe():
 
     V = 14 m³/día, CDT = 45.98 m, HSP = 5.32 h, η del estudio.
     """
+    # 14 m³/día tal cual los da el informe: antes había que multiplicarlos
+    # por 30 para que la función volviera a dividirlos.
     _, pfv_kwp = calcular_potencia_bombeo(
-        demanda_m3_mes=14.0 * 30, cdt_m=45.98, hsp=5.32,
+        demanda_m3_dia=14.0, cdt_m=45.98, hsp=5.32,
         eta_bomba=0.30, eta_transporte=0.80,
         eta_panel=eficiencia_panel(ESTUDIO),
     )
@@ -198,7 +200,7 @@ def test_potencia_con_los_valores_del_informe():
 
 
 def test_el_escenario_neutro_pide_mas_panel_que_el_del_estudio():
-    comun = dict(demanda_m3_mes=900.0, cdt_m=43.43, hsp=6.24,
+    comun = dict(demanda_m3_dia=30.0, cdt_m=43.43, hsp=6.24,
                  eta_bomba=0.30, eta_transporte=0.80)
     _, prudente = calcular_potencia_bombeo(**comun, eta_panel=eficiencia_panel(NEUTRO))
     _, optimista = calcular_potencia_bombeo(**comun, eta_panel=eficiencia_panel(ESTUDIO))
@@ -207,7 +209,7 @@ def test_el_escenario_neutro_pide_mas_panel_que_el_del_estudio():
 
 def test_sin_sol_no_hay_sistema():
     ph_w, pfv_kwp = calcular_potencia_bombeo(
-        900.0, 30.5, hsp=0.0, eta_bomba=0.30, eta_transporte=0.80, eta_panel=0.8)
+        30.0, 30.5, hsp=0.0, eta_bomba=0.30, eta_transporte=0.80, eta_panel=0.8)
     assert ph_w == 0.0
     assert pfv_kwp == 0.0
 
@@ -873,7 +875,7 @@ def test_con_ciclos_disjuntos_el_mes_critico_se_mueve(app):
         con_reparto = dimensionar_proyecto(kc=1.1, reparto=reparto, **comun)
 
     def demanda_de(r, mes):
-        return next(m["demanda_m3"] for m in r["agronomia"]["desglose_mensual"]
+        return next(m["demanda_m3_dia"] for m in r["agronomia"]["desglose_mensual"]
                     if m["mes"] == mes)
 
     # Marzo: el maíz está cosechado, la calabaza en plena etapa media y la
@@ -888,14 +890,23 @@ def test_con_ciclos_disjuntos_el_mes_critico_se_mueve(app):
 
 
 @pytest.mark.integracion  # necesita la climatología del municipio en la base
-def test_la_fraccion_mojada_y_la_de_auxilio_se_multiplican(app):
-    """Eran un solo campo, y el caso más común no funcionaba.
+def test_la_mojada_y_la_de_auxilio_van_por_caminos_distintos(app):
+    """Eran un solo número multiplicado, y no debían serlo.
 
-    En goteo siempre se moja una franja: eso es física y pasa aunque se
-    reponga el déficit entero. Dar solo parte del déficit es otra cosa,
-    una decisión. Con un campo condicionado a `criterio_riego = auxilio`,
-    «reposición total pero en goteo con cintas cada 0.75 m» —que es lo
-    normal— ignoraba la geometría medida.
+    Siguen siendo dos cosas distintas —la mojada es física, el auxilio es
+    una decisión— y las dos se capturan. Lo que cambió es que ya NO se
+    multiplican entre sí para recortar la demanda de los doce meses:
+
+      · el auxilio se queda en `fraccion_riego`, que es manejo y aplica
+        todo el año: si se decide reponer el 60 %, se repone el 60 %;
+      · la mojada viaja aparte y corrige la CURVA de Kc, y solo en la
+        etapa inicial y el desarrollo, que es donde FAO-56 (ec. 60) dice
+        que corrige — mojar menos superficie reduce la evaporación del
+        suelo, no la transpiración de la planta.
+
+    Lo que esta prueba vigilaba sigue vigilado: la geometría medida NO se
+    ignora cuando el criterio es reposición total. Solo que ahora se ve en
+    `fraccion_mojada`, no escondida dentro del producto.
     """
     from app import db
     from app.parcelas.models import Parcela, MetodoRiego
@@ -934,17 +945,31 @@ def test_la_fraccion_mojada_y_la_de_auxilio_se_multiplican(app):
             # cambiara: la premisa estaba incompleta, no el motor.
             parcela.textura_suelo_id = None
             c = contexto(parcela)
-            return c["fraccion_riego"], c["origen_fraccion_riego"]
+            return (c["fraccion_riego"], c["origen_fraccion_riego"],
+                    c["fraccion_mojada"])
 
         try:
-            # Lo que antes se ignoraba: geometría con reposición total.
-            assert con("reposicion_total", 0.75, 0.40, None) == (0.5333, "geometria")
-            # Sin medir sigue siendo reposición entera.
-            assert con("reposicion_total", None, None, None) == (1.0, "reposicion_total")
-            # Auxilio solo, como antes.
-            assert con("auxilio", None, None, 0.6) == (0.6, "auxilio")
-            # Y las dos juntas se MULTIPLICAN.
-            assert con("auxilio", 0.75, 0.40, 0.6) == (0.32, "geometria-auxilio")
+            # La geometría medida se captura, y con reposición total NO
+            # recorta `fraccion_riego`: 0.40/0.75 sale como fracción
+            # mojada, aparte, para entrar en la curva.
+            assert con("reposicion_total", 0.75, 0.40, None) == (
+                1.0, "reposicion_total", 0.5333)
+
+            # Sin medir no hay mojada que aplicar, y el riego sigue entero.
+            assert con("reposicion_total", None, None, None) == (
+                1.0, "reposicion_total", None)
+
+            # El auxilio, solo, sigue siendo manejo y sigue en su sitio.
+            assert con("auxilio", None, None, 0.6) == (0.6, "auxilio", None)
+
+            # Y las dos juntas ya NO se multiplican: 0.6 de manejo y
+            # 0.5333 de geometría, cada una por su camino. El producto
+            # (0.32) recortaba la transpiración de la etapa media, que es
+            # justo lo que no debe recortarse.
+            riego, origen, mojada = con("auxilio", 0.75, 0.40, 0.6)
+            assert (riego, origen) == (0.6, "auxilio")
+            assert mojada == pytest.approx(0.5333)
+            assert riego != pytest.approx(0.6 * 0.5333)
         finally:
             db.session.rollback()
 
@@ -1097,3 +1122,161 @@ def test_un_panel_sin_precio_no_se_esconde():
 
     listados = [p["marca"] for p in paneles_compatibles([barato, sin_precio], ctx)]
     assert "DESCONOCIDO" in listados
+
+
+# ── El origen de la fracción mojada tiene que llegar al documento ────────
+
+def test_la_formula_de_la_fraccion_mojada_vive_en_un_solo_sitio():
+    """Estaba escrita tres veces y las tres podían divergir.
+
+    `desde_parcela`, `reparto` y —traducida a JS— el panel del frontend
+    calculaban cada uno su `fw`. No es una fórmula complicada; el problema
+    es que este número MULTIPLICA la demanda de agua, así que dos copias
+    que se separen dimensionan dos bombas distintas para la misma parcela
+    según por dónde entre el cálculo.
+    """
+    from app.data import FW_MAX, FW_MIN, fraccion_mojada
+
+    # Banda de 0.75 m entre cintas a 0.80 m: casi se tocan.
+    assert fraccion_mojada(0.75, 0.80) == pytest.approx(0.9375)
+    # Calabaza, con las hileras al doble de distancia.
+    assert fraccion_mojada(0.75, 1.50) == pytest.approx(0.50)
+
+    # Que las bandas se toquen significa que se moja TODO, no más de todo.
+    assert fraccion_mojada(1.10, 0.80) == FW_MAX
+    assert fraccion_mojada(0.10, 3.00) == FW_MIN
+
+    # Y sin dato NO se inventa un 1.0, que se leería como medido.
+    assert fraccion_mojada(None, 0.80) is None
+    assert fraccion_mojada(0.75, None) is None
+    assert fraccion_mojada(0.75, 0) is None
+
+
+def test_el_origen_de_la_fraccion_mojada_sobrevive_hasta_los_supuestos(app):
+    """La cadena que estaba rota, comprobada de punta a punta.
+
+    `origen_fraccion_mojada` se calculaba en `desde_parcela.contexto()` y
+    NO lo leía nadie: la respuesta de la API publicaba solo el compuesto
+    `origen_fraccion_riego` ("geometria-auxilio"), que no dice lo único
+    que importa —si esa geometría se midió con cinta métrica o se estimó
+    del catálogo—, y el anexo del PDF ni siquiera sabía traducir sus
+    valores.
+
+    Es el dato que más mueve el agua y era el único cuyo origen no
+    llegaba a ninguna parte. Esta prueba existe para que no se vuelva a
+    caer en silencio: romperlo no rompe ningún cálculo, solo deja de
+    poder auditarse, que es exactamente cómo pasó desapercibido.
+    """
+    from app.calculos.brain import dimensionar_proyecto
+
+    with app.app_context():
+        resultado = dimensionar_proyecto(
+            lat=20.69, lng=-88.20, kc=1.2, area_ha=0.5,
+            tipo_riego="goteo", fraccion_riego=0.9375,
+            fraccion_mojada=0.9375, origen_fraccion_mojada="estimada",
+        )
+
+    supuestos = resultado["supuestos"]
+    assert supuestos["fraccion_mojada"] == pytest.approx(0.9375)
+    assert supuestos["origen_fraccion_mojada"] == "estimada"
+
+    # Y el documento sabe decirlo en palabras, no con la clave cruda.
+    from app.reportes.generador import _origen
+
+    for clave in ("medida", "estimada", "sin_dato"):
+        assert _origen(clave) != clave
+
+
+def test_la_fraccion_mojada_no_entra_en_el_calculo_por_esta_via(app):
+    """Publicarla NO puede cambiar ningún número.
+
+    `fraccion_mojada` y su origen viajan solo para poder contarlos; el
+    producto ya viene hecho en `fraccion_riego`. Si alguna vez empiezan a
+    multiplicar por su cuenta, el agua se recortaría DOS veces.
+    """
+    from app.calculos.brain import dimensionar_proyecto
+
+    comunes = dict(lat=20.69, lng=-88.20, kc=1.2, area_ha=0.5,
+                   tipo_riego="goteo", fraccion_riego=0.9375)
+    with app.app_context():
+        con = dimensionar_proyecto(fraccion_mojada=0.9375,
+                                   origen_fraccion_mojada="estimada", **comunes)
+        sin = dimensionar_proyecto(**comunes)
+
+    assert (con["agronomia"]["mes_critico"]["demanda_m3_dia"]
+            == sin["agronomia"]["mes_critico"]["demanda_m3_dia"])
+
+
+# ── La memoria de cálculo ───────────────────────────────────────────────
+
+def test_la_memoria_reconstruye_el_calculo_entero(app):
+    """Un resultado sin su derivación no se puede auditar, solo creer.
+
+    La memoria tiene que traer las doce iteraciones mensuales Y cada
+    fórmula con sus valores sustituidos — no un resumen, sino el camino
+    que lleva de los datos de la parcela a los paneles.
+    """
+    from app.calculos.brain import dimensionar_proyecto
+    from app.calculos.memoria import construir
+
+    with app.app_context():
+        resultado = dimensionar_proyecto(
+            lat=20.69, lng=-88.20, kc=1.2, area_ha=0.5, tipo_riego="goteo")
+
+    memoria = construir(resultado)
+    claves = [s["clave"] for s in memoria["secciones"]]
+
+    # El camino completo, no un extracto.
+    for esperada in ("entradas", "meses", "critico", "cdt", "friccion", "energia"):
+        assert esperada in claves, esperada
+
+    # Las DOCE iteraciones, con el mes crítico señalado.
+    meses = next(s for s in memoria["secciones"] if s["clave"] == "meses")
+    assert len(meses["tabla"]["filas"]) == 12
+    assert 0 <= meses["tabla"]["destacar"] < 12
+
+    # Y cada paso lleva su sustitución, que es lo que lo hace comprobable:
+    # una fórmula sin los números es un apunte, no una auditoría.
+    for seccion in memoria["secciones"]:
+        for paso in seccion.get("pasos") or []:
+            assert paso["formula"], seccion["clave"]
+            assert paso["sustitucion"], f"{seccion['clave']}: {paso['concepto']}"
+            assert paso["resultado"] is not None, paso["concepto"]
+
+
+def test_la_memoria_no_deja_pasar_claves_internas(app):
+    """Lo que se enseña son palabras, no los identificadores del código.
+
+    Ya pasó con el anexo del PDF: imprimía «bd» y «metodo_riego» porque
+    nadie los traducía. Un documento que enseña claves internas obliga a
+    conocer el código para leerlo, que es justo lo contrario de auditable.
+    """
+    from app.calculos.brain import dimensionar_proyecto
+    from app.calculos.memoria import construir
+
+    with app.app_context():
+        resultado = dimensionar_proyecto(
+            lat=20.69, lng=-88.20, kc=1.2, area_ha=0.5, tipo_riego="goteo",
+            fraccion_mojada=0.9375, origen_fraccion_mojada="estimada")
+
+    texto = " ".join(
+        f"{p['concepto']} {p['formula']} {p['sustitucion']} {p['resultado']}"
+        for s in construir(resultado)["secciones"]
+        for p in (s.get("pasos") or []))
+
+    for clave in ("metodo_riego", "sin_dato", "kc_medio", "nasa_power"):
+        assert clave not in texto, clave
+
+
+def test_la_memoria_sobrevive_a_un_resultado_incompleto():
+    """Un proyecto viejo o a medias no puede tumbar la pantalla.
+
+    La memoria se arma sobre lo que haya; si falta, lo dice con una raya.
+    Reventar aquí dejaría sin abrir el detalle de una parcela por un dato
+    que ni siquiera se está mirando.
+    """
+    from app.calculos.memoria import construir
+
+    assert construir({})["secciones"]
+    assert construir(None)["secciones"] == []
+    assert construir({"agronomia": {}})["secciones"]

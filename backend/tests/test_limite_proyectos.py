@@ -160,3 +160,22 @@ def test_los_borrados_no_ocupan_sitio(app, proyectos, usuario_limpio):
         creados[0].deleted_at = datetime.now(timezone.utc)
         db.session.commit()
         assert _tope_de_proyectos(usuario_limpio, None) is None
+
+
+def test_parcela_en_papelera_no_ocupa_sitio(app, proyectos, usuario_limpio, parcelas_reales):
+    """El caso reportado: enviar la PARCELA a la papelera (soft delete) no
+    toca su proyecto (`_dar_de_baja_parcela` en gis/routes.py no lo borra
+    ni lo desactiva), así que sin el join a `Parcela.deleted_at` ese
+    proyecto seguía "ocupando" cupo aunque la parcela ya no apareciera en
+    ningún lado de la app — a diferencia de `test_los_borrados_no_ocupan_
+    sitio`, que borra el PROYECTO, no la parcela."""
+    with app.app_context():
+        from datetime import datetime, timezone
+        from app.data import MAX_PROYECTOS_POR_USUARIO
+        creados = proyectos(MAX_PROYECTOS_POR_USUARIO)
+        assert _tope_de_proyectos(usuario_limpio, None) is not None
+
+        parcela = Parcela.query.get(creados[0].parcela_id)
+        parcela.deleted_at = datetime.now(timezone.utc)
+        db.session.commit()
+        assert _tope_de_proyectos(usuario_limpio, None) is None

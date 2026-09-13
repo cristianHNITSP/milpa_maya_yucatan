@@ -13,6 +13,89 @@
     --border-radius: 0;
 }
 
+/* "Equipos que cumplen": este SÍ se queda con la tarjeta chica por
+ * defecto de Ionic —no hace falta pantalla completa para una lista—.
+ * Reportado con captura, tres veces seguidas: "se ve plano, sin
+ * contraste" — las dos primeras eran adivinar sin comprobar, y las dos
+ * fallaron. Esta vez sí se abrió el modal DE VERDAD (Playwright, cuenta
+ * de desarrollo sembrada) y se leyó `getComputedStyle` en vivo antes de
+ * tocar nada más.
+ *
+ * ── Lo que de verdad pasaba ──────────────────────────────────────────
+ *
+ * `.modal-referencias { --background: ...; --box-shadow: ...;
+ * --backdrop-opacity: 0.4; }` se cargaba bien (confirmado leyendo
+ * `document.styleSheets`: la regla está, con el texto exacto), pero
+ * NUNCA GANABA la cascada contra el propio `:host { --backdrop-opacity:
+ * 0; --box-shadow: none; }` de Ionic (`@ionic/core/.../modal.md.css`):
+ * un selector de clase y un `:host` pesan IGUAL (una pseudoclase, misma
+ * especificidad), y ahí gana quien se inyecta último — cosa que solo se
+ * ve comparando `getComputedStyle` de verdad, nunca leyendo el CSS.
+ *
+ * Subir la especificidad (`ion-modal.modal-referencias`, elemento +
+ * clase) alcanzó para `--backdrop-opacity`, pero NO para
+ * `--background`/`--box-shadow` de ese mismo bloque — verificado, otra
+ * vez, con el modal abierto de verdad: seguían leyendo los valores de
+ * Ionic. `!important` es lo único que garantiza ganarle a un `:host`
+ * interno del componente, no importa cómo se inyecte su hoja. */
+ion-modal.modal-referencias {
+    /* El fondo de PÁGINA (no el de card): antes tenía `--surface-solid`,
+     * el MISMO token que ya usa `--ion-item-background` para el fondo
+     * de la lista de adentro (`ion-list.list-inset`) — los dos quedaban
+     * con el mismo color, así que la lista no se leía "elevada" sobre
+     * nada (§2 del sistema de diseño: página y card son DOS tonos distintos
+     * a propósito). */
+    /* `!important` en las tres: comprobado con Playwright que NI
+     * SIQUIERA `ion-modal.modal-referencias` (elemento + clase) le gana
+     * al `:host { ...; }` de Ionic (`--box-shadow: none` incluido, en el
+     * MISMO bloque que `--backdrop-opacity`) — misma pelea de
+     * especificidad que la de abajo, y la especificidad sola no
+     * alcanzó (seguía leyendo los valores de Ionic en
+     * `getComputedStyle`, no los de aquí). `!important` es la única
+     * garantía real contra una regla `:host` interna del componente,
+     * pase lo que pase con el orden de inyección de su hoja. */
+    --background: var(--ion-background-color) !important;
+    --box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35) !important;
+    --backdrop-opacity: 0.4 !important;
+}
+
+/* La lista de dentro se sube con una sombra real: en Material los
+ * `ion-list[inset]` no traen una por su cuenta (los `ion-card` sí — ver
+ * el comentario de §2 en material.css: "lo que la levanta del fondo es
+ * la SOMBRA, no un borde").
+ *
+ * `.list-inset`, NO `[inset]`: `<IonList inset>` de React pasa una prop
+ * booleana, y lo que Ionic refleja en el DOM es la CLASE `list-inset`
+ * (confirmado leyendo el HTML real: `class="md list-md list-inset
+ * hydrated"`), no un atributo `inset`. El selector de atributo nunca
+ * encontraba nada — otro de los motivos por los que esto no se veía. */
+ion-modal.modal-referencias ion-list.list-inset {
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+}
+
+/* El telón (`ion-backdrop`) tiene su propio problema aparte, TAMBIÉN
+ * encontrado leyendo Ionic (`animations/md.enter.js`): no tiene una
+ * opacidad visible por CSS estático — nace en `opacity: 0.01`
+ * (backdrop.md.css) y la única vez que sube a `var(--backdrop-opacity)`
+ * es DENTRO de la animación de entrada del modal, vía Web Animations.
+ * Si esa animación no corre completa —`prefers-reduced-motion`, o
+ * cualquier otro motivo por el que Ionic decida no animar— el telón se
+ * queda pegado en ese 0.01 de siempre: cero oscurecido detrás, que es
+ * justo lo que se veía en la captura. `::part(backdrop)` es la parte
+ * expuesta por Ionic (`part="backdrop"` en modal.js) para tocar ese
+ * elemento desde FUERA de su shadow DOM — con la opacidad fija aquí, se
+ * ve SIEMPRE, corra o no la animación. Mismo problema de especificidad
+ * que arriba: hace falta `ion-modal.modal-referencias`, no solo la
+ * clase sola. */
+ion-modal.modal-referencias::part(backdrop) {
+    /* Y aquí el motivo del `!important` es OTRO, más simple: `::part()`
+     * pesa como un elemento (una de las especificidades más bajas que
+     * hay), así que el `:host { opacity: 0.01; }` DE ADENTRO del propio
+     * `<ion-backdrop>` (que también es un componente con su propio
+     * shadow, ver backdrop.md.css) le gana sin esfuerzo. */
+    opacity: 0.4 !important;
+}
+
 /* Y en escritorio TAMBIÉN a pantalla completa.
  *
  * Ionic define `:host { --width: 600px; --height: 600px }` dentro de una media

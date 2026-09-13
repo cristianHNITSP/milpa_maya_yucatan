@@ -148,6 +148,23 @@ class ProyectoDimensionamiento(db.Model):
     # `resultado`— nunca calculó ni devolvió esa clave. Comprobado contra
     # los proyectos reales de la base: siempre `None`. No había nada que
     # migrar.
+
+    # El resultado COMPLETO del motor por escenario:
+    # `{"neutro": {...}, "estudio": {...}}`.
+    #
+    # Es la FUENTE de la memoria de cálculo (`calculos/memoria.py`): las
+    # doce iteraciones mensuales y cada fórmula con sus valores
+    # sustituidos, que ven el anexo del PDF y la pantalla de detalle.
+    #
+    # La memoria NO se guarda armada. Sería un derivado duplicado —una
+    # copia esperando a divergir— y bastaría con corregir un texto para
+    # que los proyectos viejos siguieran enseñando la versión antigua sin
+    # que nada avisara. Lo que persiste es esto; la memoria se construye
+    # al leer, con el código de hoy sobre los números de aquel día.
+    #
+    # Tiene que contener SIEMPRE el escenario del propio proyecto. Se
+    # guardaba solo el alterno, y así cinco de once proyectos se quedaron
+    # sin nada con lo que reconstruir su cálculo.
     escenarios_calculados = db.Column(JSONB, nullable=True)
     # Ver `modelos_parametro.VERSION_CAPACIDADES_ACTUAL`. Sella con qué
     # versión del motor se guardó ESTE proyecto — server_default=1 para que
@@ -194,6 +211,12 @@ class ProyectoDimensionamiento(db.Model):
         cascade="all, delete-orphan", lazy="selectin")
 
     resultados = db.relationship("ResultadoCalculo", back_populates="proyecto")
+    # El resultado POR zona (incluida la 1) — este proyecto sigue siendo el
+    # AGREGADO. Ver ProyectoZona.
+    zonas = db.relationship(
+        "ProyectoZona", back_populates="proyecto",
+        cascade="all, delete-orphan", lazy="selectin",
+        order_by="ProyectoZona.numero")
     # Referencia completa hacia los documentos: mandar el proyecto a la
     # papelera no se los lleva (ver `_dar_de_baja_proyecto` en
     # calculos/routes.py — un reporte es lo que el agricultor SE LLEVÓ, y
@@ -201,6 +224,62 @@ class ProyectoDimensionamiento(db.Model):
     # siendo visible cuáles tiene, vivos o en papelera.
     reportes = db.relationship("Reporte", back_populates="proyecto",
                                lazy="select")
+
+    def detalle_guardado(self, escenario: str | None = None
+                         ) -> tuple[dict | None, str | None]:
+        """El dict completo del motor que hay guardado, y de qué escenario.
+
+        Devuelve `(detalle, clave)`. La clave es la PEDIDA cuando existe; si
+        no, cualquier otra que sí esté guardada — porque los proyectos
+        anteriores a que se garantizara el escenario propio solo tienen el
+        alterno, y con `None` la pantalla y el PDF quedaban diciendo que
+        ningún equipo del catálogo cumplía y sin los metros de material.
+        Son equipos verdaderos calculados con otros supuestos: enseñarlos
+        DICIENDO cuáles son (por eso vuelve la clave, y no solo el dict) es
+        más honesto que no enseñar nada y culpar al catálogo.
+
+        `(None, None)` cuando no hay ningún escenario guardado.
+        """
+        guardados = self.escenarios_calculados
+        if not isinstance(guardados, dict):
+            return None, None
+        clave = escenario or self.escenario or "neutro"
+        if not isinstance(guardados.get(clave), dict):
+            clave = next((k for k, v in guardados.items()
+                          if isinstance(v, dict)), None)
+        return (guardados[clave], clave) if clave else (None, None)
+
+    @property
+    def memoria_disponible(self) -> bool:
+        """¿Se puede reconstruir el cálculo de este proyecto?
+
+        Depende de que `escenarios_calculados` traiga algún escenario. Los
+        proyectos guardados antes de que eso se garantizara no tienen con
+        qué, y la pantalla necesita saberlo para no ofrecer una pestaña que
+        va a salir vacía.
+
+        No se recalcula para rellenarlos: hoy daría otros números que los
+        que se entregaron, y una memoria que explica un documento distinto
+        es peor que no tener memoria.
+        """
+        return self.detalle_guardado()[0] is not None
+
+    def memoria(self, escenario: str | None = None) -> dict | None:
+        """La memoria de cálculo, armada al leer. `None` si no hay fuente.
+
+        Recibe escenario porque la pantalla deja alternar entre ellos, y la
+        memoria tiene que seguir a lo que se está mirando: sin esto, ver el
+        optimista enseñaba las sustituciones del prudente. No se guarda
+        armada —sería un derivado duplicado que se desincroniza en silencio—
+        sino que se construye sobre `escenarios_calculados`, que es lo que
+        de verdad persiste.
+        """
+        detalle, _ = self.detalle_guardado(escenario)
+        if detalle is None:
+            return None
+        from app.calculos.memoria import construir
+
+        return construir(detalle)
 
     def to_dict(self, *, incluir_reportes: bool = False) -> dict:
         """`incluir_reportes=True` dispara una consulta MÁS por proyecto
@@ -240,6 +319,11 @@ class ProyectoDimensionamiento(db.Model):
             # tiene delante para poder alternarla.
             "escenario": self.escenario,
             "escenarios_calculados": self.escenarios_calculados,
+            # Si la pantalla puede ofrecer la pestaña de memoria. Se
+            # publica el booleano y no la memoria entera: son varios kB
+            # por proyecto y `listar_proyectos` llama esto una vez por
+            # fila. La memoria se pide aparte, cuando alguien la abre.
+            "memoria_disponible": self.memoria_disponible,
             # Estas cuatro se guardaban (`campos_de_resultado`, calculos/
             # routes.py) pero nunca salían de aquí — cualquier pantalla que
             # lee `parcela.propuesta` para un proyecto YA GUARDADO (a
@@ -272,6 +356,17 @@ class ProyectoDimensionamiento(db.Model):
                 (self.version_capacidades or 0) < VERSION_CAPACIDADES_ACTUAL
             ),
         }
+        # El desglose por pozo de la propuesta GUARDADA. Lista vacía en una
+        # parcela de un solo sistema, que es lo normal — quien lo consume
+        # distingue "no hay zonas" de "hay una sola" por su longitud.
+        #
+        # `ProyectoZona.to_dict()` existía y no tenía ni un llamador: las
+        # filas por zona se escribían y solo las leía el worker del PDF, así
+        # que "Ver detalles" no tenía forma de enseñar la propuesta guardada
+        # por zona y la recalculaba al vuelo en cada apertura. Las columnas
+        # de arriba son ahora el AGREGADO de estas filas (ver
+        # `guardar_proyecto`), así que esta lista es lo que las explica.
+        base["zonas"] = [z.to_dict() for z in sorted(self.zonas, key=lambda z: z.numero)]
         if incluir_reportes:
             # Referencia completa hacia sus documentos, con el estado de
             # CADA uno — no solo un conteo. Un reporte no muere con el
@@ -305,6 +400,83 @@ class ProyectoDimensionamiento(db.Model):
 
     def __repr__(self):
         return f"<ProyectoDimensionamiento {self.id} {self.estado_proyecto}>"
+
+
+# ─────────────────────────────────────────────────────────────
+# calculos.proyecto_zona — el resultado POR zona
+# ─────────────────────────────────────────────────────────────
+
+class ProyectoZona(db.Model):
+    """El dimensionamiento de UNA zona (un pozo, una bomba, su tubería) —
+    una fila por zona, incluida la 1, dentro de un `ProyectoDimensionamiento`
+    que sigue siendo el AGREGADO de todas ellas.
+
+    Mismas columnas que `ProyectoDimensionamiento` traía para una sola
+    bomba, ahora una fila por cada una. `brain.dimensionar_proyecto` no
+    cambia: se le llama una vez por zona y esto guarda lo que devuelve.
+    """
+    __tablename__ = "proyecto_zona"
+    __table_args__ = (
+        db.UniqueConstraint("proyecto_id", "numero", name="uq_proyecto_zona_numero"),
+        db.Index("ix_proyecto_zona_proyecto_id", "proyecto_id"),
+        {"schema": "calculos"},
+    )
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    proyecto_id = db.Column(
+        db.BigInteger,
+        db.ForeignKey("calculos.proyecto_dimensionamiento.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    numero = db.Column(db.SmallInteger, nullable=False)
+    area_ha = db.Column(db.Numeric(8, 4), nullable=True)
+    deficit_m3_dia = db.Column(db.Numeric(8, 2), nullable=True)
+    cdt_m = db.Column(db.Numeric(6, 2), nullable=True)
+    perdidas_friccion_m = db.Column(db.Numeric(6, 2), nullable=True)
+    potencia_hidraulica_w = db.Column(db.Numeric(8, 2), nullable=True)
+    potencia_fv_kwp = db.Column(db.Numeric(6, 2), nullable=True)
+    hsp_promedio = db.Column(db.Numeric(4, 2), nullable=True)
+    costo_total_mxn = db.Column(db.Numeric(12, 2), nullable=True)
+    profundidad_pozo_m = db.Column(db.Numeric(6, 2), nullable=True)
+    origen_profundidad = db.Column(db.String(20), nullable=True)
+    origen_longitud_conduccion = db.Column(db.String(20), nullable=True)
+    requisitos = db.Column(JSONB, nullable=True)
+    costo_estimado = db.Column(JSONB, nullable=True)
+    trazado = db.Column(JSONB, nullable=True)
+    materiales = db.Column(JSONB, nullable=True)
+    escenarios_calculados = db.Column(JSONB, nullable=True)
+    created_at = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    proyecto = db.relationship("ProyectoDimensionamiento", back_populates="zonas")
+    productos = db.relationship("ProyectoProducto", back_populates="zona",
+                                cascade="all, delete-orphan", lazy="selectin")
+
+    def to_dict(self) -> dict:
+        return {
+            "numero": self.numero,
+            "area_ha": float(self.area_ha) if self.area_ha is not None else None,
+            "deficit_m3_dia": float(self.deficit_m3_dia) if self.deficit_m3_dia is not None else None,
+            "cdt_m": float(self.cdt_m) if self.cdt_m is not None else None,
+            "perdidas_friccion_m": float(self.perdidas_friccion_m) if self.perdidas_friccion_m is not None else None,
+            "potencia_hidraulica_w": float(self.potencia_hidraulica_w) if self.potencia_hidraulica_w is not None else None,
+            "potencia_fv_kwp": float(self.potencia_fv_kwp) if self.potencia_fv_kwp is not None else None,
+            "hsp_promedio": float(self.hsp_promedio) if self.hsp_promedio is not None else None,
+            "costo_total_mxn": float(self.costo_total_mxn) if self.costo_total_mxn is not None else None,
+            "profundidad_pozo_m": float(self.profundidad_pozo_m) if self.profundidad_pozo_m is not None else None,
+            "origen_profundidad": self.origen_profundidad,
+            "origen_longitud_conduccion": self.origen_longitud_conduccion,
+            "requisitos": self.requisitos,
+            "costo_estimado": self.costo_estimado,
+            "trazado": self.trazado,
+            "materiales": self.materiales,
+            "escenarios_calculados": self.escenarios_calculados,
+        }
+
+    def __repr__(self):
+        return f"<ProyectoZona proyecto={self.proyecto_id} numero={self.numero}>"
 
 
 # ─────────────────────────────────────────────────────────────
@@ -349,7 +521,7 @@ class ProyectoProducto(db.Model):
     """
     __tablename__ = "proyecto_producto"
     __table_args__ = (
-        db.UniqueConstraint("proyecto_id", "categoria", "producto_id",
+        db.UniqueConstraint("proyecto_id", "proyecto_zona_id", "categoria", "producto_id",
                             name="uq_proyecto_producto"),
         db.CheckConstraint(
             "categoria IN ('bombas','paneles','controladores','conduccion',"
@@ -367,6 +539,15 @@ class ProyectoProducto(db.Model):
         db.BigInteger,
         db.ForeignKey("calculos.proyecto_dimensionamiento.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    # NULL = de la parcela entera (agregado) — el significado que ya tenía
+    # esta fila antes de que existieran las zonas. Con zona, cada una
+    # compra su propia bomba: la Zona 1 y la Zona 2 pueden proponer
+    # productos distintos para "bombas".
+    proyecto_zona_id = db.Column(
+        db.BigInteger,
+        db.ForeignKey("calculos.proyecto_zona.id", ondelete="CASCADE"),
+        nullable=True,
     )
     categoria = db.Column(db.String(20), nullable=False)
     # Sin clave foránea a una tabla concreta: las siete categorías salen de
@@ -396,11 +577,14 @@ class ProyectoProducto(db.Model):
 
     proyecto = db.relationship("ProyectoDimensionamiento",
                                back_populates="productos")
+    zona = db.relationship("ProyectoZona", back_populates="productos")
 
     def to_dict(self) -> dict:
         return {
             "categoria": self.categoria,
             "producto_id": self.producto_id,
+            # None = de la parcela entera. Ver la nota junto a la columna.
+            "zona_numero": self.zona.numero if self.zona else None,
             "piezas": self.piezas,
             "precio_referencia_mxn": (float(self.precio_referencia_mxn)
                                       if self.precio_referencia_mxn is not None

@@ -31,8 +31,10 @@ from app.common.error_handlers import safe_500
 from app import db
 from app.auth.models import Usuario
 from app.calculos.brain import dimensionar_proyecto
-from app.calculos.models import ProyectoDimensionamiento, ResultadoCalculo
+from app.data import dias_del_mes
+from app.calculos.models import ProyectoDimensionamiento, ProyectoZona, ResultadoCalculo
 from app.calculos.contraste import contrastar
+from app.calculos.memoria import construir as _memoria
 from app.calculos.modelos_parametro import ESCENARIOS, ParametroIngenieria
 from app.calculos.queries import (
     SinDatosClimaticos, obtener_clima_coordenadas, obtener_clima_municipio,
@@ -209,8 +211,27 @@ def _congelar_precios(cumplen: dict) -> list[dict]:
     return congelado
 
 
-def _asociar_productos(proyecto, cumplen: dict) -> None:
+def _asociar_productos(proyecto, cumplen: dict, zona_id: int | None = None,
+                       reemplazar: bool = True) -> None:
     """Deja en el proyecto TODO lo que cumplió, sin jerarquía.
+
+    ── Una zona, un juego de equipo ────────────────────────────────────
+
+    `zona_id` es el `ProyectoZona.id` al que pertenecen estas filas. Con
+    varios pozos, cada uno compra SU bomba, SU controlador y SUS paneles,
+    así que el proyecto guarda N juegos distinguidos por esa columna. `None`
+    es el caso de un solo sistema: una parcela, un juego — el 99%.
+
+    Sin esto, `proyecto_zona_id` no se escribía nunca. Dos daños: en la base
+    no había dos bombas por ningún lado (solo el juego del cálculo que
+    ignoraba las zonas, una bomba que no riega ninguna zona real), y como
+    esa columna entró en `uq_proyecto_producto` y todas las filas quedaban
+    en NULL, el índice dejó de imponer nada — en Postgres dos NULL no
+    chocan. Justo el índice cuya rotura se documenta más abajo.
+
+    `reemplazar=False` AÑADE sin borrar lo anterior, para poder llamar a
+    esto una vez por zona: el borrado lo hace la primera (o quien llama,
+    antes del bucle).
 
     Se borra lo anterior y se vuelve a escribir: recalcular un proyecto
     cambia los requisitos, así que lo que cumplía antes puede no cumplir
@@ -245,7 +266,7 @@ def _asociar_productos(proyecto, cumplen: dict) -> None:
     """
     from app.calculos.models import ProyectoProducto
 
-    if proyecto.id is not None:
+    if reemplazar and proyecto.id is not None:
         # `is not None` y no `es_nuevo`: un proyecto recién creado todavía
         # no tiene id (se asigna al flush), y filtrar por `None` borraría
         # cero filas de todas formas — pero pedirlo sería sugerir que aquí
@@ -259,8 +280,8 @@ def _asociar_productos(proyecto, cumplen: dict) -> None:
         # borrar; sin expirarla, `append` los conservaría al lado de los
         # nuevos y el flush siguiente intentaría reinsertarlos.
         db.session.expire(proyecto, ["productos"])
+        proyecto.productos.clear()
 
-    proyecto.productos.clear()
     for categoria, productos in (cumplen or {}).items():
         clave = _PRECIO_GUARDADO.get(categoria)
         for prod in productos or []:
@@ -272,6 +293,7 @@ def _asociar_productos(proyecto, cumplen: dict) -> None:
             proyecto.productos.append(ProyectoProducto(
                 categoria=categoria,
                 producto_id=int(prod["id"]),
+                proyecto_zona_id=zona_id,
                 piezas=prod.get("piezas"),
                 precio_referencia_mxn=precio,
                 precio_unitario_mxn=prod.get(
@@ -434,7 +456,7 @@ def campos_de_resultado(resultado: dict, de_parcela: dict) -> dict:
         # parcela ya guardada, porque el desglose mensual completo no viaja
         # de vuelta al frontend en cada carga.
         "precipitacion_mm_promedio": _f(
-            sum(r["precipitacion_mm"] for r in agronomia.get("desglose_mensual", [])) / 12
+            sum(r["precipitacion_mm_mes"] for r in agronomia.get("desglose_mensual", [])) / 12
             if agronomia.get("desglose_mensual") else 0
         ),
         "requisitos": propuesta.get("requisitos"),
@@ -488,12 +510,114 @@ def campos_de_resultado(resultado: dict, de_parcela: dict) -> dict:
     }
 
 
+def dimensionar_zonas(parcela, escenario=None) -> dict:
+    """Dimensiona CADA zona de la parcela por separado (la 1 incluida) y
+    agrega. `brain.dimensionar_proyecto` no sabe que existen las zonas —se
+    le llama una vez por cada una, vía `calcular_escenario`, exactamente
+    como ya se le llamaba una vez por parcela.
+
+    Devuelve `{"zonas": [...], "agregado": {...}}`. Cada entrada de
+    `zonas` es `{"numero", "vacia"|"incompleta"|None, "resultado",
+    "campos"}` — `resultado` es el dict crudo de `calcular_escenario`
+    (para el PDF/memoria de esa zona) y `campos` ya viene por
+    `campos_de_resultado`, listo para `ProyectoZona`.
+
+    Una zona SIN mecates sembrados (`vacia`) o sin método de riego
+    resoluble (`incompleta`) no rompe a las demás: se salta y aporta cero
+    al agregado — un pozo recién anexado, todavía sin pintar, no debe
+    impedir ver el resultado de los que sí están listos.
+    """
+    from app.calculos.desde_parcela import calcular_escenario, contexto_de_zona
+    from app.calculos.reparto import reparto_por_cultivo
+
+    zonas_salida = []
+    for z in parcela.todas_las_zonas():
+        # Sin pozo marcado el cálculo NO falla: cae al respaldo fijo de
+        # `LONGITUD_TUBERIA_DEFECTO` (24 m, data/riego.py) y sale una bomba,
+        # unos paneles y un costo completos, calculados con una tubería
+        # genérica que no es la de este terreno. Eso es legítimo como
+        # estimación, pero tiene que DECIRSE: sin esta bandera la pantalla
+        # presentaba ese número igual que uno medido sobre el trazo real.
+        sin_pozo = z.punto_equipo is None
+        # Los mecates a los que el agricultor quitó la tubería a mano
+        # ("eliminar una conexión", paso 4): están sembrados pero esta
+        # bomba no los riega, así que su agua no entra en su dimensionado.
+        # La bomba se calcula para lo que de verdad riega.
+        sin_tuberia = z.celdas_sin_tuberia()
+        reparto_z = reparto_por_cultivo(parcela, zona_numero=z.numero,
+                                        excluir=sin_tuberia)
+        if not reparto_z:
+            zonas_salida.append({"numero": z.numero, "vacia": True, "incompleta": False,
+                                 "sin_pozo": sin_pozo,
+                                 "mecates_sin_tuberia": len(sin_tuberia),
+                                 "resultado": None, "campos": None})
+            continue
+        ctx = contexto_de_zona(parcela, z, reparto_z)
+        if not ctx.get("tipo_riego") or not ctx.get("kc") or not ctx.get("area_ha"):
+            zonas_salida.append({"numero": z.numero, "vacia": False, "incompleta": True,
+                                 "sin_pozo": sin_pozo,
+                                 "mecates_sin_tuberia": len(sin_tuberia),
+                                 "resultado": None, "campos": None})
+            continue
+        resultado = calcular_escenario(
+            escenario, municipio_id=ctx["municipio_id"], lat=ctx["lat"], lng=ctx["lng"],
+            kc=ctx["kc"], area_ha=ctx["area_ha"], tipo_riego=ctx["tipo_riego"],
+            fraccion_riego=ctx["fraccion_riego"], fecha_siembra=ctx["fecha_siembra"],
+            etapas_cultivo=ctx["etapas_cultivo"], de_parcela=ctx, reparto=reparto_z,
+            parcela_obj=parcela,
+            # Lo que hace que el TRAZADO de esta zona sea el suyo: su pozo,
+            # sus emisores, sus rótulos de cultivo. Sin esto las N zonas
+            # devolvían el mismo dibujo de la parcela entera y "Ver
+            # detalles" lo enseñaba N veces superpuesto.
+            zona=z,
+        )
+        campos = campos_de_resultado(resultado, ctx)
+        # `campos_de_resultado` no trae `area_ha` (no es parte del
+        # resultado del motor, es de la parcela) — aquí sí hace falta:
+        # es de ZONA, y `ProyectoZona.area_ha` la necesita para persistir.
+        campos["area_ha"] = ctx["area_ha"]
+        zonas_salida.append({"numero": z.numero, "vacia": False, "incompleta": False,
+                             "sin_pozo": sin_pozo,
+                             "mecates_sin_tuberia": len(sin_tuberia),
+                             "resultado": resultado, "campos": campos})
+
+    # ── El agregado ──────────────────────────────────────────────────────
+    # Suma lo que se SUMA de verdad (demanda, potencia, costo); la CDT no
+    # se suma —dos bombas no cargan una sobre la otra— así que el agregado
+    # publica la MAYOR, que es la que manda si alguien pregunta "¿qué tan
+    # dura es esta parcela?" en un solo número.
+    con_datos = [z["campos"] for z in zonas_salida if z["campos"]]
+    agregado = {
+        "zonas_totales": len(zonas_salida),
+        "zonas_con_datos": len(con_datos),
+        "deficit_m3_dia": round(sum(c["deficit_m3_dia"] or 0 for c in con_datos), 2) if con_datos else None,
+        "potencia_hidraulica_w": round(sum(c["potencia_hidraulica_w"] or 0 for c in con_datos), 2) if con_datos else None,
+        "potencia_fv_kwp": round(sum(c["potencia_fv_kwp"] or 0 for c in con_datos), 2) if con_datos else None,
+        "costo_total_mxn": round(sum(c["costo_total_mxn"] or 0 for c in con_datos), 2) if con_datos else None,
+        "cdt_m": max((c["cdt_m"] for c in con_datos if c["cdt_m"] is not None), default=None),
+    }
+    return {"zonas": zonas_salida, "agregado": agregado}
+
+
 def _tope_de_proyectos(usuario_id, parcela_id):
-    """`None` si cabe; si no, la respuesta 409 lista para devolver."""
+    """`None` si cabe; si no, la respuesta 409 lista para devolver.
+
+    Cuenta solo proyectos cuya PARCELA sigue viva. Reportado: "si las
+    parcelas están en papelera no debería contar como límite" — mandar una
+    parcela a la papelera (soft delete, `_dar_de_baja_parcela` en
+    gis/routes.py) no toca su proyecto, así que sin este join el proyecto
+    seguía "ocupando" el cupo aunque su parcela ya no apareciera en ningún
+    lado de la app. El join es a la tabla, no a un id cacheado: si la
+    parcela se restaura, el proyecto vuelve a contar solo, sin tocar nada
+    aquí.
+    """
     from app.data import MAX_PROYECTOS_POR_USUARIO
     from app.calculos.models import ProyectoDimensionamiento as _P
-    q = _P.query.filter(_P.usuario_id == int(usuario_id),
-                        _P.deleted_at.is_(None))
+    q = _P.query.join(Parcela, Parcela.id == _P.parcela_id).filter(
+        _P.usuario_id == int(usuario_id),
+        _P.deleted_at.is_(None),
+        Parcela.deleted_at.is_(None),
+    )
     usados = q.count()
     if usados < MAX_PROYECTOS_POR_USUARIO:
         return None
@@ -833,6 +957,12 @@ def dimensionar():
         return jsonify({
             "status": "success",
             "simulacion": resultado,
+            # La memoria del escenario que se pidió, para que la pantalla
+            # pueda enseñar el paso a paso SIN esperar a guardar. Se arma
+            # del mismo resultado que va arriba, con el mismo módulo que
+            # alimenta el PDF: la app y el papel no pueden decir cosas
+            # distintas del mismo cálculo.
+            "memoria": _memoria(resultado),
             "comparacion": comparacion,
             # Los DOS escenarios, cada uno completo, para poder poner los
             # dos presupuestos lado a lado. `simulacion` sigue siendo el
@@ -861,6 +991,15 @@ def dimensionar():
                     "fraccion_mojada": de_parcela.get("fraccion_mojada"),
                     "fraccion_auxilio": de_parcela.get("fraccion_auxilio"),
                     "origen_fraccion": de_parcela.get("origen_fraccion_riego"),
+                    # El origen de la MOJADA, aparte del compuesto. Se
+                    # calculaba en `desde_parcela.contexto` y se tiraba
+                    # aquí: `origen_fraccion` es la cadena compuesta
+                    # ("geometria-auxilio") y no dice lo único que de
+                    # verdad importa saber — si esa geometría se MIDIÓ con
+                    # cinta métrica o se estimó del catálogo. Es el dato
+                    # más sensible del modelo y era el único cuyo origen
+                    # no llegaba a ninguna parte.
+                    "origen_fraccion_mojada": de_parcela.get("origen_fraccion_mojada"),
                 },
             },
         }), 200
@@ -870,6 +1009,79 @@ def dimensionar():
         return jsonify({"error": str(e)}), 422
     except Exception:
         return safe_500("calculos.dimensionar")
+
+
+# ─────────────────────────────────────────────────────────────
+# GET /api/calculos/parcelas/<id>/zonas/dimensionar — al vuelo, por zona
+# ─────────────────────────────────────────────────────────────
+
+@calculos_bp.get("/parcelas/<int:parcela_id>/zonas/dimensionar")
+@jwt_required()
+def dimensionar_por_zona(parcela_id: int):
+    """Simulación al vuelo (sin persistir) de CADA zona de la parcela, más
+    el agregado — para "Calcular" cuando hay más de un pozo. Con una sola
+    zona (el caso normal hoy) devuelve exactamente un elemento en `zonas`,
+    igual de válido que llamar a `/dimensionar?parcela_id=`.
+
+    No es un reemplazo de `/dimensionar`: esa ruta sigue sirviendo el caso
+    suelto (sin parcela) y el agregado de una sola parcela tal cual
+    siempre lo hizo. Esta es la vista POR ZONA que hacía falta para "Ver
+    detalles" y para decidir qué guardar.
+    """
+    try:
+        from app.parcelas.models import Parcela
+        parcela = db.session.get(Parcela, parcela_id)
+        if parcela is None or parcela.deleted_at is not None:
+            return jsonify({"error": "Parcela no encontrada"}), 404
+        claims = get_jwt()
+        if (parcela.usuario_id != int(get_jwt_identity())
+                and claims.get("nivel", 0) < NIVEL_ADMIN):
+            return jsonify({"error": "Sin permisos sobre esta parcela"}), 403
+
+        faltan_sistema = faltantes_del_sistema(
+            municipio_id=parcela.municipio_id, lat=None, lng=None)
+        if faltan_sistema:
+            return jsonify({
+                "error": "El sistema todavía no tiene los datos para dimensionar",
+                "faltantes": faltan_sistema,
+            }), 503
+
+        escenario = request.args.get("escenario")
+        salida = dimensionar_zonas(parcela, escenario)
+        # `resultado` crudo no viaja al cliente completo —es lo que ya
+        # pesa `/dimensionar`, con la memoria de cálculo adentro— salvo
+        # que se pida explícito con `?detalle=1` (lo usa "Ver detalles").
+        detalle = request.args.get("detalle") == "1"
+        zonas_json = []
+        for z in salida["zonas"]:
+            fila = {"numero": z["numero"], "vacia": z["vacia"],
+                    "incompleta": z["incompleta"],
+                    "sin_pozo": z.get("sin_pozo", False),
+                    "mecates_sin_tuberia": z.get("mecates_sin_tuberia", 0)}
+            if z["campos"]:
+                fila.update({k: v for k, v in z["campos"].items() if k != "_cumplen"})
+            if detalle and z["resultado"]:
+                fila["resultado"] = z["resultado"]
+                # ── La memoria de CADA zona ─────────────────────────────
+                #
+                # `memoria.construir` es una función pura de un `resultado`,
+                # así que no hace falta que sepa de zonas: se le da el de
+                # esta y devuelve SU paso a paso. La pantalla escondía la
+                # pestaña "Cómo se calculó" al mirar una zona —mejor eso
+                # que enseñar la del agregado como si fuera suya— pero
+                # esconderla era una limitación, no la respuesta: el dato
+                # para construirla ya estaba aquí.
+                #
+                # Solo bajo `detalle=1`, o sea solo con el detalle abierto:
+                # son varios kB por zona y no tienen por qué viajar en cada
+                # consulta del reparto.
+                fila["memoria"] = _memoria(z["resultado"])
+            zonas_json.append(fila)
+        return jsonify({"zonas": zonas_json, "agregado": salida["agregado"]}), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 422
+    except Exception:
+        return safe_500("calculos.dimensionar_por_zona")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -918,8 +1130,14 @@ def clima_municipio():
         if not datos:
             return jsonify({"error": "Sin datos climáticos para esas coordenadas"}), 404
         hsp = sum(d.hsp for d in datos) / len(datos)
-        et0_mm_dia = sum(d.et0_mm_mes for d in datos) / len(datos) / 30.44
-        precipitacion_mm = sum(d.precipitacion_mm_mes for d in datos) / len(datos)
+        et0_mm_dia = sum(d.et0_mm_dia for d in datos) / len(datos)
+        # La lluvia se ENSEÑA en mm/mes ("llueve tanto en abril"), así que
+        # aquí sí hay que volver a volumen: tasa por los días de cada mes.
+        # Promediar las tasas y rotularlas mm/mes daría una cifra treinta
+        # veces menor con la etiqueta de la grande.
+        precipitacion_mm = sum(
+            d.precipitacion_mm_dia * dias_del_mes(d.mes) for d in datos
+        ) / len(datos)
         nivel = obtener_profundidad_coordenadas(lat, lng)
         return jsonify({
             "municipio_id": None,
@@ -948,10 +1166,15 @@ def clima_municipio():
         return jsonify({"error": "Sin datos climáticos para ese municipio"}), 404
 
     hsp = sum(d.hsp for d in datos) / len(datos)
-    # DatoClimatico.et0_mm_mes es mm/MES — se pasa a mm/día (lo que ya
-    # mostraba el mock) con el promedio de días por mes (365.25/12).
-    et0_mm_dia = sum(d.et0_mm_mes for d in datos) / len(datos) / 30.44
-    precipitacion_mm = sum(d.precipitacion_mm_mes for d in datos) / len(datos)
+    # `DatoClimatico.et0_mm_dia` ya es mm/día. Aquí se dividía entre 30.44
+    # —una TERCERA convención de días por mes, distinta del 30 de la
+    # ingesta y del 30 del motor— que desapareció con el paso a tasas.
+    et0_mm_dia = sum(d.et0_mm_dia for d in datos) / len(datos)
+    # En mm/MES, que es como la enseña la pantalla — ver el gemelo de
+    # arriba, en la rama de coordenadas.
+    precipitacion_mm = sum(
+        d.precipitacion_mm_dia * dias_del_mes(d.mes) for d in datos
+    ) / len(datos)
     # `obtener_profundidad_pozo` a secas solo acierta si el municipio tiene
     # pozos de CONAGUA DENTRO de sus propios límites (57 de 106) — los otros
     # 49 (comprobado: Baca, Chacsinkín, Cuncunul...) caían siempre a "Sin
@@ -1070,14 +1293,30 @@ def guardar_proyecto():
     if es_invitado() and not solo_documento:
         return rechazo_de_invitado("guardar tu proyecto")
 
-    # Qué documentos generar — 'neutro' siempre corre (de ahí salen las
-    # columnas reales de la fila, ver más abajo), pero además se puede
-    # pedir cualquier otra clave de ESCENARIOS y se calcula completa.
-    # Default `["neutro"]`: ningún llamador viejo (que no manda este
-    # campo) cambia de comportamiento.
+    # Qué TIPO de PDF pedir para cada escenario de `generar_reportes` de
+    # abajo — "propuesta" (para comprar: números y equipos, sin las
+    # fórmulas) o "tecnico" (el mismo cálculo, con el anexo de cada
+    # fórmula y los valores que entraron en ella — para revisar, no para
+    # comprar). Antes esto solo existía en `/api/reportes/proyectos/<id>`
+    # (regenerar un documento de un proyecto YA guardado); pedido
+    # explícito: que se pueda elegir aquí mismo, al guardar por primera
+    # vez, no solo después desde Mi Resumen.
+    tipo_documento = "tecnico" if data.get("detalle_tecnico") else "propuesta"
+
+    # ── Guardar ya NO genera documento ──────────────────────────────────
+    #
+    # `generar_reportes` era la lista de escenarios de los que hacer PDF, y
+    # caía a `["neutro"]`: guardar SIEMPRE encolaba uno. Eran dos acciones
+    # pegadas en un botón, y el usuario pidió separarlas — "un botón para
+    # guardar el cálculo y luego un botón para generar pdf, nada de guardar
+    # y generar". El documento se pide aparte, por
+    # `POST /api/reportes/proyectos/<id>` (reportes/routes.py).
+    #
+    # Se sigue ACEPTANDO la lista para no romper a un cliente viejo que la
+    # mande, pero el defecto es no generar nada.
     from app.calculos.modelos_parametro import ESCENARIOS, VERSION_CAPACIDADES_ACTUAL
-    generar_reportes = data.get("generar_reportes") or ["neutro"]
-    if not isinstance(generar_reportes, list) or not generar_reportes:
+    generar_reportes = data.get("generar_reportes") or []
+    if not isinstance(generar_reportes, list):
         return jsonify({"error": "generar_reportes es una lista de escenarios"}), 400
     desconocidos = sorted(set(generar_reportes) - set(ESCENARIOS))
     if desconocidos:
@@ -1087,7 +1326,31 @@ def guardar_proyecto():
         }), 400
     # Sin duplicados y con 'neutro' primero — orden estable, nada que
     # dependa de en qué orden llegó la lista del cliente.
-    generar_reportes = ["neutro"] + sorted(set(generar_reportes) - {"neutro"})
+    if generar_reportes:
+        generar_reportes = ["neutro"] + sorted(set(generar_reportes) - {"neutro"})
+
+    # ── Y SIEMPRE se calculan los dos escenarios ────────────────────────
+    #
+    # Antes se guardaba solo el que se hubiera pedido para documento, así
+    # que el selector prudente/optimista de la pantalla se quedaba sin nada
+    # con lo que alternar: verificado en la base, un proyecto real con una
+    # sola clave en `escenarios_calculados`. Elegir escenario dejó de ser
+    # una pregunta del flujo ("ya no es una opción, genera los dos"), así
+    # que el cálculo guarda los dos y la pantalla y el documento los
+    # enseñan cuando toca.
+    #
+    # Cuesta una pasada más del motor por guardado. Es el precio de que el
+    # selector signifique algo y de que el documento no tenga que
+    # recalcular nada al pedirlo.
+    escenarios_a_guardar = sorted(set(ESCENARIOS) - {"neutro"})
+
+    # "de hecho deberíamos haber una opción de no generar docs separados
+    # si no todo en un solo" — pedido explícito. El combinado (todas las
+    # zonas en un documento) es el default y no necesita pedirse; este
+    # interruptor es para lo CONTRARIO, un PDF por zona además del
+    # combinado. Solo tiene efecto con más de una zona y con 'neutro'
+    # entre los escenarios pedidos — ver `_generar_reporte` en tasks.py.
+    separar_por_zona = bool(data.get("separar_por_zona"))
 
     # Validar Parcela y Permisos
     parcela = db.session.get(Parcela, parcela_id)
@@ -1182,14 +1445,12 @@ def guardar_proyecto():
             de_parcela=de_parcela, reparto=de_parcela.get("reparto"),
             parcela_obj=parcela,
         )
-        # Cada escenario EXTRA que se pidió (lo que en `generar_reportes`
-        # no sea "neutro"), completo — no un resumen. Se guarda tal cual en
-        # `proyecto.escenarios_calculados[clave]` más abajo, y de ahí sale
-        # su PDF sin recalcular nada al pedirlo (ver tasks.py).
+        # Cada escenario que no sea el 'neutro', completo — no un resumen.
+        # Se guarda tal cual en `proyecto.escenarios_calculados[clave]` más
+        # abajo, y de ahí salen el selector de la pantalla y las secciones
+        # del documento sin recalcular nada (ver tasks.py).
         escenarios_extra = {}
-        for clave in generar_reportes:
-            if clave == "neutro":
-                continue
+        for clave in escenarios_a_guardar:
             escenarios_extra[clave] = calcular_escenario(
                 clave, municipio_id=de_parcela["municipio_id"],
                 lat=de_parcela["lat"], lng=de_parcela["lng"],
@@ -1241,7 +1502,17 @@ def guardar_proyecto():
         # Cada escenario extra, completo — ver `calculos/models.py` para
         # el porqué de esta forma (reemplaza a `comparacion`, que nunca
         # tuvo un dato real adentro).
-        proyecto.escenarios_calculados = escenarios_extra or None
+        # El 'neutro' también, y no solo los extra. Sus números viven en
+        # las columnas del proyecto, sí — pero solo los RESULTADOS: la
+        # velocidad, el Reynolds, el factor de fricción, el desglose de la
+        # presión y las dos longitudes (la que se compra y la que roza) no
+        # tienen columna, y sin ellos el anexo técnico del PDF no puede
+        # enseñar cómo salió el número. Guardar el dict completo es lo que
+        # hace que la propuesta sea auditable meses después sin volver a
+        # correr el motor —que daría OTRO resultado si el catálogo o la
+        # climatología cambiaron, y entonces el anexo estaría explicando
+        # un documento distinto del que se entregó.
+        proyecto.escenarios_calculados = {"neutro": resultado, **escenarios_extra}
         proyecto.version_capacidades = VERSION_CAPACIDADES_ACTUAL
         proyecto.estado_proyecto = "calculado"
         db.session.flush()
@@ -1250,17 +1521,17 @@ def guardar_proyecto():
             res_mes = ResultadoCalculo(
                 proyecto_id=proyecto.id,
                 mes=r["mes"],
-                # A mm/DÍA, que es lo que dice el nombre de la columna.
-                #
-                # El motor trabaja en mm/MES (`DatoClimatico.et0_mm_mes`) y
-                # aquí se guardaba tal cual: el documento enseñaba «ET0
-                # 171.25 mm/d», que serían más de cinco metros de agua al
-                # mes. Nadie lo vio porque el número no se usa para
-                # calcular nada —el cálculo va con el mensual, dentro del
-                # motor— solo para enseñarlo, y una cifra que solo se mira
-                # no se contrasta con nada.
-                eto_mm_dia=round(r["et0_mm"] / _d.DIAS_MES, 3),
-                deficit_hidrico_m3=r["demanda_m3"],
+                # El motor YA entrega mm/día, así que aquí no se convierte
+                # nada. Antes trabajaba en mm/mes y esta línea dividía entre
+                # 30 para que la columna dijera la verdad; durante un tiempo
+                # ni eso hizo, y el documento enseñaba «ET0 171.25 mm/d» —
+                # más de cinco metros de agua al mes. Nadie lo vio porque
+                # esa cifra solo se mira, no se calcula con ella, y un
+                # número que solo se mira no se contrasta con nada.
+                eto_mm_dia=r["et0_mm_dia"],
+                # El agua del mes SÍ es un volumen, y ahora con los días
+                # que ese mes tiene de verdad.
+                deficit_hidrico_m3=r["demanda_m3_mes"],
                 irradiancia_kwh_m2=r["hsp"],
                 # Las tres de energía salían «Sin dato» en el documento: el
                 # motor las calcula con el sistema ya dimensionado y aquí
@@ -1277,6 +1548,87 @@ def guardar_proyecto():
         # el dueño tiene que enterarse igual.
         proyecto.visto_en = None
         db.session.commit()
+
+        # Zonas 2+: mismo patrón que `ResultadoCalculo` arriba — REEMPLAZA,
+        # no acumula. La inmensa mayoría de las parcelas no tiene
+        # `zonas_extra` y este bloque es un no-op para ellas (ni siquiera
+        # se importa `dimensionar_zonas` si la lista está vacía).
+        if parcela.zonas_extra:
+            # Local porque `ProyectoProducto` no está en el import de
+            # módulo (línea 35) — y ojo con añadirlo ahí: un import LOCAL de
+            # un nombre que ya viene de módulo lo vuelve local en todo el
+            # cuerpo de la función y revienta con `UnboundLocalError`. Ya
+            # pasó en esta misma función con `ProyectoZona`.
+            from app.calculos.models import ProyectoProducto
+            ProyectoZona.query.filter_by(proyecto_id=proyecto.id).delete()
+            por_zona = dimensionar_zonas(parcela, escenario="neutro")
+            # Las filas de producto del cálculo de PARCELA se van: con
+            # varios pozos ese cálculo es de un sistema que no existe (una
+            # bomba imaginaria que riega todo), y sus productos no son
+            # comprables. Los de verdad se escriben zona por zona, abajo.
+            ProyectoProducto.query.filter_by(proyecto_id=proyecto.id).delete()
+            db.session.flush()
+            db.session.expire(proyecto, ["productos"])
+            proyecto.productos.clear()
+            for z in por_zona["zonas"]:
+                campos_z = z["campos"] or {}
+                # Una zona sin mecates sembrados (`vacia`) o a la que le
+                # falta el método de riego (`incompleta`) no tiene nada que
+                # persistir: antes se insertaba su fila con TODO en `None` y
+                # el documento le dedicaba una sección en blanco.
+                if z["vacia"] or z["incompleta"]:
+                    continue
+                fila_zona = ProyectoZona(
+                    proyecto_id=proyecto.id,
+                    numero=z["numero"],
+                    area_ha=campos_z.get("area_ha"),
+                    deficit_m3_dia=campos_z.get("deficit_m3_dia"),
+                    cdt_m=campos_z.get("cdt_m"),
+                    # La columna existía y NUNCA se poblaba: `to_dict()` la
+                    # publicaba siempre en `null`. No tiene campo propio en
+                    # `campos_de_resultado` (no es de
+                    # `ProyectoDimensionamiento`), así que se lee del
+                    # resultado, donde el motor ya la deja.
+                    perdidas_friccion_m=(
+                        ((z["resultado"] or {}).get("hidraulica") or {})
+                        .get("perdidas") or {}).get("total_m"),
+                    potencia_hidraulica_w=campos_z.get("potencia_hidraulica_w"),
+                    potencia_fv_kwp=campos_z.get("potencia_fv_kwp"),
+                    hsp_promedio=campos_z.get("hsp_promedio"),
+                    costo_total_mxn=campos_z.get("costo_total_mxn"),
+                    profundidad_pozo_m=campos_z.get("profundidad_pozo_m"),
+                    origen_profundidad=campos_z.get("origen_profundidad"),
+                    origen_longitud_conduccion=campos_z.get("origen_longitud_conduccion"),
+                    requisitos=campos_z.get("requisitos"),
+                    costo_estimado=campos_z.get("costo_estimado"),
+                    trazado=campos_z.get("trazado"),
+                    materiales=campos_z.get("materiales"),
+                    escenarios_calculados={"neutro": z["resultado"]} if z["resultado"] else None,
+                )
+                db.session.add(fila_zona)
+                # El `flush` aquí y no al final: hace falta el `id` de la
+                # fila para colgarle sus productos.
+                db.session.flush()
+                _asociar_productos(proyecto, campos_z.get("_cumplen") or {},
+                                   zona_id=fila_zona.id, reemplazar=False)
+
+            # ── Las columnas del proyecto pasan a ser el AGREGADO ────────
+            #
+            # Hasta aquí llevaban el cálculo de un solo sistema sobre toda
+            # la parcela — una bomba que no riega ninguna zona real. Es lo
+            # que se enseñaba en "Mis Parcelas" como costo y potencia del
+            # proyecto, y no correspondía a nada comprable. El agregado ya
+            # venía calculado en `dimensionar_zonas` y se tiraba.
+            #
+            # Se suma lo que se suma (demanda, potencia, costo) y la CDT
+            # publica la MAYOR: dos bombas no cargan una sobre la otra, así
+            # que sumarla no significaría nada.
+            agr = por_zona["agregado"]
+            for clave in ("deficit_m3_dia", "potencia_hidraulica_w",
+                          "potencia_fv_kwp", "costo_total_mxn", "cdt_m"):
+                if agr.get(clave) is not None:
+                    setattr(proyecto, clave, agr[clave])
+            db.session.commit()
 
         # El documento arranca solo, sin pedirlo aparte. Guardar y generar
         # eran dos pasos manuales y nadie daba el segundo; ahora el aviso
@@ -1304,20 +1656,48 @@ def guardar_proyecto():
                 # cuando cambia, el viejo se retira aquí y el siguiente se
                 # genera solo.
                 (Reporte.query
-                 .filter_by(proyecto_id=proyecto.id, escenario=clave)
+                 .filter_by(proyecto_id=proyecto.id, escenario=clave,
+                           proyecto_zona_id=None)
                  .filter(Reporte.deleted_at.is_(None))
                  .update({"deleted_at": datetime.now(timezone.utc)},
                          synchronize_session=False))
 
                 reporte = Reporte(
                     proyecto_id=proyecto.id, usuario_id=identity,
-                    tipo="propuesta", escenario=clave, estado="generando",
-                    titulo=f"Propuesta ({clave}): {proyecto.nombre_proyecto or proyecto.id}")
+                    tipo=tipo_documento, escenario=clave, estado="generando",
+                    titulo=f"{'Detalle técnico' if tipo_documento == 'tecnico' else 'Propuesta'} "
+                           f"({clave}): {proyecto.nombre_proyecto or proyecto.id}")
                 db.session.add(reporte)
                 db.session.commit()
                 reportes_por_escenario[clave] = reporte.id
                 generar_reporte_proyecto.delay(proyecto.id, str(identity),
-                                               "propuesta", reporte.id, clave)
+                                               tipo_documento, reporte.id, clave)
+
+            # "separar por zona": además del combinado de arriba, un PDF
+            # por cada pozo — mismo mecanismo de papelera/encolado, filtrado
+            # por `proyecto_zona_id` (no por escenario a secas, que ya usa
+            # el combinado) para que pedir uno no retire al otro.
+            if separar_por_zona and parcela.zonas_extra:
+                for zf in (ProyectoZona.query
+                          .filter_by(proyecto_id=proyecto.id)
+                          .order_by(ProyectoZona.numero).all()):
+                    (Reporte.query
+                     .filter_by(proyecto_id=proyecto.id, escenario="neutro",
+                               proyecto_zona_id=zf.id)
+                     .filter(Reporte.deleted_at.is_(None))
+                     .update({"deleted_at": datetime.now(timezone.utc)},
+                             synchronize_session=False))
+                    reporte_z = Reporte(
+                        proyecto_id=proyecto.id, usuario_id=identity,
+                        tipo=tipo_documento, escenario="neutro",
+                        proyecto_zona_id=zf.id, estado="generando",
+                        titulo=f"{'Detalle técnico' if tipo_documento == 'tecnico' else 'Propuesta'} "
+                               f"(zona {zf.numero}): {proyecto.nombre_proyecto or proyecto.id}")
+                    db.session.add(reporte_z)
+                    db.session.commit()
+                    generar_reporte_proyecto.delay(
+                        proyecto.id, str(identity), tipo_documento,
+                        reporte_z.id, "neutro", zf.numero)
         except Exception:
             # Sin worker o sin Redis el proyecto YA está guardado, que es lo
             # que el usuario pidió. El documento se puede pedir después.
@@ -1378,9 +1758,18 @@ def limite_proyectos():
     """
     from app.data import MAX_PROYECTOS_POR_USUARIO
     identity = int(get_jwt_identity())
-    usados = ProyectoDimensionamiento.query.filter(
+    # Mismo conteo que `_tope_de_proyectos` (con el que este número tiene
+    # que cuadrar SIEMPRE: es el que la pantalla enseña ANTES de intentar
+    # dimensionar, y el que el servidor aplica DE VERDAD al intentarlo). Un
+    # proyecto cuya parcela está en la papelera no ocupa cupo — ver el
+    # comentario grande de `_tope_de_proyectos`.
+    usados = ProyectoDimensionamiento.query.join(
+        Parcela, Parcela.id == ProyectoDimensionamiento.parcela_id,
+    ).filter(
         ProyectoDimensionamiento.usuario_id == identity,
-        ProyectoDimensionamiento.deleted_at.is_(None)).count()
+        ProyectoDimensionamiento.deleted_at.is_(None),
+        Parcela.deleted_at.is_(None),
+    ).count()
     return jsonify({
         "limite": MAX_PROYECTOS_POR_USUARIO,
         "usados": usados,
@@ -2041,4 +2430,60 @@ def detalle_proyecto(proyecto_id: int):
     return jsonify({
         **proyecto.to_dict(incluir_reportes=True),
         "resultados_mensuales": resultados,
+        # La memoria de cálculo entera: las doce iteraciones y cada
+        # fórmula con sus valores sustituidos. Se arma al leer desde lo
+        # guardado (`escenarios_calculados`), nunca se recalcula — ver
+        # `calculos/memoria.py`. `None` en los proyectos anteriores a que
+        # eso se guardara, y la pantalla lo dice en vez de enseñar una
+        # pestaña vacía.
+        "memoria": proyecto.memoria(),
+    }), 200
+
+
+@calculos_bp.get("/proyectos/<int:proyecto_id>/memoria")
+@jwt_required()
+def memoria_proyecto(proyecto_id: int):
+    """
+    La memoria de cálculo de un proyecto, por escenario.
+    ---
+    tags:
+      - Cálculos
+    parameters:
+      - in: path
+        name: proyecto_id
+        required: true
+        schema: {type: integer}
+      - in: query
+        name: escenario
+        schema: {type: string}
+        description: >
+          Cuál de los escenarios guardados explicar. Por omisión, el del
+          proyecto.
+    responses:
+      200: {description: Memoria armada, o `null` si no hay con qué}
+      403: {description: Sin permisos}
+      404: {description: No existe}
+    """
+    # Va aparte del detalle del proyecto a propósito: son varios kB de
+    # pasos y sustituciones, y la lista de parcelas los pediría por FILA
+    # para una pestaña que casi nadie abre. Se piden cuando se abre.
+    proyecto = ProyectoDimensionamiento.query.filter(
+        ProyectoDimensionamiento.id == proyecto_id,
+        ProyectoDimensionamiento.deleted_at.is_(None),
+    ).first()
+    if proyecto is None:
+        return jsonify({"error": "No existe"}), 404
+    identity = int(get_jwt_identity())
+    claims = get_jwt()
+    if proyecto.usuario_id != identity and claims.get("nivel", 0) < NIVEL_ADMIN:
+        return jsonify({"error": "Sin permisos"}), 403
+
+    escenario = (request.args.get("escenario") or "").strip() or None
+    _, clave = proyecto.detalle_guardado(escenario)
+    return jsonify({
+        "memoria": proyecto.memoria(escenario),
+        # De qué escenario salió de verdad. Puede NO ser el pedido: los
+        # proyectos viejos solo guardaron uno, y la pantalla tiene que
+        # poder decirlo en vez de atribuir los pasos al que se pidió.
+        "escenario": clave,
     }), 200
