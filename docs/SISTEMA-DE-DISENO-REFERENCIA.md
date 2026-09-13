@@ -11,7 +11,7 @@
 > **Móvil primero** (Android + iOS vía Capacitor; escritorio como caso adicional).
 > Paleta **CICY**: mate y desaturada — sin negros puros, sin saturados, sin blur
 > agresivo.
-
+> Se usan 5 niveles Z (13 a 17, clamp(round(zoom),13,17)).
 ---
 
 ## 0. Índice

@@ -96,6 +96,18 @@ html.armazon-ancho .desktop-page-head__refrescar {
     inset-inline-end: 12px;
     margin: 0;
 }
+
+/* Ver AppLayout.jsx — la contraparte de escritorio de la barra de progreso
+   que AppHeader.jsx pega al borde inferior de la barra de navegación móvil.
+   Aquí no hay barra de navegación (está oculta, ver arriba), así que se
+   cuelga del borde inferior de este encabezado en su lugar: mismo sitio
+   relativo, mismo lenguaje visual. */
+html.armazon-ancho .desktop-page-head__progreso {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+}
 html.armazon-ancho .desktop-page-head h1 {
     margin: 0 0 10px;
     font-size: 26px;
@@ -131,7 +143,20 @@ html.armazon-ancho.ion-palette-dark .desktop-rail {
     border-inline-end-width: 1px;
 }
 
-/* Botones del rail: pastilla redondeada, icono centrado. */
+/* Botones del rail: pastilla redondeada, icono centrado.
+ *
+ * `--background`/`--color` de Ionic ya cambian de golpe por su cuenta —
+ * sin transición propia, pasar de inactivo a activo (o el hover) se veía
+ * como un salto seco. Se le agrega SOLO eso (transición) y un poco más de
+ * peso al icono activo (escala, nunca `translate` — §1.4). El pill en sí
+ * NO se toca: ya estaba aprobado, esto es pulirlo, no rehacerlo.
+ *
+ * `background` de un `ion-button` se pinta en `.button-native`, DENTRO de
+ * su shadow DOM (comprobado contra el CSS fuente de Ionic, no adivinado)
+ * — una `transition` puesta en el host no llega ahí. Por eso el fondo se
+ * transiciona vía `::part(native)` (el único punto de entrada permitido al
+ * shadow DOM, ver §2.3) y el color —que Ionic SÍ pinta en el propio
+ * host— se queda en el selector normal. */
 html.armazon-ancho .desktop-rail .rail-item {
     --color: var(--ion-color-medium);
     --padding-start: 0;
@@ -140,20 +165,43 @@ html.armazon-ancho .desktop-rail .rail-item {
     width: 52px;
     height: 44px;
     margin: 0;
+    transition: color 0.16s ease;
+}
+html.armazon-ancho .desktop-rail .rail-item::part(native) {
+    transition: background-color 0.16s ease;
 }
 html.armazon-ancho .desktop-rail .rail-item ion-icon {
     font-size: 24px;
+    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-/* Activo: color primario + pastilla tintada (estilo WhatsApp). */
+/* Activo: color primario + pastilla tintada (estilo WhatsApp), con el
+ * icono un punto más grande — la misma seña de "esto manda" que en
+ * Android, expresada en escala en vez de en una forma nueva. */
 html.armazon-ancho .desktop-rail .rail-item--active {
     --color: var(--ion-color-primary);
     --background: rgba(var(--ion-color-primary-rgb), 0.14);
+}
+html.armazon-ancho .desktop-rail .rail-item--active ion-icon {
+    transform: scale(1.08);
 }
 
 /* Hover sutil en los inactivos. */
 html.armazon-ancho .desktop-rail .rail-item:not(.rail-item--active):hover {
     --background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.06);
+}
+
+/* Un poco de liquid glass al montar el raíl (§11 del sistema de diseño,
+ * "Solo Material" — en iOS estas clases se anulan enteras desde
+ * ios-overlays.css, así que esto solo corre con la piel Material puesta,
+ * en escritorio o en móvil da igual). Los botones entran escalonados,
+ * solo escala + opacidad — sin el desenfoque de la entrada normal,
+ * pedido expreso ("sin entrar en lo que respecta a blur"): se apaga aquí
+ * el paso de desenfoque del CONTENEDOR (`.lq-stagger`); los hijos
+ * (`.lq-stagger > *`) ya son escala+opacidad puros, sin blur, por diseño
+ * de la propia clase. Clase puesta en MainTabs.jsx. */
+.desktop-rail.lq-stagger {
+    --fx-blur: 0;
 }
 
 /* Grupo inferior (Preferencias + Perfil) anclado abajo, como WhatsApp. */

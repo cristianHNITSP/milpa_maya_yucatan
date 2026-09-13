@@ -53,11 +53,12 @@
        como hex) y la interfaz desde aquí; los dos tienen que decir lo mismo o
        el chip y su mecate dejarían de reconocerse.
 
-       NO es --ion-color-danger a propósito: danger significa "algo salió
-       mal", y esto es una decisión deliberada del agricultor. Comparten
-       familia de color porque comparten el gesto de tachar, pero no el
-       significado. */
-    --sin-usar: #c62828;
+       NO es --ion-color-danger: danger significa "algo salió mal", y esto es
+       una decisión deliberada del agricultor, no un error — antes compartía
+       el rojo de "tachar" y se leía como alarma (reportado). Gris neutro,
+       más oscuro que el de "cultivo desconocido" (COLOR_CULTIVO_DESCONOCIDO)
+       para poder distinguirlos, pero sin la carga de rojo/prohibido. */
+    --sin-usar: #5c6660;
 }
 
 /* En temas oscuros el filo se aclara en vez de oscurecerse: sobre fondo oscuro

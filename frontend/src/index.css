@@ -320,3 +320,20 @@ ion-header .header-avisos::part(native) {
 ion-note {
   --color: var(--text-muted);
 }
+
+/* -----------------------------------------------------------------------------
+   Campos numéricos: FUERA las flechitas nativas del navegador.
+   -----------------------------------------------------------------------------
+   `type=number` pinta unas flechas de incremento propias del navegador —
+   diminutas, de otro estilo que el resto de la app y visibles hasta en los
+   campos deshabilitados. Se quitan en TODA la app. El incremento con botón,
+   donde hace falta, lo da el stepper propio de components/InputNumero.jsx. */
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}

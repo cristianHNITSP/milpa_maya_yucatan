@@ -33,3 +33,25 @@
         animation: none;
     }
 }
+
+/* ── Sin animación de entrada DOBLE dentro de una pestaña que ya está entrando ──
+   Reportado: al cambiar de pestaña (p. ej. Catálogo -> Candidatos), mientras
+   este `<div>` desliza/aparece entero con `seg-entra`, el esqueleto de carga
+   de ADENTRO (`SkeletonList` -> `.lq-stagger`/`.lq-enter`, liquid-glass.css)
+   dispara SU PROPIA entrada — desenfoque + escala, escalonada fila por fila,
+   con retardos de hasta 450ms — al mismo tiempo. Dos animaciones de "esto
+   está apareciendo", con formas y tiempos distintos, sobre la misma región:
+   se ve como que se encolan y no terminan limpio, cada una a media marcha
+   cuando la otra ya iba por otro lado.
+   `seg-entra` YA es la animación de entrada de esta pestaña — lo de adentro
+   no necesita la suya propia mientras tanto. Se apaga solo AQUÍ, mientras el
+   panel está entrando; en cualquier otro sitio (Preferencias, Notificaciones)
+   `lq-stagger`/`lq-enter` siguen intactos. */
+.seg-entra-der .lq-stagger,
+.seg-entra-izq .lq-stagger,
+.seg-entra-der .lq-stagger > *,
+.seg-entra-izq .lq-stagger > *,
+.seg-entra-der .lq-enter,
+.seg-entra-izq .lq-enter {
+    animation: none;
+}

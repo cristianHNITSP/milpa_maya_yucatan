@@ -137,10 +137,19 @@ html.md ion-list-header > ion-label {
 }
 
 /* ── 5. Barra de navegación inferior ─────────────────────────────────────────
-   Se deja el comportamiento NATIVO del modo `md` de Ionic: ripple al pulsar,
-   capa de estado al focus/hover y color al seleccionar, todo suyo. NO se le
-   pone píldora ni transiciones propias — cualquier personalización aquí se
-   sentía como una animación pegada encima de la nativa.
+   Se deja el comportamiento NATIVO del modo `md` de Ionic: ripple al pulsar
+   y capa de estado al focus, sin tocar. El ripple en particular NO se toca
+   nunca — es la seña táctil propia de Android, y quitarla o taparla con
+   algo propio fue justo lo que se pidió no hacer.
+
+   Sí lleva movimiento propio desde aquí abajo (icono + etiqueta al
+   seleccionar): antes esto decía "nada de transiciones propias" porque un
+   intento previo —una pastilla detrás del icono— se sentía pegado encima
+   del ripple nativo, como si fuera prestado de iOS. La pastilla no vuelve
+   (se pidió explícitamente: "eso es especial de iOS"), pero el color y el
+   tamaño del icono seguían cambiando DE GOLPE, sin ninguna transición —
+   ver `.tab-selected` más abajo. Reportado: "algo innovador, siguiendo la
+   estética Material, sin copiar iOS".
 
    Lo único que se toca es el COLOR, con las variables que Ionic expone para
    eso, y el fondo/borde de la barra. Nada más. */
@@ -151,6 +160,60 @@ html.md ion-tab-bar {
     --color: var(--text-muted);
     --color-selected: var(--ion-color-primary);
     border-top: 1px solid var(--border-light);
+}
+
+/* ── El icono y la etiqueta responden al cambio, en vez de saltar ──────────
+ *
+ * Nada de relleno ni pastilla detrás del icono —es la forma que se pidió
+ * evitar, por asociarse a iOS—. En su lugar, dos cosas puramente de
+ * MOVIMIENTO Y TIPOGRAFÍA (§1 del sistema de diseño: la jerarquía se hace
+ * con tipografía y espacio, no con formas decorativas; el movimiento va
+ * SOLO en `scale` + opacidad, CERO `translate`):
+ *
+ *   1. El icono CRECE un poco al seleccionarse, con una curva que pasa
+ *      de largo y vuelve (`cubic-bezier` con overshoot) — el mismo
+ *      lenguaje de "asienta con resorte" que ya usa TabPill.jsx en iOS,
+ *      pero expresado en escala pura, no en una forma que viaja.
+ *   2. La etiqueta pasa de peso normal a semibold — el mismo recurso
+ *      tipográfico que el resto de la app usa para decir "esto es lo que
+ *      manda" (ver §3.1 del sistema de diseño).
+ *
+ * `.tab-selected` es la clase que el propio Ionic pone en el host al
+ * seleccionar (confirmado contra su CSS fuente, no adivinado) — no hace
+ * falta un `::part()` ni tocar su shadow DOM para nada de esto.
+ *
+ * Reduce-motion: la transición se neutraliza sola vía la regla global de
+ * `.ax-reduce-motion *` en accessibility.css — no hace falta repetirla
+ * aquí. */
+html.md ion-tab-bar.mobile-tab-bar ion-tab-button ion-icon {
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+html.md ion-tab-bar.mobile-tab-bar ion-tab-button.tab-selected ion-icon {
+    transform: scale(1.16);
+}
+html.md ion-tab-bar.mobile-tab-bar ion-tab-button ion-label {
+    transition: color 0.18s ease;
+    font-weight: 500;
+}
+html.md ion-tab-bar.mobile-tab-bar ion-tab-button.tab-selected ion-label {
+    /* `font-weight` no se anima entre valores discretos en la mayoría de
+       motores —cambia de golpe aunque esté en la lista de `transition`—,
+       así que aquí solo se fija el valor final; el color de la etiqueta
+       (heredado de `--color-selected`) sí transiciona, por la regla de
+       arriba. */
+    font-weight: 700;
+}
+
+/* Un poco de liquid glass al montar la barra (§11 del sistema de diseño):
+ * los botones entran escalonados, solo escala + opacidad — SIN el
+ * desenfoque que trae la entrada normal, pedido expreso ("sin entrar en
+ * lo que respecta a blur"). `.lq-stagger` ya separa esto por su cuenta
+ * (el contenedor se desenfoca, los hijos NO — ver liquid-glass.css), pero
+ * aquí se apaga también el paso del contenedor para no desenfocar ni un
+ * cuadro. Clase puesta en MainTabs.jsx; en iOS estas clases ya se anulan
+ * enteras desde ios-overlays.css, así que esto solo corre en Android. */
+.mobile-tab-bar.lq-stagger {
+    --fx-blur: 0;
 }
 
 /* ── 6. Botones y FAB ────────────────────────────────────────────────────────
