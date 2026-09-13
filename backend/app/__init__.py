@@ -493,4 +493,33 @@ def create_app(env: str | None = None) -> Flask:
             http_code = 503
         return jsonify(status), http_code
 
+    # ── Estado de mantenimiento ─────────────────────────────────────────
+    #
+    # La aplicación lo pregunta ANTES de pintar nada (ver App.jsx). Sin
+    # esto, la única forma de enterarse era chocarse con el 503 de una ruta
+    # protegida, que llega después del primer pintado: se veía la app
+    # entera y luego la tapaba la pantalla de mantenimiento. Con red lenta
+    # esa ventana da tiempo a empezar algo que va a fallar.
+    #
+    # Contesta 200 SIEMPRE, también cuando hay mantenimiento. El 503 aquí
+    # sería indistinguible de "el API está caído", y son cosas distintas
+    # que la app tiene que poder separar: una se espera, la otra no.
+    #
+    # Público y sin base de datos: es la pregunta, no una ruta protegida.
+    @app.get("/api/estado/mantenimiento")
+    @limiter.exempt
+    def estado_de_mantenimiento():
+        """
+        Maintenance status
+        ---
+        tags:
+          - System
+        responses:
+          200:
+            description: Estado actual del modo mantenimiento
+        """
+        from flask import jsonify
+        from app.common.maintenance import estado_mantenimiento
+        return jsonify(estado_mantenimiento()), 200
+
     return app

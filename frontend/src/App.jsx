@@ -8,7 +8,6 @@ import LoginPage from './pages/LoginPage';
 import RegistroPage from './pages/RegistroPage';
 import AccesoShell from './components/AccesoShell';
 import PantallaMantenimiento from './components/PantallaMantenimiento';
-import AvisoMantenimientoProximo from './components/AvisoMantenimientoProximo';
 import { useAuth } from './context/AuthContext';
 import { rutaInicioPorRol, inicioEsExterno } from './pages/data/perfil.data';
 import { useEffect, useState } from 'react';
@@ -16,7 +15,7 @@ import { onPedidoRegistro } from './utils/accesoInicial';
 import { alPedirCuenta } from './utils/avisos';
 import { confirmarDescarte } from './utils/confirmarDescarte';
 import { alEntrarEnMantenimiento, apiFetch } from './utils/apiCliente';
-import { suscribir } from './utils/hubSocket';
+import { cancelarAvisoProximo } from './utils/mantenimientoProximo';
 
 function App() {
   const { haySesion, cargandoSesion, rol, esInvitado } = useAuth();
@@ -43,46 +42,56 @@ function App() {
   // porque las rutas protegidas (municipios, denue, interpolación de
   // clima) las usan varias pantallas, no solo el mapa.
   const [mantenimiento, setMantenimiento] = useState(null);
-  // Cuenta atrás del aviso previo (ver AvisoMantenimientoProximo.jsx). El
-  // hub manda los segundos UNA vez, al publicar el aviso — el descuento
-  // hasta 0 es de aquí, con `setTimeout` encadenado, para que el número
-  // que ve la persona sea real y no el mismo valor fijo todo el minuto.
-  const [avisoProximo, setAvisoProximo] = useState(null);
+  // ¿YA SABEMOS si hay mantenimiento? Distinto de `mantenimiento === null`,
+  // que solo dice "no hay" — y al arrancar, "no hay" y "todavía no
+  // preguntamos" son la misma cosa vista desde fuera. Mientras esto sea
+  // `false` no se pinta la aplicación: ver el bloque de espera más abajo.
+  const [mantenimientoResuelto, setMantenimientoResuelto] = useState(false);
+  // La cuenta atrás del aviso previo (ver AvisoMantenimientoProximo.jsx)
+  // vive en utils/mantenimientoProximo.js — mismo patrón pub-sub que
+  // parcelasGuardadas.js, para que AppLayout.jsx pueda montar el aviso
+  // DENTRO de cada página (junto a AvisoUbicacion) sin que este componente
+  // tenga que pasarle el estado. Aquí solo hace falta cancelarlo si el
+  // bloqueo real ya llegó por otro camino (una petición chocó con el 503
+  // antes de que la cuenta atrás terminara).
   useEffect(() => alEntrarEnMantenimiento(({ mensaje }) => {
       setMantenimiento(mensaje);
-      // El bloqueo real ya llegó — el aviso de cuenta atrás sobra encima
-      // de la pantalla que lo reemplaza.
-      setAvisoProximo(null);
+      cancelarAvisoProximo();
   }), []);
-  useEffect(() => suscribir('MANTENIMIENTO_PROXIMO', ({ segundos }) => {
-      setAvisoProximo(segundos);
-  }), []);
+  // ── Se PREGUNTA el estado, no se espera a chocarse con él ───────────
+  //
+  // Antes esto pedía `/api/gis/municipios` y se enteraba por el 503. Dos
+  // problemas, y el segundo es el grave:
+  //
+  //   · Solo corría con sesión, así que un invitado veía la aplicación
+  //     entera durante el mantenimiento sin enterarse.
+  //   · Y sobre todo: el 503 llega DESPUÉS del primer pintado. La app se
+  //     dibujaba completa y la pantalla de mantenimiento la tapaba al
+  //     volver la respuesta. Con red rápida es un parpadeo; con red lenta
+  //     es una ventana en la que alguien empieza algo que va a fallar.
+  //     Reportado tal cual: "veo la app y con un internet lento puede
+  //     significar que un usuario haga una transacción fallida".
+  //
+  // `/api/estado/mantenimiento` es público, no toca la base y contesta 200
+  // siempre (ver app/__init__.py), justamente para poder esperarlo antes
+  // de pintar sin cobrarle una consulta a cada arranque.
   useEffect(() => {
-      // <= 0 se trata como "sin aviso" al pintar (más abajo), así que aquí
-      // solo hace falta dejar de programar el siguiente tic — nada de
-      // `setState` sincrónico dentro del efecto para llegar a ese mismo
-      // estado.
-      if (avisoProximo == null || avisoProximo <= 0) return undefined;
-      const id = setTimeout(() => setAvisoProximo((s) => s - 1), 1000);
-      return () => clearTimeout(id);
-  }, [avisoProximo]);
-  // Se comprueba TAMBIÉN al entrar, no solo cuando algo falla más tarde.
-  // Sin esto, recargar la página a media pantalla de mantenimiento la hacía
-  // desaparecer un instante: nadie había vuelto a pedir una ruta protegida
-  // todavía, así que `mantenimiento` arrancaba en `null` como si no hubiera
-  // nada — hasta que la primera pantalla montada pisara `/gis/municipios`
-  // o similar. `/gis/municipios` y no otra: es la misma ruta protegida más
-  // barata (cacheada 24h en el servidor), así que preguntarla de más no
-  // cuesta nada.
-  useEffect(() => {
-    if (!haySesion) return;
-    apiFetch('/api/gis/municipios').catch(() => {
-      // El 503 de mantenimiento ya lo reporta apiFetch por su cuenta (ver
-      // utils/apiCliente.js); cualquier otro fallo aquí no es de este
-      // efecto — cada pantalla que de verdad necesite municipios lo vuelve
-      // a pedir y lo maneja como le toca.
-    });
-  }, [haySesion]);
+    let vivo = true;
+    apiFetch('/api/estado/mantenimiento')
+      .then((estado) => {
+        if (!vivo) return;
+        if (estado?.mantenimiento) setMantenimiento(estado.mensaje);
+      })
+      .catch(() => {
+        // Si esto falla no hay red, o el API está caído — que NO es
+        // mantenimiento. Se sigue adelante: la app se pinta y, si de
+        // verdad hay mantenimiento, el 503 de la primera ruta protegida
+        // la tapa como hacía antes. Peor sería quedarse en el spinner
+        // para siempre por una petición perdida.
+      })
+      .finally(() => { if (vivo) setMantenimientoResuelto(true); });
+    return () => { vivo = false; };
+  }, []);
 
   // Alguien puede pedir desde DENTRO de la app que la pantalla de acceso se
   // abra en el registro — hoy, el aviso de "crea una cuenta" que ve un
@@ -103,7 +112,12 @@ function App() {
   // un instante después. Una pantalla en blanco con spinner es más honesta
   // que enseñar y desdecir. Es breve: una sola petición, y de entrada nunca
   // corre para el modo invitado (ver AuthContext.jsx, no pasa por red).
-  if (cargandoSesion) {
+  // Ni la sesión ni el mantenimiento están resueltos todavía. Se espera a
+  // los DOS, y por la misma razón: enseñar la aplicación y desdecirse un
+  // instante después es peor que esperar. Las dos preguntas van en
+  // paralelo —cada una en su efecto— así que la espera es la de la más
+  // lenta, no la suma.
+  if (cargandoSesion || !mantenimientoResuelto) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
         <IonSpinner name="crescent" />
@@ -190,11 +204,11 @@ function App() {
       }}
     >
       <PreferenciasMenu />
-      {avisoProximo > 0 && <AvisoMantenimientoProximo segundos={avisoProximo} />}
-      {/* El aviso de ubicación vive dentro de AppLayout (una sola instancia
-          por página, arriba del todo del contenido) y no aquí: fuera de
-          IonContent el `position: sticky` no tiene contenedor de scroll del
-          que colgar. Ver el comentario en AppLayout.jsx. */}
+      {/* Ni el aviso de ubicación ni el de mantenimiento próximo van aquí:
+          los dos viven dentro de AppLayout (una sola instancia por página,
+          arriba del todo del contenido) — fuera de IonContent el
+          `position: sticky` no tiene contenedor de scroll del que colgar.
+          Ver el comentario en AppLayout.jsx. */}
       <IonRouterOutlet id="main-content">
         <Route render={() => <MainTabs />} />
       </IonRouterOutlet>
