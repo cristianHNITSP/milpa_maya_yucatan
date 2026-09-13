@@ -198,3 +198,9 @@ docs/deploy-config.local.md
 # la referencia que CLAUDE.md manda leer. Excluirla dejaba a quien clonara el
 # repositorio sin saber siquiera qué variables existen.
 !backend/.env.example
+
+# Imágenes sueltas en sprites/ que nadie referencia desde el código (motor de
+# búsqueda: cero resultados en frontend/ y backend/). Quedaron ahí por error;
+# no se versionan.
+/sprites/pngwing.com*.png
+/sprites/ntu1asvbv7n97nasqhemq23q43.png
