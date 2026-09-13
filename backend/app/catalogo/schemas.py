@@ -248,14 +248,19 @@ class EnlaceUpdateSchema(Schema):
 
 class TuberiaCreateSchema(Schema):
     modelo = fields.Str(required=True, validate=validate.Length(min=1, max=200))
-    material = fields.Str(required=True, validate=validate.OneOf(["pvc", "pead", "poliducto", "manguera", "cinta_goteo", "aspersor"]))
+    # 'estructura' faltaba en esta lista (y en las dos de abajo) aunque la
+    # BD ya la acepta desde su migración — ver el comentario del mismo
+    # desajuste en catalogo/models.py::Tuberia. Sin arreglarlo, dar de alta
+    # o editar un accesorio de material 'estructura' desde el formulario
+    # normal se rechazaba con 400, y solo colaba por otra vía (candidato
+    # aprobado, o a mano en la base).
+    material = fields.Str(required=True, validate=validate.OneOf(["pvc", "pead", "poliducto", "manguera", "cinta_goteo", "aspersor", "estructura"]))
     diametro_interior_mm = fields.Float(
         required=True, validate=validate.Range(min=0, min_inclusive=False))
     longitud_tramo_m = fields.Float(
         load_default=6.0, validate=validate.Range(min=0, min_inclusive=False))
     activo = fields.Bool(load_default=True)
     marca = fields.Str(validate=validate.Length(max=100), allow_none=True)
-    material = fields.Str(validate=validate.OneOf(["pvc", "pead", "poliducto", "manguera", "cinta_goteo", "aspersor"]))
     diametro_nominal_pulg = fields.Float(allow_none=True)
     clase_presion = fields.Str(validate=validate.Length(max=30), allow_none=True)
     presion_max_kg_cm2 = fields.Float(allow_none=True)
@@ -281,7 +286,7 @@ class TuberiaUpdateSchema(Schema):
         validate=validate.Range(min=0, min_inclusive=False))
     activo = fields.Bool()
     marca = fields.Str(validate=validate.Length(max=100), allow_none=True)
-    material = fields.Str(validate=validate.OneOf(["pvc", "pead", "poliducto", "manguera", "cinta_goteo", "aspersor"]))
+    material = fields.Str(validate=validate.OneOf(["pvc", "pead", "poliducto", "manguera", "cinta_goteo", "aspersor", "estructura"]))
     diametro_nominal_pulg = fields.Float(allow_none=True)
     clase_presion = fields.Str(validate=validate.Length(max=30), allow_none=True)
     presion_max_kg_cm2 = fields.Float(allow_none=True)

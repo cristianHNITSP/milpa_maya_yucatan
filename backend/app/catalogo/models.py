@@ -137,7 +137,7 @@ class Tuberia(db.Model):
         de la clase: no es una propiedad del tubo, es una decisión."""
         return round(self.area_interior_m2() * velocidad_max_m_s * 3600.0, 3)
 
-    def to_dict(self, enlaces=None, velocidad_max_m_s: float = 1.5) -> dict:
+    def to_dict(self, enlaces=None, velocidad_max_m_s: float = 1.5, candidatos_pendientes: int = 0) -> dict:
         base = {
             "id": self.id,
             "marca": self.marca,
@@ -177,7 +177,7 @@ class Tuberia(db.Model):
                                      if self.specs_verificadas_en else None),
             "descontinuado": self.descontinuado,
         }
-        base.update(resumen_enlaces("tuberia", self.id, self.precio_mxn, enlaces))
+        base.update(resumen_enlaces("tuberia", self.id, self.precio_mxn, enlaces, candidatos_pendientes))
         return base
 
 
@@ -253,7 +253,7 @@ class Controlador(db.Model):
 
     bombas = db.relationship("Bomba", back_populates="controlador")
 
-    def to_dict(self, enlaces=None) -> dict:
+    def to_dict(self, enlaces=None, candidatos_pendientes: int = 0) -> dict:
         return {
             "id": self.id,
             "marca": self.marca,
@@ -278,7 +278,7 @@ class Controlador(db.Model):
             "eficiencia_pct": float(self.eficiencia_pct) if self.eficiencia_pct is not None else None,
             "proteccion_ip": self.proteccion_ip,
             "fases": self.fases,
-            **resumen_enlaces("controlador", self.id, self.precio_mxn, enlaces),
+            **resumen_enlaces("controlador", self.id, self.precio_mxn, enlaces, candidatos_pendientes),
         }
 
     def __repr__(self):
@@ -382,7 +382,7 @@ class Bomba(db.Model):
 
     controlador = db.relationship("Controlador", back_populates="bombas")
 
-    def to_dict(self, enlaces=None) -> dict:
+    def to_dict(self, enlaces=None, candidatos_pendientes: int = 0) -> dict:
         return {
             "id": self.id,
             "clave": self.clave,
@@ -412,7 +412,7 @@ class Bomba(db.Model):
             "carga_max_m": float(self.carga_max_m) if self.carga_max_m is not None else None,
             "potencia_hp": float(self.potencia_hp) if self.potencia_hp is not None else None,
             "diametro_descarga_pulg": float(self.diametro_descarga_pulg) if self.diametro_descarga_pulg is not None else None,
-            **resumen_enlaces("bomba", self.id, self.precio_mxn, enlaces),
+            **resumen_enlaces("bomba", self.id, self.precio_mxn, enlaces, candidatos_pendientes),
         }
 
     def __repr__(self):
@@ -482,7 +482,7 @@ class PanelSolar(db.Model):
     # Controlador, arriba.
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
-    def to_dict(self, enlaces=None) -> dict:
+    def to_dict(self, enlaces=None, candidatos_pendientes: int = 0) -> dict:
         return {
             "id": self.id,
             "marca": self.marca,
@@ -517,7 +517,7 @@ class PanelSolar(db.Model):
             "espesor_mm": self.espesor_mm,
             "peso_kg": float(self.peso_kg) if self.peso_kg is not None else None,
             "coef_temp_pmax_pct": float(self.coef_temp_pmax_pct) if self.coef_temp_pmax_pct is not None else None,
-            **resumen_enlaces("panel_solar", self.id, self.precio_mxn, enlaces),
+            **resumen_enlaces("panel_solar", self.id, self.precio_mxn, enlaces, candidatos_pendientes),
         }
 
     def __repr__(self):
@@ -911,6 +911,36 @@ def _ordenar_enlaces(enlaces: list["EnlaceProducto"]) -> list["EnlaceProducto"]:
     )
 
 
+def enlace_en_pesos(enlace) -> bool:
+    """¿El precio de este enlace se puede sumar a un presupuesto en pesos?
+
+    `precio_mxn` se llama así porque debería traer el equivalente en pesos,
+    con `precio_original` y `tipo_cambio` guardando de dónde salió. Hay
+    filas donde no se convirtió nada: el riel Aluminex NXT-RX-4200 tiene
+    `moneda='USD'`, `precio_mxn=36.00` y `tipo_cambio` vacío. Son 36
+    DÓLARES metidos en la columna de pesos, y un riel de aluminio de 4.20 m
+    a 36 pesos es imposible.
+
+    Vive aquí, suelta y pública, porque son TRES los sitios que suman esa
+    columna y solo uno miraba la moneda. Los otros dos —el `precio_mxn` del
+    producto, que es el mínimo de sus enlaces, en catalogo/routes.py y en
+    tasks.py— dejaban ganar al enlace en dólares por ser el "más barato", y
+    el catálogo acababa publicando 36 pesos como precio del riel. De ahí
+    pasaba al presupuesto: la estructura de montaje salía por $36 en vez de
+    $1,497, y el documento y la pantalla discrepaban según cuál de los dos
+    hubiera leído la columna antes de que la rutina la pisara.
+
+    Un precio que no consta en pesos no es un precio barato: es un precio
+    que no se puede usar. Se descarta, y quien lo pinte dirá "sin precio en
+    pesos" en vez de un número falso. Convertirlo con el tipo de cambio de
+    hoy sería inventar un dato que nadie fijó y que cambiaría cada día sin
+    que el catálogo se hubiera tocado.
+    """
+    if enlace.precio_mxn is None:
+        return False
+    return (enlace.moneda or "MXN") == "MXN" or enlace.tipo_cambio is not None
+
+
 def enlaces_de(tipo_producto: str, producto_id: int) -> list["EnlaceProducto"]:
     """Enlaces activos de UN producto. Para listas usa `enlaces_por_producto`
     — este hace una consulta por producto (N+1)."""
@@ -942,7 +972,28 @@ def enlaces_por_producto(tipo_producto: str, producto_ids: list[int]) -> dict[in
     return {pid: _ordenar_enlaces(lista) for pid, lista in agrupado.items()}
 
 
-def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces=None) -> dict:
+def candidatos_pendientes_por_producto(tipo_producto: str, producto_ids: list[int]) -> dict[int, int]:
+    """Cuántos `ProductoCandidato` pendientes apuntan a cada producto de la
+    lista, en UNA sola consulta agrupada — mismo criterio que
+    `enlaces_por_producto`, para no disparar un SELECT por fila al listar
+    el catálogo."""
+    if not producto_ids:
+        return {}
+    filas = (
+        db.session.query(ProductoCandidato.producto_relacionado_id, db.func.count())
+        .filter(
+            ProductoCandidato.tipo_producto == tipo_producto,
+            ProductoCandidato.producto_relacionado_id.in_(producto_ids),
+            ProductoCandidato.estado == "pendiente",
+        )
+        .group_by(ProductoCandidato.producto_relacionado_id)
+        .all()
+    )
+    return {pid: n for pid, n in filas}
+
+
+def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces=None,
+                     candidatos_pendientes: int = 0) -> dict:
     """Fragmento de `to_dict()` común a Bomba/PanelSolar/Controlador: los
     enlaces de compra y lo que se deriva de ellos para poder COMPARAR
     precios (que es lo que el catálogo no mostraba).
@@ -954,6 +1005,17 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
 
     `enlaces` se puede pasar ya cargado (ver `enlaces_por_producto`) para
     no disparar una consulta por producto al listar.
+
+    `candidatos_pendientes`: cuántos `ProductoCandidato` en estado
+    'pendiente' apuntan a ESTE producto (`producto_relacionado_id`) — lo
+    que "Buscar más tiendas" encontró y todavía nadie revisó. Es un
+    número DISTINTO de `len(enlaces)`: un enlace es una tienda ya
+    aprobada; un candidato pendiente es una tienda encontrada que
+    todavía no se decidió. Confundir los dos fue justo lo reportado:
+    "sucbaron resultados no se actualizó el número de tienda" — el
+    número de tiendas (aprobadas) no tenía por qué moverse solo porque
+    la búsqueda encontró algo; lo que faltaba era ESTE otro número,
+    aparte. Ver `candidatos_pendientes_por_producto`, más abajo.
     """
     if enlaces is None:
         enlaces = enlaces_de(tipo_producto, producto_id)
@@ -990,12 +1052,7 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
             return float(xs[mitad])
         return float((xs[mitad - 1] + xs[mitad]) / 2)
 
-    def _en_pesos(e) -> bool:
-        if e.precio_mxn is None:
-            return False
-        return (e.moneda or "MXN") == "MXN" or e.tipo_cambio is not None
-
-    enlaces_en_pesos = [e for e in enlaces if _en_pesos(e)]
+    enlaces_en_pesos = [e for e in enlaces if enlace_en_pesos(e)]
     precios = [e.precio_mxn for e in enlaces_en_pesos]
     # Solo descuentos VIGENTES: uno vencido no debe inflar el resumen
     # del producto ni pintarse como oferta en la lista del catálogo.
@@ -1058,6 +1115,7 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
         # enlace no está de oferta, que es como la UI sabe si debe enseñar
         # "de X a Y" o un precio a secas.
         "precio_lista_mxn": lista_del_barato,
+        "candidatos_pendientes": candidatos_pendientes,
     }
 
 

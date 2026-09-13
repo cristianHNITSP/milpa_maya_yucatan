@@ -24,6 +24,176 @@ import re
 
 logger = logging.getLogger(__name__)
 
+
+class Bitacora:
+    """Qué está haciendo la búsqueda ahora mismo, y por qué descartó cada
+    página que descartó.
+
+    Existe porque "No se encontraron tiendas nuevas esta vez" no es una
+    respuesta: no dice si los buscadores no contestaron, si todo lo que
+    salió era Amazon (que está excluida a propósito), si las páginas eran
+    listados de categoría en vez de fichas, o si simplemente ya conocíamos
+    todas. Son cuatro problemas distintos y cada uno se arregla de una
+    manera distinta — y sin saber cuál es, quien mira la pantalla no puede
+    hacer nada más que volver a pulsar el botón.
+
+    Dos trabajos, y van juntos a propósito: el paso a paso EN VIVO
+    (`avisar`, que la ruta engancha al bus de eventos) y el recuento del
+    final (`motivos`). El primero se olvida en cuanto pasa; el segundo es
+    lo que queda para explicar el resultado.
+
+    No se pasa `avisar` en las llamadas del bot nocturno: ahí no hay nadie
+    mirando, y una bitácora sin oyente cuesta lo mismo que no tenerla.
+    """
+
+    # Cada motivo con su explicación y, cuando la hay, qué hacer al
+    # respecto. El texto vive AQUÍ y no en el frontend por el mismo
+    # criterio que el resto del proyecto: quien conoce la causa es quien
+    # la detecta.
+    EXPLICA = {
+        "sin_resultados": (
+            "Los buscadores no devolvieron ni un resultado para esa consulta.",
+            "Suele ser una marca y un modelo demasiado específicos, o el motor "
+            "contestando con cupo agotado. Prueba a dejar solo el modelo, "
+            "sin la marca, en la ficha del producto."),
+        "excluida": (
+            "{n} resultado(s) eran de tiendas excluidas a propósito "
+            "(Amazon y similares bloquean el scraping).",
+            "No es un fallo: esas tiendas se saltan por sus términos de "
+            "uso. Si el producto solo se vende ahí, el enlace hay que "
+            "capturarlo a mano."),
+        "ya_conocida": (
+            "{n} resultado(s) eran tiendas que este producto ya tiene.",
+            "Es la señal de que la búsqueda funciona y ya está agotada "
+            "para ese modelo."),
+        "ya_registrada": (
+            "{n} tienda(s) ya estaban registradas en el sistema, como "
+            "candidatas de otro producto.",
+            "Suele pasar con tiendas que venden varios modelos parecidos. "
+            "Revísalas en Candidatos: puede que alguna sea en realidad de "
+            "este producto."),
+        "no_abrio": (
+            "{n} página(s) no se pudieron abrir (caídas, bloqueo por "
+            "robots.txt o tiempo de espera agotado).",
+            "Vuelve a intentarlo más tarde: suele ser pasajero."),
+        "pdf_ilegible": (
+            "{n} ficha(s) en PDF no traían texto legible (son imágenes "
+            "escaneadas).",
+            "De un PDF escaneado no se puede sacar la ficha sin OCR. "
+            "Habría que capturar esas specs a mano."),
+        "no_es_ficha": (
+            "{n} página(s) eran listados o buscadores de la tienda, no la "
+            "ficha de un producto.",
+            "Pasa cuando el modelo se escribe distinto en cada tienda. "
+            "Prueba con el modelo tal y como lo imprime el fabricante, sin "
+            "guiones ni sufijos de color."),
+        "url_larguisima": (
+            "{n} resultado(s) traían una dirección demasiado larga para "
+            "guardarla.",
+            "Suele ser un enlace de rastreo con la búsqueda entera dentro. "
+            "Busca el producto en esa tienda y captura el enlace limpio a "
+            "mano."),
+        "sin_precio_perfil": (
+            "{n} página(s) hablaban de perfil metálico pero sin precio ni "
+            "medida.",
+            "La estructura se vende en ferreterías que no publican "
+            "precio. Ese enlace hay que capturarlo a mano."),
+    }
+
+    def __init__(self, avisar=None):
+        # `avisar(pct, paso)` — lo engancha quien tenga a alguien mirando.
+        self._avisar = avisar
+        self.motivos: dict[str, int] = {}
+        self.encontrados = 0
+        self.revisadas = 0
+        self.total_a_revisar = 0
+
+    # ── El paso a paso ───────────────────────────────────────────────
+
+    def paso(self, pct: int, texto: str) -> None:
+        """Nunca tumba la búsqueda: el resultado importa más que la barra."""
+        if self._avisar is None:
+            return
+        try:
+            self._avisar(int(pct), texto)
+        except Exception:  # noqa: BLE001
+            logger.debug("No se pudo publicar el paso de la búsqueda",
+                         exc_info=True)
+
+    def empieza_a_revisar(self, cuantas: int) -> None:
+        """Arranca un LOTE nuevo de páginas por revisar.
+
+        `revisadas` se reinicia aquí a propósito: `buscar_candidatos`
+        reusa la MISMA bitácora para varias consultas de texto seguidas
+        (una barra por categoría, no una por consulta — ver
+        `buscar_candidatos_de_categoria_tarea` en app/tasks.py), y sin
+        este reinicio el contador seguía subiendo de una consulta a la
+        siguiente: medido en vivo, "27 de 14" y el porcentaje pasado de
+        237 %, porque la segunda consulta empezaba a contar desde donde
+        había dejado la primera. `encontrados` y `motivos` SÍ acumulan
+        entre lotes a propósito: son el recuento FINAL de toda la
+        categoría, no de una consulta suelta.
+        """
+        self.total_a_revisar = cuantas
+        self.revisadas = 0
+
+    def revisando(self, url: str, es_pdf: bool = False) -> None:
+        """Un paso por página, con el dominio y por dónde va la cuenta.
+
+        El porcentaje sale de la cuenta real de páginas, no de un reloj:
+        una barra que avanza sola miente cuando la página tarda.
+        """
+        self.revisadas += 1
+        de = _dominio(url)
+        if self.total_a_revisar:
+            # 15 % para la consulta a los buscadores, el resto repartido
+            # entre las páginas. El 100 % lo pone quien termina.
+            pct = 15 + int(80 * self.revisadas / max(self.total_a_revisar, 1))
+            cuenta = f" ({self.revisadas} de {self.total_a_revisar})"
+        else:
+            pct, cuenta = 50, ""
+        self.paso(pct, (f"Leyendo la ficha en PDF de {de}{cuenta}" if es_pdf
+                        else f"Revisando {de}{cuenta}"))
+
+    # ── El recuento ──────────────────────────────────────────────────
+
+    def descarta(self, motivo: str) -> None:
+        self.motivos[motivo] = self.motivos.get(motivo, 0) + 1
+
+    def acepta(self) -> None:
+        self.encontrados += 1
+
+    def resumen(self) -> dict:
+        """Lo que se le enseña a quien pulsó el botón.
+
+        `explicacion` cuenta qué pasó con TODO lo que se miró, y `consejos`
+        solo aparece cuando no se encontró nada: con hallazgos en la mano,
+        una lista de sugerencias sobra.
+        """
+        lineas, consejos = [], []
+        for motivo, n in sorted(self.motivos.items(), key=lambda kv: -kv[1]):
+            texto, consejo = self.EXPLICA.get(motivo, (motivo, None))
+            lineas.append(texto.format(n=n))
+            if consejo and not self.encontrados:
+                consejos.append(consejo)
+        return {
+            "encontrados": self.encontrados,
+            "revisadas": self.revisadas,
+            "motivos": dict(self.motivos),
+            "explicacion": lineas,
+            "consejos": consejos,
+        }
+
+
+def _dominio(url: str) -> str:
+    """El nombre de la tienda tal y como lo reconocería una persona."""
+    from urllib.parse import urlparse
+    try:
+        return (urlparse(url).netloc or url).removeprefix("www.")
+    except Exception:  # noqa: BLE001
+        return url
+
+
 # Categorías amplias y no combinaciones exactas de specs: el motor de
 # dimensionamiento (app/calculos) resuelve contra un RANGO continuo de
 # potencia/carga por proyecto, no contra un catálogo de tallas fijas — no
@@ -129,6 +299,47 @@ def clasificar_ubicacion(html: str | None, url: str) -> tuple[bool, bool, str | 
         señas.append(f"dominio sugiere la Península ({dominio})")
 
     return en_peninsula, envia_rural, ("; ".join(señas) if señas else None)
+
+
+def _a_la_medida(candidato: dict, bitacora: "Bitacora | None" = None) -> dict | None:
+    """Ajusta los textos a lo que cabe en la tabla. `None` si no se puede.
+
+    Un candidato que no cabe reventaba el INSERT, y como todos se insertan
+    en el mismo `commit`, se perdía la búsqueda ENTERA: seis páginas
+    abiertas, tres candidatos buenos, y ninguno guardado porque uno traía un
+    "modelo" de 300 caracteres.
+
+    De dónde salen esos 300: `_marca_modelo_de` es explícitamente un mejor
+    esfuerzo sobre el título del resultado, y algunos motores devuelven un
+    título que en realidad es la concatenación de varios resultados. Como
+    "modelo" eso ya era basura antes de ser demasiado largo — quien revisa
+    el candidato es quien decide marca y modelo de verdad—, así que
+    recortarlo no pierde nada que sirviera.
+
+    Los anchos se leen del MODELO y no se escriben aquí: dos copias de
+    `String(200)` se separan en cuanto alguien amplíe la columna, y la
+    avería sería esta misma otra vez.
+    """
+    from app.catalogo.models import ProductoCandidato
+
+    columnas = ProductoCandidato.__table__.columns
+    for campo, valor in list(candidato.items()):
+        if not isinstance(valor, str):
+            continue
+        tope = getattr(columnas[campo].type, "length", None)
+        if tope is None or len(valor) <= tope:
+            continue
+        if campo == "url":
+            # Una URL recortada no lleva a ninguna parte: es peor que no
+            # tener el candidato, porque parece que sí se puede comprar
+            # ahí. Se descarta entero.
+            logger.info("Candidato descartado (URL de %d caracteres, no cabe): %s",
+                        len(valor), valor[:120])
+            if bitacora is not None:
+                bitacora.descarta("url_larguisima")
+            return None
+        candidato[campo] = valor[:tope]
+    return candidato
 
 
 def _marca_modelo_de(titulo: str) -> tuple[str | None, str | None]:
@@ -261,7 +472,7 @@ def _leer_specs_de(url: str, tipo_producto: str) -> dict:
         return {}
 
 
-def buscar_candidatos(tipo_producto: str) -> list[dict]:
+def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None) -> list[dict]:
     """Busca en la web abierta candidatos NUEVOS para `tipo_producto`.
 
     Devuelve una lista de dicts listos para `ProductoCandidato` (sin
@@ -269,6 +480,15 @@ def buscar_candidatos(tipo_producto: str) -> list[dict]:
     resultado se visita UNA vez (bajar la página, sacar precio y
     ubicación); resultados repetidos entre consultas de la misma corrida
     se descartan por URL.
+
+    `bitacora`, si se pasa, publica el paso a paso — para el botón
+    "Buscar" de una categoría (ver buscar_candidatos_de_categoria_tarea en
+    app/tasks.py), que a diferencia de `buscar_mas_tiendas` recorre VARIAS
+    consultas de texto, no una sola: el porcentaje de cada consulta se
+    reinicia al empezar la siguiente en vez de ser una sola barra continua
+    de principio a fin — es una aproximación honesta, no una cuenta
+    exacta de "cuánto falta" cuando ni siquiera se sabe cuántos resultados
+    va a traer la consulta que sigue.
     """
     consultas = list(CONSULTAS_POR_TIPO.get(tipo_producto, []))
     if not consultas:
@@ -290,17 +510,24 @@ def buscar_candidatos(tipo_producto: str) -> list[dict]:
     # gastan cupo de ningún motor (ver `_expandir_por_relacionados`).
     relacionados: list[str] = []
 
-    for consulta in consultas:
+    for i, consulta in enumerate(consultas):
         if len(candidatos) >= LIMITE_POR_TIPO:
             break
+        if bitacora is not None:
+            bitacora.paso(
+                round(5 + 90 * i / max(len(consultas), 1)),
+                f"Consulta {i + 1} de {len(consultas)}: {consulta}")
         for candidato in _buscar_y_procesar(
             consulta, vistos, tipo_producto=tipo_producto, relacionados_out=relacionados,
+            bitacora=bitacora,
         ):
             candidatos.append(candidato)
             if len(candidatos) >= LIMITE_POR_TIPO:
                 break
 
     candidatos.extend(_expandir_por_relacionados(relacionados, tipo_producto, vistos))
+    if bitacora is not None:
+        bitacora.paso(97, "Revisando productos relacionados")
     return candidatos
 
 
@@ -381,7 +608,8 @@ def _texto_cerca_de(texto: str, modelo: str | None) -> str | None:
 
 def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
                      tipo_producto: str | None = None, modelo_objetivo: str | None = None,
-                     relacionados_out: list[str] | None = None) -> dict | None:
+                     relacionados_out: list[str] | None = None,
+                     bitacora: "Bitacora | None" = None) -> dict | None:
     """Una URL → un candidato listo, o `None` si se descarta.
 
     Extraída de lo que antes era el cuerpo del bucle de `_buscar_y_procesar`
@@ -404,6 +632,11 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
     )
 
     es_pdf = url.lower().split("?")[0].endswith(".pdf")
+    # El paso a paso se anuncia ANTES de abrir la página, no después: leer
+    # una ficha en PDF puede tardar varios segundos y es justo el rato en
+    # que quien mira necesita saber que no se colgó.
+    if bitacora is not None:
+        bitacora.revisando(url, es_pdf=es_pdf)
     marca, modelo = _marca_modelo_de(titulo)
     marca_de_jsonld = False
 
@@ -423,6 +656,8 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         texto = _texto_de_pdf(crudo) if crudo is not None else None
         if not texto:
             logger.info("Candidato descartado (PDF sin texto legible, %s): %s", error, url)
+            if bitacora is not None:
+                bitacora.descarta("pdf_ilegible")
             return None
         precio = None
         en_peninsula, envia_rural, señas = False, False, None
@@ -437,6 +672,8 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         html, error = obtener_html(url)
         if not html:
             logger.info("Candidato descartado (%s): %s", error, url)
+            if bitacora is not None:
+                bitacora.descarta("no_abrio")
             return None
 
         precio, _metodo = extraer_precio(html)
@@ -476,10 +713,14 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
                 vino_por_via_alterna = True
             else:
                 logger.info("Candidato de estructura descartado (sin precio+perfil+largo): %s", url)
+                if bitacora is not None:
+                    bitacora.descarta("sin_precio_perfil")
                 return None
         elif not pasa_filtro_normal:
             logger.info("Candidato descartado (puntaje %s, no parece ficha de un producto): %s",
                         puntaje, url)
+            if bitacora is not None:
+                bitacora.descarta("no_es_ficha")
             return None
 
         if relacionados_out is not None:
@@ -571,10 +812,10 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
     if marca and not marca_de_jsonld and not _marca_confiable(marca, tipo_producto):
         marca, modelo = None, titulo or None
 
-    return {
+    return _a_la_medida({
         "marca": marca,
         "modelo": modelo,
-        "titulo_pagina": titulo[:300] or None,
+        "titulo_pagina": titulo or None,
         "specs_detectadas": specs or None,
         "tienda": re.sub(r"^https?://(www\.)?", "", url).split("/")[0],
         "url": url,
@@ -583,13 +824,14 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         "envia_zona_rural": envia_rural,
         "señas_ubicacion": señas,
         "consulta_busqueda": consulta_etiqueta,
-    }
+    }, bitacora)
 
 
 def _buscar_y_procesar(consulta: str, vistos: set[str],
                        max_resultados: int = 8, tipo_producto: str | None = None,
                        modelo_objetivo: str | None = None,
-                       relacionados_out: list[str] | None = None) -> list[dict]:
+                       relacionados_out: list[str] | None = None,
+                       bitacora: "Bitacora | None" = None) -> list[dict]:
     """Una consulta → candidatos listos (visita cada URL nueva, saca precio,
     ubicación y specs vía `_procesar_pagina`). Compartido por
     `buscar_candidatos` (categoría amplia) y `buscar_mas_tiendas` (una
@@ -608,30 +850,57 @@ def _buscar_y_procesar(consulta: str, vistos: set[str],
     # configurados (SearXNG/Brave/Google CSE) y aplica el backoff
     # adaptativo por su cuenta — un fallo de un motor no tumba la
     # consulta entera, solo ese motor se queda sin aportar esta vez.
+    if bitacora is not None:
+        bitacora.paso(5, "Preguntando a los buscadores")
     resultados = buscar_multi_motor(consulta, max_resultados_por_motor=max_resultados)
-
-    candidatos = []
+    # ── Primero se descarta, luego se cuenta ────────────────────────────
+    #
+    # El filtrado va en su propia pasada y no dentro del bucle de abajo
+    # para que la cuenta de páginas sea la de las que DE VERDAD se van a
+    # abrir. Con los descartes mezclados, el denominador era el total de
+    # resultados y la barra se plantaba en "8 de 11" —los tres excluidos
+    # nunca llegaban a contarse— y de ahí saltaba al final. Una barra que
+    # se para antes de llegar se lee como una búsqueda colgada.
+    #
+    # Mismas exclusiones que `tiendas.py`: no es una lista que solo aplique
+    # a la búsqueda dirigida — Amazon bloquea scraping y evadirlo va contra
+    # sus términos sin importar por qué camino se llegó a su URL. Contra la
+    # URL completa y no solo el dominio: alguna clave de EXCLUIDAS lleva
+    # ruta ("enertik.com/mx").
+    por_abrir = []
     for r in resultados:
         url = r.get("href")
-        titulo = r.get("title") or ""
         if not url or url in vistos:
             continue
         vistos.add(url)
-
-        # Mismas exclusiones que `tiendas.py`: no es una lista que solo
-        # aplique a la búsqueda dirigida — Amazon bloquea scraping y
-        # evadirlo va contra sus términos sin importar por qué camino se
-        # llegó a su URL. Contra la URL completa y no solo el dominio:
-        # alguna clave de EXCLUIDAS lleva ruta ("enertik.com/mx").
         if any(excl in url for excl in EXCLUIDAS):
+            if bitacora is not None:
+                bitacora.descarta("excluida")
             continue
+        por_abrir.append((url, r.get("title") or ""))
 
+    if bitacora is not None:
+        if not resultados:
+            bitacora.descarta("sin_resultados")
+        else:
+            # La cuenta REAL de páginas a mirar, para que el porcentaje
+            # salga de algo y no de un reloj.
+            bitacora.empieza_a_revisar(len(por_abrir))
+            bitacora.paso(15, (f"{len(por_abrir)} páginas por revisar"
+                               if por_abrir else
+                               "Ninguna página que revisar"))
+
+    candidatos = []
+    for url, titulo in por_abrir:
         candidato = _procesar_pagina(
             url, titulo, consulta, tipo_producto=tipo_producto,
             modelo_objetivo=modelo_objetivo, relacionados_out=relacionados_out,
+            bitacora=bitacora,
         )
         if candidato:
             candidatos.append(candidato)
+            if bitacora is not None:
+                bitacora.acepta()
     return candidatos
 
 
@@ -686,7 +955,8 @@ LIMITE_TIENDAS_POR_PRODUCTO = 3
 
 
 def buscar_mas_tiendas(marca: str | None, modelo: str | None,
-                       tipo_producto: str | None = None) -> list[dict]:
+                       tipo_producto: str | None = None,
+                       bitacora: "Bitacora | None" = None) -> list[dict]:
     """Busca, en la web ABIERTA (no solo `tiendas.py::TIENDAS`), más
     tiendas para un producto que YA está en el catálogo — a diferencia de
     `buscar_candidatos` (categoría amplia, puede o no tocar un producto
@@ -708,4 +978,5 @@ def buscar_mas_tiendas(marca: str | None, modelo: str | None,
     return _buscar_y_procesar(
         consulta, vistos,
         max_resultados=LIMITE_TIENDAS_POR_PRODUCTO * 2, tipo_producto=tipo_producto,
+        bitacora=bitacora,
     )[:LIMITE_TIENDAS_POR_PRODUCTO]

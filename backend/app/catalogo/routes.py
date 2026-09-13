@@ -28,7 +28,8 @@ from app import db
 from app.catalogo.models import (
     HistorialPrecio,
     Bomba, PanelSolar, Controlador, Tuberia, EnlaceProducto, ProductoCandidato,
-    enlaces_de, enlaces_por_producto, guardar_version, restaurar_version,
+    enlace_en_pesos, enlaces_de, enlaces_por_producto, candidatos_pendientes_por_producto,
+    guardar_version, restaurar_version,
     VersionProducto, CandidatoEvento, registrar_evento_candidato,
 )
 from app.catalogo.schemas import (
@@ -39,6 +40,7 @@ from app.catalogo.schemas import (
     EnlaceCreateSchema, EnlaceUpdateSchema,
 )
 from app.common.audit import log_accion
+from app.common.candado import tomar
 from app.common.decorators import investigador_required
 from app.common.masivo import ErrorFila, ejecutar_masivo, ids_del_cuerpo
 from app.common.paginacion import paginar
@@ -71,11 +73,17 @@ def _query_lista(Modelo):
 
 
 def _serializar(tipo_producto: str, filas: list) -> list[dict]:
-    """`to_dict()` de una lista con sus enlaces de compra ya cargados de
-    UNA sola consulta — si no, cada fila dispararía su propio SELECT sobre
-    enlace_producto (N+1) solo para pintar la comparación de precios."""
-    porproducto = enlaces_por_producto(tipo_producto, [f.id for f in filas])
-    return [f.to_dict(enlaces=porproducto.get(f.id, [])) for f in filas]
+    """`to_dict()` de una lista con sus enlaces de compra y su conteo de
+    candidatos pendientes ya cargados de UNA sola consulta cada uno — si
+    no, cada fila dispararía su propio SELECT (N+1) solo para pintar la
+    comparación de precios / el chip de "por aprobar"."""
+    ids = [f.id for f in filas]
+    porproducto = enlaces_por_producto(tipo_producto, ids)
+    pendientes = candidatos_pendientes_por_producto(tipo_producto, ids)
+    return [
+        f.to_dict(enlaces=porproducto.get(f.id, []), candidatos_pendientes=pendientes.get(f.id, 0))
+        for f in filas
+    ]
 
 
 def _snapshot_historial(enlace, origen: str) -> None:
@@ -134,9 +142,13 @@ def _sincronizar_precio(tipo_producto: str, producto):
     un precio que ya nadie cobra. Si NINGÚN enlace tiene precio, no se
     toca: puede ser un precio capturado a mano que sigue siendo válido.
     """
+    # Solo los que CONSTAN en pesos: un enlace en dólares tiene el número
+    # sin convertir en `precio_mxn`, y por ser el más chico ganaba este
+    # `min` y se publicaba como precio del producto. Ver `enlace_en_pesos`
+    # en catalogo/models.py.
     precios = [
         e.precio_mxn for e in enlaces_de(tipo_producto, producto.id)
-        if e.precio_mxn is not None
+        if enlace_en_pesos(e)
     ]
     if precios:
         producto.precio_mxn = min(precios)
@@ -770,12 +782,29 @@ def eliminar_controladores_permanente_varios():
 # sería congelar una decisión en un lugar donde parece un hecho.
 # ─────────────────────────────────────────────────────────────
 
+# Los 7 valores reales de `Tuberia.material` (ck_tuberia_material en
+# models.py) — de ahí sale el filtro de abajo. No son solo tubos: la tabla
+# también guarda mangueras, cinta de goteo, aspersores y estructura de
+# montaje, que es justo por lo que "Tuberías" como nombre del recurso se
+# quedó corto (ver el renombre a "Accesorios" en el frontend).
+MATERIALES_TUBERIA = ("pvc", "pead", "poliducto", "manguera", "cinta_goteo",
+                      "aspersor", "estructura")
+
+
 @catalogo_bp.get("/tuberias")
 @jwt_required()
 @investigador_required
 def listar_tuberias_admin():
+    query = _query_lista(Tuberia)
+    # Filtro por material — server-side y paginado, no recortado en
+    # memoria: con el catálogo creciendo, filtrar del lado del cliente
+    # solo vería los diez de la página actual (mismo criterio que el
+    # filtro de Candidatos, ver listar_candidatos más abajo).
+    material = request.args.get("material", "").strip().lower()
+    if material in MATERIALES_TUBERIA:
+        query = query.filter(Tuberia.material == material)
     filas, meta = paginar(
-        _query_lista(Tuberia).order_by(Tuberia.material, Tuberia.diametro_interior_mm))
+        query.order_by(Tuberia.material, Tuberia.diametro_interior_mm))
     return jsonify({"tuberias": _serializar("tuberia", filas), "meta": meta}), 200
 
 
@@ -1320,16 +1349,18 @@ def _enlace_del_candidato(candidato: ProductoCandidato) -> dict:
     """Los datos que YA se saben del candidato, en forma de alta de
     EnlaceProducto — para no hacer que el técnico vuelva a escribir la
     tienda/URL/precio que el propio candidato ya trae."""
+    # `origen` NO va aquí: `EnlaceCreateSchema` solo admite campos que captura
+    # una persona, y meterlo hacía fallar la aprobación entera con
+    # "Unknown field". La procedencia la fija el servidor al construir el
+    # `EnlaceProducto` (`origen="rutina"` en las dos llamadas de
+    # aprobar_candidato / comparar_y_aprobar_candidatos) — lo trajo el bot,
+    # no lo capturó nadie a mano.
     return {
         "tienda": candidato.tienda or "Descubierto en la web",
         "url": candidato.url,
         "precio_mxn": candidato.precio_mxn,
         "principal": False,
         "activo": True,
-        # 'rutina' y no 'manual': lo trajo el bot, no lo capturó una
-        # persona a mano — mismo criterio que usa buscar_tiendas_catalogo
-        # para sus propios hallazgos (ver EnlaceProducto.origen).
-        "origen": "rutina",
     }
 
 
@@ -1710,6 +1741,14 @@ def descartar_varios_candidatos():
 # resultados — el mismo tope que ya usa la tercera pasada del bot.
 _ESPERA_BUSQUEDA_MANUAL_S = 3600  # 1 hora — no evita el uso, evita mashear el botón
 
+# Cuánto dura el candado que impide encolar DOS búsquedas del mismo producto
+# a la vez. Es un tope de seguridad, no la duración esperada: la tarea lo
+# suelta al terminar (`_terminar_busqueda` en tasks.py), y esto solo cubre el
+# caso de que el worker muera a mitad y no lo suelte nadie. Generoso a
+# propósito — una búsqueda con muchos resultados y fichas en PDF puede pasar
+# de los dos minutos.
+_CANDADO_BUSQUEDA_S = 600  # 10 minutos
+
 
 @catalogo_bp.post("/candidatos/<int:candidato_id>/buscar-mas-tiendas")
 @jwt_required()
@@ -1726,6 +1765,7 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
             "detalle": {"marca": ["Hace falta marca y modelo para buscar dirigido a este producto."]},
         }), 400
 
+    actor_id = int(get_jwt_identity())
     ahora = datetime.now(timezone.utc)
     if candidato.ultima_busqueda_manual_en:
         espera = ahora - candidato.ultima_busqueda_manual_en
@@ -1735,35 +1775,39 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
                 "error": f"Ya se buscó hace poco para este candidato, vuelve a intentar en {restante} min",
             }), 429
 
-    from app.scraping.busqueda_abierta import buscar_mas_tiendas
+    # ── Se encola; no se hace aquí ──────────────────────────────────────
+    #
+    # La búsqueda tarda segundos (varios motores, y cada resultado se abre
+    # con su pausa; alguno es una ficha en PDF). Hacerla dentro de la
+    # petición ocupaba un worker de gunicorn todo ese rato — con cuatro
+    # workers, cuatro búsquedas dejaban el API sin atender a nadie— y una
+    # que pasara del tiempo de espera del proxy se perdía entera aunque el
+    # trabajo estuviera hecho.
+    #
+    # El paso a paso y el resultado llegan por el bus de eventos
+    # (BUSQUEDA_TIENDAS_PROGRESO / BUSQUEDA_TIENDAS_LISTA), que es por
+    # donde ya viajaba el progreso. Ver `buscar_mas_tiendas_candidato_tarea`
+    # en app/tasks.py.
+    clave = f"candidato:{candidato.id}"
+    if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
+        # Ya hay una corriendo. Con varios workers, el "no vuelvas a pulsar"
+        # del navegador no basta: el segundo clic puede caer en otro worker.
+        return jsonify({"error": "Ya se está buscando para este candidato."}), 409
 
-    urls_conocidas = {candidato.url} | {
-        f.get("url") for f in (candidato.fuentes_adicionales or []) if f.get("url")
-    }
-    encontrados = buscar_mas_tiendas(candidato.marca, candidato.modelo, candidato.tipo_producto)
-
-    fuentes = list(candidato.fuentes_adicionales or [])
-    agregadas = 0
-    for hallazgo in encontrados:
-        url = hallazgo.get("url")
-        if not url or url in urls_conocidas:
-            continue
-        urls_conocidas.add(url)
-        fuentes.append({
-            "id": uuid.uuid4().hex,
-            "url": url,
-            "tienda": hallazgo.get("tienda"),
-            "precio_mxn": hallazgo.get("precio_mxn"),
-            "encontrado_en": ahora.isoformat(),
-            "agregado_a_mano": False,
-            "activo": True,
-        })
-        agregadas += 1
-
-    candidato.fuentes_adicionales = fuentes
+    # La marca de tiempo se pone AL ENCOLAR y no al terminar: es lo que
+    # sostiene la espera de una hora, y ponerla al final dejaría una ventana
+    # de varios segundos en la que el botón se puede pulsar otra vez.
     candidato.ultima_busqueda_manual_en = ahora
     db.session.commit()
-    return jsonify({"candidato": candidato.to_dict(), "fuentes_agregadas": agregadas}), 200
+
+    from app.tasks import buscar_mas_tiendas_candidato_tarea
+    tarea = buscar_mas_tiendas_candidato_tarea.delay(candidato.id, actor_id)
+    return jsonify({
+        "mensaje": "Búsqueda en curso. Se irá informando del avance.",
+        "tarea_id": tarea.id,
+        "clave": clave,
+        "candidato": candidato.to_dict(),
+    }), 202
 
 
 @catalogo_bp.post("/<recurso>/<int:producto_id>/buscar-mas-tiendas")
@@ -1778,37 +1822,105 @@ def buscar_mas_tiendas_producto(recurso: str, producto_id: int):
     if not producto.modelo:
         return jsonify({"error": "Este producto no tiene modelo con qué buscar"}), 400
 
-    from app.scraping.busqueda_abierta import buscar_mas_tiendas
+    # Mismo motivo que en la ruta del candidato: se encola. Ver el
+    # comentario largo de arriba y `buscar_mas_tiendas_producto_tarea` en
+    # app/tasks.py.
+    #
+    # La clave se arma con el RECURSO de la URL ('bombas', 'paneles'…) y no
+    # con el `tipo_producto` interno ('panel_solar'): así la pantalla puede
+    # componerla con lo que ya tiene en la mano y no hace falta repetir en
+    # el frontend el mapa `_RECURSOS`. Dos copias de esa tabla serían dos
+    # copias que se separan, y la avería sería silenciosa: la barra no se
+    # movería para un recurso y nadie sabría por qué.
+    clave = f"{recurso}:{producto.id}"
+    if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
+        return jsonify({"error": "Ya se está buscando para este producto."}), 409
 
-    urls_conocidas = {
-        e.url for e in EnlaceProducto.query.filter_by(
-            tipo_producto=tipo_producto, producto_id=producto.id,
-        ).all() if e.url
-    } | {
-        c.url for c in ProductoCandidato.query.filter_by(
-            tipo_producto=tipo_producto, producto_relacionado_id=producto.id,
-        ).all()
-    }
+    from app.tasks import buscar_mas_tiendas_producto_tarea
+    tarea = buscar_mas_tiendas_producto_tarea.delay(
+        recurso, producto.id, int(get_jwt_identity()))
+    return jsonify({
+        "mensaje": "Búsqueda en curso. Se irá informando del avance.",
+        "tarea_id": tarea.id,
+        "clave": clave,
+    }), 202
 
-    encontrados = buscar_mas_tiendas(producto.marca, producto.modelo, tipo_producto)
-    nuevos = 0
-    for hallazgo in encontrados:
-        url = hallazgo.get("url")
-        if not url or url in urls_conocidas:
-            continue
-        urls_conocidas.add(url)
-        # Mismo tratamiento que la "tercera pasada" del bot mensual
-        # (tasks.py::descubrir_productos_candidatos): va a revisión
-        # humana como candidato nuevo, ligado a este producto — no se
-        # escribe directo a EnlaceProducto, a diferencia de
-        # `buscar_tiendas_catalogo`, que sí puede porque su lista de
-        # tiendas está pre-vetada y esta búsqueda es la web abierta.
-        hallazgo["producto_relacionado_id"] = producto.id
-        db.session.add(ProductoCandidato(tipo_producto=tipo_producto, **hallazgo))
-        nuevos += 1
 
-    db.session.commit()
-    return jsonify({"candidatos_nuevos": nuevos}), 200
+# 'estructura' entra directo al catálogo (cuarta pasada de
+# `descubrir_productos_candidatos`, app/tasks.py) y no pasa por aquí — la
+# ruta valida ANTES de encolar (un tipo que no existe, o 'estructura', no
+# debe ni tomar el candado).
+_TIPOS_BUSCABLES = ("bomba", "panel_solar", "controlador", "tuberia")
+
+
+@catalogo_bp.post("/candidatos/buscar-categoria/<tipo_producto>")
+@jwt_required()
+@investigador_required
+def buscar_candidatos_de_categoria(tipo_producto: str):
+    """A demanda: busca candidatos NUEVOS de UNA sola categoría, en vez de
+    esperar a `descubrir_productos_candidatos` (mensual, las cinco a la
+    vez). Reportado tal cual: "en cada categoría anexa un botón que diga
+    solo buscar para esa categoría... en vez de buscar en toda la web de
+    todo, solo busca cierto punto".
+
+    'estructura' no tiene este botón: no pasa por la cola de candidatos
+    (ver el comentario grande de la cuarta pasada en
+    `descubrir_productos_candidatos`, app/tasks.py) — su catálogo se
+    completa solo, sin revisión, con la corrida mensual.
+    """
+    if tipo_producto not in _TIPOS_BUSCABLES:
+        return jsonify({"error": "Categoría desconocida"}), 404
+
+    # Mismo prefijo de candado que "Buscar más tiendas"
+    # (`busqueda-tiendas:{clave}`, ver `_terminar_busqueda` en
+    # app/tasks.py) — es la función que lo suelta al terminar, y tiene el
+    # prefijo fijo. Con uno propio aquí, `_terminar_busqueda` habría
+    # soltado un candado que nadie tomó y este habría quedado puesto hasta
+    # que expirara solo, el botón sin volver a funcionar 10 minutos.
+    clave = f"categoria:{tipo_producto}"
+    if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
+        return jsonify({"error": "Ya se está buscando para esta categoría."}), 409
+
+    from app.tasks import buscar_candidatos_de_categoria_tarea
+    tarea = buscar_candidatos_de_categoria_tarea.delay(
+        tipo_producto, int(get_jwt_identity()))
+    return jsonify({
+        "mensaje": "Búsqueda en curso. Se avisará al terminar.",
+        "tarea_id": tarea.id,
+        "clave": clave,
+    }), 202
+
+
+@catalogo_bp.get("/<recurso>/<int:producto_id>/candidatos-pendientes")
+@jwt_required()
+@investigador_required
+def candidatos_pendientes_de_producto(recurso: str, producto_id: int):
+    """Hallazgos de "Buscar más tiendas" de ESTE producto, esperando
+    revisión — para enseñarlos junto a sus tiendas (EnlacesProducto.jsx),
+    no en la pestaña Candidatos.
+
+    Candidatos es para productos NUEVOS que nadie había registrado; esto es
+    justo lo contrario, una tienda o un dato de ficha nuevo para un
+    producto que YA está en el catálogo. Antes de esto, el único camino
+    para revisarlos era ir a Candidatos y encontrarlos entre los de
+    verdad nuevos — dos cosas sin relación mezcladas en una sola cola.
+    Reportado tal cual: "no quiero que se vaya a candidato, candidato es
+    otra cosa, no tienen nada que ver con eso".
+
+    Sin paginar: `LIMITE_TIENDAS_POR_PRODUCTO` (busqueda_abierta.py) ya
+    acota cuántos puede dejar una sola búsqueda, y son candidatos de UN
+    producto — nunca la cola entera.
+    """
+    tipo_producto, producto = _resolver_producto(recurso, producto_id)
+    if tipo_producto is None:
+        return jsonify({"error": "Recurso desconocido"}), 404
+    if producto is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+    candidatos = ProductoCandidato.query.filter_by(
+        tipo_producto=tipo_producto, producto_relacionado_id=producto.id,
+        estado="pendiente",
+    ).order_by(ProductoCandidato.encontrado_en.desc()).all()
+    return jsonify({"candidatos": [c.to_dict() for c in candidatos]}), 200
 
 
 @catalogo_bp.post("/candidatos/<int:candidato_id>/aprobar")
@@ -1862,8 +1974,10 @@ def aprobar_candidato(candidato_id: int):
         log_accion(
             accion=f"CATALOGO_{candidato.tipo_producto.upper()}_CREAR", tabla_afectada=f"catalogo.{candidato.tipo_producto}",
             registro_id=producto.id, usuario_id=actor_id,
-            datos_despues=producto.to_dict(),
-            detalle=f"Alta desde candidato #{candidato.id} ({candidato.url})",
+            datos_despues={
+                **producto.to_dict(),
+                "_desde_candidato": f"#{candidato.id} ({candidato.url})",
+            },
         )
 
     elif modo == "actualizar_ficha":
@@ -1889,8 +2003,11 @@ def aprobar_candidato(candidato_id: int):
         log_accion(
             accion=f"CATALOGO_{candidato.tipo_producto.upper()}_EDITAR", tabla_afectada=f"catalogo.{candidato.tipo_producto}",
             registro_id=producto.id, usuario_id=actor_id,
-            datos_antes=antes, datos_despues=producto.to_dict(),
-            detalle=f"Ficha actualizada desde candidato #{candidato.id} ({candidato.url})",
+            datos_antes=antes,
+            datos_despues={
+                **producto.to_dict(),
+                "_desde_candidato": f"#{candidato.id} ({candidato.url})",
+            },
         )
     else:
         return jsonify({"error": "modo debe ser 'nuevo' o 'actualizar_ficha'"}), 400
@@ -1909,7 +2026,7 @@ def aprobar_candidato(candidato_id: int):
         except ValidationError as err:
             db.session.rollback()
             return jsonify({"error": "El enlace del candidato no es válido", "detalle": err.messages}), 400
-        enlace = EnlaceProducto(tipo_producto=candidato.tipo_producto, producto_id=producto.id, **datos_enlace)
+        enlace = EnlaceProducto(tipo_producto=candidato.tipo_producto, producto_id=producto.id, origen="rutina", **datos_enlace)
         db.session.add(enlace)
         db.session.flush()
         if enlace.principal:
@@ -1923,3 +2040,133 @@ def aprobar_candidato(candidato_id: int):
     candidato.nota_revision = (data.get("nota") or "").strip()[:300] or None
     db.session.commit()
     return jsonify({"producto": producto.to_dict(), "candidato": candidato.to_dict()}), 200
+
+
+@catalogo_bp.post("/candidatos/comparar-y-aprobar")
+@jwt_required()
+@investigador_required
+def comparar_y_aprobar_candidatos():
+    """La tabla comparativa: varios candidatos del MISMO producto existente,
+    revisados JUNTOS en una sola decisión — pedido explícito: "una cosa es
+    aprobar los links y otra por separado que se modifiquen los cambios...
+    una tabla comparativa para decir qué quiero usar de cada tienda, y
+    aparte qué tiendas sí saldrán".
+
+    `aprobar_candidato` (arriba) conflaba las dos cosas: aprobar SIEMPRE
+    agregaba un EnlaceProducto Y aplicaba specs, los dos a la vez, de UN
+    candidato. Aquí son tres decisiones separadas, tomadas juntas:
+
+      `campos`   — los valores FINALES a aplicar al producto. No vienen
+                   de un candidato en particular: el técnico ya los eligió
+                   comparando columna por columna (de dónde salió cada uno
+                   no le importa al backend, solo el resultado).
+      `aprobar`  — ids de candidato que SÍ se agregan como
+                   EnlaceProducto (tienda real, "aquí se puede comprar").
+      `descartar`— ids de candidato que NO se agregan como tienda, pero
+                   quedan revisados igual — ya no vuelven a aparecer en
+                   "Por revisar". No es un juicio de que estaban mal: es
+                   solo que esta vez no se usan como punto de venta (p. ej.
+                   sus specs sí sirvieron para completar la ficha, pero la
+                   tienda no se quiere listar).
+
+    Todos los ids en `aprobar`/`descartar` tienen que apuntar al MISMO
+    producto (`producto_relacionado_id`) que `producto_id` — mezclar
+    candidatos de productos distintos en una sola comparación no tiene
+    sentido, la tabla es POR producto.
+    """
+    data = request.get_json(silent=True) or {}
+    tipo_producto = data.get("tipo_producto")
+    producto_id = data.get("producto_id")
+    ids_aprobar = [int(i) for i in (data.get("aprobar") or [])]
+    ids_descartar = [int(i) for i in (data.get("descartar") or [])]
+    campos_nuevos = data.get("campos") or {}
+
+    esquemas = _ESQUEMAS_POR_TIPO.get(tipo_producto)
+    if esquemas is None:
+        return jsonify({"error": "Tipo de producto sin soporte"}), 400
+    _schema_alta, schema_edicion = esquemas
+    recurso = _TIPO_A_RECURSO[tipo_producto]
+    Modelo = _RECURSOS[recurso][1]
+
+    producto = db.session.get(Modelo, producto_id)
+    if not producto or producto.deleted_at is not None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+
+    ids_todos = ids_aprobar + ids_descartar
+    if not ids_todos:
+        return jsonify({"error": "No se mandó ningún candidato"}), 400
+    candidatos = ProductoCandidato.query.filter(ProductoCandidato.id.in_(ids_todos)).all()
+    if len(candidatos) != len(set(ids_todos)):
+        return jsonify({"error": "Alguno de los candidatos ya no existe"}), 404
+    por_id = {c.id: c for c in candidatos}
+    for cid in ids_todos:
+        c = por_id[cid]
+        if c.tipo_producto != tipo_producto or c.producto_relacionado_id != producto.id:
+            return jsonify({"error": f"El candidato #{cid} no es de este producto"}), 400
+        if c.estado != "pendiente":
+            return jsonify({"error": f"El candidato #{cid} ya está '{c.estado}'"}), 409
+
+    actor_id = int(get_jwt_identity())
+
+    # ── Los campos, UNA sola vez, con su propia versión de respaldo ──────
+    if campos_nuevos:
+        try:
+            campos = schema_edicion.load(campos_nuevos, partial=True)
+        except ValidationError as err:
+            return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
+        guardar_version(tipo_producto, producto, motivo="candidato_aprobado", usuario_id=actor_id,
+                        detalle=f"Comparación de candidatos: {', '.join(f'#{i}' for i in ids_todos)}")
+        antes = producto.to_dict()
+        for campo, valor in campos.items():
+            setattr(producto, campo, valor)
+        log_accion(
+            accion=f"CATALOGO_{tipo_producto.upper()}_EDITAR", tabla_afectada=f"catalogo.{tipo_producto}",
+            registro_id=producto.id, usuario_id=actor_id,
+            datos_antes=antes,
+            datos_despues={
+                **producto.to_dict(),
+                "_desde_comparacion": ", ".join(f"#{i}" for i in ids_todos),
+            },
+        )
+
+    # ── Los enlaces, uno por candidato aprobado ───────────────────────────
+    ultimo_enlace = None
+    for cid in ids_aprobar:
+        candidato = por_id[cid]
+        ya_existe = EnlaceProducto.query.filter_by(
+            tipo_producto=tipo_producto, producto_id=producto.id, url=candidato.url,
+        ).first()
+        if not ya_existe:
+            datos_enlace = _enlace_del_candidato(candidato)
+            try:
+                datos_enlace = _enlace_create.load(datos_enlace)
+            except ValidationError as err:
+                db.session.rollback()
+                return jsonify({"error": f"El enlace del candidato #{cid} no es válido",
+                                "detalle": err.messages}), 400
+            enlace = EnlaceProducto(tipo_producto=tipo_producto, producto_id=producto.id, origen="rutina", **datos_enlace)
+            db.session.add(enlace)
+            db.session.flush()
+            ultimo_enlace = enlace
+            _snapshot_historial(enlace, "rutina")
+        candidato.estado = "aprobado"
+        candidato.revisado_por = actor_id
+        candidato.revisado_en = datetime.now(timezone.utc)
+
+    # Un solo enlace principal para el lote, no uno por candidato — mismo
+    # criterio que `_dejar_un_solo_principal` ya exige en cualquier otro
+    # camino de alta.
+    if ultimo_enlace is not None and ultimo_enlace.principal:
+        _dejar_un_solo_principal(tipo_producto, producto.id, ultimo_enlace.id)
+    if ids_aprobar:
+        _sincronizar_precio(tipo_producto, producto)
+
+    for cid in ids_descartar:
+        candidato = por_id[cid]
+        candidato.estado = "descartado"
+        candidato.revisado_por = actor_id
+        candidato.revisado_en = datetime.now(timezone.utc)
+        candidato.nota_revision = "Revisado en comparación — no se agregó como tienda."
+
+    db.session.commit()
+    return jsonify({"producto": producto.to_dict()}), 200

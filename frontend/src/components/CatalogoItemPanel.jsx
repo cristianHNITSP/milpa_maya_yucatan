@@ -14,6 +14,7 @@ import { useIonAlert } from '@ionic/react';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { listarVersiones, restaurarVersion, tieneHistorialDeVersiones } from '../utils/catalogoAdmin';
 import { confirmarDescarte } from '../utils/confirmarDescarte';
+import InputNumero from './InputNumero';
 import './CatalogoItemPanel.css';
 
 // Cómo se llegó a archivar cada versión, en palabras. 'restauracion' es el
@@ -55,6 +56,22 @@ const MOTIVO_VERSION = {
  */
 const CatalogoItemPanel = forwardRef(({
     abierto, titulo, tituloEditar, campos, item, prefill, recurso, onGuardar, onCerrar, onRestaurado,
+    // Texto del botón de acción (por defecto "Guardar"). CandidatosPanel lo
+    // pasa como "Aprobar" en "Revisar y aprobar": ahí el clic no guarda un
+    // borrador, aprueba el candidato — el verbo tiene que decir eso.
+    textoGuardar = 'Guardar',
+    textoGuardando,
+    // Fuerza el arranque en modo EDICIÓN aunque `item` no sea null. Para
+    // "Revisar y aprobar" un candidato con producto ya existente
+    // (CandidatosPanel.jsx, modo 'actualizar_ficha'): ahí `item` SÍ es un
+    // producto real (no se puede usar `prefill`, que es para altas
+    // nuevas), pero el modo lectura por defecto es el error equivocado
+    // otra vez — "revisar y aprobar" YA es una intención de actuar, no de
+    // mirar, y el botón de acción real quedaba escondido detrás de un
+    // "Editar" que nadie esperaba tener que pulsar antes. Mismo síntoma
+    // que el "no se puede editar ahí mismo" de arriba, en un caso
+    // distinto: reportado esta vez como "le di aprobar y no pasa nada".
+    editarDeEntrada = false,
 }, ref) => {
     // El formulario nace con los valores del ítem, con inicializador perezoso.
     // Que cambie de ítem lo resuelve el `key` con el que la página monta este
@@ -104,7 +121,7 @@ const CatalogoItemPanel = forwardRef(({
     // editable invita a modificar sin querer un dato del catálogo que ya
     // estaba bien — y aquí basta un roce para cambiar un precio.
     // Un ítem NUEVO (item == null) nace editable: no hay nada que leer.
-    const [editando, setEditando] = useState(!item);
+    const [editando, setEditando] = useState(editarDeEntrada || !item);
 
     // Toda salida pasa por aquí. Sin cambios, cierra sin preguntar: un diálogo
     // para confirmar que no se pierde nada es solo un obstáculo.
@@ -287,10 +304,18 @@ const CatalogoItemPanel = forwardRef(({
                         value={form[clave] ?? ''}
                         onIonInput={set(clave)}
                     />
+                ) : tipo === 'numero' ? (
+                    <InputNumero
+                        // El stepper propio de InputNumero.jsx reemplaza las
+                        // flechitas nativas del navegador (feas, diminutas,
+                        // salían hasta deshabilitadas).
+                        disabled={(soloLectura && !siempreEditable)}
+                        value={form[clave] ?? ''}
+                        onIonInput={set(clave)}
+                    />
                 ) : (
                     <IonInput
-                        type={tipo === 'numero' ? 'number' : 'text'}
-                        inputmode={tipo === 'numero' ? 'decimal' : undefined}
+                        type="text"
                         // Un campo `derivado` (hoy: `clave` de Cultivo) no se
                         // toca NUNCA a mano, ni siquiera en modo Editar — su
                         // valor lo pone `set()` solo, cuando cambia el campo
@@ -437,7 +462,7 @@ const CatalogoItemPanel = forwardRef(({
                                             disabled={guardando || requeridosVacios.length > 0}
                                             onClick={guardar}
                                         >
-                                            {guardando ? 'Guardando…' : 'Guardar'}
+                                            {guardando ? (textoGuardando ?? `${textoGuardar}…`) : textoGuardar}
                                         </IonButton>
                                     </>
                                 )}

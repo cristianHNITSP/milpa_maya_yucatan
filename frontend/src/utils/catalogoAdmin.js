@@ -70,7 +70,9 @@ export const tieneHistorialDeVersiones = (recurso) => Boolean(RECURSOS[recurso]?
 
 const rutaDe = (recurso) => RECURSOS[recurso]?.base ?? '/api/catalogo';
 
-export async function listarCatalogo(recurso, { eliminados = false, pagina = null, todos = false } = {}) {
+export async function listarCatalogo(
+    recurso, { eliminados = false, pagina = null, todos = false, material = '' } = {},
+) {
     const params = new URLSearchParams();
     if (eliminados) params.set('eliminados', '1');
     // `pagina` se manda SOLO si se pide: sin él el backend devuelve la lista
@@ -84,6 +86,10 @@ export async function listarCatalogo(recurso, { eliminados = false, pagina = nul
     // parámetro y escenario, cada una con su id. El agrupado que devuelve
     // por omisión ese endpoint es para leer, y no tiene id por fila.
     if (recurso === 'parametros') params.set('plano', '1');
+    // Solo lo usa 'tuberias' (ver RECURSOS_CATALOGO.tuberias.filtroMaterial
+    // en pages/data/catalogoCampos.data.js) — server-side, no recortado en
+    // memoria, mismo criterio que el filtro de tipo de Candidatos.
+    if (material) params.set('material', material);
     const q = params.toString();
     const data = await apiFetch(`${rutaDe(recurso)}/${recurso}${q ? `?${q}` : ''}`);
     return { items: data[RECURSOS[recurso]?.campo] ?? [], meta: data.meta ?? null };
@@ -295,6 +301,33 @@ export async function buscarMasTiendasProducto(recurso, id) {
 }
 
 /**
+ * Descubre candidatos NUEVOS de UNA sola categoría — el botón "Buscar" de
+ * cada categoría en la pestaña Catálogo. `tipoProducto` es el singular del
+ * backend ('bomba'/'panel_solar'/'controlador'/'tuberia', ver
+ * RECURSOS_CATALOGO[recurso].tipoProducto en pages/data/catalogoCampos.data.js),
+ * no el `recurso` plural de la URL — esta ruta vive bajo /candidatos, no
+ * bajo el recurso, porque lo que encuentra son CANDIDATOS, no productos
+ * del catálogo real. Reportado tal cual: "en cada categoría anexa un
+ * botón que diga solo buscar para esa categoría... esto sí lo anexa a
+ * candidatos".
+ */
+export async function buscarCandidatosDeCategoria(tipoProducto) {
+    return apiFetch(`/api/catalogo/candidatos/buscar-categoria/${tipoProducto}`, { method: 'POST' });
+}
+
+/**
+ * Hallazgos de "Buscar más tiendas" de ESTE producto, pendientes de
+ * revisión — para EnlacesProducto.jsx. Reportado: "no quiero que se vaya
+ * a candidato, candidato es otra cosa" — antes la única forma de
+ * revisarlos era ir a la pestaña Candidatos y encontrarlos entre los
+ * productos NUEVOS de verdad, que es un flujo sin relación con este.
+ */
+export async function candidatosPendientesDeProducto(recurso, id) {
+    const { candidatos } = await apiFetch(`/api/catalogo/${recurso}/${id}/candidatos-pendientes`);
+    return candidatos;
+}
+
+/**
  * Historial de eventos de un candidato, paginado de 10 en 10 por
  * defecto — cuándo se marcó vivo/muerto, se agregó una fuente, se
  * detectó un descuento, se editó a mano, etc. Reportado tal cual:
@@ -346,6 +379,32 @@ export async function aprobarCandidato(id, { modo, datos, campos, productoId, no
             modo, datos, campos,
             producto_id: productoId,
             nota,
+        }),
+    });
+}
+
+/**
+ * La tabla comparativa: varios candidatos del MISMO producto, revisados
+ * JUNTOS. Tres decisiones separadas en una sola llamada — ver el docstring
+ * grande de `comparar_y_aprobar_candidatos` en catalogo/routes.py para el
+ * porqué completo:
+ *
+ *   `campos`    — valores finales a aplicar al producto (ya elegidos
+ *                 columna por columna en la tabla, no "todo lo del
+ *                 candidato X").
+ *   `aprobar`   — ids de candidato que se agregan como tienda real.
+ *   `descartar` — ids de candidato revisados que NO se agregan como
+ *                 tienda (pero salen de "Por revisar" igual).
+ */
+export async function compararYAprobarCandidatos(tipoProducto, productoId, { campos, aprobar, descartar } = {}) {
+    return apiFetch('/api/catalogo/candidatos/comparar-y-aprobar', {
+        method: 'POST',
+        body: JSON.stringify({
+            tipo_producto: tipoProducto,
+            producto_id: productoId,
+            campos,
+            aprobar,
+            descartar,
         }),
     });
 }

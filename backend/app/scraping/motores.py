@@ -57,49 +57,111 @@ class ErrorRateLimit(Exception):
 
 
 def _limite_actual(motor: str) -> int:
-    """Lee (o crea, en el piso base) el límite vigente de este motor."""
+    """Lee (o crea, en el piso base) el límite vigente de este motor.
+
+    UPSERT atómico (`INSERT ... ON CONFLICT DO NOTHING`) y no
+    `get()`+`add()`+`commit()`: con varias búsquedas encoladas a la vez
+    (ver §"¿está validado buscar en simultáneo?"), dos tareas podían leer
+    "no existe" al mismo tiempo e intentar crear la fila las dos, y la
+    segunda reventaba con una violación de la clave primaria. Aquí Postgres
+    serializa las dos bajo el bloqueo de la fila, así que no hay ventana.
+    """
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
     from app import db
     from app.catalogo.models import MotorBusquedaEstado
 
-    fila = db.session.get(MotorBusquedaEstado, motor)
-    if fila is None:
-        fila = MotorBusquedaEstado(motor=motor, limite_actual=_LIMITE_BASE.get(motor, 8))
-        db.session.add(fila)
-        db.session.commit()
-    return fila.limite_actual
+    tabla = MotorBusquedaEstado.__table__
+    stmt = pg_insert(tabla).values(
+        motor=motor, limite_actual=_LIMITE_BASE.get(motor, 8),
+    ).on_conflict_do_nothing(index_elements=["motor"])
+    db.session.execute(stmt)
+    db.session.commit()
+    return db.session.get(MotorBusquedaEstado, motor).limite_actual
 
 
 def _ajustar_limite(motor: str, *, exito: bool) -> None:
     """Sube de a poco tras un éxito, o parte a la mitad tras un
     rate-limit. Se llama UNA vez por intento real contra el motor, nunca
-    por cada resultado."""
+    por cada resultado.
+
+    Antes era leer la fila en Python, sumar/dividir, y guardar — un
+    léase-modifique-escriba clásico. Con dos búsquedas pegándole al MISMO
+    motor a la vez (validado: dos productos distintos SÍ corren en
+    paralelo, hasta 8 a la vez), las dos podían leer el mismo valor de
+    partida y la segunda escritura pisaba a la primera sin que ninguna
+    reventara — un ajuste que simplemente desaparecía, sin error que lo
+    delatara.
+    Ahora el cálculo entero (el `LEAST`/`GREATEST` y la suma) va DENTRO del
+    UPDATE, que Postgres ejecuta bajo el bloqueo de esa fila: la segunda
+    transacción espera a que la primera termine y parte de su resultado,
+    no del valor viejo. `ON CONFLICT DO UPDATE` cubre además la creación de
+    la fila la primera vez, con la misma atomicidad que ya tiene
+    `_limite_actual`.
+    """
+    from sqlalchemy import case
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
     from app import db
     from app.catalogo.models import MotorBusquedaEstado
 
-    fila = db.session.get(MotorBusquedaEstado, motor)
-    if fila is None:
-        fila = MotorBusquedaEstado(motor=motor, limite_actual=_LIMITE_BASE.get(motor, 8))
-        db.session.add(fila)
-
+    tabla = MotorBusquedaEstado.__table__
+    base = _LIMITE_BASE.get(motor, 8)
     techo = _LIMITE_TECHO.get(motor, 20)
+
     if exito:
-        if fila.limite_actual < techo:
-            fila.limite_actual = min(techo, fila.limite_actual + 1)
+        # Sube de a uno, sin pasar el techo.
+        nuevo_valor = case(
+            (tabla.c.limite_actual < techo, tabla.c.limite_actual + 1),
+            else_=tabla.c.limite_actual,
+        )
+        # Y lo mismo si la fila se está CREANDO ahora mismo: el código
+        # anterior armaba la fila en memoria con el base y LUEGO le
+        # aplicaba el ajuste sobre ese mismo objeto, antes de guardar — o
+        # sea que el primer éxito de un motor nuevo también contaba.
+        # Insertar el base a secas aquí perdería justo ese primer ajuste
+        # (medido: 60 éxitos concurrentes sobre un motor nuevo daban 59).
+        valor_si_nuevo = min(techo, base + 1)
     else:
-        fila.limite_actual = max(_LIMITE_PISO, fila.limite_actual // 2)
+        nuevo_valor = case(
+            (tabla.c.limite_actual // 2 > _LIMITE_PISO, tabla.c.limite_actual // 2),
+            else_=_LIMITE_PISO,
+        )
+        valor_si_nuevo = max(_LIMITE_PISO, base // 2)
+
+    stmt = pg_insert(tabla).values(motor=motor, limite_actual=valor_si_nuevo)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["motor"],
+        set_={"limite_actual": nuevo_valor, "actualizado_en": db.func.now()},
+    ).returning(tabla.c.limite_actual)
+    resultado = db.session.execute(stmt).scalar_one()
+    db.session.commit()
+
+    if not exito:
         logger.warning(
             "Motor '%s': rate-limit detectado, límite bajado a %s para el resto de la corrida",
-            motor, fila.limite_actual,
+            motor, resultado,
         )
-    db.session.commit()
+
+
+# Mismo tope para todos los motores: ninguna consulta a un buscador debería
+# tardar más que abrir la página del producto (`cliente._TIMEOUT_S`, 12 s).
+_TIMEOUT_MOTOR_S = 15
 
 
 def _buscar_duckduckgo(consulta: str, max_resultados: int) -> list[dict]:
     from ddgs import DDGS
     from ddgs.exceptions import DDGSException
 
+    # El timeout se pasa EXPLÍCITO aunque la librería traiga uno por
+    # omisión: es por petición, no total, y `ddgs` consulta varios backends
+    # propios (Wikipedia, Brave, Google) por cada búsqueda. Una de esas se
+    # quedó leyendo para siempre y colgó la tarea entera 20 minutos. Esto
+    # acota cada salto; el tope de la búsqueda completa es el
+    # `soft_time_limit` de la tarea (app/tasks.py), que es quien de verdad
+    # garantiza que termine.
     try:
-        with DDGS() as buscador:
+        with DDGS(timeout=_TIMEOUT_MOTOR_S) as buscador:
             resultados = buscador.text(consulta, region="mx-es", max_results=max_resultados)
         return [{"href": r.get("href"), "title": r.get("title") or ""} for r in resultados if r.get("href")]
     except DDGSException as exc:
@@ -120,7 +182,7 @@ def _buscar_searxng(consulta: str, max_resultados: int) -> list[dict]:
         resp = requests.get(
             f"{url_base.rstrip('/')}/search",
             params={"q": consulta, "format": "json", "language": "es"},
-            timeout=15,
+            timeout=_TIMEOUT_MOTOR_S,
         )
     except requests.RequestException as exc:
         # El contenedor puede no estar levantado todavía (o nunca, en un
@@ -157,7 +219,7 @@ def _buscar_brave(consulta: str, max_resultados: int) -> list[dict]:
             "https://api.search.brave.com/res/v1/web/search",
             params={"q": consulta, "count": min(max_resultados, 20), "country": "MX", "search_lang": "es"},
             headers={"Accept": "application/json", "X-Subscription-Token": clave},
-            timeout=15,
+            timeout=_TIMEOUT_MOTOR_S,
         )
     except requests.RequestException as exc:
         logger.warning("Brave Search: error de red (%s)", exc)
@@ -195,7 +257,7 @@ def _buscar_google_cse(consulta: str, max_resultados: int) -> list[dict]:
             resp = requests.get(
                 "https://www.googleapis.com/customsearch/v1",
                 params={"key": clave, "cx": cx, "q": consulta, "gl": "mx", "lr": "lang_es", "start": inicio},
-                timeout=15,
+                timeout=_TIMEOUT_MOTOR_S,
             )
             if resp.status_code == 429:
                 raise ErrorRateLimit(f"Google CSE respondió 429 para '{consulta}'")
