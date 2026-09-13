@@ -88,10 +88,101 @@ function leerBandera() {
 // bucles que se están midiendo: la propia medida cambiaría lo medido.
 export const PERF_ACTIVO = leerBandera();
 
-/** Una traza de rendimiento. No hace nada si la instrumentación está apagada. */
+// ── NIVEL de detalle ────────────────────────────────────────────────────
+//
+// Pedido literal: "trata de empaquetar mejor los logs, la consola no da y tu
+// input no da para subirte demasiados logs, se disparan demasiado". Y es
+// cierto: `[perf][actualizarArboles]` solo ya escupía 30-60 renglones por
+// segundo, casi todos con NÚMEROS IDÉNTICOS, y ahogaba justo lo que sí hacía
+// falta leer.
+//
+//   1 (defecto) — RESUMEN. Un bloque cada 5 s con todo agregado, más
+//                 `[perf][vista]`. Legible, y cabe en un mensaje.
+//   2           — DETALLE. Todo renglón a renglón, como antes. Para
+//                 perseguir una tesela concreta.
+//
+// Se elige con `?perf=2` o `localStorage.simdes_perf = '2'`.
+export const PERF_NIVEL = (() => {
+    if (!PERF_ACTIVO) return 0;
+    try {
+        const params = new URLSearchParams(window.location.search);
+        const p = params.get('perf');
+        if (p === '2') { window.localStorage.setItem('simdes_perf', '2'); return 2; }
+        return window.localStorage.getItem('simdes_perf') === '2' ? 2 : 1;
+    } catch { return 1; }
+})();
+
+/** Una traza de DETALLE: solo en nivel 2. Es la que se dispara en bucles. */
 export function perf(...partes) {
+    if (PERF_NIVEL < 2) return;
+    console.log(...partes);
+}
+
+/** Una traza que SIEMPRE se ve con la instrumentación encendida. Reservada a
+ *  lo que ocurre pocas veces por segundo y resume de por sí (el remuestreo de
+ *  la vista, el pulso). */
+export function perfClave(...partes) {
     if (!PERF_ACTIVO) return;
     console.log(...partes);
+}
+
+// ── El agregador ────────────────────────────────────────────────────────
+//
+// En vez de imprimir cada suceso, se acumula y se saca un bloque por pulso.
+// Cada categoría guarda cuántas veces pasó, el tiempo (mediana y máximo) y
+// unos contadores con nombre libre que cada sitio decide.
+//
+// `mediana` y no media: un chunk servido de disco (0 ms) y otro esperando red
+// (1.5 s) en la misma cuenta dan una media que no describe a ninguno de los
+// dos. La mediana dice cómo va el caso típico, y el máximo ya cuenta el peor.
+const acumulado = new Map(); // categoría -> { n, ms: number[], contadores: Map }
+
+/**
+ * Registra un suceso para el resumen. `ms` opcional; `contadores` es un
+ * objeto `{ nombre: cuánto }` que se va sumando (o `{ nombre: true }` para
+ * contar veces).
+ */
+export function perfEvento(categoria, ms = null, contadores = null) {
+    if (!PERF_ACTIVO) return;
+    let a = acumulado.get(categoria);
+    if (!a) { a = { n: 0, ms: [], contadores: new Map() }; acumulado.set(categoria, a); }
+    a.n += 1;
+    // Tope de muestras: el resumen solo necesita mediana y máximo, y guardar
+    // decenas de miles de números entre pulsos sería fugar memoria justo en
+    // la herramienta que mide fugas.
+    if (ms != null && a.ms.length < 2000) a.ms.push(ms);
+    if (ms != null) a.maxMs = Math.max(a.maxMs ?? 0, ms);
+    if (contadores) {
+        for (const [k, v] of Object.entries(contadores)) {
+            if (v === false || v == null) continue;
+            a.contadores.set(k, (a.contadores.get(k) ?? 0) + (v === true ? 1 : v));
+        }
+    }
+}
+
+function mediana(xs) {
+    if (!xs.length) return null;
+    const o = [...xs].sort((p, q) => p - q);
+    return o[Math.floor(o.length / 2)];
+}
+
+const ms = (v) => (v == null ? '' : (v >= 1000 ? `${(v / 1000).toFixed(1)}s` : `${Math.round(v)}ms`));
+
+/** Vacía el acumulado y devuelve el bloque de texto, o null si no hubo nada. */
+function volcarResumen() {
+    if (acumulado.size === 0) return null;
+    const filas = [];
+    for (const [cat, a] of acumulado) {
+        const partes = [`${cat.padEnd(10)} ×${String(a.n).padStart(4)}`];
+        const med = mediana(a.ms);
+        if (med != null) partes.push(`p50=${ms(med)} máx=${ms(a.maxMs)}`);
+        if (a.contadores.size) {
+            partes.push(`(${[...a.contadores].map(([k, v]) => `${k} ${v}`).join(', ')})`);
+        }
+        filas.push(`  ${partes.join('  ')}`);
+    }
+    acumulado.clear();
+    return filas.join('\n');
 }
 
 
@@ -139,7 +230,7 @@ const MS_PULSO = 5000;
 let pulso = null;
 
 /** Lo que el navegador dice de sí mismo. Se pide UNA vez: no cambia. */
-function delAparato() {
+function delAparato(glMapa = null) {
     const datos = {
         hilos: navigator.hardwareConcurrency ?? null,
         // Redondeada a un conjunto fijo (0.25, 0.5, 1, 2, 4, 8) y ausente en
@@ -150,14 +241,22 @@ function delAparato() {
     // Qué GPU hay debajo. Es lo que distingue "va lento porque el equipo es
     // modesto" de "va lento porque cayó a render por software", que es un
     // problema distinto y con arreglo distinto (ver utils/webglDisponible.js).
+    //
+    // Se lee del contexto DEL MAPA, no de uno nuevo: crear un canvas WebGL
+    // solo para preguntar el nombre de la GPU suma un contexto vivo más en
+    // una página que ya pierde el suyo (log del usuario, Radeon R9 200:
+    // "WebGL context was lost" justo después de este aviso). Y se pregunta
+    // primero `RENDERER`, que Firefox ya devuelve sin enmascarar: la
+    // extensión WEBGL_debug_renderer_info solo se pide si el nombre sale
+    // genérico, porque en Firefox pedirla imprime "is deprecated".
     try {
-        const gl = document.createElement('canvas').getContext('webgl2')
-            ?? document.createElement('canvas').getContext('webgl');
-        const info = gl?.getExtension('WEBGL_debug_renderer_info');
-        if (gl && info) datos.gpu = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
-        // El contexto se suelta solo al perder la referencia. NO se llama a
-        // `loseContext()`: contaría como una pérdida real contra el cupo de
-        // contextos de la página. Ver utils/webglDisponible.js.
+        const gl = glMapa ?? document.createElement('canvas').getContext('webgl2');
+        let gpu = gl?.getParameter(gl.RENDERER) ?? null;
+        if (gl && (!gpu || /webkit webgl/i.test(gpu))) {
+            const info = gl.getExtension('WEBGL_debug_renderer_info');
+            if (info) gpu = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+        }
+        if (gpu) datos.gpu = gpu;
     } catch { /* sin WebGL o extensión bloqueada: se queda sin el dato */ }
     return datos;
 }
@@ -181,10 +280,10 @@ function deLaRed() {
  * observador de bloqueos: medir cuesta, y lo que no se va a enseñar no se
  * mide.
  */
-export function iniciarPulso(leerExtra = null) {
+export function iniciarPulso(leerExtra = null, glMapa = null) {
     if (!PERF_ACTIVO || pulso) return () => {};
 
-    const aparato = delAparato();
+    const aparato = delAparato(glMapa);
     let cuadros = 0;
     let peorCuadroMs = 0;
     let ultimo = performance.now();
@@ -195,16 +294,43 @@ export function iniciarPulso(leerExtra = null) {
     // Tareas que bloquearon el hilo principal más de 50 ms. Mientras dura una
     // no hay fotograma ni respuesta al dedo, así que es la medida honesta de
     // "se está ahogando". No lo soportan todos los navegadores.
+    //
+    // ── Y se comprueba el soporte ANTES, no con try/catch ───────────────
+    //
+    // El try/catch no bastaba, y el resultado era un log que MENTÍA. En
+    // Firefox `observe({entryTypes:['longtask']})` NO lanza: avisa por
+    // consola ("Ignorando entryTypes no compatibles: longtask", "entryTypes
+    // no válidas; se aborta registro") y no registra nada. El objeto seguía
+    // siendo no nulo, así que el pulso imprimía `bloqueos 0` — con el
+    // detector ciego. Eso es peor que no medir: el usuario reportaba tirones
+    // mientras el log decía que no había ninguno.
+    //
+    // `supportedEntryTypes` es la comprobación de capacidad que la especifica
+    // define justo para esto.
     let observador = null;
-    try {
-        observador = new PerformanceObserver((lista) => {
-            for (const t of lista.getEntries()) {
-                bloqueos += 1;
-                peorBloqueoMs = Math.max(peorBloqueoMs, t.duration);
-            }
-        });
-        observador.observe({ entryTypes: ['longtask'] });
-    } catch { /* sin soporte: el renglón dirá "bloqueos n/d" */ }
+    const soportaLongtask = Array.isArray(PerformanceObserver?.supportedEntryTypes)
+        && PerformanceObserver.supportedEntryTypes.includes('longtask');
+    if (soportaLongtask) {
+        try {
+            observador = new PerformanceObserver((lista) => {
+                for (const t of lista.getEntries()) {
+                    bloqueos += 1;
+                    peorBloqueoMs = Math.max(peorBloqueoMs, t.duration);
+                }
+            });
+            observador.observe({ entryTypes: ['longtask'] });
+        } catch { observador = null; }
+    }
+
+    // Medida de tirones que funciona en TODOS los navegadores: cuadros que
+    // tardaron más de 100 ms. No necesita ninguna API opcional, solo el
+    // `requestAnimationFrame` que ya se usa para los fps. Con `longtask`
+    // ausente esto es lo único que dice la verdad, y con `longtask` presente
+    // sirve de contraste — un tirón que el navegador no atribuye a una tarea
+    // larga (recompilar un shader, subir un búfer grande a la GPU) aquí sí
+    // se ve.
+    let tirones = 0;
+    let peorTironMs = 0;
 
     const contar = () => {
         if (!vivo) return;
@@ -215,6 +341,10 @@ export function iniciarPulso(leerExtra = null) {
         // El primer cuadro tras una pausa larga (pestaña oculta) no cuenta
         // como cuadro lento: no lo fue, es que nadie pidió dibujar.
         if (dt < 500) peorCuadroMs = Math.max(peorCuadroMs, dt);
+        if (dt >= 100 && dt < 2000) {
+            tirones += 1;
+            peorTironMs = Math.max(peorTironMs, dt);
+        }
         requestAnimationFrame(contar);
     };
     requestAnimationFrame(contar);
@@ -226,6 +356,7 @@ export function iniciarPulso(leerExtra = null) {
         const extra = leerExtra?.() ?? {};
 
         const partes = [`${fps} fps` + (fpsMin != null ? ` (min ${fpsMin})` : '')];
+        if (extra.motor) partes.push(`motor ${extra.motor}`);
         if (extra.ancho && extra.alto) {
             const mpx = (extra.ancho * extra.alto * aparato.dpr ** 2) / 1e6;
             partes.push(`${extra.ancho}x${extra.alto} @${aparato.dpr}x = ${mpx.toFixed(1)} Mpx`);
@@ -234,12 +365,30 @@ export function iniciarPulso(leerExtra = null) {
         partes.push(`hilos ${aparato.hilos ?? 'n/d'}`
             + `, memoria ${aparato.memoriaGb != null ? `${aparato.memoriaGb} GB` : 'n/d'}`);
         if (extra.pool) {
-            partes.push(`pool ${extra.pool.pool}/${extra.pool.ideal}`
+            // `pool.tope` (nuevo): el pool ya no está fijo en `ideal` — puede
+            // crecer bajo carga real hasta `tope` (ver
+            // arbolesWorkerPool.js::evaluarCrecimiento). Mostrarlo aquí es lo
+            // que deja VER que está creciendo de verdad, no solo confiar en
+            // que pasa.
+            const tope = extra.pool.tope != null && extra.pool.tope !== extra.pool.ideal
+                ? ` (tope ${extra.pool.tope})` : '';
+            partes.push(`pool ${extra.pool.pool}/${extra.pool.ideal}${tope}`
                 + `, en vuelo ${extra.pool.enVuelo}`);
+        }
+        // Cómo se clasificó el APARATO. Sin esto no hay forma de saber, cuando
+        // el usuario reporta algo, con qué topes estaba corriendo su equipo —
+        // y ahora TODOS (pool, contrapresión, techo de chunks, las tres
+        // cachés) cuelgan de ese mismo número.
+        if (extra.capacidad) {
+            partes.push(extra.capacidad);
         }
         partes.push(observador
             ? `bloqueos ${bloqueos}` + (peorBloqueoMs ? ` (máx ${Math.round(peorBloqueoMs)} ms)` : '')
-            : 'bloqueos n/d');
+            : 'bloqueos n/d (sin longtask)');
+        // Siempre, con soporte o sin él: es la medida que no depende de nada.
+        partes.push(`tirones ${tirones}` + (peorTironMs ? ` (máx ${Math.round(peorTironMs)} ms)` : ''));
+        if (extra.usosuelo) partes.push(extra.usosuelo);
+        if (extra.memoria) partes.push(extra.memoria);
         // Sólo en Chromium, y son megas del heap de JS — no la memoria del
         // proceso ni la de la GPU, que es donde de verdad duele un mapa.
         if (performance.memory) {
@@ -249,11 +398,23 @@ export function iniciarPulso(leerExtra = null) {
         }
         if (red) partes.push(`red ${red.peticiones} peticiones, ${red.mb.toFixed(1)} MB`);
         if (extra.arboles != null) partes.push(`árboles ${extra.arboles}`);
+        // Sólo se imprime si de verdad pasó. Una pérdida de contexto WebGL no
+        // es ruido: cada una costaba un juego completo de recursos de GPU
+        // fugado y la animación de entrada del bosque entero (ver
+        // `_liberarGPU` y `_construir` en utils/arbolesCapa3d.js). Si este
+        // número sube solo con navegar, la espiral sigue viva.
+        if (extra.contextosPerdidos) {
+            partes.push(`⚠ contexto WebGL perdido ×${extra.contextosPerdidos}`);
+        }
 
-        perf(`[perf][pulso] ${partes.join(' · ')}`);
+        const resumen = volcarResumen();
+        perfClave(`[perf][pulso] ${partes.join(' · ')}`
+            + (resumen ? `\n[perf][resumen ${MS_PULSO / 1000}s]\n${resumen}` : ''));
 
         cuadros = 0;
         peorCuadroMs = 0;
+        tirones = 0;
+        peorTironMs = 0;
         bloqueos = 0;
         peorBloqueoMs = 0;
     }, MS_PULSO);
