@@ -11,15 +11,150 @@
 // explícito), así que se adapta el dato que llega, no esas pantallas.
 
 import { apiFetch } from './apiCliente';
+import { conTiempoMinimo } from './tiempoMinimo';
+import { resultadoAPropuesta } from './dimensionamiento';
 
 const ESTADO_LABEL = {
     borrador: 'Borrador',
     evaluacion: 'Revisión',
-    activo: 'Dimensionado',
+    // 'activo' se resuelve aparte, más abajo ('Calculado'/'Recalculado' —
+    // ver `fueRecalculado`): "Dimensionado" confundía con "Dimensionar" =
+    // volver a trazar el terreno, que es una acción DISTINTA a calcular
+    // (ver el comentario largo en MecateDetalleModal.jsx). Reportado tal
+    // cual: "cuando se haga eso debería decir dimensionado debería decir
+    // calculado".
     inactivo: 'Inactivo',
 };
 
+// Medio segundo de margen entre `creado_en` y `actualizado_en` del
+// proyecto para contar como "recalculado de verdad" y no como el mismo
+// guardado inicial con un redondeo de reloj distinto entre las dos
+// columnas (las dos las pone la base con el mismo `default`, pero no hay
+// garantía de que caigan en el mismo microsegundo exacto).
+const MARGEN_RECALCULO_MS = 1500;
+
 function normalizar(p) {
+    // El proyecto dimensionado, si lo hay.
+    //
+    // Esto se quedó SIN HACER y era el defecto: la tarjeta decía "Falta
+    // dimensionar" en parcelas con su proyecto calculado y guardado,
+    // mientras el chip de al lado decía "Dimensionado". Dos cosas
+    // contradictorias en el mismo recuadro, y ninguna de las dos
+    // consultaba al proyecto — el chip salía de `estado_parcela` y el
+    // texto de que esta clave nunca llegaba.
+    //
+    // `null` = no se ha dimensionado nunca. Se distingue de `obsoleto`,
+    // que es "se dimensionó y dejó de valer porque cambió el trazo":
+    // uno pide hacerlo, el otro rehacerlo, y no es lo mismo.
+    // ── El resultado COMPLETO del escenario guardado ────────────────────
+    //
+    // De aquí salen los equipos que cumplen, los metros de material y la
+    // memoria de cálculo. Sin esto, una parcela ya dimensionada se abría
+    // diciendo que NINGÚN elemento cumplía y sin decir cuántos metros de
+    // tubería hacen falta: la lista mandaba solo cuatro cifras sueltas
+    // (costo, potencia, déficit, CDT) y el modal esperaba el resultado
+    // entero. Parecía que el catálogo no alcanzaba; en realidad no se le
+    // estaba preguntando.
+    //
+    // El dato ya viajaba en la respuesta (`escenarios_calculados`) y se
+    // guardaba sin usarse. Se transforma con la MISMA función que el
+    // cálculo recién hecho, para que una parcela guardada y una recién
+    // calculada se lean igual.
+    const escenarios = p.propuesta?.escenarios_calculados || {};
+    const clavePropia = p.propuesta?.escenario || 'neutro';
+    // Los proyectos guardados antes de que se garantizara el escenario
+    // PROPIO solo tienen el alterno. Enseñar el que hay —diciéndolo— es
+    // mejor que dejar la pantalla afirmando que nada del catálogo cumple:
+    // son equipos verdaderos, calculados con otros supuestos. Mismo
+    // criterio que `vistaDeProyecto` unas líneas más abajo.
+    const claveUsada = escenarios[clavePropia]
+        ? clavePropia
+        : Object.keys(escenarios)[0];
+    const guardado = escenarios[claveUsada];
+    const completa = guardado ? resultadoAPropuesta(guardado) : null;
+
+    const propuesta = p.propuesta ? {
+        ...(completa || {}),
+        // De qué escenario salieron los equipos y los materiales de
+        // arriba, y si NO es el del proyecto. Quien pinte tiene que poder
+        // decirlo en vez de dar a entender que son los suyos.
+        escenarioDelDetalle: claveUsada ?? null,
+        detalleEsDeOtroEscenario: Boolean(claveUsada && claveUsada !== clavePropia),
+        proyectoId: p.propuesta.proyecto_id,
+        estado: p.propuesta.estado,
+        obsoleta: p.propuesta.estado === 'obsoleto',
+        costoMxn: p.propuesta.costo_total_mxn,
+        // `numPaneles` se fue con el equipo elegido: cuántos módulos son
+        // depende de cuál se compre. La potencia es el dato firme.
+        potenciaFvKwp: p.propuesta.potencia_fv_kwp,
+        deficitM3Dia: p.propuesta.deficit_m3_dia,
+        cdtM: p.propuesta.cdt_m,
+        actualizadoEn: p.propuesta.actualizado_en,
+        // Cuándo se creó la fila (primer cálculo guardado) — junto con
+        // `actualizadoEn` es lo que dice si hubo un RECÁLCULO después: ver
+        // `fueRecalculado` abajo.
+        creadoEn: p.propuesta.creado_en,
+        // Con qué supuestos quedaron las columnas de arriba (siempre
+        // 'neutro' en la práctica) y qué otros escenarios completos hay
+        // guardados junto a él — ver `vistaDeProyecto` en este mismo
+        // archivo, que es quien elige cuál de los dos enseñar según la
+        // preferencia global (context/EscenarioContext.jsx).
+        escenario: p.propuesta.escenario,
+        escenariosCalculados: p.propuesta.escenarios_calculados,
+        // Si el proyecto tiene con qué armar la memoria de cálculo. La
+        // memoria ENTERA no viaja en este listado (son kB por fila); el
+        // modal la pide al abrir la pestaña. Sin este booleano no se podía
+        // distinguir "no hay" de "no te la mandé", y una propuesta recién
+        // calculada avisaba de que se había hecho antes de que el sistema
+        // guardara el detalle.
+        memoriaDisponible: Boolean(p.propuesta.memoria_disponible),
+        // Guardado con una versión del motor más vieja: puede no traer
+        // el escenario extra aunque se pida verlo.
+        desactualizado: Boolean(p.propuesta.desactualizado),
+        // Se guardaba (`campos_de_resultado`, backend) pero no viajaba
+        // hasta aquí — MecateDetalleModal.jsx leía `p.longitudConduccionM`
+        // y para un proyecto YA GUARDADO (a diferencia de uno recién
+        // calculado en la misma sesión) siempre daba `undefined`.
+        // Reportado tal cual: "Tubería al pozo: Sin dato" con el pozo
+        // ya marcado. `metros_comprados` es la longitud REDONDEADA a
+        // tramo comercial (no el metro exacto de la geometría), que es
+        // justo lo que esa pantalla necesita mostrar: lo que se compra.
+        longitudConduccionM: p.propuesta.materiales?.conduccion?.metros ?? null,
+        origenLongitudConduccion: p.propuesta.materiales?.conduccion?.origen ?? null,
+        // Mismo hueco: "HSP promedio" y "Lo que la bomba tiene que dar"
+        // salían en blanco para cualquier parcela ya guardada (no solo
+        // recién calculada) porque el dato nunca llegaba hasta aquí,
+        // aunque sí estaba guardado.
+        hsp: p.propuesta.hsp_promedio ?? null,
+        precipitacionMm: p.propuesta.precipitacion_mm_promedio ?? null,
+        requisitos: p.propuesta.requisitos ?? null,
+        // De dónde salió cada precio, congelado el día del cálculo — sin
+        // esto, "Ver los equipos que cumplen" (la lista de tiendas de
+        // referencia) desaparecía al cerrar el detalle y volver a abrirlo:
+        // `referenciasCongeladas` en MecateDetalleModal.jsx SÍ la lee de
+        // aquí como respaldo cuando no hay un cálculo recién hecho en esta
+        // sesión, pero la clave nunca llegaba a sobrevivir hasta este
+        // objeto. Reportado tal cual: "esta lista ya cuando recalculo y
+        // todo y cierro y vuelvo a abrir... esto debería seguir con
+        // vida... tengo entendido que guardamos los datos en la base de
+        // datos".
+        preciosReferencia: p.propuesta.precios_referencia ?? null,
+        costoTipicoMxn: p.propuesta.costo_tipico?.total_mxn ?? null,
+    } : null;
+
+    // "Recalculado" en vez de "Calculado": la fila del proyecto se
+    // REEMPLAZA en cada guardado (ver el comentario en calculos/routes.py,
+    // "Redimensionar REEMPLAZA el proyecto existente... no un historial de
+    // cada recálculo"), así que no hay un historial que contar — pero SÍ
+    // se actualiza `updated_at` en cada guardado posterior al primero, y
+    // ese primero es el único que deja `created_at` y `updated_at`
+    // pegados. Sin fecha de ninguno de los dos lados (proyecto sin
+    // guardar todavía) no hay nada que decidir.
+    const fueRecalculado = Boolean(
+        propuesta?.creadoEn && propuesta?.actualizadoEn
+        && new Date(propuesta.actualizadoEn) - new Date(propuesta.creadoEn) > MARGEN_RECALCULO_MS,
+    );
+
     return {
         ...p,
         // MecateCard hace `parcela.id.split('-')[1]` para el badge — el id
@@ -34,58 +169,10 @@ function normalizar(p) {
         // con `metodo_riego` (la técnica real) para no tocar
         // MecateDetalleModal.jsx.
         cicloRiego: p.metodo_riego ?? null,
-        estadoProyecto: ESTADO_LABEL[p.estado_parcela] ?? 'Borrador',
-        // El proyecto dimensionado, si lo hay.
-        //
-        // Esto se quedó SIN HACER y era el defecto: la tarjeta decía "Falta
-        // dimensionar" en parcelas con su proyecto calculado y guardado,
-        // mientras el chip de al lado decía "Dimensionado". Dos cosas
-        // contradictorias en el mismo recuadro, y ninguna de las dos
-        // consultaba al proyecto — el chip salía de `estado_parcela` y el
-        // texto de que esta clave nunca llegaba.
-        //
-        // `null` = no se ha dimensionado nunca. Se distingue de `obsoleto`,
-        // que es "se dimensionó y dejó de valer porque cambió el trazo":
-        // uno pide hacerlo, el otro rehacerlo, y no es lo mismo.
-        propuesta: p.propuesta ? {
-            proyectoId: p.propuesta.proyecto_id,
-            estado: p.propuesta.estado,
-            obsoleta: p.propuesta.estado === 'obsoleto',
-            costoMxn: p.propuesta.costo_total_mxn,
-            // `numPaneles` se fue con el equipo elegido: cuántos módulos son
-            // depende de cuál se compre. La potencia es el dato firme.
-            potenciaFvKwp: p.propuesta.potencia_fv_kwp,
-            deficitM3Dia: p.propuesta.deficit_m3_dia,
-            cdtM: p.propuesta.cdt_m,
-            actualizadoEn: p.propuesta.actualizado_en,
-            // Con qué supuestos quedaron las columnas de arriba (siempre
-            // 'neutro' en la práctica) y qué otros escenarios completos hay
-            // guardados junto a él — ver `vistaDeProyecto` en este mismo
-            // archivo, que es quien elige cuál de los dos enseñar según la
-            // preferencia global (context/EscenarioContext.jsx).
-            escenario: p.propuesta.escenario,
-            escenariosCalculados: p.propuesta.escenarios_calculados,
-            // Guardado con una versión del motor más vieja: puede no traer
-            // el escenario extra aunque se pida verlo.
-            desactualizado: Boolean(p.propuesta.desactualizado),
-            // Se guardaba (`campos_de_resultado`, backend) pero no viajaba
-            // hasta aquí — MecateDetalleModal.jsx leía `p.longitudConduccionM`
-            // y para un proyecto YA GUARDADO (a diferencia de uno recién
-            // calculado en la misma sesión) siempre daba `undefined`.
-            // Reportado tal cual: "Tubería al pozo: Sin dato" con el pozo
-            // ya marcado. `metros_comprados` es la longitud REDONDEADA a
-            // tramo comercial (no el metro exacto de la geometría), que es
-            // justo lo que esa pantalla necesita mostrar: lo que se compra.
-            longitudConduccionM: p.propuesta.materiales?.conduccion?.metros ?? null,
-            origenLongitudConduccion: p.propuesta.materiales?.conduccion?.origen ?? null,
-            // Mismo hueco: "HSP promedio" y "Lo que la bomba tiene que dar"
-            // salían en blanco para cualquier parcela ya guardada (no solo
-            // recién calculada) porque el dato nunca llegaba hasta aquí,
-            // aunque sí estaba guardado.
-            hsp: p.propuesta.hsp_promedio ?? null,
-            precipitacionMm: p.propuesta.precipitacion_mm_promedio ?? null,
-            requisitos: p.propuesta.requisitos ?? null,
-        } : null,
+        estadoProyecto: p.estado_parcela === 'activo'
+            ? (fueRecalculado ? 'Recalculado' : 'Calculado')
+            : (ESTADO_LABEL[p.estado_parcela] ?? 'Borrador'),
+        propuesta,
     };
 }
 
@@ -144,6 +231,13 @@ export function vistaDeProyecto(propuesta, escenarioPreferido) {
 
 let parcelas = [];
 let cargando = true;
+// Cuántas llamadas NO silenciosas están en vuelo a la vez. Sin esto, dos
+// llamadas reales solapadas (p. ej. el efecto de "entrar a la pestaña" y un
+// clic en "Actualizar" un instante después) apagan `cargando` en cuanto
+// termina la PRIMERA, aunque la segunda siga en curso — el botón/barra de
+// carga se corta antes de tiempo. Mismo bug y mismo arreglo que ya se hizo
+// en NotificacionesPage.jsx.
+let enVuelo = 0;
 const oyentes = new Set();
 
 const avisar = () => oyentes.forEach((cb) => cb(parcelas, cargando));
@@ -178,11 +272,21 @@ export function onCambioParcelasTrazadas(cb) {
  */
 export async function recargarParcelasTrazadas(silencioso = false) {
     if (!silencioso) {
+        enVuelo += 1;
         cargando = true;
         avisar();
     }
     try {
-        const { parcelas: lista } = await apiFetch('/api/gis/parcelas');
+        // Piso de medio segundo SOLO en la llamada real (no en la
+        // silenciosa, que no enciende ningún indicador que valga la pena
+        // alargar): en local el backend responde casi al instante, así que
+        // sin esto `cargando` se prendía y apagaba tan rápido que no daba
+        // tiempo de VER ningún aviso (spinner, barra de progreso) —
+        // reportado tal cual: "no sé si realmente se actualizó, está un
+        // poco al aire". Mismo remedio que ya se usó en
+        // NotificacionesPage.jsx — ver utils/tiempoMinimo.js.
+        const peticion = apiFetch('/api/gis/parcelas');
+        const { parcelas: lista } = await (silencioso ? peticion : conTiempoMinimo(peticion));
         parcelas = lista.map(normalizar);
     } catch {
         // Sin sesión (invitado) o sin red: se deja la lista vacía — la
@@ -192,10 +296,13 @@ export async function recargarParcelasTrazadas(silencioso = false) {
         // borrarle a alguien la parcela que tiene abierta delante.
         if (!silencioso) parcelas = [];
     }
-    // Solo se apaga si fue esta llamada la que lo encendió: una silenciosa
-    // que termina DESPUÉS de que otra (de verdad) ya arrancó no debe
-    // pisarle el `cargando` a esa otra a medio camino.
-    if (!silencioso) cargando = false;
+    // Solo se apaga cuando ya no queda NINGUNA llamada real en vuelo — si
+    // no, la que termina primero le pisa el `cargando` a la que sigue en
+    // curso (ver `enVuelo` arriba).
+    if (!silencioso) {
+        enVuelo = Math.max(0, enVuelo - 1);
+        if (enVuelo === 0) cargando = false;
+    }
     avisar();
 }
 
@@ -394,6 +501,30 @@ export function consumirModoEdicion() {
     return parcela;
 }
 
+// ── "Mover el pozo y la bomba" ──────────────────────────────────────────────
+//
+// Mismo mecanismo de bandera de un solo uso que `pedirModoEdicion`, pero
+// para entrar DIRECTO al paso 4 ("Marca tu pozo") en vez del paso de
+// reparto — pedido desde el menú de tres puntos (MecateCard.jsx), no desde
+// el chip suelto del mapa que pedía el aviso ("Mover el pozo y la bomba").
+// `numeroZona` es la zona a mover si la parcela tiene más de una (con solo
+// la Zona 1, siempre esa).
+let parcelaAMoverPozo = null;
+let zonaAMover = 1;
+
+export const pedirModoPozo = (parcela, numeroZona = 1) => {
+    parcelaAMoverPozo = parcela;
+    zonaAMover = numeroZona;
+};
+
+export function consumirModoPozo() {
+    const parcela = parcelaAMoverPozo;
+    const numeroZona = zonaAMover;
+    parcelaAMoverPozo = null;
+    zonaAMover = 1;
+    return parcela ? { parcela, numeroZona } : null;
+}
+
 // ── "Ábreme el detalle de ESTA parcela al llegar" ───────────────────────────
 //
 // Mismo mecanismo que `pedirModoEdicion`: una petición de un solo uso que la
@@ -452,13 +583,45 @@ export const pedirSenalarProyecto = (proyectoId) => {
 /**
  * El proyecto pendiente de señalar, o `null`. Se BORRA al leerlo: un solo uso.
  *
- * Lo lee la PÁGINA al montarse, no cada renglón. La lista se recarga nada más
+ * Lo lee la PÁGINA al ENTRAR, no cada renglón. La lista se recarga nada más
  * entrar y los renglones se vuelven a crear; con la petición consultada desde
  * cada uno, la marca se perdería en esa recarga — que es exactamente el
  * defecto que ya se corrigió una vez en `consumirAbrirDetalle`.
+ *
+ * Al ENTRAR y no al MONTAR, y la distinción no es cosmética: Ionic mantiene
+ * montadas las páginas de las otras pestañas, así que cada una se monta UNA
+ * VEZ por sesión. Leer esto en el inicializador de un `useState` hace que
+ * funcione la primera visita y ninguna más — es el bug que tuvo
+ * `consumirAbrirDetalle`. Se lee en `useIonViewWillEnter` (MiParcelasPage) o
+ * en un efecto sobre la visibilidad de la pestaña (MiResumenPage).
  */
 export const consumirSenalarProyecto = () => {
     const id = proyectoASenalar;
     proyectoASenalar = null;
     return id;
+};
+
+// ── Abrir la pestaña sin uno en particular que señalar ──────────────────
+//
+// El aviso de una acción masiva bloqueada puede tener VARIOS proyectos de
+// por medio, uno por fila fallida — no hay UNO al que `pedirSenalarProyecto`
+// pueda apuntar (ver `utils/accionMasiva.js`). Pero sí hay una pestaña
+// correcta a la que llegar: "Proyectos", no el "Resumen" con el que Mi
+// Resumen abre siempre. Reportado con captura: el botón llevaba a Mi
+// Resumen pero se quedaba en la pestaña de arranque, con la lista de
+// proyectos —y lo que bloqueaba— fuera de la vista.
+let abrirProyectosPendiente = false;
+
+/** Deja pedido que Mi Resumen abra la pestaña de proyectos, sin señalar
+ *  ninguno en particular. */
+export const pedirAbrirProyectos = () => {
+    abrirProyectosPendiente = true;
+};
+
+/** Si hay una apertura de pestaña pendiente. Se BORRA al leerla, mismo
+ *  criterio de un solo uso que `consumirSenalarProyecto`. */
+export const consumirAbrirProyectos = () => {
+    const pedido = abrirProyectosPendiente;
+    abrirProyectosPendiente = false;
+    return pedido;
 };

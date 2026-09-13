@@ -4,7 +4,7 @@ import { avisoOk, avisoError } from '../utils/avisos';
 import {
     IonGrid, IonRow, IonCol, IonFab, IonFabButton, IonIcon, IonCheckbox,
     IonList, IonListHeader, IonLabel, IonItem, IonNote, IonButton, IonButtons,
-    useIonAlert,} from '@ionic/react';
+    useIonAlert, useIonViewWillEnter,} from '@ionic/react';
 import {
     addOutline, checkmarkDoneOutline, closeOutline, eyeOffOutline, eyeOutline,
     refreshOutline, trashOutline,
@@ -22,7 +22,7 @@ import { usePaginaLocal } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
 import { avisarResultadoMasivo } from '../utils/accionMasiva';
-import { consumirAbrirDetalle, pedirSenalarProyecto } from '../utils/parcelasGuardadas';
+import { consumirAbrirDetalle, pedirSenalarProyecto, pedirAbrirProyectos } from '../utils/parcelasGuardadas';
 import { MAX_PROYECTOS_POR_USUARIO } from '../data/limites';
 import AvisoLimiteParcelas from '../components/AvisoLimiteParcelas';
 import '../components/Mecates.css';
@@ -50,19 +50,6 @@ const MiParcelaPage = () => {
     // que es justo el control que se acaba de tocar.
     const contentRef = useRef(null);
 
-    // ── Qué parcela hay que abrir al llegar ────────────────────────────────
-    //
-    // La petición la deja Mi Resumen (`pedirAbrirDetalle`) antes de navegar.
-    // Vive AQUÍ y no en cada tarjeta, y no es un detalle de dónde ponerlo:
-    // la lista se recarga nada más montar la pantalla, así que las tarjetas
-    // se vuelven a crear y cualquier estado suyo se pierde. Con la petición
-    // dentro de la tarjeta el detalle se abría y se cerraba solo un instante
-    // después — reportado tal cual.
-    //
-    // Se lee una vez al montar (`useState` con función) y se gasta al leerla,
-    // así que solo se abre esta vez y no en cada visita.
-    const [idAAbrir, setIdAAbrir] = useState(consumirAbrirDetalle);
-
     // ── Abrir cuando la lista ESTÉ, no antes ───────────────────────────────
     //
     // Al llegar desde otra pantalla, aquí todavía no hay parcelas: se están
@@ -75,6 +62,39 @@ const MiParcelaPage = () => {
     // lista— la petición se descarta en vez de quedarse esperando para
     // siempre.
     const [listoParaAbrir, setListoParaAbrir] = useState(false);
+    // ── Qué parcela hay que abrir al llegar ────────────────────────────────
+    //
+    // La petición la deja Mi Resumen (`pedirAbrirDetalle`) antes de navegar.
+    // Vive AQUÍ y no en cada tarjeta, y no es un detalle de dónde ponerlo:
+    // la lista se recarga nada más montar la pantalla, así que las tarjetas
+    // se vuelven a crear y cualquier estado suyo se pierde. Con la petición
+    // dentro de la tarjeta el detalle se abría y se cerraba solo un instante
+    // después — reportado tal cual.
+    //
+    // Se lee al ENTRAR a la pantalla, no al montarla. La diferencia es todo:
+    // Ionic mantiene montadas las páginas de las otras pestañas, así que
+    // esta se monta UNA VEZ por sesión de la aplicación. Leyendo la petición
+    // en el inicializador de `useState`, la primera visita funcionaba y
+    // todas las siguientes no: el botón "Calcular" del aviso de "parcela
+    // guardada" dejaba su petición, navegaba, y aquí no la leía nadie porque
+    // el componente ya estaba montado de antes. Reportado tal cual: "lo
+    // presioné y no redirigió, tuve que ir yo manualmente".
+    //
+    // `useIonViewWillEnter` es el que corre en CADA entrada a la pestaña. Se
+    // conserva además la lectura al montar para la primerísima visita, donde
+    // el ciclo de vista puede llegar después del primer pintado; la petición
+    // se gasta al leerla, así que la segunda lectura devuelve null y no
+    // vuelve a abrir nada.
+    const [idAAbrir, setIdAAbrir] = useState(consumirAbrirDetalle);
+    useIonViewWillEnter(() => {
+        const pedido = consumirAbrirDetalle();
+        if (!pedido) return;
+        setIdAAbrir(pedido);
+        // La puerta de "espera a que la lista esté" se vuelve a cerrar: si
+        // quedó abierta de una visita anterior, el detalle se abriría sobre
+        // la lista vieja antes de que llegue la nueva.
+        setListoParaAbrir(false);
+    });
 
     // Adónde ir cuando algo no se puede borrar porque otra cosa lo retiene.
     // El backend manda la ruta junto con el bloqueo (`bloqueado_por`): es
@@ -88,8 +108,16 @@ const MiParcelaPage = () => {
     // dejarla tarde.
     const irABloqueo = (bloqueo) => {
         if (!bloqueo?.ruta) return;
-        if (bloqueo.tipo === 'proyecto' && bloqueo.id != null) {
-            pedirSenalarProyecto(bloqueo.id);
+        if (bloqueo.tipo === 'proyecto') {
+            if (bloqueo.id != null) {
+                pedirSenalarProyecto(bloqueo.id);
+            } else {
+                // El caso de varios bloqueos distintos (accionMasiva.js):
+                // no hay UNO al que señalar, pero sí hay que abrir la
+                // pestaña de Proyectos y no quedarse en la de arranque
+                // ("Resumen"), que es justo lo que pasaba sin esto.
+                pedirAbrirProyectos();
+            }
         }
         router.push(bloqueo.ruta, 'forward');
     };
@@ -228,9 +256,25 @@ const MiParcelaPage = () => {
     // si no, la de siempre (lista completa + huecos, paginada en el
     // navegador). Una sola forma de mirar "la página actual" para el resto
     // del render, sin que `Mecates`/`Paginador` tengan que saber cuál es.
+    // ── Con el buscador puesto, el dato FRESCO ──────────────────────────
+    //
+    // `resultadoBusqueda` es una foto del servidor del momento en que se
+    // buscó, y su efecto solo se repite al cambiar el texto o la página —
+    // NO cuando el almacén avisa de un cambio. Así que guardar o calcular
+    // con el buscador puesto no refrescaba nada: la tarjeta seguía
+    // enseñando la propuesta vieja hasta borrar la búsqueda.
+    //
+    // Se respeta el conjunto y el orden que devolvió la búsqueda (eso es lo
+    // que el servidor decidió) y se cambia solo el CONTENIDO de cada
+    // parcela por el de la lista viva cuando está. Sin pedir nada de nuevo:
+    // el refresco de la lista completa ya ocurrió.
+    const vivasPorId = useMemo(
+        () => new Map(todas.map((x) => [x.id, x])), [todas],
+    );
     const paginaParcelas = enBusqueda
         ? {
-            items: resultadoBusqueda?.parcelas ?? [],
+            items: (resultadoBusqueda?.parcelas ?? [])
+                .map((x) => vivasPorId.get(x.id) ?? x),
             meta: resultadoBusqueda?.meta
                 ?? { total: 0, pagina: paginaBusqueda, por_pagina: 3, paginas: 1, paginado: true },
         }
@@ -351,7 +395,12 @@ const MiParcelaPage = () => {
             ]);
         }
         pedirModoDibujo(centro);
-        router.push('/map', 'root', 'replace');
+        // 'forward', no 'root'/'replace': con esa tripleta el StackManager
+        // de Ionic no intercambia la página visible del outlet (aunque la
+        // pestaña sí se enciende aparte) y `useIonViewWillEnter` de MapPage
+        // nunca dispara — ver el comentario grande en
+        // MecateCard.jsx::irAEditar, mismo bug, mismo arreglo.
+        router.push('/map', 'forward');
     };
 
     const handleRefresh = async (event) => {
@@ -600,7 +649,31 @@ const MiParcelaPage = () => {
                 )
             ) : (
                 <>
-                    {(cargando || buscando) ? (
+                    {/* ── Esqueletos SOLO en la primera carga ──────────
+                        `cargando` se pone en cierto también al REFRESCAR,
+                        y con la lista ya en pantalla eso desmontaba todo
+                        este subárbol —tarjetas incluidas— para volver a
+                        montarlo un instante después.
+
+                        El efecto se veía así: entrar a una parcela desde
+                        otra pantalla abría su detalle, el modal se cerraba
+                        solo y se volvía a abrir. Reportado tal cual. No era
+                        el modal: era que su tarjeta desaparecía debajo.
+
+                        Con datos ya en pantalla, un refresco no debe tirar
+                        lo que se está mirando. La señal de que algo se está
+                        cargando la da la barra de progreso de AppLayout
+                        (`loading={cargando || buscando}`, arriba) — en
+                        móvil pegada a la barra de navegación, en escritorio
+                        al borde del encabezado de página (antes esta
+                        segunda no existía: reportado como "solo se
+                        actualiza el botón mismo... no sé si se está
+                        actualizando algo o no", ver AppLayout.jsx).
+
+                        `buscando` se conserva tal cual: ahí los resultados
+                        SÍ se sustituyen, y dejar los viejos mientras llega
+                        la respuesta ya se reportó como confuso. */}
+                    {((cargando && !paginaParcelas.items.length) || buscando) ? (
                         // Misma grilla que Mecates.jsx (1/2/3 columnas): si el
                         // skeleton fuera de una sola columna, al terminar de cargar
                         // el contenido real saltaría de golpe a varias columnas.
@@ -633,22 +706,50 @@ const MiParcelaPage = () => {
                         </IonGrid>
                     ) : (
                         <>
-                            {/* De diez en diez, como el resto de la app. La
-                                DESCARGA sigue trayendo todas: el mapa las
-                                necesita enteras para dibujarlas y los
-                                indicadores se calculan sobre el total. Lo que
-                                se trocea es la vista. */}
-                            <Mecates
-                                parcelas={paginaParcelas.items}
-                                idAAbrir={listoParaAbrir ? idAAbrir : null}
-                                onDetalleCerrado={() => {
-                                    setIdAAbrir(null);
-                                    setListoParaAbrir(false);
-                                }}
-                                seleccionActiva={modoSeleccion}
-                                estaSeleccionada={selActivas.estaMarcado}
-                                onAlternarSeleccion={selActivas.alternar}
-                            />
+                            {/* Ver el porqué largo junto a `.lista-parcelas`
+                                en Mecates.css: `cargando` sigue en cierto
+                                durante un refresco con datos ya en pantalla
+                                (a propósito, para no desmontar tarjetas con
+                                un detalle abierto dentro). El esqueleto de
+                                arriba (primera carga) SÍ puede sustituir el
+                                contenido porque ahí no hay nada montado
+                                todavía que perder — aquí sí lo hay, así que
+                                en vez de eso se pinta un esqueleto IGUAL
+                                encima, tapando `<Mecates>` sin desmontarlo:
+                                se ve exactamente como "está cargando" y la
+                                tarjeta/modal de debajo sigue viva. Pedido
+                                tal cual: "yo skeletons no spinner". */}
+                            <div className={`lista-parcelas${cargando ? ' lista-parcelas--refrescando' : ''}`}>
+                                {cargando && (
+                                    <div className="lista-parcelas__esqueleto" aria-hidden="true">
+                                        <IonGrid className="mecates-grid">
+                                            <IonRow>
+                                                {Array(paginaParcelas.items.length || 3).fill(null).map((_, i) => (
+                                                    <IonCol key={i} size="12" sizeMd="6" sizeLg="4">
+                                                        <SkeletonCard />
+                                                    </IonCol>
+                                                ))}
+                                            </IonRow>
+                                        </IonGrid>
+                                    </div>
+                                )}
+                                {/* De diez en diez, como el resto de la app. La
+                                    DESCARGA sigue trayendo todas: el mapa las
+                                    necesita enteras para dibujarlas y los
+                                    indicadores se calculan sobre el total. Lo
+                                    que se trocea es la vista. */}
+                                <Mecates
+                                    parcelas={paginaParcelas.items}
+                                    idAAbrir={listoParaAbrir ? idAAbrir : null}
+                                    onDetalleCerrado={() => {
+                                        setIdAAbrir(null);
+                                        setListoParaAbrir(false);
+                                    }}
+                                    seleccionActiva={modoSeleccion}
+                                    estaSeleccionada={selActivas.estaMarcado}
+                                    onAlternarSeleccion={selActivas.alternar}
+                                />
+                            </div>
                             {/* Centrado (ver Paginador.css): abajo se metía
                                 justo bajo los FAB flotantes ("+" y "?"),
                                 pegado al borde — reportado con captura. */}
