@@ -806,16 +806,22 @@ class SeparacionCintaPresetAdminView(_PresetAdminView):
     Es el ÚLTIMO respaldo: solo se usa cuando el cultivo no trae una
     sugerida y nadie midió la real. Ver `SeparacionCintaPreset`.
     """
-    column_list = ["orden", "clave", "nombre", "como_se_reconoce",
-                   "separacion_m", "activo"]
+    # `eje` en primer lugar visible: la tabla guarda DOS magnitudes
+    # distintas (de cinta a cinta, y de gotero a gotero a lo largo de la
+    # misma cinta) y sin esa columna se leerían revueltas.
+    column_list = ["orden", "eje", "clave", "nombre", "como_se_reconoce",
+                   "separacion_m", "fuente", "activo"]
 
 
 class TexturaSueloAdminView(_PresetAdminView):
     """Cómo reparte el agua el suelo, que es lo que fija el ancho de la
     banda húmeda del goteo. No es del cultivo ni del emisor: es del suelo.
     """
-    column_list = ["orden", "clave", "nombre", "como_se_reconoce",
-                   "ancho_mojado_m", "activo"]
+    # `fuente` a la vista: hoy está vacía en las tres filas, y eso es
+    # justo lo que hay que ver. Estos anchos son el numerador de la
+    # fracción mojada de todo el goteo del sistema.
+    column_list = ["orden", "clave", "nombre", "nombre_maya", "equivalencia_wrb",
+                   "como_se_reconoce", "ancho_mojado_m", "fuente", "activo"]
 
 
 class AccesoriosPresetAdminView(_PresetAdminView):

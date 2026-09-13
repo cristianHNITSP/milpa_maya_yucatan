@@ -68,6 +68,7 @@ def generate_tokens(
     additional_claims: dict | None = None,
     refresh_claims: dict | None = None,
     refresh_expires_delta=None,
+    access_expires_delta=None,
 ) -> dict:
     """
     Genera access token (con claims de rol) + refresh token.
@@ -86,6 +87,10 @@ def generate_tokens(
     usa `JWT_REFRESH_TOKEN_EXPIRES` de la config (90 días). Lo usa
     login() para "mantener sesión iniciada": sin marcarlo, se pide un
     refresh corto (ver routes.py) en vez del de 90 días de siempre.
+
+    `access_expires_delta` — igual, para el access token. `None` usa
+    `JWT_ACCESS_TOKEN_EXPIRES` (24 h). Lo usa la sesión de invitado, que
+    dura 5 h en total y no tiene sentido que su access viva más que eso.
     """
     claims = get_claims_usuario(usuario_id)
     if additional_claims:
@@ -95,6 +100,7 @@ def generate_tokens(
         "access_token": create_access_token(
             identity=str(usuario_id),
             additional_claims=claims,
+            expires_delta=access_expires_delta,
         ),
         "refresh_token": create_refresh_token(
             identity=str(usuario_id),

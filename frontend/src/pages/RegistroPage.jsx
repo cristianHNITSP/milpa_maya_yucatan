@@ -44,7 +44,7 @@ const EMAIL_MAX = 254;
  * esa misma hoja, junto a las que extienden.
  */
 const RegistroPage = ({ onVolver }) => {
-    const { registrarse } = useAuth();
+    const { registrarse, esInvitado, cerrarSesion } = useAuth();
     const [nombre, setNombre] = useState('');
     const [apellidoPaterno, setApellidoPaterno] = useState('');
     const [apellidoMaterno, setApellidoMaterno] = useState('');
@@ -107,11 +107,43 @@ const RegistroPage = ({ onVolver }) => {
                         {/* Vuelta al acceso. Va DENTRO de la caja y arriba del
                             todo: es la salida de este formulario, no una acción
                             de la app — fuera de la caja quedaba flotando sobre
-                            el fondo sin pertenecer a nada. */}
+                            el fondo sin pertenecer a nada.
+
+                            `onVolver` (apaga `enRegistro`, ver App.jsx) SOLO
+                            lleva al login cuando no hay sesión — es lo que le
+                            pasa a quien llega aquí sin cuenta y sin haber
+                            entrado como invitado. Un INVITADO, en cambio, ya
+                            tiene sesión (real, con cookie propia — ver el
+                            comentario grande en App.jsx sobre por qué el
+                            registro se le enseña CON la sesión puesta), así
+                            que apagar `enRegistro` no descubre ningún login:
+                            `haySesion` sigue siendo cierto y App.jsx cae
+                            directo a la app, de vuelta al modo invitado sin
+                            avisar. Reportado tal cual: "le doy a 'ya tengo
+                            cuenta'... me envía a la app en vez de al login".
+
+                            El camino real para que un invitado entre con una
+                            cuenta YA existente es el mismo que ya usa
+                            `RequiereCuenta.jsx` en el resto de la app:
+                            `cerrarSesion()` — cierra la sesión de invitado y
+                            eso sí vuelve `haySesion` falso. Pero SOLO con
+                            eso `AccesoShell` seguía mostrando este mismo
+                            registro (`enRegistro` se queda en `true`, App.jsx
+                            no lo apaga solo porque cambió la sesión) —
+                            reportado tal cual: "salí del modo invitado pero
+                            no me redirigió al login". Hace falta llamar A
+                            LAS DOS: `cerrarSesion()` para que `haySesion`
+                            deje de ser cierto, y `onVolver()` para que
+                            `enRegistro` ya esté en `false` cuando
+                            `AccesoShell` se vuelva a montar y le toque
+                            elegir entre login y registro. */}
                         <button
                             type="button"
                             className="login__volver"
-                            onClick={onVolver}
+                            onClick={() => {
+                                if (esInvitado) cerrarSesion();
+                                onVolver();
+                            }}
                         >
                             <IonIcon icon={arrowBackOutline} aria-hidden="true" />
                             Ya tengo cuenta

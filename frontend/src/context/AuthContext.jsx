@@ -1,4 +1,5 @@
-import { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Network } from '@capacitor/network';
 import { detenerHub } from '../utils/hubSocket';
 import { apiFetch, alTerminarSesion, sesionRecuperada } from '../utils/apiCliente';
 import { avisoOk, avisoError, avisoInfo } from '../utils/avisos';
@@ -96,70 +97,124 @@ export const AuthProvider = ({ children }) => {
         );
     }, [sesion]);
 
-    useEffect(() => {
-        // ── El invitado TAMBIÉN se valida al volver ─────────────────────
-        //
-        // Aquí ponía "no llamar a /api/auth/me: no tiene cookie que
-        // validar". Eso era cierto del invitado viejo, que era una marca en
-        // `localStorage` y nada más. El de ahora tiene sesión de verdad
-        // (`POST /api/auth/invitado`, con cookie de acceso y de refresco), y
-        // no validarla dejaba dos averías:
-        //
-        //   · Al reabrir la aplicación, la marca local decía "eres
-        //     invitado" mientras la cookie podía estar muerta. Todo se veía
-        //     bien hasta que algo tocaba la API y contestaba "sin
-        //     credenciales", sin explicación y sin salida: ni siquiera
-        //     cerraba sesión para poder pedir otra. Había que salir a mano.
-        //   · Y `puedeDimensionar` no se guarda en `localStorage`, así que
-        //     tras recargar volvía a `false` aunque la sesión siguiera viva:
-        //     el muro de "Necesitas una cuenta" reaparecía sin motivo.
-        //
-        // Con `/api/auth/me` se resuelven las dos: si contesta, la sesión
-        // vive (apiFetch ya intenta el refresco por su cuenta antes de
-        // rendirse) y se recupera el perfil; si no, se pide una sesión de
-        // invitado NUEVA en el acto, que es lo que la persona iba a tener
-        // que hacer a mano.
-        if (sesion?.tipo === 'invitado') {
-            let vivo = true;
-            apiFetch('/api/auth/me')
-                .then(({ user }) => {
-                    if (vivo) setSesion({ tipo: 'invitado', perfil: user, puedeDimensionar: true });
-                })
-                .catch(() => {
-                    // Caducó de verdad (el refresco tampoco valió). Se abre
-                    // otra sin preguntar: quedarse en una sesión muerta no
-                    // le sirve a nadie. Lo que había quedado a nombre del
-                    // invitado anterior no se recupera — es temporal por
-                    // diseño, y por eso se le ofrece crear cuenta al
-                    // terminar de calcular.
-                    if (!vivo) return undefined;
-                    return apiFetch('/api/auth/invitado', { method: 'POST' })
+    // La sesión actual, para leerla desde callbacks estables sin volverlos a
+    // crear en cada cambio (revalidarSesion se engancha a eventos del SO que
+    // viven toda la vida del provider).
+    const sesionRef = useRef(sesion);
+    useEffect(() => { sesionRef.current = sesion; }, [sesion]);
+
+    // Contador monotónico: cada llamada a `revalidarSesion` toma su número y,
+    // al resolverse su promesa, comprueba que siga siendo la última. Sustituye
+    // a los flags `vivo`/`vigente` por-llamada — con revalidaciones disparadas
+    // por eventos (no solo al montar) puede haber dos en vuelo a la vez.
+    const revalidacionRef = useRef(0);
+    const ultimaRevalidacionRef = useRef(0);
+
+    /**
+     * Pregunta `/api/auth/me` y reconcilia el estado de sesión con lo que
+     * conteste el servidor — la ÚNICA autoridad. Se llama:
+     *   · al montar (`inicial: true`, es la que apaga `cargandoSesion`);
+     *   · al volver la pestaña a primer plano y al recuperar la red (efecto
+     *     de abajo) — así una sesión que murió mientras la app estaba en
+     *     segundo plano se detecta al volver, no en la siguiente petición
+     *     suelta que reviente sin explicación.
+     *
+     * Reglas, iguales para invitado y cuenta:
+     *   · 200            → se refresca el perfil, mismo tipo de sesión.
+     *   · 401 (tras el refresco que `apiFetch` ya intenta solo) → la sesión
+     *     murió de verdad: cuenta → `null` (a la pantalla de acceso);
+     *     invitado → se intenta REANUDAR el mismo (`/invitado/resume`) y, si
+     *     no, uno nuevo.
+     *   · Cualquier otro fallo (sin `status`: corte de red, API caída un
+     *     instante) → NO se toca nada. Un parpadeo de conexión no cierra
+     *     sesión de nadie.
+     */
+    const revalidarSesion = useCallback(({ inicial = false } = {}) => {
+        const actual = sesionRef.current;
+        // Sin sesión que revalidar: solo el arranque tiene que resolver
+        // `cargandoSesion` (para dejar de tapar la app con el spinner).
+        if (!actual && !inicial) return;
+
+        const nro = (revalidacionRef.current += 1);
+        const vigente = () => revalidacionRef.current === nro;
+
+        apiFetch('/api/auth/me')
+            .then(({ user }) => {
+                if (!vigente()) return undefined;
+                if (actual?.tipo === 'invitado') {
+                    setSesion({ tipo: 'invitado', perfil: user, puedeDimensionar: true });
+                } else {
+                    setSesion({ tipo: 'usuario', perfil: user });
+                }
+                return undefined;
+            })
+            .catch((error) => {
+                if (!vigente()) return undefined;
+                if (error?.status !== 401) return undefined; // red/servidor: no se toca nada
+
+                if (actual?.tipo === 'invitado') {
+                    // Reanudar el MISMO invitado con la cookie de larga vida
+                    // (`/invitado/resume`, auth/routes.py) — reengancha su
+                    // fila y su trazo. Solo si eso también falla (cookie
+                    // borrada, fila adjudicada o caducada) se abre uno NUEVO.
+                    return apiFetch('/api/auth/invitado/resume', { method: 'POST' })
+                        .catch(() => apiFetch('/api/auth/invitado', { method: 'POST' }))
                         .then(({ user }) => {
-                            if (vivo) setSesion({ tipo: 'invitado', perfil: user, puedeDimensionar: true });
+                            if (vigente()) setSesion({ tipo: 'invitado', perfil: user, puedeDimensionar: true });
                         })
                         .catch(() => {
-                            // Sin servicio de invitados: modo mirar, dicho
-                            // con `puedeDimensionar: false` para que las
-                            // pantallas no ofrezcan lo que no funciona.
-                            if (vivo) setSesion({ tipo: 'invitado', perfil: null, puedeDimensionar: false });
+                            if (vigente()) setSesion({ tipo: 'invitado', perfil: null, puedeDimensionar: false });
                         });
-                })
-                .finally(() => { if (vivo) setCargandoSesion(false); });
-            return () => { vivo = false; };
-        }
-
-        let vigente = true;
-        apiFetch('/api/auth/me')
-            .then(({ user }) => { if (vigente) setSesion({ tipo: 'usuario', perfil: user }); })
-            // 401 (sin cookie o cookie vencida) es el caso normal de "nunca
-            // entró" — no es un error que haya que avisar, solo se queda sin
-            // sesión y ve el login.
-            .catch(() => { if (vigente) setSesion(null); })
-            .finally(() => { if (vigente) setCargandoSesion(false); });
-
-        return () => { vigente = false; };
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- una sola vez al montar, a propósito
+                }
+                // Cuenta: 401 real = sesión terminada. A la pantalla de
+                // acceso. (En el arranque sin sesión, `/me` da 401 y esto es
+                // justo lo correcto: `null` y se ve el login.)
+                setSesion(null);
+                return undefined;
+            })
+            .finally(() => {
+                if (vigente()) {
+                    ultimaRevalidacionRef.current = Date.now();
+                    if (inicial) setCargandoSesion(false);
+                }
+            });
     }, []);
+
+    // Al montar: una sola vez. El invitado que restauró `eraInvitado()` de
+    // forma optimista se confirma aquí igual que una cuenta — no validarlo
+    // dejaba la marca local diciendo "eres invitado" con la cookie ya muerta,
+    // sin salida hasta salir a mano.
+    useEffect(() => {
+        revalidarSesion({ inicial: true });
+    }, [revalidarSesion]);
+
+    // ── Revalidar al volver a primer plano y al recuperar la red ────────────
+    //
+    // El servidor decide cuándo una sesión terminó (invitado a las 5 h, o
+    // cualquiera revocada desde otro dispositivo). Sin esto, la app se entera
+    // recién en la siguiente petición que reviente — que puede ser un botón a
+    // mitad de un flujo, sin contexto. Con esto, al volver del segundo plano o
+    // al reconectar se comprueba de una y, si murió, se pasa al acceso (o se
+    // reanuda el invitado) limpiamente.
+    useEffect(() => {
+        const MIN_ENTRE_REVALIDACIONES = 15_000; // no repetir si acaba de pasar (visible + red suelen dispararse juntos)
+        const revalidarSiToca = () => {
+            if (document.visibilityState !== 'visible') return;
+            if (Date.now() - ultimaRevalidacionRef.current < MIN_ENTRE_REVALIDACIONES) return;
+            revalidarSesion();
+        };
+
+        document.addEventListener('visibilitychange', revalidarSiToca);
+        let quitarRed;
+        Network.addListener('networkStatusChange', (estado) => {
+            if (estado.connected) revalidarSiToca();
+        }).then((h) => { quitarRed = h; }).catch(() => {});
+
+        return () => {
+            document.removeEventListener('visibilitychange', revalidarSiToca);
+            quitarRed?.remove?.();
+        };
+    }, [revalidarSesion]);
 
     /**
      * @param {string} identificador correo O username — el backend acepta
@@ -317,8 +372,14 @@ export const AuthProvider = ({ children }) => {
         // hubiera cerrado sesión".
         //
         // Para el invitado, salir es exactamente lo que dice: dejar el modo
-        // invitado. Ni petición ni aviso de sesión.
+        // invitado. El aviso NO depende del servidor (no hay "sesión cerrada
+        // con problemas" que reportar), pero sí se le pide al backend que
+        // revoque el token Y borre la cookie de resumen (`invitado_resume`,
+        // ver auth/routes.py::logout) — en un aparato compartido no debe
+        // quedar con qué reanudar la sesión del invitado anterior. Silencioso:
+        // si falla (p. ej. token ya vencido), el usuario sale igual.
         if (esInvitado) {
+            apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
             avisoOk('Saliste del modo invitado.');
         } else {
             // Con sesión de verdad, el aviso se da SEGÚN LO QUE RESPONDA el

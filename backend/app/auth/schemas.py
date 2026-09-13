@@ -184,6 +184,7 @@ class PerfilUpdateSchema(Schema):
     telefono = fields.Str(validate=validate.Length(max=20), allow_none=True)
     organizacion = fields.Str(validate=validate.Length(max=200), allow_none=True)
     municipio = fields.Str(validate=validate.Length(max=150), allow_none=True)
+    incluir_detalle_calculo = fields.Bool()
     # Hace falta cuando `username` o `email` cambian — confirmación de
     # identidad para un dato sensible, no para el resto del perfil. Se
     # valida "presente y correcta" a mano en la ruta, no aquí: marshmallow

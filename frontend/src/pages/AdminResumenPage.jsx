@@ -1,6 +1,7 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ListaVacia from '../components/ListaVacia';
 import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
+import './AdminResumenPage.css';
 import { AMBITOS, leerAccion, TONO_CHIP } from './data/auditoria.data';
 import { obtenerAuditoria } from '../utils/panelDatos';
 import { avisoOk, avisoError } from '../utils/avisos';
@@ -26,6 +27,8 @@ import {
     IonToolbar,
     IonSegment,
     IonSegmentButton,
+    IonSelect,
+    IonSelectOption,
     useIonAlert,
 } from '@ionic/react';
 import {
@@ -79,6 +82,10 @@ import CandidatosPanel from '../components/CandidatosPanel';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
 import EnlacesProducto from '../components/EnlacesProducto';
+import FilaDesplegable from '../components/FilaDesplegable';
+import EstadoBusquedaTiendas from '../components/EstadoBusquedaTiendas';
+import LqBtn from '../components/ui/LqBtn';
+import useBusquedaTiendas from '../hooks/useBusquedaTiendas';
 import {
     listarCatalogo,
     listarCandidatos,
@@ -94,6 +101,7 @@ import {
     sePuedeDesactivar,
     sePuedeCrear,
     buscarMasTiendasProducto,
+    buscarCandidatosDeCategoria,
 } from '../utils/catalogoAdmin';
 
 // Un icono POR RECURSO. Faltaban dos —`tuberias` y `parametros`—, y un
@@ -424,10 +432,27 @@ const AdminResumenPage = () => {
     // Página de cada lista. Toda la app pagina de diez en diez
     // (backend/app/common/paginacion.py::POR_PAGINA).
     const [paginaCatalogo, setPaginaCatalogo] = useState(1);
+    // Filtro por material — solo aplica a 'tuberias' (ver
+    // RECURSOS_CATALOGO.tuberias.filtroMaterial). Se limpia al cambiar de
+    // recurso: un filtro de "aspersor" quedándose puesto al entrar a
+    // Bombas dejaría esa lista vacía sin ninguna explicación a la vista.
+    const [filtroMaterial, setFiltroMaterial] = useState('');
+    const cambiarFiltroMaterial = (valor) => {
+        setFiltroMaterial(valor);
+        setPaginaCatalogo(1);
+    };
     const [metaCatalogo, setMetaCatalogo] = useState(null);
     const [paginaUsuarios, setPaginaUsuarios] = useState(1);
     const [metaUsuarios, setMetaUsuarios] = useState(null);
     const [conteosUsuarios, setConteosUsuarios] = useState(CONTEOS_VACIOS);
+    // Registrados/invitados/todos — server-side, mismo filtro que ya
+    // aplica el backend por defecto (`?tipo=registrados`, auth/routes.py).
+    // Reportado: las sesiones de invitado (dimensionan sin cuenta, viven
+    // hasta 30 días — ver DIAS_INVITADO) se contaban como "usuarios" en
+    // este padrón y ahogaban a las cuentas de verdad — medido: 62 % de
+    // las filas eran invitados. 'registrados' de arranque, igual que
+    // ahora arranca el propio servidor si no se manda `tipo`.
+    const [filtroTipoUsuarios, setFiltroTipoUsuarios] = useState('registrados');
     // Cultivo y método de riego son PARÁMETROS del cálculo, no equipo: no
     // tienen precio ni tiendas, y sí tienen un interruptor de "activo" que el
     // equipo no tiene. El ciclo de baja ahora lo tienen los cinco. Se
@@ -545,23 +570,36 @@ const AdminResumenPage = () => {
     // busca correctamente con [...] los existentes [para] buscar otras
     // alternativas de tienda". Búsqueda real (segundos), por eso el
     // estado de carga es por producto y no un spinner global.
-    const [buscandoTiendasProducto, setBuscandoTiendasProducto] = useState(() => new Set());
+    // El paso a paso, el recuento del final y el "estoy buscando" salen de
+    // `useBusquedaTiendas`, compartido con la pestaña Candidatos: por
+    // dentro es la MISMA búsqueda del servidor, y tenerla escrita dos
+    // veces garantizaba que se separaran a la primera corrección.
+    const busquedaTiendas = useBusquedaTiendas();
+    // La clave la fija el servidor al publicar y es lo que empareja cada
+    // aviso con su fila. Va con el RECURSO ('bombas', 'paneles'…), que es
+    // lo que esta pantalla ya tiene, y no con el `tipo_producto` interno
+    // ('panel_solar'): así no hay que repetir aquí el mapa `_RECURSOS` del
+    // backend. Ver `buscar_mas_tiendas_producto` en catalogo/routes.py.
+    const claveTiendas = (recurso, id) => `${recurso}:${id}`;
     const buscarMasTiendasDeProducto = async (recurso, item) => {
-        if (buscandoTiendasProducto.has(item.id)) return;
-        setBuscandoTiendasProducto((s) => new Set(s).add(item.id));
+        const clave = claveTiendas(recurso, item.id);
         try {
-            const { candidatos_nuevos: nuevos } = await buscarMasTiendasProducto(recurso, item.id);
-            avisoOk(nuevos > 0
-                ? `Se encontraron ${nuevos} candidato${nuevos === 1 ? '' : 's'} nuevo${nuevos === 1 ? '' : 's'}. Revísalos en Candidatos.`
-                : 'No se encontraron tiendas nuevas esta vez.');
+            // La búsqueda corre en el worker: `buscar` devuelve el AVISO
+            // FINAL (BUSQUEDA_TIENDAS_LISTA), no la respuesta HTTP —esa
+            // solo dice "encolada". `null` si se agotó la espera, y
+            // entonces el mini-estado ya lo explica en su sitio.
+            const r = await busquedaTiendas.buscar(
+                clave, () => buscarMasTiendasProducto(recurso, item.id));
+            const nuevos = r?.candidatos_nuevos ?? 0;
+            // El toast se queda con lo ACCIONABLE ("ve a Candidatos"). El
+            // porqué de un cero se cuenta abajo, en el mini-estado de la
+            // fila, donde cabe entero y no se desvanece a los tres
+            // segundos.
+            if (nuevos > 0) {
+                avisoOk(`Se encontraron ${nuevos} candidato${nuevos === 1 ? '' : 's'} nuevo${nuevos === 1 ? '' : 's'}. Revísalos en Candidatos.`);
+            }
         } catch (err) {
             avisoError(err, 'No se pudo buscar más tiendas.');
-        } finally {
-            setBuscandoTiendasProducto((s) => {
-                const siguiente = new Set(s);
-                siguiente.delete(item.id);
-                return siguiente;
-            });
         }
     };
 
@@ -629,8 +667,8 @@ const AdminResumenPage = () => {
     // posteriores (tras dar de alta) simplemente reemplazan la lista sin
     // volver a mostrar el esqueleto — evita el setState síncrono dentro del
     // efecto de montaje (react-hooks/set-state-in-effect).
-    const cargarUsuarios = (pagina = paginaUsuarios) => {
-        apiFetch(`/api/auth/admin/usuarios?pagina=${pagina}`)
+    const cargarUsuarios = (pagina = paginaUsuarios, tipo = filtroTipoUsuarios) => {
+        apiFetch(`/api/auth/admin/usuarios?pagina=${pagina}&tipo=${tipo}`)
             .then(({ usuarios: lista, meta, conteos }) => {
                 setUsuarios(lista);
                 setMetaUsuarios(meta ?? null);
@@ -641,9 +679,20 @@ const AdminResumenPage = () => {
     };
 
     useEffect(() => {
-        if (puedeAdministrar && visible && segmento === 'usuarios') cargarUsuarios(paginaUsuarios);
+        if (puedeAdministrar && visible && segmento === 'usuarios') {
+            cargarUsuarios(paginaUsuarios, filtroTipoUsuarios);
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [puedeAdministrar, visible, segmento, paginaUsuarios]);
+    }, [puedeAdministrar, visible, segmento, paginaUsuarios, filtroTipoUsuarios]);
+
+    // Cambiar de tipo vuelve a la página 1: la página 3 de "invitados"
+    // casi nunca corresponde a nada en "registrados" (son padrones de
+    // tamaño distinto), y quedarse en ella pediría una página vacía o una
+    // que ya no es "la 3" de lo que ahora se está mirando.
+    const cambiarTipoUsuarios = (tipo) => {
+        setFiltroTipoUsuarios(tipo);
+        setPaginaUsuarios(1);
+    };
 
     // Sin `setCargandoUsuariosElim(true)` en línea a propósito (mismo patrón
     // que MiResumenPage.jsx::cargarClima): un setState síncrono alcanzable
@@ -723,7 +772,7 @@ const AdminResumenPage = () => {
     // Misma idea en las dos listas: marcar varias filas con casilla, decir
     // cuántas van marcadas y confirmar antes de tocar nada. Se vacía sola al
     // cambiar de página o de vista (activos ⇄ eliminados).
-    const selUsuarios = useSeleccionMasiva(`${verEliminadosUsuarios}-${paginaUsuarios}`);
+    const selUsuarios = useSeleccionMasiva(`${verEliminadosUsuarios}-${filtroTipoUsuarios}-${paginaUsuarios}`);
     const selUsuariosElim = useSeleccionMasiva(`${verEliminadosUsuarios}-${paginaUsuariosElim.meta.pagina}`);
 
     const eliminarUsuariosMasivo = () =>
@@ -796,7 +845,7 @@ const AdminResumenPage = () => {
         // dos cambios rápidos de pestaña sobre la misma combinación —el
         // segundo mientras el primero sigue en vuelo— no vean ambos
         // `yaVista = false` y muestren el esqueleto dos veces.
-        const clave = `${recursoActivo}|${verEliminadosCatalogo}|${pagina}`;
+        const clave = `${recursoActivo}|${verEliminadosCatalogo}|${filtroMaterial}|${pagina}`;
         const yaVista = catalogoVistoRef.current.has(clave);
         catalogoVistoRef.current.add(clave);
         return Promise.resolve().then(() => { if (!yaVista) setCargandoCatalogo(true); })
@@ -808,6 +857,7 @@ const AdminResumenPage = () => {
                 // igual, porque lo eliminado queda desactivado — sin
                 // `todos=1` la papelera saldría siempre vacía.
                 todos: sePuedeDesactivar(recursoActivo),
+                material: filtroMaterial,
             }))
             .then(({ items, meta }) => { setCatalogoItems(items); setMetaCatalogo(meta); })
             .catch(() => {
@@ -819,10 +869,50 @@ const AdminResumenPage = () => {
             .finally(() => setCargandoCatalogo(false));
     };
 
+    // ── Botón "Buscar" por categoría ─────────────────────────────────────
+    //
+    // Descubre candidatos NUEVOS de UNA sola categoría, en vez de esperar
+    // a la corrida mensual que barre las cinco. Va a Candidatos —el
+    // servidor no los mete directo al catálogo real por el mismo motivo
+    // de siempre—. Reportado tal cual: "en cada categoría anexa un botón
+    // que diga solo buscar para esa categoría... esto sí lo anexa a
+    // candidatos, avisa mediante el toast... si le presiono el aviso
+    // manda a la sección de candidatos".
+    //
+    // MISMO `busquedaTiendas` (useBusquedaTiendas.js) que "Buscar más
+    // tiendas", con clave propia ('categoria:<tipo>') — no un estado ni
+    // un evento propios. El primer intento sí los tenía (un toast al
+    // final y nada mientras tanto) y salió justo lo que ese hook ya
+    // resuelve: "no sale barra de progreso... el botón desaparece". Reusar
+    // le da a este botón la MISMA barra de EstadoBusquedaTiendas.jsx que
+    // ya se ve bien, en vez de reinventarla peor.
+    const claveCategoria = (tipoProducto) => `categoria:${tipoProducto}`;
+    const buscarCategoria = async (tipoProducto) => {
+        const clave = claveCategoria(tipoProducto);
+        try {
+            const r = await busquedaTiendas.buscar(
+                clave, () => buscarCandidatosDeCategoria(tipoProducto));
+            const etiqueta = Object.values(RECURSOS_CATALOGO)
+                .find((rec) => rec.tipoProducto === tipoProducto)?.titulo ?? tipoProducto;
+            const nuevos = r?.nuevos ?? 0;
+            if (nuevos > 0) {
+                avisoOk(
+                    `Se encontraron ${nuevos} candidato${nuevos === 1 ? '' : 's'} nuevo${nuevos === 1 ? '' : 's'} de ${etiqueta}.`,
+                    { texto: 'Ver candidatos', onClick: () => setSegmento('candidatos') },
+                );
+            }
+            // Con cero, el mini-estado de abajo (EstadoBusquedaTiendas) ya
+            // lo cuenta entero —cuántas páginas se revisaron y por qué
+            // ninguna sirvió—; un segundo toast repetiría lo mismo peor.
+        } catch (err) {
+            avisoError(err, 'No se pudo buscar en esta categoría.');
+        }
+    };
+
     useEffect(() => {
         if (visible && (segmento === 'catalogo' || segmento === 'agronomia')) cargarCatalogo(paginaCatalogo);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [visible, segmento, recursoActivo, verEliminadosCatalogo, paginaCatalogo]);
+    }, [visible, segmento, recursoActivo, verEliminadosCatalogo, paginaCatalogo, filtroMaterial]);
 
     // `item` llega desde el panel que guarda, no de un estado "cuál se edita":
     // con varios abiertos a la vez ese estado ya no puede decir cuál es.
@@ -902,7 +992,7 @@ const AdminResumenPage = () => {
     // Una sola selección por recurso+vista: cambiar de píldora (bombas ⇄
     // paneles…), de página o de vista (activos ⇄ eliminados) la vacía, para no
     // arrastrar marcado algo que ya no se ve en esta lista.
-    const selCatalogo = useSeleccionMasiva(`${recursoActivo}-${verEliminadosCatalogo}-${paginaCatalogo}`);
+    const selCatalogo = useSeleccionMasiva(`${recursoActivo}-${verEliminadosCatalogo}-${filtroMaterial}-${paginaCatalogo}`);
 
     const eliminarCatalogoMasivo = () =>
         presentAlert({
@@ -1198,7 +1288,19 @@ const AdminResumenPage = () => {
             <IonToolbar>
                 <IonSegment
                     value={segmento}
-                    onIonChange={(e) => setSegmento(e.detail.value)}
+                    // `startTransition`: cambiar de pestaña REMONTA el contenido entero
+                    // (PanelDeSegmento usa `key={valor}` para que la animación de
+                    // entrada/salida se dispare). Ese remonte es sincrónico y, en
+                    // pestañas con lista propia (Candidatos, Catálogo, Agronomía),
+                    // pesa lo suficiente como para competir por el hilo principal
+                    // justo con la transición CSS del indicador de `ion-segment` —
+                    // se veía como el propio indicador saltándose cuadros/frenando
+                    // a medio camino ("no está bien animado"), peor cuanto más
+                    // trabajo sincrónico dispara el contenido nuevo. Marcando el
+                    // cambio de pestaña como transición de baja prioridad, React
+                    // deja que el navegador termine de pintar la animación del
+                    // indicador antes de comprometer el remonte pesado.
+                    onIonChange={(e) => startTransition(() => setSegmento(e.detail.value))}
                 >
                     {SEGMENTOS.map((s) => (
                         <IonSegmentButton key={s.value} value={s.value}>
@@ -1217,8 +1319,20 @@ const AdminResumenPage = () => {
                                 recorte no se destapa desde fuera del todo. */}
                             <span className="seg-icono">
                                 <IonIcon icon={s.icon} />
-                                {s.value === 'candidatos' && totalCandidatosPendientes > 0 && (
-                                    <span className="seg-insignia">{totalCandidatosPendientes}</span>
+                                {/* Montada SIEMPRE que la pestaña sea "candidatos", nunca
+                                    condicionada al número — así el `:has(.seg-insignia)`
+                                    de index.css (que le quita el recorte a la pestaña)
+                                    queda resuelto desde el primer pintado, y no cambia el
+                                    contain/overflow de la toolbar justo cuando el conteo
+                                    real llega del servidor. Lo que sí varía con el dato
+                                    es solo el contenido/visibilidad, nunca la presencia. */}
+                                {s.value === 'candidatos' && (
+                                    <span
+                                        className="seg-insignia"
+                                        style={{ visibility: totalCandidatosPendientes > 0 ? 'visible' : 'hidden' }}
+                                    >
+                                        {totalCandidatosPendientes > 0 ? totalCandidatosPendientes : 0}
+                                    </span>
                                 )}
                             </span>
                             <IonLabel>{s.label}</IonLabel>
@@ -1250,7 +1364,6 @@ const AdminResumenPage = () => {
                             <EsqueletoGrafica tipo="barras" titulo="Parcelas por cultivo" filas={4} />
                             <EsqueletoGrafica tipo="barras" titulo="Parcelas por municipio" filas={4} />
                             <EsqueletoGrafica tipo="dispersion" titulo="Superficie contra potencia propuesta" />
-                            <SkeletonList title="Catálogo de componentes" rows={3} icono chip />
                         </>
                     ) : (
                         <>
@@ -1304,39 +1417,6 @@ const AdminResumenPage = () => {
                                     ejeX="Superficie (ha)"
                                     ejeY="kWp"
                                 />
-                            </IonList>
-
-                            <IonList inset>
-                                <IonListHeader>
-                                    <IonLabel>Catálogo de componentes</IonLabel>
-                                </IonListHeader>
-                                {/* Cada renglón LLEVA a su parte del catálogo.
-                                    Antes eran items muertos: un recuento con
-                                    aspecto de fila pulsable —icono, etiqueta,
-                                    cifra a la derecha— que al tocarlo no hacía
-                                    nada, y desde el que había que ir a mano a la
-                                    pestaña Catálogo y elegir el recurso otra vez.
-
-                                    Lleva `button` y `detail` para que se VEA que
-                                    lleva a algún sitio: una fila que navega sin
-                                    chevrón se descubre por accidente. */}
-                                {[
-                                    { clave: 'bombas', label: 'Bombas', icono: hardwareChipOutline, color: 'medium', cuenta: catalogo.bombas },
-                                    { clave: 'paneles', label: 'Paneles solares', icono: gridOutline, color: 'primary', cuenta: catalogo.paneles },
-                                    { clave: 'controladores', label: 'Controladores', icono: buildOutline, color: 'medium', cuenta: catalogo.controladores },
-                                ].map((r, i, todos) => (
-                                    <IonItem
-                                        key={r.clave}
-                                        button
-                                        detail
-                                        lines={i === todos.length - 1 ? 'none' : 'full'}
-                                        onClick={() => { setCatalogoRecurso(r.clave); setSegmento('catalogo'); }}
-                                    >
-                                        <IonIcon slot="start" icon={r.icono} color={r.color} />
-                                        <IonLabel>{r.label}</IonLabel>
-                                        <IonNote slot="end">{r.cuenta}</IonNote>
-                                    </IonItem>
-                                ))}
                             </IonList>
                         </>
                     )
@@ -1472,6 +1552,31 @@ const AdminResumenPage = () => {
                                 />
                             </IonList>
                         )}
+                        {/* Registrados/invitados/todos — píldoras y no un
+                            IonSegment (mismo criterio que el selector de
+                            recurso del catálogo, ver el comentario grande
+                            junto a `filtro-pildoras` más abajo): esto FILTRA
+                            la lista de abajo, no navega a otra pantalla, y
+                            un segundo IonSegment apilado sobre el de arriba
+                            competiría con él. */}
+                        <div className="filtro-pildoras" role="tablist" aria-label="Tipo de cuenta">
+                            {[
+                                { valor: 'registrados', etiqueta: 'Registrados' },
+                                { valor: 'invitados', etiqueta: 'Invitados' },
+                                { valor: 'todos', etiqueta: 'Todos' },
+                            ].map(({ valor, etiqueta }) => (
+                                <button
+                                    key={valor}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={filtroTipoUsuarios === valor}
+                                    className={`pildora${filtroTipoUsuarios === valor ? ' pildora--activa' : ''}`}
+                                    onClick={() => cambiarTipoUsuarios(valor)}
+                                >
+                                    {etiqueta}
+                                </button>
+                            ))}
+                        </div>
                         <IonList inset>
                             <IonListHeader>
                                 <IonLabel>Usuarios</IonLabel>
@@ -1722,6 +1827,7 @@ const AdminResumenPage = () => {
                                     onClick={() => {
                                         setCatalogoRecurso(clave);
                                         setPaginaCatalogo(1);
+                                        setFiltroMaterial('');
                                         if (!tieneCicloDeBaja(clave)) setVerEliminadosCatalogo(false);
                                     }}
                                 >
@@ -1734,6 +1840,35 @@ const AdminResumenPage = () => {
                             ))}
                         </div>
 
+                        {/* Filtro por material — SOLO en los recursos que lo
+                            declaran (hoy, únicamente Accesorios: bombas,
+                            paneles y controladores no mezclan clases de
+                            producto bajo el mismo recurso). Mismo patrón que
+                            "Tipo de producto" en la pestaña Candidatos, y
+                            server-side + paginado, no recortado en memoria:
+                            `cambiarFiltroMaterial` vuelve a la página 1
+                            porque el filtro cambia QUÉ hay, no dónde ir. */}
+                        {RECURSOS_CATALOGO[recursoActivo].filtroMaterial && (
+                            <IonList inset>
+                                <IonItem lines="none">
+                                    <IonSelect
+                                        label="Material"
+                                        labelPlacement="start"
+                                        interface="action-sheet"
+                                        cancelText="Cancelar"
+                                        value={filtroMaterial}
+                                        placeholder="Todos"
+                                        onIonChange={(e) => cambiarFiltroMaterial(e.detail.value)}
+                                    >
+                                        <IonSelectOption value="">Todos</IonSelectOption>
+                                        {RECURSOS_CATALOGO[recursoActivo].filtroMaterial.map(({ valor, label }) => (
+                                            <IonSelectOption key={valor} value={valor}>{label}</IonSelectOption>
+                                        ))}
+                                    </IonSelect>
+                                </IonItem>
+                            </IonList>
+                        )}
+
                         {cargandoCatalogo ? (
                             <SkeletonList
                                 title={RECURSOS_CATALOGO[recursoActivo].titulo}
@@ -1744,9 +1879,15 @@ const AdminResumenPage = () => {
                                 acciones={1}
                             />
                         ) : (
-                            <IonList inset>
+                            <IonList inset className="admin-catalogo-lista">
                                 <IonListHeader>
-                                    <IonLabel>{RECURSOS_CATALOGO[recursoActivo].titulo}</IonLabel>
+                                    <IonLabel className="admin-seccion-titulo">
+                                        <IonIcon icon={iconoRecurso(recursoActivo)} aria-hidden="true" />
+                                        {RECURSOS_CATALOGO[recursoActivo].titulo}
+                                        {catalogo?.[catalogoRecurso] != null && (
+                                            <span className="admin-seccion-cuenta mono">{catalogo[catalogoRecurso]}</span>
+                                        )}
+                                    </IonLabel>
                                     {/* Los cinco recursos tienen papelera. En los
                                         agronómicos hay además un paso previo:
                                         desactivarlos los saca del selector sin
@@ -1797,7 +1938,53 @@ const AdminResumenPage = () => {
                                             {altaCatalogoAbierta ? 'Cerrar' : 'Nuevo'}
                                         </IonButton>
                                     )}
+                                    {/* Solo en los 4 recursos de EQUIPO
+                                        (bomba/panel/controlador/accesorio):
+                                        agronomía y parámetros no tienen
+                                        `tipoProducto`, no pasan por
+                                        Candidatos. Oculto en la papelera —
+                                        buscar candidatos nuevos mientras se
+                                        mira lo eliminado no tiene sentido. */}
+                                    {!verEliminadosCatalogo && RECURSOS_CATALOGO[recursoActivo].tipoProducto && (() => {
+                                        const buscandoEsta = busquedaTiendas.buscando(
+                                            claveCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto));
+                                        return (
+                                            <LqBtn
+                                                icon={searchOutline}
+                                                loading={buscandoEsta}
+                                                // `keepLabel`: sin él, LqBtn oculta la etiqueta
+                                                // entera durante la carga y deja solo el ícono
+                                                // vuelto spinner (§6) — junto a "Todos" /
+                                                // "Eliminados" / "Nuevo", ese ícono solo se
+                                                // perdía en la fila y se leía como que el botón
+                                                // había desaparecido. Reportado tal cual, con
+                                                // captura: "lo óptimo sería que diga Buscando...
+                                                // con animación y todo".
+                                                keepLabel
+                                                onClick={() => buscarCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto)}
+                                                aria-label={`Buscar candidatos nuevos de ${RECURSOS_CATALOGO[recursoActivo].titulo}`}
+                                            >
+                                                {buscandoEsta ? 'Buscando…' : 'Buscar'}
+                                            </LqBtn>
+                                        );
+                                    })()}
                                 </IonListHeader>
+                                {/* El paso a paso de "Buscar" (arriba), bajo
+                                    la cabecera y no dentro de ella: mismo
+                                    lugar que ocupa en EnlacesProducto.jsx
+                                    para "Buscar más tiendas" — una nota
+                                    colgada de lo que la disparó, no un
+                                    elemento más de la cabecera. */}
+                                {!verEliminadosCatalogo && RECURSOS_CATALOGO[recursoActivo].tipoProducto && (
+                                    <EstadoBusquedaTiendas
+                                        sustantivo="candidato"
+                                        genero="m"
+                                        {...(busquedaTiendas.estadoDe(
+                                            claveCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto)) || {})}
+                                        onCerrar={() => busquedaTiendas.limpiar(
+                                            claveCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto))}
+                                    />
+                                )}
                                 {/* Junto al botón que lo abre, no al final del
                                     listado — reportado: "las otras secciones
                                     [a diferencia de Usuarios] abren hasta bien
@@ -1830,11 +2017,16 @@ const AdminResumenPage = () => {
                                     />
                                 )}
                                 {catalogoItems.length === 0 && (
-                                    <IonItem lines="none">
-                                        <IonNote>
-                                            {verEliminadosCatalogo ? 'No hay eliminados.' : 'Sin registros todavía.'}
-                                        </IonNote>
-                                    </IonItem>
+                                    <ListaVacia
+                                        icono={iconoRecurso(recursoActivo)}
+                                        detalle={verEliminadosCatalogo || !sePuedeCrear(catalogoRecurso)
+                                            ? null
+                                            : 'Con "Nuevo", o dejando que "Buscar candidatos" los encuentre en la web.'}
+                                    >
+                                        {verEliminadosCatalogo
+                                            ? 'Nada en la papelera.'
+                                            : `Todavía no hay ${RECURSOS_CATALOGO[recursoActivo].titulo.toLowerCase()}.`}
+                                    </ListaVacia>
                                 )}
                                 {catalogoItems.map((item, i) => (
                                     <Fragment key={item.id}>
@@ -1862,6 +2054,19 @@ const AdminResumenPage = () => {
                                             onClick={(e) => e.stopPropagation()}
                                             aria-label={`Seleccionar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
                                         />
+                                        {/* Círculo tintado con el icono del recurso
+                                            (bomba/panel/cultivo…) — el mismo primitivo
+                                            `.ident-ic` que ya usan otras listas. Da
+                                            "de qué es esta fila" de un vistazo sin
+                                            leer. Verde para lo agronómico, malva para
+                                            los parámetros, primario para el equipo. */}
+                                        <span
+                                            slot="start"
+                                            aria-hidden="true"
+                                            className={`ident-ic${esAgronomico ? ' ident-ic--success' : esParametro ? ' ident-ic--secondary' : ''}`}
+                                        >
+                                            <IonIcon icon={iconoRecurso(recursoActivo)} />
+                                        </span>
                                         <IonLabel>
                                             <h3 style={{ fontWeight: 600 }}>
                                                 {RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}
@@ -1876,6 +2081,22 @@ const AdminResumenPage = () => {
                                             ) : (
                                                 <ResumenPrecios item={item} />
                                             )}
+                                            {/* Estado de un vistazo, en chip tintado
+                                                (§13), no en texto de color. Solo el
+                                                equipo lo tiene; solo se pinta el más
+                                                relevante, no una fila de chips. */}
+                                            {!esAgronomico && !esParametro && !verEliminadosCatalogo && (() => {
+                                                if (item.descontinuado) {
+                                                    return <IonChip outline className="chip-tint chip-tint--warning"><IonLabel>Descontinuada</IonLabel></IonChip>;
+                                                }
+                                                if (item.riesgo_stock) {
+                                                    return <IonChip outline className="chip-tint chip-tint--warning"><IonLabel>Puede agotarse</IonLabel></IonChip>;
+                                                }
+                                                if ((item.enlaces?.length ?? 0) === 0) {
+                                                    return <IonChip outline className="chip-tint"><IonLabel>Sin tienda</IonLabel></IonChip>;
+                                                }
+                                                return null;
+                                            })()}
                                             {/* Solo donde "activo" EXISTE de verdad
                                                 (cultivo/método de riego, ver
                                                 sePuedeDesactivar) — `esAgronomico` y
@@ -1927,6 +2148,36 @@ const AdminResumenPage = () => {
                                             </IonButton>
                                         ) : (
                                             <>
+                                                {/* Contador DISTINTO de "Tiendas (N)" —
+                                                    ese es cuántas ya están aprobadas, este
+                                                    es cuántas encontró "Buscar más
+                                                    tiendas" y todavía nadie decidió.
+                                                    Reportado tal cual: "aunque salieron
+                                                    resultados no se actualizó el número
+                                                    de tienda" — no tenía por qué: lo que
+                                                    faltaba era ESTE chip, aparte, no que
+                                                    el otro cambiara solo. Va ANTES del de
+                                                    "Tiendas" (lo empuja) para que sea lo
+                                                    primero que se note en la fila — es la
+                                                    fila que necesita una decisión. Mismo
+                                                    destino: al tocarlo se abre la misma
+                                                    sección, que es donde ya vive "Por
+                                                    revisar" (EnlacesProducto.jsx). */}
+                                                {item.candidatos_pendientes > 0 && (
+                                                    <IonChip
+                                                        slot="end"
+                                                        button
+                                                        outline
+                                                        className="chip-tint chip-tint--warning"
+                                                        onClick={(e) => { e.stopPropagation(); alternarEnlaces(item.id); }}
+                                                        aria-label={`${item.candidatos_pendientes} tienda${item.candidatos_pendientes === 1 ? '' : 's'} nueva${item.candidatos_pendientes === 1 ? '' : 's'} por aprobar, de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
+                                                    >
+                                                        <IonIcon icon={eyeOutline} aria-hidden="true" />
+                                                        <IonLabel>
+                                                            {item.candidatos_pendientes} por aprobar
+                                                        </IonLabel>
+                                                    </IonChip>
+                                                )}
                                                 <IonButton
                                                     slot="end"
                                                     fill="clear"
@@ -1941,19 +2192,28 @@ const AdminResumenPage = () => {
                                                         hacerlo. */}
                                                     Tiendas ({item.enlaces?.length ?? 0})
                                                 </IonButton>
-                                                <IonButton
+                                                {/* Con `keepLabel`: sin él, LqBtn deja SOLO
+                                                    el ícono vuelto spinner (§6), y en esta fila
+                                                    —junto a "Tiendas (N)" y demás texto— ese
+                                                    ícono suelto se leía como que el botón
+                                                    había desaparecido, aunque el detalle ya
+                                                    esté contado abajo en EstadoBusquedaTiendas.
+                                                    Reportado con captura: "lo óptimo sería que
+                                                    diga Buscando... con animación y todo". */}
+                                                <LqBtn
                                                     slot="end"
                                                     fill="clear"
-                                                    disabled={buscandoTiendasProducto.has(item.id) || !item.modelo}
+                                                    icon={searchOutline}
+                                                    loading={busquedaTiendas.buscando(claveTiendas(recursoActivo, item.id))}
+                                                    keepLabel
+                                                    disabled={!item.modelo}
                                                     onClick={(e) => {
                                                         e.stopPropagation();
                                                         buscarMasTiendasDeProducto(recursoActivo, item);
                                                     }}
                                                     aria-label={`Buscar más tiendas de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
-                                                >
-                                                    <IonIcon slot="start" icon={searchOutline} />
-                                                    {buscandoTiendasProducto.has(item.id) ? 'Buscando…' : 'Buscar más tiendas'}
-                                                </IonButton>
+                                                    label={busquedaTiendas.buscando(claveTiendas(recursoActivo, item.id)) ? 'Buscando…' : 'Buscar más tiendas'}
+                                                />
                                                 <IonButton
                                                     slot="end"
                                                     fill="clear"
@@ -1966,6 +2226,18 @@ const AdminResumenPage = () => {
                                             </>
                                         )}
                                     </IonItem>
+
+                                    {/* Por dónde va la búsqueda, y qué salió.
+                                        Bajo SU fila y no en un toast: el paso
+                                        a paso dura los segundos que dura la
+                                        búsqueda, y el porqué de un cero es
+                                        demasiado para un aviso que se
+                                        desvanece. Ver EstadoBusquedaTiendas. */}
+                                    <EstadoBusquedaTiendas
+                                        {...(busquedaTiendas.estadoDe(
+                                            claveTiendas(recursoActivo, item.id)) || {})}
+                                        onCerrar={() => busquedaTiendas.limpiar(claveTiendas(recursoActivo, item.id))}
+                                    />
 
                                     {/* Tiendas donde comprarlo — se despliegan bajo
                                         su fila, sin tapar la lista (mismo criterio
@@ -1980,13 +2252,13 @@ const AdminResumenPage = () => {
                                         edición de abajo tampoco va envuelto, por
                                         lo mismo. */}
                                     {!verEliminadosCatalogo && enlacesAbiertos.has(item.id) && (
-                                        <div className="catalogo-enlaces-fila">
+                                        <FilaDesplegable titulo="Tiendas" onCerrar={() => alternarEnlaces(item.id)}>
                                             <EnlacesProducto
                                                 recurso={recursoActivo}
                                                 producto={item}
                                                 onCambio={cargarCatalogo}
                                             />
-                                        </div>
+                                        </FilaDesplegable>
                                     )}
 
                                     {/* Panel de EDICIÓN, bajo su propia fila. Ver

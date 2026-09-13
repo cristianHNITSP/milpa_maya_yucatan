@@ -164,6 +164,20 @@ class Usuario(db.Model):
     adjudicado_en = db.Column(db.DateTime(timezone=True), nullable=True)
     idioma = db.Column(db.String(10), nullable=False, default="es-MX")
     zona_horaria = db.Column(db.String(50), nullable=False, default="America/Merida")
+    # Preferencia para el checkbox "Incluir el detalle del cálculo" del
+    # modal de la parcela (MecateDetalleModal.jsx) — si el documento que
+    # se genera al guardar una propuesta lleva el anexo con cada fórmula
+    # (tipo "tecnico" en reportes.reporte) o no (tipo "propuesta", el
+    # default). Vive en la BASE, no en el navegador: es del USUARIO, no
+    # del dispositivo — se pidió explícito que sea persistente entre
+    # proyectos futuros, no una casilla que se olvida al cambiar de
+    # equipo. Antes de esto era un `useState(false)` suelto en
+    # MiResumenPage.jsx, sin guardarse en ningún lado y en el lugar
+    # equivocado (esa pantalla es para REGENERAR el documento de un
+    # proyecto ya guardado, no para elegir el tipo al guardar por
+    # primera vez).
+    incluir_detalle_calculo = db.Column(
+        db.Boolean, nullable=False, default=False, server_default=db.text("false"))
     activo = db.Column(db.Boolean, nullable=False, default=True)
     bloqueado_hasta = db.Column(db.DateTime(timezone=True), nullable=True)
     intentos_fallidos = db.Column(db.SmallInteger, nullable=False, default=0, server_default="0")
@@ -246,6 +260,7 @@ class Usuario(db.Model):
             "avatar_url": self.avatar_url,
             "idioma": self.idioma,
             "zona_horaria": self.zona_horaria,
+            "incluir_detalle_calculo": self.incluir_detalle_calculo,
             "rol": rol_info["rol"],
             "nivel": rol_info["nivel"],
             "activo": self.activo,

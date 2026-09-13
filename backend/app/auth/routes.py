@@ -222,6 +222,10 @@ def register():
     response = jsonify({"user": usuario.to_dict(), "message": "Registro exitoso"})
     set_access_cookies(response, tokens["access_token"])
     set_refresh_cookies(response, tokens["refresh_token"])
+    if invitado is not None:
+        # Ya es cuenta: la cookie con la que se resumía el invitado no debe
+        # sobrevivir (aparato compartido).
+        response.delete_cookie(NOMBRE_COOKIE_RESUME, path="/api/auth")
     return response, 201
 
 
@@ -434,14 +438,25 @@ def refresh():
     sid_previo = get_jwt().get("sid")
     sesion = db.session.get(Sesion, sid_previo) if sid_previo else None
 
-    # Misma duración que el login original guardó (`Sesion.recordar`) — sin
-    # esto, la PRIMERA renovación ya perdía el "no mantener sesión iniciada"
-    # y volvía a los 90 días de siempre (ver el comentario grande de
-    # `Sesion.recordar`, auth/models.py).
-    recordar = sesion.recordar if sesion else True
-    duracion_refresh = (
-        current_app.config["JWT_REFRESH_TOKEN_EXPIRES"] if recordar else timedelta(days=1)
-    )
+    # El invitado NO hereda los 90 días: su ventana es de 5 h y se desliza
+    # con cada refresco igual que la de una cuenta, pero corta. Sin esto, el
+    # primer `/refresh` de un invitado lo dejaría 90 días dentro (recordar
+    # arranca en True cuando no hay `Sesion`, y el invitado no tiene fila).
+    es_invitado = get_jwt().get("rol") == "invitado" or usuario.es_invitado
+    if es_invitado:
+        recordar = False
+        duracion_refresh = timedelta(hours=HORAS_SESION_INVITADO)
+        duracion_access = timedelta(hours=HORAS_SESION_INVITADO)
+    else:
+        # Misma duración que el login original guardó (`Sesion.recordar`) — sin
+        # esto, la PRIMERA renovación ya perdía el "no mantener sesión iniciada"
+        # y volvía a los 90 días de siempre (ver el comentario grande de
+        # `Sesion.recordar`, auth/models.py).
+        recordar = sesion.recordar if sesion else True
+        duracion_refresh = (
+            current_app.config["JWT_REFRESH_TOKEN_EXPIRES"] if recordar else timedelta(days=1)
+        )
+        duracion_access = None
 
     # Re-emite access token con claims de rol actualizados
     from flask_jwt_extended import decode_token
@@ -449,6 +464,7 @@ def refresh():
         usuario.id,
         additional_claims={"sid": sid_previo} if sid_previo else None,
         refresh_expires_delta=duracion_refresh,
+        access_expires_delta=duracion_access,
     )
     access_csrf = decode_token(tokens["access_token"]).get("csrf")
 
@@ -496,6 +512,8 @@ def refresh():
         response, tokens["refresh_token"],
         max_age=int(duracion_refresh.total_seconds()) if recordar else None,
     )
+    if es_invitado:
+        _emitir_cookie_resume(response, usuario.id)  # ventana de resumen deslizante
     return response, 200
 
 # ─────────────────────────────────────────────────────────────
@@ -552,6 +570,9 @@ def logout():
 
     response = jsonify({"message": "Sesión cerrada exitosamente"})
     unset_jwt_cookies(response)
+    # Salir de verdad: que no quede la cookie con la que se resumiría el
+    # invitado — importa en un aparato compartido.
+    response.delete_cookie(NOMBRE_COOKIE_RESUME, path="/api/auth")
     return response, 200
 
 
@@ -683,6 +704,8 @@ def actualizar_perfil():
             usuario.municipio_id = municipio.id if municipio else usuario.municipio_id
         else:
             usuario.municipio_id = None
+    if "incluir_detalle_calculo" in data:
+        usuario.incluir_detalle_calculo = bool(data["incluir_detalle_calculo"])
 
     db.session.commit()
     return jsonify({"user": usuario.to_dict()}), 200
@@ -1046,6 +1069,13 @@ def listar_usuarios_admin():
           schema:
             type: string
           required: false
+        - in: query
+          name: tipo
+          schema:
+            type: string
+            enum: [registrados, invitados, todos]
+            default: registrados
+          required: false
       responses:
         '200':
           description: OK
@@ -1059,6 +1089,25 @@ def listar_usuarios_admin():
         query = Usuario.query.filter(Usuario.deleted_at.isnot(None))
     else:
         query = Usuario.query.filter(Usuario.deleted_at.is_(None))
+
+    # `?tipo=` decide entre cuentas registradas e invitados — DEFAULT
+    # 'registrados'. Antes este endpoint no distinguía y el padrón de
+    # usuarios se llenaba de sesiones de invitado (medido: 31 de 50 filas,
+    # el 62 % de la lista): alguien que dimensionó sin cuenta y cuya sesión
+    # no ha caducado todavía (`DIAS_INVITADO`, ver sesion_invitado() más
+    # abajo) se veía mezclado con las cuentas de verdad, ahogándolas.
+    #
+    # Mismo criterio que los KPIs del panel (`app/panel/routes.py`), que ya
+    # excluyen `es_invitado` de "usuarios" por la misma razón — este
+    # endpoint es el que faltaba alinear. 'invitados' y 'todos' quedan
+    # disponibles para quien de verdad necesite verlos (dar seguimiento a
+    # una sesión, o auditar cuántas hay).
+    tipo = request.args.get("tipo", "registrados").strip().lower()
+    if tipo == "invitados":
+        query = query.filter(Usuario.es_invitado.is_(True))
+    elif tipo != "todos":
+        query = query.filter(Usuario.es_invitado.is_(False))
+
     rol_filtro = request.args.get("rol", "").strip().lower()
 
     # Los dos filtros de abajo entran en la CONSULTA, no en la lista ya
@@ -1601,12 +1650,94 @@ def togglear_activo_admin(usuario_id: int):
 # POST /api/auth/invitado — dimensionar sin cuenta
 # ─────────────────────────────────────────────────────────────
 
-# Cuánto vive el trabajo de alguien que no se registró. Suficiente para
-# cerrar el trámite con calma (traza la parcela, la enseña en casa, vuelve
-# al día siguiente a descargar la propuesta) y no tanto como para que la
-# tabla se llene de gente que probó una vez. Al registrarse deja de contar:
-# la fila se convierte en la cuenta y `invitado_expira_en` se apaga.
+# Cuánto vive el TRABAJO de alguien que no se registró — la fila y sus
+# parcelas. Suficiente para cerrar el trámite con calma (traza la parcela,
+# la enseña en casa, vuelve al día siguiente a descargar la propuesta) y no
+# tanto como para que la tabla se llene de gente que probó una vez. Al
+# registrarse deja de contar: la fila se convierte en la cuenta y
+# `invitado_expira_en` se apaga.
 DIAS_INVITADO = 30
+
+# ── Dos relojes para el invitado, no uno ────────────────────────────────
+#
+# `DIAS_INVITADO` (arriba) es RETENCIÓN: cuántos días se conserva lo que
+# dimensionó para que pueda volver y adjudicárselo al registrarse.
+#
+# `HORAS_SESION_INVITADO` es la SESIÓN abierta: cuántas horas puede el
+# navegador actuar como ese invitado sin volver a establecerse. Corta (5 h)
+# a propósito — un aparato de campo compartido no debe quedar dentro de la
+# sesión de un desconocido durante días. Pasadas las 5 h de inactividad,
+# los tokens de acceso/refresco mueren y hay que RESUMIR (ver
+# `/invitado/resume`): eso reengancha LA MISMA fila —no crea un invitado
+# nuevo ni pierde el trazo— mientras la cookie de resumen siga viva y la
+# fila no se haya adjudicado ni caducado.
+HORAS_SESION_INVITADO = 5
+
+# Cookie HttpOnly de larga vida (misma ventana que la retención) que guarda
+# un token firmado con el que `/invitado/resume` vuelve a abrir la sesión
+# de ESTE invitado. Es lo único que sobrevive a que expiren los tokens de
+# 5 h. Se borra al salir del modo invitado y al registrarse.
+NOMBRE_COOKIE_RESUME = "invitado_resume"
+
+
+def _emitir_cookie_resume(response, usuario_id: int) -> None:
+    """Pone (o renueva) la cookie de resumen del invitado en `response`."""
+    from flask_jwt_extended import create_access_token
+
+    token = create_access_token(
+        identity=str(usuario_id),
+        additional_claims={"proposito": "invitado_resume"},
+        expires_delta=timedelta(days=DIAS_INVITADO),
+    )
+    response.set_cookie(
+        NOMBRE_COOKIE_RESUME,
+        token,
+        max_age=int(timedelta(days=DIAS_INVITADO).total_seconds()),
+        httponly=True,
+        secure=current_app.config.get("JWT_COOKIE_SECURE", False),
+        samesite=current_app.config.get("JWT_COOKIE_SAMESITE", "Lax"),
+        path="/api/auth",
+    )
+
+
+def _usuario_de_cookie_resume():
+    """El invitado que la cookie de resumen identifica, si sigue siendo
+    resumible: existe, es invitado, activo, sin adjudicar y sin caducar.
+    `None` en cualquier otro caso (sin cookie, token roto/vencido, fila que
+    ya no aplica). Nunca levanta."""
+    from flask_jwt_extended import decode_token
+
+    crudo = request.cookies.get(NOMBRE_COOKIE_RESUME)
+    if not crudo:
+        return None
+    try:
+        claims = decode_token(crudo)
+    except Exception:  # noqa: BLE001 — cookie ilegible/vencida: no resume, sin ruido
+        return None
+    if claims.get("proposito") != "invitado_resume":
+        return None
+    usuario = db.session.get(Usuario, int(claims.get("sub", 0)))
+    ahora = datetime.now(timezone.utc)
+    if (
+        usuario is None
+        or not usuario.es_invitado
+        or not usuario.activo
+        or usuario.adjudicado_en is not None
+        or usuario.invitado_expira_en is None
+        or usuario.invitado_expira_en <= ahora
+    ):
+        return None
+    return usuario
+
+
+def _tokens_invitado(usuario_id: int) -> dict:
+    """Access + refresh de invitado, ambos acotados a `HORAS_SESION_INVITADO`."""
+    ventana = timedelta(hours=HORAS_SESION_INVITADO)
+    return generate_tokens(
+        usuario_id,
+        refresh_expires_delta=ventana,
+        access_expires_delta=ventana,
+    )
 
 
 @auth_bp.post("/invitado")
@@ -1673,7 +1804,11 @@ def sesion_invitado():
     )
     db.session.commit()
 
-    tokens = generate_tokens(usuario.id)
+    # Sesión de 5 h (ver HORAS_SESION_INVITADO). Sin `Sesion` en la tabla: un
+    # invitado es efímero y se pueden crear en ráfaga (AuthContext.jsx lo
+    # documenta), llenar `sesion` de filas de un solo uso no aporta nada. La
+    # cookie de resumen es lo que deja volver a la MISMA fila tras las 5 h.
+    tokens = _tokens_invitado(usuario.id)
     response = jsonify({
         "user": usuario.to_dict(),
         "invitado": True,
@@ -1682,7 +1817,41 @@ def sesion_invitado():
     })
     set_access_cookies(response, tokens["access_token"])
     set_refresh_cookies(response, tokens["refresh_token"])
+    _emitir_cookie_resume(response, usuario.id)
     return response, 201
+
+
+@auth_bp.post("/invitado/resume")
+def resumir_invitado():
+    """Reabre la sesión de 5 h de un invitado que ya existe, a partir de la
+    cookie de resumen (ver NOMBRE_COOKIE_RESUME). Reengancha LA MISMA fila:
+    no crea un invitado nuevo y no toca su trazo. 401 si la cookie no vale o
+    la fila ya no es resumible (adjudicada, caducada, desactivada) — ahí el
+    cliente pide un invitado nuevo (`POST /invitado`)."""
+    usuario = _usuario_de_cookie_resume()
+    if usuario is None:
+        return jsonify({"error": "No hay sesión de invitado que reanudar"}), 401
+
+    log_accion(
+        accion="SESION_INVITADO_RESUME",
+        tabla_afectada="auth.usuario",
+        registro_id=usuario.id,
+        usuario_id=usuario.id,
+        datos_despues={"expira_en": usuario.invitado_expira_en.isoformat()},
+    )
+    db.session.commit()
+
+    tokens = _tokens_invitado(usuario.id)
+    response = jsonify({
+        "user": usuario.to_dict(),
+        "invitado": True,
+        "expira_en": usuario.invitado_expira_en.isoformat(),
+        "message": "Sesión de invitado reanudada.",
+    })
+    set_access_cookies(response, tokens["access_token"])
+    set_refresh_cookies(response, tokens["refresh_token"])
+    _emitir_cookie_resume(response, usuario.id)  # ventana deslizante
+    return response, 200
 
 
 def _invitado_de_la_peticion():
@@ -1704,13 +1873,17 @@ def _invitado_de_la_peticion():
         verify_jwt_in_request(optional=True)
         claims = get_jwt()
     except Exception:  # noqa: BLE001 — un token roto no bloquea un registro
-        return None
-    if not claims or claims.get("rol") != "invitado":
-        return None
+        claims = None
 
-    usuario = db.session.get(Usuario, int(claims.get("sub")))
-    # `es_invitado` y no solo el claim: el token pudo emitirse antes de que
-    # la fila se adjudicara, y adjudicar dos veces pisaría una cuenta real.
-    if usuario is None or not usuario.es_invitado:
-        return None
-    return usuario
+    if claims and claims.get("rol") == "invitado":
+        usuario = db.session.get(Usuario, int(claims.get("sub")))
+        # `es_invitado` y no solo el claim: el token pudo emitirse antes de
+        # que la fila se adjudicara, y adjudicar dos veces pisaría una
+        # cuenta real.
+        if usuario is not None and usuario.es_invitado:
+            return usuario
+
+    # Sin token de invitado vivo (p. ej. se registra >5 h después, ya
+    # vencido) todavía puede venir la cookie de resumen: es la MISMA fila,
+    # y perderla aquí sería perder el trazo justo al crear la cuenta.
+    return _usuario_de_cookie_resume()

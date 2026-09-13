@@ -250,8 +250,21 @@ def listar_separaciones_preset():
           description: OK
     """
     from app.parcelas.models import SeparacionCintaPreset
-    filas = (SeparacionCintaPreset.query.filter_by(activo=True)
-             .order_by(SeparacionCintaPreset.orden).all())
+
+    consulta = SeparacionCintaPreset.query.filter_by(activo=True)
+
+    # `?eje=entre_cintas|entre_goteros`. SIN filtro devuelve todo, para no
+    # romper a quien ya llamaba antes de que el eje existiera; quien pinta
+    # una pregunta concreta pide el suyo, o enseñaría las dos listas
+    # revueltas y con órdenes de magnitud distintos.
+    eje = request.args.get("eje")
+    if eje:
+        if eje not in ("entre_cintas", "entre_goteros"):
+            return jsonify({
+                "error": "eje debe ser 'entre_cintas' o 'entre_goteros'"}), 400
+        consulta = consulta.filter_by(eje=eje)
+
+    filas = consulta.order_by(SeparacionCintaPreset.orden).all()
     return jsonify({"separaciones": [s.to_dict() for s in filas]}), 200
 
 
