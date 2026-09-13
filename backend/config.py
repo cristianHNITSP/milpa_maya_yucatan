@@ -77,10 +77,11 @@ class BaseConfig:
         "DENUE_API_URL",
         "https://www.inegi.org.mx/app/api/denue/v1/consulta/buscar/todos",
     )
-    NASA_POWER_URL = os.getenv(
-        "NASA_POWER_URL",
-        "https://power.larc.nasa.gov/api/temporal/climatology/point",
-    )
+    # Solo el HOST. Las rutas de los endpoints y la lista de parámetros son
+    # constantes de `app/services/weather.py`: forman parte de la fórmula,
+    # no del despliegue. Un `.env` con la lista vieja hacía que un
+    # parámetro nuevo no llegara nunca y se leyera como 0.0 en silencio.
+    NASA_POWER_HOST = os.getenv("NASA_POWER_HOST", "https://power.larc.nasa.gov")
     # Geolocalización por IP para el registro de sesiones. Servicio gratuito y
     # sin clave; se puede desactivar dejándolo vacío.
     GEOIP_API_URL = os.getenv("GEOIP_API_URL", "http://ip-api.com/json")
