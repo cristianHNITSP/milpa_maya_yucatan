@@ -696,13 +696,17 @@ def seed():
 
     print(f"[6] Pozos: {pozos_created} | Mediciones: {mediciones_created}")
 
-    # ── 7.5 Limpieza del catálogo ───────────────────────────────
-    # Borramos equipos previos para asegurar que el catálogo sea el real
-    print("[7.5] Limpiando catálogo previo...")
-    Bomba.query.delete()
-    PanelSolar.query.delete()
-    Controlador.query.delete()
-    db.session.commit()
+    # ── 7.5 (retirado) La "limpieza del catálogo" ───────────────
+    # Aquí había `Bomba.query.delete()` / `PanelSolar.query.delete()` /
+    # `Controlador.query.delete()` "para asegurar que el catálogo sea el
+    # real". Lo que aseguraba era perderlo: el 2026-09-16 una corrida del
+    # seed en desarrollo borró todo lo que las migraciones de datos, el
+    # scraper y las aprobaciones a mano habían puesto encima (fichas,
+    # medidas, enlaces a distribuidores, precios verificados) y lo dejó en
+    # la línea base de agosto. Y con la misma facilidad habría vaciado el
+    # catálogo de producción. El seed SIEMBRA lo que falta; no borra nada.
+    # Para volver a poner lo que las migraciones de datos escribieron:
+    # scripts/reaplicar_datos_catalogo.py.
 
     # ── 7. DatoReferenciaMensual (Valladolid) ────────────────────
     valladolid = Municipio.query.filter(
@@ -725,12 +729,6 @@ def seed():
         ref_created += 1
     print(f"[7] DatoReferenciaMensual (Valladolid): {ref_created} meses")
 
-    # ── 7.5 Limpieza del catálogo ───────────────────────────────
-    print("[7.5] Limpiando catálogo previo...")
-    Bomba.query.delete()
-    PanelSolar.query.delete()
-    Controlador.query.delete()
-    db.session.commit()
 
     # ── 8. Controladores ─────────────────────────────────────────
     ctrl_id_map: dict[str, int] = {}  # clave_ref → id
@@ -766,6 +764,11 @@ def seed():
          protec, obs, precio, tipo_bomba, profundidad_max_m,
          proveedor, proveedor_telefono, proveedor_url, riesgo_stock) = row
 
+        # Alta solo si FALTA (por marca + modelo), igual que controladores y
+        # paneles: sin la limpieza de arriba, volver a sembrar sobre un
+        # catálogo vivo no puede duplicar ni pisar nada.
+        if Bomba.query.filter_by(marca=marca, modelo=modelo).first():
+            continue
         obj = Bomba(
             clave=clave, marca=marca, modelo=modelo,
             alimentacion=alim, tipo_motor=tipo_motor,
@@ -781,7 +784,7 @@ def seed():
         )
         db.session.add(obj)
         bombas_created += 1
-    print(f"[9] Bombas: {bombas_created} creadas")
+    print(f"[9] Bombas: {bombas_created} creadas, {len(BOMBAS)-bombas_created} ya existían")
 
     # ── 10. Paneles solares ──────────────────────────────────────
     paneles_created = 0

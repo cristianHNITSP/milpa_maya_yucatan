@@ -33,7 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import create_app, db  # noqa: E402
-from app.catalogo.models import PanelSolar, Tuberia, guardar_version  # noqa: E402
+from app.catalogo.models import Controlador, PanelSolar, Tuberia, guardar_version  # noqa: E402
 
 
 # ─────────────────────────────────────────────────────────────
@@ -139,6 +139,24 @@ EMISORES = [
 ]
 
 
+# ── Controladores con ficha del distribuidor ────────────────────────────
+#
+# El INVT BPD 1500W lo puso la migración b03e7a91d5c8 renombrando la fila
+# genérica 'VFD solar 220V trifásico' y dejando su ficha en `specs_fuente`.
+# Desde que el seed ya lo siembra con su nombre real, esa migración no
+# encuentra la fila genérica y la ficha se queda en blanco en una base
+# nueva. Aquí, por marca+modelo, que es donde debe vivir.
+CONTROLADORES = [
+    {
+        "marca": "INVT", "modelo": "BPD 1500W",
+        "tipo": "vfd", "voltaje_salida_v": "220", "potencia_max_w": 1500,
+        "ficha_tecnica_url": "https://enertik.com/mx/tienda/bombeo-solar/vfd-solares/inversor-de-bombeo-solar-invt-linea-bpd-1500w/",
+        "specs_fuente": "Ficha Enertik del INVT BPD 1500W (2026-08-27): línea BPD en 750 W y 1500 W, "
+                        "mono y trifásico 220 VCA.",
+    },
+]
+
+
 def _upsert(Modelo, tipo_producto: str, datos: dict, dry_run: bool) -> tuple[str, list[str]]:
     """Alta o actualización por (marca, modelo).
 
@@ -209,6 +227,19 @@ def main():
             iguales += accion == "sin cambios"
             detalle = f" ({', '.join(cambios)})" if cambios else ""
             print(f"  [{accion:11}] {datos['marca']} {datos['modelo']} — {datos['potencia_w']}W{detalle}")
+        c_upd = c_igual = c_falta = 0
+        for datos in CONTROLADORES:
+            existente = Controlador.query.filter_by(marca=datos["marca"], modelo=datos["modelo"]).first()
+            if not existente:
+                c_falta += 1
+                print(f"  [no está    ] {datos['marca']} {datos['modelo']} — se salta")
+                continue
+            accion, cambios = _upsert(Controlador, "controlador", dict(datos), args.dry_run)
+            c_upd += accion == "update"; c_igual += accion == "sin cambios"
+            detalle = f" ({', '.join(cambios)})" if cambios else ""
+            print(f"  [{accion:11}] {datos['marca']} {datos['modelo']}{detalle}")
+        print(f"Controladores: {c_upd} actualizados, {c_igual} al día, {c_falta} no están")
+
         e_alta = e_upd = e_igual = e_falta = 0
         for datos in EMISORES:
             # Los emisores se casan por el MODELO que YA está en la base (el

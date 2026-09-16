@@ -36,7 +36,19 @@ NO_VIAJAN = {"id", "created_at", "updated_at", "deleted_at", "visitas_agotado", 
 
 
 def _clave(modelo, fila):
+    """La identidad de un producto: `clave` cuando la tabla la tiene (bomba:
+    'MARCA | MODELO' de siembra, única y estable aunque el modelo se
+    reescriba a mano), el modelo en la tubería (único), y marca+modelo en
+    el resto."""
+    if hasattr(fila, "clave") and getattr(fila, "clave", None):
+        return ("clave", fila.clave)
     return (fila.modelo,) if modelo is Tuberia else (fila.marca, fila.modelo)
+
+
+def _clave_de_dict(modelo, fila):
+    if fila.get("clave"):
+        return ("clave", fila["clave"])
+    return (fila["modelo"],) if modelo is Tuberia else (fila.get("marca"), fila["modelo"])
 
 
 def _columnas(modelo):
@@ -69,7 +81,7 @@ def importar(dry_run: bool):
             altas = complementados = iguales = 0
             existentes = {_clave(modelo, f): f for f in modelo.query.all()}
             for fila in datos.get(nombre, []):
-                clave = (fila["modelo"],) if modelo is Tuberia else (fila.get("marca"), fila["modelo"])
+                clave = _clave_de_dict(modelo, fila)
                 obj = existentes.get(clave)
                 if obj is None:
                     if not dry_run:
