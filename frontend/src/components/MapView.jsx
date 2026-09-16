@@ -73,6 +73,7 @@ import { isMobile, isPlatform } from '../utils/platform';
 import { perf, perfEvento, iniciarPulso, PERF_ACTIVO, formatoBytes } from '../utils/perfLog';
 import { mapaVivo } from '../utils/mapaVivo';
 import { acomodarCapas } from '../utils/ordenCapas';
+import { consultarPermiso, ESTADO as ESTADO_UBICACION } from '../utils/permisoUbicacion';
 import { seguirCargaDelMapa, marcarCarga, PRIORIDAD } from '../utils/cargaMapa';
 import { estadoDelPool, resumenMemoriaWorkers } from '../utils/arbolesWorkerPool';
 import { estadoCachePersistente } from '../utils/arbolesCachePersistente';
@@ -3025,7 +3026,7 @@ const MapView = ({
             // `trackUserLocation` deja el punto vivo mientras se camina, que
             // es como se marca una parcela: andando por el lindero.
             if (juegoCompleto) {
-            map.addControl(new maplibregl.GeolocateControl({
+            const geolocalizar = new maplibregl.GeolocateControl({
                 positionOptions: {
                     // Sin precisión alta, igual que en utils/permisoUbicacion.js
                     // y por lo mismo: un escritorio no tiene GPS y pedirla lo
@@ -3037,7 +3038,35 @@ const MapView = ({
                 trackUserLocation: true,
                 showUserLocation: true,
                 showAccuracyCircle: true,
-            }), 'bottom-right');
+            });
+            map.addControl(geolocalizar, 'bottom-right');
+            // ── Deshabilitado DE ENTRADA si la ubicación está denegada ──
+            //
+            // Reportado: "sale accesible, lo presiono y se deshabilita
+            // porque en mi dispositivo no tengo permitido usar ubicación;
+            // la app ya debe detectar esos permisos y deshabilitarse sola".
+            // MapLibre solo se entera al fallar el primer intento. Con la
+            // Permissions API (la misma que usa `consultarPermiso`, sin
+            // abrir ningún diálogo) se sabe antes de pintar el botón — y
+            // se sigue el cambio, por si el usuario lo concede después
+            // desde los ajustes del navegador.
+            const reflejarPermiso = (estado) => {
+                const btn = geolocalizar._geolocateButton;
+                if (!btn) return;
+                const denegado = estado === ESTADO_UBICACION.DENEGADO || estado === ESTADO_UBICACION.NO_DISPONIBLE;
+                btn.disabled = denegado;
+                btn.setAttribute('aria-disabled', String(denegado));
+                btn.title = denegado
+                    ? 'Ubicación no permitida en este dispositivo'
+                    : 'Encontrar mi ubicación';
+                btn.setAttribute('aria-label', btn.title);
+            };
+            consultarPermiso().then(reflejarPermiso).catch(() => {});
+            if (navigator.permissions?.query) {
+                navigator.permissions.query({ name: 'geolocation' })
+                    .then((p) => { p.onchange = () => consultarPermiso().then(reflejarPermiso); })
+                    .catch(() => {});
+            }
             // Se agrega AL FINAL a propósito: MapLibre apila cada control
             // nuevo ARRIBA de los anteriores en una esquina (por eso
             // `ctrlDosel`, aunque se agrega después de NavigationControl,

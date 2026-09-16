@@ -86,3 +86,16 @@ export function onCambioMapaAbierto(cb) {
     cb(mapaEstaAbierto());
     return () => oyentes.delete(cb);
 }
+
+/**
+ * DÓNDE debe salir un aviso de Sileo, decidido en el momento de CREARLO.
+ *
+ * No basta con cambiar la `position` del `<Toaster>`: Sileo guarda la
+ * posición dentro de cada toast al construirlo (`buildSileoItem`, con
+ * `store.position` como respaldo) y no la vuelve a mirar, así que un aviso
+ * creado un instante antes de que el mapa se registrara se quedaba arriba
+ * aunque el Toaster ya apuntara abajo. Reportado: "primero siempre se
+ * dispara uno arriba y luego de detectar que está en el mapa ya pasan
+ * abajo". Con esto cada aviso pregunta por el contexto al nacer.
+ */
+export const posicionAvisos = () => (mapaPrincipalAbierto() ? 'bottom-center' : 'top-center');

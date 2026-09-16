@@ -27,7 +27,8 @@ maplibregl.addProtocol('pmtiles', async (params, abortController) => {
         // de la capa — es el funcionamiento normal de un mapa que se
         // desplaza. Avisar de eso sería peor que el silencio que se quiere
         // arreglar: un aviso cada vez que alguien hace pan.
-        if (err?.name !== 'AbortError') avisarCapaCaida(params.url);
+        // Con el error: solo un 4xx declara la capa caída (ver `esFaltaDefinitiva`).
+        if (err?.name !== 'AbortError') avisarCapaCaida(params.url, err);
         throw err;
     }
 });

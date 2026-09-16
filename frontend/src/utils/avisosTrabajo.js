@@ -1,4 +1,5 @@
 import { sileo } from 'sileo';
+import { posicionAvisos } from './mapaAbierto';
 
 /**
  * Aviso de ESPERA ligado a quien lo usa (components/ui/AvisosTrabajo.jsx
@@ -25,7 +26,7 @@ export function crearAvisoDeEspera({ cargando, esperaMs = 1200 }) {
             if (temporizador || id) return;
             temporizador = setTimeout(() => {
                 temporizador = 0;
-                id = sileo.show({ type: 'loading', title: cargando, duration: null });
+                id = sileo.show({ type: 'loading', title: cargando, duration: null, position: posicionAvisos() });
             }, esperaMs);
         },
         terminar: quitar,

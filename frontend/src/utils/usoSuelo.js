@@ -100,10 +100,10 @@ export function registrarProtocoloUsoSuelo() {
                 return { data: await transparente() };
             }
 
-            const tile = await teselaUsoSuelo(z, x, y).catch(() => {
+            const tile = await teselaUsoSuelo(z, x, y).catch((err) => {
                 cuenta.falladas++;
                 traza['usosuelo fallos'] = true;
-                avisarCapaCaida('31_usosuelo.pmtiles');
+                avisarCapaCaida('31_usosuelo.pmtiles', err);
                 return null;
             });
             if (!tile) {
@@ -130,7 +130,7 @@ export function registrarProtocoloUsoSuelo() {
             // fallo de la capa.
             if (err?.name !== 'AbortError') {
                 traza['usosuelo fallos'] = true;
-                avisarCapaCaida('31_usosuelo.pmtiles');
+                avisarCapaCaida('31_usosuelo.pmtiles', err);
             } else traza['usosuelo canceladas'] = true;
             throw err;
         } finally {

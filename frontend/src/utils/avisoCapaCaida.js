@@ -13,34 +13,13 @@
 // esa única falla se viera. Este módulo no reintenta ni cambia esa lógica:
 // solo escucha el resultado y lo convierte en un aviso, una vez.
 import { avisoInfo } from './avisos';
+import { crearRegistroCapas, esFaltaDefinitiva } from './capasCaidas';
 
-const NOMBRES_CAPA = {
-    calles: 'Calles',
-    puentes3d: 'Puentes',
-    agua: 'Agua',
-    humedal: 'Humedales',
-    oceano: 'Mar abierto',
-    rotulos: 'Rótulos',
-    poi: 'Puntos de interés',
-    edificios: 'Edificios',
-    dosel: 'Vegetación',
-    usosuelo: 'Uso de suelo',
-    historicos: 'Zonas arqueológicas',
-    infraestructura: 'Infraestructura',
-};
+export { esFaltaDefinitiva };
 
-function nombreDeArchivo(url) {
-    const m = url.match(/([a-z0-9]+)\.pmtiles/i);
-    const clave = m?.[1]?.replace(/^\d+_/, '');
-    return NOMBRES_CAPA[clave] ?? 'una capa del mapa';
-}
-
-// Las capas de las que depende visualmente la base "Ciudad 3D" (ver los
-// `visibility: vis(BASE_LAYERS.CIUDAD3D)` en MapView.jsx) — si CUALQUIERA de
-// estas cayó, esa base entera queda incompleta, no solo un detalle suelto.
-const CAPAS_DE_CIUDAD3D = ['Calles', 'Agua', 'Humedales', 'Mar abierto', 'Rótulos', 'Puntos de interés', 'Edificios'];
-
-const avisadas = new Set();
+// La lógica (qué falta, qué solo parpadeó, qué tumba Ciudad 3D) vive en
+// utils/capasCaidas.js, puro y con su prueba. Aquí solo el aviso.
+const registro = crearRegistroCapas();
 const oyentes = new Set();
 
 /**
@@ -55,41 +34,38 @@ export function onCapaCaida(cb) {
 }
 
 /**
- * Llamar con la URL (o clave) del archivo que falló. Deduplica por nombre de
- * capa —siete archivos caídos a la vez son un solo problema para quien mira
- * la pantalla ("no cargó la Ciudad 3D"), no siete avisos apilados.
+ * Llamar con la URL (o clave) del archivo que falló y el ERROR: solo un 4xx
+ * cuenta como capa caída (ver `esFaltaDefinitiva`); lo demás se anota como
+ * transitorio y no avisa. Deduplica por nombre de capa —siete archivos
+ * caídos a la vez son un solo problema para quien mira la pantalla.
  */
-export function avisarCapaCaida(urlOClave) {
-    const nombre = nombreDeArchivo(urlOClave);
-    if (avisadas.has(nombre)) return;
-    avisadas.add(nombre);
+export function avisarCapaCaida(urlOClave, err = null) {
+    const nombre = registro.registrar(urlOClave, err);
+    if (!nombre) return;
     avisoInfo(`"${nombre}" no está disponible ahora mismo. El resto del mapa sigue funcionando.`);
     oyentes.forEach((cb) => cb(nombre));
 }
 
 /** Si esta capa concreta (ya con nombre traducido) falló en esta visita. */
-export function capaEstaCaida(nombre) {
-    return avisadas.has(nombre);
-}
+export const capaEstaCaida = (nombre) => registro.estaCaida(nombre);
 
 /**
- * Si la base "Ciudad 3D" tiene algún dato roto — para deshabilitar la
- * opción en vez de dejarla elegible y rota. Reportado: "invalida las
- * opciones que no pueden entrar, déjalas disabled [...] y que no se puedan
- * forzar mediante herramientas dev".
+ * Si a la base "Ciudad 3D" le falta lo ESENCIAL (edificios o calles) — para
+ * deshabilitar la opción en vez de dejarla elegible y rota. Reportado:
+ * "invalida las opciones que no pueden entrar, déjalas disabled [...] y que
+ * no se puedan forzar mediante herramientas dev".
  */
-export function ciudad3DEstaCaida() {
-    return CAPAS_DE_CIUDAD3D.some((n) => avisadas.has(n));
-}
+export const ciudad3DEstaCaida = () => registro.ciudad3DCaida();
 
 /** Si el dato de vegetación (dosel) falló — deshabilita los estilos que lo necesitan. */
-export function doselEstaCaido() {
-    return avisadas.has('Vegetación');
-}
+export const doselEstaCaido = () => registro.doselCaido();
+
+/** Cuántos fallos transitorios lleva cada capa en esta visita (para el pulso). */
+export const fallosTransitorios = () => registro.transitorios();
 
 // Se reinicia al entrar al mapa (MapPage.jsx): si el usuario sale y vuelve —o el
 // servidor se recupera entre una visita y otra— merece volver a intentarse
 // y, si vuelve a fallar, volver a avisarse.
 export function reiniciarAvisosCapaCaida() {
-    avisadas.clear();
+    registro.reiniciar();
 }

@@ -1,5 +1,6 @@
 import { createElement } from 'react';
 import { sileo } from 'sileo';
+import { posicionAvisos } from './mapaAbierto';
 
 /**
  * Avisos de resultado, en un solo sitio.
@@ -160,6 +161,8 @@ function mostrarAhora(opciones) {
         sileo.show({
             id,
             type: estado,
+            // La posición se fija AQUÍ, al crear: ver `posicionAvisos`.
+            position: posicionAvisos(),
             title: titulo,
             description: corto ? undefined : texto,
             duration: duracion,

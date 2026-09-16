@@ -27,7 +27,9 @@ const usoSuelo = leer('utils/usoSuelo.js');
 // La tabla de clases y el tinte viven en el módulo puro que usa el worker.
 const tintes = leer('utils/tintesRaster.js');
 const mapView = leer('components/MapView.jsx');
-const aviso = leer('utils/avisoCapaCaida.js');
+// NOMBRES_CAPA vive ahora en el módulo PURO (capasCaidas.js); avisoCapaCaida.js
+// es solo el envoltorio con el toast.
+const aviso = leer('utils/capasCaidas.js');
 const leyenda = leer('components/LeyendaVegetacion.jsx');
 const rutas = leer('../../backend/app/relieve/routes.py');
 
@@ -169,7 +171,7 @@ const rutas = leer('../../backend/app/relieve/routes.py');
         "falta la clave 'usosuelo' en NOMBRES_CAPA: el aviso diría 'una capa del mapa'");
     // Y la clave tiene que coincidir con lo que el módulo pasa, tras quitarle
     // el prefijo numérico como hace `nombreDeArchivo`.
-    const pasa = usoSuelo.match(/avisarCapaCaida\('([^']+)'\)/)[1];
+    const pasa = usoSuelo.match(/avisarCapaCaida\('([^']+)'/)[1];
     const clave = pasa.match(/([a-z0-9]+)\.pmtiles/i)[1].replace(/^\d+_/, '');
     assert(new RegExp(`${clave}: '`).test(aviso),
         `usoSuelo.js avisa con '${pasa}' → clave '${clave}', que no está en NOMBRES_CAPA`);

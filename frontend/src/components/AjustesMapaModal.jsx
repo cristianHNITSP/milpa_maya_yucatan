@@ -21,7 +21,7 @@ import {
     IonSegmentButton,
 } from '@ionic/react';
 import { leafOutline, layersOutline, optionsOutline, checkmarkOutline, rainyOutline } from 'ionicons/icons';
-import { ESTILOS_DOSEL, obtenerEstiloDosel, establecerEstiloDosel, onCambioEstiloDosel } from '../utils/doselEstilo';
+import { ESTILOS_DOSEL } from '../utils/doselEstilo';
 import {
     obtenerRasterCapa,
     establecerActivo as establecerRasterActivo,
@@ -69,12 +69,6 @@ const ETIQUETAS_MODO_LLUVIA = {
  * sigue fuera del flujo principal de Preferencias.
  */
 const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
-    // Se suscribe (no lee una sola vez): el mismo valor puede cambiar desde
-    // otra pestaña/ventana (localStorage compartido) y así el check no queda
-    // desactualizado.
-    const [estiloDosel, setEstiloDosel] = useState(obtenerEstiloDosel);
-    useEffect(() => onCambioEstiloDosel(setEstiloDosel), []);
-
     const [rasterCapa, setRasterCapa] = useState(obtenerRasterCapa);
     useEffect(() => onCambioRasterCapa(setRasterCapa), []);
 
@@ -232,26 +226,17 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                         </IonLabel>
                     </IonListHeader>
 
-                    {ESTILOS_DOSEL.map((e, i) => (
-                        <IonItem
-                            key={e.valor}
-                            button={!doselCaido}
-                            disabled={doselCaido}
-                            detail={false}
-                            lines={i === ESTILOS_DOSEL.length - 1 ? 'none' : 'full'}
-                            onClick={() => { if (!doselCaido) establecerEstiloDosel(e.valor); }}
-                        >
-                            <IonIcon
-                                slot="start"
-                                icon={leafOutline}
-                                color={estiloDosel === e.valor ? 'primary' : 'medium'}
-                                aria-hidden="true"
-                            />
+                    {/* Una sola presentación —árboles 3D— así que esto ya no
+                        es un selector: es la fila que dice qué hay y si el
+                        servidor lo tiene. Ver ESTILOS_DOSEL. */}
+                    {ESTILOS_DOSEL.map((e) => (
+                        <IonItem key={e.valor} lines="none" detail={false} disabled={doselCaido}>
+                            <IonIcon slot="start" icon={leafOutline} color={doselCaido ? 'medium' : 'primary'} aria-hidden="true" />
                             <IonLabel>
                                 {e.label}
                                 <IonNote className="prefs-hint">{e.detalle}</IonNote>
                             </IonLabel>
-                            {estiloDosel === e.valor && (
+                            {!doselCaido && (
                                 <IonIcon slot="end" icon={checkmarkOutline} color="primary" aria-hidden="true" />
                             )}
                         </IonItem>

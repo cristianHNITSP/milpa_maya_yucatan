@@ -52,3 +52,14 @@ assert.equal(vistos.length, antes, 'tras soltar no se recibe nada más');
 marcarMapaCerrado('map-page');
 
 console.log('mapa_abierto: OK — abajo solo con el mapa grande y nada encima');
+
+// ── La posición se decide al CREAR el aviso, según el contexto ────────
+import { posicionAvisos } from '../mapaAbierto.js';
+assert.equal(posicionAvisos(), 'top-center', 'sin mapa grande, arriba');
+marcarMapaAbierto('map-page');
+assert.equal(posicionAvisos(), 'bottom-center', 'con el mapa grande, abajo');
+marcarMapaAbierto('mecate-detalle');
+assert.equal(posicionAvisos(), 'top-center', 'con un modal encima, arriba');
+marcarMapaCerrado('mecate-detalle');
+marcarMapaCerrado('map-page');
+console.log('mapa_abierto: OK — y la posición del aviso se decide al nacer');

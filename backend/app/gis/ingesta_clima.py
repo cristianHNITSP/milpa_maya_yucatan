@@ -45,8 +45,10 @@ logger = logging.getLogger(__name__)
 ANIO_INICIO_SERIE = 2015
 ANIO_FIN_SERIE = 2024
 
-# Altitud supuesta. Medido: mover la altitud entre 0 y 100 m cambia la ET0
-# un 0.27 %, así que en la planicie de Yucatán no compensa el dato.
+# Altitud de RESPALDO. La que entra en la ecuación es la del DEM de ERA5
+# (`ClienteERA5.punto`, ver `calcular_climatologia` más abajo); esto solo se
+# usa si ese dato no llega. Medido: mover la altitud entre 0 y 100 m cambia
+# la ET0 un 0.27 %, así que no vale la pena fallar una ingesta por ella.
 ALTITUD_SUPUESTA_M = 10.0
 
 FUENTE_DIARIA = "daily"

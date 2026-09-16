@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import maplibregl from 'maplibre-gl';
 import { IonFab, IonFabButton, IonButton, IonIcon, useIonActionSheet, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
 import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline, moveOutline, syncOutline, chevronUpOutline, chevronDownOutline } from 'ionicons/icons';
@@ -207,10 +207,17 @@ const MapPage = () => {
     // verdad, no un montaje) nunca tuvo este problema.
     useIonViewWillEnter(() => marcarMapaAbierto('map-page'));
     useIonViewWillLeave(() => marcarMapaCerrado('map-page'));
-    // Red de seguridad: si esta página SÍ llega a desmontarse de verdad
-    // (fuera de IonTabs, o un remonte por `key` en algún flujo futuro), que
-    // no se quede la marca puesta para siempre.
-    useEffect(() => () => marcarMapaCerrado('map-page'), []);
+    // Y también al MONTAR, ANTES de pintar: `ionViewWillEnter` llega después
+    // del primer render, y para entonces MapView ya arrancó y pudo emitir un
+    // aviso — que nacía con el contexto de "fuera del mapa" y salía arriba.
+    // `useLayoutEffect` corre antes de que el navegador pinte y antes que
+    // los efectos de los hijos, así que el primer aviso ya ve el mapa.
+    // La limpieza es la red de seguridad de siempre: si esta página SÍ llega
+    // a desmontarse de verdad, que no se quede la marca puesta.
+    useLayoutEffect(() => {
+        marcarMapaAbierto('map-page');
+        return () => marcarMapaCerrado('map-page');
+    }, []);
     // Cuántas veces se ha vuelto a montar el mapa desde cero. Es la `key` del
     // <MapView>: cambiarla lo desmonta y lo monta de nuevo de verdad, con
     // contexto WebGL nuevo y TODOS sus efectos corriendo otra vez —que es lo

@@ -41,10 +41,12 @@ export { doselPM, decodeAltura, SIN_DATO };
 // ── Capa de color ────────────────────────────────────────────────────────
 // Los cortes (2m, 8m, 20m) separan milpa/acahual bajo de selva mediana y
 // selva alta — categorías reales de la vegetación yucateca, no una escala
-// arbitraria. Dos paletas, preferencia del usuario (ver utils/doselEstilo.js):
-// 'natural' en tonos oliva/tierra (como se ve selva baja caducifolia real en
-// foto aérea) y 'clasico' en verdes saturados (se lee más rápido de un
-// vistazo, a costa de tapar más la foto).
+// arbitraria. La paleta que se USA es 'natural' (tonos oliva/tierra, como se
+// ve la selva baja caducifolia en foto aérea): es la que acompaña a los
+// árboles 3D, que desde 2026-09 son la única presentación (ver
+// utils/doselEstilo.js). 'clasico' (verdes saturados) sigue en
+// utils/tintesRaster.js porque el módulo es puro y su prueba la cubre, pero
+// ya no hay forma de elegirla desde la app.
 //
 // El ALPHA ya no es fijo por categoría: se calcula aparte, según cuánto
 // levanta el terreno ese pixel (ver opacidadPorAltura).
@@ -117,7 +119,7 @@ export function registrarProtocoloDoselColor() {
             const r = await tinteDoselEnWorker(z, x, y, estilo, abortController?.signal).catch((err) => {
                 if (err?.name === 'AbortError') { cuenta['dosel canceladas'] = true; throw err; }
                 cuenta['dosel fallos'] = true;
-                avisarCapaCaida('31_dosel.pmtiles');
+                avisarCapaCaida('31_dosel.pmtiles', err);
                 return null;
             });
             // Bytes del bitmap que se sube a la GPU (el dato crudo lo lee y
