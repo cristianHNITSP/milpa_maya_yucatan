@@ -644,7 +644,14 @@ def _redis():
 
 def _clave(parcela_id: int) -> str:
     from flask import current_app
-    base = hashlib.sha1(str(current_app.config.get("SQLALCHEMY_DATABASE_URI")).encode()).hexdigest()[:8]
+    # Solo para que dos bases (dev/prod, o dos ramas de prueba) no se pisen
+    # la misma clave de Redis — no es un hash de seguridad, así que
+    # `usedforsecurity=False` (Bandit B324 lo marca por el algoritmo, no
+    # por el uso real).
+    base = hashlib.sha1(  # nosec B324
+        str(current_app.config.get("SQLALCHEMY_DATABASE_URI")).encode(),
+        usedforsecurity=False,
+    ).hexdigest()[:8]
     return f"simdes:precalculo:{base}:{parcela_id}"
 
 
@@ -708,7 +715,9 @@ def hay_precalculos(parcelas: list) -> dict[int, str]:
             continue
         try:
             calculo = json.loads(zlib.decompress(crudo))
-        except Exception:  # noqa: BLE001
+        # Un precálculo corrupto o de un formato viejo: se salta ESE y se
+        # sigue con los demás, mismo criterio que `leer_precalculo` arriba.
+        except Exception:  # noqa: BLE001  # nosec B112
             continue
         if calculo.get("firma") == firma_de_entradas(p):
             salida[p.id] = calculo.get("calculado_en")
