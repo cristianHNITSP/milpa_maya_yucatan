@@ -97,6 +97,14 @@ class Tuberia(db.Model):
     # un aspersor moja un círculo.
     caudal_lph = db.Column(db.Numeric(8, 2), nullable=True)
     alcance_m = db.Column(db.Numeric(5, 2), nullable=True)
+    # Presión NOMINAL DE OPERACIÓN del emisor, en metros de columna de agua:
+    # la que pide la ficha para dar `caudal_lph` y `alcance_m`. No es
+    # `presion_max_kg_cm2` (la que AGUANTA): un gotero aguanta 1 kg/cm² y
+    # trabaja a 0.7-1.0 bar; un aspersor de impacto aguanta 6 y trabaja a 2.
+    # Es la que entra al CDT (calculos/brain.py::caracteristicas_riego):
+    # antes la presión del emisor era una constante por método, y el
+    # producto que de verdad se compra no pintaba nada en la bomba.
+    presion_operacion_m = db.Column(db.Numeric(5, 2), nullable=True)
     # Qué fracción del diámetro mojado se usa como separación. Depende
     # del PATRÓN de reparto del emisor —uno de baja presión tira poco al
     # borde y necesita más encimado— así que es del producto, no del
@@ -156,6 +164,8 @@ class Tuberia(db.Model):
                            if self.caudal_lph is not None else None),
             "alcance_m": (float(self.alcance_m)
                           if self.alcance_m is not None else None),
+            "presion_operacion_m": (float(self.presion_operacion_m)
+                                    if self.presion_operacion_m is not None else None),
             "traslape": (float(self.traslape)
                          if self.traslape is not None else None),
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,

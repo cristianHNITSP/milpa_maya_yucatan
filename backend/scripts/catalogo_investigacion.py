@@ -33,7 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import create_app, db  # noqa: E402
-from app.catalogo.models import PanelSolar, guardar_version  # noqa: E402
+from app.catalogo.models import PanelSolar, Tuberia, guardar_version  # noqa: E402
 
 
 # ─────────────────────────────────────────────────────────────
@@ -82,6 +82,60 @@ PANELES = [
     {**_SOLAREVER_COMUN, "modelo": "SE-182*91-560M-144", "potencia_w": 560,
      "voltaje_oc_v": 50.02, "corriente_sc_a": 14.14, "voltaje_mpp_v": 42.29,
      "corriente_mpp_a": 13.24, "eficiencia_pct": 21.68},
+]
+
+
+# ── Emisores: a qué presión TRABAJAN, según su ficha ─────────────────────
+#
+# Hasta 2026-09-16 la presión del emisor que entraba al CDT era una constante
+# por método (`parcelas.metodo_riego.presion_emisor_m`). Ahora la dice el
+# producto (`catalogo.tuberia.presion_operacion_m`), y estos son los tres
+# emisores activos con su valor leído de la ficha — con caudal y alcance A
+# ESA MISMA presión, para que las tres cifras cuenten la misma historia:
+#
+#   · Truper ASP-3/4BR (código 10316). Ficha oficial: presión de trabajo
+#     30 a 90 psi. Tabla del distribuidor (El Ferretero, misma ficha):
+#     30 psi → 1 300 L/h, radio 10 m … 90 psi → 2 550 L/h, 14 m. Se toma
+#     el MÍNIMO del rango de trabajo: es el punto de operación válido de
+#     menor energía, que es lo que conviene a una bomba solar.
+#     30 psi = 21.09 m.c.a.
+#   · Truper ASP-1BR (código 10317). Ficha oficial: 40 a 90 psi. Tabla:
+#     40 psi → 2 700 L/h, radio 12 m … 90 psi → 4 350 L/h, 15 m.
+#     40 psi = 28.12 m.c.a.
+#   · Golden Tree BlueDrip BL015-100-30 (cinta de goteo). Ficha (Ferrepat):
+#     presión de trabajo 0.7-1.0 bar, NOMINAL 1.0 bar, 1.0 L/h por gotero
+#     a 1.0 bar, salidas a 30 cm, pared 0.15 mm, 5/8". 1.0 bar = 10.20 m.
+#     El caudal por METRO de cinta (3.33 L/h·m = 1.0 L/h × 3.33 goteros/m)
+#     es lo que ya guardaba la fila y se conserva.
+#
+# 1 psi = 0.7031 m.c.a.; 1 bar = 10.197 m.c.a.
+_PSI = 0.7031
+EMISORES = [
+    {
+        "marca": "Truper", "modelo": "Aspersor agricola Truper ASP-3/4BR 3/4\" laton",
+        "presion_operacion_m": round(30 * _PSI, 2),   # 21.09
+        "caudal_lph": 1300.0, "alcance_m": 10.0,
+        "ficha_tecnica_url": "https://www.truper.com/ficha_merca/ficha-print.php?code=10316",
+        "specs_fuente": "Ficha oficial Truper 10316 (2026-09-16): presión de trabajo 30-90 psi; "
+                        "tabla El Ferretero 10316: 30 psi → 1 300 L/h, radio 10 m. Punto de "
+                        "operación = mínimo del rango.",
+    },
+    {
+        "marca": "Truper", "modelo": "Aspersor agricola Truper ASP-1BR 1\" laton",
+        "presion_operacion_m": round(40 * _PSI, 2),   # 28.12
+        "caudal_lph": 2700.0, "alcance_m": 12.0,
+        "ficha_tecnica_url": "https://www.truper.com/ficha_merca/ficha-print.php?code=10317",
+        "specs_fuente": "Ficha oficial Truper 10317 (2026-09-16): presión de trabajo 40-90 psi; "
+                        "tabla El Ferretero 10317: 40 psi → 2 700 L/h, radio 12 m. Punto de "
+                        "operación = mínimo del rango.",
+    },
+    {
+        "marca": "GOLDEN TREE", "modelo": "Cinta de goteo BL015-100-30-3050",
+        "presion_operacion_m": 10.20,                 # 1.0 bar nominal
+        "ficha_tecnica_url": "https://www.ferrepat.com/riego/cinta-de-goteo-para-riego-15738",
+        "specs_fuente": "Ficha Ferrepat BL015-100-30 (2026-09-16): presión de trabajo 0.7-1.0 bar, "
+                        "nominal 1.0 bar; 1.0 L/h por gotero a 1.0 bar; salidas 30 cm; pared 0.15 mm; 5/8\".",
+    },
 ]
 
 
@@ -155,9 +209,33 @@ def main():
             iguales += accion == "sin cambios"
             detalle = f" ({', '.join(cambios)})" if cambios else ""
             print(f"  [{accion:11}] {datos['marca']} {datos['modelo']} — {datos['potencia_w']}W{detalle}")
+        e_alta = e_upd = e_igual = e_falta = 0
+        for datos in EMISORES:
+            # Los emisores se casan por el MODELO que YA está en la base (el
+            # nombre guardado puede llevar sufijos de la tienda): se busca
+            # por prefijo del modelo y solo se ACTUALIZA — un emisor nuevo se
+            # da de alta con su ficha completa por otro camino, no aquí.
+            prefijo = datos["modelo"].split(" ASP-")[0] if " ASP-" in datos["modelo"] else datos["modelo"][:24]
+            clave_asp = datos["modelo"].split(" ASP-")[1].split(" ")[0] if " ASP-" in datos["modelo"] else None
+            q = Tuberia.query.filter(Tuberia.modelo.ilike(prefijo + "%"))
+            if clave_asp:
+                q = q.filter(Tuberia.modelo.ilike("%ASP-" + clave_asp + "%"))
+            existente = q.first()
+            if not existente:
+                e_falta += 1
+                print(f"  [no está    ] {datos['marca']} {datos['modelo']} — se salta (dar de alta con ficha completa)")
+                continue
+            campos = {k: v for k, v in datos.items() if k not in ("marca", "modelo")}
+            campos["marca"] = existente.marca or datos["marca"]
+            campos["modelo"] = existente.modelo
+            accion, cambios = _upsert(Tuberia, "tuberia", campos, args.dry_run)
+            e_alta += accion == "alta"; e_upd += accion == "update"; e_igual += accion == "sin cambios"
+            detalle = f" ({', '.join(cambios)})" if cambios else ""
+            print(f"  [{accion:11}] {existente.marca} {existente.modelo} — {campos['presion_operacion_m']} m.c.a.{detalle}")
         if not args.dry_run:
             db.session.commit()
-        print(f"\nPaneles: {altas} altas, {updates} actualizados, {iguales} ya estaban al día"
+        print(f"\nEmisores: {e_upd} actualizados, {e_igual} al día, {e_falta} no están")
+        print(f"Paneles: {altas} altas, {updates} actualizados, {iguales} ya estaban al día"
               f"{' (DRY RUN, no se escribió nada)' if args.dry_run else ''}")
         if updates and not args.dry_run:
             print("Se archivó una versión previa de cada producto actualizado "

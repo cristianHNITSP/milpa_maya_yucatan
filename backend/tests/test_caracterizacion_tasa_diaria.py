@@ -107,8 +107,12 @@ def test_la_potencia_del_mes_critico_no_cambia():
         eta_transporte=0.8,
         eta_panel=0.8048,
     )
-    assert ph_w == pytest.approx(461.5, abs=0.5)
-    assert pfv_kwp == pytest.approx(0.573, abs=0.001)
+    # 0.5734… kWp; el diseño se redondea HACIA ARRIBA al tercer decimal
+    # (engine.py::calcular_potencia_bombeo): un valor de diseño nunca se
+    # redondea por debajo de lo que hace falta. Y ph_w sale del kWp ya
+    # redondeado, así que sube en la misma proporción (461.9 W).
+    assert pfv_kwp == 0.574
+    assert ph_w == pytest.approx(0.574 * 1000 * 0.8048, abs=0.01)
     # Y lo que de verdad se compra: cuatro paneles de 530 W no alcanzan
     # para 2.29 kWp pero sí para esto. Se deja explícito porque es el
     # número que el usuario ve.

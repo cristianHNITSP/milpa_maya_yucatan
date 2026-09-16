@@ -918,6 +918,12 @@ def _avisos_de(res, zona) -> list[str]:
         if texto:
             avisos.append(str(texto))
     for a in agro.get("avisos_metodo") or []:
+        # Dos clases de aviso conviven aquí: el de método por cultivo (usa /
+        # sugerido) y el del emisor apartado por presión (trae `mensaje`
+        # ya redactado, ver brain.py::emisores_a_la_presion).
+        if a.get("tipo") == "emisor_fuera_de_presion":
+            avisos.append(str(a.get("mensaje") or "").strip())
+            continue
         avisos.append(
             f"{a.get('cultivo') or 'Un cultivo'} ({_num(a.get('area_ha'), 2, ' ha')}) "
             f"se riega por {_METODO.get(a.get('usa'), a.get('usa'))}, pero le conviene "
@@ -1352,9 +1358,13 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera) -> list:
                                                          _origen(hid.get("origen_profundidad"))),
          _num(hid.get("profundidad_estimada_m"), 2)],
         ["Abatimiento", "Cuánto baja el nivel mientras se bombea", _num(hid.get("abatimiento_m"), 2)],
-        ["Presión del riego", f"Emisor {_num(presion.get('emisor_m'), 1)}, filtrado "
-                              f"{_num(presion.get('filtrado_m'), 1)} y distribución "
-                              f"{_num(presion.get('distribucion_m'), 1)}",
+        ["Presión del riego",
+         f"Emisor {_num(presion.get('emisor_m'), 1)}"
+         + (f" (de la ficha: {', '.join(presion.get('emisores') or [])})"
+            if presion.get("origen_emisor") == "catalogo" and presion.get("emisores")
+            else " (valor típico del método)" if presion.get("origen_emisor") == "metodo" else "")
+         + f", filtrado {_num(presion.get('filtrado_m'), 1)} y distribución "
+         f"{_num(presion.get('distribucion_m'), 1)}",
          _num(hid.get("presion_riego_m"), 2)],
         ["Roce en la tubería", f"Tubería {_num(perdidas.get('friccion_m'), 3)} y accesorios "
                                f"{_num(perdidas.get('accesorios_m'), 3)}",

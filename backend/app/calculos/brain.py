@@ -73,8 +73,51 @@ _RESPALDO_METODO = {
 }
 
 
+# Qué filas del catálogo son los EMISORES de cada método.
+_MATERIAL_EMISOR = {"goteo": "cinta_goteo", "aspersion": "aspersor"}
+
+
+def presion_emisor_del_catalogo(clave: str) -> tuple[float | None, list[str]]:
+    """A qué presión trabajan los emisores ACTIVOS de este método, según su
+    ficha (`catalogo.tuberia.presion_operacion_m`).
+
+    La mediana de los que hay, no "el elegido": la presión se decide ANTES
+    de repartir emisores (`dimensionar_proyecto` la necesita para el CDT y
+    la bomba), y es el mismo criterio con el que la distribución toma su
+    caudal — `estimacion.mediana` de los que cumplen (tuberia.py). Con un
+    solo emisor activo, la mediana es él.
+
+    Devuelve (presión en m.c.a. o None si ninguno trae el dato, modelos
+    que la aportaron) — los modelos van al desglose para que la propuesta
+    diga de QUÉ producto salió el número.
+    """
+    material = _MATERIAL_EMISOR.get(clave)
+    if not material:
+        return None, []
+    from app.catalogo.models import Tuberia
+    from app.calculos import estimacion
+    filas = (Tuberia.query
+             .filter_by(activo=True, material=material)
+             .filter(Tuberia.deleted_at.is_(None),
+                     Tuberia.descontinuado.is_(False),
+                     Tuberia.presion_operacion_m.isnot(None))
+             .order_by(Tuberia.id).all())
+    if not filas:
+        return None, []
+    return (round(estimacion.mediana([float(f.presion_operacion_m) for f in filas]), 2),
+            [f.modelo for f in filas])
+
+
 def caracteristicas_riego(clave: str) -> dict:
     """Aprovechamiento y presión del método, LEÍDOS DE LA BASE.
+
+    La presión es emisor + filtrado + distribución. El EMISOR la pone el
+    producto del catálogo (ver `presion_emisor_del_catalogo`); filtrado y
+    distribución son del método (`parcelas.metodo_riego`). Solo si ningún
+    emisor del catálogo trae su presión se usa la del método como respaldo
+    — así el gotero o el aspersor que de verdad se compra es el que fija la
+    bomba, que es lo que se pidió: "la presión y todo eso va agarrado de los
+    componentes que hay en la base de datos".
 
     Devuelve además `origen` ('bd' o 'respaldo') para que el resultado del
     dimensionamiento pueda decir de dónde salieron los números: si un día
@@ -91,28 +134,35 @@ def caracteristicas_riego(clave: str) -> dict:
     if fila is not None and (not fila.activo or fila.deleted_at is not None):
         return {}
     if fila is not None and fila.aprovechamiento is not None:
+        emisor_catalogo, modelos = presion_emisor_del_catalogo(clave)
+        emisor_m = (emisor_catalogo if emisor_catalogo is not None
+                    else (float(fila.presion_emisor_m) if fila.presion_emisor_m is not None else None))
+        filtrado_m = float(fila.perdida_filtrado_m) if fila.perdida_filtrado_m is not None else None
+        distribucion_m = float(fila.perdida_distribucion_m) if fila.perdida_distribucion_m is not None else None
+        hay_desglose = emisor_m is not None and filtrado_m is not None and distribucion_m is not None
         return {
             "aprovechamiento": float(fila.aprovechamiento),
-            # La presión puede faltar en una fila antigua; ahí sí se cae al
-            # respaldo, que es mejor que sumarle cero metros al pozo y
-            # proponer una bomba que no levanta la presión del emisor.
+            # El total SALE del desglose cuando lo hay (emisor del catálogo +
+            # pérdidas del método). Sin desglose —fila antigua— vale el
+            # total guardado, y sin eso el respaldo: mejor que sumarle cero
+            # metros al pozo y proponer una bomba que no levanta el emisor.
             "presion_m": (
-                float(fila.presion_m) if fila.presion_m is not None
+                round(emisor_m + filtrado_m + distribucion_m, 2) if hay_desglose
+                else float(fila.presion_m) if fila.presion_m is not None
                 else _RESPALDO_METODO.get(clave, {}).get("presion_m", 10.0)
             ),
-            # El desglose de ESE total — emisor, filtrado, distribución.
-            # `None` si a la fila le falta alguno: mejor no mostrar un
-            # desglose a medias que uno que no suma el total de arriba.
+            # El desglose de ESE total — emisor, filtrado, distribución — y
+            # de DÓNDE salió el emisor: 'catalogo' (la ficha del producto,
+            # con sus modelos) o 'metodo' (la constante de respaldo).
             "desglose_presion": (
                 {
-                    "emisor_m": float(fila.presion_emisor_m),
-                    "filtrado_m": float(fila.perdida_filtrado_m),
-                    "distribucion_m": float(fila.perdida_distribucion_m),
+                    "emisor_m": emisor_m,
+                    "filtrado_m": filtrado_m,
+                    "distribucion_m": distribucion_m,
+                    "origen_emisor": "catalogo" if emisor_catalogo is not None else "metodo",
+                    "emisores": modelos,
                 }
-                if fila.presion_emisor_m is not None
-                and fila.perdida_filtrado_m is not None
-                and fila.perdida_distribucion_m is not None
-                else None
+                if hay_desglose else None
             ),
             "nombre": fila.nombre,
             # La clave viaja dentro: quien recibe la ficha la necesita para
@@ -767,6 +817,30 @@ def dimensionar_proyecto(
             logger.exception("No se pudo contar aspersores sobre la geometría de %s",
                              getattr(parcela_obj, "id", None))
             contar_aspersores = None
+    # ── Solo los emisores que TRABAJAN a la presión de diseño ─────────
+    #
+    # La presión del emisor que fijó la bomba es la mediana de las fichas
+    # de los candidatos (`presion_emisor_del_catalogo`). Un emisor que pide
+    # más que eso se aparta antes de repartir y cotizar: el plan solo
+    # propone lo que funciona con la bomba que propone. Ver
+    # tuberia.py::emisores_a_la_presion.
+    from app.calculos.tuberia import emisores_a_la_presion
+    _fichas_metodos = ({metodo["clave"]: metodo} if len(metodos_de_la_parcela) <= 1
+                       else {k: caracteristicas_riego(k) for k in metodos_de_la_parcela})
+    _presion_emisor = {k: (f.get("desglose_presion") or {}).get("emisor_m")
+                       for k, f in _fichas_metodos.items()}
+    tuberias, emisores_apartados = emisores_a_la_presion(tuberias, _presion_emisor)
+    for e in emisores_apartados:
+        avisos_metodo.append({
+            "tipo": "emisor_fuera_de_presion",
+            "producto": f"{e.get('marca') or ''} {e.get('modelo')}".strip(),
+            "presion_ficha_m": float(e["presion_operacion_m"]),
+            "presion_diseno_m": e["presion_diseno_m"],
+            "mensaje": (f"{(e.get('marca') or '').strip()} {e.get('modelo')} pide "
+                        f"{float(e['presion_operacion_m']):.1f} m de presión y el sistema se "
+                        f"dimensiona a {e['presion_diseno_m']:.1f} m: no se propone."),
+        })
+
     if len(metodos_de_la_parcela) > 1:
         # Cada método contra SU propia superficie. Cotizar los dos contra
         # el área entera sería pagar dos veces la misma tierra: cinta para

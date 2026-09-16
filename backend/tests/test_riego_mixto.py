@@ -1273,3 +1273,148 @@ def test_los_paneles_caben_dentro_de_su_estructura(app):
     for f in paneles:
         assert tuple(round(c, 7) for c in f["geometry"]["coordinates"]) in inicios, (
             "cada cable sale de su panel")
+
+
+# ─────────────────────────────────────────────────────────────
+# La presión del EMISOR sale del producto del catálogo, no de una constante
+#
+# Pedido: "la presión y todo eso va agarrado de los componentes que hay en
+# la base de datos". `catalogo.tuberia.presion_operacion_m` es la presión
+# nominal de la ficha de cada gotero/aspersor; el método solo pone filtrado
+# y distribución. Sin dato en el catálogo, se cae a la constante del método.
+# ─────────────────────────────────────────────────────────────
+
+def test_la_presion_del_emisor_sale_del_catalogo(app):
+    from app import db
+    from app.catalogo.models import Tuberia
+    from app.parcelas.models import MetodoRiego
+    from app.calculos.brain import caracteristicas_riego, presion_emisor_del_catalogo
+    from app.calculos import estimacion
+
+    with app.app_context():
+        metodo = MetodoRiego.query.filter_by(clave="goteo").first()
+        if metodo is None or metodo.perdida_filtrado_m is None:
+            pytest.skip("sin método goteo sembrado con desglose")
+        cintas = (Tuberia.query.filter_by(activo=True, material="cinta_goteo")
+                  .filter(Tuberia.deleted_at.is_(None), Tuberia.descontinuado.is_(False),
+                          Tuberia.presion_operacion_m.isnot(None)).all())
+        if not cintas:
+            pytest.skip("sin cinta de goteo con presión en el catálogo")
+
+        # 1) Con dato en el catálogo: emisor = mediana de las fichas.
+        esperado_emisor = round(estimacion.mediana([float(c.presion_operacion_m) for c in cintas]), 2)
+        emisor, modelos = presion_emisor_del_catalogo("goteo")
+        assert emisor == esperado_emisor
+        assert modelos and all(m in [c.modelo for c in cintas] for m in modelos)
+
+        ficha = caracteristicas_riego("goteo")
+        d = ficha["desglose_presion"]
+        assert d["origen_emisor"] == "catalogo"
+        assert d["emisor_m"] == esperado_emisor
+        assert d["emisores"] == modelos
+        # El total es la SUMA del desglose, no un número aparte.
+        assert ficha["presion_m"] == pytest.approx(
+            d["emisor_m"] + d["filtrado_m"] + d["distribucion_m"], abs=0.01)
+        assert d["filtrado_m"] == float(metodo.perdida_filtrado_m)
+        assert d["distribucion_m"] == float(metodo.perdida_distribucion_m)
+
+        # 2) Sin dato en el catálogo: respaldo del método, y se dice.
+        guardadas = [(c, c.presion_operacion_m) for c in cintas]
+        try:
+            for c in cintas:
+                c.presion_operacion_m = None
+            db.session.flush()
+            emisor2, modelos2 = presion_emisor_del_catalogo("goteo")
+            assert emisor2 is None and modelos2 == []
+            ficha2 = caracteristicas_riego("goteo")
+            assert ficha2["desglose_presion"]["origen_emisor"] == "metodo"
+            assert ficha2["desglose_presion"]["emisor_m"] == float(metodo.presion_emisor_m)
+            assert ficha2["presion_m"] == pytest.approx(
+                float(metodo.presion_emisor_m) + float(metodo.perdida_filtrado_m)
+                + float(metodo.perdida_distribucion_m), abs=0.01)
+        finally:
+            db.session.rollback()
+
+        # 3) Un método sin emisores en el catálogo (manual) no revienta.
+        assert presion_emisor_del_catalogo("manual") == (None, [])
+
+
+def test_el_cdt_cambia_con_la_presion_del_emisor(app):
+    """La bomba se dimensiona con la presión del producto: subir la presión
+    nominal del único gotero activo sube el CDT exactamente eso."""
+    from app import db
+    from app.catalogo.models import Tuberia
+    from app.calculos.brain import caracteristicas_riego
+
+    with app.app_context():
+        cintas = (Tuberia.query.filter_by(activo=True, material="cinta_goteo")
+                  .filter(Tuberia.deleted_at.is_(None), Tuberia.descontinuado.is_(False),
+                          Tuberia.presion_operacion_m.isnot(None)).all())
+        if len(cintas) != 1:
+            pytest.skip("la prueba supone UNA cinta activa con presión")
+        antes = caracteristicas_riego("goteo")["presion_m"]
+        try:
+            cintas[0].presion_operacion_m = float(cintas[0].presion_operacion_m) + 5.0
+            db.session.flush()
+            despues = caracteristicas_riego("goteo")["presion_m"]
+            assert despues == pytest.approx(antes + 5.0, abs=0.01)
+        finally:
+            db.session.rollback()
+
+
+def test_un_emisor_que_pide_mas_presion_que_el_diseno_no_se_propone():
+    """Puro: la mediana de las fichas fija la presión; el que pide más se
+    aparta ANTES de repartir y cotizar, y queda dicho cuál."""
+    from app.calculos.tuberia import emisores_a_la_presion
+    catalogo = [
+        {"modelo": "asp bajo", "material": "aspersor", "presion_operacion_m": 21.09, "alcance_m": 10},
+        {"modelo": "asp alto", "material": "aspersor", "presion_operacion_m": 28.12, "alcance_m": 12},
+        {"modelo": "asp sin dato", "material": "aspersor", "presion_operacion_m": None, "alcance_m": 9},
+        {"modelo": "cinta", "material": "cinta_goteo", "presion_operacion_m": 10.2},
+        {"modelo": "tubo", "material": "pvc", "presion_operacion_m": None},
+    ]
+    # Diseño a la mediana de los dos aspersores (24.6): el alto se aparta.
+    quedan, fuera = emisores_a_la_presion(catalogo, {"aspersion": 24.6, "goteo": 10.2})
+    assert [c["modelo"] for c in fuera] == ["asp alto"]
+    assert fuera[0]["presion_diseno_m"] == 24.6
+    assert [c["modelo"] for c in quedan] == ["asp bajo", "asp sin dato", "cinta", "tubo"], (
+        "sin dato en la ficha no se juzga; la cinta cumple justo; la tubería no es emisor")
+    # Diseño AL alto: nadie se aparta (igual no es mayor).
+    quedan2, fuera2 = emisores_a_la_presion(catalogo, {"aspersion": 28.12, "goteo": 10.2})
+    assert fuera2 == [] and len(quedan2) == 5
+    # Sin presión de diseño para un método (respaldo sin desglose): no se filtra.
+    quedan3, fuera3 = emisores_a_la_presion(catalogo, {"aspersion": None})
+    assert fuera3 == [] and len(quedan3) == 5
+
+
+def test_la_propuesta_solo_lleva_emisores_que_trabajan_a_su_presion(app):
+    """De punta a punta: con dos aspersores activos de distinta presión, la
+    mediana fija el diseño y el que pide más NO aparece entre los que
+    cumplen, y sí aparece en `avisos_metodo`."""
+    from app.calculos.brain import dimensionar_proyecto, presion_emisor_del_catalogo
+    from app.catalogo.models import Tuberia
+    from app.gis.models import Municipio
+
+    with app.app_context():
+        asps = (Tuberia.query.filter_by(activo=True, material="aspersor")
+                .filter(Tuberia.deleted_at.is_(None), Tuberia.descontinuado.is_(False),
+                        Tuberia.presion_operacion_m.isnot(None)).all())
+        if len(asps) < 2:
+            pytest.skip("hacen falta dos aspersores activos con presión distinta")
+        presiones = sorted(float(a.presion_operacion_m) for a in asps)
+        if presiones[0] == presiones[-1]:
+            pytest.skip("todos a la misma presión: nada que apartar")
+        mun = Municipio.query.first()
+        mediana, _ = presion_emisor_del_catalogo("aspersion")
+        r = dimensionar_proyecto(kc=1.05, area_ha=1.0, tipo_riego="aspersion",
+                                 municipio_id=mun.id, escenario="neutro")
+        esc = r["escenarios"]["neutro"] if "escenarios" in r else r
+        modelos_ok = [c["modelo"] for c in (esc["distribucion"].get("cumplen") or [])]
+        apartados = [a for a in esc["agronomia"]["avisos_metodo"] if a.get("tipo") == "emisor_fuera_de_presion"]
+        for a in asps:
+            if float(a.presion_operacion_m) > mediana + 1e-6:
+                assert a.modelo not in modelos_ok, f"{a.modelo} pide más que el diseño y se propuso"
+                assert any(a.modelo in x["producto"] for x in apartados), "y no quedó avisado"
+            else:
+                assert a.modelo in modelos_ok
+        assert esc["hidraulica"]["desglose_presion"]["emisor_m"] == mediana

@@ -175,11 +175,22 @@ def _dia(mes_fila: dict, sol: dict, *, kwp: float, eta_panel: float,
                     sin_presion += caudal * paso_h
                 if media is None and acumulado >= demanda / 2:
                     media = t
+                # Con la tolerancia de MEDIO paso de integración, en los
+                # cortes y en el apagado por igual: el día se recorre de 5
+                # en 5 minutos y el dimensionado deja la demanda justo en el
+                # borde (demanda == caudal × HSP), así que exigir la
+                # igualdad exacta convertía el error de discretización en
+                # "no alcanza" — o en un turno de menos.
+                holgura = caudal * paso_h * 0.5
                 while (len(cortes) < n_turnos
-                       and acumulado >= demanda * (len(cortes) + 1) / n_turnos - 1e-9):
+                       and acumulado >= demanda * (len(cortes) + 1) / n_turnos - holgura):
                     cortes.append(t)
-                if acumulado >= demanda:
+                if acumulado >= demanda - holgura:
                     apagado = t
+                    # El último corte ES el apagado: si la holgura cerró el
+                    # día, cierra también el turno que faltaba.
+                    while len(cortes) < n_turnos:
+                        cortes.append(t)
             elif bombeando:
                 sin_presion += caudal * paso_h
             # Agua acumulada del día hasta esta hora: la misma integración

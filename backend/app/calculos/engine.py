@@ -576,10 +576,22 @@ def calcular_potencia_bombeo(
     )
 
     # Pfv (kWp) = Eh / (HSP * η_panel)
-    pfv_kwp = eh_kwh / (hsp * eta_panel)
+    #
+    # Redondeado HACIA ARRIBA al tercer decimal, no al más cercano: es un
+    # valor de DISEÑO, y redondearlo por debajo de lo que hace falta era lo
+    # que dejaba el día crítico a un hilo de no completarse. Con
+    # `round()`, el horario (que integra la campana del sol con el kWp ya
+    # redondeado) daba una potencia pico 0.02 % por debajo de la nominal de
+    # la bomba, y como el dimensionado hace demanda == caudal × HSP sin
+    # margen, ese 0.02 % bastaba para que `alcanza` fuera falso — o cierto,
+    # según hacia dónde cayera el redondeo de cada caso. Un dimensionado no
+    # puede depender de eso.
+    pfv_kwp = math.ceil(eh_kwh / (hsp * eta_panel) * 1000.0) / 1000.0
 
     # Ph (W) = (Pfv * 1000) * η_panel — potencia de diseño en la entrada
     # del conjunto, que es la que el selector compara contra el catálogo.
+    # Del kWp YA redondeado, para que las dos cifras cuenten la misma
+    # historia y la potencia pico del horario sea EXACTAMENTE esta.
     ph_w = (pfv_kwp * 1_000.0) * eta_panel
 
-    return round(ph_w, 2), round(pfv_kwp, 3)
+    return round(ph_w, 2), pfv_kwp

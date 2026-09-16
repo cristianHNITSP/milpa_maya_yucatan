@@ -285,6 +285,41 @@ def distribucion(componentes: list[dict], area_ha: float,
     }
 
 
+_MATERIAL_POR_METODO = {"goteo": "cinta_goteo", "aspersion": "aspersor"}
+
+
+def emisores_a_la_presion(componentes: list[dict],
+                          presion_emisor_por_metodo: dict[str, float | None]
+                          ) -> tuple[list[dict], list[dict]]:
+    """Quita del catálogo los emisores que NO trabajan a la presión de diseño.
+
+    La presión del emisor con la que se dimensiona la bomba es la MEDIANA de
+    las fichas de los candidatos (brain.py::presion_emisor_del_catalogo). Un
+    aspersor cuya ficha pide MÁS que eso no va a alcanzar su chorro con esa
+    bomba, así que no se propone comprarlo: se aparta ANTES de repartir y de
+    cotizar, y queda dicho cuál y por qué. Es la garantía de que lo que el
+    plan propone trabaja con la bomba que el plan propone — sin segunda
+    vuelta de cálculo.
+
+    Un emisor sin `presion_operacion_m` en su ficha no se puede juzgar y se
+    deja pasar (es el caso de un catálogo viejo; ya se avisa aparte que la
+    presión salió del método). Puro: lo prueba test_riego_mixto.
+
+    @returns (los que quedan, los apartados con `presion_diseno_m`)
+    """
+    metodo_de_material = {m: k for k, m in _MATERIAL_POR_METODO.items()}
+    quedan, apartados = [], []
+    for c in componentes:
+        clave = metodo_de_material.get(c.get("material"))
+        limite = presion_emisor_por_metodo.get(clave) if clave else None
+        propia = c.get("presion_operacion_m")
+        if clave and limite is not None and propia is not None and float(propia) > float(limite) + 1e-6:
+            apartados.append({**c, "presion_diseno_m": float(limite)})
+            continue
+        quedan.append(c)
+    return quedan, apartados
+
+
 def _aspersores_disponibles(componentes: list[dict]) -> list[dict]:
     return [c for c in componentes
             if c.get("material") == "aspersor"

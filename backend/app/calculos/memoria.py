@@ -205,7 +205,11 @@ def construir(resultado: dict) -> dict:
             _paso("Abatimiento", "cuánto baja el nivel al bombear",
                   "de la tabla de parámetros",
                   _t(hidr.get("abatimiento_m"), 2), "m"),
-            _paso("Presión del riego", "emisor + filtrado + distribución",
+            _paso("Presión del riego",
+                  "emisor + filtrado + distribución"
+                  + (f" (emisor de la ficha de {', '.join(presion.get('emisores') or [])})"
+                     if presion.get("origen_emisor") == "catalogo" and presion.get("emisores")
+                     else " (emisor: valor típico del método)" if presion.get("origen_emisor") == "metodo" else ""),
                   f"{_t(presion.get('emisor_m'), 2)} + {_t(presion.get('filtrado_m'), 2)}"
                   f" + {_t(presion.get('distribucion_m'), 2)}",
                   _t(hidr.get("presion_riego_m"), 2), "m"),

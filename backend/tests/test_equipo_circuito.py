@@ -99,9 +99,13 @@ def test_las_piezas_no_se_amontonan(app):
         m_lat = 111132.92
         distancia = math.hypot((panel[0] - bomba[0]) * m_lng,
                                (panel[1] - bomba[1]) * m_lat)
-        assert distancia > 12, (
-            f"el arreglo está a {distancia:.1f} m del pozo: se amontonan. "
-            "Los sprites tienen tamaño de PANTALLA, no de terreno: a la "
-            "escala a la que se mira una parcela, ocho metros son cuatro "
-            "dedos y las piezas se leen como un montón."
+        # A ESCALA REAL desde 2026-09-16 (trazado.py, `SEPARACION_ARREGLO_M`
+        # = 6 m): el mapa dibuja las piezas con sus metros, así que ya no
+        # hay que inflar distancias para que los sprites no se pisen. Lo
+        # que hay que garantizar es lo físico: el arreglo fuera del brocal
+        # (1.2 m) con sitio para rodearlo, y no en otra parcela.
+        assert 5.0 < distancia < 15, (
+            f"el arreglo está a {distancia:.1f} m del pozo: debe quedar a los "
+            "6 m reales de una instalación (ver SEPARACION_ARREGLO_M), ni "
+            "encima del brocal ni a media parcela de distancia."
         )
