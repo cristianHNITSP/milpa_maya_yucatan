@@ -212,8 +212,23 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     // termina de bajar. Mismo criterio que `cargarCatalogo` en
     // AdminResumenPage.jsx: `pagina` por argumento, no leído de un cierre
     // viejo, para poder recargar la MISMA página tras aprobar/descartar.
-    const cargar = useCallback((p = pagina) =>
-        Promise.resolve().then(() => setCargando(true))
+    // ── Solo la ÚLTIMA petición pinta ────────────────────────────────────
+    //
+    // Cada filtro dispara su propia petición y nada impedía que la de un
+    // filtro ANTERIOR llegara después: dos toques seguidos (Península
+    // encendido y apagado, o tipo + Península) dejaban en pantalla el
+    // resultado del filtro viejo con los controles ya en el nuevo — casi
+    // siempre "Ningún candidato cumple estos filtros" con la lista llena
+    // detrás. Reportado tal cual: "me entrega como que no hay datos pero
+    // realmente sí los hay y debo volver a filtrar hasta que ya captura
+    // todo". Cada llamada toma un número; al llegar, si ya no es el
+    // último, se tira. Lo mismo para el esqueleto: la primera respuesta
+    // en llegar apagaba `cargando` con la segunda todavía en vuelo.
+    const turnoRef = useRef(0);
+    const cargar = useCallback((p = pagina) => {
+        const turno = ++turnoRef.current;
+        const esVigente = () => turno === turnoRef.current;
+        return Promise.resolve().then(() => setCargando(true))
             .then(() => listarCandidatos({
                 estado: 'pendiente', pagina: p,
                 tipoProducto: tipoFiltro || null,
@@ -222,9 +237,13 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                 masDeUnaTienda: soloVariasTiendas,
                 desde,
             }))
-            .then(({ candidatos: filas, meta: m }) => { setCandidatos(filas); setMeta(m); })
-            .catch((err) => avisoError(err, 'No se pudieron cargar los candidatos.'))
-            .finally(() => setCargando(false)), [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]);
+            .then(({ candidatos: filas, meta: m }) => {
+                if (!esVigente()) return;
+                setCandidatos(filas); setMeta(m);
+            })
+            .catch((err) => { if (esVigente()) avisoError(err, 'No se pudieron cargar los candidatos.'); })
+            .finally(() => { if (esVigente()) setCargando(false); });
+    }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]);
 
     useEffect(() => { cargar(pagina); }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -828,6 +847,28 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                                     </IonNote>
                                 </p>
                             )}
+                            {/* Por qué "Buscar más tiendas" está apagado. Iba en
+                                el `title` del botón, y un botón deshabilitado no
+                                recibe el puntero (Ionic le pone pointer-events:
+                                none), así que ese texto no salía NUNCA. Y la
+                                marca no está en `faltantes` —no hace falta para
+                                aprobar, pero sí para buscar dirigido—, así que la
+                                fila parecía completa y el botón muerto sin motivo.
+                                Reportado: "hay veces en las que no me deja dar
+                                buscar en línea y no entiendo por qué". Pasa con
+                                los que el bot guardó con el título de la página
+                                como modelo y sin marca. */}
+                            {(!c.marca || !c.modelo) && (
+                                <p>
+                                    <IonIcon icon={searchOutline} color="medium" style={{ verticalAlign: 'middle' }} />{' '}
+                                    <IonNote color="medium">
+                                        {`Sin ${!c.marca && !c.modelo ? 'marca ni modelo' : !c.marca ? 'marca' : 'modelo'} `}
+                                        no se puede buscar en más tiendas: la búsqueda dirigida va por
+                                        «marca modelo». Complétal{!c.marca && !c.modelo ? 'os' : !c.marca ? 'a' : 'o'} en
+                                        "Revisar y actualizar" y el botón se enciende.
+                                    </IonNote>
+                                </p>
+                            )}
                             {c.producto_relacionado_id && (() => {
                                 const relacionado = productosRelacionados[`${c.tipo_producto}:${c.producto_relacionado_id}`];
                                 const precioActual = relacionado?.precio_mxn;
@@ -893,7 +934,6 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                             keepLabel
                             disabled={!c.marca || !c.modelo}
                             onClick={(e) => { e.stopPropagation(); buscarMasTiendas(c); }}
-                            title={!c.marca || !c.modelo ? 'Completa marca y modelo primero' : undefined}
                             aria-label={`Buscar más tiendas de ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}
                             label={busquedaTiendas.buscando(claveTiendas(c.id)) ? 'Buscando…' : 'Buscar más tiendas'}
                         />

@@ -519,11 +519,20 @@ export function consumirCentroDibujo() {
 // cambiar el trazo de una parcela ya guardada crea una parcela nueva, ver
 // backend/app/gis/routes.py::actualizar_parcela).
 let parcelaAEditar = null;
+// En qué paso abrir el asistente al editar. `null` = el de siempre (2,
+// "Qué siembras"). "Riego por cultivo" del detalle pide el 3 ("Cómo
+// riegas"): ahí ya no se edita nada, se viene aquí. Ver `pasoDeEdicion`.
+let pasoAlEditar = null;
 
-export const pedirModoEdicion = (parcela) => {
+export const pedirModoEdicion = (parcela, paso = null) => {
     parcelaAEditar = parcela;
     redibujarTrazo = false;
+    pasoAlEditar = paso;
 };
+
+/** El paso pedido al editar, o `null`. Se lee JUNTO a
+ *  `consumirModoEdicion`, igual que `eraRedimensionar`. */
+export const pasoDeEdicion = () => pasoAlEditar;
 
 /** Como `pedirModoEdicion`, pero volviendo a marcar las ESQUINAS.
  *
@@ -551,6 +560,10 @@ export const eraRedimensionar = () => redibujarTrazo;
 export function consumirModoEdicion() {
     const parcela = parcelaAEditar;
     parcelaAEditar = null;
+    // El paso se lee antes (`pasoDeEdicion`) y se limpia aquí, con la
+    // parcela: una bandera que sobreviviera abriría en el paso 3 la
+    // SIGUIENTE edición, pedida para otra cosa.
+    pasoAlEditar = null;
     return parcela;
 }
 

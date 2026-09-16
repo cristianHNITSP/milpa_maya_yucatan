@@ -24,7 +24,7 @@ import {
     centroDe, rotarVertices, metrosPorGradoLat, metrosPorGradoLng, anguloDominante,
 } from '../utils/mecates';
 import { useIonRouter } from '@ionic/react';
-import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, consumirModoPozo, consumirVerEnMapa, pedirAbrirDetalle, onCambioParcelasTrazadas, recargarParcelasTrazadas } from '../utils/parcelasGuardadas';
+import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, pasoDeEdicion, consumirModoPozo, consumirVerEnMapa, pedirAbrirDetalle, onCambioParcelasTrazadas, recargarParcelasTrazadas } from '../utils/parcelasGuardadas';
 import { firmaDeParcela } from '../utils/miniaturasParcela';
 import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaAutoVista, contornosDeParcelas } from '../utils/misParcelasEnMapa';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
@@ -611,6 +611,9 @@ const MapPage = () => {
     // 4, en esta zona. `null` el resto de las veces (comportamiento normal:
     // Editar entra en el paso de reparto).
     const [pozoAMover, setPozoAMover] = useState(null);
+    // Paso en que se abre el asistente al EDITAR (ver `pedirModoEdicion`):
+    // "Riego por cultivo" del detalle manda al 3. `null` = el de siempre.
+    const [pasoEdicion, setPasoEdicion] = useState(null);
 
     // La "limpieza de pantalla" del modo dibujo (ocultar capa base/capas/
     // terreno/buscador/dosel, subir zoom+compás y créditos) es SOLO para
@@ -679,6 +682,7 @@ const MapPage = () => {
         }
 
         const redibujar = eraRedimensionar();
+        const pasoPedido = pasoDeEdicion();
         const parcela = consumirModoEdicion();
         // El invitado CON sesión también traza y edita: es lo que vino a
         // hacer, y el backend le permite UNA parcela (más allá contesta 409
@@ -724,6 +728,7 @@ const MapPage = () => {
             setModoDibujo(true);
             setParcelaEnEdicion(parcela);
             setPozoAMover(null);
+            setPasoEdicion(pasoPedido);
             setFormAbierto(true);
             return;
         }
@@ -2571,7 +2576,7 @@ const MapPage = () => {
                 vertices={vertices}
                 anguloRejilla={anguloRejillaTrazo}
                 parcelaExistente={parcelaEnEdicion}
-                pasoInicial={pozoAMover ? 4 : null}
+                pasoInicial={pozoAMover ? 4 : pasoEdicion}
                 zonaInicial={pozoAMover?.numeroZona ?? 1}
                 onGuardar={handleGuardarParcela}
                 // Cancelar el formulario NO tira el trazado: se vuelve al mapa

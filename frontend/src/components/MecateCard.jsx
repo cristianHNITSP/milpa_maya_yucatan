@@ -186,8 +186,11 @@ const MecateCard = ({
     // la parcela en una bandera de un solo uso y navega al Mapa, que la
     // consume al entrar y abre el asistente directo en el paso de reparto
     // (el trazo ya existe, no hay nada que dibujar — ver MapPage.jsx).
-    const irAEditar = () => {
-        pedirModoEdicion(parcela);
+    // `paso`: en cuál abrir el asistente. El de siempre es el 2 (reparto);
+    // "Riego por cultivo" del detalle pide el 3 ("Cómo riegas"), que es
+    // donde SÍ se cambia el método — ver MetodoPorCultivoPanel.jsx.
+    const irAEditar = (paso = null) => {
+        pedirModoEdicion(parcela, paso);
         // 'forward' (no 'root'/'replace'): con esa tripleta el StackManager
         // de Ionic fuerza duration:0 y el outlet nunca cambia la página
         // visible (aunque la pestaña sí se enciende, porque MainTabs la
@@ -209,15 +212,25 @@ const MecateCard = ({
     // Editar y Redimensionar SACAN de esta pantalla y llevan al mapa, así
     // que se avisa antes: un toque despistado en el menú de tres puntos no
     // debe mudar al usuario de sección.
-    const editar = () => presentAlert({
-        header: 'Editar la parcela',
-        message: `Se abrirá «${parcela.nombre}» en el mapa para cambiar el `
-            + 'reparto de mecates. El trazo no se toca.',
-        buttons: [
-            { text: 'Cancelar', role: 'cancel' },
-            { text: 'Editar', handler: irAEditar },
-        ],
-    });
+    // `paso` llega como número desde el detalle (3 = "Cómo riegas") y como
+    // el EVENTO del clic desde los botones que la llaman directo, así que
+    // se filtra: solo un entero cuenta.
+    const editar = (paso) => {
+        const pasoPedido = Number.isInteger(paso) ? paso : null;
+        presentAlert({
+            header: pasoPedido === 3 ? 'Cambiar el método de riego' : 'Editar la parcela',
+            message: pasoPedido === 3
+                ? `Se abrirá «${parcela.nombre}» en el mapa, en el paso «Cómo `
+                  + 'riegas», para elegir el método de cada cultivo. El trazo '
+                  + 'y el reparto no se tocan.'
+                : `Se abrirá «${parcela.nombre}» en el mapa para cambiar el `
+                  + 'reparto de mecates. El trazo no se toca.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                { text: pasoPedido === 3 ? 'Ir al paso 3' : 'Editar', handler: () => irAEditar(pasoPedido) },
+            ],
+        });
+    };
 
     // Redimensionar es lo mismo pero avisando de lo que SÍ se puede perder:
     // mover una esquina cambia qué mecates caen dentro, y los que queden
@@ -859,7 +872,7 @@ const MecateCard = ({
                 // incluida. Estando dentro del detalle —que es donde se ve
                 // lo que hay que cambiar— había que cerrar, buscar la
                 // tarjeta y abrir el menú para llegar a él.
-                onEditar={() => { setDetalleAbierto(false); editar(); }}
+                onEditar={(paso) => { setDetalleAbierto(false); editar(paso); }}
             />
             )}
         </IonCard>

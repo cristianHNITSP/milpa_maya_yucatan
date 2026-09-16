@@ -3,7 +3,7 @@ import {
     IonList, IonListHeader, IonLabel, IonItem, IonNote, IonIcon,
     IonButton, IonSpinner, IonSelect, IonSelectOption,
 } from '@ionic/react';
-import { waterOutline, bulbOutline, checkmarkCircleOutline } from 'ionicons/icons';
+import { waterOutline, bulbOutline, checkmarkCircleOutline, createOutline } from 'ionicons/icons';
 import { avisoOk, avisoError } from '../utils/avisos';
 import AjusteAsentado from './AjusteAsentado';
 import { actualizarParcelaTrazada } from '../utils/parcelasGuardadas';
@@ -52,6 +52,22 @@ import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 // este panel sin que tenga que empujar su estado hacia arriba.
 const MetodoPorCultivoPanel = forwardRef(({
     parcela, avisos = [], onGuardado, asentado = false, conPie = false,
+    // ── Solo lectura: aquí se MIRA, se cambia en el paso 3 del trazado ──
+    //
+    // El detalle de la parcela lo monta así. La primera vuelta hizo el
+    // panel editable con candado (bloqueado con propuesta vigente, abierto
+    // a mano), y el usuario lo pidió de otra forma, dos veces, señalando
+    // esta lista: "aquí no debe poder cambiar absolutamente nada", y luego
+    // "si quiere modificar el método de riego desde aquí debe volver o
+    // enviarlo al paso 3 del modal de trazado". Tiene razón de fondo: el
+    // método de riego es una entrada del cálculo que se decide con los
+    // cultivos delante (paso 3, "Cómo riegas"), y un segundo sitio para
+    // cambiarlo es un segundo sitio donde puede quedar distinto.
+    //
+    // Con `soloLectura` no hay selector ni candado: cada cultivo con su
+    // método en texto, los avisos del catálogo, y UN botón que lleva al
+    // paso 3 (`onCambiar`). Sin el botón nadie sabría dónde sí se cambia.
+    soloLectura = false, onCambiar = null,
     // ¿El modal que contiene este panel está abierto? Hace falta porque el
     // detalle NO se desmonta al cerrarse (`keepContentsMounted`), así que
     // sin esto el candado abierto a mano sobrevivía a cerrar y reabrir
@@ -168,7 +184,7 @@ const MetodoPorCultivoPanel = forwardRef(({
         if (asentado || !modalAbierto) setAbierto(false);
     }, [asentado, modalAbierto, parcela?.id]);
 
-    const bloqueado = asentado && !abierto;
+    const bloqueado = soloLectura || (asentado && !abierto);
 
     // El estado vacío va DESPUÉS de los hooks: salir antes deja de llamarlos
     // en ese render, y React exige que sean siempre los mismos y en el mismo
@@ -241,7 +257,7 @@ const MetodoPorCultivoPanel = forwardRef(({
                 <IonLabel>Riego por cultivo</IonLabel>
             </IonListHeader>
 
-            {bloqueado && (
+            {bloqueado && !soloLectura && (
                 <AjusteAsentado
                     resumen={<h3>{resumenElegido}</h3>}
                     onAbrir={() => setAbierto(true)}
@@ -264,17 +280,33 @@ const MetodoPorCultivoPanel = forwardRef(({
 
             {/* Dónde el método elegido no le conviene al cultivo, con el
                 motivo. No bloquea nada: es para decidir a sabiendas. */}
-            {avisos.map((a) => (
-                <IonItem key={`aviso-${a.cultivo_id}`} lines="none">
-                    <IonIcon slot="start" icon={bulbOutline} color="warning" />
-                    <IonLabel className="ion-text-wrap">
-                        <p>
-                            <strong>{a.cultivo}</strong> se regaría por{' '}
-                            {a.usa}, y le iría mejor por {a.sugerido}.
-                        </p>
-                        {a.motivo && <IonNote>{a.motivo}</IonNote>}
-                    </IonLabel>
-                </IonItem>
+            {avisos.map((a) => (a.tipo === 'emisor_fuera_de_presion'
+                // Un emisor del catálogo que pide MÁS presión que la de
+                // diseño (la mediana de las fichas) no se propone comprar:
+                // el backend lo aparta y lo dice (brain.py::emisores_a_la_presion).
+                ? (
+                    <IonItem key={`presion-${a.producto}`} lines="none">
+                        <IonIcon slot="start" icon={bulbOutline} color="medium" />
+                        <IonLabel className="ion-text-wrap">
+                            <p>{a.mensaje}</p>
+                            <IonNote>
+                                Su ficha pide {a.presion_ficha_m} m; el sistema se dimensiona a{' '}
+                                {a.presion_diseno_m} m, la presión que comparten los demás emisores.
+                            </IonNote>
+                        </IonLabel>
+                    </IonItem>
+                ) : (
+                    <IonItem key={`aviso-${a.cultivo_id}`} lines="none">
+                        <IonIcon slot="start" icon={bulbOutline} color="warning" />
+                        <IonLabel className="ion-text-wrap">
+                            <p>
+                                <strong>{a.cultivo}</strong> se regaría por{' '}
+                                {a.usa}, y le iría mejor por {a.sugerido}.
+                            </p>
+                            {a.motivo && <IonNote>{a.motivo}</IonNote>}
+                        </IonLabel>
+                    </IonItem>
+                )
             ))}
 
             {cultivos.map((c) => {
@@ -287,6 +319,20 @@ const MetodoPorCultivoPanel = forwardRef(({
                 // valor válido — por eso no aparece como opción en la
                 // lista, y `guardar()` bloquea si se queda así.
                 const elegido = porCultivo[clave] ?? null;
+                if (soloLectura) {
+                    return (
+                        <IonItem key={clave} lines="none">
+                            <IonIcon slot="start" icon={waterOutline} color="primary" />
+                            <IonLabel className="ion-text-wrap">
+                                <h3>{c.nombre}</h3>
+                                <p>{elegido == null ? 'Sin método elegido' : `Por ${nombreOSinDefinir(elegido)}`}</p>
+                            </IonLabel>
+                            <IonNote slot="end">
+                                {c.area_ha != null ? `${c.area_ha.toFixed(2)} ha` : ''}
+                            </IonNote>
+                        </IonItem>
+                    );
+                }
                 return (
                     <IonItem key={clave}>
                         <IonIcon slot="start" icon={waterOutline} color="primary" />
@@ -324,6 +370,22 @@ const MetodoPorCultivoPanel = forwardRef(({
                             mayor y la eficiencia baja a la media de los dos
                             pesada por superficie. Vuelve a dimensionar para ver
                             cuánto cambia.
+                        </IonNote>
+                    </IonLabel>
+                </IonItem>
+            )}
+
+            {soloLectura && onCambiar && (
+                <IonItem lines="none">
+                    <IonButton fill="outline" size="small" onClick={onCambiar}>
+                        <IonIcon slot="start" icon={createOutline} />
+                        Cambiar en el paso 3 del trazado
+                    </IonButton>
+                    <IonLabel className="ion-text-wrap" style={{ marginInlineStart: 12 }}>
+                        <IonNote>
+                            El método se elige con los cultivos delante, en
+                            «Cómo riegas». Al cambiarlo hay que volver a
+                            dimensionar.
                         </IonNote>
                     </IonLabel>
                 </IonItem>

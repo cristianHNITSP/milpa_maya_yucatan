@@ -2094,6 +2094,12 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     avisos={detalleZona?.resultado?.agronomia?.avisos_metodo
                         ?? avisosDelReparto(parcela)}
                     onGuardado={recalcular}
+                    // Aquí no se cambia: se mira, y el botón manda al paso 3
+                    // del trazado (`onEditar(3)` cierra este modal y abre el
+                    // asistente en «Cómo riegas» — ver MecateCard.jsx). Pedido
+                    // dos veces sobre esta lista.
+                    soloLectura
+                    onCambiar={onEditar ? () => onEditar(3) : null}
                 />
 
                 {/* Mismo criterio: es una ENTRADA de la conducción, no un
@@ -2344,7 +2350,11 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                         <IonNote>
                                             Presión de riego: <strong>{p.presionRiegoM} m</strong>
                                             {p.desglosePresion && (
-                                                <> (emisor {p.desglosePresion.emisor_m} m, filtrado{' '}
+                                                <> (emisor {p.desglosePresion.emisor_m} m
+                                                    {p.desglosePresion.origen_emisor === 'catalogo' && p.desglosePresion.emisores?.length
+                                                        ? ` según la ficha de ${p.desglosePresion.emisores.join(', ')}`
+                                                        : p.desglosePresion.origen_emisor === 'metodo' ? ' (valor típico del método)' : ''}
+                                                    , filtrado{' '}
                                                     {p.desglosePresion.filtrado_m} m, distribución{' '}
                                                     {p.desglosePresion.distribucion_m} m)</>
                                             )}
