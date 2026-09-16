@@ -801,79 +801,95 @@ def seed():
         paneles_created += 1
     print(f"[10] Paneles solares: {paneles_created} creados")
 
-    # ── 11. Cultivos ──────────────────────────────────────────────
-    # Antes vivían SOLO en el frontend (frontend/src/utils/cultivos.js) —
-    # mismos 6, mismo `color` (el chip con el que se pintan en el pintor de
-    # mecates). `kc_medio` es el valor que ya usaba el frontend (fase de
-    # mayor consumo, la que manda al dimensionar); `kc_inicial`/`kc_final`
-    # son aproximaciones de FAO-56 (Allen et al., tabla 12) para el cultivo
-    # más parecido — el frontend nunca los necesitó porque solo usaba el
-    # Kc medio.
+    # ── 11. Cultivos y métodos de riego ──────────────────────────────
+    # Los cultivos vivían SOLO en el frontend (utils/cultivos.js) y
+    # `0001_initial_schema.py` sembró 4 base sin kc ni color. Hoy la fuente
+    # es la tabla `CULTIVOS` de abajo, con todo el dato agronómico. Van
+    # DESPUÉS de los métodos de riego porque cada cultivo sugiere uno (FK).
     from app.parcelas.models import Cultivo, MetodoRiego
-    # `0001_initial_schema.py` ya sembró 4 cultivos base (`maiz`, `horta`,
-    # `frutal`, `pastizal`) SIN kc/color — 3 de ellos son el mismo cultivo
-    # que ya vivía en el frontend, solo con otra `clave`. Se completan esos
-    # 3 con UPDATE (no se duplican con una clave nueva) y se agregan de
-    # ALTA los 3 que de verdad son nuevos.
-    CULTIVOS_A_COMPLETAR = [
-        # (clave YA EXISTENTE, kc_inicial, kc_medio, kc_final, color)
-        ("maiz",   0.30, 1.20, 0.35, "#e0a32e"),
-        ("horta",  0.70, 1.05, 0.95, "#4a9b7f"),
-        ("frutal", 0.50, 0.95, 0.70, "#8a6ea8"),
-    ]
-    cultivos_completados = 0
-    for clave, kc_i, kc_m, kc_f, color in CULTIVOS_A_COMPLETAR:
-        obj = Cultivo.query.filter_by(clave=clave).first()
-        if obj and obj.kc_medio is None:
-            obj.kc_inicial, obj.kc_medio, obj.kc_final, obj.color = kc_i, kc_m, kc_f, color
-            cultivos_completados += 1
-    print(f"[11] Cultivos base completados (kc/color): {cultivos_completados}/{len(CULTIVOS_A_COMPLETAR)}")
-
-    CULTIVOS_NUEVOS = [
-        # (clave, nombre, kc_inicial, kc_medio, kc_final, color)
-        # Morado y no verde: sobre la foto satelital de Yucatán —selva verde
-        # sobre suelo claro— un verde oliva se confunde con el fondo, y ese
-        # era el problema real; el matiz importa más que el contraste de
-        # luminancia. Morado es el único hueco entre el amarillo del maíz, el
-        # naranja de la calabaza y el rojo de "sin usar".
-        ("frijol",         "Frijol",         0.40, 1.15, 0.35, "#8256c9"),
-        ("calabaza",       "Calabaza",       0.50, 1.00, 0.80, "#d97b3a"),
-        ("chile_habanero", "Chile habanero", 0.60, 1.05, 0.90, "#c0453f"),
-    ]
-    cultivos_created = 0
-    for clave, nombre, kc_i, kc_m, kc_f, color in CULTIVOS_NUEVOS:
-        obj = Cultivo.query.filter_by(clave=clave).first()
-        if not obj:
-            obj = Cultivo(
-                clave=clave, nombre=nombre,
-                kc_inicial=kc_i, kc_medio=kc_m, kc_final=kc_f,
-                color=color, activo=True,
-            )
-            db.session.add(obj)
-            cultivos_created += 1
-    print(f"[11] Cultivos nuevos: {cultivos_created} creados, {len(CULTIVOS_NUEVOS)-cultivos_created} ya existían")
-
     # ── 11.1 Métodos de riego ───────────────────────────────────────
     # Técnica de aplicación de agua — DISTINTO de `Parcela.ciclo_riego`
     # (régimen temporal/continuo). `aprovechamiento` son eficiencias de
     # riego estándar (FAO, "Irrigation efficiency"): goteo/microaspersión
     # con muy poca pérdida, aspersión con pérdida por viento/evaporación,
     # manual/gravedad con la mayor pérdida.
+    #
+    # ── Con su PRESIÓN y su estado, no solo el nombre ────────────────
+    #
+    # La presión de trabajo (emisor + pérdida en filtro + pérdida en la
+    # red de distribución, en metros de columna de agua) la puso la
+    # migración e9c47b2d105f con un UPDATE… que en una base NUEVA no
+    # encuentra filas, porque el seed corre después de las migraciones.
+    # Producción quedó así el 2026-09-01: los cuatro métodos con presión
+    # NULL (→ respaldo de 10 m en brain.py) y un goteo que dimensionaba
+    # con la mitad de CDT que en desarrollo (15.9 vs 27.0 m). Lo que
+    # decide un número del cálculo tiene que vivir en el seed, no solo en
+    # una migración de una vez.
+    #
+    # `activo`: solo goteo y aspersión se ofrecen. Microaspersión y manual
+    # se quedan como filas —su lógica es simple y es implementación
+    # futura— pero INACTIVAS, para que ni la app ni el dimensionador las
+    # ofrezcan (pedido explícito: "en producción no deben salir").
     METODOS_RIEGO = [
-        # (clave, nombre, aprovechamiento)
-        ("goteo",          "Goteo",          0.90),
-        ("aspersion",      "Aspersión",      0.75),
-        ("microaspersion", "Microaspersión", 0.85),
-        ("manual",         "Manual",         0.60),
+        # (clave, nombre, aprovechamiento, activo, emisor_m, filtrado_m, distribucion_m)
+        ("goteo",          "Goteo",          0.90, True,   5.63, 8.00, 7.49),   # 8 psi de gotero + filtro de anillas + cabezal
+        ("aspersion",      "Aspersión",      0.75, True,  24.60, 3.00, 2.40),   # aspersor de impacto, 30-45 psi en el emisor
+        ("microaspersion", "Microaspersión", 0.85, False, 12.30, 4.00, 3.20),   # media presión, 15-20 psi — futura
+        ("manual",         "Manual",         0.60, False,  2.00, 0.00, 0.00),   # manguera: ni filtro ni red — futura
     ]
     riego_created = 0
-    for clave, nombre, aprov in METODOS_RIEGO:
+    for clave, nombre, aprov, activo, emisor, filtrado, distrib in METODOS_RIEGO:
         obj = MetodoRiego.query.filter_by(clave=clave).first()
         if not obj:
-            obj = MetodoRiego(clave=clave, nombre=nombre, aprovechamiento=aprov, activo=True)
+            obj = MetodoRiego(clave=clave, nombre=nombre, aprovechamiento=aprov)
             db.session.add(obj)
             riego_created += 1
+        # Idempotente: una base que ya tenía las filas (sin presión, o con
+        # los dos futuros activos) queda igual que una recién sembrada.
+        obj.activo = activo
+        obj.presion_emisor_m = emisor
+        obj.perdida_filtrado_m = filtrado
+        obj.perdida_distribucion_m = distrib
+        obj.presion_m = round(emisor + filtrado + distrib, 2)
     print(f"[11.1] Métodos de riego: {riego_created} creados, {len(METODOS_RIEGO)-riego_created} ya existían")
+
+    # ── 11. Cultivos: TODO su dato agronómico, y actualizando ────────────
+    #
+    # Antes el seed solo creaba la fila con kc y color; el resto (etapas en
+    # días, raíz, ciclo, método de riego sugerido y su porqué, separación de
+    # cinta, nota de marco) lo ponían cinco migraciones con UPDATE. En una
+    # base NUEVA el seed corre DESPUÉS de las migraciones, así que esos
+    # UPDATE no encontraron filas: producción quedó el 2026-09-01 con los
+    # siete cultivos sin etapas ni separación, y con `chile_habanero`
+    # activo cuando en desarrollo está apagado. Lo que decide un número del
+    # cálculo vive aquí, y se APLICA aunque la fila ya exista.
+    #
+    # `activo`: solo maíz, frijol y calabaza se ofrecen hoy; los demás
+    # quedan como filas para cuando tengan sus parámetros validados.
+    CULTIVOS = [
+        {"clave": "calabaza", "nombre": "Calabaza", "kc_inicial": 0.5, "kc_medio": 1.0, "kc_final": 0.8, "profundidad_raiz_m": 1.0, "ciclo_dias": 95, "activo": True, "color": "#d97b3a", "dias_inicial": 20, "dias_desarrollo": 30, "dias_media": 25, "dias_final": 20, "metodo_riego_sugerido_clave": "goteo", "motivo_metodo_riego": "Mojarle el follaje favorece hongos (mildiú, antracnosis). El goteo moja el suelo, no la hoja.", "separacion_cintas_sugerida_m": 1.5, "marco_siembra_nota": "La calabaza necesita marco amplio para la guía: de 1.5 a 2 m entre hileras."},
+        {"clave": "chile_habanero", "nombre": "Chile habanero", "kc_inicial": 0.6, "kc_medio": 1.05, "kc_final": 0.9, "profundidad_raiz_m": 0.8, "ciclo_dias": 120, "activo": False, "color": "#c0453f", "dias_inicial": 25, "dias_desarrollo": 35, "dias_media": 40, "dias_final": 20, "metodo_riego_sugerido_clave": None, "motivo_metodo_riego": None, "separacion_cintas_sugerida_m": None, "marco_siembra_nota": None},
+        {"clave": "frijol", "nombre": "Frijol", "kc_inicial": 0.4, "kc_medio": 1.15, "kc_final": 0.35, "profundidad_raiz_m": 0.7, "ciclo_dias": 90, "activo": True, "color": "#8256c9", "dias_inicial": 20, "dias_desarrollo": 30, "dias_media": 30, "dias_final": 10, "metodo_riego_sugerido_clave": "goteo", "motivo_metodo_riego": "Mojarle el follaje favorece hongos (mildiú, antracnosis). El goteo moja el suelo, no la hoja.", "separacion_cintas_sugerida_m": 0.6, "marco_siembra_nota": "El frijol va más junto que el maíz: la hilera ronda los 60 cm."},
+        {"clave": "frutal", "nombre": "Frutales", "kc_inicial": 0.5, "kc_medio": 0.95, "kc_final": 0.7, "profundidad_raiz_m": 1.5, "ciclo_dias": 365, "activo": False, "color": "#8a6ea8", "dias_inicial": 60, "dias_desarrollo": 90, "dias_media": 120, "dias_final": 95, "metodo_riego_sugerido_clave": None, "motivo_metodo_riego": None, "separacion_cintas_sugerida_m": None, "marco_siembra_nota": None},
+        {"clave": "horta", "nombre": "Hortalizas", "kc_inicial": 0.7, "kc_medio": 1.05, "kc_final": 0.95, "profundidad_raiz_m": 0.5, "ciclo_dias": 85, "activo": False, "color": "#4a9b7f", "dias_inicial": 20, "dias_desarrollo": 30, "dias_media": 25, "dias_final": 10, "metodo_riego_sugerido_clave": None, "motivo_metodo_riego": None, "separacion_cintas_sugerida_m": None, "marco_siembra_nota": None},
+        {"clave": "maiz", "nombre": "Maíz / Milpa", "kc_inicial": 0.3, "kc_medio": 1.2, "kc_final": 0.35, "profundidad_raiz_m": 1.2, "ciclo_dias": 125, "activo": True, "color": "#e0a32e", "dias_inicial": 20, "dias_desarrollo": 35, "dias_media": 40, "dias_final": 30, "metodo_riego_sugerido_clave": "aspersion", "motivo_metodo_riego": "Hoja erecta y marco amplio: tolera bien el follaje mojado y la aspersión cubre el marco de milpa.", "separacion_cintas_sugerida_m": 0.8, "marco_siembra_nota": "Una cinta por hilera de maíz. En milpa la hilera va de 75 a 90 cm."},
+        {"clave": "pastizal", "nombre": "Pastizal", "kc_inicial": 0.4, "kc_medio": 0.85, "kc_final": 0.85, "profundidad_raiz_m": 1.0, "ciclo_dias": 365, "activo": False, "color": None, "dias_inicial": 10, "dias_desarrollo": 20, "dias_media": 300, "dias_final": 35, "metodo_riego_sugerido_clave": None, "motivo_metodo_riego": None, "separacion_cintas_sugerida_m": None, "marco_siembra_nota": None},
+    ]
+    from app.parcelas.models import MetodoRiego as _MR
+    _metodo_id = {m.clave: m.id for m in _MR.query.all()}
+    cultivos_created = 0
+    for c in CULTIVOS:
+        obj = Cultivo.query.filter_by(clave=c["clave"]).first()
+        if not obj:
+            obj = Cultivo(clave=c["clave"], nombre=c["nombre"])
+            db.session.add(obj)
+            cultivos_created += 1
+        for k, v in c.items():
+            if k in ("clave", "metodo_riego_sugerido_clave"):
+                continue
+            setattr(obj, k, v)
+        obj.metodo_riego_sugerido_id = _metodo_id.get(c["metodo_riego_sugerido_clave"])
+    print(f"[11] Cultivos: {cultivos_created} creados, {len(CULTIVOS)-cultivos_created} actualizados")
 
     # ── 12. Roles base ───────────────────────────────────────────
     from app.auth.models import Rol, Usuario, UsuarioRol
