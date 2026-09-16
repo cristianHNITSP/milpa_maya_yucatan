@@ -4,11 +4,18 @@ Casi ninguna toca la base: las eficiencias y las pérdidas ya no viven dentro
 del motor, entran como argumento, y eso es justo lo que hace que se puedan
 probar sin levantar nada.
 
-Las CUATRO que sí —las marcadas `@pytest.mark.integracion`— llaman a
-`dimensionar_proyecto(municipio_id=...)`, que va a buscar la climatología del
-municipio a Postgres. Se quedaron aquí porque prueban el mismo motor, pero no
-son unitarias: en CI, que no levanta base, fallaban con `connection refused`.
-Ahora se deseleccionan ahí y siguen corriendo en local. Ver pytest.ini.
+Las OCHO que sí —las marcadas `@pytest.mark.integracion`— llaman a
+`dimensionar_proyecto(municipio_id=...)` o `dimensionar_proyecto(lat=...,
+lng=...)`, que en los dos casos van a buscar la climatología a Postgres
+(`obtener_clima_coordenadas` → `interpolar_et0`). Se quedaron aquí porque
+prueban el mismo motor, pero no son unitarias: en CI, que no levanta base,
+fallaban con `connection refused`. Ahora se deseleccionan ahí y siguen
+corriendo en local. Ver pytest.ini.
+
+Las cuatro últimas (origen de la fracción mojada y memoria de cálculo) se
+sumaron sin la marca y CI se quedó en rojo hasta que se detectó: llaman a
+`dimensionar_proyecto` con lat/lng igual que las otras, así que el mismo
+motivo aplica.
 """
 import math
 
@@ -1152,6 +1159,7 @@ def test_la_formula_de_la_fraccion_mojada_vive_en_un_solo_sitio():
     assert fraccion_mojada(0.75, 0) is None
 
 
+@pytest.mark.integracion  # necesita la climatología del municipio en la base
 def test_el_origen_de_la_fraccion_mojada_sobrevive_hasta_los_supuestos(app):
     """La cadena que estaba rota, comprobada de punta a punta.
 
@@ -1187,6 +1195,7 @@ def test_el_origen_de_la_fraccion_mojada_sobrevive_hasta_los_supuestos(app):
         assert _origen(clave) != clave
 
 
+@pytest.mark.integracion  # necesita la climatología del municipio en la base
 def test_la_fraccion_mojada_no_entra_en_el_calculo_por_esta_via(app):
     """Publicarla NO puede cambiar ningún número.
 
@@ -1209,6 +1218,7 @@ def test_la_fraccion_mojada_no_entra_en_el_calculo_por_esta_via(app):
 
 # ── La memoria de cálculo ───────────────────────────────────────────────
 
+@pytest.mark.integracion  # necesita la climatología del municipio en la base
 def test_la_memoria_reconstruye_el_calculo_entero(app):
     """Un resultado sin su derivación no se puede auditar, solo creer.
 
@@ -1244,6 +1254,7 @@ def test_la_memoria_reconstruye_el_calculo_entero(app):
             assert paso["resultado"] is not None, paso["concepto"]
 
 
+@pytest.mark.integracion  # necesita la climatología del municipio en la base
 def test_la_memoria_no_deja_pasar_claves_internas(app):
     """Lo que se enseña son palabras, no los identificadores del código.
 
