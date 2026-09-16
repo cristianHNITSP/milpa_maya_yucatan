@@ -875,6 +875,22 @@ html.ios .raster-cursor-valor {
     color: var(--text-secondary, #55605e);
 }
 
+/* Los números del cálculo que le tocan a la pieza, uno por renglón: el
+   primero separado de la etiqueta por espacio, no por una raya. Cifras en
+   tabulares para que se lean en columna. */
+.globo-pieza__dato {
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary, #2a3432);
+}
+
+.globo-pieza__etiqueta + .globo-pieza__dato,
+.globo-pieza__nombre + .globo-pieza__dato {
+    margin-top: 4px;
+}
+
 .globo-pieza .maplibregl-popup-tip {
     display: none;
 }
@@ -908,6 +924,6 @@ html.ios .raster-cursor-valor {
 }
 
 .insignia-cultivo__emoji {
-    font-size: 0.95rem;
-    line-height: 1;
+    display: inline-flex;
+    line-height: 0;
 }

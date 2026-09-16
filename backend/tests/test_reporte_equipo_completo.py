@@ -1,58 +1,58 @@
-"""Que el PDF pregunte al catálogo lo MISMO que pregunta la pantalla.
+"""Que el PDF enseñe el MISMO equipo que la pantalla.
 
-El defecto que esta prueba fija: `_generar_reporte` en `tasks.py` rearma la
-propuesta desde lo guardado —no la recalcula con `brain.py`— y llamaba a
-`equipo_que_cumple` con 7 de sus 13 entradas. Las seis que faltaban no eran
-adorno: sin `caudal_requerido_m3h` ninguna bomba pasa el filtro de gasto, sin
-`conduccion` y `distribucion` no hay tubería ni cinta, y sin
-`estructura_de_paneles` no hay riel. El documento salía diciendo que NINGÚN
-elemento del catálogo cumplía y sin los metros de material, en proyectos cuyo
-cálculo sí los tenía.
-
-Un argumento que falta no rompe nada —todos tienen valor por omisión—, así que
-ni el intérprete ni las pruebas de cálculo lo iban a ver. Por eso se comprueba
-la FORMA de la llamada: se leen los dos sitios que llaman a `equipo_que_cumple`
-(`brain.py`, que es el que manda, y `tasks.py`) y se exige que el segundo nombre
-todo lo que nombra el primero. Es la divergencia entre los dos, no el valor de
-ninguno, lo que produjo el defecto.
+El defecto que esto fijaba: `_generar_reporte` rearmaba la propuesta
+preguntándole otra vez al catálogo, con menos datos que el motor, y el
+documento salía diciendo que NINGÚN equipo cumplía en proyectos cuyo cálculo
+sí lo tenía. Hoy cada zona guarda su propuesta completa (`propuesta.cumplen`,
+con precios y tiendas), así que el documento la LEE en vez de rehacerla: la
+divergencia no se vigila, se elimina. Estas pruebas fijan eso.
 """
 import ast
-import inspect
+import io
 from pathlib import Path
 
-from app.calculos.selector import equipo_que_cumple
+from pypdf import PdfReader
 
 RAIZ = Path(__file__).resolve().parents[1] / "app"
 
 
-def _argumentos_de_la_llamada(ruta: Path) -> set[str]:
-    """Los nombres que `ruta` le pasa a `equipo_que_cumple`, por keyword."""
-    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
-    for nodo in ast.walk(arbol):
-        if (isinstance(nodo, ast.Call)
-                and isinstance(nodo.func, ast.Name)
-                and nodo.func.id == "equipo_que_cumple"):
-            return {kw.arg for kw in nodo.keywords if kw.arg}
-    raise AssertionError(f"no hay ninguna llamada a equipo_que_cumple en {ruta}")
+def test_el_reporte_no_vuelve_a_preguntarle_al_catalogo():
+    """Si alguien reintroduce la consulta al catálogo en el worker, vuelve a
+    haber dos listas de equipo que pueden no coincidir."""
+    arbol = ast.parse((RAIZ / "tasks.py").read_text(encoding="utf-8"))
+    llamadas = [n for n in ast.walk(arbol)
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                and n.func.id == "equipo_que_cumple"]
+    assert not llamadas, "el documento tiene que leer la propuesta guardada"
 
 
-def test_el_reporte_pasa_los_mismos_argumentos_que_el_motor():
-    del_motor = _argumentos_de_la_llamada(RAIZ / "calculos" / "brain.py")
-    del_reporte = _argumentos_de_la_llamada(RAIZ / "tasks.py")
-
-    faltan = del_motor - del_reporte
-    assert not faltan, (
-        "El PDF le pregunta al catálogo con menos datos que la pantalla, así "
-        "que va a enseñar menos equipo que ella —y con los filtros de caudal, "
-        f"tubería y estructura vacíos, ninguno. Faltan: {sorted(faltan)}")
+class _Proyecto:
+    id = 1
+    nombre_proyecto = "Prueba"
+    parcela = None
+    updated_at = None
+    created_at = None
 
 
-def test_ningun_sitio_inventa_argumentos():
-    """Un nombre de más es un `TypeError` en producción, no aquí."""
-    validos = set(inspect.signature(equipo_que_cumple).parameters)
-    for ruta in (RAIZ / "calculos" / "brain.py", RAIZ / "tasks.py"):
-        sobran = _argumentos_de_la_llamada(ruta) - validos
-        assert not sobran, f"{ruta.name} pasa argumentos que no existen: {sorted(sobran)}"
+def test_el_pdf_lista_el_equipo_guardado():
+    from app.reportes import generador
+
+    bomba = {"marca": "Marca&Co", "modelo": "BOMBA-GUARDADA-1", "tipo_bomba": "sumergible",
+             "caudal_max_m3h": 3, "carga_max_m": 40, "precio_mxn": 1000,
+             "enlaces": [{"tienda": "Tienda X", "url": "https://x.example/b", "precio_mxn": 1000}]}
+    resultado = {
+        "hidraulica": {"cdt_calculada_m": 30, "caudal_diseno_m3h": 1.5, "tipo_riego": "goteo"},
+        "ingenieria": {"potencia_fv_kwp": 0.5, "potencia_hidraulica_w": 300},
+        "agronomia": {"desglose_mensual": [], "mes_critico": {"mes": 4}, "metodos_riego": ["goteo"]},
+        "propuesta": {"cumplen": {"bombas": [bomba]},
+                      "requisitos": {"caudal_min_m3h": 1.5, "carga_min_m": 30},
+                      "costo_estimado": {"total_mxn": 1000, "categorias": []}},
+    }
+    zonas = [{"numero": 1, "area_ha": 0.1, "resultados": {"neutro": resultado}}]
+    texto = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(
+        generador.construir_pdf(_Proyecto(), zonas))).pages)
+    assert "BOMBA-GUARDADA-1" in texto and "Marca&Co" in texto
+    assert "https://x.example/b" in texto, "y su tienda, en las referencias"
 
 
 # ── Qué escenario guardado se lee ────────────────────────────────────────

@@ -50,33 +50,11 @@ class BaseConfig:
     CACHE_TYPE = "SimpleCache"       # in-memory, sin dependencias extra
     CACHE_DEFAULT_TIMEOUT = 3600     # 1 hora
 
-    # ── DENUE (INEGI) — negocios reales como referencia en el mapa ──────────
-    # Directorio Estadístico Nacional de Unidades Económicas: el censo oficial
-    # de negocios de México, gratis. Se agregó porque OpenStreetMap (la fuente
-    # de los íconos de POI del mapa, ver 'ciudad3d-poi-*' en MapView.jsx) casi
-    # no tiene nada mapeado en pueblos chicos — verificado en vivo: Telchac
-    # Pueblo trae 9 POI de OSM (2 útiles) contra 345 negocios reales en DENUE
-    # a 1.5km del centro, confirmado también contra Overpass (consulta directa
-    # a OSM, para descartar que fuera un tile de OpenFreeMap desactualizado).
-    #
-    # El token es GRATIS pero hay que registrarlo aparte (formulario de INEGI,
-    # sin costo): https://www.inegi.org.mx/servicios/api_denue.html — "PRUEBA"
-    # de abajo es un valor de repuesto que funcionó en las pruebas de este
-    # cambio (la consulta por radio no parece exigir un token válido de
-    # verdad), pero no hay garantía de que INEGI no lo bloquee más adelante;
-    # producción debería tener uno registrado de verdad en la variable de
-    # entorno.
-    DENUE_TOKEN = os.getenv("DENUE_TOKEN", "PRUEBA")
-
     # ── Servicios externos ────────────────────────────────────────────────────
     # Estaban escritos a mano dentro de los módulos que los usan. Aquí se pueden
     # apuntar a otro proveedor, a un espejo o a un doble de pruebas sin tocar
     # código — que es la razón de que una URL de servicio sea configuración y no
     # una constante.
-    DENUE_API_URL = os.getenv(
-        "DENUE_API_URL",
-        "https://www.inegi.org.mx/app/api/denue/v1/consulta/buscar/todos",
-    )
     # Solo el HOST. Las rutas de los endpoints y la lista de parámetros son
     # constantes de `app/services/weather.py`: forman parte de la fórmula,
     # no del despliegue. Un `.env` con la lista vieja hacía que un

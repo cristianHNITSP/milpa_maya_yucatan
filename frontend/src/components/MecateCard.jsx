@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
     IonCard,
     IonCardHeader,
@@ -23,7 +23,6 @@ import {
     useIonRouter,
 } from '@ionic/react';
 import {
-    leafOutline,
     waterOutline,
     locationOutline,
     ellipsisVertical,
@@ -34,6 +33,7 @@ import {
     trashOutline,
     calculatorOutline,
     navigateOutline,
+    mapOutline,
 } from 'ionicons/icons';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
 import useFirmaVista from '../hooks/useFirmaVista';
@@ -43,14 +43,17 @@ import MecateDetalleModal from './MecateDetalleModal';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { textoMecates, textoArea } from '../utils/mecates';
 import { puedeDimensionar } from '../utils/dimensionamiento';
+import { obtenerCatalogos } from '../utils/catalogos';
 import {
-    pedirModoEdicion, pedirModoRedimensionar, pedirModoPozo, borrarParcelaTrazada,
+    pedirModoEdicion, pedirModoRedimensionar, pedirModoPozo, pedirVerEnMapa, borrarParcelaTrazada,
     restaurarParcelaTrazada, recargarParcelasTrazadas,
 } from '../utils/parcelasGuardadas';
 import { avisoOk, avisoError } from '../utils/avisos';
+import { preguntarPorElPar, fraseDeResultado } from '../utils/confirmarBorradoPar';
 import { vistaDeProyecto } from '../utils/parcelasGuardadas';
 import { useEscenario } from '../context/EscenarioContext.jsx';
 import { ETIQUETA_ESCENARIO } from '../utils/escenarios';
+import IconoCultivo from './IconoCultivo';
 
 const mapWrap = { position: 'relative', height: 160 };
 // El hueco del mapa mientras la tarjeta no está a la vista. Ocupa el mismo
@@ -104,8 +107,6 @@ const solidChip = (color) => ({
     '--background': `var(--ion-color-${color})`,
     '--color': `var(--ion-color-${color}-contrast)`,
 });
-// El IonIcon no hereda el --color del chip: se lo pasamos explícito.
-const chipIcon = (color) => ({ color: `var(--ion-color-${color}-contrast)` });
 
 const MecateCard = ({
     parcela,
@@ -146,10 +147,34 @@ const MecateCard = ({
         setDetalleAbierto(true);
     };
     const [presentActionSheet] = useIonActionSheet();
+    // Una SEGUNDA instancia para la hoja de "¿cuál bomba?". Abrirla desde el
+    // manejador de la primera, con el mismo hook y mientras la primera se
+    // está cerrando, no enseñaba nada: la segunda hoja nunca llegaba al DOM
+    // y "Mover el pozo y la bomba" no hacía nada en una parcela de dos
+    // zonas (reproducido en navegador). Ahora la acción elegida se guarda
+    // y corre cuando la primera hoja TERMINÓ de cerrarse.
+    const [presentHojaZonas] = useIonActionSheet();
+    const accionPendienteRef = useRef(null);
     const [presentAlert] = useIonAlert();
     const router = useIonRouter();
     // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
     const { propuesta } = parcela;
+    // ── Una propuesta que dejó de valer NO enseña sus cifras ────────────
+    //
+    // Antes se enseñaban igual, con un aviso encima ("son lo último que
+    // hubo"). Pedido explícito, y con razón: "al momento de editar los
+    // pozos los cálculos anteriores se invalidan y ya no deben mostrarse,
+    // hasta que ya nuevamente calcule". Una bomba, un CDT y un costo
+    // calculados con el pozo en otro sitio no son "lo último que hubo":
+    // son un número que ya no describe nada, y puesto en una tarjeta se
+    // lee como el presupuesto de la parcela.
+    const propuestaVigente = Boolean(propuesta && !propuesta.obsoleta);
+    // Qué cambió, para poder decirlo. `entradasCambiaron` cubre pozo,
+    // orientación, tubería, zonas, reparto de mecates y cultivos; si no es
+    // eso, fue el trazo (lo único que marcaba obsoleto antes).
+    const porQueDejoDeValer = propuesta?.entradasCambiaron
+        ? 'Cambiaste el pozo, la tubería o el reparto después de este cálculo.'
+        : 'El trazo cambió después de este cálculo.';
     // Los números CAMBIAN con la vista (neutro/optimista, preferencia
     // global) — lo estructural de `propuesta` (si existe, si está obsoleta)
     // no. `null` si esta parcela no tiene guardado el escenario que se
@@ -227,9 +252,26 @@ const MecateCard = ({
         pedirModoPozo(parcela, numeroZona);
         router.push('/map', 'forward');
     };
+    // ── "Verla en el mapa grande" ──────────────────────────────────────
+    //
+    // El mapa grande nunca había sabido nada de las parcelas guardadas:
+    // servía para trazar una nueva y ahí terminaba. Todo lo calculado
+    // —reparto de mecates, tubería, pozo, bomba, paneles, emisores— solo se
+    // veía en el recuadro de "Ver más información", que es pequeño y está
+    // acotado a la propia parcela.
+    //
+    // Pedido: "el cálculo y la parcela con todos los elementos también debe
+    // verse en el mapa grande […] para que él vea su parcela en acción en
+    // el mapa". Mismo mecanismo de bandera de un solo uso que las demás
+    // acciones de este menú.
+    const verEnMapaGrande = () => {
+        pedirVerEnMapa(parcela);
+        router.push('/map', 'forward');
+    };
+
     const moverPozo = () => {
         if (zonas.length < 2) { irAMoverPozo(1); return; }
-        presentActionSheet({
+        presentHojaZonas({
             header: '¿Cuál bomba deseas mover?',
             buttons: [
                 ...zonas.map((z) => ({
@@ -246,39 +288,56 @@ const MecateCard = ({
     // (soft delete + /restaurar + /permanente) y la pantalla no lo usaba.
     // El mensaje lo dice para que nadie crea que perdió el trabajo, y el
     // aviso deja deshacerlo sin ir a buscar la papelera.
-    const eliminar = () => presentAlert({
-        header: '¿Mandar a la papelera?',
-        message: `«${parcela.nombre}» dejará de aparecer en tus parcelas. `
-            + 'Puedes recuperarla desde la papelera; ahí se borra de verdad.',
-        buttons: [
-            { text: 'Cancelar', role: 'cancel' },
-            {
-                text: 'Mandar a la papelera',
-                role: 'destructive',
-                handler: async () => {
-                    const idNumerico = Number(String(parcela.id).split('-').pop());
+    // ── Y su cálculo, en la misma pregunta ──────────────────────────────
+    //
+    // El diálogo tenía UN botón destructivo y dejaba el dimensionamiento
+    // vivo y huérfano: sin terreno que mirar, pero en la lista de
+    // Proyectos y con sus documentos. En la base del piloto había 3 así.
+    // Pedido: "una opción para eliminar tanto la parcela como el proyecto
+    // calculado de una vez en una sola pasada".
+    //
+    // Va como segundo botón del MISMO diálogo, no como otra entrada de
+    // menú: lo que molestaba era el salto entre menús.
+    //
+    // Y el "Deshacer" del aviso recupera lo MISMO que se borró — si se fue
+    // el par, vuelve el par. Deshacer a medias sería peor que no ofrecerlo.
+    const eliminar = async () => {
+        const idNumerico = Number(String(parcela.id).split('-').pop());
+        const hayCalculo = Boolean(parcela.propuesta?.proyectoId);
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
+            header: '¿Mandar a la papelera?',
+            message: `«${parcela.nombre}» dejará de aparecer en tus parcelas. `
+                + 'Puedes recuperarla desde la papelera; ahí se borra de verdad.',
+            nota: 'Su cálculo guardado se queda, salvo que lo mandes también.',
+            hayPar: hayCalculo,
+            solo: hayCalculo ? 'Solo la parcela' : 'Mandar a la papelera',
+            conPar: 'La parcela y su cálculo',
+        });
+        if (!ok) return;
+        try {
+            const r = await borrarParcelaTrazada(idNumerico, { conProyecto: conPar });
+            avisoOk(fraseDeResultado({
+                verbo: 'a la papelera', cuantas: 1,
+                singular: `«${parcela.nombre}»`, plural: 'parcelas',
+                pares: r?.proyectos ?? 0,
+                parSingular: 'su cálculo', parPlural: 'sus cálculos',
+            }), {
+                texto: 'Deshacer',
+                onClick: async () => {
                     try {
-                        await borrarParcelaTrazada(idNumerico);
-                        avisoOk(`«${parcela.nombre}» está en la papelera`, {
-                            texto: 'Deshacer',
-                            onClick: async () => {
-                                try {
-                                    await restaurarParcelaTrazada(idNumerico);
-                                    await recargarParcelasTrazadas();
-                                    avisoOk('Parcela recuperada');
-                                } catch (e) {
-                                    avisoError(e, 'No se pudo recuperar la parcela.');
-                                }
-                            },
-                        });
+                        await restaurarParcelaTrazada(idNumerico, { conProyecto: conPar });
                         await recargarParcelasTrazadas();
+                        avisoOk(conPar ? 'Parcela y cálculo recuperados' : 'Parcela recuperada');
                     } catch (e) {
-                        avisoError(e, 'No se pudo eliminar la parcela.');
+                        avisoError(e, 'No se pudo recuperar la parcela.');
                     }
                 },
-            },
-        ],
-    });
+            });
+            await recargarParcelasTrazadas();
+        } catch (e) {
+            avisoError(e, 'No se pudo eliminar la parcela.');
+        }
+    };
 
     // ── La vista previa ─────────────────────────────────────────────────
     //
@@ -310,9 +369,13 @@ const MecateCard = ({
     }));
     // Los métodos presentes, sin repetir: el de cada cultivo o, si no lo
     // tiene, el de la parcela.
+    // Con su NOMBRE ("Aspersión"), no la clave interna ("aspersion"), que
+    // es lo que salía en el chip.
+    const nombreMetodo = (clave) => (obtenerCatalogos().metodosRiego ?? [])
+        .find((m) => m.clave === clave)?.nombre ?? clave;
     const metodosDeLaParcela = [...new Set(
         (parcela.reparto ?? []).map((c) => c.metodo_riego ?? parcela.cicloRiego),
-    )].filter(Boolean);
+    )].filter(Boolean).map(nombreMetodo);
 
     useEffect(() => {
         if (!mapaVisible) return undefined;
@@ -356,12 +419,26 @@ const MecateCard = ({
                     icon: calculatorOutline,
                     disabled: !puedeDimensionar(parcela), handler: calcularAhora,
                 },
+                {
+                    // Antes de Editar: mirar no cambia nada, y es lo que
+                    // más se va a querer hacer de este menú.
+                    text: 'Verla en el mapa grande', icon: mapOutline,
+                    handler: () => { accionPendienteRef.current = verEnMapaGrande; },
+                },
                 { text: 'Editar', icon: createOutline, handler: editar },
                 { text: 'Volver a trazar', icon: resizeOutline, handler: redimensionar },
-                { text: 'Mover el pozo y la bomba', icon: navigateOutline, handler: moverPozo },
+                {
+                    text: 'Mover el pozo y la bomba', icon: navigateOutline,
+                    handler: () => { accionPendienteRef.current = moverPozo; },
+                },
                 { text: 'Eliminar', icon: trashOutline, role: 'destructive', handler: eliminar },
                 { text: 'Cancelar', role: 'cancel' },
             ],
+            onDidDismiss: () => {
+                const accion = accionPendienteRef.current;
+                accionPendienteRef.current = null;
+                accion?.();
+            },
         });
 
     return (
@@ -448,7 +525,15 @@ const MecateCard = ({
                                 '--color': '#fff',
                             }}
                         >
-                            <IonIcon icon={leafOutline} style={{ color: '#fff' }} aria-hidden="true" />
+                            {/* El icono del cultivo en una pastilla blanca: sobre
+                                el color del chip un dibujo a color no se lee. */}
+                            <span style={{
+                                display: 'inline-flex', background: '#fff', borderRadius: 999,
+                                padding: 2, marginInlineEnd: 6,
+                            }}
+                            >
+                                <IconoCultivo nombre={c.nombre} tam={14} />
+                            </span>
                             <IonLabel>{c.nombre}</IonLabel>
                         </IonChip>
                     ))}
@@ -486,9 +571,44 @@ const MecateCard = ({
                             {parcela.municipio}
                         </IonCardSubtitle>
                     </div>
-                    <IonButton fill="clear" color="medium" size="small" onClick={abrirOpciones}>
-                        <IonIcon slot="icon-only" icon={ellipsisVertical} />
-                    </IonButton>
+                    {/* ── "Verla en el mapa grande", a la vista ──────────
+                        Existía, pero enterrada en el menú de tres puntos:
+                        reportado como "en Mis Parcelas no hay un elemento que
+                        me redirija a dicha parcela pero en el mapa grande".
+                        Una acción que nadie encuentra es una acción que no
+                        existe. Se queda TAMBIÉN en el menú (mismo handler, no
+                        una copia) para quien ya la busca ahí.
+
+                        Solo con trazo: sin vértices no hay nada que enseñar y
+                        el mapa se abriría en cualquier sitio. */}
+                    <div style={{ display: 'flex', alignItems: 'center' }}>
+                        {parcela.vertices?.length >= 3 && (
+                            <IonButton
+                                fill="clear"
+                                color="medium"
+                                size="small"
+                                onClick={verEnMapaGrande}
+                                aria-label={`Ver ${parcela.nombre} en el mapa grande`}
+                                title="Ver en el mapa grande"
+                            >
+                                <IonIcon slot="icon-only" icon={mapOutline} />
+                            </IonButton>
+                        )}
+                        {/* Con nombre: es el único botón de la tarjeta que
+                            era un icono sin etiqueta, así que un lector de
+                            pantalla en una lista de seis tarjetas leía seis
+                            veces "botón" sin decir de cuál. */}
+                        <IonButton
+                            fill="clear"
+                            color="medium"
+                            size="small"
+                            onClick={abrirOpciones}
+                            aria-label={`Más opciones de ${parcela.nombre}`}
+                            title="Más opciones"
+                        >
+                            <IonIcon slot="icon-only" icon={ellipsisVertical} />
+                        </IonButton>
+                    </div>
                 </div>
             </IonCardHeader>
 
@@ -502,42 +622,43 @@ const MecateCard = ({
                     excepción dejaba la pantalla ENTERA en blanco. En su lugar
                     se dice lo que falta y se enseña la superficie, que es el
                     dato que esa parcela sí tiene. */}
-                {propuesta ? (
+                {parcela.precalculoEn && (
+                    <IonItem lines="none" className="ion-no-padding">
+                        <IonIcon slot="start" icon={calculatorOutline} color="warning" />
+                        <IonLabel className="ion-text-wrap">
+                            <IonText color="warning">Tienes un cálculo sin guardar</IonText>
+                            <IonNote>
+                                {' '}Del {new Date(parcela.precalculoEn).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}.
+                                Ábrelo en «Ver más información» para guardarlo.
+                            </IonNote>
+                        </IonLabel>
+                    </IonItem>
+                )}
+                {propuestaVigente ? (
                     <>
-                    {/* El trazo cambió después de calcular: las cifras de
-                        abajo se hicieron sobre otra superficie. Se enseñan
-                        igual —son lo último que hubo— pero diciendo que hay
-                        que rehacerlas. */}
-                    {propuesta.obsoleta && (
-                        <IonItem lines="none" className="ion-no-padding">
-                            <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
-                            <IonLabel className="ion-text-wrap">
-                                <IonText color="warning">Hay que volver a calcular</IonText>
-                                <IonNote> El trazo cambió después de este cálculo.</IonNote>
-                            </IonLabel>
-                        </IonItem>
-                    )}
                     {/* El MOTOR cambió después de este cálculo. Distinto de
-                        `obsoleta`, que es "cambió el trazo": ahí lo que dejó
-                        de valer es la superficie, aquí lo que dejó de valer
-                        es CÓMO se calculó — mismo terreno, otras cuentas. Por
-                        eso son dos avisos y no uno, y por eso este no se
-                        enseña si ya está el otro: rehacer el cálculo arregla
-                        los dos a la vez y repetirlo sería regañar dos veces
-                        por la misma acción pendiente.
+                        `obsoleta`, que es "cambió el terreno o la
+                        instalación": ahí lo que dejó de valer es SOBRE QUÉ
+                        se calculó —y por eso las cifras ya no se enseñan,
+                        ver `propuestaVigente`—, aquí lo que dejó de valer es
+                        CÓMO — mismo terreno, otras cuentas, cifras que
+                        siguen describiendo la parcela. Por eso son dos
+                        avisos y no uno, y por eso este vive en la rama de la
+                        propuesta vigente.
 
                         Sale solo, sin migración ni tarea que lo marque: se
                         compara `version_capacidades` contra
                         `VERSION_CAPACIDADES_ACTUAL` al leer (ver
                         `ProyectoDimensionamiento.to_dict`). */}
-                    {propuesta.desactualizado && !propuesta.obsoleta && (
+                    {propuesta.desactualizado && (
                         <IonItem lines="none" className="ion-no-padding">
                             <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
                             <IonLabel className="ion-text-wrap">
                                 <IonText color="warning">Conviene volver a calcular</IonText>
                                 <IonNote>
-                                    {' '}Desde este cálculo mejoró cómo se mide la
-                                    tubería y dónde va el equipo.
+                                    {' '}Recalcular trae los goteros o aspersores de cada
+                                    zona, el aviso si el pozo queda lejos y el horario
+                                    de cada turno.
                                 </IonNote>
                             </IonLabel>
                         </IonItem>
@@ -651,12 +772,29 @@ const MecateCard = ({
                             )}
                         </IonLabel>
                         <IonButton slot="end" fill="clear" size="small" onClick={() => setDetalleAbierto(true)}>
-                            Ver detalles
+                            Ver más información
                         </IonButton>
                     </IonItem>
                     </>
                 ) : (
                     <>
+                        {/* HABÍA un cálculo y dejó de valer. Va ARRIBA de
+                            las medidas del terreno: es lo primero que hay
+                            que saber de esta tarjeta, y sin decirlo la
+                            parcela se leería como "nunca calculada" —que
+                            haría creer que el trabajo se perdió. */}
+                        {propuesta?.obsoleta && (
+                            <IonItem lines="none" className="ion-no-padding">
+                                <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
+                                <IonLabel className="ion-text-wrap">
+                                    <IonText color="warning">Hay que volver a calcular</IonText>
+                                    <IonNote>
+                                        {` ${porQueDejoDeValer} Las cifras de antes ya no `}
+                                        se enseñan porque no describen esta parcela.
+                                    </IonNote>
+                                </IonLabel>
+                            </IonItem>
+                        )}
                         <IonGrid className="ion-no-padding">
                             <IonRow>
                                 <IonCol size="6">
@@ -678,17 +816,21 @@ const MecateCard = ({
                             </IonRow>
                         </IonGrid>
 
-                        {/* Nunca dimensionada. Distinto de `obsoleta`, que
-                            se dice arriba: una pide hacerlo y la otra
-                            rehacerlo, y confundirlas hace que alguien crea
-                            que perdió su cálculo. */}
+                        {/* "Falta" contra "Hay que volver a": una pide
+                            hacerlo por primera vez y la otra rehacerlo, y
+                            confundirlas hace que alguien crea que perdió su
+                            cálculo. El aviso de arriba ya dice por qué. */}
                         <IonItem lines="none" className="ion-no-padding">
                             <IonIcon slot="start" icon={cashOutline} color="medium" />
                             <IonLabel className="ion-text-wrap">
-                                <IonText color="medium">Falta calcular</IonText>
+                                <IonText color="medium">
+                                    {propuesta?.obsoleta
+                                        ? 'Sin costo hasta volver a calcular'
+                                        : 'Falta calcular'}
+                                </IonText>
                             </IonLabel>
                             <IonButton slot="end" fill="clear" size="small" onClick={() => setDetalleAbierto(true)}>
-                                Ver detalles
+                                Ver más información
                             </IonButton>
                         </IonItem>
                     </>

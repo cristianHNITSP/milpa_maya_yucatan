@@ -144,7 +144,7 @@ export function datosFaltantes(parcela) {
 
     // Mismo criterio que el backend en `desde_parcela.py::contexto`: con
     // el pozo marcado en el mapa (`punto_equipo`) la distancia real se mide
-    // sola; sin él, basta con haberla escrito a mano en «Tubería al pozo»
+    // sola; sin él, basta con haberla escrito a mano en «Distancia al pozo»
     // (`longitud_tuberia_m`). Falta solo si NINGUNA de las dos existe —
     // antes, en ese caso, `/dimensionar` no avisaba nada y calculaba en
     // silencio con el respaldo fijo de 24 m.
@@ -154,8 +154,13 @@ export function datosFaltantes(parcela) {
         faltan.push({
             clave: 'punto_equipo',
             que: 'Falta saber qué tan lejos está tu pozo',
+            // El rótulo de ese control es «Distancia al pozo» cuando no
+            // hay red dibujada, que es exactamente este caso (aquí falta
+            // el pozo). Decía «Tubería al pozo», un nombre que ya no
+            // existe en pantalla — ver `rotuloTuberia` en
+            // MecateDetalleModal.jsx.
             donde: 'Editar la parcela → paso «Marca tu pozo», o el lápiz '
-                + 'junto a «Tubería al pozo» aquí mismo',
+                + 'junto a «Distancia al pozo» aquí mismo',
             porque: 'Entre más lejos el pozo, más presión pierde el agua en '
                 + 'el camino, y eso puede pedir una bomba más grande.',
         });
@@ -271,7 +276,11 @@ export function guardarProyecto(
     parcelaId, resultado, nombreProyecto, generarReportes,
     { soloDocumento = false, detalleTecnico = false, separarPorZona = false } = {},
 ) {
-    const body = { parcela_id: parcelaId, resultado };
+    // `resultado` ya no es lo que se guarda: el backend guarda el cálculo
+    // por zonas que él mismo hizo (el precálculo vigente, o lo recalcula).
+    // Se sigue mandando porque la ruta lo exige como prueba de que se
+    // calculó antes de guardar.
+    const body = { parcela_id: parcelaId, resultado: resultado ?? { zonas: true } };
     if (nombreProyecto) body.nombre_proyecto = nombreProyecto;
     if (generarReportes?.length) body.generar_reportes = generarReportes;
     // Quien entró sin cuenta puede DESCARGAR su propuesta pero no guardarla
@@ -308,9 +317,25 @@ export function resultadoAPropuesta(resultado) {
     // solo, se lee como lo que cuesta el sistema. Ver `estimar_costo` en
     // selector.py y `precio_tipico_mxn` en catalogo/models.py.
     const costoTipico = propuesta?.costo_tipico ?? null;
+    // HSP y lluvia promedio del año, del desglose mensual del propio
+    // resultado. No viajaban: la pantalla leía `p.hsp` y
+    // `p.precipitacionMm` de una propuesta que nunca los traía, así que
+    // cada zona decía "Sin dato disponible" con el dato ahí mismo.
+    const { hsp, precipitacionMm } = resumenClimaticoDe(resultado);
     return {
         deficitM3Dia: ingenieria?.demanda_max_m3_dia ?? 0,
         cdtM: hidraulica?.cdt_calculada_m ?? 0,
+        hsp,
+        precipitacionMm,
+        // A cuánto trabaja la bomba y cuántas horas. Con aspersión el caudal
+        // puede venir del aspersor (`origen_caudal_diseno: 'aspersor'`): la
+        // bomba no puede dar menos de lo que pide uno, y termina antes que
+        // las horas de sol.
+        caudalM3h: hidraulica?.caudal_diseno_m3h ?? null,
+        caudalLpm: hidraulica?.caudal_diseno_lpm ?? null,
+        origenCaudal: hidraulica?.origen_caudal_diseno ?? null,
+        horasBombeo: hidraulica?.horas_bombeo_dia ?? null,
+        mesCritico: agronomia?.mes_critico?.mes ?? null,
         presionRiegoM: hidraulica?.presion_riego_m ?? null,
         // Emisor + filtrado + distribución — de qué se compone
         // `presionRiegoM`. `null` cuando al método le falta alguno de los
@@ -408,6 +433,17 @@ function materialesDe(resultado) {
     const partes = dist?.partes ?? (dist?.metodo ? { [dist.metodo]: dist } : {});
     for (const [metodo, parte] of Object.entries(partes)) {
         if (!parte) continue;
+        if (metodo === 'aspersion' && parte.no_caben?.length) {
+            filas.push({
+                clave: 'aspersores-no-caben',
+                que: 'Aspersores que esta bomba no alimenta',
+                cuanto: `${parte.no_caben.length}`,
+                porque: parte.no_caben
+                    .map((a) => `${a.marca ?? ''} ${a.modelo ?? ''} pide ${a.caudal_lph} L/h`.trim())
+                    .join(', ')
+                    + '. Piden más agua de la que da la bomba, así que no cumplen',
+            });
+        }
         if (metodo === 'aspersion' && parte.piezas) {
             filas.push({
                 clave: 'aspersores',
@@ -442,8 +478,10 @@ function materialesDe(resultado) {
                 clave: `sectores-${metodo}`,
                 que: 'Turnos de riego',
                 cuanto: `${parte.sectores} turnos`,
-                porque: 'la bomba no da para abrir todo a la vez, así que se '
-                        + 'riega por partes',
+                porque: (metodo === 'aspersion' && parte.aspersores_por_turno
+                    ? `${parte.aspersores_por_turno} aspersor${parte.aspersores_por_turno === 1 ? '' : 'es'} `
+                      + 'abiertos a la vez: la bomba no da para abrir todo junto, así que se riega por partes'
+                    : 'la bomba no da para abrir todo a la vez, así que se riega por partes'),
             });
         }
     }
@@ -467,6 +505,54 @@ function materialesDe(resultado) {
  * precio — cualquiera de esos dos órdenes diría algo sobre los productos, y
  * aquí no se dice nada sobre ninguno.
  */
+/**
+ * Cómo se riega DENTRO de la zona, en frases: cuántos aspersores y a qué
+ * distancia, o cuánta cinta, cada cuánto va una línea y un gotero.
+ *
+ * Esto vivía solo en "Cuánto hace falta de cada cosa", dentro de la ventana
+ * de equipos: en la vista del cálculo no se decía ni cuántos aspersores
+ * llevaba la zona ni a qué marco. Devuelve `[{ metodo, texto }]` con
+ * `**negritas**` para las cifras.
+ */
+export function riegoDeZona(resultado) {
+    const dist = resultado?.distribucion ?? null;
+    const partes = dist?.partes ?? (dist?.metodo ? { [dist.metodo]: dist } : {});
+    const n = (v, d = 1) => Number(v).toLocaleString('es-MX', { maximumFractionDigits: d });
+    const frases = [];
+    for (const [metodo, parte] of Object.entries(partes)) {
+        if (!parte) continue;
+        if (metodo === 'aspersion' && parte.piezas) {
+            const rango = parte.marco_min_m && parte.marco_max_m
+                && Math.abs(parte.marco_max_m - parte.marco_min_m) >= 0.1
+                ? ` (de ${n(parte.marco_min_m)} a ${n(parte.marco_max_m)} m según el aspersor)` : '';
+            const alcance = parte.alcance_m ? `, cada uno moja **${n(parte.alcance_m)} m** alrededor` : '';
+            const encimado = parte.traslape ? ` y se enciman un ${n(parte.traslape * 100, 0)} % para no dejar secos` : '';
+            const turnos = parte.sectores > 1
+                ? ` Se riegan en **${parte.sectores} turnos** de **${parte.aspersores_por_turno ?? 1}** a la vez: la bomba no da para abrirlos todos juntos.`
+                : ' Se riegan todos a la vez.';
+            const falta = parte.caudal_insuficiente
+                ? ' Ojo: la bomba no alcanza para abrir ni un aspersor con su caudal.' : '';
+            frases.push({
+                metodo,
+                texto: `**${parte.piezas} aspersores** en cuadro, uno cada **${n(parte.marco_m)} m**${rango}${alcance}${encimado}.${turnos}${falta}`,
+            });
+        }
+        if (metodo === 'goteo' && parte.metros_necesarios) {
+            const rollos = parte.rollos ? ` (${parte.rollos} rollo${parte.rollos === 1 ? '' : 's'})` : '';
+            const goteros = parte.goteros && parte.separacion_goteros_m
+                ? `, con un gotero cada **${n(parte.separacion_goteros_m * 100, 0)} cm** (unos **${n(parte.goteros, 0)} goteros**)` : '';
+            const caudal = parte.caudal_cinta_lph_m ? ` que dan ${n(parte.caudal_cinta_lph_m, 2)} L/h por metro` : '';
+            const turnos = parte.sectores > 1
+                ? ` Se riega en **${parte.sectores} sectores**, uno detrás de otro.` : ' Se riega todo a la vez.';
+            frases.push({
+                metodo,
+                texto: `**${n(parte.metros_necesarios, 0)} m de cinta**${rollos}: una línea cada **${n(parte.separacion_cintas_m, 2)} m** sobre lo sembrado${goteros}${caudal}.${turnos}`,
+            });
+        }
+    }
+    return frases;
+}
+
 export const CATEGORIAS = [
     ['bombas', 'Bombas'],
     ['controladores', 'Controladores'],
@@ -477,9 +563,24 @@ export const CATEGORIAS = [
     ['goteo', 'Cinta de goteo'],
 ];
 
+// ── `conParcela`: el espejo de `conProyecto` en parcelasGuardadas.js ────
+//
+// El usuario llega por las dos puertas: a veces quiere quitar el terreno
+// de Mis Parcelas y a veces quitar el cálculo de Proyectos, y en los dos
+// casos lo normal es que se vaya el par. Pedido: "opciones variadas de si
+// elimino un proyecto también eliminar su parcela […] que se hagan
+// recíprocas así mismo tanto en proyectos como parcelas".
+//
+// Todas devuelven `{parcelas}` — cuántos terrenos se llevaron — para que
+// el aviso diga lo que de verdad pasó. Por omisión `false`: borrar el
+// cálculo y conservar el terreno para volver a dimensionarlo es legítimo.
+
 /** Elimina (soft delete, recuperable) un proyecto guardado. */
-export function eliminarProyecto(proyectoId) {
-    return apiFetch(`/api/calculos/proyectos/${proyectoId}`, { method: 'DELETE' });
+export function eliminarProyecto(proyectoId, { conParcela = false } = {}) {
+    return apiFetch(
+        `/api/calculos/proyectos/${proyectoId}${conParcela ? '?con_parcela=1' : ''}`,
+        { method: 'DELETE' },
+    );
 }
 
 /** Lista de proyectos eliminados (misma consulta que la normal, invertida)
@@ -489,34 +590,46 @@ export async function obtenerProyectosEliminados() {
     return proyectos;
 }
 
-export function restaurarProyecto(proyectoId) {
-    return apiFetch(`/api/calculos/proyectos/${proyectoId}/restaurar`, { method: 'POST' });
+/** Recupera un proyecto. `conParcela` trae también su terreno — y eso es
+ *  la salida del estado huérfano (proyecto vivo, parcela en la papelera),
+ *  sin tener que adivinar en qué pantalla está la otra mitad. */
+export function restaurarProyecto(proyectoId, { conParcela = false } = {}) {
+    return apiFetch(
+        `/api/calculos/proyectos/${proyectoId}/restaurar${conParcela ? '?con_parcela=1' : ''}`,
+        { method: 'POST' },
+    );
 }
 
-export function restaurarProyectosVarios(ids) {
+export function restaurarProyectosVarios(ids, { conParcela = false } = {}) {
     return apiFetch('/api/calculos/proyectos/restaurar-varios', {
         method: 'POST',
-        body: JSON.stringify({ ids }),
+        body: JSON.stringify({ ids, con_parcela: conParcela }),
     });
 }
 
-export function eliminarProyectoPermanente(proyectoId) {
-    return apiFetch(`/api/calculos/proyectos/${proyectoId}/permanente`, { method: 'DELETE' });
+/** Borra del todo. `conParcela` purga también el terreno — exige que ya
+ *  esté en la papelera (el servidor contesta 400 si sigue activa: "borrar
+ *  el proyecto del todo" no puede llevarse un terreno en uso). */
+export function eliminarProyectoPermanente(proyectoId, { conParcela = false } = {}) {
+    return apiFetch(
+        `/api/calculos/proyectos/${proyectoId}/permanente${conParcela ? '?con_parcela=1' : ''}`,
+        { method: 'DELETE' },
+    );
 }
 
 /** Igual que `eliminarProyecto`, pero VARIOS de una vez — una sola
  * petición, no una por proyecto marcado (ver `utils/accionMasiva.js`). */
-export function eliminarProyectosVarios(ids) {
+export function eliminarProyectosVarios(ids, { conParcela = false } = {}) {
     return apiFetch('/api/calculos/proyectos/eliminar-varios', {
         method: 'POST',
-        body: JSON.stringify({ ids }),
+        body: JSON.stringify({ ids, con_parcela: conParcela }),
     });
 }
 
-export function eliminarProyectosPermanenteVarios(ids) {
+export function eliminarProyectosPermanenteVarios(ids, { conParcela = false } = {}) {
     return apiFetch('/api/calculos/proyectos/eliminar-varios/permanente', {
         method: 'POST',
-        body: JSON.stringify({ ids }),
+        body: JSON.stringify({ ids, con_parcela: conParcela }),
     });
 }
 

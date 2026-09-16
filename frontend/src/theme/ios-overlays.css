@@ -17,8 +17,8 @@
      ion-action-sheet · ion-alert · ion-picker · ion-popover (interface de
      IonSelect) · ion-select-popover
    Qué NO (son pantallas NUESTRAS, no menús nativos, y conservan el tema):
-     ion-menu (Preferencias) · ion-modal (nuestros sheets) · ion-toast (lleva
-     color semántico a propósito: un toast success es verde queriendo).
+     ion-menu (Preferencias) · ion-modal (nuestros sheets). Los avisos ya no
+     son ion-toast sino Sileo (theme/sileo-simdes.css), con color semántico.
 
    Sólo se resetean los tokens que definen el "color" del menú; la FORMA y la
    animación siguen siendo las nativas de iOS de Ionic.

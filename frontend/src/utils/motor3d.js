@@ -14,14 +14,18 @@
 import { CapaArboles3D } from './arbolesCapa3d';
 import { CapaTrazado3D } from './trazadoCapa3d';
 import { CapaLluvia3D } from './lluviaCapa3d';
-import { CapaInfra3D } from './infraCapa3d';
+import { CapaPuentes3D } from './puentesCapa3d';
+import { CapaCultivos3D } from './cultivosCapa3d';
+import { CapaRiego3D } from './riegoCapa3d';
+
+export { ZOOM_PUENTES_3D } from './puentesCapa3d';
 
 /**
  * Capa de árboles. API: `aplastarDentroDe`, `ajustarDetallePorInclinacion`,
  * `actualizarArboles`, `cuantosArboles`.
  */
-export function crearCapaArboles(map) {
-    const capa = new CapaArboles3D();
+export function crearCapaArboles(map, opciones = {}) {
+    const capa = new CapaArboles3D(opciones);
     map.addLayer(capa);
     return capa;
 }
@@ -49,14 +53,27 @@ export function crearCapaLluvia(map) {
 }
 
 /**
- * Infraestructura vertical 3D (antenas, torres de agua, silos, tanques) —
- * geometría procedural en vez de un `fill-extrusion` (ver infraCapa3d.js).
- * API: `setVisible`, `ajustarVolumen`. `colorCuerpo` es el token
- * --map-ciudad-infraestructura, que solo MapView sabe leer.
+ * Puentes de Yucatán en 3D (ver puentesCapa3d.js). API: `setVisible`,
+ * `ajustarVolumen`, `triangulos`. `colores` son tokens del tema
+ * (--map-ciudad-puente-*, --map-ciudad-calle), que solo MapView sabe leer.
  */
-export function crearCapaInfra(map, colorCuerpo) {
-    const capa = new CapaInfra3D();
-    capa._colorCuerpo = colorCuerpo;
+export function crearCapaPuentes(map, colores) {
+    const capa = new CapaPuentes3D(colores);
+    map.addLayer(capa);
+    return capa;
+}
+
+/** Surcos de cultivo a escala sobre los mecates (ver cultivosCapa3d.js).
+ *  API: `actualizar(celdas)`. */
+/** Tuberías, cintas y cables del riego en 3D (ver riegoCapa3d.js). API: `actualizar`. */
+export function crearCapaRiego(map) {
+    const capa = new CapaRiego3D();
+    map.addLayer(capa);
+    return capa;
+}
+
+export function crearCapaCultivos(map) {
+    const capa = new CapaCultivos3D();
     map.addLayer(capa);
     return capa;
 }

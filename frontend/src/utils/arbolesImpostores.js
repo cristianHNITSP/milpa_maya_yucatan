@@ -188,9 +188,100 @@ export function vectoresDeCamara(elementos, derecha, arriba, ojo) {
     if (Math.abs(w) > 1e-12) ojo.set(inv[8] / w, inv[9] / w, inv[10] / w);
 }
 
+/**
+ * Crecer y encoger EN LA GPU. `aVida` = (inicio en segundos del reloj de la
+ * capa, modo): modo 1 crece con ease-out cúbico, −1 se encoge con ease-in,
+ * 0 quieto. Antes la escala se horneaba en la matriz de cada instancia y,
+ * mientras UN solo árbol animaba, se reescribían y resubían TODAS en cada
+ * cuadro: perfilado en Mérida alejando, 10.7 s de 34 s de hilo principal en
+ * `bufferSubData` (log del usuario: `árboles × 219` en 5 s).
+ */
+export const DURACION_VIDA_MS = 450;
+export const VIDA_GLSL = /* glsl */ `
+float escalaVida() {
+    float q = clamp((uReloj - aVida.x) / ${(DURACION_VIDA_MS / 1000).toFixed(3)}, 0.0, 1.0);
+    if (aVida.y > 0.5) return 1.0 - pow(1.0 - q, 3.0);
+    if (aVida.y < -0.5) return pow(1.0 - q, 3.0);
+    return 1.0;
+}`;
+
+// ── Aplastado bajo la parcela, en la GPU ────────────────────────────────
+//
+// Se hacía en la CPU al reconstruir las instancias, con una animación que
+// solo corría 340 ms tras encender o apagar el aplastado. Arrastrar el trazo
+// no reconstruía nada: lo que quedaba pelón o de pie no se actualizaba hasta
+// mover la cámara (reportado). Ahora el polígono va en uniformes y cada árbol
+// calcula en el vertex shader su distancia firmada al borde: se va aplastando
+// a medida que el borde le pasa por encima —de pleno si la copa entera cae
+// dentro, a medias si solo la roza— en el mismo cuadro, sin tocar búferes.
+// `uAplastar` (0..1) anima el encendido y apagado de todo el aplastado.
+export const MAX_ANILLO = 128;
+export const APLASTADO_GLSL = /* glsl */ `
+uniform vec2 uAnillo[${MAX_ANILLO}];
+uniform int uNAnillo;
+uniform vec4 uCajaAnillo;
+uniform float uAplastar;
+// El CLARO DEL EQUIPO: bomba, controlador y filas de paneles.
+//
+// El anillo de arriba es el contorno de la PARCELA, y el equipo casi
+// siempre queda FUERA de él —se planta en el hueco de al lado del pozo,
+// que es justo la gracia de buscarle un sitio despejado—. Así que el
+// bosque seguía de pie justo encima de los paneles y se los comía.
+// Reportado tal cual, con captura: "el área donde están los paneles no
+// deforma en shader los árboles como lo hace la geometría del cultivo,
+// básicamente el bosque se lo traga".
+//
+// Va como DISCO (xy = centro, z = radio, todo en metros del origen local de
+// la capa) y no como segundo polígono: la zona del equipo es un rectángulo
+// pequeño, y un disco que lo cubra entero cuesta tres flotantes y dos
+// líneas, contra otros 128 vec2 y otro bucle. Radio 0 lo apaga, que es el
+// caso de siempre (sin riego calculado no hay equipo que despejar).
+//
+// OJO: sin comillas invertidas en los comentarios de aquí abajo — todo
+// este bloque vive dentro de un template literal de JS, así que una
+// comilla invertida CIERRA la cadena y rompe el archivo al parsearlo.
+uniform vec3 uDisco;
+float aplastado(vec2 c, float r) {
+    if (uAplastar <= 0.0) return 0.0;
+    // El disco primero: es una prueba de dos restas, y cuando cae dentro
+    // ya no hace falta recorrer el anillo.
+    float ap = 0.0;
+    if (uDisco.z > 0.0) {
+        float dd = length(c - uDisco.xy) - uDisco.z;
+        ap = uAplastar * (1.0 - smoothstep(-0.5 * r, r, dd));
+        if (ap >= uAplastar) return ap;
+    }
+    if (uNAnillo < 3) return ap;
+    if (c.x < uCajaAnillo.x - r || c.x > uCajaAnillo.z + r
+        || c.y < uCajaAnillo.y - r || c.y > uCajaAnillo.w + r) return ap;
+    bool dentro = false;
+    float d2 = 1e20;
+    for (int i = 0; i < ${MAX_ANILLO}; i++) {
+        if (i >= uNAnillo) break;
+        vec2 a = uAnillo[i == 0 ? uNAnillo - 1 : i - 1];
+        vec2 b = uAnillo[i];
+        if ((b.y > c.y) != (a.y > c.y) && c.x < (a.x - b.x) * (c.y - b.y) / (a.y - b.y) + b.x) dentro = !dentro;
+        vec2 ab = b - a;
+        float t = clamp(dot(c - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+        vec2 e = c - (a + ab * t);
+        d2 = min(d2, dot(e, e));
+    }
+    float d = dentro ? -sqrt(d2) : sqrt(d2);
+    // Copa dentro (d ≤ −r/2): del todo. Rozando (d hasta +r): a medias.
+    // Se toma el MÁXIMO con el disco: manda la región que más aplaste, así
+    // que un árbol en el solape no se levanta a medias por promediar dos
+    // fuentes.
+    return max(ap, uAplastar * (1.0 - smoothstep(-0.5 * r, r, d)));
+}`;
+
 const VERTEX = /* glsl */ `
 attribute vec3 aCentro;   // pie del árbol (x, suelo, z)
 attribute vec3 aTam;      // radio de copa, alto, giro
+attribute vec2 aVida;     // inicio (s) y modo de la animación, ver VIDA_GLSL
+uniform float uReloj;
+uniform float uAchatado;
+${VIDA_GLSL}
+${APLASTADO_GLSL}
 attribute float aCelda;   // columna del atlas
 attribute vec3 aColor;    // tinte por árbol (el mismo que la geometría)
 uniform vec3 uDerecha;
@@ -211,19 +302,25 @@ const float SEN_E = ${SEN_E.toFixed(6)};
 const float COS_E = ${COS_E.toFixed(6)};
 const float AZIMUTS = ${AZIMUTS.toFixed(1)};
 void main() {
-    vec3 medio = aCentro + vec3(0.0, aTam.y * 0.5, 0.0);
+    float vida = escalaVida();
+    float ap = aplastado(aCentro.xz, aTam.x);
+    // El ancho baja con ap²: dentro de la parcela (ap = 1) desaparece del todo
+    // —la vista cenital no deja una mancha de copa en el suelo— y el que el
+    // borde solo roza queda achatado pero reconocible.
+    vec3 tam = vec3(aTam.x * vida * (1.0 - ap * ap), aTam.y * vida * uAchatado * (1.0 - ap), aTam.z);
+    vec3 medio = aCentro + vec3(0.0, tam.y * 0.5, 0.0);
     // Qué tan desde arriba lo ve la cámara: seno de la elevación. La foto
     // lateral es de 30° (0.5); a partir de ~50° se va pasando a la cenital.
     float cenital = smoothstep(0.75, 0.97, normalize(uOjo - medio).y);
     vec2 q = position.xy + 0.5;
-    float ancho = 2.0 * ANCHO * aTam.x;
+    float ancho = 2.0 * ANCHO * tam.x;
     // Lateral: pivote en el pie, la foto va de su base a su techo a lo largo
     // del "arriba" de pantalla (con el alto y el radio de ESTE árbol).
-    float vLat = mix(BASE * COS_E * aTam.y - ANCHO * SEN_E * aTam.x,
-                     TECHO * COS_E * aTam.y + ANCHO * SEN_E * aTam.x, q.y);
+    float vLat = mix(BASE * COS_E * tam.y - ANCHO * SEN_E * tam.x,
+                     TECHO * COS_E * tam.y + ANCHO * SEN_E * tam.x, q.y);
     // Cenital: la copa vista desde arriba, a la altura de la copa.
     float vCen = position.y * ancho;
-    vec3 p = aCentro + vec3(0.0, aTam.y * 0.7 * cenital, 0.0)
+    vec3 p = aCentro + vec3(0.0, tam.y * 0.7 * cenital, 0.0)
         + uDerecha * (position.x * ancho) + uArriba * mix(vLat, vCen, cenital);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 
@@ -281,6 +378,8 @@ export function materialImpostor(celdas) {
             uDerecha: { value: new THREE.Vector3(1, 0, 0) },
             uArriba: { value: new THREE.Vector3(0, 0, -1) },
             uOjo: { value: new THREE.Vector3(0, 1e6, 0) },
+            uReloj: { value: 0 },
+            uAchatado: { value: 1 },
         },
         vertexShader: VERTEX,
         fragmentShader: FRAGMENT,
@@ -301,6 +400,7 @@ export function geometriaImpostor(reserva) {
     };
     g.setAttribute('aCentro', instanciado(3));
     g.setAttribute('aTam', instanciado(3));
+    g.setAttribute('aVida', instanciado(2));
     g.setAttribute('aCelda', instanciado(1));
     g.setAttribute('aColor', instanciado(3));
     g.instanceCount = 0;

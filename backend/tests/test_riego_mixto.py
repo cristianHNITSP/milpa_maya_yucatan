@@ -120,8 +120,9 @@ def test_los_sectores_se_suman_porque_van_por_turnos():
     """
     cinta = {"material": "cinta_goteo", "activo": True, "precio_por_metro_mxn": 3.0,
              "precio_mxn": 1200.0, "longitud_tramo_m": 400.0}
+    # `caudal_lph`, el campo real del catálogo (`Tuberia.to_dict`).
     aspersor = {"material": "aspersor", "activo": True, "precio_mxn": 305.0,
-                "alcance_m": 10.8, "caudal_m3h": 0.6}
+                "alcance_m": 10.8, "caudal_lph": 600.0}
     mixto = distribucion_mixta(
         [cinta, aspersor], areas_por_metodo={"goteo": 0.2, "aspersion": 0.4},
         separacion_cintas_m=0.75, caudal_bomba_m3h=2.0)
@@ -150,7 +151,7 @@ def test_un_total_incompleto_no_se_presenta_como_completo():
     cinta = {"material": "cinta_goteo", "activo": True, "precio_por_metro_mxn": 3.0,
              "precio_mxn": 1200.0, "longitud_tramo_m": 400.0}
     aspersor_sin_precio = {"material": "aspersor", "activo": True,
-                           "alcance_m": 10.8, "caudal_m3h": 0.6}
+                           "alcance_m": 10.8, "caudal_lph": 600.0}
     mixto = distribucion_mixta(
         [cinta, aspersor_sin_precio],
         areas_por_metodo={"goteo": 0.2, "aspersion": 0.4},
@@ -768,10 +769,12 @@ def test_con_el_pozo_fuera_las_distancias_son_las_de_siempre(app):
     bx, by = por_tipo["bomba"]
     cx, cy = por_tipo["controlador"]
     distancia = math.hypot((cx - bx) * m_lng, (cy - by) * m_lat)
-    # 8 m adelante y 6 m de lado: la disposición estándar de la instalación.
-    # Si el empuje de "sacar el arreglo del trazo" se aplicara también aquí,
-    # este número crecería sin motivo y con él el cable y la tubería.
-    assert distancia == pytest.approx(10.0, abs=0.5), (
+    # 3 m adelante y 2 m de lado: la disposición REAL de la instalación
+    # (era 8 y 6, constantes infladas para sprites de pantalla; ver
+    # `SEPARACION_CONTROLADOR_M` en trazado.py). Si el empuje de "sacar el
+    # arreglo del trazo" se aplicara también aquí, este número crecería sin
+    # motivo y con él el cable y la tubería.
+    assert distancia == pytest.approx(3.6, abs=0.3), (
         "con el pozo fuera del trazo no hay nada que empujar")
 
 
@@ -1206,3 +1209,67 @@ def test_el_proyecto_recuerda_de_donde_salio_su_tuberia(app):
             proyecto.origen_longitud_conduccion = previo_origen
             parcela.punto_equipo = previo_punto
             _db.session.rollback()
+
+
+# ─────────────────────────────────────────────────────────────
+# El plano del equipo es a ESCALA REAL y sale del módulo del catálogo
+#
+# Reportado con captura: "los paneles no llegan a los cables". Las
+# distancias eran constantes de pantalla (módulos a 5 m entre sí) y la
+# estructura se dibujaba con su ancho real (2.29 m para dos): los cables
+# salían de puntos fuera del caballete. Ahora el paso entre módulos ES el
+# ancho del módulo más la brida, así que cada panel cae DENTRO del ancho
+# de su estructura, y el cable, con él.
+# ─────────────────────────────────────────────────────────────
+
+def test_los_paneles_caben_dentro_de_su_estructura(app):
+    import math
+    from app.parcelas.models import Parcela
+    from app.calculos.trazado import sprites_equipo, metros_por_grado
+
+    with app.app_context():
+        parcela = Parcela.query.filter(Parcela.deleted_at.is_(None),
+                                       Parcela.geom.isnot(None),
+                                       Parcela.punto_equipo.isnot(None)).first()
+        if parcela is None:
+            pytest.skip("no hay parcela con pozo para probar")
+        # Un módulo de 1.7 × 1.0 m: así se comprueba que el paso sale del
+        # DATO y no de una constante escondida.
+        equipo = sprites_equipo(parcela, {"cumplen": {}}, 3,
+                                {"largo_mm": 1700, "ancho_mm": 1000})
+        feats = equipo["features"]
+
+    paneles = [f for f in feats if f["properties"]["tipo"] == "panel"]
+    estructuras = [f for f in feats if f["properties"]["tipo"] == "estructura"]
+    assert len(paneles) == 3 and len(estructuras) == 1
+
+    est = estructuras[0]
+    ancho_est, fondo_est, _ = est["properties"]["dim_m"]
+    # Tres módulos de 1.0 m con dos bridas de 2 cm.
+    assert ancho_est == pytest.approx(3.04, abs=0.001)
+    assert fondo_est == pytest.approx(1.7, abs=0.001)
+    assert est["properties"]["inclinacion_grados"] == 21.0
+
+    # Cada panel a menos de medio ancho de estructura del centro de ella.
+    ex, ey = est["geometry"]["coordinates"]
+    m_lat, m_lng = metros_por_grado(ey)
+    for f in paneles:
+        px, py = f["geometry"]["coordinates"]
+        d = math.hypot((px - ex) * m_lng, (py - ey) * m_lat)
+        assert d <= ancho_est / 2 + 0.05, (
+            f"panel a {d:.2f} m del centro de una estructura de {ancho_est} m: fuera del caballete")
+
+    # Y los módulos vecinos, a un ancho de módulo más la brida — no a 5 m.
+    xs = sorted(f["geometry"]["coordinates"] for f in paneles)
+    (ax, ay), (bx, by) = xs[0], xs[1]
+    paso = math.hypot((bx - ax) * m_lng, (by - ay) * m_lat)
+    assert paso == pytest.approx(1.02, abs=0.02)
+
+    # El cable de cada panel EMPIEZA en ese panel: es la prueba de que
+    # "llega". Un `cable_cc` es una LineString cuyo primer punto es el módulo.
+    cables = [f for f in feats if f["properties"]["tipo"] == "cable_cc"]
+    assert len(cables) == 3
+    inicios = {tuple(round(c, 7) for c in f["geometry"]["coordinates"][0]) for f in cables}
+    for f in paneles:
+        assert tuple(round(c, 7) for c in f["geometry"]["coordinates"]) in inicios, (
+            "cada cable sale de su panel")

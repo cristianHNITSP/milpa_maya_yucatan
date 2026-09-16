@@ -1,7 +1,8 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
 import DatoProyecto from '../components/DatoProyecto';
-import { avisoOk, avisoError } from '../utils/avisos';
+import { avisoOk, avisoError, accionVerAvisos } from '../utils/avisos';
+import { preguntarPorElPar, fraseDeResultado } from '../utils/confirmarBorradoPar';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal, POR_PAGINA } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
@@ -79,7 +80,7 @@ import { useEscenario } from '../context/EscenarioContext.jsx';
 import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
     recargarParcelasTrazadas, pedirAbrirDetalle, consumirSenalarProyecto,
-    consumirAbrirProyectos,
+    consumirAbrirProyectos, restaurarParcelaTrazada,
 } from '../utils/parcelasGuardadas';
 import {
     eliminarProyecto, obtenerProyectosEliminados, restaurarProyecto, eliminarProyectoPermanente,
@@ -340,129 +341,234 @@ const MiResumenPage = () => {
             .catch(() => setProyectosElim([]))
             .finally(() => setCargandoProyectosElim(false));
 
-    const eliminarProyectoAccion = (p) =>
-        presentAlert({
+    // ── Y su parcela, en la misma pregunta ──────────────────────────────
+    //
+    // Espejo de lo que hace Mis Parcelas: el usuario llega por las dos
+    // puertas y en los dos casos lo normal es que se vaya el par. Pedido:
+    // "opciones variadas de si elimino un proyecto también eliminar su
+    // parcela […] que se hagan recíprocas así mismo tanto en proyectos
+    // como parcelas".
+    const eliminarProyectoAccion = async (p) => {
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
             header: 'Eliminar proyecto',
-            message: `"${p.nombre_proyecto}" pasará a "Eliminados". Se puede restaurar después.`,
-            buttons: [
-                { text: 'Cancelar', role: 'cancel' },
-                {
-                    text: 'Eliminar',
-                    role: 'destructive',
-                    handler: async () => {
-                        try {
-                            await eliminarProyecto(p.id);
-                            setProyectos((prev) => prev.filter((x) => x.id !== p.id));
-                            avisoOk('Proyecto eliminado.');
-                        } catch (err) {
-                            avisoError(err, 'No se pudo eliminar.');
-                        }
-                    },
-                },
-            ],
+            message: `«${p.nombre_proyecto}» pasará a «Eliminados». Se puede restaurar después.`,
+            nota: 'Su parcela se queda en tus parcelas, salvo que la mandes también.',
+            hayPar: p.parcela_id != null,
+            solo: p.parcela_id != null ? 'Solo el proyecto' : 'Eliminar',
+            conPar: 'El proyecto y su parcela',
         });
+        if (!ok) return;
+        try {
+            const r = await eliminarProyecto(p.id, { conParcela: conPar });
+            setProyectos((prev) => prev.filter((x) => x.id !== p.id));
+            avisoOk(fraseDeResultado({
+                verbo: 'a la papelera', cuantas: 1,
+                singular: `«${p.nombre_proyecto}»`, plural: 'proyectos',
+                pares: r?.parcelas ?? 0,
+                parSingular: 'su parcela', parPlural: 'sus parcelas',
+            }));
+        } catch (err) {
+            avisoError(err, 'No se pudo eliminar.');
+        }
+    };
 
     // También pide confirmación: "Restaurar" no es tan inocuo como parece
     // aquí —el proyecto vuelve a contar en los indicadores de arriba y en el
     // límite de proyectos guardados— y un toque de más en una fila de
     // papelera no debería moverlo de sitio sin preguntar.
-    const restaurarProyectoAccion = (p) =>
-        presentAlert({
+    // Y con su parcela: un proyecto vivo cuya parcela sigue en la papelera
+    // es un HUÉRFANO — sale en esta lista sin terreno que mirar. Era el
+    // estado real de 3 proyectos del piloto, y esta es la salida sin tener
+    // que adivinar en qué pantalla está la otra mitad.
+    const restaurarProyectoAccion = async (p) => {
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
             header: 'Restaurar proyecto',
-            message: `"${p.nombre_proyecto}" volverá a la lista de proyectos calculados.`,
-            buttons: [
-                { text: 'Cancelar', role: 'cancel' },
-                {
-                    text: 'Restaurar',
-                    handler: async () => {
-                        try {
-                            await restaurarProyecto(p.id);
-                            setProyectosElim((prev) => prev.filter((x) => x.id !== p.id));
-                            cargarProyectos();
-                            avisoOk('Proyecto restaurado.');
-                        } catch (err) {
-                            avisoError(err, 'No se pudo restaurar.');
-                        }
-                    },
-                },
-            ],
+            message: `«${p.nombre_proyecto}» volverá a la lista de proyectos calculados.`,
+            nota: 'Si su parcela también está en la papelera, sin ella el proyecto '
+                + 'queda sin terreno que mirar.',
+            hayPar: p.parcela_id != null,
+            solo: p.parcela_id != null ? 'Solo el proyecto' : 'Restaurar',
+            conPar: 'El proyecto y su parcela',
+            destructivo: false,
         });
+        if (!ok) return;
+        try {
+            const r = await restaurarProyecto(p.id, { conParcela: conPar });
+            setProyectosElim((prev) => prev.filter((x) => x.id !== p.id));
+            cargarProyectos();
+            avisoOk(fraseDeResultado({
+                verbo: 'recuperado', verboPar: 'recuperados', cuantas: 1,
+                singular: `«${p.nombre_proyecto}»`, plural: 'proyectos',
+                pares: r?.parcelas ?? 0,
+                parSingular: 'su parcela', parPlural: 'sus parcelas',
+            }));
+        } catch (err) {
+            avisoError(err, 'No se pudo restaurar.');
+        }
+    };
 
-    const eliminarProyectoPermanenteAccion = (p) =>
+    // ── Proyecto sin terreno: la salida, en el propio renglón ───────────
+    //
+    // Un proyecto VIVO cuya parcela está en la papelera. Se llega ahí de
+    // forma legítima: borrar solo la parcela es una de las opciones que la
+    // pantalla ofrece, y el servidor no arrastra el proyecto salvo que se
+    // lo pidas (`con_proyecto`). Hasta ahora ese proyecto se quedaba en
+    // esta lista igual que los demás: se abre, no hay terreno que mirar, y
+    // la otra mitad está en OTRA pantalla, en su vista de eliminados.
+    // Eran 3 así en el piloto —comprobado en la base—, y ninguno lo decía.
+    //
+    // El marcador lo delata y da las dos salidas sin cambiar de menú, que
+    // es justo lo que se pidió ("es bastante molesto estar cambiando y
+    // cambiando entre menús"): recuperar el terreno, o mandar el proyecto
+    // con él. El campo viene del servidor (`parcela_en_papelera` en
+    // `ProyectoDimensionamiento.to_dict`), no se adivina aquí cruzando
+    // listas que se paginan por separado.
+    const arreglarHuerfano = (p) => {
         presentAlert({
-            header: 'Eliminar permanentemente',
-            message: `Esto borra "${p.nombre_proyecto}" para siempre. No se puede deshacer.`,
+            header: 'Sin terreno',
+            message: `La parcela de «${p.nombre_proyecto}» está en la papelera. `
+                + 'Recupérala para volver a ver el dimensionamiento sobre el '
+                + 'mapa, o manda el proyecto con ella.',
             buttons: [
-                { text: 'Cancelar', role: 'cancel' },
+                { text: 'Ahora no', role: 'cancel' },
                 {
-                    text: 'Eliminar para siempre',
-                    role: 'destructive',
-                    handler: async () => {
-                        try {
-                            await eliminarProyectoPermanente(p.id);
-                            setProyectosElim((prev) => prev.filter((x) => x.id !== p.id));
-                            avisoOk('Eliminado permanentemente.');
-                        } catch (err) {
-                            avisoError(err, 'No se pudo eliminar.');
-                        }
+                    text: 'Mandarlo con ella',
+                    handler: () => {
+                        eliminarProyecto(p.id).then(() => {
+                            setProyectos((prev) => prev.filter((x) => x.id !== p.id));
+                            avisoOk(`«${p.nombre_proyecto}» a la papelera, junto a su parcela.`);
+                        }).catch((err) => avisoError(err, 'No se pudo eliminar.'));
+                    },
+                },
+                {
+                    text: 'Recuperar el terreno',
+                    handler: () => {
+                        restaurarParcelaTrazada(p.parcela_id).then(() => {
+                            // Las dos listas: la de parcelas (el store que
+                            // alimenta Mis Parcelas y el mapa) y esta, para
+                            // que el marcador se caiga sin recargar.
+                            recargarParcelasTrazadas(true);
+                            cargarProyectos();
+                            avisoOk(`Recuperada la parcela de «${p.nombre_proyecto}».`);
+                        }).catch((err) => avisoError(err, 'No se pudo recuperar la parcela.'));
                     },
                 },
             ],
         });
+    };
+
+    const eliminarProyectoPermanenteAccion = async (p) => {
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
+            header: 'Eliminar permanentemente',
+            message: `Esto borra «${p.nombre_proyecto}» para siempre. No se puede deshacer.`,
+            nota: 'Su parcela solo se puede borrar del todo si YA está en la papelera.',
+            hayPar: p.parcela_id != null,
+            solo: p.parcela_id != null ? 'Solo el proyecto' : 'Eliminar para siempre',
+            conPar: 'El proyecto y su parcela',
+        });
+        if (!ok) return;
+        try {
+            const r = await eliminarProyectoPermanente(p.id, { conParcela: conPar });
+            setProyectosElim((prev) => prev.filter((x) => x.id !== p.id));
+            avisoOk(fraseDeResultado({
+                verbo: 'borrado del todo', verboPar: 'borrados del todo', cuantas: 1,
+                singular: `«${p.nombre_proyecto}»`, plural: 'proyectos',
+                pares: r?.parcelas ?? 0,
+                parSingular: 'su parcela', parPlural: 'sus parcelas',
+            }));
+        } catch (err) {
+            // Sin botón de "ver lo que bloquea": el servidor contesta 400
+            // si la parcela sigue activa y 409 si le queda OTRO proyecto,
+            // y en los dos casos el mensaje ya nombra la fila — que además
+            // está en ESTA misma lista. Un botón que navega a donde ya
+            // estás es ruido (`pedirSenalarProyecto` solo se consume al
+            // entrar a la pantalla, ver el efecto de `visible`).
+            avisoError(err, 'No se pudo eliminar.');
+        }
+    };
 
     // ── Selección masiva de proyectos ────────────────────────────────────────
     // Se vacía sola al cambiar de página o de vista (calculados ⇄ eliminados).
     const selProyectos = useSeleccionMasiva(paginaProyectos.meta.pagina);
     const selProyectosElim = useSeleccionMasiva(paginaProyectosElim.meta.pagina);
 
-    const eliminarProyectosMasivo = () =>
-        presentAlert({
-            header: `Eliminar ${selProyectos.cantidad} proyecto${selProyectos.cantidad === 1 ? '' : 's'}`,
-            message: 'Pasarán a "Eliminados". Se pueden restaurar después.',
-            buttons: [
-                { text: 'Cancelar', role: 'cancel' },
-                {
-                    text: 'Eliminar',
-                    role: 'destructive',
-                    handler: async () => {
-                        const ids = [...selProyectos.seleccion];
-                        const resultado = await eliminarProyectosVarios(ids);
-                        setProyectos((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
-                        selProyectos.limpiar();
-                        avisarResultadoMasivo(resultado, 'eliminados');
-                    },
-                },
-            ],
+    // Los tres masivos preguntan por el par igual que sus versiones de UNO:
+    // era una petición explícita ("tanto si selecciono uno como si
+    // selecciono varios"), y con dos comportamientos distintos según
+    // cuántos marques no hay forma de aprenderse la pantalla.
+    const eliminarProyectosMasivo = async () => {
+        const n = selProyectos.cantidad;
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
+            header: `Eliminar ${n} proyecto${n === 1 ? '' : 's'}`,
+            message: 'Pasarán a «Eliminados». Se pueden restaurar después.',
+            nota: 'Sus parcelas se quedan, salvo que las mandes también.',
+            hayPar: true,
+            solo: 'Solo los proyectos',
+            conPar: 'Los proyectos y sus parcelas',
         });
+        if (!ok) return;
+        const ids = [...selProyectos.seleccion];
+        const resultado = await eliminarProyectosVarios(ids, { conParcela: conPar });
+        setProyectos((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+        selProyectos.limpiar();
+        if (conPar) recargarParcelasTrazadas();
+        avisarResultadoMasivo(
+            resultado,
+            resultado?.parcelas
+                ? `eliminados, con ${resultado.parcelas} parcela${resultado.parcelas === 1 ? '' : 's'}`
+                : 'eliminados',
+        );
+    };
 
     const restaurarProyectosMasivo = async () => {
+        const n = selProyectosElim.cantidad;
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
+            header: `Restaurar ${n} proyecto${n === 1 ? '' : 's'}`,
+            message: 'Vuelven a la lista de proyectos calculados.',
+            nota: 'Sin su parcela, un proyecto queda sin terreno que mirar.',
+            hayPar: true,
+            solo: 'Solo los proyectos',
+            conPar: 'Los proyectos y sus parcelas',
+            destructivo: false,
+        });
+        if (!ok) return;
         const ids = [...selProyectosElim.seleccion];
-        const resultado = await restaurarProyectosVarios(ids);
+        const resultado = await restaurarProyectosVarios(ids, { conParcela: conPar });
         setProyectosElim((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
         cargarProyectos();
         selProyectosElim.limpiar();
-        avisarResultadoMasivo(resultado, 'restaurados');
+        if (conPar) recargarParcelasTrazadas();
+        avisarResultadoMasivo(
+            resultado,
+            resultado?.parcelas
+                ? `restaurados, con ${resultado.parcelas} parcela${resultado.parcelas === 1 ? '' : 's'}`
+                : 'restaurados',
+        );
     };
 
-    const eliminarProyectosPermanenteMasivo = () =>
-        presentAlert({
-            header: `Eliminar ${selProyectosElim.cantidad} proyecto${selProyectosElim.cantidad === 1 ? '' : 's'} permanentemente`,
+    const eliminarProyectosPermanenteMasivo = async () => {
+        const n = selProyectosElim.cantidad;
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
+            header: `Eliminar ${n} proyecto${n === 1 ? '' : 's'} permanentemente`,
             message: 'Esto los borra para siempre. No se puede deshacer.',
-            buttons: [
-                { text: 'Cancelar', role: 'cancel' },
-                {
-                    text: 'Eliminar para siempre',
-                    role: 'destructive',
-                    handler: async () => {
-                        const ids = [...selProyectosElim.seleccion];
-                        const resultado = await eliminarProyectosPermanenteVarios(ids);
-                        setProyectosElim((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
-                        selProyectosElim.limpiar();
-                        avisarResultadoMasivo(resultado, 'eliminados permanentemente');
-                    },
-                },
-            ],
+            nota: 'Solo se llevan las parcelas que YA estén en la papelera.',
+            hayPar: true,
+            solo: 'Solo los proyectos',
+            conPar: 'Los proyectos y sus parcelas',
         });
+        if (!ok) return;
+        const ids = [...selProyectosElim.seleccion];
+        const resultado = await eliminarProyectosPermanenteVarios(ids, { conParcela: conPar });
+        setProyectosElim((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
+        selProyectosElim.limpiar();
+        if (conPar) recargarParcelasTrazadas();
+        avisarResultadoMasivo(
+            resultado,
+            resultado?.parcelas
+                ? `borrados del todo, con ${resultado.parcelas} parcela${resultado.parcelas === 1 ? '' : 's'}`
+                : 'eliminados permanentemente',
+        );
+    };
 
     // Clima del municipio — el del perfil si lo tiene; si no, el de su
     // primera parcela (varios usuarios de prueba tienen parcelas pero no
@@ -495,6 +601,15 @@ const MiResumenPage = () => {
     // parcela por el proyecto, y si tampoco, se avisa en vez de navegar a
     // una pantalla donde no va a pasar nada.
     const abrirProyectoPorId = (proyecto) => {
+        // Su terreno está en la papelera: navegar a Mis Parcelas no
+        // abriría nada —la parcela no está en esa lista— y el usuario se
+        // quedaba mirando una pantalla que no reaccionó. Se pregunta aquí,
+        // que es donde se puede arreglar. Vale para el nombre del renglón y
+        // para el botón de al lado, los dos entran por aquí.
+        if (proyecto?.parcela_en_papelera) {
+            arreglarHuerfano(proyecto);
+            return;
+        }
         const idParcela = proyecto?.parcela_id
             ?? parcelas.find((x) => x.propuesta?.proyectoId === proyecto?.id)?.id;
         if (!idParcela) {
@@ -582,11 +697,15 @@ const MiResumenPage = () => {
         // El PDF se genera en Celery y tarda unos segundos: cuando termina,
         // el hub avisa SOLO a quien lo pidió. Sin esto habría que refrescar
         // a mano para ver aparecer el documento, o peor, poner un sondeo.
+        // El AVISO de "tu documento está listo" ya no se da aquí: lo da el
+        // armazón (components/MainTabs.jsx), que está montado siempre. Aquí
+        // salía solo con esta pestaña a la vista, y un PDF tarda unos
+        // segundos — lo normal es terminar mirando otra cosa. Lo que sí es
+        // de esta pantalla es soltar el botón y refrescar su lista.
         return suscribir('REPORTE_LISTO', () => {
             clearTimeout(relojGenerandoRef.current);
             setGenerando(null);
             cargarDocumentos();
-            avisoOk('Tu documento está listo.');
         });
     }, [esInvitado, visible, segmento, cargarDocumentos]);
 
@@ -641,7 +760,8 @@ const MiResumenPage = () => {
                 // Ya se estaba generando (otra pestaña, otro dispositivo, o
                 // un doble toque): se sigue esperando el mismo, no hay dos.
                 ? 'Ese documento ya se está generando. Te avisamos al terminar.'
-                : 'Generando el documento. Te avisamos al terminar.');
+                : 'Generando el documento. Te avisamos al terminar.',
+            accionVerAvisos());
             // ── El aviso, YA ────────────────────────────────────────────
             //
             // El documento aparece en la campana en cuanto se encola, en
@@ -1441,6 +1561,21 @@ const MiResumenPage = () => {
                                             <IonChip slot="end" color={estadoProyectoDbColor[p.estado_proyecto] ?? 'medium'} outline>
                                                 <IonLabel>{estadoProyectoDbLabel[p.estado_proyecto] ?? p.estado_proyecto}</IonLabel>
                                             </IonChip>
+                                            {/* Su parcela está en la papelera: el
+                                                renglón lo dice y da la salida.
+                                                Ver `arreglarHuerfano`. */}
+                                            {p.parcela_en_papelera && (
+                                                <IonChip
+                                                    slot="end"
+                                                    color="warning"
+                                                    onClick={() => arreglarHuerfano(p)}
+                                                    title={`La parcela de ${p.nombre_proyecto} está en la papelera`}
+                                                    aria-label={`Sin terreno: la parcela de ${p.nombre_proyecto} está en la papelera`}
+                                                >
+                                                    <IonIcon icon={alertCircleOutline} />
+                                                    <IonLabel>Sin terreno</IonLabel>
+                                                </IonChip>
+                                            )}
                                             <IonButton
                                                 slot="end"
                                                 fill="clear"
@@ -1711,7 +1846,7 @@ const MiResumenPage = () => {
                                         />
                                         <IonIcon slot="start" icon={documentTextOutline} color="primary" />
                                         <IonLabel className="ion-text-wrap">
-                                            <h3>{d.proyecto || d.titulo}</h3>
+                                            <h3>{d.proyecto || d.titulo}{d.zona_numero != null && ` · Zona ${d.zona_numero}`}</h3>
                                             <IonNote>
                                                 {relativo(d.created_at)}, {Math.round((d.tamano_bytes || 0) / 1024)} KB
                                                 {/* Su proyecto se borró. El
@@ -1785,7 +1920,7 @@ const MiResumenPage = () => {
                                                 />
                                                 <IonIcon slot="start" icon={documentTextOutline} color="medium" />
                                                 <IonLabel className="ion-text-wrap">
-                                                    <h3>{d.proyecto || d.titulo}</h3>
+                                                    <h3>{d.proyecto || d.titulo}{d.zona_numero != null && ` · Zona ${d.zona_numero}`}</h3>
                                                     <IonNote>{relativo(d.created_at)}</IonNote>
                                                 </IonLabel>
                                                 <IonButtons slot="end">

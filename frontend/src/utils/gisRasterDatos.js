@@ -32,8 +32,8 @@ const mesActual = () => new Date().getMonth() + 1; // mes calendario actual: la 
 // por municipio — ver backend/app/gis/_helpers.py::make_grid), así que no
 // hay un recorte "por zona" real que hacer sin inventar uno arbitrario: se
 // guardan como UN solo paquete compartido (utils/rasterOffline.js lo expone
-// en la misma pantalla de Preferencias → Datos sin conexión, junto al
-// relieve por municipio).
+// en la misma pantalla de Preferencias → Datos sin conexión, junto a las
+// descargas del estado completo).
 //
 // Filesystem de Capacitor, NO idb-keyval — mismo plugin que ya usa
 // utils/relieveOffline.js para el .pmtiles, y por el mismo motivo: en

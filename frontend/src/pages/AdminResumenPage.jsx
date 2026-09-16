@@ -30,6 +30,7 @@ import {
     IonSelect,
     IonSelectOption,
     useIonAlert,
+    useIonViewWillEnter,
 } from '@ionic/react';
 import {
     peopleOutline,
@@ -79,6 +80,7 @@ import { retrasoEntrada } from '../utils/entradaEscalonada';
 import PanelDeSegmento from '../components/PanelDeSegmento';
 import CatalogoItemPanel from '../components/CatalogoItemPanel';
 import CandidatosPanel from '../components/CandidatosPanel';
+import { consumirSeccionAdmin, onSeccionAdmin } from '../utils/busquedasEnCurso';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
 import EnlacesProducto from '../components/EnlacesProducto';
@@ -368,10 +370,30 @@ const AdminResumenPage = () => {
     // alta" pueda cerrar pasando por el aviso de descartar cambios.
     const altaUsuarioPanelRef = useRef(null);
     const [segmento, setSegmento] = useState('operacion');
+    // ── "Llévame a Candidatos" desde el panel de avisos ─────────────────
+    //
+    // La campana vive en la cabecera, sobre cualquier pantalla, así que su
+    // botón "Ver en Candidatos" tiene que navegar a /admin Y abrir esa
+    // pestaña — y la pestaña no está en la ruta, es un segmento de aquí.
+    // Se consume al ENTRAR (no al montar): con IonTabs esta página queda
+    // montada, así que un `useEffect([])` solo funcionaría la primera vez.
+    // Mismo mecanismo de bandera de un solo uso que `pedirAbrirDetalle`.
+    useIonViewWillEnter(() => {
+        const pedida = consumirSeccionAdmin();
+        if (pedida) setSegmento(pedida);
+    });
     // ¿Se está VIENDO esta pantalla? Ionic mantiene montadas las páginas de
     // las otras pestañas, así que sin esto el panel pedía sus estadísticas y
     // la lista de usuarios estando en el mapa (ver utils/cargaPerezosa.js).
     const visible = usePantallaVisible();
+    // Y si la petición llega estando YA aquí (el aviso "Ver en Candidatos"
+    // pulsado desde Catálogo), no hay "entrar" que la consuma: se atiende
+    // en el acto. Ver `pedirSeccionAdmin`.
+    useEffect(() => onSeccionAdmin((valor) => {
+        if (!visible || !valor) return;
+        consumirSeccionAdmin();
+        setSegmento(valor);
+    }), [visible]);
     // Datos reales del backend (antes: useSimulatedLoad, que solo encendía
     // una barra durante 700 ms sobre cifras escritas a mano). El hook trae
     // los agregados, escucha PANEL_CAMBIO por el socket y revalida solo.
@@ -589,15 +611,20 @@ const AdminResumenPage = () => {
             // solo dice "encolada". `null` si se agotó la espera, y
             // entonces el mini-estado ya lo explica en su sitio.
             const r = await busquedaTiendas.buscar(
-                clave, () => buscarMasTiendasProducto(recurso, item.id));
-            const nuevos = r?.candidatos_nuevos ?? 0;
-            // El toast se queda con lo ACCIONABLE ("ve a Candidatos"). El
+                clave, () => buscarMasTiendasProducto(recurso, item.id),
+                // Cómo se llama y a dónde lleva su resultado: lo sabe quien
+                // pulsa el botón, no el servidor. Es lo que el panel de
+                // avisos (la campana) necesita para poder enseñar la
+                // búsqueda y llevar a su sección si el usuario se va de
+                // aquí — ver utils/busquedasEnCurso.js.
+                { titulo: `Tiendas de ${item.nombre ?? item.modelo ?? `#${item.id}`}`,
+                  destino: 'candidatos' });
+            // Sin toast aquí: el aviso final lo da utils/busquedasEnCurso.js
+            // al llegar BUSQUEDA_TIENDAS_LISTA —también con esta pantalla
+            // desmontada— y su botón lleva a la sección, no al panel. El
             // porqué de un cero se cuenta abajo, en el mini-estado de la
-            // fila, donde cabe entero y no se desvanece a los tres
-            // segundos.
-            if (nuevos > 0) {
-                avisoOk(`Se encontraron ${nuevos} candidato${nuevos === 1 ? '' : 's'} nuevo${nuevos === 1 ? '' : 's'}. Revísalos en Candidatos.`);
-            }
+            // fila, donde cabe entero y no se desvanece a los tres segundos.
+            void r;
         } catch (err) {
             avisoError(err, 'No se pudo buscar más tiendas.');
         }
@@ -890,20 +917,25 @@ const AdminResumenPage = () => {
     const buscarCategoria = async (tipoProducto) => {
         const clave = claveCategoria(tipoProducto);
         try {
-            const r = await busquedaTiendas.buscar(
-                clave, () => buscarCandidatosDeCategoria(tipoProducto));
-            const etiqueta = Object.values(RECURSOS_CATALOGO)
+            const etiquetaCat = Object.values(RECURSOS_CATALOGO)
                 .find((rec) => rec.tipoProducto === tipoProducto)?.titulo ?? tipoProducto;
-            const nuevos = r?.nuevos ?? 0;
-            if (nuevos > 0) {
-                avisoOk(
-                    `Se encontraron ${nuevos} candidato${nuevos === 1 ? '' : 's'} nuevo${nuevos === 1 ? '' : 's'} de ${etiqueta}.`,
-                    { texto: 'Ver candidatos', onClick: () => setSegmento('candidatos') },
-                );
-            }
-            // Con cero, el mini-estado de abajo (EstadoBusquedaTiendas) ya
-            // lo cuenta entero —cuántas páginas se revisaron y por qué
-            // ninguna sirvió—; un segundo toast repetiría lo mismo peor.
+            const r = await busquedaTiendas.buscar(
+                clave, () => buscarCandidatosDeCategoria(tipoProducto),
+                { titulo: `Buscando ${etiquetaCat}`, destino: 'candidatos' });
+            // ── El aviso final lo da el módulo, y lleva a la SECCIÓN ──
+            //
+            // Este toast llevaba primero a la pestaña Candidatos con
+            // `setSegmento` (solo servía si seguías aquí) y luego al panel
+            // de avisos (un toque de más: "el toast sigue mandando al panel
+            // de avisos en vez de la ruta"). Y ni siquiera salía si te
+            // habías ido: la promesa de `buscar` se suelta al desmontar.
+            //
+            // Ahora lo anuncia utils/busquedasEnCurso.js al llegar
+            // BUSQUEDA_TIENDAS_LISTA, desde cualquier pantalla, con el botón
+            // "Ver en Candidatos" que navega directo. El panel se queda como
+            // historial con su propio botón. Con cero, el mini-estado de
+            // abajo (EstadoBusquedaTiendas) cuenta el porqué entero.
+            void r;
         } catch (err) {
             avisoError(err, 'No se pudo buscar en esta categoría.');
         }

@@ -29,7 +29,7 @@ import { cultivoPorNombre } from '../utils/cultivos';
  * reguladores. Se paga en tiempo, no en piezas.
  */
 const PasoRiegoCultivos = ({
-    grupos, metodoParcelaId, porCultivo, onCambio, metodoRiegoId, onCambiarParcela,
+    grupos, metodoParcelaId, porCultivo, onCambio,
 }) => {
     const [metodos, setMetodos] = useState(() => obtenerCatalogos().metodosRiego);
     const [cargando, setCargando] = useState(() => obtenerCatalogos().cargando);
@@ -56,7 +56,6 @@ const PasoRiegoCultivos = ({
     }
 
     const nombreDe = (id) => metodos.find((m) => m.id === id)?.nombre ?? '—';
-    const claveDe = (id) => metodos.find((m) => m.id === id)?.clave ?? null;
 
     // Qué método le CONVIENE a cada cultivo, del catálogo. Solo para
     // avisar; no decide nada y calla cuando no se sabe.

@@ -632,7 +632,12 @@ def contexto_de_zona(parcela: Parcela, zona, reparto_zona: list) -> dict:
 
     dominante_clave = reparto_zona[0].clave if reparto_zona else None
     dominante_etapas = reparto_zona[0].etapas if reparto_zona else None
-    dominante_siembra = reparto_zona[0].fecha_siembra if reparto_zona else None
+    # La fecha del cultivo dominante si la trae propia; si no, la de la
+    # PARCELA, que es la que heredan todos. Antes se quedaba en `None` cuando
+    # el cultivo no tenía fecha propia, y una parcela con dos pozos perdía la
+    # curva de Kc que con uno solo sí usaba.
+    dominante_siembra = ((reparto_zona[0].fecha_siembra if reparto_zona else None)
+                         or parcela.fecha_siembra)
     # Kc ponderado por SUPERFICIE dentro de esta zona — mismo criterio que
     # `reparto.kc_medio_ponderado`, sin importarlo aparte para no repetir
     # el filtro de `kc_medio is None`.
@@ -679,11 +684,21 @@ def contexto_de_zona(parcela: Parcela, zona, reparto_zona: list) -> dict:
     separacion_cintas_m, origen_separacion_cintas = separacion_con_origen(parcela, EJE_CINTAS)
     separacion_goteros_m, origen_separacion_goteros = separacion_con_origen(parcela, EJE_GOTEROS)
 
-    # `parcela.longitud_tuberia_m` (medida a mano) NO se hereda aquí a
-    # propósito: con dos pozos sería ambiguo de cuál zona es esa medida.
-    # Cada zona mide la suya, de su propio tendido dibujado o calculado.
-    longitud_tuberia_m, origen_longitud_tuberia = _longitud_conduccion_real(parcela, zona=zona)
-    longitud_hidraulica_m, origen_longitud_hidraulica = _longitud_hidraulica(parcela, zona=zona)
+    # `parcela.longitud_tuberia_m` (medida a mano) NO se hereda con varias
+    # zonas: con dos pozos sería ambiguo de cuál es esa medida, y cada zona
+    # mide la suya de su propio tendido. Con UNA sola zona no hay ambigüedad
+    # —es la tubería de la única bomba— y manda la medida a mano, igual que
+    # en `contexto()`: sin esto, calcular por zonas una parcela de un pozo
+    # daba otra CDT que calcularla entera.
+    varias_zonas = bool(getattr(parcela, "zonas_extra", None))
+    if parcela.longitud_tuberia_m is not None and not varias_zonas:
+        longitud_tuberia_m = float(parcela.longitud_tuberia_m)
+        origen_longitud_tuberia = "medido"
+        longitud_hidraulica_m = longitud_tuberia_m
+        origen_longitud_hidraulica = "medido"
+    else:
+        longitud_tuberia_m, origen_longitud_tuberia = _longitud_conduccion_real(parcela, zona=zona)
+        longitud_hidraulica_m, origen_longitud_hidraulica = _longitud_hidraulica(parcela, zona=zona)
 
     area_ha = sum(c.area_ha for c in reparto_zona) if reparto_zona else None
 
@@ -714,11 +729,20 @@ def contexto_de_zona(parcela: Parcela, zona, reparto_zona: list) -> dict:
         "origen_longitud_hidraulica": origen_longitud_hidraulica,
         "diametro_tuberia_pulg": (float(parcela.diametro_tuberia_pulg)
                                   if parcela.diametro_tuberia_pulg else None),
-        "accesorios": (parcela.accesorios
-                       or accesorios_de_red(zona.red_conduccion)
-                       or (parcela.accesorios_preset.accesorios
-                           if parcela.accesorios_preset else None)
-                       or None),
+        # Con varias zonas manda el tendido de ESTA zona sobre la lista de
+        # la parcela: esa lista es una sola para todas las bombas y no dice
+        # de cuál es cada codo. Con una zona, la precedencia de `contexto()`.
+        "accesorios": ((accesorios_de_red(zona.red_conduccion)
+                        or parcela.accesorios
+                        or (parcela.accesorios_preset.accesorios
+                            if parcela.accesorios_preset else None)
+                        or None)
+                       if varias_zonas else
+                       (parcela.accesorios
+                        or accesorios_de_red(zona.red_conduccion)
+                        or (parcela.accesorios_preset.accesorios
+                            if parcela.accesorios_preset else None)
+                        or None)),
         "_origen": {
             "parcela_id": parcela.id,
             "zona_numero": zona.numero,

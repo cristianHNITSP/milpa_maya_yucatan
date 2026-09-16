@@ -578,11 +578,28 @@ export function mecatesPintados(vertices, celdas, expandidas, colorDe, angulo = 
 
     return Object.entries(celdas ?? {})
         .filter(([clave]) => porClave.has(clave))
-        .map(([clave, valor]) => ({
-            clave,
-            esquinas: porClave.get(clave).esquinas,
+        .map(([clave, valor]) => {
             // La API devuelve {cultivo_id, area_m2}; el pintor, el id pelado.
             // Se admiten las dos formas para que este helper sirva a ambos.
-            color: colorDe(valor?.cultivo_id ?? valor),
-        }));
+            //
+            // Con `valor?.cultivo_id ?? valor`, un mecate guardado SIN
+            // cultivo ({cultivo_id: null}) devolvía el OBJETO entero: la capa
+            // 3D lo tomaba por un cultivo sin nombre y le sembraba surcos con
+            // el perfil por defecto. Así se veían "cultivados" los mecates
+            // sin usar, con su insignia de "no se siembra" encima.
+            const cultivoId = valor !== null && typeof valor === 'object'
+                ? (valor.cultivo_id ?? null) : (valor ?? null);
+            return {
+                clave,
+                esquinas: porClave.get(clave).esquinas,
+                color: colorDe(cultivoId),
+                // Para sembrar los surcos a escala (utils/cultivosSurcos.js):
+                // qué cultivo, y la rejilla (giro y ancla) a la que se alinean.
+                cultivoId,
+                // Sin usar: sin relleno ni surcos, solo la división blanca.
+                sinUsar: cultivoId == null,
+                angulo,
+                origen,
+            };
+        });
 }

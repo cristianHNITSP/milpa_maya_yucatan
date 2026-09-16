@@ -9,9 +9,9 @@
 //
 // ── Qué NO se cachea aquí, y por qué ────────────────────────────────────
 //
-//   · La RED ya está resuelta: nginx manda `Cache-Control: public,
-//     max-age=604800` para los `.pmtiles` (nginx.conf.template), así que el
-//     navegador no re-descarga los mismos rangos.
+//   · La RED ya está resuelta: nginx manda `Cache-Control` y `ETag` para los
+//     `.pmtiles` (nginx.conf.template), así que el navegador revalida en vez
+//     de re-descargar los mismos rangos.
 //   · Redis no aporta nada: los `.pmtiles` son archivos estáticos servidos
 //     por nginx; meter Redis delante sería más lento que el page cache del
 //     sistema operativo.
@@ -28,10 +28,20 @@
 //
 // Reusa el molde que ya hay en el proyecto (`relieveOffline.js`,
 // `miniaturasParcela.js`): `idb-keyval` con `createStore` y nombre propio.
-import { get, set, del, keys, createStore } from 'idb-keyval';
+import { get, delMany, keys, entries, setMany, createStore } from 'idb-keyval';
 import { TOPE_CACHE_DISCO } from './capacidadDispositivo';
+import { perfEvento } from './perfLog';
 
 const almacen = createStore('simdes-arboles', 'chunks');
+// Último uso y peso de cada entrada, en su PROPIA base (idb-keyval abre una
+// base por almacén): son números, y leerlos para podar no obliga a traer del
+// disco las columnas de miles de árboles.
+const accesos = createStore('simdes-arboles-accesos', 'accesos');
+
+// Lo precargado que nadie vuelve a mirar se va solo: un chunk sin usarse en
+// tres semanas es de un sitio al que no se volvió, y su espacio le hace falta
+// a las descargas (ver `asegurarEspacio` en utils/relieveOffline.js).
+export const CADUCIDAD_MS = 21 * 24 * 3600 * 1000;
 
 // ── La versión del ALGORITMO va en la clave ─────────────────────────────
 //
@@ -73,7 +83,12 @@ const almacen = createStore('simdes-arboles', 'chunks');
 // 14: el dosel de los árboles es el CRUDO (sin realce ni ruido de facetas),
 // umbral de árbol de 1.2 m en manglar, cupo propio de vegetación baja y 180
 // árboles/ha: cambian alturas, especies y conteos.
-const VERSION = 14;
+// 15: sin vegetación baja en playa ni en suelo desnudo (usoSueloClases.js::
+// marcarPlaya).
+// 16: calles, edificios y puentes se descuentan DENTRO del chunk otra vez, pero
+// leídos del PMTiles en el worker (utils/mascaraTeselas.js): ya no depende de
+// qué teselas había cargado MapLibre, que era el motivo de la versión 9.
+const VERSION = 16;
 
 // Tope de entradas. Cada chunk son ~56 bytes por árbol (ver `aColumnas`), o
 // sea ~22 KB con el cupo máximo de 400. 600 entradas ≈ 13 MB en disco, que
@@ -84,11 +99,92 @@ const TOPE_ENTRADAS = TOPE_CACHE_DISCO;
 
 // La poda no corre en cada escritura: enumerar todas las claves cuesta, y
 // pasarse del tope por unas pocas entradas no le hace daño a nadie.
-// ponytail: poda cada N escrituras, no LRU exacto. Si el disco llegara a
-// importar, el siguiente paso es guardar el tamaño acumulado en una entrada
-// de metadatos en vez de contar claves.
 const CADA_CUANTAS_ESCRITURAS_PODAR = 50;
 let escriturasDesdePoda = 0;
+
+// Accesos pendientes de escribir. La caducidad es de semanas, así que el
+// registro no necesita precisión de segundos: se escribe al ocultar la página
+// y como mucho cada dos minutos, nunca en medio de la navegación. Escribirlo
+// cada 5 s metía transacciones de IndexedDB justo cuando llegan los chunks de
+// un cambio de nivel, y eso movía cuál nivel alcanzaba a dibujarse primero:
+// medido en el arnés, al alejar un nivel 88 árboles morían y renacían en < 4 s
+// (con el registro apagado, 0). Ni se LEE nada al escribir: los pesos se
+// recuerdan en memoria (al guardar un chunk y al podar).
+const accesosPendientes = new Map(); // clave -> { t, b }
+const pesosConocidos = new Map(); // clave -> bytes
+const MS_ENTRE_ESCRITURAS_ACCESOS = 120_000;
+let temporizadorAccesos = null;
+function anotarAcceso(clave, bytes) {
+    if (bytes) pesosConocidos.set(clave, bytes);
+    accesosPendientes.set(clave, { t: Date.now(), b: pesosConocidos.get(clave) ?? 0 });
+    if (temporizadorAccesos) return;
+    temporizadorAccesos = setTimeout(escribirAccesos, MS_ENTRE_ESCRITURAS_ACCESOS);
+}
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') { escribirLote(); escribirAccesos(); }
+    });
+}
+
+// ── Índice de lo que hay en disco, en memoria ───────────────────────────
+//
+// Cada chunk que no estaba en memoria preguntaba primero a IndexedDB, y casi
+// siempre para oír "no está": medido con `[perf][resumen]`, `idb·leer
+// ausentes` p50 237-780 ms y hasta 4.9 s navegando Mérida↔Progreso — espera
+// pura ANTES de mandar el chunk al worker, porque las respuestas de IndexedDB
+// hacen cola en el mismo hilo que está pintando el mapa. Las claves (≤ el tope
+// de entradas) se leen UNA vez; un fallo se decide sin tocar el disco. Si otra
+// pestaña escribió algo después, aquí cuenta como fallo: se recalcula, que es
+// lo mismo que pasaba antes de tener caché.
+let indice = null;
+const indiceDisco = () => (indice ??= keys(almacen).then((k) => new Set(k)).catch(() => null));
+
+// ── Escrituras en lote ──────────────────────────────────────────────────
+//
+// Una transacción por chunk: `idb·escribir` p50 525-854 ms con el mapa
+// cargando, y cada una compite con las lecturas. Se juntan y van en un solo
+// `setMany`. Mientras esperan, `leerChunk` las sirve desde aquí.
+const escriturasPendientes = new Map(); // clave -> columnas
+const MS_LOTE_ESCRITURA = 1500;
+let temporizadorEscritura = null;
+
+async function escribirLote() {
+    clearTimeout(temporizadorEscritura);
+    temporizadorEscritura = null;
+    const lote = [...escriturasPendientes];
+    escriturasPendientes.clear();
+    if (!lote.length) return;
+    const t0 = performance.now();
+    try {
+        await setMany(lote, almacen);
+        const enDisco = await indiceDisco();
+        let bytes = 0;
+        for (const [clave, col] of lote) {
+            enDisco?.add(clave);
+            const b = pesoColumnas(col);
+            bytes += b;
+            anotarAcceso(clave, b);
+        }
+        perfEvento('idb·escribir', performance.now() - t0, { lotes: true, escritos: lote.length, 'escritos bytes': bytes });
+        escriturasDesdePoda += lote.length;
+        if (escriturasDesdePoda >= CADA_CUANTAS_ESCRITURAS_PODAR) {
+            escriturasDesdePoda = 0;
+            await podar();
+        }
+    } catch {
+        perfEvento('idb·escribir', null, { errores: lote.length });
+    }
+}
+async function escribirAccesos() {
+    clearTimeout(temporizadorAccesos);
+    temporizadorAccesos = null;
+    const lote = [...accesosPendientes];
+    accesosPendientes.clear();
+    if (!lote.length) return;
+    try {
+        await setMany(lote, accesos);
+    } catch { /* sin disco, sin registro de uso: la poda trata todo como recién usado */ }
+}
 
 // ── El CUPO va en la clave, y esto era un bug de verdad ─────────────────
 //
@@ -198,12 +294,28 @@ function aPuntos(col) {
 /** Los puntos de un chunk, o `null` si no está guardado. Nunca lanza: una
  *  caché que falla debe comportarse como una caché vacía, no tumbar el mapa
  *  (modo privado, cuota llena, IndexedDB bloqueado). */
+// Traza (`idb·leer`): `leídos` con sus bytes, `ausentes` (no estaba), `inválidos`
+// (estaba pero no pasó `validar`) y `errores` (IndexedDB falló).
 export async function leerChunk(clave, limites) {
+    const t0 = performance.now();
+    const pendiente = escriturasPendientes.get(clave);
+    if (pendiente) return aPuntos(pendiente);
     try {
+        const enDisco = await indiceDisco();
+        if (enDisco && !enDisco.has(clave)) {
+            perfEvento('idb·leer', null, { 'ausentes (índice)': true });
+            return null;
+        }
         const col = await get(clave, almacen);
-        if (!validar(col, limites)) return null;
+        if (!validar(col, limites)) {
+            perfEvento('idb·leer', performance.now() - t0, col ? { inválidos: true } : { ausentes: true });
+            return null;
+        }
+        anotarAcceso(clave);
+        perfEvento('idb·leer', performance.now() - t0, { leídos: true, 'leídos bytes': pesoColumnas(col) });
         return aPuntos(col);
     } catch {
+        perfEvento('idb·leer', performance.now() - t0, { errores: true });
         return null;
     }
 }
@@ -259,37 +371,92 @@ function validar(col, limites) {
 }
 
 /** Guarda los puntos de un chunk. No se espera a que termine (quien llama
- *  no debe bloquearse por la caché) y los fallos se tragan, mismo criterio
- *  que `leerChunk`. */
+ *  no debe bloquearse por la caché): va al lote de `escribirLote`, y los
+ *  fallos se tragan, mismo criterio que `leerChunk`. */
 export function guardarChunk(clave, puntos) {
     if (!Array.isArray(puntos) || !puntos.length) return;
-    set(clave, aColumnas(puntos), almacen)
-        .then(() => {
-            escriturasDesdePoda++;
-            if (escriturasDesdePoda >= CADA_CUANTAS_ESCRITURAS_PODAR) {
-                escriturasDesdePoda = 0;
-                return podar();
-            }
-            return undefined;
-        })
-        .catch(() => {});
+    escriturasPendientes.set(clave, aColumnas(puntos));
+    temporizadorEscritura ??= setTimeout(escribirLote, MS_LOTE_ESCRITURA);
 }
 
-/** Tira las entradas más viejas si se pasó del tope, y TODAS las de
- *  versiones anteriores del algoritmo (que ya no valen). */
-async function podar() {
+/** Bytes de las columnas de un chunk (lo que ocupa en disco, sin la clave). */
+function pesoColumnas(col) {
+    let b = 0;
+    for (const c of COLUMNAS) b += col[c]?.byteLength ?? 0;
+    return b;
+}
+
+/**
+ * Qué borrar, dado lo que hay. Pura (la prueba la llama sin IndexedDB).
+ *   · Toda clave de otra versión del algoritmo.
+ *   · Lo vigente sin usarse en `CADUCIDAD_MS`.
+ *   · Si aún sobra, lo MENOS usado recientemente hasta quedar en el tope.
+ * Una entrada sin registro de uso (de antes de registrarlo) no se toca: se
+ * le pone la fecha de hoy y empieza a contar su plazo.
+ */
+export function planDePoda(claves, usos, ahora, tope = TOPE_ENTRADAS) {
+    const borrar = [];
+    const vigentes = [];
+    const nuevosUsos = [];
+    for (const k of claves) {
+        if (typeof k !== 'string' || !k.startsWith(`v${VERSION}|`)) { borrar.push(k); continue; }
+        const uso = usos.get(k);
+        if (!uso) { nuevosUsos.push([k, { t: ahora, b: 0 }]); vigentes.push([k, ahora]); continue; }
+        if (ahora - uso.t > CADUCIDAD_MS) { borrar.push(k); continue; }
+        vigentes.push([k, uso.t]);
+    }
+    if (vigentes.length > tope) {
+        vigentes.sort((a, b) => a[1] - b[1]);
+        for (const [k] of vigentes.slice(0, vigentes.length - tope)) borrar.push(k);
+    }
+    return { borrar, nuevosUsos };
+}
+
+/** Aplica `planDePoda`. Antes suponía que `keys()` devolvía orden de
+ *  inserción, pero IndexedDB ordena las claves lexicográficamente: "la más
+ *  vieja" era la de zoom más bajo, se usara o no. */
+export async function podar(ahora = Date.now()) {
     try {
-        const todas = await keys(almacen);
-        const viejas = todas.filter((k) => typeof k === 'string' && !k.startsWith(`v${VERSION}|`));
-        const vigentes = todas.filter((k) => typeof k === 'string' && k.startsWith(`v${VERSION}|`));
-        const sobran = Math.max(0, vigentes.length - TOPE_ENTRADAS);
-        // `keys()` devuelve en orden de inserción, así que los primeros son
-        // los más antiguos. No es LRU exacto (una entrada muy usada pero
-        // vieja puede caer), pero para una caché de disco cuyo fallo solo
-        // cuesta un recálculo, el orden de inserción es suficiente.
-        const aBorrar = [...viejas, ...vigentes.slice(0, sobran)];
-        await Promise.all(aBorrar.map((k) => del(k, almacen).catch(() => {})));
+        await escribirAccesos();
+        const [claves, usos] = await Promise.all([keys(almacen), entries(accesos)]);
+        for (const [k, v] of usos) if (v?.b && !pesosConocidos.has(k)) pesosConocidos.set(k, v.b);
+        const { borrar, nuevosUsos } = planDePoda(claves, new Map(usos), ahora);
+        if (nuevosUsos.length) await setMany(nuevosUsos, accesos);
+        if (borrar.length) {
+            perfEvento('idb·escribir', null, { podados: borrar.length });
+            const enDisco = await indiceDisco();
+            for (const k of borrar) { pesosConocidos.delete(k); enDisco?.delete(k); }
+            await Promise.all([delMany(borrar, almacen), delMany(borrar, accesos)]);
+        }
     } catch {
         // Sin caché persistente se sigue igual que antes: todo en memoria.
     }
+}
+
+/** Bytes y chunks de lo precargado (según el registro de uso). */
+export async function estadoCachePersistente() {
+    try {
+        let bytes = 0;
+        const todas = await entries(accesos);
+        for (const [, v] of todas) bytes += v?.b ?? 0;
+        return { bytes, entradas: todas.length, tope: TOPE_ENTRADAS };
+    } catch {
+        return { bytes: 0, entradas: 0, tope: TOPE_ENTRADAS };
+    }
+}
+
+/** Bytes que ocupa lo precargado (según el registro de uso). */
+export const pesoCachePersistente = async () => (await estadoCachePersistente()).bytes;
+
+/** Tira TODO lo precargado: se recalcula al volver a pasar por ahí. Lo usa
+ *  `asegurarEspacio` cuando una descarga no cabe. */
+export async function vaciarCachePersistente() {
+    accesosPendientes.clear();
+    pesosConocidos.clear();
+    escriturasPendientes.clear();
+    (await indiceDisco())?.clear();
+    try {
+        const claves = await keys(almacen);
+        await Promise.all([delMany(claves, almacen), delMany(await keys(accesos), accesos)]);
+    } catch { /* nada que liberar */ }
 }

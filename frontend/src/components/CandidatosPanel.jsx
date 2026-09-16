@@ -30,6 +30,8 @@ import {
 import { RECURSOS_CATALOGO } from '../pages/data/catalogoCampos.data';
 import { avisarResultadoMasivo } from '../utils/accionMasiva';
 import { avisoOk, avisoError } from '../utils/avisos';
+import { consumirFiltroCandidatos, onSeccionAdmin } from '../utils/busquedasEnCurso';
+import { cuando } from '../utils/formatoAviso';
 
 // tipo_producto (backend, singular) → recurso (frontend, plural) — mismo
 // mapeo que _RECURSOS en backend/app/catalogo/routes.py, del lado del
@@ -147,10 +149,30 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     // filtro de cliente solo ve los diez de la página actual. Reportado
     // tal cual: "el filtrado es a nivel frontend y no backend [...]
     // páginas de 10 en 10 los resultados filtrados".
-    const [tipoFiltro, setTipoFiltro] = useState('');
+    // ── Los de UNA búsqueda ─────────────────────────────────────────────
+    //
+    // Al llegar desde el aviso de una búsqueda de categoría ("Ver en
+    // Candidatos"), la pestaña abría la cola ENTERA y había que adivinar
+    // cuáles eran los tres recién encontrados. Reportado tal cual: "al
+    // presionar ver candidatos no hay una sección que me los filtre
+    // mejor". El aviso deja pedido `{ tipoProducto, desde }`
+    // (`pedirSeccionAdmin` en utils/busquedasEnCurso.js): se aplica al
+    // montar, o en el acto si el panel ya estaba abierto. `desde` va al
+    // servidor (`?desde=`), como los demás filtros: es un corte por
+    // `encontrado_en`, no un recorte de la página que ya se ve.
+    const inicial = consumirFiltroCandidatos();
+    const [tipoFiltro, setTipoFiltro] = useState(inicial?.tipoProducto || '');
+    const [desde, setDesde] = useState(inicial?.desde || null);
     const [soloPeninsula, setSoloPeninsula] = useState(false);
     const [soloListos, setSoloListos] = useState(false);
     const [soloVariasTiendas, setSoloVariasTiendas] = useState(false);
+    useEffect(() => onSeccionAdmin((valor, filtro) => {
+        if (valor !== 'candidatos' || !filtro) return;
+        consumirFiltroCandidatos();
+        setTipoFiltro(filtro.tipoProducto || '');
+        setDesde(filtro.desde || null);
+        setPagina(1);
+    }), []);
     const [cargando, setCargando] = useState(true);
     const [enRevision, setEnRevision] = useState(null); // { candidato, item, prefill, modo, recurso }
     // El panel de revisión es UNA sola instancia compartida, renderizada
@@ -198,12 +220,13 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                 enPeninsula: soloPeninsula,
                 completo: soloListos,
                 masDeUnaTienda: soloVariasTiendas,
+                desde,
             }))
             .then(({ candidatos: filas, meta: m }) => { setCandidatos(filas); setMeta(m); })
             .catch((err) => avisoError(err, 'No se pudieron cargar los candidatos.'))
-            .finally(() => setCargando(false)), [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas]);
+            .finally(() => setCargando(false)), [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]);
 
-    useEffect(() => { cargar(pagina); }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { cargar(pagina); }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Cambiar un filtro y quedarse en la página 3 de un resultado que ya
     // no existe deja la lista vacía sin explicación — se vuelve a la 1.
@@ -388,14 +411,14 @@ const CandidatosPanel = ({ onCambio } = {}) => {
             // `buscar` devuelve el AVISO FINAL, no la respuesta HTTP: la
             // búsqueda corre en el worker y la petición solo la encola.
             const r = await busquedaTiendas.buscar(
-                claveTiendas(c.id), () => buscarMasTiendasCandidato(c.id));
-            const agregadas = r?.fuentes_agregadas ?? 0;
-            // El toast se queda con lo que hay que celebrar. El porqué de
-            // un cero se cuenta abajo, en el mini-estado de la fila: cabe
-            // entero y no se desvanece a los tres segundos.
-            if (agregadas > 0) {
-                avisoOk(`Se encontraron ${agregadas} tienda${agregadas === 1 ? '' : 's'} nueva${agregadas === 1 ? '' : 's'}.`);
-            }
+                claveTiendas(c.id), () => buscarMasTiendasCandidato(c.id),
+                { titulo: `Tiendas de ${c.modelo || c.marca || `#${c.id}`}`,
+                  destino: 'candidatos' });
+            // Sin toast aquí: lo da utils/busquedasEnCurso.js al llegar el
+            // aviso final, con el botón a la sección (ver el porqué en
+            // AdminResumenPage, junto a la búsqueda por categoría). El
+            // porqué de un cero se cuenta abajo, en el mini-estado de la
+            // fila: cabe entero y no se desvanece a los tres segundos.
             // Se recarga igual con cero: la fila guarda la fecha del último
             // intento (`ultima_busqueda_manual_en`), que la ruta escribe AL
             // ENCOLAR y es lo que sostiene la espera de una hora entre
@@ -538,6 +561,20 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                     ))}
                 </IonSelect>
             </IonItem>
+            {/* Solo aparece cuando se llegó desde el aviso de una búsqueda;
+                se quita tocándolo, y con él vuelve la cola entera. */}
+            {desde && (
+                <IonItem lines="none" button detail={false} onClick={() => { setDesde(null); setPagina(1); }}>
+                    <IonIcon slot="start" icon={searchOutline} color="success" />
+                    <IonLabel>
+                        Solo los de la última búsqueda
+                        <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                            {`Encontrados desde ${cuando(desde)?.toLowerCase() ?? 'que arrancó'}. Toca para ver la cola entera.`}
+                        </IonNote>
+                    </IonLabel>
+                    <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />
+                </IonItem>
+            )}
             <IonItem lines="none" button detail={false} onClick={alternarPeninsula}>
                 <IonIcon slot="start" icon={locationOutline} color={soloPeninsula ? 'success' : 'medium'} />
                 <IonLabel>Solo Península de Yucatán</IonLabel>
@@ -547,6 +584,18 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                 <IonIcon slot="start" icon={checkmarkCircleOutline} color={soloListos ? 'success' : 'medium'} />
                 <IonLabel>
                     Listos para aprobar
+                    {/* La CUENTA, no solo el nombre del filtro: es el
+                        número que decide a qué dedicar el rato. Un
+                        candidato completo se aprueba de un tirón (el
+                        formulario sale prellenado, solo falta ponerle su
+                        clave interna); uno incompleto pide salir a buscar
+                        datos. Sin la cuenta había que activar el filtro y
+                        leer el total para saber si valía la pena. */}
+                    {meta?.listos != null && (
+                        <IonNote style={{ marginInlineStart: 6 }}>
+                            {`${meta.listos} de ${meta.total ?? '?'}`}
+                        </IonNote>
+                    )}
                     <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
                         Ya traen todos los datos obligatorios, sin nada que completar a mano.
                     </IonNote>

@@ -1,0 +1,211 @@
+/* ── Avisos de trabajo en curso (Sileo) con la piel de SIMDES ──────────────
+ *
+ * Ver components/ui/AvisosTrabajo.jsx. Sileo pinta la píldora con un SVG y
+ * trae su propio aspecto (píldora oscura invertida, colores oklch saturados,
+ * entrada deslizándose 6 px). Aquí se lleva al sistema de diseño:
+ *   · colores SOLO por tokens → claro, oscuro, alto contraste y las dos
+ *     paletas sin tocar nada (§2);
+ *   · movimiento solo escala + desenfoque + opacidad, CERO translate (§1.4,
+ *     §11); con reducir movimiento, sin animación;
+ *   · iOS: material translúcido por alfa (§1.8) y sin elevación marcada;
+ *     Material: superficie sólida con elevación.
+ */
+
+/* SIN tocar `--sileo-width`/`--sileo-height`: Sileo dibuja la píldora en un
+ * SVG de 350 × 40 fijos en su JavaScript y coloca el texto contra la caja; con
+ * otra medida el icono y el título quedaban fuera de la píldora (reportado
+ * con captura: 384 px de caja contra 350 de dibujo, 17 px de desfase). */
+[data-sileo-viewport] {
+    --simdes-aviso-fondo: var(--surface-solid, #fbfbf8);
+    font-family: var(--ion-font-family);
+}
+/* Con `:root` delante: Sileo inyecta su CSS en tiempo de ejecución, DESPUÉS de
+ * esta hoja, con `z-index: 50` y el mismo selector, y a igual especificidad
+ * gana el último. Por encima de ion-app y sus modales (20000+). */
+:root [data-sileo-viewport] {
+    z-index: 30000;
+}
+
+/* Centrado sin `translateX(-50%)`: posición por márgenes. */
+[data-sileo-viewport][data-position$="center"] {
+    left: 0 !important;
+    right: 0;
+    margin-inline: auto;
+    transform: none !important;
+    width: fit-content;
+}
+
+/* La píldora y el cuerpo: superficie del tema, no el negro/blanco de Sileo. */
+[data-sileo-viewport] [data-sileo-pill],
+[data-sileo-viewport] [data-sileo-body] {
+    fill: var(--simdes-aviso-fondo);
+}
+[data-sileo-viewport] [data-sileo-canvas] {
+    filter: drop-shadow(0 0 0.5px var(--border-strong, rgba(0, 0, 0, 0.18)));
+}
+
+/* ── Fuera el filtro *gooey* de fábrica ──────────────────────────────────
+ *
+ * Sileo dibuja la píldora dentro de un `<svg>` al que le cuelga un filtro de
+ * tres pasos: `feGaussianBlur` + `feColorMatrix` con el alfa multiplicado por
+ * 20 + `feComposite`. Sirve para que, al desplegarse, la píldora y el cuerpo
+ * se fundan como dos gotas — un efecto que esta app no usa: aquí el
+ * movimiento es solo escala y opacidad (§11) y no hay liquid glass (§1.8).
+ *
+ * Y cuesta: una cadena de filtros SVG se rasteriza aparte en CADA cuadro que
+ * el elemento cambie, y el aro de "cargando" gira sin parar. Reportado: "su
+ * blur es muy pesado y es posible que esté bloqueando el hilo principal,
+ * siento el mapa lento". Con `filter: none` la píldora se dibuja igual —el
+ * `rx`/`ry` del propio rectángulo es lo que le da la forma— sin la fusión,
+ * que aquí no se ve porque los dos cuerpos ya se animan por separado.
+ *
+ * `!important` porque Sileo lo pone en el atributo `style` del elemento. */
+[data-sileo-viewport] [data-sileo-svg] {
+    filter: none !important;
+}
+[data-sileo-viewport] [data-sileo-toast] {
+    filter: drop-shadow(var(--simdes-aviso-sombra-drop, 0 6px 14px rgba(18, 26, 28, 0.14)));
+}
+
+/* Texto: tipografía y tinta de la app, sin mayúscula forzada. */
+[data-sileo-viewport] [data-sileo-title] {
+    font-size: 0.875rem;
+    line-height: 1rem;
+    font-weight: 600;
+    text-transform: none;
+    color: var(--text-strong, #171a19);
+}
+[data-sileo-viewport] [data-sileo-description] {
+    color: var(--text-muted) !important;
+    /* Centrado, como la píldora: alineado a la izquierda se leía descolgado
+     * respecto al título (reportado con captura). */
+    text-align: center;
+}
+
+/* Estados → tintes semánticos del sistema (el color vive en el chip, §1.2). */
+[data-sileo-viewport] [data-sileo-badge][data-state="loading"] {
+    --sileo-tone: var(--text-muted);
+    --sileo-tone-bg: var(--tint-primary);
+}
+[data-sileo-viewport] [data-sileo-badge][data-state="success"] {
+    --sileo-tone: var(--tint-success-fg);
+    --sileo-tone-bg: var(--tint-success);
+}
+[data-sileo-viewport] [data-sileo-badge][data-state="error"] {
+    --sileo-tone: var(--tint-danger-fg);
+    --sileo-tone-bg: var(--tint-danger);
+}
+[data-sileo-viewport] [data-sileo-badge][data-state="warning"] {
+    --sileo-tone: var(--tint-warning-fg);
+    --sileo-tone-bg: var(--tint-warning);
+}
+[data-sileo-viewport] [data-sileo-badge][data-state="info"],
+[data-sileo-viewport] [data-sileo-badge][data-state="action"] {
+    --sileo-tone: var(--ion-color-primary);
+    --sileo-tone-bg: var(--tint-primary);
+}
+/* Título con TACHITA para cerrar (utils/avisos.js). 28 px visibles con un
+ * área táctil de 44 px por el margen negativo (§8, §12). Lleva
+ * `data-sileo-button` por la mecánica de Sileo, así que se anulan aquí los
+ * estilos de botón de acción. */
+[data-sileo-viewport] .aviso-titulo {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+}
+[data-sileo-viewport] .aviso-cerrar[data-sileo-button] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    min-height: 0;
+    margin: -0.5rem -0.375rem -0.5rem 0;
+    padding: 0;
+    border-radius: var(--radius-sm, 8px);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    outline-offset: 0;
+    position: relative;
+}
+[data-sileo-viewport] .aviso-cerrar[data-sileo-button]::after {
+    content: '';
+    position: absolute;
+    inset: -0.5rem;
+}
+[data-sileo-viewport] .aviso-cerrar[data-sileo-button]:hover {
+    background: var(--tint-primary);
+    color: var(--text-strong);
+}
+[data-sileo-viewport] .aviso-cerrar[data-sileo-button]:focus-visible {
+    outline: 2px solid var(--border-strong);
+}
+
+/* El botón de acción es un <a> en Sileo: sin subrayado de enlace, peso de
+ * botón y área táctil de 44 px (§8, §12). */
+[data-sileo-viewport] [data-sileo-button]:not(.aviso-cerrar) {
+    text-decoration: none;
+    font-size: 0.875rem;
+    font-weight: 600;
+    height: auto;
+    min-height: 2.75rem;
+    border-radius: var(--radius-sm, 8px);
+}
+[data-sileo-viewport] [data-sileo-button]:focus-visible {
+    outline: 2px solid var(--border-strong);
+    outline-offset: 2px;
+}
+[data-sileo-viewport] [data-sileo-button][data-state]:not(.aviso-cerrar) {
+    --sileo-btn-color: var(--ion-color-primary);
+    --sileo-btn-bg: var(--tint-primary);
+    --sileo-btn-bg-hover: color-mix(in srgb, var(--tint-primary) 80%, var(--ion-color-primary));
+}
+
+/* ── Entrada y salida SIN translate ─────────────────────────────────────── */
+[data-sileo-viewport] [data-sileo-toast]:not([data-ready="true"]),
+[data-sileo-viewport] [data-sileo-toast][data-ready="true"][data-exiting="true"] {
+    transform: scale(0.94) !important;
+}
+[data-sileo-viewport] [data-sileo-toast][data-ready="true"]:not([data-exiting="true"]) {
+    transform: scale(1) !important;
+}
+[data-sileo-viewport] [data-sileo-toast] {
+    transform-origin: center;
+}
+[data-sileo-viewport][data-position^="top"] [data-sileo-toast] { transform-origin: top center; }
+[data-sileo-viewport][data-position^="bottom"] [data-sileo-toast] { transform-origin: bottom center; }
+
+/* ── iOS: material del sistema por ALFA, sin liquid glass ────────────────── */
+html.ios [data-sileo-viewport] {
+    --simdes-aviso-fondo: var(--surface-glass);
+    /* En iOS los avisos del sistema son cápsulas: la tachita y el botón
+       vuelven al radio redondo (§14). El de la PÍLDORA no se toca desde aquí
+       —lo dibuja un SVG— sino con `roundness` en AvisosTrabajo.jsx. */
+    --simdes-aviso-sombra-drop: 0 2px 8px rgba(18, 26, 28, 0.10);
+}
+
+/* ── Material 3: superficie sólida con elevación, radio de la escala MD ─── */
+html.md [data-sileo-viewport] {
+    --simdes-aviso-fondo: var(--surface-solid);
+    --simdes-aviso-sombra-drop: 0 6px 16px rgba(18, 26, 28, 0.16);
+}
+
+/* Oscuro: la sombra se lee como halo; se atenúa. */
+.ion-palette-dark [data-sileo-viewport] {
+    --simdes-aviso-sombra-drop: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+/* Reducir movimiento (sistema o preferencia de la app): sin animación. */
+body.ax-reduce-motion [data-sileo-viewport] *,
+body.ax-reduce-motion [data-sileo-viewport] *::before,
+body.ax-reduce-motion [data-sileo-viewport] *::after {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+}
+
+/* iOS: cápsula también en los botones del aviso, como el resto de su piel. */
+html.ios [data-sileo-viewport] .aviso-cerrar[data-sileo-button],
+html.ios [data-sileo-viewport] [data-sileo-button]:not(.aviso-cerrar) {
+    border-radius: var(--radius-pill, 999px);
+}

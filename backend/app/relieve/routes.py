@@ -1,5 +1,5 @@
-"""Sirve los .pmtiles de elevación (DEM) generados por backend/scripts/inegi_cem.py
-y generar_relieve_offline.py.
+"""Sirve los .pmtiles estatales del mapa: elevación (DEM, backend/scripts/inegi_cem.py,
+solo para el sombreado), dosel, Ciudad 3D, negocios, etc.
 
 En producción Nginx sirve /api/relieve/ directo desde el mismo directorio
 (ver backend/nginx/nginx.conf) sin pasar por Flask — más rápido y sin
@@ -21,7 +21,11 @@ def _cors_relieve(response):
     # lectura, sin credenciales — no hay nada sensible en un DEM.
     response.headers["Access-Control-Allow-Origin"] = "*"
     response.headers["Access-Control-Allow-Headers"] = "Range"
-    response.headers["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges"
+    # ETag y Last-Modified: con ellos el cliente reanuda una descarga sin
+    # mezclar dos versiones del archivo y detecta que lo descargado ya tiene
+    # versión nueva (frontend/src/utils/relieveOffline.js). Sin exponerlos,
+    # desde otro origen (la app de Capacitor) no se pueden leer.
+    response.headers["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges, ETag, Last-Modified"
     return response
 
 
@@ -162,6 +166,14 @@ def relieve_poi(clave_edo):
     return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_poi.pmtiles")
 
 
+@relieve_bp.route("/<string:clave_edo>_negocios.pmtiles")
+def relieve_negocios(clave_edo):
+    # Negocios del DENUE en teselas vectoriales (scripts/denue_pmtiles.py).
+    if not clave_edo.isalnum():
+        raise NotFound()
+    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_negocios.pmtiles")
+
+
 @relieve_bp.route("/<string:clave_edo>_municipios.pmtiles")
 def relieve_municipios(clave_edo):
     # Límites municipales para el MAPA (línea, no relleno) — Marco
@@ -173,42 +185,3 @@ def relieve_municipios(clave_edo):
     if not clave_edo.isalnum():
         raise NotFound()
     return send_from_directory(current_app.config["RELIEVE_DATA_DIR"], f"{clave_edo}_municipios.pmtiles")
-
-
-@relieve_bp.route("/municipios/manifest.json")
-def relieve_manifest():
-    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"] + "/municipios", "manifest.json")
-
-
-@relieve_bp.route("/municipios/<string:clave_mun>.pmtiles")
-def relieve_municipio(clave_mun):
-    if not clave_mun.isdigit():
-        raise NotFound()
-    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"] + "/municipios", f"{clave_mun}.pmtiles")
-
-
-# Recortes por municipio de las DEMÁS capas (dosel, edificios, calles, ...) —
-# generados por backend/scripts/generar_relieve_offline.py --capa <capa>.
-# Rutas APARTE de las dos de arriba (que son solo relieve, la única capa que
-# ya estaba en producción antes de generalizar ese script): cambiarle la
-# carpeta a relieve habría dejado huérfanas las descargas ya hechas por
-# usuarios reales, así que relieve se queda en la carpeta plana de siempre
-# y el resto de capas vive en su propia subcarpeta,
-# `<RELIEVE_DATA_DIR>/municipios/<capa>/`.
-CAPAS_MUNICIPIO_VALIDAS = {
-    "dosel", "edificios", "calles", "agua", "humedal", "oceano", "rotulos", "poi",
-}
-
-
-@relieve_bp.route("/municipios/<string:capa>/manifest.json")
-def relieve_manifest_capa(capa):
-    if capa not in CAPAS_MUNICIPIO_VALIDAS:
-        raise NotFound()
-    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"] + f"/municipios/{capa}", "manifest.json")
-
-
-@relieve_bp.route("/municipios/<string:capa>/<string:clave_mun>.pmtiles")
-def relieve_municipio_capa(capa, clave_mun):
-    if capa not in CAPAS_MUNICIPIO_VALIDAS or not clave_mun.isdigit():
-        raise NotFound()
-    return send_from_directory(current_app.config["RELIEVE_DATA_DIR"] + f"/municipios/{capa}", f"{clave_mun}.pmtiles")

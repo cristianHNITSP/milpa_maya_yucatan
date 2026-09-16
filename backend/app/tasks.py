@@ -9,7 +9,9 @@ import re
 import time
 import uuid
 from celery import Celery, group, chord
+from celery.exceptions import SoftTimeLimitExceeded
 from celery.schedules import crontab
+from celery.signals import task_failure
 from sqlalchemy import text
 from datetime import date, datetime, timezone
 
@@ -763,7 +765,7 @@ def verificar_precios_catalogo():
     with app.app_context():
         from app.catalogo.models import (
             Bomba, PanelSolar, Controlador, Tuberia, HistorialPrecio, EnlaceProducto,
-            enlace_en_pesos, enlaces_de,
+            enlace_en_pesos, enlaces_de, precios_confiables,
         )
         from app.scraping.cliente import obtener_html
         from app.scraping.divisas import a_pesos
@@ -1170,10 +1172,9 @@ def verificar_precios_catalogo():
             # Aluminex), así que ganaba este `min` por ser el más chico y
             # se publicaba como precio del producto — de ahí bajaba al
             # presupuesto. Ver `enlace_en_pesos` en catalogo/models.py.
-            precios = [
-                e.precio_mxn for e in enlaces_de(tipo_producto, producto.id)
-                if enlace_en_pesos(e)
-            ]
+            # Y sin fichas de otra página ni lecturas atípicas: ver
+            # `precios_confiables` en catalogo/models.py.
+            precios = precios_confiables(enlaces_de(tipo_producto, producto.id))
             if precios and producto.precio_mxn != min(precios):
                 logger.info(
                     "Precio de referencia actualizado: %s#%s $%s -> $%s (el más barato de %d tienda(s))",
@@ -1786,7 +1787,9 @@ def _como_fuente_de(url_, tienda_, precio_, encontrado_en_):
     }
 
 
-def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None) -> dict:
+def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
+                                 segundos_max: float | None = None,
+                                 **busqueda) -> dict:
     """La pasada 1 de `descubrir_productos_candidatos`, parametrizada por
     QUÉ categorías procesar — para poder correr UNA sola a demanda (botón
     "Buscar" por categoría) sin repetir las cinco. Asume que YA hay un
@@ -1801,6 +1804,30 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None) -> di
     `bitacora`, si se pasa, va a `buscar_candidatos` — la tarea mensual no
     la manda (nadie mirando), la de categoría sí (ver
     `buscar_candidatos_de_categoria_tarea`).
+
+    `segundos_max` es el presupuesto de reloj de la búsqueda web; se pasa
+    tal cual a `buscar_candidatos`, que deja de pedir páginas al agotarse.
+
+    ── Se guarda CONFORME pasan, no al final ───────────────────────────
+
+    Había un solo `db.session.commit()` por categoría, DESPUÉS de agotar
+    la búsqueda entera. Con `buscar_candidatos` devolviendo la lista
+    completa (ya no: es generador), eso significaba que nada llegaba a la
+    base hasta el último segundo — y cuando la tarea moría por tiempo
+    (`SoftTimeLimitExceeded`, medido: 8 minutos buscando 'bomba' y cero
+    filas guardadas) la sesión se iba atrás y se perdía todo lo que ya
+    estaba encontrado y validado.
+
+    Ahora cada candidato se confirma en su propia transacción en cuanto
+    pasa. El coste es un `commit` por candidato en vez de uno por
+    categoría; a este volumen (decenas por corrida, no miles) no se nota,
+    y lo que compra es que una búsqueda interrumpida conserve TODO lo que
+    alcanzó a encontrar. Reportado tal cual: "lo óptimo es meterlos
+    conforme pasen pruebas y luego hasta el mero final dar un resumen".
+
+    Si un candidato suelto falla al guardarse (una URL larguísima, un dato
+    raro), se deshace SOLO ese y la corrida sigue: antes un
+    `IntegrityError` al final tiraba la categoría completa.
     """
     from app.catalogo.models import (
         EnlaceProducto, ProductoCandidato, registrar_evento_candidato,
@@ -1818,8 +1845,26 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None) -> di
     fuentes_sumadas = 0
     reingresados = 0
 
+    # Cada rama del bucle acaba en `continue` o en el `add` del final, y
+    # todas tienen que confirmarse igual. En vez de repetir el `commit` en
+    # los siete sitios, se confirma al CERRAR cada vuelta.
+    def confirmar(que: str) -> bool:
+        """Cierra la transacción de ESTE candidato. `False` si no se pudo —
+        se deshace solo él y la corrida sigue."""
+        try:
+            db.session.commit()
+            return True
+        except Exception:  # noqa: BLE001 — un candidato malo no tira la corrida
+            db.session.rollback()
+            logger.exception("No se pudo guardar el candidato (%s)", que)
+            return False
+
     for tipo_producto in tipos_producto:
-        for candidato in buscar_candidatos(tipo_producto, bitacora=bitacora):
+        # `**busqueda` reenvía lo del troceado (`solo_indice`, `vistos`,
+        # `relacionados`, `con_relacionados`) sin que esta función tenga que
+        # saber de tareas de Celery: ver `buscar_candidatos`.
+        for candidato in buscar_candidatos(tipo_producto, bitacora=bitacora,
+                                           segundos_max=segundos_max, **busqueda):
             url = candidato["url"]
 
             # Ya es un enlace de un producto que SÍ está en el
@@ -1914,9 +1959,19 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None) -> di
                 continue
 
             db.session.add(ProductoCandidato(tipo_producto=tipo_producto, **candidato))
-            nuevos += 1
+            if confirmar(url):
+                nuevos += 1
+                # El recuento EN VIVO: es lo que convierte la barra en
+                # "van 7 productos nuevos" en vez de un porcentaje que no
+                # dice si está sirviendo de algo.
+                if bitacora is not None:
+                    bitacora.hallado(nuevos, candidato.get("titulo_pagina")
+                                     or candidato.get("modelo") or url)
 
-        db.session.commit()
+        # Y una confirmación de cierre por si la última vuelta salió por un
+        # `continue` sin pasar por `confirmar` (actualizados, fuentes
+        # sumadas, reingresados: esos tocan filas que ya existen).
+        confirmar(f"cierre de {tipo_producto}")
 
     return {
         "nuevos": nuevos, "actualizados": actualizados,
@@ -2175,62 +2230,153 @@ def descubrir_productos_candidatos():
 SEGUNDOS_BUSQUEDA_CATEGORIA = 480
 SEGUNDOS_BUSQUEDA_CATEGORIA_DURO = 540
 
+# ── El presupuesto PROPIO de la búsqueda, por debajo del de Celery ───────
+#
+# Los dos límites de arriba son de Celery: cuando saltan, MATAN la tarea a
+# mitad de lo que estuviera haciendo. Medido en los logs del worker, eso
+# pasaba de verdad:
+#
+#     15:31:20  Task buscar_candidatos_de_categoria received
+#     15:39:19  raised unexpected: SoftTimeLimitExceeded()
+#
+# Ocho minutos y la categoría 'bomba' terminada en error. Morir así es lo
+# peor de los dos mundos: la pantalla recibe "falló" sin saber qué se
+# alcanzó a hacer, y antes ni siquiera quedaba nada guardado.
+#
+# Este presupuesto es de la búsqueda misma (`busqueda_abierta`): al
+# agotarse deja de abrir páginas y TERMINA sola, con su resumen y con todo
+# lo encontrado ya en la base. Va 60 s por debajo del límite blando porque
+# se comprueba antes de cada página, y lo más que puede pasarse es lo que
+# tarde la página que ya empezó: 12 s de espera (`cliente._TIMEOUT_S`) más
+# su procesado.
+SEGUNDOS_PRESUPUESTO_CATEGORIA = SEGUNDOS_BUSQUEDA_CATEGORIA - 60
 
-@celery_app.task(name="buscar_candidatos_de_categoria",
-                 soft_time_limit=SEGUNDOS_BUSQUEDA_CATEGORIA,
-                 time_limit=SEGUNDOS_BUSQUEDA_CATEGORIA_DURO)
-def buscar_candidatos_de_categoria_tarea(tipo_producto: str, usuario_id: int):
-    """Descubre candidatos NUEVOS de UNA sola categoría, a demanda — el
-    botón "Buscar" de cada categoría en la pestaña Catálogo (ver
-    catalogo/routes.py::buscar_candidatos_de_categoria).
 
-    Es la pasada 1 de `descubrir_productos_candidatos` (la corrida
-    mensual, las cinco categorías) pero de una nada más, para cuando hace
-    falta completar justo esa parte del catálogo sin esperar al día 1 del
-    mes ni barrer las demás. Reportado tal cual: "en cada categoría
-    anexa un botón que diga solo buscar para esa categoría... en vez de
-    buscar en toda la web de todo, solo busca cierto punto".
+# ── Troceado: una tarea de Celery por CONSULTA ───────────────────────────
+#
+# La búsqueda de una categoría hace unas 7 consultas de texto y cada una
+# abre hasta 8 páginas con 12 s de espera: unos 7 minutos en total. En UNA
+# sola tarea eso es jugar contra el límite de Celery en cada corrida, y se
+# perdía —medido en los logs del worker:
+#
+#     15:31:20  Task buscar_candidatos_de_categoria received
+#     15:39:19  raised unexpected: SoftTimeLimitExceeded()
+#
+# Troceado, cada tarea hace UNA consulta (~1 min) y encola la siguiente, así
+# que ninguna se acerca a su tope y el avance es más fino: la pantalla puede
+# decir "consulta 3 de 7" con la cuenta de verdad. Decisión tomada con el
+# usuario: "trocearlo en varias tareas".
+#
+# La memoria entre trozos (URLs ya visitadas y links por expandir) viaja en
+# los argumentos de la tarea, que es lo único que Celery garantiza entre
+# ejecuciones. Son listas de cadenas: serializan sin problema y no crecen
+# más allá de unos cientos de entradas por categoría.
+SEGUNDOS_PASO_CATEGORIA = 150
+SEGUNDOS_PASO_CATEGORIA_DURO = 180
 
-    Va a Candidatos, no directo al catálogo real — mismo motivo que
-    siempre: una especificación mal leída de una página ajena ahí sería
-    un sistema de riego real mal dimensionado, hace falta que alguien la
-    confirme primero.
+# El presupuesto de UN trozo, por debajo de su límite blando y por el mismo
+# motivo que el de la búsqueda entera: terminar solo en vez de que lo maten.
+SEGUNDOS_PRESUPUESTO_PASO = SEGUNDOS_PASO_CATEGORIA - 40
+
+
+@celery_app.task(name="buscar_categoria_paso",
+                 soft_time_limit=SEGUNDOS_PASO_CATEGORIA,
+                 time_limit=SEGUNDOS_PASO_CATEGORIA_DURO)
+def buscar_categoria_paso(tipo_producto: str, usuario_id: int, indice: int = 0,
+                          vistos: list | None = None,
+                          relacionados: list | None = None,
+                          acumulado: dict | None = None):
+    """UNA consulta de la búsqueda de categoría, y encola la siguiente.
+
+    El último trozo hace la expansión por productos relacionados y publica
+    el resumen final. Todos guardan lo suyo en cuanto pasa
+    (`_descubrir_candidatos_nuevos` confirma candidato por candidato), así
+    que un trozo que falle no se lleva por delante lo de los anteriores.
     """
-    from app.scraping.busqueda_abierta import Bitacora
+    from app.scraping.busqueda_abierta import Bitacora, consultas_de
 
-    # MISMO bus de eventos que "Buscar más tiendas"
-    # (BUSQUEDA_TIENDAS_PROGRESO/LISTA, EstadoBusquedaTiendas.jsx del
-    # frontend) — no uno propio: es el mismo tipo de espera (encolar,
-    # progreso, recuento final) y reusarlo es lo que le da a este botón
-    # la MISMA barra de progreso que ya existe, en vez de uno mudo con
-    # solo un ícono que gira. Reportado: "no sale barra de progreso...
-    # el botón desaparece" — el primer intento avisaba solo con un toast
-    # al final y no decía nada mientras tanto.
     clave = f"categoria:{tipo_producto}"
     extra = {"tipo_producto": tipo_producto}
+    acumulado = dict(acumulado or {})
+    # Cuándo arrancó la CADENA (el primer trozo lo anota y los demás lo
+    # arrastran en `acumulado`, que viaja entre trozos): va en el aviso
+    # final para que la pantalla pueda pedir "los candidatos encontrados
+    # desde entonces" (`?desde=` en `listar_candidatos`). Hora del
+    # servidor, la misma con la que se sella `encontrado_en`.
+    acumulado.setdefault("iniciada_en", datetime.now(timezone.utc).isoformat())
+    vistos_set = set(vistos or [])
+    pendientes = list(relacionados or [])
+
     app = create_app()
     with app.app_context():
+        # El candado de la cadena se renueva en cada trozo: así dura lo que
+        # tarda UN trozo y no toda la cadena, y una cadena que muera a
+        # mitad (worker reiniciado, medido en los logs) lo suelta sola en
+        # minutos. Ver `_CANDADO_BUSQUEDA_S` en catalogo/routes.py.
+        from app.catalogo.routes import _CANDADO_BUSQUEDA_S
+        from app.common.candado import renovar
+        renovar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S)
+
+        consultas = consultas_de(tipo_producto)
+        ultimo = indice >= len(consultas) - 1
         try:
             bitacora = Bitacora(avisar=_avisador(clave, usuario_id, extra))
-            resultado = _descubrir_candidatos_nuevos([tipo_producto], bitacora=bitacora)
-            diagnostico = bitacora.resumen()
-            # El recuento que de verdad importa aquí no es "encontrados"
-            # (páginas que llegaron a ser un candidato válido, lo que ya
-            # cuenta `Bitacora`) sino CUÁNTOS de esos son nuevos de
-            # verdad: la mayoría de las páginas encontradas terminan
-            # siendo la MISMA marca+modelo en otra tienda (se suman como
-            # fuente) o un producto ya conocido (se actualiza), no una
-            # fila nueva.
-            diagnostico["nuevos"] = resultado["nuevos"]
-            _terminar_busqueda(clave, usuario_id, {**extra, **resultado,
-                                                   "diagnostico": diagnostico})
-            return resultado
+            resultado = _descubrir_candidatos_nuevos(
+                [tipo_producto], bitacora=bitacora,
+                segundos_max=SEGUNDOS_PRESUPUESTO_PASO,
+                solo_indice=indice, vistos=vistos_set, relacionados=pendientes,
+                # Los relacionados son la coda de la categoría: los hace el
+                # último trozo, no cada uno.
+                con_relacionados=ultimo)
+            for k, v in resultado.items():
+                acumulado[k] = acumulado.get(k, 0) + v
+        except SoftTimeLimitExceeded:
+            # Este trozo se pasó de tiempo. Lo que guardó SIGUE guardado, y
+            # la categoría continúa con el trozo siguiente: un buscador
+            # colgado en la consulta 3 ya no tira las otras seis.
+            logger.warning("El paso %s de la categoría %s se pasó de tiempo; "
+                           "se sigue con el siguiente", indice, tipo_producto)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("Falló la búsqueda de candidatos de la categoría %s",
-                             tipo_producto)
-            _terminar_busqueda(clave, usuario_id,
-                               {**extra, "error": _motivo_humano(exc, SEGUNDOS_BUSQUEDA_CATEGORIA)})
+            logger.exception("Falló el paso %s de la categoría %s",
+                             indice, tipo_producto)
+            # `_motivo_humano` traduce el fallo a español y sin traza cruda
+            # (§13 del sistema de diseño); la segunda frase es lo que el
+            # troceado añade y antes no se podía decir: lo encontrado hasta
+            # aquí está guardado y no se pierde.
+            _terminar_busqueda(clave, usuario_id, {
+                **extra, "destino": "candidatos", **acumulado,
+                "error": _motivo_humano(exc, SEGUNDOS_PASO_CATEGORIA)
+                         + " Lo que alcanzó a encontrar YA quedó en Candidatos.",
+            })
             raise
+
+        if not ultimo:
+            buscar_categoria_paso.apply_async(
+                (tipo_producto, usuario_id, indice + 1,
+                 sorted(vistos_set), pendientes, acumulado))
+            return acumulado
+
+        # Último trozo: el resumen.
+        diagnostico = bitacora.resumen()
+        diagnostico["nuevos"] = acumulado.get("nuevos", 0)
+        _terminar_busqueda(clave, usuario_id, {
+            **extra, **acumulado, "destino": "candidatos",
+            "nuevos": acumulado.get("nuevos", 0),
+            "diagnostico": diagnostico,
+        })
+        return acumulado
+
+
+# La tarea `buscar_candidatos_de_categoria` (una sola, de ~7 minutos para
+# toda la categoría) se retiró: la sustituye `buscar_categoria_paso`, que
+# hace una consulta por tarea y encadena. Se quita en vez de dejarla al
+# lado porque dos caminos para lo mismo se separan con la primera
+# corrección — y este en concreto era el que se estrellaba contra su
+# límite de tiempo (`SoftTimeLimitExceeded` a los 479 s, medido).
+#
+# `SEGUNDOS_BUSQUEDA_CATEGORIA` se conserva: es el tope de reloj de la
+# CATEGORÍA completa, y de él sale el mensaje de "tardó demasiado" que
+# `_motivo_humano` sabe explicar.
 
 
 @celery_app.task(name="buscar_tiendas_catalogo")
@@ -2457,6 +2603,24 @@ def actualizar_denue():
         """), {"c": CLAVE_META, "v": publicado})
         db.session.commit()
     logger.info("DENUE recargado. %s", res.stdout.strip().splitlines()[-1] if res.stdout else "")
+
+    # Las teselas de negocios que pinta el mapa (y que se descargan para usar
+    # sin conexión) salen de la tabla recién cargada. Sin esto el mapa
+    # seguiría mostrando el DENUE anterior; con el archivo nuevo, los clientes
+    # con la descarga hecha reciben el aviso de actualización (ETag distinto).
+    # Un fallo aquí no deshace la recarga: se informa aparte.
+    generador = Path(__file__).resolve().parent.parent / "scripts" / "denue_pmtiles.py"
+    with tempfile.TemporaryDirectory(prefix="negocios-") as tmp:
+        teselas = subprocess.run(  # noqa: S603  # nosec B603
+            [sys.executable, str(generador), "--tmp-dir", tmp,
+             "--salida-dir", app.config["RELIEVE_DATA_DIR"]],
+            capture_output=True, text=True, timeout=1800,
+        )
+    if teselas.returncode != 0:
+        # El caso típico en el servidor: el contenedor (uid 1001) sin permiso
+        # de escritura en el directorio de datos que sirve nginx.
+        logger.error("DENUE recargado, pero no se regeneraron sus teselas: %s", teselas.stderr[-800:])
+        return {"estado": "recargado_sin_teselas", "publicado": publicado, "error": teselas.stderr[-800:]}
     return {"estado": "recargado", "publicado": publicado}
 
 
@@ -2575,28 +2739,21 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
     por el mensaje sería confiar en el propio mensaje, que es justo lo que
     no se puede hacer.
 
-    ── `escenario != "neutro"`: sin recalcular ─────────────────────────
+    ── Todo desde lo guardado ──────────────────────────────────────────
 
-    El proyecto persistido SIEMPRE es 'neutro' en sus columnas reales
-    (ver `guardar_proyecto`). Para cualquier otro escenario, el dato
-    completo ya está en `proyecto.escenarios_calculados[escenario]` desde
-    que se guardó — se lee de ahí y se aplican sus campos EN MEMORIA sobre
-    el objeto `proyecto` (mismo `campos_de_resultado` que usa
-    `guardar_proyecto`), sin `db.session.add`/`commit`. `construir_pdf`
-    los lee como atributos del objeto y no distingue si vinieron de la
-    base o de aquí. La mutación nunca llega a la base: ver el
-    `try/finally` con `rollback()` al final de esta función.
+    Cada zona guarda su resultado completo en los dos escenarios, con el
+    equipo que cumplía y sus precios (`por_zona.calculo_de_proyecto`). El
+    documento se arma de ahí sin recalcular el motor ni volver a preguntarle
+    al catálogo: así el papel y la pantalla dicen lo mismo, y la lista de
+    compra suma lo mismo en los dos. Los dos escenarios van siempre en el
+    mismo documento; `escenario` solo sigue viajando para la fila de
+    `Reporte`.
     """
-    from types import SimpleNamespace
-
-    from app.calculos.models import ProyectoDimensionamiento, ProyectoZona, ResultadoCalculo
-    from app.calculos.selector import equipo_que_cumple
-    from app.catalogo.models import Bomba, Controlador, PanelSolar, Tuberia
+    from app.calculos.models import ProyectoDimensionamiento, ProyectoZona
+    from app.calculos.por_zona import calculo_de_proyecto, zonas_con_datos
     from app.common.eventos import publicar
     from app.reportes import generador
     from app.reportes.models import Reporte
-
-    from app.reportes.models import Reporte as _Reporte
 
     app = create_app()
     with app.app_context():
@@ -2614,14 +2771,13 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
             if not reporte_id:
                 return
             try:
-                fila = db.session.get(_Reporte, reporte_id)
+                fila = db.session.get(Reporte, reporte_id)
                 if fila is None:
                     return
                 fila.progreso = pct
                 fila.paso = paso[:80]
                 db.session.commit()
-                from app.common.eventos import publicar as _pub
-                _pub("REPORTE_PROGRESO",
+                publicar("REPORTE_PROGRESO",
                      {"reporte_id": reporte_id, "proyecto_id": proyecto_id,
                       "progreso": pct, "paso": paso},
                      usuario_id=int(usuario_id))
@@ -2631,612 +2787,42 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
                 db.session.rollback()
 
         avanzar(5, "Buscando el proyecto")
-        proyecto_real = ProyectoDimensionamiento.query.filter(
+        proyecto = ProyectoDimensionamiento.query.filter(
             ProyectoDimensionamiento.id == proyecto_id,
             ProyectoDimensionamiento.deleted_at.is_(None),
         ).first()
-        if proyecto_real is None:
+        if proyecto is None:
             logger.warning("Reporte cancelado: proyecto %s no existe", proyecto_id)
             return {"estado": "sin_proyecto", "proyecto_id": proyecto_id}
 
-        if escenario == "neutro":
-            # Camino de siempre, sin cambios: el proyecto persistido YA es
-            # 'neutro' en sus columnas reales.
-            proyecto = proyecto_real
-            avanzar(20, "Leyendo el balance de agua mes a mes")
-            resultados = (ResultadoCalculo.query
-                          .filter_by(proyecto_id=proyecto_id)
-                          .order_by(ResultadoCalculo.mes).all())
-            # De aquí salen el caudal, la profundidad, la conducción y la
-            # distribución que se le pasan al catálogo más abajo. Con
-            # `.get("neutro")` a secas, los proyectos que solo guardaron el
-            # escenario alterno lo perdían todo y el documento salía sin
-            # tubería, sin cinta y sin bomba que cumpliera. Ver
-            # `detalle_guardado` en calculos/models.py.
-            datos, _clave_detalle = proyecto_real.detalle_guardado("neutro")
-        else:
-            # Sin recalcular: el dato completo ya está guardado desde que
-            # se guardó el proyecto (ver `guardar_proyecto`).
-            datos = (proyecto_real.escenarios_calculados or {}).get(escenario)
-            if datos is None:
-                raise ValueError(
-                    f"El escenario '{escenario}' no se calculó para este proyecto.")
-
-            avanzar(20, "Leyendo el balance de agua mes a mes")
-            from app.calculos.desde_parcela import contexto as contexto_parcela
-            from app.calculos.routes import campos_de_resultado
-
-            # Contexto de la parcela solo para saber de dónde salió la
-            # distancia de conducción ("marcado"/"medido") — una consulta
-            # barata, no el motor de cálculo: no es lo que este bloque
-            # evita repetir.
-            de_parcela = (contexto_parcela(proyecto_real.parcela)
-                         if proyecto_real.parcela else {})
-            campos = campos_de_resultado(datos, de_parcela)
-            campos.pop("_cumplen", None)
-
-            # Objeto EN MEMORIA, nunca añadido a la sesión — `construir_pdf`
-            # lo lee como si fuera el proyecto real (mismos nombres de
-            # atributo), pero nada de esto puede llegar a la base: no es
-            # una fila de `ProyectoDimensionamiento`, es una copia con los
-            # números de OTRO escenario encima.
-            proyecto = SimpleNamespace(
-                id=proyecto_real.id, uuid=proyecto_real.uuid,
-                parcela=proyecto_real.parcela,
-                nombre_proyecto=proyecto_real.nombre_proyecto,
-                area_ha=proyecto_real.area_ha,
-                metodo_demanda=proyecto_real.metodo_demanda,
-                estado_proyecto=proyecto_real.estado_proyecto,
-                **campos,
-                # La tabla de contraste ("con qué supuestos, y qué daría
-                # el otro") se voltea: este documento es "estudio", así que
-                # lo que se enseña como alterno es el 'neutro' que sí está
-                # persistido — reconstruido con lo mínimo que esa tabla
-                # necesita (potencia y costo), no el dict completo, que
-                # para 'neutro' nunca se guardó por separado (son sus
-                # columnas reales).
-                escenarios_calculados={
-                    "neutro": {
-                        "ingenieria": {
-                            "potencia_fv_kwp": (
-                                float(proyecto_real.potencia_fv_kwp)
-                                if proyecto_real.potencia_fv_kwp else None),
-                        },
-                        "propuesta": {
-                            "costo_total_mxn": (
-                                float(proyecto_real.costo_total_mxn)
-                                if proyecto_real.costo_total_mxn else None),
-                        },
-                    },
-                },
-            )
-
-            # `ResultadoCalculo` transitorios: instanciados pero NUNCA
-            # `db.session.add()` — son objetos Python normales hasta que
-            # alguien los agrega a la sesión, y aquí nadie lo hace.
-            resultados = [
-                ResultadoCalculo(
-                    proyecto_id=proyecto_id, mes=r["mes"],
-                    # Mismo mapeo exacto que `guardar_proyecto` (routes.py).
-                    # Ya no hay que dividir entre 30: el motor entrega la
-                    # tasa diaria y la columna se llama `eto_mm_dia`, así
-                    # que por fin el nombre y el contenido coinciden.
-                    eto_mm_dia=r["et0_mm_dia"],
-                    deficit_hidrico_m3=r["demanda_m3_mes"],
-                    irradiancia_kwh_m2=r["hsp"],
-                    energia_requerida_kwh=r.get("energia_requerida_kwh"),
-                    energia_disponible_kwh=r.get("energia_disponible_kwh"),
-                    balance_energetico=r.get("balance_kwh"),
-                )
-                for r in (datos.get("agronomia") or {}).get("desglose_mensual", [])
-            ]
-
-        # Mismos filtros que usa el dimensionador (brain.py): un ítem
-        # descontinuado o soft-eliminado no puede aparecer en una propuesta
-        # de compra aunque el proyecto se calculara cuando aún existía.
-        def _parametros_del_proyecto():
-            """Los parámetros del escenario con el que se calculó el proyecto.
-
-            Los lee el reporte por su cuenta porque rearma la propuesta desde
-            lo guardado: si tomara los del escenario por omisión, el papel
-            cotizaría con supuestos distintos a los de la pantalla.
-            """
-            from app.calculos.parametros import cargar as cargar_parametros
-            return cargar_parametros(getattr(proyecto_real, "escenario", None))
-
-        def _estructura_de_paneles(tuberias, cumplen):
-            """Los perfiles y los metros de riel del arreglo.
-
-            Mismo cálculo que hace el motor. Iba sin pasarse, y por eso el
-            documento imprimía la estructura vacía y sin metros.
-            """
-            from app.calculos.tuberia import estructura as calcular_estructura
-
-            return calcular_estructura(
-                tuberias, cumplen,
-                rieles_por_fila=float(
-                    _parametros_del_proyecto().get("rieles_por_fila") or 2.0))
-
-        def _vivos(Modelo):
-            return [x.to_dict() for x in Modelo.query.filter_by(activo=True).filter(
-                Modelo.deleted_at.is_(None), Modelo.descontinuado.is_(False)).all()]
-
-        def _propuesta_de(*, potencia_hidraulica_w, potencia_fv_kwp,
-                          carga_requerida_m, caudal_requerido_m3h,
-                          profundidad_pozo_m, conduccion, distribucion,
-                          origen_longitud_conduccion):
-            """`equipo_que_cumple` contra el catálogo de HOY, para UN
-            sistema (un pozo, una bomba) — extraído para poder llamarse una
-            vez por PARCELA (el caso de siempre) o una vez por ZONA (parcela
-            con varios pozos, ver más abajo). Los escalares son exactamente
-            los que antes salían de `proyecto`/`datos` a secas; aquí llegan
-            como argumentos y el resto del cálculo no cambia una coma.
-            """
-            return equipo_que_cumple(
-                bombas=_vivos(Bomba),
-                paneles=_vivos(PanelSolar),
-                controladores=_vivos(Controlador),
-                potencia_hidraulica_w=float(potencia_hidraulica_w or 0),
-                potencia_fv_kwp=float(potencia_fv_kwp or 0),
-                # La CDT que se guardó al calcular el proyecto, no la
-                # profundidad del pozo: es lo que la bomba tiene que
-                # vencer, y es el criterio con el que se eligió (ver
-                # selector.py::carga_alcanza).
-                carga_requerida_m=float(carga_requerida_m or 0),
-                # Salen del resultado GUARDADO del motor. Si el proyecto es
-                # anterior a que eso se guardara, llega `None` y esas
-                # categorías vuelven a quedar vacías — pero ahora por falta
-                # de dato, que es distinto y el documento ya sabe decirlo.
-                caudal_requerido_m3h=float(caudal_requerido_m3h or 0),
-                profundidad_pozo_m=float(profundidad_pozo_m or 0),
-                conduccion=conduccion,
-                distribucion=distribucion,
-                # La estructura se pasa como FUNCIÓN, igual que en el
-                # motor: los metros de riel dependen del ancho de los
-                # módulos, así que no se puede calcular hasta saber qué
-                # paneles cumplen.
-                estructura_de_paneles=lambda cumplen: _estructura_de_paneles(
-                    _vivos(Tuberia), cumplen),
-                # El montaje de cada módulo entra en el costo del ARREGLO.
-                # Sale del MISMO juego de parámetros que usa el motor
-                # (brain.py), leído con el escenario del proyecto — un solo
-                # escenario ("neutro") para todas las zonas, no uno por
-                # zona: los parámetros de costo no son de zona, son del
-                # sistema de precios vigente ese día.
-                costo_montaje_por_panel_mxn=float(
-                    _parametros_del_proyecto().get(
-                        "costo_montaje_por_panel_mxn") or 0.0),
-                # De dónde salieron los metros de tubería CUANDO SE CALCULÓ
-                # este sistema. Sin esto, el documento nunca podía imprimir
-                # la lectura «sin bomba» (ver `sin_bomba` en selector.py).
-                origen_longitud_conduccion=origen_longitud_conduccion,
-            )
-
-        def _origen_respaldo(origen_guardado, punto_equipo, red_conduccion,
-                             longitud_manual=None):
-            """`origen_longitud_conduccion` con el mismo respaldo de
-            siempre: si no se guardó ninguno Y no hay ni pozo marcado ni
-            tubería trazada ni medida a mano, el motor usó el valor fijo de
-            referencia — eso es lo que dice "respaldo". Extraído para
-            aplicarse igual a la parcela entera y a cada zona.
-            """
-            if origen_guardado:
-                return origen_guardado
-            if (punto_equipo is None and not (red_conduccion or {})
-                    and longitud_manual is None):
-                return "respaldo"
-            return None
-
-        avanzar(45, "Buscando en el catálogo lo que cumple")
-        propuesta = _propuesta_de(
-            potencia_hidraulica_w=proyecto.potencia_hidraulica_w,
-            potencia_fv_kwp=proyecto.potencia_fv_kwp,
-            carga_requerida_m=proyecto.cdt_m,
-            caudal_requerido_m3h=((datos or {}).get("hidraulica") or {}).get("caudal_diseno_m3h"),
-            profundidad_pozo_m=((datos or {}).get("hidraulica") or {}).get("profundidad_estimada_m"),
-            conduccion=(datos or {}).get("conduccion"),
-            distribucion=(datos or {}).get("distribucion"),
-            # Los proyectos anteriores a la columna no lo traen; solo para
-            # esos se deduce, con la misma regla que usa el motor
-            # (`_longitud_conduccion_real`).
-            origen_longitud_conduccion=_origen_respaldo(
-                proyecto.origen_longitud_conduccion,
-                proyecto.parcela.punto_equipo if proyecto.parcela else None,
-                proyecto.parcela.red_conduccion if proyecto.parcela else None,
-                proyecto.parcela.longitud_tuberia_m if proyecto.parcela else None,
-            ),
-        )
-        cumplen = propuesta.get("cumplen", {})
-
-        # Las columnas salen de lo que el modelo REALMENTE guarda (ver
-        # app/catalogo/models.py::to_dict). Poner aquí un campo que no
-        # existe no falla: `.get()` devolvería None y la columna saldría
-        # llena de guiones, con pinta de dato faltante en vez de error.
-        #
-        def _fila_bomba(b):
-            return [b.get("marca") or "Sin marca",
-                    b.get("modelo") or "Sin modelo",
-                    b.get("tipo_bomba") or "Sin tipo",
-                    # CAUDAL y no potencia en HP: la potencia solo la tienen
-                    # 7 de las 26 bombas del catálogo, así que la columna
-                    # salía casi entera en «Sin dato». El caudal lo tienen
-                    # todas y además es el criterio con el que se eligen —
-                    # una bomba se escoge por cuánta agua mueve a qué
-                    # altura, no por sus caballos.
-                    generador._num(b.get("caudal_max_m3h"), 2, " m³/h", vacio="No publicado"),
-                    generador._num(b.get("carga_max_m"), 1, " m", vacio="No publicado"),
-                    generador._mxn(b.get("precio_mxn"))]
-
-        def _fila_panel(p):
-            return [p.get("marca") or "Sin marca",
-                    p.get("modelo") or "Sin modelo",
-                    generador._num(p.get("potencia_w"), 0, " W", vacio="No publicado"),
-                    p.get("tipo_celda") or "No publicado",
-                    generador._num(p.get("eficiencia_pct"), 1, " %", vacio="No publicado"),
-                    generador._mxn(p.get("precio_mxn"))]
-
-        def _fila_ctrl(c):
-            return [c.get("marca") or "Sin marca",
-                    c.get("modelo") or "Sin modelo",
-                    c.get("tipo") or "Sin tipo",
-                    # Voltaje y no potencia: ver el comentario de la
-                    # cabecera en generador.py. Estos los traen los 11.
-                    c.get("voltaje_entrada_v") or "No publicado",
-                    c.get("voltaje_salida_v") or "No publicado",
-                    generador._mxn(c.get("precio_mxn"))]
-
-        # Las N primeras, no todas. Vienen ordenadas por lo que cuesta el
-        # CONJUNTO, así que las primeras son las que de verdad compiten con
-        # la elegida; una lista de veinte no se compara, se hojea, y
-        # ocupaba una página entera del documento sin ayudar a decidir.
-        # El catálogo completo sigue en la app.
-        from app.data import MAX_ALTERNATIVAS
-        def _recorta(lista):
-            return list(lista or [])[:MAX_ALTERNATIVAS]
-
-        def _fila_riego(x):
-            """Tubería, aspersores, cinta y riel: cuatro categorías de la
-            misma tabla del catálogo (`catalogo.tuberia`, separadas por su
-            campo `material`), así que comparten forma de fila."""
-            return [x.get("marca") or "Sin marca",
-                    x.get("modelo") or "Sin modelo",
-                    generador._num(x.get("piezas"), 0, vacio="Sin dato"),
-                    generador._mxn(x.get("costo_total_mxn"))]
-
-        def _candidatos_de(cumplen):
-            return {
-                "bombas": [_fila_bomba(b) for b in _recorta(cumplen.get("bombas"))],
-                "paneles": [_fila_panel(p) for p in _recorta(cumplen.get("paneles"))],
-                "controladores": [_fila_ctrl(c)
-                                  for c in _recorta(cumplen.get("controladores"))],
-                "conduccion": [_fila_riego(x) for x in _recorta(cumplen.get("conduccion"))],
-                "aspersores": [_fila_riego(x) for x in _recorta(cumplen.get("aspersores"))],
-                "goteo": [_fila_riego(x) for x in _recorta(cumplen.get("goteo"))],
-                "estructura": [_fila_riego(x) for x in _recorta(cumplen.get("estructura"))],
-            }
-
-        candidatos = _candidatos_de(cumplen)
-        # ── Las REFERENCIAS: de dónde salió cada precio ─────────────────
-        #
-        # Antes se llamaba "dónde comprarlo" y sólo listaba las tiendas del
-        # equipo elegido, con el argumento de que enseñar dónde comprar tres
-        # bombas que no va a comprar es ruido. Con equipo elegido tenía
-        # sentido; sin él, no: no hay una bomba que vaya a comprar, hay
-        # varias que cumplen y la decisión es suya.
-        #
-        # Y cambia lo que la tabla ES. No es una guía de compra —el Estado
-        # no puede mandar a nadie a una tienda— sino la FUENTE del dato: de
-        # aquí salió este precio, este día. Es lo que permite comprobar el
-        # cálculo, y es la diligencia que pide la Ley Federal de
-        # Responsabilidad Patrimonial del Estado.
-        def _filas_referencia(productos, etiqueta):
-            filas = []
-            for prod in _recorta(productos):
-                nombre = f"{prod.get('marca') or ''} {prod.get('modelo') or ''}".strip()
-                for e in prod.get("enlaces", []) or []:
-                    if not e.get("activo", True):
-                        continue
-                    donde = e.get("tienda") or "Sin tienda"
-                    if e.get("plaza"):
-                        donde = f"{donde}, {e['plaza']}"
-                    # El descuento, sólo si sigue vigente. Uno vencido
-                    # anunciado como oferta es una promesa que la tienda ya
-                    # no cumple.
-                    if e.get("descuento_vigente") and e.get("descuento_pct"):
-                        donde = f"{donde}, oferta {e['descuento_pct']:.0f} %"
-                    filas.append([
-                        etiqueta, nombre,
-                        generador._mxn(e.get("precio_mxn")),
-                        generador._fecha_corta(e.get("precio_verificado_en")),
-                        e.get("url") or e.get("telefono") or "Preguntar en tienda",
-                    ])
-            return filas
-
-        def _referencias_de(cumplen):
-            filas = []
-            for clave, etiqueta in (("bombas", "Bomba"), ("paneles", "Panel"),
-                                    ("controladores", "Controlador"),
-                                    ("conduccion", "Tubería"),
-                                    ("aspersores", "Aspersor"),
-                                    ("goteo", "Goteo"),
-                                    ("estructura", "Estructura")):
-                filas += _filas_referencia(cumplen.get(clave), etiqueta)
-            return filas
-
-        referencias = _referencias_de(cumplen)
-
-        # ── Zonas de riego: un sistema completo por cada pozo ───────────
-        #
-        # Con más de una zona, el documento se arma UNA VEZ, con una
-        # sección por zona (ver `generador.construir_pdf`) — no un PDF por
-        # pozo. Solo aplica al escenario 'neutro': es el único que
-        # `guardar_proyecto` persiste por zona (`ProyectoZona.
-        # escenarios_calculados`); pedir el documento "estudio" de una
-        # parcela con varias zonas sigue dando el agregado de siempre, no
-        # se rompe nada, solo no se desglosa todavía.
-        def _datos_de_zona(zf, geo_por_numero):
-            """Todo lo que `construir_pdf` necesita para UNA zona —
-            `{numero, id, proyecto, resultados, candidatos, requisitos,
-            costo_estimado, costo_tipico, cumplen}` — a partir de la fila
-            `ProyectoZona` ya persistida. Se usa tanto para el documento
-            COMBINADO (una entrada por zona en `zonas=`) como para un
-            documento SEPARADO de una sola zona (`zona_numero`, ver más
-            abajo) — el mismo dato, dos formas de mandárselo a
-            `construir_pdf`.
-            """
-            datos_z = (zf.escenarios_calculados or {}).get("neutro") or {}
-            hidraulica_z = datos_z.get("hidraulica") or {}
-            geo_z = geo_por_numero.get(zf.numero)
-            propuesta_z = _propuesta_de(
-                potencia_hidraulica_w=zf.potencia_hidraulica_w,
-                potencia_fv_kwp=zf.potencia_fv_kwp,
-                carga_requerida_m=zf.cdt_m,
-                caudal_requerido_m3h=hidraulica_z.get("caudal_diseno_m3h"),
-                profundidad_pozo_m=zf.profundidad_pozo_m,
-                conduccion=datos_z.get("conduccion"),
-                distribucion=datos_z.get("distribucion"),
-                origen_longitud_conduccion=_origen_respaldo(
-                    zf.origen_longitud_conduccion,
-                    geo_z.punto_equipo if geo_z else None,
-                    geo_z.red_conduccion if geo_z else None,
-                ),
-            )
-            cumplen_z = propuesta_z.get("cumplen", {})
-            zona_proxy = SimpleNamespace(
-                id=proyecto_real.id, uuid=proyecto_real.uuid,
-                # `construir_pdf` lee `proyecto.parcela` para la fila
-                # "Parcela" de la sección 1 (incluso en un documento SOLO de
-                # esta zona) — sin esto la fila 1512512-style del combinado
-                # no fallaba (nunca entra en `_secciones_del_sistema` con
-                # este proxy si hay `zonas=`), pero el documento SEPARADO sí
-                # llama a `construir_pdf(zona_proxy, ...)` directo.
-                parcela=proyecto_real.parcela,
-                nombre_proyecto=proyecto_real.nombre_proyecto,
-                escenario="neutro",
-                area_ha=(float(zf.area_ha) if zf.area_ha is not None else None),
-                metodo_demanda=proyecto_real.metodo_demanda,
-                estado_proyecto=proyecto_real.estado_proyecto,
-                deficit_m3_dia=zf.deficit_m3_dia, cdt_m=zf.cdt_m,
-                potencia_hidraulica_w=zf.potencia_hidraulica_w,
-                potencia_fv_kwp=zf.potencia_fv_kwp,
-                hsp_promedio=zf.hsp_promedio,
-                costo_total_mxn=zf.costo_total_mxn,
-                profundidad_pozo_m=zf.profundidad_pozo_m,
-                origen_profundidad=zf.origen_profundidad,
-                materiales=zf.materiales,
-                escenarios_calculados={"neutro": datos_z},
-            )
-            # `ResultadoCalculo` transitorios, mismo patrón que el
-            # escenario alterno más arriba: nunca `db.session.add`, solo
-            # para que `construir_pdf` los lea como si fueran filas reales
-            # de la sección 3.
-            resultados_z = [
-                ResultadoCalculo(
-                    proyecto_id=proyecto_real.id, mes=r["mes"],
-                    eto_mm_dia=r["et0_mm_dia"],
-                    deficit_hidrico_m3=r["demanda_m3_mes"],
-                    irradiancia_kwh_m2=r["hsp"],
-                    energia_requerida_kwh=r.get("energia_requerida_kwh"),
-                    energia_disponible_kwh=r.get("energia_disponible_kwh"),
-                    balance_energetico=r.get("balance_kwh"),
-                )
-                for r in (datos_z.get("agronomia") or {}).get("desglose_mensual", [])
-            ]
-            return {
-                "numero": zf.numero, "id": zf.id,
-                "proyecto": zona_proxy,
-                "resultados": resultados_z,
-                "candidatos": _candidatos_de(cumplen_z),
-                "requisitos": propuesta_z.get("requisitos"),
-                "costo_estimado": propuesta_z.get("costo_estimado"),
-                "costo_tipico": propuesta_z.get("costo_tipico"),
-                "referencias": _referencias_de(cumplen_z),
-            }
-
-        # `zona_numero`: este documento es SOLO de una zona (interruptor
-        # "separar por zona" en guardar_proyecto/routes.py, en vez del
-        # combinado de siempre) — un sistema completo, un solo pozo, el
-        # mismo formato de documento que una parcela de una zona sola.
-        # `proyecto_zona_id` de la fila `Reporte` es lo que distingue este
-        # caso del combinado (`None`) al listarlos — ver reportes/models.py.
+        avanzar(30, "Leyendo el cálculo de cada zona")
+        zonas = zonas_con_datos(calculo_de_proyecto(proyecto))
+        # Cuántos pozos tiene la PARCELA, no cuántos se pudieron calcular:
+        # una zona sin mecates sembrados no guarda fila y el documento
+        # declararía menos pozos de los que hay en el terreno.
+        zonas_totales = (len(proyecto.parcela.zonas_extra) + 1
+                         if proyecto.parcela is not None else len(zonas))
         proyecto_zona_id = None
-        zonas_pdf = None
-        # Solo el escenario `neutro` se persiste por zona
-        # (`guardar_proyecto`), así que es el único que se puede desglosar.
-        # Eso NO se puede dejar en silencio: el documento "optimista" de una
-        # parcela de tres pozos presentaba sumas como si fueran un sistema,
-        # sin una palabra de que hay tres bombas. Se le dice al generador
-        # para que lo diga en el papel.
-        multi_zona = (proyecto_real.parcela is not None
-                      and bool(proyecto_real.parcela.zonas_extra))
-        sin_desglose = multi_zona and escenario != "neutro"
-        if escenario == "neutro" and proyecto_real.parcela is not None \
-                and proyecto_real.parcela.zonas_extra:
-            geo_por_numero = {
-                z.numero: z for z in proyecto_real.parcela.todas_las_zonas()}
-            if zona_numero is not None:
-                zf = (ProyectoZona.query
-                      .filter_by(proyecto_id=proyecto_real.id, numero=zona_numero)
-                      .first())
-                if zf is None:
-                    raise ValueError(
-                        f"La zona {zona_numero} no está calculada para este proyecto.")
-                zona_datos = _datos_de_zona(zf, geo_por_numero)
-                proyecto, resultados = zona_datos["proyecto"], zona_datos["resultados"]
-                candidatos = zona_datos["candidatos"]
-                propuesta = {
-                    "requisitos": zona_datos["requisitos"],
-                    "costo_estimado": zona_datos["costo_estimado"],
-                    "costo_tipico": zona_datos["costo_tipico"],
-                }
-                referencias = zona_datos["referencias"]
-                proyecto_zona_id = zona_datos["id"]
-            else:
-                filas_zona = (ProyectoZona.query
-                              .filter_by(proyecto_id=proyecto_real.id)
-                              .order_by(ProyectoZona.numero).all())
-                if filas_zona:
-                    zonas_pdf = [_datos_de_zona(zf, geo_por_numero) for zf in filas_zona]
+        if zona_numero is not None:
+            zonas = [z for z in zonas if z["numero"] == zona_numero]
+            fila_zona = (ProyectoZona.query
+                         .filter_by(proyecto_id=proyecto.id, numero=zona_numero)
+                         .first())
+            if fila_zona is None or not zonas:
+                raise ValueError(
+                    f"La zona {zona_numero} no está calculada para este proyecto.")
+            proyecto_zona_id = fila_zona.id
+        if not zonas:
+            # Un proyecto de antes de que se guardara el resultado completo.
+            # Inventar el documento con números de hoy no sería el suyo.
+            raise ValueError(
+                "Este proyecto no guardó el resultado de su cálculo. Vuelve a "
+                "dimensionar la parcela para generar el documento.")
 
-        # ── El OTRO escenario, en el MISMO documento ────────────────────
-        #
-        # Elegir entre "prudente" y "optimista" dejó de ser una pregunta del
-        # flujo: el cálculo guarda los dos (ver `guardar_proyecto`) y el
-        # documento los trae los dos. Antes se generaba un archivo por
-        # escenario y había que pedir cada uno — "eso ya no es una opción,
-        # genera los dos".
-        #
-        # Se arma como una SEGUNDA pasada sobre lo ya guardado, sin tocar el
-        # camino de arriba: la vista del escenario propio es la que ya se
-        # calculó, y para cada otro se rehace la propuesta desde su dict
-        # (nunca se recalcula el motor — `escenarios_calculados` trae el
-        # resultado completo).
-        def _vista_de_escenario(clave, datos_esc):
-            """`{clave, proyecto, resultados, candidatos, …}` de un escenario
-            que NO es el de este documento, listo para `construir_pdf`."""
-            from app.calculos.desde_parcela import contexto as _ctx
-            from app.calculos.routes import campos_de_resultado as _campos
-
-            de_p = _ctx(proyecto_real.parcela) if proyecto_real.parcela else {}
-            campos_e = _campos(datos_esc, de_p)
-            campos_e.pop("_cumplen", None)
-            # Proxy en memoria, NUNCA añadido a la sesión: los mismos
-            # nombres de atributo que `ProyectoDimensionamiento` con los
-            # números de este escenario encima. Mismo truco que ya se usa
-            # más arriba para el escenario alterno y en `_datos_de_zona`.
-            proxy = SimpleNamespace(
-                id=proyecto_real.id, uuid=proyecto_real.uuid,
-                parcela=proyecto_real.parcela,
-                nombre_proyecto=proyecto_real.nombre_proyecto,
-                area_ha=proyecto_real.area_ha,
-                metodo_demanda=proyecto_real.metodo_demanda,
-                estado_proyecto=proyecto_real.estado_proyecto,
-                escenario=clave,
-                **campos_e,
-            )
-            prop_e = _propuesta_de(
-                potencia_hidraulica_w=proxy.potencia_hidraulica_w,
-                potencia_fv_kwp=proxy.potencia_fv_kwp,
-                carga_requerida_m=proxy.cdt_m,
-                caudal_requerido_m3h=((datos_esc.get("hidraulica") or {})
-                                      .get("caudal_diseno_m3h")),
-                profundidad_pozo_m=((datos_esc.get("hidraulica") or {})
-                                    .get("profundidad_estimada_m")),
-                conduccion=datos_esc.get("conduccion"),
-                distribucion=datos_esc.get("distribucion"),
-                origen_longitud_conduccion=_origen_respaldo(
-                    proxy.origen_longitud_conduccion,
-                    proyecto_real.parcela.punto_equipo if proyecto_real.parcela else None,
-                    proyecto_real.parcela.red_conduccion if proyecto_real.parcela else None,
-                    proyecto_real.parcela.longitud_tuberia_m if proyecto_real.parcela else None,
-                ),
-            )
-            cumplen_e = prop_e.get("cumplen", {})
-            return {
-                "clave": clave,
-                "proyecto": proxy,
-                # Los mensuales del propio escenario, transitorios (nunca
-                # `db.session.add`).
-                "resultados": [
-                    ResultadoCalculo(
-                        proyecto_id=proyecto_id, mes=r["mes"],
-                        eto_mm_dia=r["et0_mm_dia"],
-                        deficit_hidrico_m3=r["demanda_m3_mes"],
-                        irradiancia_kwh_m2=r["hsp"],
-                        energia_requerida_kwh=r.get("energia_requerida_kwh"),
-                        energia_disponible_kwh=r.get("energia_disponible_kwh"),
-                        balance_energetico=r.get("balance_kwh"),
-                    )
-                    for r in ((datos_esc.get("agronomia") or {})
-                              .get("desglose_mensual", []))
-                ],
-                "candidatos": _candidatos_de(cumplen_e),
-                "requisitos": prop_e.get("requisitos"),
-                "costo_estimado": prop_e.get("costo_estimado"),
-                "costo_tipico": prop_e.get("costo_tipico"),
-            }
-
-        escenarios_pdf = None
-        # Solo en el documento COMBINADO: el separado de una zona es de una
-        # zona y de un escenario, y meterle el otro lo volvería a convertir
-        # en el documento entero.
-        if zona_numero is None:
-            guardados = proyecto_real.escenarios_calculados or {}
-            otros = [k for k in sorted(guardados)
-                     if k != escenario and isinstance(guardados.get(k), dict)]
-            if otros:
-                escenarios_pdf = [{
-                    "clave": escenario,
-                    "proyecto": proyecto,
-                    "resultados": resultados,
-                    "candidatos": candidatos,
-                    "requisitos": propuesta.get("requisitos"),
-                    "costo_estimado": propuesta.get("costo_estimado"),
-                    "costo_tipico": (propuesta.get("costo_tipico")
-                                     or getattr(proyecto, "costo_tipico", None)),
-                    # El desglose por pozo solo se persiste del 'neutro', así
-                    # que va con el escenario que lo tenga y no se inventa
-                    # para el otro. El documento lo dice.
-                    "zonas": zonas_pdf,
-                }]
-                for clave in otros:
-                    try:
-                        escenarios_pdf.append(
-                            _vista_de_escenario(clave, guardados[clave]))
-                    except Exception:
-                        # Un escenario que no se puede rearmar no tumba el
-                        # documento: sale el que sí, y el papel avisa.
-                        logger.warning(
-                            "No se pudo armar el escenario %s del proyecto %s",
-                            clave, proyecto_id, exc_info=True)
-
-        avanzar(70, "Dibujando el documento")
+        avanzar(60, "Dibujando el documento")
         contenido = generador.construir_pdf(
-            proyecto, resultados, candidatos,
-            requisitos=propuesta.get("requisitos"),
-            costo_estimado=propuesta.get("costo_estimado"),
-            # A precio normal, no al de la tienda más barata. Del proyecto
-            # guardado, que es donde se congeló: el catálogo pudo cambiar
-            # desde entonces y el documento tiene que decir lo que se
-            # calculó ese día, no lo que costaría hoy.
-            costo_tipico=(propuesta.get("costo_tipico")
-                          or getattr(proyecto, "costo_tipico", None)),
-            referencias=referencias,
-            # El tipo ya viajaba hasta aquí y `construir_pdf` lo ignoraba:
-            # `TIPOS` estaba declarado y validado, el CHECK de la base lo
-            # permitía y el frontend ya podía mandarlo. Solo faltaba que
-            # cambiara algo.
-            tipo=tipo,
-            zonas=zonas_pdf,
-            # Para ROTULAR el documento separado de una zona: portada, pie
-            # y metadatos. Sin esto el PDF de la zona 2 no lo decía en
-            # ninguna página, y solo el nombre del archivo lo distinguía.
-            zona_numero=zona_numero,
-            zonas_totales=(
-                len(proyecto_real.parcela.zonas_extra) + 1
-                if proyecto_real.parcela is not None else None),
-            sin_desglose_de_zonas=sin_desglose,
-            escenarios=escenarios_pdf)
+            proyecto, zonas, tipo=tipo, zona_numero=zona_numero,
+            zonas_totales=zonas_totales)
         avanzar(90, "Guardando el archivo")
         ruta, sha = generador.escribir(proyecto, contenido, zona=zona_numero)
 
@@ -3251,17 +2837,12 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
                               escenario=escenario)
             db.session.add(reporte)
         # `None` = documento combinado (o parcela de una sola zona); con
-        # `zona_numero` es el separado de ESA zona — ver `_datos_de_zona`
-        # y el interruptor "separar por zona" en calculos/routes.py.
+        # `zona_numero` es el separado de ESA zona, ver el interruptor
+        # "separar por zona" en calculos/routes.py.
         reporte.proyecto_zona_id = proyecto_zona_id
-        # El escenario SIEMPRE en el título, y en palabras. Antes el
-        # prudente no lo decía (salía "Propuesta: X" a secas) y el otro
-        # llevaba la clave interna, "Propuesta (estudio): X" — que no
-        # significa nada para quien lee. Con los dos documentos en la misma
-        # lista, ninguno de los dos casos permitía saber cuál era cuál.
-        _CUAL = {"neutro": "prudente", "estudio": "optimista"}
+        # Sin el escenario en el título: el documento trae los dos.
         reporte.titulo = (
-            f"Propuesta {_CUAL.get(escenario, escenario)}"
+            ("Detalle técnico" if tipo == "tecnico" else "Propuesta")
             + (f", zona {zona_numero}" if zona_numero is not None else "")
             + f": {proyecto.nombre_proyecto or proyecto.id}")
         reporte.archivo_url = str(ruta)
@@ -3318,6 +2899,43 @@ def _marcar_reporte_con_error(reporte_id: int | None, usuario_id: str,
                  {"reporte_id": reporte.id, "proyecto_id": proyecto_id,
                   "estado": "error"},
                  usuario_id=int(usuario_id))
+
+
+@task_failure.connect
+def _reporte_que_no_llego_a_empezar(sender=None, exception=None, args=None,
+                                    kwargs=None, **_):
+    """La red de `generar_reporte_proyecto` que su propio `try` no puede ser.
+
+    Si la tarea revienta ANTES de entrar a su cuerpo —un mensaje con más
+    argumentos de los que acepta el worker, que es lo que pasó cuando el API
+    empezó a mandar la zona y el worker seguía con el código anterior—, no
+    hay `except` que la atrape. `rescatar_reportes_colgados` la marcaba al
+    cabo de 10 minutos, y mientras tanto el aviso decía "Preparando tu
+    propuesta… 0 %" sin moverse. Con la señal de fallo de Celery se marca en
+    el mismo segundo.
+
+    Solo toca filas que siguen en 'generando': un fallo de DENTRO ya lo dejó
+    en 'error' `_marcar_reporte_con_error`, y avisar dos veces es ruido.
+    """
+    if getattr(sender, "name", None) != "generar_reporte_proyecto":
+        return
+    args, kwargs = list(args or ()), dict(kwargs or {})
+    nombres = ("proyecto_id", "usuario_id", "tipo", "reporte_id")
+    valores = {n: (args[i] if i < len(args) else kwargs.get(n))
+               for i, n in enumerate(nombres)}
+    if not valores["reporte_id"] or valores["usuario_id"] is None:
+        return
+    from app.reportes.models import Reporte
+
+    app = create_app()
+    with app.app_context():
+        reporte = db.session.get(Reporte, valores["reporte_id"])
+        if reporte is None or reporte.estado != "generando":
+            return
+    _marcar_reporte_con_error(
+        valores["reporte_id"], valores["usuario_id"], valores["proyecto_id"],
+        f"El documento no pudo empezar a generarse ({type(exception).__name__}). "
+        "Vuelve a pedirlo; si sigue fallando, avisa a soporte.")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -3394,8 +3012,6 @@ def _motivo_humano(exc: Exception, segundos_limite: int = SEGUNDOS_BUSQUEDA_TIEN
     producto— para que el mensaje diga el minutaje correcto y no el de
     otra tarea.
     """
-    from celery.exceptions import SoftTimeLimitExceeded
-
     if isinstance(exc, SoftTimeLimitExceeded):
         return ("La búsqueda tardó más de "
                 f"{segundos_limite // 60} minutos y se detuvo. "

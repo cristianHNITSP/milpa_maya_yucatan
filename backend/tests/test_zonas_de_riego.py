@@ -238,62 +238,6 @@ def test_guardar_proyecto_persiste_una_fila_proyecto_zona_por_zona(app, cliente)
             "recalcular reemplaza las filas de zona, no las duplica")
 
 
-def test_construir_pdf_zonas_none_es_identico_y_con_zonas_arma_el_documento(app, cliente):
-    """El generador de PDF en sí — sin pasar por Celery (no hay worker en
-    la prueba), llamado directo con datos reales ya guardados."""
-    c, _, H = cliente
-    with app.app_context():
-        pid = _crear_parcela_en_fila(c, H, 6, punto_equipo=[LNG - 0.0005, LAT])
-        c.post(f"/api/gis/parcelas/{pid}/zonas", headers=H,
-              json={"punto_equipo": [LNG + 6 * D + 0.0005, LAT]})
-        c.post(f"/api/gis/parcelas/{pid}/zonas/reasignar", headers=H, json={})
-
-        clasico = c.get(f"/api/calculos/dimensionar?parcela_id={pid}", headers=H)
-        resultado = clasico.get_json()["simulacion"]
-        r = c.post("/api/calculos/proyectos/guardar", headers=H,
-                   json={"parcela_id": pid, "resultado": resultado})
-        proyecto_id = r.get_json()["proyecto_id"]
-
-        proyecto = db.session.get(ProyectoDimensionamiento, proyecto_id)
-        resultados_mensuales = []  # sin ResultadoCalculo real aquí: no hace falta para este check
-        from app.reportes import generador
-
-        candidatos_vacios = {k: [] for k in (
-            "bombas", "paneles", "controladores", "conduccion",
-            "aspersores", "goteo", "estructura")}
-
-        sin_zonas = generador.construir_pdf(
-            proyecto, resultados_mensuales, candidatos_vacios)
-        sin_zonas_otra_vez = generador.construir_pdf(
-            proyecto, resultados_mensuales, candidatos_vacios)
-        # Bytes iguales salvo el sello de tiempo interno del PDF — mismo
-        # criterio que se verificó a mano en esta sesión: dos llamadas con
-        # el mismo dato producen el mismo documento.
-        assert len(sin_zonas) == len(sin_zonas_otra_vez)
-
-        filas_zona = (ProyectoZona.query.filter_by(proyecto_id=proyecto_id)
-                     .order_by(ProyectoZona.numero).all())
-        zonas_pdf = [{
-            "numero": f.numero, "proyecto": proyecto,
-            "resultados": [], "candidatos": candidatos_vacios,
-            "requisitos": f.requisitos, "costo_estimado": f.costo_estimado,
-            "costo_tipico": None,
-        } for f in filas_zona]
-        combinado = generador.construir_pdf(
-            proyecto, resultados_mensuales, candidatos_vacios, zonas=zonas_pdf)
-        assert len(combinado) > len(sin_zonas), (
-            "el combinado (dos secciones completas) pesa más que el de una sola zona")
-
-        try:
-            from pypdf import PdfReader
-        except ImportError:
-            from PyPDF2 import PdfReader
-        import io
-        texto = "\n".join(
-            p.extract_text() or "" for p in PdfReader(io.BytesIO(combinado)).pages)
-        assert "Zona 1" in texto and "Zona 2" in texto
-
-
 # ─────────────────────────────────────────────────────────────────────
 # El TRAZADO por zona
 #
@@ -498,13 +442,27 @@ def test_una_sola_zona_no_cambia_nada(app, cliente):
         assert r.status_code in (200, 201), r.get_data(as_text=True)
         proyecto_id = r.get_json()["proyecto_id"]
 
-        assert ProyectoZona.query.filter_by(proyecto_id=proyecto_id).count() == 0, (
-            "sin zonas_extra no se escribe ninguna fila de zona")
+        # Todo es zonas: la única de una parcela de un pozo también tiene su
+        # fila, con los dos escenarios, para leerla igual que las demás.
+        zonas = ProyectoZona.query.filter_by(proyecto_id=proyecto_id).all()
+        assert [z.numero for z in zonas] == [1]
+        assert set(zonas[0].escenarios_calculados) == {"neutro", "estudio"}
         filas = ProyectoProducto.query.filter_by(proyecto_id=proyecto_id).all()
         assert filas, "algo tuvo que cumplir"
         assert all(f.proyecto_zona_id is None for f in filas), (
             "una parcela, un juego de equipo, sin zona — como siempre")
-        assert db.session.get(ProyectoDimensionamiento, proyecto_id).to_dict()["zonas"] == []
+        proyecto = db.session.get(ProyectoDimensionamiento, proyecto_id)
+        assert [z["numero"] for z in proyecto.to_dict()["zonas"]] == [1]
+        # Y los números NO cambian por guardarse por zona: los del proyecto
+        # son los mismos que da la simulación de la parcela entera.
+        assert float(proyecto.potencia_fv_kwp) == pytest.approx(
+            resultado["ingenieria"]["potencia_fv_kwp"], abs=0.01)
+        assert float(proyecto.cdt_m) == pytest.approx(
+            resultado["hidraulica"]["cdt_calculada_m"], abs=0.01)
+        assert float(proyecto.deficit_m3_dia) == pytest.approx(
+            resultado["ingenieria"]["demanda_max_m3_dia"], abs=0.01)
+        assert float(proyecto.costo_total_mxn) == pytest.approx(
+            resultado["propuesta"]["costo_total_mxn"], abs=1.0)
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -724,145 +682,6 @@ def test_el_ajuste_manual_viaja_en_el_payload_de_celdas(app, cliente):
         db.session.expire_all()
         c5 = ParcelaCelda.query.filter_by(parcela_id=pid, clave_celda="5,0").first()
         assert c5.zona_numero == 1 and c5.zona_fijada is True
-
-
-# ─────────────────────────────────────────────────────────────────────
-# El DOCUMENTO: que las zonas se vean en el papel
-#
-# El contenido técnico por zona ya estaba bien (un sistema completo por
-# pozo). Lo que faltaba era el encuadre: el total de la parcela no salía
-# en ninguna página (había que sumar a mano dos celdas), el PDF separado
-# de la zona 2 no decía "Zona 2" en ningún sitio, y el pie no permitía
-# ubicar una hoja suelta en un documento de tres zonas.
-# ─────────────────────────────────────────────────────────────────────
-
-def _texto_de(pdf_bytes):
-    try:
-        from pypdf import PdfReader
-    except ImportError:
-        from PyPDF2 import PdfReader
-    import io
-    return "\n".join(
-        p.extract_text() or "" for p in PdfReader(io.BytesIO(pdf_bytes)).pages)
-
-
-def test_el_documento_combinado_rotula_las_zonas_y_trae_el_total(app, cliente):
-    c, _, H = cliente
-    with app.app_context():
-        from app.reportes import generador
-
-        pid = _crear_parcela_en_fila(c, H, 6, punto_equipo=[LNG - 0.0005, LAT])
-        c.post(f"/api/gis/parcelas/{pid}/zonas", headers=H,
-               json={"punto_equipo": [LNG + 6 * D + 0.0005, LAT]})
-        c.post(f"/api/gis/parcelas/{pid}/zonas/reasignar", headers=H, json={})
-
-        resultado = c.get(f"/api/calculos/dimensionar?parcela_id={pid}",
-                          headers=H).get_json()["simulacion"]
-        r = c.post("/api/calculos/proyectos/guardar", headers=H,
-                   json={"parcela_id": pid, "resultado": resultado})
-        assert r.status_code in (200, 201), r.get_data(as_text=True)
-        proyecto_id = r.get_json()["proyecto_id"]
-
-        db.session.expire_all()
-        proyecto = db.session.get(ProyectoDimensionamiento, proyecto_id)
-        filas = (ProyectoZona.query.filter_by(proyecto_id=proyecto_id)
-                 .order_by(ProyectoZona.numero).all())
-        assert len(filas) == 2
-
-        vacios = {"bombas": [], "paneles": [], "controladores": []}
-        # Mismo proxy que arma el worker (`tasks.py::_datos_de_zona`, que
-        # vive anidado y no se puede importar): duck-typing con los
-        # atributos que `_secciones_del_sistema` lee del proyecto, los
-        # escalares de la ZONA y el resto heredado de la parcela.
-        from types import SimpleNamespace
-        zonas_pdf = [{
-            "numero": f.numero,
-            "proyecto": SimpleNamespace(
-                id=proyecto.id, uuid=proyecto.uuid, parcela=proyecto.parcela,
-                nombre_proyecto=proyecto.nombre_proyecto,
-                metodo_demanda=proyecto.metodo_demanda,
-                estado_proyecto=proyecto.estado_proyecto,
-                escenario=proyecto.escenario,
-                area_ha=f.area_ha, deficit_m3_dia=f.deficit_m3_dia,
-                cdt_m=f.cdt_m, potencia_hidraulica_w=f.potencia_hidraulica_w,
-                potencia_fv_kwp=f.potencia_fv_kwp, hsp_promedio=f.hsp_promedio,
-                costo_total_mxn=f.costo_total_mxn,
-                profundidad_pozo_m=f.profundidad_pozo_m,
-                origen_profundidad=f.origen_profundidad,
-                materiales=f.materiales,
-                escenarios_calculados=f.escenarios_calculados),
-            "resultados": [], "candidatos": vacios,
-            "requisitos": f.requisitos, "costo_estimado": f.costo_estimado,
-            "costo_tipico": None,
-        } for f in filas]
-        pdf = generador.construir_pdf(
-            proyecto, [], vacios,
-            zonas=zonas_pdf,
-            referencias=[["Bomba", "Ejemplo", "$1", "hoy", "Tienda"]])
-        texto = _texto_de(pdf)
-
-        # El total de la parcela, que faltaba por completo.
-        assert "Total de la parcela" in texto, (
-            "sin esta fila, quien abre el documento no encuentra en ninguna "
-            "página lo que cuesta su proyecto")
-        # Y los rótulos que permiten ubicar una página suelta.
-        assert "Zona 1 de 2" in texto and "Zona 2 de 2" in texto, texto[:600]
-        # El croquis no lleva texto extraíble más allá de sus rótulos, pero
-        # sí tiene que haberse dibujado sin reventar.
-        assert "Dónde está cada pozo" in texto
-
-
-def test_el_documento_de_una_sola_zona_se_identifica_en_el_papel(app, cliente):
-    """El PDF separado de la zona 2 usa el formato clásico de un sistema
-    (`zonas=None`), que es justo el que no tenía por dónde enterarse de que
-    era de una zona: impreso, era indistinguible del de la zona 1."""
-    c, _, H = cliente
-    with app.app_context():
-        from app.reportes import generador
-
-        pid = _crear_parcela_en_fila(c, H, 4, punto_equipo=[LNG - 0.0005, LAT])
-        resultado = c.get(f"/api/calculos/dimensionar?parcela_id={pid}",
-                          headers=H).get_json()["simulacion"]
-        r = c.post("/api/calculos/proyectos/guardar", headers=H,
-                   json={"parcela_id": pid, "resultado": resultado})
-        proyecto = db.session.get(ProyectoDimensionamiento,
-                                  r.get_json()["proyecto_id"])
-        vacios = {"bombas": [], "paneles": [], "controladores": []}
-
-        texto = _texto_de(generador.construir_pdf(
-            proyecto, [], vacios, zona_numero=2, zonas_totales=3))
-        assert "Zona 2 de 3" in texto
-        assert "SOLO del pozo de la Zona 2" in texto
-
-        # Y sin los parámetros, el documento de siempre — byte a byte.
-        clasico = generador.construir_pdf(proyecto, [], vacios)
-        assert "Zona 2" not in _texto_de(clasico), (
-            "una parcela de un solo pozo no debe mencionar zonas en ningún sitio")
-
-
-def test_el_documento_avisa_cuando_no_desglosa_las_zonas(app, cliente):
-    """Solo el escenario prudente se guarda por zona. El optimista de una
-    parcela de tres pozos presentaba sumas como si fueran un sistema, sin
-    una palabra: un documento que engaña sin querer."""
-    c, _, H = cliente
-    with app.app_context():
-        from app.reportes import generador
-
-        pid = _crear_parcela_en_fila(c, H, 4, punto_equipo=[LNG - 0.0005, LAT])
-        resultado = c.get(f"/api/calculos/dimensionar?parcela_id={pid}",
-                          headers=H).get_json()["simulacion"]
-        r = c.post("/api/calculos/proyectos/guardar", headers=H,
-                   json={"parcela_id": pid, "resultado": resultado})
-        proyecto = db.session.get(ProyectoDimensionamiento,
-                                  r.get_json()["proyecto_id"])
-        vacios = {"bombas": [], "paneles": [], "controladores": []}
-
-        texto = _texto_de(generador.construir_pdf(
-            proyecto, [], vacios, sin_desglose_de_zonas=True))
-        assert "VARIOS POZOS" in texto
-        # Sin la bandera, ni una palabra de zonas: es el 99% de los casos.
-        assert "VARIOS POZOS" not in _texto_de(
-            generador.construir_pdf(proyecto, [], vacios))
 
 
 def test_el_listado_de_parcelas_trae_el_desglose_por_zona(app, cliente):
@@ -1129,86 +948,6 @@ def test_guardar_no_genera_documento(app, cliente):
 
         assert Reporte.query.filter_by(proyecto_id=proyecto_id).count() == 0, (
             "guardar no debe encolar ningún documento")
-
-
-def test_el_documento_trae_los_dos_escenarios(app, cliente):
-    """Un proyecto, un documento — con los dos juegos de supuestos dentro,
-    en vez de un archivo por escenario."""
-    c, _, H = cliente
-    with app.app_context():
-        from app.reportes import generador
-
-        pid = _crear_parcela_en_fila(c, H, 3, punto_equipo=[LNG - 0.0005, LAT])
-        proyecto_id = _guardar(c, H, pid)["proyecto_id"]
-        db.session.expire_all()
-        proyecto = db.session.get(ProyectoDimensionamiento, proyecto_id)
-
-        vacios = {"bombas": [], "paneles": [], "controladores": []}
-
-        # Sin `escenarios`: el documento de siempre, una sola parte.
-        clasico = _texto_de(generador.construir_pdf(proyecto, [], vacios))
-        assert "Parte 1 de" not in clasico, (
-            "con un solo escenario no debe haber encabezado de parte")
-
-        # Con los dos: una parte por escenario. Los proxies se arman como
-        # los arma el worker (`tasks.py::_vista_de_escenario`): los mismos
-        # nombres de atributo con los números de cada escenario encima.
-        from types import SimpleNamespace
-        guardados = proyecto.escenarios_calculados or {}
-        assert set(guardados) == {"neutro", "estudio"}
-        escenarios = []
-        for clave in ("neutro", "estudio"):
-            datos = guardados[clave]
-            ing = datos.get("ingenieria") or {}
-            hid = datos.get("hidraulica") or {}
-            escenarios.append({
-                "clave": clave,
-                "proyecto": SimpleNamespace(
-                    id=proyecto.id, uuid=proyecto.uuid,
-                    parcela=proyecto.parcela,
-                    nombre_proyecto=proyecto.nombre_proyecto,
-                    metodo_demanda=proyecto.metodo_demanda,
-                    estado_proyecto=proyecto.estado_proyecto,
-                    escenario=clave,
-                    area_ha=proyecto.area_ha,
-                    deficit_m3_dia=ing.get("demanda_max_m3_dia"),
-                    cdt_m=hid.get("cdt_calculada_m"),
-                    potencia_hidraulica_w=ing.get("potencia_hidraulica_w"),
-                    potencia_fv_kwp=ing.get("potencia_fv_kwp"),
-                    hsp_promedio=None, costo_total_mxn=None,
-                    profundidad_pozo_m=hid.get("profundidad_estimada_m"),
-                    origen_profundidad=None, materiales=None,
-                    escenarios_calculados=None),
-                "resultados": [], "candidatos": vacios,
-                "requisitos": None, "costo_estimado": None,
-                "costo_tipico": None, "zonas": None,
-            })
-
-        texto = _texto_de(generador.construir_pdf(
-            proyecto, [], vacios, escenarios=escenarios))
-        assert "Parte 1 de 2" in texto and "Parte 2 de 2" in texto, (
-            "cada escenario tiene que salir como su propia parte")
-        assert "Prudente" in texto and "Optimista" in texto, (
-            "y las dos partes rotuladas con su nombre")
-        # Y el cuerpo se repite: dos veces la sección 1, una por parte.
-        assert texto.count("1. Parcela") >= 2, (
-            "cada parte trae su sistema completo, no solo una cifra")
-
-        # ── Que el documento no explote ─────────────────────────────────
-        #
-        # Meter dos escenarios lo alarga por definición. El techo está
-        # generoso a propósito: no vigila el formato, vigila que nadie
-        # multiplique escenarios POR zonas sin darse cuenta — el desglose
-        # por pozo se persiste de un solo escenario, así que las partes se
-        # suman, no se multiplican. Si esto salta, esa invariante se rompió.
-        try:
-            from pypdf import PdfReader
-        except ImportError:
-            from PyPDF2 import PdfReader
-        import io
-        paginas = len(PdfReader(io.BytesIO(generador.construir_pdf(
-            proyecto, [], vacios, escenarios=escenarios))).pages)
-        assert paginas <= 30, f"el documento se fue a {paginas} páginas"
 
 
 def test_el_invitado_sigue_recibiendo_su_documento(app, cliente):

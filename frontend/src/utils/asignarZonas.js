@@ -1,4 +1,5 @@
 import { metrosPorGradoLat, metrosPorGradoLng } from './mecates';
+import { Monticulo } from './redConduccion';
 
 /**
  * A qué zona pertenece cada mecate, por cercanía SOBRE LA RETÍCULA (no en
@@ -83,7 +84,10 @@ export function asignarZonas({ celdas, zonas }) {
 
     // Voronoi de grafo: una sola cola, sembrada con TODOS los pozos.
     const visto = new Map();
-    const cola = [];
+    // Montículo y no una lista reordenada con `sort` en cada extracción (la
+    // lista crece con cada vecino: cuadrático en parcelas grandes). Mismo
+    // orden de salida: prioridad y, a igualdad, orden de entrada.
+    const cola = new Monticulo();
     // Una raíz DISTINTA por zona: con dos pozos que caen sobre el mismo
     // nodo más cercano, las dos semillas entraban iguales y la segunda se
     // descartaba entera, dejando esa zona sin ninguna celda (ver la misma
@@ -99,15 +103,14 @@ export function asignarZonas({ celdas, zonas }) {
             const d = metros(desdeClave(k), z.puntoEquipo);
             if (d < mejorD) { mejorD = d; raiz = k; }
         }
-        if (raiz) { tomados.add(raiz); cola.push([0, raiz, z.numero]); }
+        if (raiz) { tomados.add(raiz); cola.push(0, [raiz, z.numero]); }
     }
-    while (cola.length) {
-        cola.sort((a, b) => a[0] - b[0]);
-        const [d, actual, zona] = cola.shift();
+    while (cola.size) {
+        const [d, , [actual, zona]] = cola.pop();
         if (visto.has(actual)) continue;
         visto.set(actual, zona);
         for (const [vecino, peso] of grafo.get(actual) ?? []) {
-            if (!visto.has(vecino)) cola.push([d + peso, vecino, zona]);
+            if (!visto.has(vecino)) cola.push(d + peso, [vecino, zona]);
         }
     }
 

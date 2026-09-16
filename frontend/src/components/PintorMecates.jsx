@@ -19,7 +19,7 @@ import {
 } from '../utils/rejillaMecates';
 import {
     obtenerCultivos, onCambioCultivos, SIN_USAR, colorDeCultivo, contarSinUsar, gruposDeCultivo,
-    cultivoPorNombre, iconoDeCultivo,
+    cultivoPorNombre,
 } from '../utils/cultivos';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 import {
@@ -27,6 +27,7 @@ import {
 } from '../utils/mecates';
 import { pointInRing } from '../utils/geo';
 import './PintorMecates.css';
+import IconoCultivo from './IconoCultivo';
 
 // Icono por preset — un glifo que sugiere el EJE del corte (o el resultado,
 // para cuadrantes/16), no la cantidad exacta de partes: la etiqueta del
@@ -185,13 +186,12 @@ const PintorMecates = ({
     // tiene que reaccionar a `onCambioCultivos` en vez de leer un array
     // fijo. `cargandoCultivos` maneja el skeleton de la fila de chips
     // mientras tanto.
-    // El catálogo de métodos, solo para poner nombre e icono al distintivo
-    // flotante. En un ref y no en estado: se lee dentro del render de los
-    // chips y no debe provocar uno nuevo por sí mismo.
-    const metodosRiegoRef = useRef(obtenerCatalogos().metodosRiego);
-    useEffect(() => onCambioCatalogos(({ metodosRiego }) => {
-        metodosRiegoRef.current = metodosRiego;
-    }), []);
+    // El catálogo de métodos, para poner nombre e icono al distintivo
+    // flotante. En ESTADO: estaba en un ref leído durante el render, y si el
+    // catálogo llegaba después de montar, las insignias seguían sin método
+    // hasta que otra cosa volviera a pintar el componente.
+    const [metodosRiego, setMetodosRiego] = useState(() => obtenerCatalogos().metodosRiego);
+    useEffect(() => onCambioCatalogos((cat) => setMetodosRiego(cat.metodosRiego)), []);
     const [cultivos, setCultivos] = useState(obtenerCultivos);
     const [cargandoCultivos, setCargandoCultivos] = useState(() => obtenerCultivos().length === 0);
     useEffect(() => onCambioCultivos((c, cargando) => {
@@ -317,8 +317,13 @@ const PintorMecates = ({
                 clave,
                 esquinas: porClave.get(clave).esquinas,
                 color: colorDeCultivo(cultivo),
+                // Surcos a escala (utils/cultivosSurcos.js): el cultivo (aquí,
+                // por nombre) y la rejilla a la que se alinean.
+                cultivoId: cultivo,
+                angulo,
+                origen,
             })),
-        [celdas, porClave],
+        [celdas, porClave, angulo, origen],
     );
 
     // Líneas de los mecates. Sin relieve las dibuja MapView como capa plana
@@ -560,7 +565,9 @@ const PintorMecates = ({
 
     const [posRiego, setPosRiego] = useState([]);
     useEffect(() => {
-        if (!mapa || !anclasRiego.length) { setPosRiego([]); return undefined; }
+        // Sin anclas no se vacía el estado aquí (setState síncrono en el
+        // efecto = render en cascada): el render ya ignora lo guardado.
+        if (!mapa || !anclasRiego.length) return undefined;
         const situar = () => setPosRiego(anclasRiego.map((a) => {
             const pt = mapa.project(a.lngLat);
             return { ...a, x: pt.x, y: pt.y };
@@ -573,7 +580,7 @@ const PintorMecates = ({
     // Misma mecánica que `posRiego`, para la insignia de cultivo.
     const [posCultivo, setPosCultivo] = useState([]);
     useEffect(() => {
-        if (!mapa || !anclasCultivo.length) { setPosCultivo([]); return undefined; }
+        if (!mapa || !anclasCultivo.length) return undefined;
         const situar = () => setPosCultivo(anclasCultivo.map((a) => {
             const pt = mapa.project(a.lngLat);
             return { ...a, x: pt.x, y: pt.y };
@@ -1938,9 +1945,9 @@ const PintorMecates = ({
                     riega), sin duplicar una segunda insignia encima de la
                     misma zona. Ver `anclasCultivo` para el porqué de no
                     montar las dos aquí. */}
-                {posRiego.map((a) => {
+                {(mapa && anclasRiego.length ? posRiego : []).map((a) => {
                     const metodoId = riegoPorCultivo?.[a.cultivoId] ?? metodoParcelaId;
-                    const m = metodosRiegoRef.current.find((x) => x.id === metodoId);
+                    const m = metodosRiego.find((x) => x.id === metodoId);
                     if (!m) return null;
                     return (
                         <div
@@ -1949,7 +1956,7 @@ const PintorMecates = ({
                             style={{ left: `${a.x}px`, top: `${a.y}px` }}
                             aria-hidden="true"
                         >
-                            <span className="pintor__cultivo-emoji">{iconoDeCultivo(a.cultivo)}</span>
+                            <IconoCultivo nombre={a.cultivo} tam={16} className="pintor__cultivo-emoji" />
                             <IonIcon icon={m.clave === 'goteo' ? waterOutline : sunnyOutline} />
                             <span>{m.nombre}</span>
                         </div>
@@ -1962,14 +1969,14 @@ const PintorMecates = ({
                     en el de riego el emoji ya viaja dentro del distintivo
                     de arriba (mismo cultivo, mismo centro), y las dos
                     juntas en el mismo punto solo se estorbarían. */}
-                {posCultivo.map((a) => (
+                {(mapa && anclasCultivo.length ? posCultivo : []).map((a) => (
                     <div
                         key={a.clave}
                         className="pintor__cultivo-chip"
                         style={{ left: `${a.x}px`, top: `${a.y}px` }}
                         aria-hidden="true"
                     >
-                        <span className="pintor__cultivo-emoji">{iconoDeCultivo(a.cultivo)}</span>
+                        <IconoCultivo nombre={a.cultivo} tam={16} className="pintor__cultivo-emoji" />
                         <span>{a.cultivo}</span>
                     </div>
                 ))}
@@ -2141,7 +2148,12 @@ const PintorMecates = ({
                         >
                             {o.icono
                                 ? <IonIcon icon={o.icono} aria-hidden="true" />
-                                : <span className="pintor__muestra" style={{ background: o.color }} aria-hidden="true" />}
+                                : (
+                                    <>
+                                        <span className="pintor__muestra" style={{ background: o.color }} aria-hidden="true" />
+                                        <IconoCultivo nombre={o.valor} tam={16} />
+                                    </>
+                                )}
                             <IonLabel>{o.etiqueta}</IonLabel>
                             {/* Equis DENTRO del chip elegido: es lo que dice
                                 que se puede soltar. Sin ella, que tocar el

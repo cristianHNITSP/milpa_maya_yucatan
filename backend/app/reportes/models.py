@@ -114,6 +114,7 @@ class Reporte(db.Model):
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     proyecto = db.relationship("ProyectoDimensionamiento", back_populates="reportes")
+    zona = db.relationship("ProyectoZona")
     usuario = db.relationship("Usuario")
 
     def to_dict(self) -> dict:
@@ -129,6 +130,11 @@ class Reporte(db.Model):
             "escenario": self.escenario,
             # None = combinado (todas las zonas). Ver la columna.
             "proyecto_zona_id": self.proyecto_zona_id,
+            # El NÚMERO de la zona, que es lo que el usuario reconoce. Sin
+            # esto, los documentos por zona de una parcela salían en la lista
+            # como "v2", "v3", "v4" del mismo título: ni decían de qué zona
+            # eran ni que no eran versiones una de otra.
+            "zona_numero": self.zona.numero if self.zona is not None else None,
             "titulo": self.titulo,
             "archivo_url": self.archivo_url,
             "estado": self.estado,

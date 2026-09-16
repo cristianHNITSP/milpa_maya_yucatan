@@ -419,15 +419,6 @@ html.md .pintor__control--expandir {
     border-radius: 12px;
 }
 
-/* Tarjeta de carga del terreno: es un diálogo, y en MD3 un diálogo lleva la
-   esquina grande de la escala de forma más elevación, sin borde. */
-html.md .map-loading-card {
-    border: 0;
-    border-radius: var(--radius-lg);
-    background: var(--surface-solid);
-    box-shadow: var(--shadow-md);
-}
-
 /* Leyendas y panel de trazado: mismas superficies de Material — opacas, sin
    borde, elevadas. El radio ya lo dan los tokens de la escala de forma (§1). */
 html.md .leyenda-veg,

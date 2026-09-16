@@ -1,5 +1,5 @@
-import { toastController } from '@ionic/core/components';
-import { defineCustomElement } from '@ionic/core/components/ion-toast.js';
+import { createElement } from 'react';
+import { sileo } from 'sileo';
 
 /**
  * Avisos de resultado, en un solo sitio.
@@ -32,15 +32,10 @@ import { defineCustomElement } from '@ionic/core/components/ion-toast.js';
  * a entrar).
  *
  * ── Por qué no es un hook ───────────────────────────────────────────────────
- * `useIonToast` solo se puede llamar dentro de un componente, y hace falta
- * avisar desde sitios que no lo son: el contexto de sesión, y en su momento
- * cualquier utilidad. `toastController` es el mismo mecanismo por debajo (es lo
- * que usa el hook), solo que invocable desde donde sea.
+ * Hace falta avisar desde sitios que no son componentes (el contexto de
+ * sesión, utilidades): `presentarAviso` se llama desde donde sea.
  */
 
-// El controlador imperativo no registra el elemento por su cuenta, a
-// diferencia del hook. Sin esto, el primer aviso no aparece.
-defineCustomElement();
 
 const DURACION_OK = 2000;
 const DURACION_ERROR = 3200; // más tiempo: hay algo que leer y decidir
@@ -49,26 +44,24 @@ const DURACION_ERROR = 3200; // más tiempo: hay algo que leer y decidir
  * Cómo se quita un aviso, en un solo sitio.
  *
  * ── Las dos formas, y por qué hacen falta LAS DOS ───────────────────────
- * `swipeGesture: 'vertical'` deja descartarlo deslizando (hacia arriba, que
- * es donde salen: `position: 'top'`). Es el gesto nativo de Ionic y es lo
- * que se espera en un teléfono o una tableta.
+ * Deslizar lo descarta (el gesto de Sileo), que es lo que se espera en un
+ * teléfono o una tableta.
  *
  * Pero un gesto no se VE. No hay nada en el aviso que diga que se puede
  * deslizar, y con un ratón directamente no existe: se reportó tal cual —
  * "no veo el quitar ni el deslizar". Así que además va el botón, que es la
  * única de las dos que se puede descubrir mirando.
  *
- * `role: 'cancel'` es lo que hace que Ionic lo cierre sin más: no hay que
- * darle un `handler`.
+ * `role: 'cancel'` es lo que `presentarAviso` convierte en el botón
+ * "Cerrar": no hay que darle un `handler`.
  */
 const CERRAR = { text: 'Cerrar', role: 'cancel' };
 
 /**
  * Lo que hay que esparcir en CUALQUIER toast de la app para que se pueda
  * quitar a mano. Se exporta porque hay pantallas que llaman a
- * `useIonToast()` por su cuenta (el hook no se puede usar desde aquí, ver
- * la nota de arriba sobre por qué esto no es un hook) y no tienen por qué
- * volver a decidir cómo se cierra un aviso.
+ * `presentarAviso` con sus propias opciones y no tienen por qué volver a
+ * decidir cómo se cierra un aviso.
  *
  * Ojo al esparcirlo en un toast que YA trae `buttons`: sobrescribe la
  * lista. En ese caso hay que añadir `CERRAR` a mano al final de la suya.
@@ -78,39 +71,121 @@ export const AVISO_DESCARTABLE = {
     buttons: [CERRAR],
 };
 
-// ── Uno a la vez, no amontonados ────────────────────────────────────────────
+// ── Todos los avisos van por Sileo ──────────────────────────────────────────
 //
-// `position: 'top'` en IonToast no apila: cada aviso es su PROPIO overlay a
-// pantalla completa con el mismo `top: 0` fijo por dentro, así que dos que
-// coinciden —dos capas del mapa caídas casi a la vez, por ejemplo— caen uno
-// ENCIMA del otro en vez de uno arriba y el siguiente debajo. Reportado tal
-// cual, con captura: se leía el texto de uno asomando detrás del otro.
+// Pedido explícito: "migra todos los toast de Ionic a Sileo, según contexto".
+// Se pinta con components/ui/AvisosTrabajo.jsx (piel del sistema de diseño) y
+// se monta en `body`, por encima de `ion-app`: así se ve también sobre los
+// modales, cosa que un aviso dentro del árbol de la app no conseguía.
 //
-// Ionic no expone ninguna variable CSS para desplazar un aviso del
-// siguiente (no hay `--offset-top`, y el `top: 0` vive en el Shadow DOM del
-// propio componente, no en algo que se pueda pisar desde fuera sin
-// adivinarle la altura). La solución robusta no es una: es NINGUNA a la vez
-// salvo la que se está leyendo — se ENCOLAN, y el siguiente se presenta en
-// cuanto el anterior termina de irse (`onDidDismiss`), no antes. Un aviso
-// que espera su turno un segundo sigue siendo información a tiempo; dos
-// pisándose no se pueden leer ninguno de los dos.
+// `presentarAviso` recibe LAS MISMAS opciones que un toast de Ionic
+// (`message`, `header`, `color`, `duration`, `buttons`) para que ninguna
+// pantalla tenga que reaprender nada, y las traduce según el contexto:
+//   · color → estado: success, danger → error, warning; lo demás, info.
+//   · Mensaje corto → cabe en la píldora. Largo → la píldora lleva un
+//     título por estado y el texto completo se despliega debajo.
+//   · El primer botón que no sea "Cerrar" es la acción de Sileo (un botón).
+//     "Cerrar" es una TACHITA en la propia píldora, junto al título: el botón
+//     ancho de "Cerrar" se veía pesado (reportado), y deslizar para quitar
+//     existe pero no se descubre mirando (ver `CERRAR` arriba).
+//
+// ── Uno a la vez, en COLA ───────────────────────────────────────────────
+// Sileo apila varios, pero despliega solo uno por posición y el desplegado
+// crece encima de los demás (medido con cuatro seguidos sobre un modal: el
+// texto y el botón quedaban tapados). Como hacía la app con los de Ionic, el
+// siguiente espera a que el anterior se vaya.
+const ESTADO_POR_COLOR = { success: 'success', danger: 'error', warning: 'warning' };
+const TITULO_POR_ESTADO = { success: 'Listo', error: 'No se pudo', warning: 'Atención', info: 'Aviso' };
+// Lo que cabe en la píldora (350 px de Sileo, menos icono y márgenes).
+const LARGO_PILDORA = 34;
+let idAviso = 0;
+
+/**
+ * Muestra un aviso con opciones de toast de Ionic. Devuelve una promesa que
+ * se resuelve cuando se quita (por tiempo o con su botón), como el
+ * `onDidDismiss` que esperaban algunos llamadores.
+ */
 let colaAvisos = Promise.resolve();
 
-/** Encola la creación+presentación de un toast para que nunca coincida con
- *  otro en pantalla. `opciones` es lo mismo que se le pasaría a
- *  `toastController.create()`. */
-function encolarAviso(opciones) {
-    const turno = colaAvisos.then(async () => {
-        const t = await toastController.create(opciones);
-        await t.present();
-        await t.onDidDismiss();
-    });
-    // Seguir encolando aunque este turno falle (p. ej. el propio `create`
-    // rechaza): un aviso roto no debe dejar a todos los que vengan después
-    // esperando para siempre.
+export function presentarAviso(opciones) {
+    const turno = colaAvisos.then(() => mostrarAhora(opciones));
+    // Un aviso roto no deja a los siguientes esperando para siempre.
     colaAvisos = turno.catch(() => {});
     return turno;
 }
+
+function mostrarAhora(opciones) {
+    const o = typeof opciones === 'string' ? { message: opciones } : (opciones ?? {});
+    const estado = ESTADO_POR_COLOR[o.color] ?? 'info';
+    const texto = String(o.message ?? '').trim();
+    const cabecera = o.header ? String(o.header).trim() : '';
+    const corto = !cabecera && texto.length <= LARGO_PILDORA;
+    const id = `aviso-${++idAviso}`;
+    const botones = Array.isArray(o.buttons) ? o.buttons.filter((b) => b && typeof b === 'object') : [];
+    const accion = botones.find((b) => b.role !== 'cancel' && b.text);
+    const conCerrar = botones.some((b) => b.role === 'cancel');
+    const duracion = o.duration && o.duration > 0 ? o.duration : null;
+
+    return new Promise((resolver) => {
+        let resuelto = false;
+        const terminar = () => { if (!resuelto) { resuelto = true; resolver(); } };
+        // Quitar SIEMPRE quita, aunque la promesa ya se hubiera resuelto: la
+        // primera versión miraba la misma marca y, si el aviso seguía en
+        // pantalla pasado su tiempo, "Cerrar" no hacía nada (reportado).
+        const quitar = () => { sileo.dismiss(id); terminar(); };
+        const alTeclado = (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            e.stopPropagation();
+            quitar();
+        };
+        const textoPildora = cabecera || (corto ? texto : TITULO_POR_ESTADO[estado]);
+        const titulo = conCerrar || accion
+            ? createElement('span', { className: 'aviso-titulo' },
+                createElement('span', null, textoPildora),
+                // `data-sileo-button`: Sileo no arranca el gesto de deslizar
+                // (que captura el puntero y se come el clic) sobre ese atributo.
+                createElement('span', {
+                    className: 'aviso-cerrar',
+                    'data-sileo-button': '',
+                    'data-aviso-id': id,
+                    role: 'button',
+                    tabIndex: 0,
+                    'aria-label': 'Cerrar aviso',
+                    onClick: (e) => { e.preventDefault(); e.stopPropagation(); quitar(); },
+                    onKeyDown: alTeclado,
+                }, createElement('svg', { viewBox: '0 0 24 24', width: 14, height: 14, 'aria-hidden': 'true' },
+                    createElement('path', { d: 'M6 6l12 12M18 6L6 18', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', fill: 'none' }))))
+            : createElement('span', { 'data-aviso-id': id }, textoPildora);
+        sileo.show({
+            id,
+            type: estado,
+            title: titulo,
+            description: corto ? undefined : texto,
+            duration: duracion,
+            button: accion ? { title: accion.text, onClick: () => { accion.handler?.(); quitar(); } } : undefined,
+            // Con algo que leer o decidir, desplegado casi en el acto y hasta
+            // que se va.
+            ...(corto && !accion ? {} : { autopilot: { expand: 150, collapse: duracion ?? 0 } }),
+        });
+        if (!duracion) return;
+        // ── Que caduque DE VERDAD ────────────────────────────────────────
+        // Sileo pausa sus temporizadores mientras el puntero está encima, con
+        // UNA marca para todos: si un aviso desaparece bajo el cursor (al
+        // pulsar su botón) nunca le llega el "mouseleave", la marca se queda
+        // puesta y ningún aviso vuelve a caducar (reportado: "no caducan").
+        // Cumplido su tiempo, se quita en cuanto el puntero no esté encima.
+        const vigilar = () => {
+            const el = document.querySelector(`[data-aviso-id="${id}"]`)?.closest('[data-sileo-toast]');
+            if (!el) { terminar(); return; }
+            if (!el.matches(':hover')) { quitar(); return; }
+            setTimeout(vigilar, 400);
+        };
+        setTimeout(vigilar, duracion + 50);
+    });
+}
+
+const encolarAviso = presentarAviso;
 
 /**
  * Traduce el fallo a una frase que dice QUÉ hacer.
@@ -252,6 +327,63 @@ export function alPedirCuenta(oyente) {
 }
 
 const pideCuenta = (err) => err?.data?.necesita_cuenta === true;
+
+// ── "Llévame al panel de avisos" ─────────────────────────────────────────
+//
+// Pedido explícito: "cuando se calcula y salga el de documento generado,
+// anexa un botón al Sileo que diga mandar a notificaciones, y claramente
+// manda al panel, primero cerrando modales etc., y lo manda a la sección".
+//
+// Mismo reparto que `alPedirCuenta` de arriba, y por lo mismo: este módulo
+// no conoce el router ni los modales abiertos, así que el armazón de
+// pestañas (components/MainTabs.jsx) registra el CÓMO una sola vez al
+// montarse y aquí solo se ofrece el botón.
+let irAAvisos = null;
+
+/** La registra MainTabs al montarse. Devuelve cómo darla de baja. */
+export function alPedirAvisos(oyente) {
+    irAAvisos = oyente;
+    return () => { if (irAAvisos === oyente) irAAvisos = null; };
+}
+
+/**
+ * La acción "Ver en avisos" lista para `avisoOk`/`avisoError`, o `null` si
+ * nadie la registró (fuera del armazón de pestañas: la pantalla de acceso,
+ * una prueba). Devolver `null` y no un botón muerto es la diferencia entre
+ * un aviso con una acción que no hace nada y un aviso sin ella.
+ */
+export const accionVerAvisos = (texto = 'Ver en avisos') => (
+    irAAvisos ? { texto, onClick: () => irAAvisos() } : null
+);
+
+// ── "Llévame a la sección", no al panel ──────────────────────────────────
+//
+// Los avisos de las búsquedas del bot llevaban a "Ver en avisos", y de ahí
+// el usuario tenía que dar un segundo toque para llegar a Candidatos.
+// Reportado dos veces: "los toast manda a avisos, o sea el panel, no a la
+// sección" y "el toast sigue mandando al panel de avisos en vez de la
+// ruta". El panel se queda como HISTORIAL (ahí la búsqueda sigue con su
+// botón hasta que se descarta); el toast lleva directo a donde está el
+// resultado.
+//
+// Mismo reparto que `alPedirAvisos`: este módulo no conoce el router, así
+// que el armazón registra el CÓMO y aquí solo se ofrece el botón.
+let irARuta = null;
+
+/** La registra MainTabs al montarse. Devuelve cómo darla de baja. */
+export function alPedirRuta(oyente) {
+    irARuta = oyente;
+    return () => { if (irARuta === oyente) irARuta = null; };
+}
+
+/**
+ * La acción "Ver en X" que navega a `ruta`, o `null` fuera del armazón.
+ * `antes` corre justo antes de navegar: para dejar pedida la pestaña de
+ * destino (ver `pedirSeccionAdmin` en utils/busquedasEnCurso.js).
+ */
+export const accionIrA = (texto, ruta, antes = null) => (
+    irARuta ? { texto, onClick: () => { antes?.(); irARuta(ruta); } } : null
+);
 
 export async function avisoError(
     err,

@@ -52,6 +52,12 @@ import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 // este panel sin que tenga que empujar su estado hacia arriba.
 const MetodoPorCultivoPanel = forwardRef(({
     parcela, avisos = [], onGuardado, asentado = false, conPie = false,
+    // ¿El modal que contiene este panel está abierto? Hace falta porque el
+    // detalle NO se desmonta al cerrarse (`keepContentsMounted`), así que
+    // sin esto el candado abierto a mano sobrevivía a cerrar y reabrir
+    // —incluso a abrir otra parcela— para siempre. Ver el efecto de más
+    // abajo.
+    modalAbierto = true,
 }, ref) => {
     // Ver components/AjusteAsentado.jsx.
     const [abierto, setAbierto] = useState(false);
@@ -137,6 +143,30 @@ const MetodoPorCultivoPanel = forwardRef(({
             setGuardando(false);
         }
     };
+
+    // ── El candado se vuelve a cerrar SOLO ──────────────────────────────
+    //
+    // `abierto` es la excepción: el ajuste está asentado pero el usuario
+    // pidió cambiarlo y lo confirmó (ver components/AjusteAsentado.jsx).
+    // Se ponía a `true` y NUNCA volvía a `false`, y eso convertía una
+    // guarda en un pestillo de un solo uso:
+    //
+    //   · tras guardar y volver a calcular, el ajuste quedaba otra vez
+    //     dentro de una propuesta vigente y seguía editable;
+    //   · el detalle se monta con `keepContentsMounted` y no se desmonta
+    //     nunca tras la primera apertura (MecateCard.jsx), así que cerrar
+    //     y reabrir —o abrir OTRA parcela desde la misma tarjeta— tampoco
+    //     lo cerraba.
+    //
+    // Reportado señalando esta lista: "aquí no debe poder cambiar
+    // absolutamente nada". Con una propuesta vigente en pantalla, no debe.
+    //
+    // Se cierra cuando vuelve a haber algo que proteger (`asentado` pasa a
+    // cierto: se acaba de calcular o de guardar) y cuando el modal se
+    // cierra o cambia de parcela.
+    useEffect(() => {
+        if (asentado || !modalAbierto) setAbierto(false);
+    }, [asentado, modalAbierto, parcela?.id]);
 
     const bloqueado = asentado && !abierto;
 

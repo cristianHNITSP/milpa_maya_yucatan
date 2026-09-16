@@ -21,11 +21,33 @@ export const ESCALA_MAX = 1.4;
 export const ESCALA_PASO = 0.1;
 
 const cargar = () => {
+    let guardado = null;
     try {
-        return { ...A11Y_DEFAULTS, ...(JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}) };
-    } catch {
-        return { ...A11Y_DEFAULTS };
+        guardado = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    } catch { /* ajustes ilegibles: valen los de fábrica */ }
+    // ── La preferencia del SISTEMA, si el usuario nunca eligió ───────────
+    //
+    // Respetar "reducir movimiento" del sistema operativo es lo esperado en
+    // móvil; en cuanto hay algo guardado, manda la elección del usuario.
+    //
+    // Se resuelve AQUÍ y no en un efecto de montaje, que es donde estaba. Con
+    // el efecto había dos valores distintos durante el primer arranque: el
+    // estado pasaba a `true` cuando el efecto corría, pero
+    // `reducirMovimientoAlArrancar` —que es quien pone la clase
+    // `.ax-reduce-motion` en el <body>— ya se había leído de este mismo
+    // `cargar()` ANTES, con `false`. Resultado: alguien con el ajuste puesto
+    // en su teléfono veía el interruptor encendido y las animaciones propias
+    // corriendo igual hasta recargar. Leyéndolo de una vez, los dos dicen lo
+    // mismo desde el primer cuadro (y de paso se va el `setState` dentro de
+    // un efecto que marcaba eslint).
+    if (guardado === null || typeof guardado !== 'object') {
+        let sistema = false;
+        try {
+            sistema = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+        } catch { /* sin matchMedia: lo de fábrica */ }
+        return { ...A11Y_DEFAULTS, reducirMovimiento: sistema };
     }
+    return { ...A11Y_DEFAULTS, ...guardado };
 };
 
 // El valor de "reducir movimiento" con el que YA arrancó la app — leído una
@@ -67,16 +89,6 @@ export const AccessibilityProvider = ({ children }) => {
     // (deps vacías a propósito).
     useEffect(() => {
         document.body.classList.toggle('ax-reduce-motion', reducirMovimientoAlArrancar);
-    }, []);
-
-    // Si el sistema pide reducir movimiento y el usuario nunca tocó estos
-    // ajustes, lo activamos: respetar la preferencia del SO es lo esperado en
-    // móvil. Una vez que hay algo guardado, manda la elección del usuario.
-    useEffect(() => {
-        if (localStorage.getItem(STORAGE_KEY) !== null) return;
-        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            setReducirMovimiento(true);
-        }
     }, []);
 
     // Persistencia

@@ -353,6 +353,27 @@ def _construir_celdas(parcela_id: int, celdas_payload: dict,
             zona_fijada=(bool(fijada_pedida) if fijada_pedida is not None
                          else fijada_antes),
         ))
+    # ── Un reparto que no se puede construir NO borra el que había ──────
+    #
+    # Quien llama BORRA todas las filas y pone estas (el reparto se
+    # reemplaza completo, ver `actualizar_parcela`). Una celda sin
+    # `esquinas` se salta con el `continue` de arriba, así que un payload
+    # con la forma de LECTURA —`{clave: {cultivo_id, zona_numero, ...}}`,
+    # que es lo que devuelve `to_dict(incluir_celdas=True)` sin
+    # `?esquinas=1`— se salta TODAS: la parcela se quedaba sin un solo
+    # mecate pintado y el endpoint contestaba 200.
+    #
+    # El frontend siempre manda `esquinas`, así que hoy no pasa; pero es
+    # una pérdida de datos silenciosa a un parámetro de distancia, y se
+    # descubrió justo así, mandando de vuelta lo que la lista devuelve.
+    # Mejor 400 diciendo qué falta.
+    if payload and not filas:
+        return None, (jsonify({
+            "error": "Ninguna celda traía `esquinas`: el reparto no se puede "
+                     "guardar así. Cada celda va como "
+                     "{clave: {cultivo_id, esquinas: [[lng, lat], ...]}} — "
+                     "si vienes de GET /api/gis/parcelas, pide `?esquinas=1`.",
+        }), 400)
     return filas, None
 
 
@@ -558,9 +579,13 @@ def listar_parcelas():
     # UNA consulta para toda la página, no una por tarjeta: con la lista
     # paginada de diez en diez, hacerlo dentro del bucle serían diez viajes
     # a la base para pintar diez recuadros.
-    from app.calculos.models import ProyectoDimensionamiento
+    from app.calculos.models import ProyectoDimensionamiento, escenarios_ligeros
     from app.calculos.modelos_parametro import VERSION_CAPACIDADES_ACTUAL
+    from app.calculos.por_zona import hay_precalculos
     ids = [p.id for p in parcelas]
+    # Las que tienen un cálculo hecho y SIN GUARDAR que sigue valiendo: la
+    # tarjeta lo dice, en vez de que parezca que se perdió al cerrar.
+    precalculos = hay_precalculos(parcelas)
     proyectos = {}
     if ids:
         proyectos = {
@@ -574,15 +599,38 @@ def listar_parcelas():
     salida = []
     for p in parcelas:
         d = p.to_dict(incluir_celdas=True, incluir_esquinas=incluir_esquinas)
+        d["precalculo_en"] = precalculos.get(p.id)
         pr = proyectos.get(p.id)
-        d["trazado"] = pr.trazado if pr else None
+        d["trazado"] = (pr.trazado or _trazado_de_zonas(pr)) if pr else None
         # `None` cuando no se ha dimensionado nunca. La pantalla distingue
         # eso de `estado == 'obsoleto'`, que es "se dimensionó y dejó de
-        # valer porque cambió el trazo" — son situaciones distintas y piden
-        # mensajes distintos.
+        # valer" — son situaciones distintas y piden mensajes distintos.
+        #
+        # ── Y "dejó de valer" ya no es solo el trazo ───────────────────
+        #
+        # `estado_proyecto` se pone a 'obsoleto' aquí mismo al cambiar el
+        # TRAZO, y nada más. Todo lo demás que mueve el cálculo —el pozo de
+        # la Zona 1, el de las zonas 2+, la orientación del equipo, la
+        # tubería, anexar o quitar una zona, repartir los mecates, repintar
+        # los cultivos— dejaba la propuesta marcada como vigente, con su
+        # bomba, su CDT y su costo viejos en pantalla.
+        #
+        # `entradas_cambiaron()` lo resuelve comparando la huella guardada
+        # con la de ahora (ver `firma_entradas` en calculos/models.py), así
+        # que no hay camino de escritura que se pueda olvidar. Se refleja
+        # en el MISMO campo `estado` que la pantalla ya sabe leer: para
+        # quien mira, "se dimensionó y dejó de valer" es una sola cosa,
+        # sea el trazo o el pozo lo que se movió.
+        # `pr` es None en una parcela que no se ha dimensionado nunca: el
+        # diccionario de abajo cuelga de un `if pr else None` que está al
+        # final, así que esta línea corre igual y tiene que aguantarlo.
+        obsoleto_por_entradas = bool(pr and pr.entradas_cambiaron())
         d["propuesta"] = {
             "proyecto_id": pr.id,
-            "estado": pr.estado_proyecto,
+            "estado": "obsoleto" if obsoleto_por_entradas else pr.estado_proyecto,
+            # Aparte del `estado`, para poder decir POR QUÉ dejó de valer
+            # sin que la pantalla tenga que adivinarlo.
+            "entradas_cambiaron": obsoleto_por_entradas,
             "costo_total_mxn": float(pr.costo_total_mxn) if pr.costo_total_mxn is not None else None,
             # `num_paneles` se fue con el equipo elegido: cuántos módulos
             # son depende de cuál se compre. La potencia es lo firme.
@@ -635,7 +683,11 @@ def listar_parcelas():
             # en la tarjeta sin volver a calcular — ver
             # ProyectoDimensionamiento.to_dict() para la forma exacta.
             "escenario": pr.escenario,
-            "escenarios_calculados": pr.escenarios_calculados,
+            "escenarios_calculados": escenarios_ligeros(pr.escenarios_calculados),
+            # Varias zonas: el proyecto no tiene un sistema propio que
+            # enseñar. La pantalla lo necesita para no buscarlo.
+            "multizona": any(isinstance(v, dict) and v.get("_agregado")
+                             for v in (pr.escenarios_calculados or {}).values()),
             # Si hay con qué armar la memoria de cálculo. Va el BOOLEANO y
             # no la memoria: son varios kB por fila para una pestaña que se
             # abre de vez en cuando, y este listado trae todas las parcelas
@@ -675,6 +727,21 @@ def listar_parcelas():
         } if pr else None
         salida.append(d)
     return jsonify({"parcelas": salida, "meta": meta}), 200
+
+
+def _trazado_de_zonas(proyecto) -> dict | None:
+    """El dibujo de TODAS las zonas de un proyecto, fundido en una colección.
+
+    Con varias zonas el proyecto no tiene un trazado propio (no hay una
+    bomba de la parcela): la miniatura y el mapa enseñan el de cada pozo."""
+    capas = {"equipo": [], "emisores": []}
+    for zf in sorted(proyecto.zonas, key=lambda z: z.numero):
+        for nombre in capas:
+            capas[nombre].extend(((zf.trazado or {}).get(nombre) or {}).get("features") or [])
+    if not capas["equipo"] and not capas["emisores"]:
+        return None
+    return {nombre: {"type": "FeatureCollection", "features": feats}
+            for nombre, feats in capas.items()}
 
 
 def _aplicar_overrides_cultivo(parcela, crudo):
@@ -1513,6 +1580,11 @@ def actualizar_parcela(parcela_id: int):
         for celda in celdas_nuevas:
             db.session.add(celda)
 
+    if "celdas" in data or "red_conduccion" in data:
+        # Un mecate pudo cambiar de zona o salir del trazo: la lista de
+        # "sin tubería" de cada red no puede quedarse con claves ajenas.
+        db.session.flush()
+        parcela.podar_sin_tuberia()
     db.session.commit()
     salida = {"parcela": parcela.to_dict(incluir_celdas=True)}
     if trazo_cambio:
@@ -1624,6 +1696,8 @@ def actualizar_zona(parcela_id: int, numero: int):
                 return error_red
             zona.red_conduccion = red_limpia
             zona.red_borrada_en = None  # una red nueva de verdad reactiva el trazo automático
+            db.session.flush()
+            parcela.podar_sin_tuberia()
     db.session.commit()
     return jsonify({"parcela": parcela.to_dict()}), 200
 
@@ -1662,6 +1736,8 @@ def eliminar_zona(parcela_id: int, numero: int):
         ParcelaCelda.query.filter_by(
             parcela_id=parcela_id, clave_celda=clave).update(
                 {"zona_numero": zona_numero})
+    db.session.flush()
+    parcela.podar_sin_tuberia()
     db.session.commit()
     return jsonify({"parcela": parcela.to_dict()}), 200
 
@@ -1716,14 +1792,37 @@ def reasignar_zonas(parcela_id: int):
     for clave, zona_numero in cambios.items():
         ParcelaCelda.query.filter_by(parcela_id=parcela_id, clave_celda=clave).update(
             {"zona_numero": zona_numero})
+    db.session.flush()
+    parcela.podar_sin_tuberia()
     db.session.commit()
     return jsonify({"parcela": parcela.to_dict(incluir_celdas=True), "cambios": len(cambios)}), 200
 
 
-def _dar_de_baja_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None:
+def _dar_de_baja_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int,
+                         con_proyecto: bool = False) -> int:
     """El soft delete de una parcela. Aparte del endpoint por-id para que el
     borrado MASIVO (ver `eliminar_parcelas_varias`) corra esta misma regla
-    fila por fila, sin reescribirla."""
+    fila por fila, sin reescribirla.
+
+    ── `con_proyecto`: arrastrar el cálculo, en la misma pasada ─────────
+
+    Una parcela y su dimensionamiento son dos filas y dos pantallas, pero
+    para quien las usa son una sola cosa: el terreno y lo que se calculó
+    para él. Borrar la parcela dejaba el proyecto VIVO y sin parcela que
+    mirar — medido en la base del piloto: 3 proyectos del usuario 2
+    apuntando a parcelas que ya estaban en la papelera, todavía en la lista
+    de Proyectos y con sus documentos.
+
+    Reportado tal cual: "anexar en Mis Parcelas una opción para eliminar
+    tanto la parcela como el proyecto calculado de una vez en una sola
+    pasada […] mejorar ese flujo que es bastante molesto estar cambiando y
+    cambiando entre menús".
+
+    Por omisión `False`: quien solo quiere quitar el terreno de la lista y
+    conservar el cálculo sigue pudiendo. Lo elige la pantalla, y el
+    servidor devuelve CUÁNTOS proyectos se llevó para que el aviso lo
+    pueda decir sin adivinar.
+    """
     parcela = db.session.get(Parcela, parcela_id)
     if not parcela or parcela.deleted_at is not None:
         raise ErrorFila("Parcela no encontrada", 404)
@@ -1735,6 +1834,33 @@ def _dar_de_baja_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) ->
         accion="PARCELA_BAJA", tabla_afectada="parcelas.parcela",
         registro_id=parcela.id, usuario_id=actor_id,
     )
+    return _bajar_proyectos_de(parcela, actor_id=actor_id) if con_proyecto else 0
+
+
+def _bajar_proyectos_de(parcela, *, actor_id: int) -> int:
+    """Manda a la papelera los dimensionamientos VIVOS de esta parcela.
+
+    Devuelve cuántos. Misma transacción que la parcela a propósito: si el
+    proyecto se fuera en una petición aparte, un fallo de red entre las dos
+    dejaría exactamente el estado que esto viene a evitar (parcela en la
+    papelera, cálculo vivo y huérfano).
+
+    En plural porque el modelo no lo impide: hoy hay uno por parcela
+    (`guardar_proyecto` REEMPLAZA el existente), pero contarlos es más
+    barato que asumirlo.
+    """
+    from app.calculos.models import ProyectoDimensionamiento
+
+    vivos = (ProyectoDimensionamiento.query
+             .filter_by(parcela_id=parcela.id, deleted_at=None).all())
+    ahora = datetime.now(timezone.utc)
+    for pr in vivos:
+        pr.deleted_at = ahora
+        log_accion(
+            accion="PROYECTO_BAJA", tabla_afectada="calculos.proyecto_dimensionamiento",
+            registro_id=pr.id, usuario_id=actor_id,
+        )
+    return len(vivos)
 
 
 @gis_bp.delete("/parcelas/<int:parcela_id>")
@@ -1763,9 +1889,15 @@ def eliminar_parcela(parcela_id: int):
         '404':
           description: Parcela no encontrada
     """
+    # `?con_proyecto=1` — "y su cálculo también". Ver
+    # `_dar_de_baja_parcela`. Se cuenta ANTES de dar de baja la parcela
+    # para poder decir cuántos se fueron: después ya están marcados.
+    con_proyecto = request.args.get("con_proyecto") == "1"
+    proyectos = 0
     try:
-        _dar_de_baja_parcela(
+        proyectos = _dar_de_baja_parcela(
             parcela_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+            con_proyecto=con_proyecto,
         )
     except ErrorFila as exc:
         # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
@@ -1776,7 +1908,10 @@ def eliminar_parcela(parcela_id: int):
             cuerpo["bloqueado_por"] = exc.bloqueado_por
         return jsonify(cuerpo), exc.status
     db.session.commit()
-    return jsonify({"message": "Parcela eliminada"}), 200
+    # `proyectos` para que el aviso diga lo que de verdad pasó ("la parcela
+    # y su cálculo") en vez de una frase fija que puede ser mentira cuando
+    # la parcela no tenía ninguno.
+    return jsonify({"message": "Parcela eliminada", "proyectos": proyectos}), 200
 
 
 @gis_bp.post("/parcelas/eliminar-varios")
@@ -1791,15 +1926,40 @@ def eliminar_parcelas_varias():
         return jsonify({"error": "Falta la lista de ids"}), 400
     actor_id = int(get_jwt_identity())
     actor_nivel = get_jwt().get("nivel", 0)
-    resultado = ejecutar_masivo(
-        ids, lambda pid: _dar_de_baja_parcela(pid, actor_id=actor_id, actor_nivel=actor_nivel),
-    )
-    return jsonify(resultado), 200
+    # `{"ids": [...], "con_proyecto": true}` — la misma opción que el
+    # endpoint por-id, para que seleccionar veinte y seleccionar una hagan
+    # lo mismo. Reportado: "tanto si selecciono uno como si selecciono
+    # varios".
+    datos = request.get_json(silent=True) or {}
+    con_proyecto = bool(datos.get("con_proyecto"))
+
+    # Se cuenta DENTRO del lote, fila por fila, y no con un `IN` de antes:
+    # una fila puede fallar (no es tuya, ya estaba en la papelera) y su
+    # SAVEPOINT se deshace, así que un conteo previo prometería cálculos
+    # que siguen vivos. El aviso tiene que poder decir el número exacto.
+    llevados = []
+
+    def baja(pid):
+        llevados.append(_dar_de_baja_parcela(
+            pid, actor_id=actor_id, actor_nivel=actor_nivel,
+            con_proyecto=con_proyecto))
+
+    resultado = ejecutar_masivo(ids, baja)
+    return jsonify({**resultado, "proyectos": sum(llevados)}), 200
 
 
-def _restaurar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None:
+def _restaurar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int,
+                       con_proyecto: bool = False) -> int:
     """Aparte del endpoint por-id para que el restaurado MASIVO (ver
-    `restaurar_parcelas_varias`) reutilice esta misma regla fila por fila."""
+    `restaurar_parcelas_varias`) reutilice esta misma regla fila por fila.
+
+    `con_proyecto` es el espejo del borrado: si el par se fue junto, tiene
+    que poder volver junto. Sin esto, recuperar una parcela la devolvía sin
+    su dimensionamiento y había que ir a Proyectos a rescatarlo aparte —
+    exactamente el salto entre menús que se quería quitar.
+
+    Devuelve cuántos proyectos volvieron.
+    """
     parcela = db.session.get(Parcela, parcela_id)
     if not parcela:
         raise ErrorFila("Parcela no encontrada", 404)
@@ -1813,14 +1973,36 @@ def _restaurar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> N
         accion="PARCELA_RESTAURAR", tabla_afectada="parcelas.parcela",
         registro_id=parcela.id, usuario_id=actor_id,
     )
+    if not con_proyecto:
+        return 0
+    from app.calculos.models import ProyectoDimensionamiento
+    # Solo los que están EN LA PAPELERA: uno vivo no hay que tocarlo, y
+    # `deleted_at.isnot(None)` lo deja explícito en vez de depender de que
+    # asignar `None` a uno que ya lo tiene sea inocuo.
+    caidos = (ProyectoDimensionamiento.query
+              .filter(ProyectoDimensionamiento.parcela_id == parcela.id,
+                      ProyectoDimensionamiento.deleted_at.isnot(None))
+              .all())
+    for pr in caidos:
+        pr.deleted_at = None
+        log_accion(
+            accion="PROYECTO_RESTAURAR", tabla_afectada="calculos.proyecto_dimensionamiento",
+            registro_id=pr.id, usuario_id=actor_id,
+        )
+    return len(caidos)
 
 
 @gis_bp.post("/parcelas/<int:parcela_id>/restaurar")
 @jwt_required()
 def restaurar_parcela(parcela_id: int):
+    # `?con_proyecto=1` — "y su cálculo también". Espejo del borrado: si el
+    # par se fue junto, vuelve junto. Ver `_restaurar_parcela`.
+    con_proyecto = request.args.get("con_proyecto") == "1"
+    proyectos = 0
     try:
-        _restaurar_parcela(
+        proyectos = _restaurar_parcela(
             parcela_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+            con_proyecto=con_proyecto,
         )
     except ErrorFila as exc:
         # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
@@ -1831,7 +2013,8 @@ def restaurar_parcela(parcela_id: int):
             cuerpo["bloqueado_por"] = exc.bloqueado_por
         return jsonify(cuerpo), exc.status
     db.session.commit()
-    return jsonify({"parcela": db.session.get(Parcela, parcela_id).to_dict()}), 200
+    return jsonify({"parcela": db.session.get(Parcela, parcela_id).to_dict(),
+                    "proyectos": proyectos}), 200
 
 
 @gis_bp.post("/parcelas/restaurar-varios")
@@ -1842,13 +2025,21 @@ def restaurar_parcelas_varias():
         return jsonify({"error": "Falta la lista de ids"}), 400
     actor_id = int(get_jwt_identity())
     actor_nivel = get_jwt().get("nivel", 0)
-    resultado = ejecutar_masivo(
-        ids, lambda pid: _restaurar_parcela(pid, actor_id=actor_id, actor_nivel=actor_nivel),
-    )
-    return jsonify(resultado), 200
+    datos = request.get_json(silent=True) or {}
+    con_proyecto = bool(datos.get("con_proyecto"))
+    vueltos = []
+
+    def restaurar(pid):
+        vueltos.append(_restaurar_parcela(
+            pid, actor_id=actor_id, actor_nivel=actor_nivel,
+            con_proyecto=con_proyecto))
+
+    resultado = ejecutar_masivo(ids, restaurar)
+    return jsonify({**resultado, "proyectos": sum(vueltos)}), 200
 
 
-def _purgar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None:
+def _purgar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int,
+                    con_proyecto: bool = False) -> int:
     """Hard delete real — exige que ya esté soft-eliminada.
     `proyecto_dimensionamiento` referencia con ON DELETE NO ACTION
     (verificado en vivo contra la BD, no asumido): si esta parcela tiene
@@ -1860,7 +2051,23 @@ def _purgar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None
     auth/routes.py.
 
     Aparte del endpoint por-id por el mismo motivo que `_dar_de_baja_parcela`:
-    el borrado MASIVO reutiliza esta función letra por letra."""
+    el borrado MASIVO reutiliza esta función letra por letra.
+
+    ── `con_proyecto`: purgar el par, sin el 409 ───────────────────────
+
+    Ese 409 obligaba a un recorrido de cuatro pasos por dos pantallas:
+    mandar la parcela a la papelera, ir a Proyectos, purgar el proyecto,
+    volver a Mis Parcelas y purgar la parcela. Reportado tal cual:
+    "bastante molesto estar cambiando y cambiando entre menús".
+
+    Con `con_proyecto`, el proyecto se purga AQUÍ, antes de la parcela y en
+    la misma transacción — que además es el único orden que la clave ajena
+    (`ON DELETE NO ACTION`) acepta. El 409 sigue existiendo para quien NO
+    lo pide: purgar un cálculo sin querer no puede ser el camino por
+    omisión.
+
+    Devuelve cuántos proyectos se purgaron.
+    """
     parcela = db.session.get(Parcela, parcela_id)
     if not parcela:
         raise ErrorFila("Parcela no encontrada", 404)
@@ -1870,6 +2077,27 @@ def _purgar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None
         raise ErrorFila("Primero hay que eliminar la parcela (soft delete) antes de purgarla", 400)
 
     from app.calculos.models import ProyectoDimensionamiento
+    purgados = 0
+    if con_proyecto:
+        # Primero los proyectos: la clave ajena es `ON DELETE NO ACTION`,
+        # así que la parcela no se puede ir mientras alguno la referencie.
+        # Se purgan TODOS los suyos, en papelera o no — el usuario pidió
+        # borrar el par del todo, y dejar uno vivo apuntando a una parcela
+        # inexistente sería peor que el 409 que esto sustituye.
+        # La MISMA receta que usa `_purgar_proyecto`, no una copia: borrar
+        # la fila de un proyecto tiene una trampa (los `resultado_calculo`
+        # con `proyecto_id` NOT NULL y relación ORM) y duplicarla ya
+        # falló una vez con `NotNullViolation`. Ver
+        # `calculos/routes.py::purgar_fila_proyecto`.
+        from app.calculos.routes import purgar_fila_proyecto
+        for pr in ProyectoDimensionamiento.query.filter_by(parcela_id=parcela.id).all():
+            if pr.usuario_id != actor_id and actor_nivel < NIVEL_ADMIN:
+                raise ErrorFila(
+                    "Sin permisos para borrar el proyecto de esta parcela", 403)
+            purgar_fila_proyecto(pr, actor_id=actor_id)
+            purgados += 1
+        db.session.flush()
+
     proyecto = ProyectoDimensionamiento.query.filter_by(
         parcela_id=parcela.id).first()
     if proyecto:
@@ -1894,14 +2122,18 @@ def _purgar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int) -> None
         registro_id=parcela.id, usuario_id=actor_id, datos_antes=parcela.to_dict(),
     )
     db.session.delete(parcela)
+    return purgados
 
 
 @gis_bp.delete("/parcelas/<int:parcela_id>/permanente")
 @jwt_required()
 def eliminar_parcela_permanente(parcela_id: int):
+    con_proyecto = request.args.get("con_proyecto") == "1"
+    proyectos = 0
     try:
-        _purgar_parcela(
+        proyectos = _purgar_parcela(
             parcela_id, actor_id=int(get_jwt_identity()), actor_nivel=get_jwt().get("nivel", 0),
+            con_proyecto=con_proyecto,
         )
     except ErrorFila as exc:
         # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
@@ -1912,7 +2144,8 @@ def eliminar_parcela_permanente(parcela_id: int):
             cuerpo["bloqueado_por"] = exc.bloqueado_por
         return jsonify(cuerpo), exc.status
     db.session.commit()
-    return jsonify({"message": "Parcela eliminada permanentemente"}), 200
+    return jsonify({"message": "Parcela eliminada permanentemente",
+                    "proyectos": proyectos}), 200
 
 
 @gis_bp.post("/parcelas/eliminar-varios/permanente")
@@ -1923,10 +2156,17 @@ def eliminar_parcelas_permanente_varias():
         return jsonify({"error": "Falta la lista de ids"}), 400
     actor_id = int(get_jwt_identity())
     actor_nivel = get_jwt().get("nivel", 0)
-    resultado = ejecutar_masivo(
-        ids, lambda pid: _purgar_parcela(pid, actor_id=actor_id, actor_nivel=actor_nivel),
-    )
-    return jsonify(resultado), 200
+    datos = request.get_json(silent=True) or {}
+    con_proyecto = bool(datos.get("con_proyecto"))
+    purgados = []
+
+    def purgar(pid):
+        purgados.append(_purgar_parcela(
+            pid, actor_id=actor_id, actor_nivel=actor_nivel,
+            con_proyecto=con_proyecto))
+
+    resultado = ejecutar_masivo(ids, purgar)
+    return jsonify({**resultado, "proyectos": sum(purgados)}), 200
 
 
 # ---------------------------------------------------------------------------
@@ -2857,64 +3097,3 @@ def listar_municipios():
     return jsonify(resultado), 200
 
 
-# ---------------------------------------------------------------------------
-# Negocios reales (DENUE/INEGI) — complemento a los POI de OpenStreetMap
-# (MapView.jsx, 'ciudad3d-poi-*'). Ver app/gis/denue.py para el porqué:
-# verificado en vivo que OSM casi no tiene nada mapeado en pueblos chicos —
-# esto trae el censo oficial de negocios en su lugar. Público (sin JWT),
-# mismo criterio que /raster/* de arriba: solo lectura, nada de datos de
-# usuario. El caché (1h) vive DENTRO de negocios_denue(), no aquí como
-# @cache.cached() — a propósito: un timeout real contra INEGI (pasa de
-# verdad, confirmado en vivo) no debe guardarse como si fuera un "aquí no
-# hay negocios" genuino. Ver el comentario grande en app/gis/denue.py.
-# ---------------------------------------------------------------------------
-
-@gis_bp.get("/denue")
-@check_maintenance
-def denue_negocios():
-    """
-    Negocios reales cerca de un punto (DENUE/INEGI)
-    ---
-    get:
-      summary: Negocios registrados en el censo oficial de INEGI, en un radio
-      tags: [GIS]
-      parameters:
-        - in: query
-          name: lat
-          required: true
-          schema: {type: number}
-        - in: query
-          name: lng
-          required: true
-          schema: {type: number}
-        - in: query
-          name: radio
-          schema: {type: integer, default: 1500}
-          description: Radio de búsqueda en metros (máx. 3000)
-      responses:
-        '200':
-          description: '[{nombre, categoria, lat, lng}]'
-    """
-    from app.gis.denue import negocios_denue
-
-    try:
-        lat = float(request.args["lat"])
-        lng = float(request.args["lng"])
-    except (KeyError, ValueError):
-        return jsonify({"error": "Parámetros requeridos: lat, lng"}), 400
-
-    radio = int(request.args.get("radio", 1500))
-    radio = max(200, min(radio, 3000))  # clamp: ni un punto (inútil) ni media ciudad (lento/pesado)
-
-    try:
-        negocios = negocios_denue(lat, lng, radio)
-        if negocios is None:
-            # INEGI no contestó. 503 y no 200-con-lista-vacía: el mapa
-            # necesita distinguir "no hay negocios aquí" de "no se pudo
-            # saber" — si no, un timeout le borra los que ya tenía
-            # pintados (ver utils/denueDatos.js).
-            return jsonify({"error": "El servicio DENUE de INEGI no respondió"}), 503
-    except Exception:
-        return safe_500("GIS endpoint")
-
-    return jsonify(negocios), 200

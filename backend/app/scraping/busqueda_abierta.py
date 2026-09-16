@@ -87,6 +87,12 @@ class Bitacora:
             "Pasa cuando el modelo se escribe distinto en cada tienda. "
             "Prueba con el modelo tal y como lo imprime el fabricante, sin "
             "guiones ni sufijos de color."),
+        "sin_tiempo": (
+            "{n} página(s) se quedaron sin abrir porque se agotó el tiempo "
+            "de esta búsqueda.",
+            "Lo encontrado hasta ahí YA quedó guardado. Vuelve a pulsar "
+            "Buscar para seguir donde se quedó: las páginas que ya se "
+            "revisaron no se repiten."),
         "url_larguisima": (
             "{n} resultado(s) traían una dirección demasiado larga para "
             "guardarla.",
@@ -162,6 +168,27 @@ class Bitacora:
 
     def acepta(self) -> None:
         self.encontrados += 1
+
+    def hallado(self, cuantos: int, nombre: str | None = None) -> None:
+        """Un producto YA GUARDADO en la base, con el recuento vivo.
+
+        Distinto de `acepta()`: esa cuenta páginas que llegaron a ser un
+        candidato válido; esta cuenta filas que ya están escritas y que ya
+        no se pierden si la búsqueda se interrumpe. Es la diferencia que
+        el usuario ve — "van 7 productos nuevos" contra un porcentaje que
+        no dice si está sirviendo de algo.
+
+        Va por `paso` (el mismo canal del paso a paso) a propósito: el
+        progreso y los hallazgos son la misma conversación, y partirla en
+        dos canales obligaría a la pantalla a mezclarlos otra vez.
+        """
+        corto = (nombre or "").strip()
+        if len(corto) > 60:
+            corto = corto[:57] + "…"
+        # El porcentaje NO se toca aquí: lo lleva la consulta en curso. Se
+        # manda -1 para decir "esto no mueve la barra, solo el texto".
+        self.paso(-1, f"Guardado {cuantos}: {corto}" if corto
+                  else f"{cuantos} productos nuevos guardados")
 
     def resumen(self) -> dict:
         """Lo que se le enseña a quien pulsó el botón.
@@ -472,23 +499,16 @@ def _leer_specs_de(url: str, tipo_producto: str) -> dict:
         return {}
 
 
-def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None) -> list[dict]:
-    """Busca en la web abierta candidatos NUEVOS para `tipo_producto`.
+def consultas_de(tipo_producto: str) -> list[str]:
+    """Las consultas de texto que se le hacen a los buscadores para esta
+    categoría: las genéricas de `CONSULTAS_POR_TIPO` más una por cada marca
+    que YA está en el catálogo real.
 
-    Devuelve una lista de dicts listos para `ProductoCandidato` (sin
-    guardar nada — quien llama decide el upsert, ver app/tasks.py). Cada
-    resultado se visita UNA vez (bajar la página, sacar precio y
-    ubicación); resultados repetidos entre consultas de la misma corrida
-    se descartan por URL.
-
-    `bitacora`, si se pasa, publica el paso a paso — para el botón
-    "Buscar" de una categoría (ver buscar_candidatos_de_categoria_tarea en
-    app/tasks.py), que a diferencia de `buscar_mas_tiendas` recorre VARIAS
-    consultas de texto, no una sola: el porcentaje de cada consulta se
-    reinicia al empezar la siguiente en vez de ser una sola barra continua
-    de principio a fin — es una aproximación honesta, no una cuenta
-    exacta de "cuánto falta" cuando ni siquiera se sabe cuántos resultados
-    va a traer la consulta que sigue.
+    Expuesta porque el troceado en tareas de Celery
+    (`tasks.buscar_categoria_paso`) necesita saber CUÁNTAS son antes de
+    empezar: encadena una tarea por consulta y con eso puede decir "3 de
+    7". Esta lista se armaba dentro de `buscar_candidatos` y no había forma
+    de preguntarla sin lanzar la búsqueda entera.
     """
     consultas = list(CONSULTAS_POR_TIPO.get(tipo_producto, []))
     if not consultas:
@@ -502,33 +522,146 @@ def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None) ->
         f"{marca} {tipo_producto.replace('_', ' ')} riego solar precio"
         for marca in _marcas_conocidas(tipo_producto)
     )
+    return consultas
 
-    vistos: set[str] = set()
-    candidatos: list[dict] = []
+
+def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None,
+                      segundos_max: float | None = None, *,
+                      solo_indice: int | None = None,
+                      vistos: set | None = None,
+                      relacionados: list | None = None,
+                      con_relacionados: bool = True):
+    """Busca en la web abierta candidatos NUEVOS para `tipo_producto`.
+
+    GENERADOR: va CEDIENDO cada candidato en cuanto pasa las pruebas, no
+    devolviendo la lista al final.
+
+    ── Por qué generador, y qué defecto arregla ────────────────────────
+
+    Antes armaba `candidatos: list[dict]` y lo devolvía completo, así que
+    el bucle de base de datos de quien llama
+    (`tasks.py::_descubrir_candidatos_nuevos`) no empezaba hasta que
+    TODA la búsqueda había terminado: todas las consultas de texto, todas
+    las páginas y toda la expansión por relacionados. Combinado con que
+    ese bucle hacía un solo `commit()` al final, el resultado era que
+    nada llegaba a la base hasta el último segundo.
+
+    Y el último segundo a veces no llega. Medido en los logs del worker:
+
+        15:31:20  Task buscar_candidatos_de_categoria received
+        15:39:19  raised unexpected: SoftTimeLimitExceeded()
+
+    Ocho minutos de búsqueda de la categoría 'bomba' — con motores que se
+    cuelgan (mojeek, yahoo: `operation timed out`) y dominios que no
+    resuelven— y CERO productos guardados, aunque muchos ya estaban
+    encontrados y validados. Reportado tal cual: "veo que conforme buscan
+    no van metiendo los productos y pasan las pruebas, si no que los
+    meten hasta el final; lo óptimo es meterlos conforme pasen pruebas y
+    luego hasta el mero final dar un resumen".
+
+    ── El presupuesto de tiempo ────────────────────────────────────────
+
+    `segundos_max` es el tope de reloj de pared. Al agotarse se deja de
+    pedir páginas nuevas y el generador TERMINA, en vez de que Celery mate
+    la tarea a mitad de una lectura de socket. La diferencia importa: un
+    final propio publica su resumen y conserva lo guardado; un
+    `SoftTimeLimitExceeded` deja la tarea en error y la pantalla sin
+    saber qué pasó.
+
+    Se comprueba entre página y página, así que el desbordamiento máximo
+    es lo que tarde UNA petición (`cliente._TIMEOUT_S`, 12 s) más su
+    procesado. Quien llama debe dejar ese margen contra el
+    `soft_time_limit` de su tarea.
+
+    Cada resultado se visita UNA vez (bajar la página, sacar precio y
+    ubicación); resultados repetidos entre consultas de la misma corrida
+    se descartan por URL.
+
+    `bitacora`, si se pasa, publica el paso a paso — para el botón
+    "Buscar" de una categoría (ver buscar_candidatos_de_categoria_tarea en
+    app/tasks.py), que a diferencia de `buscar_mas_tiendas` recorre VARIAS
+    consultas de texto, no una sola: el porcentaje de cada consulta se
+    reinicia al empezar la siguiente en vez de ser una sola barra continua
+    de principio a fin — es una aproximación honesta, no una cuenta
+    exacta de "cuánto falta" cuando ni siquiera se sabe cuántos resultados
+    va a traer la consulta que sigue.
+    """
+    import time
+    arranque = time.monotonic()
+
+    def sin_tiempo() -> bool:
+        return segundos_max is not None and (time.monotonic() - arranque) >= segundos_max
+
+    todas = consultas_de(tipo_producto)
+    if not todas:
+        return
+
+    # ── Una sola consulta, para el troceado en tareas ───────────────────
+    #
+    # `solo_indice` hace que esta llamada haga LA consulta número N y nada
+    # más. Lo usa `tasks.buscar_categoria_paso`: una tarea de Celery por
+    # consulta, encadenadas, para que ninguna se acerque a su límite de
+    # tiempo — la versión de una sola tarea tardaba unos 7 minutos y moría
+    # con `SoftTimeLimitExceeded` en cuanto un buscador se colgaba.
+    #
+    # `vistos` y `relacionados` los aporta quien llama en ese modo: son la
+    # memoria entre trozos (URLs ya visitadas, links pendientes de
+    # expandir). Sin ellos, cada trozo repetiría las páginas del anterior.
+    # Se MUTAN, así que quien llama los lee después para pasárselos al
+    # siguiente trozo.
+    consultas = todas
+    desplazamiento = 0
+    if solo_indice is not None:
+        if solo_indice < 0 or solo_indice >= len(todas):
+            return
+        consultas = [todas[solo_indice]]
+        desplazamiento = solo_indice
+
+    if vistos is None:
+        vistos = set()
+    # Solo para el TOPE (`LIMITE_POR_TIPO`) y para el resumen: lo que se
+    # cede ya va camino de la base, aquí no se acumula el dict entero.
+    cuantos = 0
     # Links a "otros productos" que fueron apareciendo en las páginas ya
     # visitadas — se procesan DESPUÉS de agotar las consultas de texto, no
     # gastan cupo de ningún motor (ver `_expandir_por_relacionados`).
-    relacionados: list[str] = []
+    if relacionados is None:
+        relacionados = []
 
     for i, consulta in enumerate(consultas):
-        if len(candidatos) >= LIMITE_POR_TIPO:
+        if cuantos >= LIMITE_POR_TIPO:
             break
+        if sin_tiempo():
+            if bitacora is not None:
+                bitacora.paso(97, f"Se acabó el tiempo: {cuantos} encontrados, "
+                                  f"{len(todas) - (desplazamiento + i)} consultas sin hacer")
+            return
         if bitacora is not None:
+            # Sobre el TOTAL de consultas de la categoría, no sobre las de
+            # este trozo: con el troceado, `consultas` tiene una sola y el
+            # porcentaje saldría siempre 5 %.
+            n = desplazamiento + i
             bitacora.paso(
-                round(5 + 90 * i / max(len(consultas), 1)),
-                f"Consulta {i + 1} de {len(consultas)}: {consulta}")
+                round(5 + 90 * n / max(len(todas), 1)),
+                f"Consulta {n + 1} de {len(todas)}: {consulta}")
         for candidato in _buscar_y_procesar(
             consulta, vistos, tipo_producto=tipo_producto, relacionados_out=relacionados,
-            bitacora=bitacora,
+            bitacora=bitacora, sin_tiempo=sin_tiempo,
         ):
-            candidatos.append(candidato)
-            if len(candidatos) >= LIMITE_POR_TIPO:
+            cuantos += 1
+            yield candidato
+            if cuantos >= LIMITE_POR_TIPO:
                 break
 
-    candidatos.extend(_expandir_por_relacionados(relacionados, tipo_producto, vistos))
+    # Los relacionados son pistas GRATIS, pero cuestan peticiones: si ya no
+    # queda presupuesto se dejan para la próxima corrida en vez de arriesgar
+    # que Celery mate la tarea aquí, con todo lo anterior ya a salvo.
+    if sin_tiempo() or cuantos >= LIMITE_POR_TIPO or not con_relacionados:
+        return
     if bitacora is not None:
         bitacora.paso(97, "Revisando productos relacionados")
-    return candidatos
+    for candidato in _expandir_por_relacionados(relacionados, tipo_producto, vistos):
+        yield candidato
 
 
 def _texto_visible(html: str) -> str:
@@ -831,7 +964,8 @@ def _buscar_y_procesar(consulta: str, vistos: set[str],
                        max_resultados: int = 8, tipo_producto: str | None = None,
                        modelo_objetivo: str | None = None,
                        relacionados_out: list[str] | None = None,
-                       bitacora: "Bitacora | None" = None) -> list[dict]:
+                       bitacora: "Bitacora | None" = None,
+                       sin_tiempo=None) -> list[dict]:
     """Una consulta → candidatos listos (visita cada URL nueva, saca precio,
     ubicación y specs vía `_procesar_pagina`). Compartido por
     `buscar_candidatos` (categoría amplia) y `buscar_mas_tiendas` (una
@@ -842,7 +976,16 @@ def _buscar_y_procesar(consulta: str, vistos: set[str],
     (lo pasa `buscar_mas_tiendas`, que sí lo conoce de antemano). Sin él,
     se usa el modelo que se adivine del título del resultado — peor
     ancla, pero es lo único que hay cuando ni siquiera se sabe si el
-    producto existe en el catálogo (`buscar_candidatos`)."""
+    producto existe en el catálogo (`buscar_candidatos`).
+
+    `sin_tiempo`, si se pasa, es una función sin argumentos que dice si ya
+    se agotó el presupuesto de la corrida. Se consulta ANTES de abrir cada
+    página, que es donde de verdad se va el tiempo: hasta 8 resultados por
+    consulta a 12 s de espera cada uno (`cliente._TIMEOUT_S`) son 96 s en
+    una sola consulta. Sin esta comprobación, el presupuesto de
+    `buscar_candidatos` solo se miraba entre consultas y podía pasarse por
+    minutos — que es como la tarea acababa muerta por
+    `SoftTimeLimitExceeded` en vez de terminar sola con su resumen."""
     from app.scraping.motores import buscar_multi_motor
     from app.scraping.tiendas import EXCLUIDAS
 
@@ -892,6 +1035,13 @@ def _buscar_y_procesar(consulta: str, vistos: set[str],
 
     candidatos = []
     for url, titulo in por_abrir:
+        # El presupuesto se mira ANTES de abrir, no después: abrir es lo
+        # que cuesta. Lo ya encontrado se devuelve igual — quien llama lo
+        # guarda enseguida.
+        if sin_tiempo is not None and sin_tiempo():
+            if bitacora is not None:
+                bitacora.descarta("sin_tiempo")
+            break
         candidato = _procesar_pagina(
             url, titulo, consulta, tipo_producto=tipo_producto,
             modelo_objetivo=modelo_objetivo, relacionados_out=relacionados_out,

@@ -148,7 +148,7 @@ export function registrarIconoMecate(map, color, situacion, onIconoListo) {
         const lienzo = document.createElement('canvas');
         lienzo.width = LADO;
         lienzo.height = LADO;
-        const ctx = lienzo.getContext('2d');
+        const ctx = lienzo.getContext('2d', { willReadFrequently: true }); // se lee con getImageData
         const c = LADO / 2;
         ctx.beginPath();
         ctx.arc(c, c, c - 7, 0, Math.PI * 2);

@@ -501,6 +501,7 @@ class Parcela(db.Model):
             red_conduccion=self.red_conduccion,
             red_borrada_en=None,
             fila_bd=None,
+            parcela_id=self.id,
         )]
         for z in sorted(self.zonas_extra, key=lambda z: z.numero):
             zonas.append(ZonaVista(
@@ -509,8 +510,45 @@ class Parcela(db.Model):
                 red_conduccion=z.red_conduccion,
                 red_borrada_en=z.red_borrada_en,
                 fila_bd=z,
+                parcela_id=self.id,
             ))
         return zonas
+
+    def podar_sin_tuberia(self) -> None:
+        """Quita de cada red los mecates «sin tubería» que ya NO son de su
+        zona.
+
+        `sin_tuberia` es de la RED de una zona, pero los mecates cambian de
+        zona (reparto automático, ajuste a mano, borrar una zona). Sin podar,
+        la lista conservaba claves que ya eran de otra bomba: la pantalla
+        avisaba «2 mecates de la Zona 1 se quedaron sin tubería» de mecates
+        que la Zona 2 sí riega, y si alguno volvía a la 1 reaparecía sin
+        tubería sin que nadie lo hubiera pedido. Se llama en cada escritura
+        que mueve mecates de zona; `ZonaVista.celdas_sin_tuberia` filtra
+        además al leer, por si una escritura vieja quedó sin podar.
+        """
+        claves_por_zona: dict[int, set[str]] = {}
+        for clave, numero in db.session.query(
+                ParcelaCelda.clave_celda, ParcelaCelda.zona_numero
+        ).filter(ParcelaCelda.parcela_id == self.id):
+            claves_por_zona.setdefault(int(numero or 1), set()).add(clave)
+
+        def _podada(red, numero):
+            if not isinstance(red, dict) or not red.get("sin_tuberia"):
+                return None
+            validas = [c for c in red["sin_tuberia"]
+                       if c in claves_por_zona.get(numero, set())]
+            if len(validas) == len(red["sin_tuberia"]):
+                return None
+            return {**red, "sin_tuberia": validas}
+
+        nueva = _podada(self.red_conduccion, 1)
+        if nueva is not None:
+            self.red_conduccion = nueva
+        for z in self.zonas_extra:
+            nueva = _podada(z.red_conduccion, z.numero)
+            if nueva is not None:
+                z.red_conduccion = nueva
 
 
 class ZonaVista:
@@ -520,13 +558,23 @@ class ZonaVista:
     `ParcelaZona` para las demás, por si hace falta escribir en ella."""
 
     def __init__(self, *, numero, punto_equipo, orientacion_equipo_grados,
-                red_conduccion, red_borrada_en, fila_bd):
+                red_conduccion, red_borrada_en, fila_bd, parcela_id=None):
         self.numero = numero
         self.punto_equipo = punto_equipo
         self.orientacion_equipo_grados = orientacion_equipo_grados
         self.red_conduccion = red_conduccion
         self.red_borrada_en = red_borrada_en
         self.fila_bd = fila_bd
+        self.parcela_id = parcela_id
+
+    def _claves_propias(self) -> set[str] | None:
+        """Las `clave_celda` que hoy son de esta zona. `None` sin parcela
+        (una `ZonaVista` armada a mano en una prueba)."""
+        if self.parcela_id is None:
+            return None
+        return {c for (c,) in db.session.query(ParcelaCelda.clave_celda).filter(
+            ParcelaCelda.parcela_id == self.parcela_id,
+            ParcelaCelda.zona_numero == self.numero)}
 
     def punto_equipo_lnglat(self):
         if self.punto_equipo is None:
@@ -551,16 +599,25 @@ class ZonaVista:
         una propiedad de esta RED: el mismo mecate puede quedar fuera del
         alcance de un pozo y dentro del de otro.
         """
-        return set((self.red_conduccion or {}).get("sin_tuberia") or ())
+        marcadas = set((self.red_conduccion or {}).get("sin_tuberia") or ())
+        if not marcadas:
+            return marcadas
+        # Solo las que SIGUEN siendo de esta zona: un mecate que pasó a otra
+        # bomba ya no es "sin tubería" de esta. Ver `Parcela.podar_sin_tuberia`.
+        propias = self._claves_propias()
+        return marcadas if propias is None else marcadas & propias
 
     def to_dict(self) -> dict:
+        red = self.red_conduccion
+        if isinstance(red, dict) and red.get("sin_tuberia"):
+            red = {**red, "sin_tuberia": sorted(self.celdas_sin_tuberia())}
         return {
             "numero": self.numero,
             "punto_equipo": self.punto_equipo_lnglat(),
             "orientacion_equipo_grados": (
                 float(self.orientacion_equipo_grados)
                 if self.orientacion_equipo_grados is not None else None),
-            "red_conduccion": self.red_conduccion,
+            "red_conduccion": red,
             "red_borrada": self.red_borrada_en is not None,
         }
 

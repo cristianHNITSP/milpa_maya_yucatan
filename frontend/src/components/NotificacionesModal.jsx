@@ -15,7 +15,7 @@ import {
 } from '@ionic/react';
 import {
     notificationsOffOutline, chevronForwardOutline,
-    downloadOutline, leafOutline,
+    downloadOutline, leafOutline, cloudDownloadOutline,
 } from 'ionicons/icons';
 import { esModoIOS } from '../utils/platform';
 import RefreshButton from './ui/RefreshButton';
@@ -23,9 +23,12 @@ import { conTiempoMinimo } from '../utils/tiempoMinimo';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
 import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
 import { useAvisosReportes } from '../hooks/useAvisosReportes';
+import { useAvisosDescargas } from '../hooks/useAvisosDescargas';
+import { useAvisosBusquedas } from '../hooks/useAvisosBusquedas';
 import { pedirRegistro } from '../utils/accesoInicial';
 import { descargarReporte } from '../utils/reportes';
 import AvisoDocumento from './AvisoDocumento';
+import AvisoBusqueda from './AvisoBusqueda';
 import MarcaSimdes from './MarcaSimdes';
 import { cuando, peso } from '../utils/formatoAviso';
 
@@ -81,6 +84,11 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
     const { pasos, cargando } = usePrimerosPasos();
     const { reportes, cargarLista, marcarLeidos } = useAvisosReportes();
     const { proyectos, refrescar: refrescarProyectos, marcarVistos } = useAvisosProyectos();
+    const { desactualizados, enCurso: descargasEnCurso, actualizar: actualizarDescarga } = useAvisosDescargas();
+    // Las búsquedas del bot (Catálogo/Candidatos) que siguen corriendo
+    // o acaban de terminar. Van aquí porque tardan minutos y el
+    // usuario se va de la sección — ver hooks/useAvisosBusquedas.js.
+    const busquedas = useAvisosBusquedas();
     // Botón "Actualizar" del header (ver más abajo). Aparte de `cargando`
     // (que solo cubre la primera carga de "Primeros pasos"): un refresco
     // manual necesita su propia señal para que el botón gire mientras
@@ -178,7 +186,39 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
     // excepción: ese campo sí se congela, por la razón de arriba.
     const proyectosVisibles = (idsProyectos ?? [])
         .map((id) => cacheProyectos[id])
-        .filter(Boolean);
+        .filter(Boolean)
+        // ── El documento sale de la lista de REPORTES, no de la caché ────
+        //
+        // Reportado con captura: "la notificación de documento generado se
+        // queda congelada, no avanza del 0 %, pero un poco más abajo el
+        // documento ya está generado".
+        //
+        // Y ahí estaba la pista: la sección de abajo es `useAvisosReportes`,
+        // que sigue el documento en vivo (`REPORTE_PROGRESO` lo parchea,
+        // `REPORTE_LISTO` recarga la lista). La de arriba se servía de
+        // `cacheProyectos`, que se alimenta de `useAvisosProyectos` — y ese
+        // arreglo deja de contener el proyecto en cuanto `marcarVistos` lo
+        // marca (~1.2 s después de abrir el panel, ver el efecto de abajo).
+        // A partir de ese instante ningún evento vuelve a tocar su fila: ni
+        // el progreso, que la busca por `proyecto_id` y ya no está, ni el
+        // `refrescar()` del final, que pide "los SIN ver" y este ya se vio.
+        // La tarjeta se quedaba con la foto del momento en que se abrió el
+        // panel — el 0 % — para siempre. Eso es "no le da tiempo de
+        // detectar correctamente y queda moribunda", literal.
+        //
+        // Los dos hooks miran el mismo documento, así que se toma el que
+        // está vivo: `Reporte.to_dict()` trae `proyecto_id` (ver
+        // backend/app/reportes/models.py), que es todo lo que hace falta
+        // para cruzarlos.
+        .map((p) => {
+            // El PRIMERO que coincida es el más reciente: `/api/reportes`
+            // ordena por `created_at` descendente (reportes/routes.py:202),
+            // que es el mismo criterio con el que `/proyectos/sin-ver` elige
+            // cuál enseñar. Si esa ordenación cambiara, aquí habría que
+            // elegir a mano.
+            const vivo = reportes.find((r) => r.proyecto_id === p.proyecto_id);
+            return vivo && vivo !== p.documento ? { ...p, documento: vivo } : p;
+        });
     const reportesVisibles = (idsReportes ?? [])
         .map((id) => {
             const r = reportes.find((x) => x.id === id);
@@ -356,6 +396,35 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                     </div>
                 ) : (
                 <>
+                {/* ── El trabajo EN CURSO va primero ──────────────────────
+                    Estaba entre "Reportes" y "Sin conexión", y con cuatro
+                    documentos en la bandeja quedaba fuera de pantalla: hay
+                    que bajar a buscarlo justo cuando se abre el panel PARA
+                    saber si la búsqueda sigue. Lo que está pasando ahora
+                    manda sobre lo que ya pasó. */}
+                {(busquedas.vivas.length > 0 || busquedas.terminadas.length > 0) && (
+                    <>
+                        <p className="avisos__etiqueta">Búsquedas del bot</p>
+                        <div className="avisos__lista lq-stagger">
+                            {/* La tarjeta es compartida con /notificaciones:
+                                ver components/AvisoBusqueda.jsx. */}
+                            {[...busquedas.vivas, ...busquedas.terminadas].map((b) => (
+                                <AvisoBusqueda
+                                    key={b.clave}
+                                    b={b}
+                                    onIrA={(bus) => {
+                                        const ruta = busquedas.irA(bus);
+                                        onDidDismiss?.();
+                                        router.push(ruta, 'forward');
+                                    }}
+                                    onQuitar={busquedas.descartar}
+                                />
+                            ))}
+                        </div>
+                    </>
+                )}
+
+
                 {proyectosVisibles.length > 0 && (
                     <>
                         <p className="avisos__etiqueta">Parcelas</p>
@@ -364,6 +433,26 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                 const doc = p.documento;
                                 const listo = doc?.estado === 'listo';
                                 const fallo = doc?.estado === 'error';
+                                // ── SIN documento no es "generándose" ────
+                                //
+                                // Guardar dejó de encolar el PDF a propósito
+                                // (`generar_reportes` vacío en
+                                // components/MecateDetalleModal.jsx: "son dos
+                                // cosas distintas y el usuario decide cuándo
+                                // quiere el papel"), así que un proyecto
+                                // recién dimensionado normalmente NO tiene
+                                // fila de reporte — comprobado en la base
+                                // para el proyecto de la captura: su
+                                // `reporte_id` es NULL.
+                                //
+                                // Esta tarjeta seguía tratando "no hay
+                                // documento" igual que "se está generando": el
+                                // `!listo && !fallo` de abajo pintaba
+                                // "Generando el documento… 0 %" con la barra
+                                // a cero, y ahí se quedaba, porque no había
+                                // ninguna tarea que fuera a moverla nunca.
+                                const sinPedir = !doc;
+                                const generando = Boolean(doc) && !listo && !fallo;
                                 return (
                                     <article
                                         key={p.proyecto_id}
@@ -395,7 +484,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
 
                                         {/* Qué está haciendo, no solo que está
                                             haciendo algo, y por dónde va. */}
-                                        {!listo && !fallo && (
+                                        {generando && (
                                             <>
                                                 <p className="aviso__cuerpo">
                                                     {doc?.paso ? `${doc.paso}…` : 'Generando el documento…'}
@@ -408,6 +497,12 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                                     value={Math.min(1, (doc?.progreso ?? 0) / 100)}
                                                 />
                                             </>
+                                        )}
+                                        {sinPedir && (
+                                            <p className="aviso__cuerpo">
+                                                El documento no se pide solo: cuando lo
+                                                quieras, se genera desde la parcela.
+                                            </p>
                                         )}
                                         {fallo && (
                                             <p className="aviso__cuerpo">
@@ -484,6 +579,60 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                     </>
                 )}
 
+                {/* Descargas sin conexión que el servidor ya regeneró (ver
+                    comprobarActualizaciones en utils/relieveOffline.js). No se
+                    marcan como vistas: dejan de salir al actualizarse. */}
+                {desactualizados.length > 0 && (
+                    <>
+                        <p className="avisos__etiqueta">Sin conexión</p>
+                        <div className="avisos__lista lq-stagger">
+                            {desactualizados.map((d) => {
+                                const progreso = descargasEnCurso.get(d.id);
+                                const actualizando = progreso !== undefined;
+                                return (
+                                    <article key={d.id} className="aviso aviso--doc">
+                                        <div className="aviso__cabecera">
+                                            <span className="aviso__ic">
+                                                <IonIcon icon={cloudDownloadOutline} aria-hidden="true" />
+                                            </span>
+                                            <span className="aviso__app">
+                                                <MarcaSimdes /><span className="aviso__categoria">Descargas</span>
+                                            </span>
+                                            <span className="aviso__nuevo">Nuevo</span>
+                                        </div>
+                                        <p className="aviso__titulo">Hay una versión nueva de {d.nombre}</p>
+                                        <p className="aviso__cuerpo">
+                                            {actualizando
+                                                ? 'Descargando la versión nueva…'
+                                                : 'Lo que tienes guardado sigue funcionando; vuelve a descargarlo para tener los datos al día.'}
+                                            {actualizando && <span className="aviso__pct">{Math.round(progreso * 100)} %</span>}
+                                        </p>
+                                        {actualizando && (
+                                            <IonProgressBar className="aviso__barra" value={progreso} />
+                                        )}
+                                        {cuando(d.detectadoEn) && !actualizando && (
+                                            <p className="aviso__meta">Detectada {cuando(d.detectadoEn).toLowerCase()}</p>
+                                        )}
+                                        {!actualizando && (
+                                            <div className="aviso__acciones">
+                                                <IonButton
+                                                    className="aviso__accion"
+                                                    size="small"
+                                                    fill="solid"
+                                                    onClick={() => actualizarDescarga(d)}
+                                                >
+                                                    <IonIcon slot="start" icon={downloadOutline} />
+                                                    Actualizar
+                                                </IonButton>
+                                            </div>
+                                        )}
+                                    </article>
+                                );
+                            })}
+                        </div>
+                    </>
+                )}
+
                 {pasos.length > 0 ? (
                     <>
                         <p className="avisos__etiqueta">Primeros pasos</p>
@@ -493,7 +642,9 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                             ))}
                         </div>
                     </>
-                ) : (reportesVisibles.length > 0 || proyectosVisibles.length > 0) ? null : (
+                ) : (reportesVisibles.length > 0 || proyectosVisibles.length > 0
+                      || desactualizados.length > 0
+                      || busquedas.vivas.length > 0 || busquedas.terminadas.length > 0) ? null : (
                     // Estado real: no hay avisos pendientes. Se dice con todas las
                     // letras — inventar avisos aquí se leería como recibidos.
                     <div className="avisos__vacio">

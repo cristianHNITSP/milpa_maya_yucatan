@@ -1,19 +1,12 @@
 // Superficie de copa: UNA sola fuente de verdad para la forma de la
-// vegetación, compartida por los dos consumidores que necesitan la MISMA
-// superficie píxel a píxel:
-//
-//   · utils/relieveVegetacion.js — la suma al DEM para que MapLibre la
-//     convierta en geometría 3D real (el bulto que se ve).
-//   · utils/dosel.js — la ilumina para pintar el color de cada cara (la
-//     sombra propia que hace que ese bulto se lea como copa y no como
-//     manchón gris).
-//
-// Tienen que salir de la MISMA función o la sombra pintada no coincidiría
-// con las facetas de la geometría, y el efecto se rompe: verías luces y
-// sombras "pegadas" en lugares que no corresponden al relieve real.
-import { PMTiles, FileSource } from 'pmtiles';
+// vegetación. La usan, dentro de los workers de árboles, el muestreo de
+// árboles 3D y el tinte de la capa de dosel (utils/tintesRaster.js), que
+// ilumina cada faceta para que la copa se lea como volumen.
+import { PMTiles } from 'pmtiles';
+import { FuenteLocalContada } from './fuenteLocalContada';
+import { pixelesDeImagen } from './pixelesImagen';
 import { doselUrl } from './relieveConfig';
-import { perf } from './perfLog';
+import { perf, perfEvento, anotarBytes, medirCache } from './perfLog';
 import { TOPE_CACHE_DOSEL } from './capacidadDispositivo';
 
 // ── Tope de tiempo por tesela ────────────────────────────────────────────
@@ -80,7 +73,7 @@ const fuentesLocales = new Map(); // clave -> { pm, cabecera: Promise }
 
 export function usarDoselLocal(clave, archivo) {
     if (!archivo) { fuentesLocales.delete(clave); return; }
-    const pm = new PMTiles(new FileSource(archivo));
+    const pm = new PMTiles(new FuenteLocalContada(archivo));
     fuentesLocales.set(clave, { pm, cabecera: pm.getHeader().catch(() => null) });
 }
 
@@ -268,13 +261,6 @@ function tileAncestro(z, x, y, zAncestro) {
     };
 }
 
-async function decodificarPng(buffer) {
-    const bitmap = await createImageBitmap(new Blob([buffer]));
-    const lienzo = new OffscreenCanvas(bitmap.width, bitmap.height);
-    const ctx = lienzo.getContext('2d');
-    ctx.drawImage(bitmap, 0, 0);
-    return ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-}
 
 // Metros que mide un pixel del tile en el suelo — hace falta para calcular
 // pendientes reales (una diferencia de 3m de altura entre píxeles significa
@@ -321,7 +307,7 @@ export function superficieDosel(z, x, y, tamSalida = 256) {
         if (r === null) cacheSuperficie.delete(claveCache);
         return r;
     });
-    cacheSuperficie.set(claveCache, promesa);
+    cacheSuperficie.set(claveCache, anotarBytes(promesa));
     // Cada entrada son 256×256 floats (262 KB), y esta caché existe UNA VEZ
     // POR WORKER: el tope sale del presupuesto de RAM repartido entre workers
     // (capacidadDispositivo.js). Con el tope viejo de 300 por worker eran
@@ -348,7 +334,7 @@ async function _superficieDoselSinCache(z, x, y, tamSalida) {
     const tile = await teselaDosel(anc.z, anc.x, anc.y);
     if (!tile || tile === TIEMPO_AGOTADO) return null;
     const tPM = performance.now();
-    const img = await decodificarPng(tile.data);
+    const img = await pixelesDeImagen(tile.data);
     const tDecode = performance.now();
 
     const ancho = tamSalida, alto = tamSalida;
@@ -404,8 +390,8 @@ async function _superficieDoselSinCache(z, x, y, tamSalida) {
 
     // Traza (perfLog). Este módulo corre en DOS sitios a la vez desde que
     // workers/arbolesChunkWorker.js empezó a importarlo (ver el comentario
-    // grande al principio de ese archivo): el hilo principal (dosel.js/
-    // relieveVegetacion.js, para el color y el relieve del terreno) Y cada
+    // grande al principio de ese archivo): el hilo principal (la consulta
+    // puntual de dosel.js) Y cada
     // worker del pool de árboles — cada uno con su PROPIA caché, así que la
     // MISMA tesela puede procesarse dos veces, una en cada sitio. Sin
     // etiquetar de qué hilo viene, este log por sí solo no lo deja ver — y
@@ -453,9 +439,10 @@ function ancestroCrudo(za, xa, ya) {
         return vivo;
     }
     const promesa = (async () => {
+        perfEvento('dosel', null, { 'teselas decodificadas': true });
         const tile = await teselaDosel(za, xa, ya);
         if (!tile || tile === TIEMPO_AGOTADO) return null;
-        const img = await decodificarPng(tile.data);
+        const img = await pixelesDeImagen(tile.data);
         const alturas = new Float32Array(img.width * img.height);
         const d = img.data;
         for (let i = 0, k = 0; k < alturas.length; i += 4, k++) {
@@ -464,10 +451,15 @@ function ancestroCrudo(za, xa, ya) {
         }
         return { alturas, ancho: img.width, alto: img.height };
     })().catch(() => null);
-    ancestrosCrudos.set(clave, promesa);
+    ancestrosCrudos.set(clave, anotarBytes(promesa));
     if (ancestrosCrudos.size > TOPE_ANCESTROS_CRUDOS) ancestrosCrudos.delete(ancestrosCrudos.keys().next().value);
     return promesa;
 }
+
+/** Lo que retienen las cachés de dosel de ESTE worker, para `[perf][almacén]`. */
+export const memoriaDosel = () => (
+    `dosel superficies ${medirCache(cacheSuperficie, TOPE_CACHE_DOSEL)}, dosel crudo ${medirCache(ancestrosCrudos, TOPE_ANCESTROS_CRUDOS)}`
+);
 
 /** Alturas reales de copa (m) de la tesela `z/x,y` a `tam`×`tam`, fila 0 =
  *  norte, o null fuera de cobertura. Sin realce ni ruido. */

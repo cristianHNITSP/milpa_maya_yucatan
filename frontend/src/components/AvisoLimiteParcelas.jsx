@@ -44,6 +44,11 @@ function marcarVisto(idUsuario) {
 // dentro de un efecto que corre al montar, y `leerVistos` decide si hace
 // falta. Cerrarlo (el usuario ya lo leyó) lo apaga para siempre para ESE
 // usuario; el botón sigue ahí por si quiere volver a abrirlo a mano.
+// Para quién ya se abrió en esta carga de la app. El efecto de montaje corre
+// dos veces en desarrollo (modo estricto de React) y la alerta salía
+// DOS veces seguidas al entrar a Mis Parcelas.
+let abiertoPara = null;
+
 const AvisoLimiteParcelas = () => {
     const { perfil } = useAuth();
     const idUsuario = perfil?.id ?? null;
@@ -51,19 +56,34 @@ const AvisoLimiteParcelas = () => {
 
     const abrir = () => {
         presentAlert({
-            header: 'Límite de parcelas',
-            message: `Puedes tener hasta ${MAX_PROYECTOS_POR_USUARIO} parcelas o ` +
-                'proyectos dimensionados en el piloto. Los espacios sin tarjeta ' +
-                'de la lista son justo eso: lo que todavía te queda libre.',
-            buttons: [{
-                text: 'Entendido',
-                handler: () => marcarVisto(idUsuario),
-            }],
+            header: 'Límite del piloto',
+            // Decía "hasta 6 parcelas o proyectos dimensionados", que mezcla
+            // dos cosas: TRAZAR es libre y lo que se acota es DIMENSIONAR
+            // (es lo que consume cálculo, documento y revisión — ver
+            // `_tope_de_proyectos` en backend/app/calculos/routes.py). Con
+            // la frase anterior, alguien con 6 parcelas y 2 calculadas
+            // creía estar al tope cuando le quedaban 4 sitios.
+            //
+            // Y lo de la papelera se dice, porque es la duda que salió:
+            // "las que están en papelera esas no cuentan como límite".
+            message: `Puedes tener hasta ${MAX_PROYECTOS_POR_USUARIO} parcelas `
+                + 'DIMENSIONADAS en el piloto. Trazar terrenos es libre: lo que '
+                + 'ocupa sitio es el cálculo guardado. Los espacios sin tarjeta '
+                + 'de la lista son los que te quedan. Lo que está en la papelera '
+                + 'no ocupa sitio — recupéralo y vuelve a contar.',
+            buttons: [{ text: 'Entendido' }],
+            // Al cerrarse de cualquier forma (botón, tocar fuera, Esc): antes
+            // solo contaba el botón, y cerrarla tocando fuera la volvía a
+            // abrir en cada carga.
+            onDidDismiss: () => marcarVisto(idUsuario),
         });
     };
 
     useEffect(() => {
-        if (idUsuario != null && !leerVistos()[idUsuario]) abrir();
+        if (idUsuario != null && !leerVistos()[idUsuario] && abiertoPara !== idUsuario) {
+            abiertoPara = idUsuario;
+            abrir();
+        }
         // Solo al cambiar de usuario: `abrir` es estable en los renders que
         // importan (no depende de nada que cambie sin `idUsuario`), y
         // metiéndola en las deps se volvería a disparar en cada

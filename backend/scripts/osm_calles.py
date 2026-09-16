@@ -54,10 +54,12 @@ cuando.
 import argparse
 import json
 import math
+import shutil
 import subprocess
 import sys
 import urllib.request
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 DATA_DIR = Path(__file__).parent / "data"
 
@@ -129,21 +131,34 @@ CAPAS = {
     # clases que de verdad se ven en un basemap a los zooms que usa
     # MapView.jsx (10-15), coherente con lo que trae un estilo tipo
     # OpenMapTiles/OpenFreeMap para carreteras y calles urbanas.
+    # La lista de clases la repite puentes3d.py::CLASES_CALLE (por dónde puede
+    # ir una rampa): si cambia aquí, cambia allá.
     "calles": f"""
         [out:json][timeout:180];
         way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
         out geom;
     """,
-    # Losa de PUENTE en 3D de verdad — no la línea con filo/orden-de-dibujo
-    # que ya dibuja 'calles' (MapView.jsx::esPuente/ORDEN_NIVEL, que solo
-    # simula "pasa por arriba" con el orden de pintado). Pedido explícito:
-    # "yo quiero ver literalmente el puente 3D... su edificación". Mismo
-    # filtro de clase de vía que 'calles' (así el ancho coincide en el
-    # empalme), acotado a `bridge` presente y distinto de "no".
+    # Puentes como ESTRUCTURA 3D (puentes3d.py): cada puente vial, peatonal,
+    # ferroviario y andador, más lo que hace falta para deducir su forma —
+    # las vías con las que empalma (rampas), las que pasan por debajo
+    # (gálibo y dónde NO poner pilas) y los muelles largos. `out body geom`
+    # y no `out geom`: el encadenado y las rampas necesitan los ids de nodo.
     "puentes3d": f"""
-        [out:json][timeout:180];
-        way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"]["bridge"]["bridge"!="no"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
-        out geom;
+        [out:json][timeout:240];
+        (
+          way["highway"]["bridge"]["bridge"!="no"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+          way["railway"~"^(rail|light_rail)$"]["bridge"]["bridge"!="no"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+        )->.p;
+        .p out body geom;
+        node(w.p)->.n;
+        (way(bn.n)["highway"]; way(bn.n)["railway"~"^(rail|light_rail)$"];)->.v;
+        (.v; - .p;)->.v2;
+        .v2 out body geom;
+        (way(around.p:40)["highway"]["bridge"!~"."]; way(around.p:40)["railway"~"^(rail|light_rail)$"]["bridge"!~"."];)->.d;
+        (.d; - .v2;)->.d2;
+        .d2 out body geom;
+        way["man_made"="pier"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+        out body geom;
     """,
     # `relation[...]` además de `way[...]`, y no es un detalle: en OSM los
     # humedales y lagunas GRANDES casi siempre se mapean como multipolígono
@@ -768,116 +783,31 @@ def normalizar_historicos_a_poligono(geojson: dict) -> None:
         f["geometry"] = _octagono(lon, lat, radio)
 
 
-# ── Losa de puente: línea -> polígono con ancho real, vía OGR/OSR ──────────
-#
-# Un `fill-extrusion` (lo que usa 'ciudad3d-edificios', y ahora también
-# 'ciudad3d-puentes-volumen' más abajo) exige POLÍGONO — la carretera llega
-# como LineString. Ensanchar una línea "a mano" (offsets perpendiculares por
-# segmento) se rompe en curvas y esquinas sin un cuidado real de uniones —
-# se usa el `Buffer()` de OGR/GEOS en su lugar, que ya resuelve eso bien.
-#
-# Y el buffer se hace en METROS de verdad, no en grados: 1° de longitud no
-# mide lo mismo que 1° de latitud (ni lo mismo en Yucatán que en el
-# ecuador), así que se reproyecta a UTM 16N (EPSG:32616, la zona de
-# Yucatán) antes de aplicar el radio y se regresa a WGS84 (4326, lo que
-# espera GeoJSON) después. Con vías desviándose unos grados hacia zona 15N
-# en el extremo oeste del bbox, seguir en 16N para todo el estado no
-# introduce distorsión perceptible a esta escala (un buffer de unos pocos
-# metros) — no vale la pena manejar dos zonas para eso.
-#
-# Ancho real por clase de vía — LOS MISMOS METROS que ya usa MapView.jsx
-# (ver el comentario de `ANCHO_FILO` ahí: "a z16... 2.5 px son los 7 m de
-# una calle vecinal y 6 px los 14 m de una principal"), para que la losa
-# del puente mida lo mismo que la carretera con la que empalma.
-ANCHO_M_POR_VIA = {"motorway": 14, "trunk": 14, "primary": 14}
-ANCHO_M_RESPALDO = 7
+def consultar_overpass(query: str, intentos: int = 4) -> dict:
+    """Overpass es público y se satura: responde 429/504 aunque la consulta
+    esté bien (visto con la de puentes, que a la segunda salió en 70 s).
+    Se reintenta con espera creciente antes de rendirse."""
+    import time
+    import urllib.error
+    import urllib.parse
 
-# Altura de la losa: `layer` de OSM (1 o 2 en los puentes de Yucatán, ver
-# ORDEN_NIVEL en MapView.jsx) × 5 m de separación entre niveles, con una
-# losa de 1 m de espesor — visible, sin exagerar.
-ALTO_ENTRE_NIVELES_M = 5.0
-GROSOR_LOSA_M = 1.0
-
-
-def _transformador_a_utm():
-    from osgeo import osr
-
-    origen = osr.SpatialReference()
-    origen.ImportFromEPSG(4326)
-    destino = osr.SpatialReference()
-    destino.ImportFromEPSG(32616)  # UTM 16N — zona de Yucatán
-    # Sin esto, GDAL 3+ puede interpretar EPSG:4326 en orden lat,lon
-    # (orden "de autoridad") en vez de lon,lat (el de GeoJSON/OSM) — el
-    # mismo tipo de trampa que ya documenta la nota de COPY...TO GDAL en
-    # infraestructura_overture.py, aquí resuelta a mano en vez de con
-    # `geometry_always_xy` (eso es una opción de DuckDB, esto es OGR puro).
-    origen.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-    destino.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-    return osr.CoordinateTransformation(origen, destino), osr.CoordinateTransformation(destino, origen)
-
-
-def _losa_puente(coords: list, ancho_m: float, transformadores) -> dict | None:
-    """Un `way["highway"]["bridge"]` (lista de [lon, lat]) -> Polygon del
-    ancho real de la vía, en WGS84. `None` si la línea es degenerada (un
-    solo punto, o el buffer sale vacío)."""
-    from osgeo import ogr
-
-    a_utm, a_wgs84 = transformadores
-    linea = ogr.Geometry(ogr.wkbLineString)
-    for lon, lat in coords:
-        linea.AddPoint(lon, lat)
-    if linea.GetPointCount() < 2:
-        return None
-    linea.Transform(a_utm)
-    # `quadsecs=4`: suficiente redondeo en las puntas/curvas para que no se
-    # note como polígono, sin inflar el número de vértices — esto es una
-    # losa de carretera, no una geometría que necesite precisión de diseño.
-    poligono = linea.Buffer(ancho_m / 2, 4)
-    if poligono is None or poligono.IsEmpty():
-        return None
-    poligono.Transform(a_wgs84)
-    anillo = poligono.GetGeometryRef(0)
-    coords_out = [[anillo.GetX(i), anillo.GetY(i)] for i in range(anillo.GetPointCount())]
-    return {"type": "Polygon", "coordinates": [coords_out]}
-
-
-def construir_puentes3d(osm_json: dict) -> dict:
-    """Ways de `bridge` de Overpass -> FeatureCollection de losas (Polygon),
-    con `base`/`altura` ya resueltos en metros a partir de `layer`."""
-    transformadores = _transformador_a_utm()
-    features = []
-    for el in osm_json.get("elements", []):
-        if el["type"] != "way" or "geometry" not in el:
-            continue
-        tags = el.get("tags", {})
-        coords = [[p["lon"], p["lat"]] for p in el["geometry"]]
-        ancho = ANCHO_M_POR_VIA.get(tags.get("highway"), ANCHO_M_RESPALDO)
-        geometry = _losa_puente(coords, ancho, transformadores)
-        if geometry is None:
-            continue
+    for intento in range(intentos):
+        req = urllib.request.Request(
+            OVERPASS_URL,
+            # Codificada: la consulta de puentes lleva `+`, `&` en regex y
+            # espacios que un `data=...` crudo no garantiza.
+            data=urllib.parse.urlencode({"data": query}).encode(),
+            headers={"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"},
+        )
         try:
-            nivel = max(1, int(tags.get("layer", 1)))
-        except ValueError:
-            nivel = 1
-        base = nivel * ALTO_ENTRE_NIVELES_M
-        props = {
-            "highway": tags.get("highway"),
-            "name": tags.get("name", ""),
-            "base": base,
-            "altura": base + GROSOR_LOSA_M,
-        }
-        features.append({"type": "Feature", "properties": props, "geometry": geometry})
-    return {"type": "FeatureCollection", "features": features}
-
-
-def consultar_overpass(query: str) -> dict:
-    req = urllib.request.Request(
-        OVERPASS_URL,
-        data=f"data={query}".encode(),
-        headers={"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"},
-    )
-    with urllib.request.urlopen(req, timeout=200) as resp:
-        return json.loads(resp.read().decode())
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                return json.loads(resp.read().decode())
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 502, 503, 504) or intento == intentos - 1:
+                raise
+            espera = 30 * (intento + 1)
+            print(f"  Overpass respondió {e.code}; reintento en {espera} s", file=sys.stderr)
+            time.sleep(espera)
 
 
 def _anillos_de_relacion(el: dict) -> list[list[list[list[float]]]] | None:
@@ -988,15 +918,54 @@ def overpass_a_geojson(osm_json: dict, tipo_geom: str, capa: str) -> dict:
     return {"type": "FeatureCollection", "features": features}
 
 
+# Zoom desde el que entra cada grupo de rasgos, por capa. Sin esto cada tesela
+# de z10-z11 llevaba TODAS las calles de su área (17 194 rasgos y 512 KB en la
+# de Mérida, 75 % residenciales de medio píxel de ancho) y MapLibre las
+# decodificaba al alejar la cámara. Mismo criterio que OpenMapTiles: las vías
+# que unen poblados desde el primer zoom, las de manzana desde z12.
+# [(filtro OGR SQL, zoom mínimo)] — lo que no casa con ninguno entra en zoom_min.
+ZOOM_POR_GRUPO = {
+    "calles": [("highway IN ('residential', 'living_street')", 12)],
+    # Negocios del DENUE (scripts/denue_pmtiles.py): 146 mil puntos. De lejos
+    # MapLibre solo alcanza a colocar unos pocos iconos sin encimarlos, así que
+    # decodificar todos era trabajo tirado. `muestra` (0-15) sale de un hash del
+    # id de INEGI: estable entre recargas del DENUE, así que un negocio visible
+    # a z12 lo sigue siendo al acercarse y no "salta".
+    "negocios": [("muestra = 0", 12), ("muestra BETWEEN 1 AND 3", 13), ("muestra >= 4", 14)],
+}
+
+
+def _vrt_por_grupos(geojson_path: Path, capa: str, zoom_min: int) -> tuple[Path, dict]:
+    """VRT con una capa por grupo de zoom y su CONF de GDAL: todas acaban en
+    la MISMA capa MVT (`target_name`), cada una desde su zoom."""
+    grupos = ZOOM_POR_GRUPO[capa]
+    capas, conf = [], {}
+    resto = " AND ".join(f"NOT ({f})" for f, _ in grupos)
+    for i, (filtro, z) in enumerate(grupos + [(resto, zoom_min)]):
+        nombre = f"{capa}_{i}"
+        capas.append(
+            f'  <OGRVRTLayer name="{nombre}"><SrcDataSource relativeToVRT="1">{geojson_path.name}</SrcDataSource>'
+            f'<SrcSQL dialect="OGRSQL">{escape(f"SELECT * FROM {geojson_path.stem} WHERE {filtro}")}</SrcSQL></OGRVRTLayer>'
+        )
+        conf[nombre] = {"target_name": capa, "minzoom": z}
+    vrt = geojson_path.with_suffix(".vrt")
+    vrt.write_text("<OGRVRTDataSource>\n" + "\n".join(capas) + "\n</OGRVRTDataSource>\n")
+    return vrt, conf
+
+
 def a_mbtiles(geojson_path: Path, capa: str, zoom_min: int, zoom_max: int) -> Path:
     salida = geojson_path.with_suffix(".mbtiles")
     salida.unlink(missing_ok=True)
+    fuente, extra = str(geojson_path), []
+    if capa in ZOOM_POR_GRUPO:
+        vrt, conf = _vrt_por_grupos(geojson_path, capa, zoom_min)
+        fuente, extra = str(vrt), ["-dsco", f"CONF={json.dumps(conf)}"]
     subprocess.run(
         [
-            "ogr2ogr", "-f", "MBTILES", str(salida), str(geojson_path),
+            "ogr2ogr", "-f", "MBTILES", str(salida), fuente, *extra,
             "-dsco", f"MINZOOM={zoom_min}", "-dsco", f"MAXZOOM={zoom_max}",
             "-dsco", f"NAME={capa}", "-dsco", f"DESCRIPTION=Yucatan {capa}",
-            "-nln", capa,
+            *([] if extra else ["-nln", capa]),
             # Mismo motivo que overture_edificios.py::a_mbtiles: miles de
             # escrituras SQLite pequeñas de golpe, archivo derivado y
             # reproducible.
@@ -1031,7 +1000,7 @@ def main():
 
     # "puentes3d" no aparece aquí (como tampoco "oceano"): su GeoJSON no sale
     # de `overpass_a_geojson`, tiene su propio armado — ver
-    # `construir_puentes3d` y la rama `elif nombre == "puentes3d"` de abajo.
+    # `puentes3d.construir` y la rama `elif nombre == "puentes3d"` de abajo.
     # "historicos" no aparece aquí (como tampoco "oceano"/"puentes3d"): su
     # GeoJSON tiene su propio armado — ver construir_historicos y la rama
     # `elif nombre == "historicos"` de abajo.
@@ -1042,13 +1011,24 @@ def main():
 
     # El océano se procesa como una capa más, pero con su propia consulta
     # (QUERY_COSTA, recuadro OCEANO_BBOX) y su propio armado geométrico.
-    todas = {**CAPAS, "oceano": QUERY_COSTA}
+    # Puentes al final: su clasificación lee el agua y el océano ya generados.
+    todas = {**{k: v for k, v in CAPAS.items() if k != "puentes3d"}, "oceano": QUERY_COSTA, "puentes3d": CAPAS["puentes3d"]}
     capas = {args.solo_capa: todas[args.solo_capa]} if args.solo_capa else todas
     pmtiles_por_capa = []
 
     for nombre, query in capas.items():
         geojson_path = tmp_dir / f"{nombre}.geojson"
-        if not args.skip_query:
+        crudo_puentes = tmp_dir / "puentes3d_osm.json"
+        if args.skip_query and nombre == "puentes3d" and crudo_puentes.exists():
+            # Los puentes se rearman desde la respuesta cruda guardada: su
+            # armado (puentes3d.py) cambia más que el dato de OSM, y Overpass
+            # tarda minutos o responde 504.
+            from puentes3d import construir
+            leer = lambda n: json.loads((tmp_dir / f"{n}.geojson").read_text()) if (tmp_dir / f"{n}.geojson").exists() else None  # noqa: E731
+            geojson = construir(json.loads(crudo_puentes.read_text()), leer("agua"), leer("oceano"))
+            geojson_path.write_text(json.dumps(geojson))
+            print(f"  {len(geojson['features'])} puentes rearmados desde {crudo_puentes}")
+        elif not args.skip_query:
             print(f"Consultando Overpass: {nombre}...")
             osm_json = consultar_overpass(query)
             if nombre == "oceano":
@@ -1059,9 +1039,13 @@ def main():
                 oceano = _construir_oceano(osm_json.get("elements", []))
                 geojson = {"type": "FeatureCollection", "features": oceano}
             elif nombre == "puentes3d":
-                # Losa de verdad (Polygon con ancho real), no el LineString
-                # crudo de Overpass — ver construir_puentes3d.
-                geojson = construir_puentes3d(osm_json)
+                # Eje 3D con rasante, pilas y rampas — ver puentes3d.py. Usa
+                # el agua y el océano ya descargados (por eso esta capa se
+                # procesa al final) para saber qué puentes van sobre agua.
+                crudo_puentes.write_text(json.dumps(osm_json))
+                from puentes3d import construir
+                leer = lambda n: json.loads((tmp_dir / f"{n}.geojson").read_text()) if (tmp_dir / f"{n}.geojson").exists() else None  # noqa: E731
+                geojson = construir(osm_json, leer("agua"), leer("oceano"))
             elif nombre == "historicos":
                 # node/way/relation, cada uno con su geometría real — ver
                 # construir_historicos.
@@ -1091,6 +1075,12 @@ def main():
         # un zoom-min más bajo, se respeta; lo que no se permite es que el
         # default lo suba y deje la capa sin los zooms lejanos.
         zoom_min = min(args.zoom_min, ZOOM_MIN_POR_CAPA.get(nombre, args.zoom_min))
+        if nombre == "puentes3d":
+            # Al revés que agua/océano: cada puente lleva su eje 3D entero en
+            # una propiedad, repetida en cada tesela que toca. El frontend lo
+            # dibuja desde z14 (debajo, la calle plana de 'calles'), así que
+            # z10-12 solo engordaban el archivo (1.5 MB → ver el log).
+            zoom_min = max(zoom_min, 13)
         mbtiles_path = a_mbtiles(geojson_path, nombre, zoom_min, zoom_max)
         print(f"  MBTiles: {mbtiles_path} (z{zoom_min}-{zoom_max})")
 
@@ -1107,7 +1097,12 @@ def main():
     for pmtiles_capa in pmtiles_por_capa:
         nombre = pmtiles_capa.stem
         destino = salida_dir / f"{args.clave}_{nombre}.pmtiles"
-        destino.write_bytes(pmtiles_capa.read_bytes())
+        # Copia junto al destino y rename atómico: `write_bytes` truncaba el
+        # archivo que el servidor está sirviendo, y una petición a media
+        # escritura se llevaba medio PMTiles.
+        temporal = destino.with_name(destino.name + ".tmp")
+        shutil.copyfile(pmtiles_capa, temporal)
+        temporal.replace(destino)
         print(f"PMTiles listo: {destino}")
 
 

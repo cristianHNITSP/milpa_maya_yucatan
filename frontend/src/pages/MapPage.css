@@ -1,139 +1,3 @@
-/* IonLoading no expone ::part() para su layout interno (revisado en su
-   código fuente: @ionic/core/dist/esm/ion-loading.entry.js no declara
-   `part=` en ningún nodo) — no hay forma de reordenar spinner/texto desde
-   afuera. Overlay propio en su lugar: mismo look (tarjeta flotante
-   centrada), pero con control total del orden (spinner arriba, texto +
-   porcentaje abajo, todo apilado y centrado). */
-.map-loading-overlay {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    /* CENTRADA. Estuvo arriba un tiempo con el argumento de que en el centro
-       tapaba la zona del mapa que se está mirando; pero ahora hay velo sobre
-       todo el mapa (más abajo), así que "no tapar" ya no se sostiene como
-       criterio: el mapa está atenuado entero. Centrada es donde el ojo busca un
-       aviso de carga. */
-    align-items: center;
-    justify-content: center;
-    /* POR ENCIMA DE TODO lo del mapa. Estaba en 10, y los chips de coordenadas
-       y el botón "Marcar parcela" viven en 1000, así que se dibujaban ENCIMA de
-       la tarjeta de carga (reportado con captura: los controles de capas y
-       relieve pisando su borde derecho). Mientras el terreno carga, este aviso
-       es lo más importante en pantalla y nada debe taparlo. */
-    z-index: 1500;
-    pointer-events: none;
-}
-
-/* Velo sobre TODO el mapa, no solo una franja arriba.
-   Antes era un degradado en el borde superior y no se leía como un estado: se
-   veía un sombreado raro en una esquina. Un velo completo dice "esto está
-   ocupado" de un vistazo.
-
-   Opacidad 0.38: con 0.18 el velo era tan sutil que no se leía como un estado
-   —había que fijarse para notarlo— y la tarjeta parecía flotar sin motivo.
-   Este nivel sí dice "esto está ocupado" de un vistazo.
-
-   No sube más porque el propio mensaje dice "ya puedes ver el mapa": el mapa
-   tiene que seguir reconociéndose debajo, no quedar tapado. Ese es el techo. */
-/* SIN velo oscuro sobre el mapa.
- *
- * Lo había, y contradecía al propio texto de la tarjeta: "ya puedes ver el
- * mapa". No se podía — quedaba detrás de una cortina al 38 % mientras
- * terminaba de cargar el terreno, que es lo que más tarda. Con el relieve
- * lento se convertía en minutos de pantalla apagada delante de un mapa que
- * ya estaba dibujado y con el que ya se podía trabajar.
- *
- * La tarjeta sola basta para decir que algo sigue en marcha. Lo que impide
- * tocar el mapa antes de tiempo es `bloqueado`, no una cortina. */
-.map-loading-overlay {
-    pointer-events: none;
-}
-
-.map-loading-card {
-    position: relative; /* por encima del velo de arriba */
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 1.25rem 1.5rem;
-    border-radius: var(--radius-lg);
-    background: var(--surface-solid);
-    box-shadow: var(--shadow-md);
-    text-align: center;
-}
-
-.map-loading-card ion-spinner {
-    width: 2rem;
-    height: 2rem;
-    color: var(--ion-color-primary);
-}
-
-.map-loading-card__texto {
-    font-weight: 600;
-    color: var(--text-strong);
-}
-
-/* Los dos datos (porcentaje y MB) se separan con ESPACIO, no con un carácter
-   decorativo — §3 los prohíbe. */
-.map-loading-card__progreso {
-    display: flex;
-    gap: 0.75rem;
-    font-size: 0.85rem;
-    color: var(--text-muted);
-    font-variant-numeric: tabular-nums;
-}
-
-.map-loading-card__subtexto {
-    max-width: 15rem;
-    font-size: 0.75rem;
-    color: var(--text-muted);
-}
-
-/* Indicador sutil de "cargando negocios cercanos" (DENUE/INEGI, hasta 6s en
-   cache-miss — ver denue.py). A diferencia de `.map-loading-overlay`, NO
-   bloquea el mapa: sin velo, sin `inset: 0`, solo una píldora flotante
-   arriba centrada, mismos tokens de superficie/sombra que `.map-loading-card`
-   para que se sienta parte de la misma familia visual. */
-.denue-cargando-chip {
-    position: absolute;
-    /* Este `top` fijo es solo el ARRANQUE, antes de la primera medición.
-       MapPage.jsx mide con ResizeObserver el borde inferior REAL de los
-       chips de coordenadas Y del botón "Marcar parcela" (los dos ocupan esa
-       esquina, uno al lado del otro) y lo pisa con un `style` en línea,
-       usando el que llegue más abajo. Antes, en móvil, se mandaba directo
-       al PIE con un desplazamiento fijo, y ahí abajo ya conviven la
-       leyenda de datos, la de vegetación, la columna de controles y la
-       barra de pestañas: con la leyenda de datos desplegada, el aviso se
-       montaba encima de ella (reportado con captura). Ahora es el MISMO
-       cálculo dinámico en cualquier ancho de pantalla, no dos rutas
-       distintas. Ver el `style` inline en MapPage.jsx. */
-    top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
-    /* Centrado por CAJA, no con `translateX(-50%)` (§1.4): anclado a los dos
-       lados con ancho ajustado al contenido, el margen automático lo centra
-       solo. Da lo mismo en pantalla y quita un `transform` del inventario. */
-    left: 0;
-    right: 0;
-    width: fit-content;
-    margin-inline: auto;
-    z-index: 1000;
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.5rem 0.875rem;
-    border-radius: var(--radius-full, 999px);
-    background: var(--surface-solid);
-    box-shadow: var(--shadow-md);
-    font-size: 0.8rem;
-    color: var(--text-strong);
-    pointer-events: none;
-}
-
-.denue-cargando-chip ion-spinner {
-    width: 1.1rem;
-    height: 1.1rem;
-    color: var(--ion-color-primary);
-}
-
 /* ── Columna de controles propios (abajo-izquierda) ──────────────────────────
    Créditos + toggle de dosel. IonFab coloca el host; el apilado en columna lo
    ponemos aquí, porque IonFab está pensado para un botón principal más un
@@ -156,34 +20,6 @@
     bottom: var(--map-ctrl-bottom);
     margin-bottom: 0;
 }
-
-/* ── iOS: la tarjeta es un MATERIAL, no una superficie sólida ────────────────
-   Sobre contenido (aquí, el mapa), iOS no apila una tarjeta opaca con sombra:
-   usa un material esmerilado (UIBlurEffect) que deja translucir lo de abajo y
-   se sostiene con el propio blur, casi sin sombra.
-
-   OJO, esto NO contradice §14.5 ni la regla `html.ios .lq-glass` de
-   ios-overlays.css. Aquella apaga el *liquid glass*, que es el efecto de
-   ENTRADA (blur→0 + escala) e identidad de Material. Esto otro es el material
-   translúcido estático del sistema iOS, que sí es nativo. Son dos cosas
-   distintas con el mismo ingrediente.
-
-   El indicador de actividad de iOS es gris (`secondaryLabel`), no del color de
-   acento: el tint se reserva para lo accionable. */
-html.ios .map-loading-card {
-    /* Vidrio compartido, sin `blur()` (§1.8): esta tarjeta vive sobre el mapa
-       que se está cargando —o sea, redibujándose— justo mientras ella se ve.
-       Es el peor momento posible para pedir un desenfoque del fondo. */
-    background: var(--surface-glass);
-    backdrop-filter: var(--fx-lente);
-    -webkit-backdrop-filter: var(--fx-lente);
-    box-shadow: var(--shadow-xs);
-}
-
-html.ios .map-loading-card ion-spinner {
-    color: var(--text-muted);
-}
-
 
 /* ── Acción principal del mapa: marcar parcela ───────────────────────────────
    Arriba a la derecha, JUSTO DEBAJO de la barra de chips de coordenadas (que
@@ -402,7 +238,8 @@ html.ios.ion-palette-dark .map-accion-crear {
 /* El panel ya trae `lq-sheet` para Material; en iOS aquella no hace nada y
    entra esta. Se anclan igual (por el borde inferior) para que las dos
    describan el mismo gesto. */
-.trazado-panel {
+.trazado-panel,
+.map-parcela-vista {
     transform-origin: bottom center;
 }
 
@@ -472,4 +309,108 @@ html.ios.ion-palette-dark .map-accion-crear {
         overflow-y: auto;
         overscroll-behavior: contain;
     }
+}
+
+/* ── La barra de la parcela que se está MIRANDO ──────────────────────────
+   Ocupa el hueco de "Marcar parcela" (los dos no se ven nunca a la vez, ver
+   MapPage.jsx): mirando una parcela guardada, la acción del momento es
+   leerla, no empezar otra.
+
+   Se apoya en los mismos tokens que el resto de controles flotantes del
+   mapa —superficie, sombra y radio de píldora— para que se lea como parte
+   de esa familia y no como un cartel pegado encima de la foto. */
+.map-parcela-vista {
+    position: absolute;
+    /* ── ABAJO Y AL CENTRO, como el panel de trazado ─────────────────────
+       Estaba arriba a la derecha, metida bajo la barra de coordenadas, y se
+       leía como un cartel pegado en una esquina: "sale ahí todo raro en vez
+       del centro, o sea como al momento de marcar los trazos" (reportado con
+       captura).
+       Y tiene razón de fondo: es el MISMO momento de la aplicación que
+       trazar —estás mirando una parcela y decides qué hacer con ella— así
+       que va donde va el otro (TrazadoPanel.css: `bottom` + inset 0 +
+       margen automático). Los dos no se ven nunca a la vez.
+       Centrado por inset + margen, NO con `translateX(-50%)`: §1.4 prohíbe
+       `translate` para posicionar. */
+    bottom: var(--map-ctrl-bottom);
+    left: 0;
+    right: 0;
+    margin-inline: auto;
+    inline-size: fit-content;
+    /* Nunca más ancha que la pantalla menos sus dos márgenes: con un nombre
+       de parcela largo se salía por el borde en móvil. */
+    max-inline-size: calc(100% - (var(--map-gutter) * 2));
+    z-index: 1000;
+
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+
+    padding: 0.5rem 0.6rem;
+    border-radius: var(--radius-lg, 14px);
+    background: var(--ion-card-background, var(--ion-background-color));
+    box-shadow: var(--shadow-md, var(--shadow-sm));
+}
+
+.map-parcela-vista__nombre {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    max-inline-size: 100%;
+
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ion-text-color);
+}
+
+/* El nombre se recorta con puntos suspensivos en vez de estirar la barra:
+   el dato que importa es reconocer cuál es, y el nombre completo está en su
+   detalle, a un toque de aquí. */
+.map-parcela-vista__nombre span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.map-parcela-vista__nombre ion-icon {
+    flex-shrink: 0;
+    font-size: 1rem;
+    color: var(--ion-color-primary);
+}
+
+.map-parcela-vista__acciones {
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
+}
+
+.map-parcela-vista__acciones ion-button {
+    margin: 0;
+    --border-radius: var(--radius-pill);
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+/* La nota de "esta parcela todavía no tiene nada que dibujar". Va dentro de
+   la barra de la parcela vista (`.map-parcela-vista`), en tinta apagada: es
+   una explicación, no una alarma — el borrador está bien, solo está a medias.
+   Ver el comentario de MapPage.jsx: sin esto, un trazo sin cálculo se leía
+   como "se perdió la geometría". */
+.map-parcela-vista__nota {
+    margin: 0;
+    font-size: 0.72rem;
+    line-height: 1.2;
+    color: var(--text-muted);
+    text-align: center;
+    max-inline-size: 16rem;
+}
+
+/* La tachita de la tarjeta de la parcela: 44 px de área táctil (§8), sin
+   empujar el nombre. */
+.map-parcela-vista__cerrar {
+    margin: -0.5rem -0.5rem -0.5rem 0.1rem;
+    --padding-start: 0.35rem;
+    --padding-end: 0.35rem;
+    min-height: 2.75rem;
 }

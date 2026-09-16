@@ -4,12 +4,10 @@
 // Historial (por si se retoma el relieve más adelante): esto empezó como
 // celdas GeoJSON extruidas (`fill-extrusion`, un "cubo 3D por chunk"), pasó
 // a fusionarse en el propio DEM del terreno (ladera continua, tipo
-// montaña, mismo criterio DTM+dato=DSM que usa la vegetación en
-// utils/relieveVegetacion.js) y ahora vuelve a 2D a pedido — el archivo
-// `utils/relieveVegetacion.js` documenta la técnica de fusión por si algún
-// día se reactiva. Este archivo YA NO toca `terrain`/hillshade en absoluto:
-// es una fuente `raster` normal, plana, independiente del relieve real que
-// el mapa muestre debajo (desnudo o fusionado con dosel).
+// montaña, el criterio DTM+dato=DSM que llegó a usar la vegetación) y ahora
+// vuelve a 2D a pedido. Este archivo YA NO toca `terrain`/hillshade en
+// absoluto: es una fuente `raster` normal, plana, independiente del relieve
+// que el mapa muestre debajo.
 //
 // La mitad "pesada" de la versión anterior —pedir el DEM, decodificar su
 // PNG, sumarle el bulto, re-codificarlo— desapareció entera: ya no hace
@@ -30,19 +28,13 @@ import maplibregl from 'maplibre-gl';
 import yucatanFrontera from '../pages/data/yucatan-frontera.json';
 import { obtenerCapaRaster } from './gisRasterDatos';
 import { colorEnRampa } from './rasterColorRampas';
-import { registrarSolicitud, registrarResuelto } from './progresoCarga';
+import { perfEvento } from './perfLog';
 
-// MapLibre espera bytes de imagen reales para una fuente `type: 'raster'`,
-// no `{ data: null }` — con null el tile queda "pendiente" para siempre en
-// el tracking interno de la fuente y `isSourceLoaded` nunca pasa a true
-// (mismo bug ya documentado y corregido en utils/dosel.js). Un PNG
-// transparente es equivalente a "sin dato" pero sí es una respuesta que
-// MapLibre da por cerrada.
-async function pngTransparente() {
-    const vacio = new OffscreenCanvas(256, 256);
-    vacio.getContext('2d');
-    return (await vacio.convertToBlob({ type: 'image/png' })).arrayBuffer();
-}
+// MapLibre espera una imagen para una fuente `type: 'raster'`, no
+// `{ data: null }` — con null el tile queda "pendiente" para siempre y
+// `isSourceLoaded` nunca pasa a true (ver utils/dosel.js). Un bitmap
+// transparente de 1 px es "sin dato" y cierra la tesela, sin codificar nada.
+const transparente = () => createImageBitmap(new ImageData(1, 1));
 
 // ── Máscara "¿este píxel cae en Yucatán?" ───────────────────────────────
 // Se cachea por tile (z/x/y): la frontera nunca cambia, así que solo se
@@ -70,7 +62,8 @@ function mascaraTile(z, x, y) {
 
     const origenX = x * 256, origenY = y * 256;
     const lienzo = new OffscreenCanvas(256, 256);
-    const ctx = lienzo.getContext('2d');
+    // CPU: se lee de vuelta con getImageData (ver utils/pixelesImagen.js).
+    const ctx = lienzo.getContext('2d', { willReadFrequently: true });
     ctx.beginPath();
     for (const anillo of ANILLOS) {
         const [px0, py0] = lngLatAPixelGlobal(anillo[0][0], anillo[0][1], z);
@@ -143,21 +136,18 @@ export function registrarProtocoloRasterColor() {
         const [, dimId, zs, xs, ys] = m;
         const z = Number(zs), x = Number(xs), y = Number(ys);
 
-        registrarSolicitud();
-        let bytes = 0;
+        const t0 = performance.now();
+        const traza = { [`${dimId} vacías`]: true };
         try {
             const capa = await obtenerCapaRaster(dimId);
-            if (!capa?.grid) {
-                const data = await pngTransparente();
-                bytes = data.byteLength;
-                return { data };
-            }
+            if (!capa?.grid) return { data: await transparente() };
+            delete traza[`${dimId} vacías`];
+            traza[dimId] = true;
+            traza[`${dimId} bytes`] = 256 * 256 * 4;
             const mascara = mascaraTile(z, x, y);
 
             const ancho = 256, alto = 256;
-            const out = new OffscreenCanvas(ancho, alto);
-            const ctx = out.getContext('2d');
-            const img = ctx.createImageData(ancho, alto);
+            const img = new ImageData(ancho, alto);
             const d = img.data;
 
             for (let py = 0; py < alto; py++) {
@@ -179,12 +169,11 @@ export function registrarProtocoloRasterColor() {
                     d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
                 }
             }
-            ctx.putImageData(img, 0, 0);
-            const data = await (await out.convertToBlob({ type: 'image/png' })).arrayBuffer();
-            bytes = data.byteLength;
-            return { data };
+            // Directo a ImageBitmap: antes se codificaba un PNG aquí, en el
+            // hilo principal, para que MapLibre lo decodificara otra vez.
+            return { data: await createImageBitmap(img) };
         } finally {
-            registrarResuelto(bytes);
+            perfEvento('teselas', performance.now() - t0, traza);
         }
     });
 }

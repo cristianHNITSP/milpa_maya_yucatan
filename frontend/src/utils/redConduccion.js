@@ -37,6 +37,48 @@ import { metrosPorGradoLat, metrosPorGradoLng } from './mecates';
 const ESCALA = 1e7;
 
 const clave = (x, y) => `${Math.round(x * ESCALA)},${Math.round(y * ESCALA)}`;
+
+/**
+ * Montículo binario de mínimos por prioridad, con desempate por orden de
+ * entrada (el mismo que daba la cola ordenada con `sort` estable que había).
+ * La cola se reordenaba ENTERA en cada extracción: O(n log n) por nodo.
+ */
+export class Monticulo {
+    constructor() { this.a = []; this.n = 0; }
+    get size() { return this.a.length; }
+    push(prioridad, valor) {
+        const a = this.a;
+        a.push([prioridad, this.n++, valor]);
+        let i = a.length - 1;
+        while (i > 0) {
+            const p = (i - 1) >> 1;
+            if (a[p][0] < a[i][0] || (a[p][0] === a[i][0] && a[p][1] < a[i][1])) break;
+            [a[p], a[i]] = [a[i], a[p]];
+            i = p;
+        }
+    }
+    peek() { return this.a[0]; }
+    pop() {
+        const a = this.a;
+        const top = a[0];
+        const ultimo = a.pop();
+        if (a.length) {
+            a[0] = ultimo;
+            let i = 0;
+            for (;;) {
+                const l = 2 * i + 1, r = l + 1;
+                let m = i;
+                const menor = (x, y) => a[x][0] < a[y][0] || (a[x][0] === a[y][0] && a[x][1] < a[y][1]);
+                if (l < a.length && menor(l, m)) m = l;
+                if (r < a.length && menor(r, m)) m = r;
+                if (m === i) break;
+                [a[m], a[i]] = [a[i], a[m]];
+                i = m;
+            }
+        }
+        return top;
+    }
+}
 const desdeClave = (k) => k.split(',').map((n) => Number(n) / ESCALA);
 
 /** ¿Se cruzan los segmentos AB y CD? (sin contar tocarse en un extremo) */
@@ -105,16 +147,22 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
     // Cada bloque lleva sus NODOS (para buscar camino) y sus CELDAS (para
     // poder decir en pantalla "Bloque 2" sobre los mecates que lo forman, y
     // guardarlo con la parcela).
+    // Unión por nodos compartidos con un índice nodo → bloque: comparar cada
+    // celda contra todos los bloques era cuadrático y, con cientos de mecates,
+    // una parte visible del bloqueo al repartir.
     const bloques = [];
+    const bloqueDeNodo = new Map();
     for (const celda of conCultivo) {
         const suyos = nodosDe.get(celda.clave);
-        const tocan = bloques.filter((b) => [...suyos].some((n) => b.nodos.has(n)));
+        const tocan = new Set();
+        for (const n of suyos) { const b = bloqueDeNodo.get(n); if (b) tocan.add(b); }
         const fundido = { nodos: new Set(suyos), celdas: [celda.clave] };
         for (const b of tocan) {
             for (const n of b.nodos) fundido.nodos.add(n);
             fundido.celdas.push(...b.celdas);
             bloques.splice(bloques.indexOf(b), 1);
         }
+        for (const n of fundido.nodos) bloqueDeNodo.set(n, fundido);
         bloques.push(fundido);
     }
 
@@ -131,30 +179,46 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
     }
     if (!raiz) return null;
 
-    const caminoMasCorto = (origenes, destinos) => {
+    /**
+     * El pendiente MÁS CERCANO a lo ya tendido, con su camino: UN Dijkstra
+     * multi-origen por paso de Prim, que para en cuanto llega a un nodo de
+     * algún pendiente. Antes se lanzaba un Dijkstra por CADA pendiente en
+     * cada paso (N² búsquedas): medido, 400 mecates con el pozo a 850 m eran
+     * 30 s de hilo principal bloqueado — el "se queda atorado al repartir
+     * tuberías". Mismo resultado: la menor distancia gana y, a igual
+     * distancia, el pendiente que va antes en la lista.
+     */
+    const pendienteMasCercano = (origenes, pendientesPorNodo) => {
         const dist = new Map();
         const previo = new Map();
-        const cola = [];
-        for (const o of origenes) { dist.set(o, 0); cola.push([0, o]); }
-        while (cola.length) {
-            cola.sort((a, b) => a[0] - b[0]);
-            const [d, actual] = cola.shift();
+        const cola = new Monticulo();
+        for (const o of origenes) { dist.set(o, 0); cola.push(0, o); }
+        let hallado = null;
+        while (cola.size) {
+            const [d, , actual] = cola.pop();
             if (d > (dist.get(actual) ?? Infinity)) continue;
-            if (destinos.has(actual)) {
-                const ruta = [actual];
-                while (previo.has(ruta[ruta.length - 1])) ruta.push(previo.get(ruta[ruta.length - 1]));
-                return { ruta: ruta.reverse(), d };
+            // Exacto, sin tolerancia: el cálculo de antes comparaba con `<`.
+            if (hallado && d > hallado.d) break;
+            const aqui = pendientesPorNodo.get(actual);
+            if (aqui) {
+                for (const idx of aqui) {
+                    if (!hallado || idx < hallado.idx) hallado = { idx, nodo: actual, d };
+                }
+                continue;
             }
             for (const [vecino, peso] of grafo.get(actual) ?? []) {
                 const nd = d + peso;
                 if (nd < (dist.get(vecino) ?? Infinity)) {
                     dist.set(vecino, nd);
                     previo.set(vecino, actual);
-                    cola.push([nd, vecino]);
+                    cola.push(nd, vecino);
                 }
             }
         }
-        return null;
+        if (!hallado) return null;
+        const ruta = [hallado.nodo];
+        while (previo.has(ruta[ruta.length - 1])) ruta.push(previo.get(ruta[ruta.length - 1]));
+        return { ruta: ruta.reverse(), d: hallado.d, idx: hallado.idx };
     };
 
     // ── 3. Tensar la cuerda ──────────────────────────────────────────────
@@ -163,7 +227,17 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
         const anillo = [...celda.esquinas, celda.esquinas[0]];
         for (let i = 0; i < anillo.length - 1; i++) ladosSembrados.push([anillo[i], anillo[i + 1]]);
     }
-    const cruzaSiembra = (a, b) => ladosSembrados.some(([c, d]) => seCruzan(a, b, c, d));
+    // Con caja: la mayoría de lados quedan lejos de la recta y ni se prueban.
+    const cajas = ladosSembrados.map(([c, d]) => [Math.min(c[0], d[0]), Math.min(c[1], d[1]), Math.max(c[0], d[0]), Math.max(c[1], d[1])]);
+    const cruzaSiembra = (a, b) => {
+        const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+        for (let k = 0; k < ladosSembrados.length; k++) {
+            const c = cajas[k];
+            if (c[2] < x0 || c[0] > x1 || c[3] < y0 || c[1] > y1) continue;
+            if (seCruzan(a, b, ladosSembrados[k][0], ladosSembrados[k][1])) return true;
+        }
+        return false;
+    };
 
     const enderezar = (puntos) => {
         if (puntos.length < 3) return puntos;
@@ -215,14 +289,25 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
     const pendientes = conCultivo.map((c) => ({
         nodos: nodosDe.get(c.clave), celdas: [c.clave],
     }));
-    while (pendientes.length) {
-        let mejor = null;
-        for (let i = 0; i < pendientes.length; i++) {
-            const r = caminoMasCorto(tendido, pendientes[i].nodos);
-            if (r && (!mejor || r.d < mejor.d)) mejor = { ...r, i };
+    // Nodo → índices (en `pendientes`) de los mecates pendientes que lo tocan.
+    const pendientesPorNodo = new Map();
+    pendientes.forEach((p, idx) => {
+        for (const n of p.nodos) {
+            if (!pendientesPorNodo.has(n)) pendientesPorNodo.set(n, new Set());
+            pendientesPorNodo.get(n).add(idx);
         }
+    });
+    let quedan = pendientes.length;
+    while (quedan) {
+        const mejor = pendienteMasCercano(tendido, pendientesPorNodo);
         if (!mejor) break; // mecates inalcanzables: se dejan fuera
-        const celdaDestino = pendientes.splice(mejor.i, 1)[0];
+        const celdaDestino = pendientes[mejor.idx];
+        quedan--;
+        for (const n of celdaDestino.nodos) {
+            const set = pendientesPorNodo.get(n);
+            set.delete(mejor.idx);
+            if (!set.size) pendientesPorNodo.delete(n);
+        }
         // Qué número le toca: el de su MANCHA (mecates que se tocan), no uno
         // por mecate. Se numeran por orden de llegada del agua, que es como
         // se recorre una instalación al ponerla en marcha.

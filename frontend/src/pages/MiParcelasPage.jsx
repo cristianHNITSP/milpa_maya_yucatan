@@ -1,6 +1,8 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import ListaVacia from '../components/ListaVacia';
 import { avisoOk, avisoError } from '../utils/avisos';
+import { preguntarPorElPar, fraseDeResultado } from '../utils/confirmarBorradoPar';
+import { limiteProyectos } from '../utils/dimensionamiento';
 import {
     IonGrid, IonRow, IonCol, IonFab, IonFabButton, IonIcon, IonCheckbox,
     IonList, IonListHeader, IonLabel, IonItem, IonNote, IonButton, IonButtons,
@@ -141,45 +143,80 @@ const MiParcelaPage = () => {
         if (verEliminadas && visible) cargarEliminadas();
     }, [verEliminadas, visible]);
 
+    // Recuperar: se pregunta por el par igual que al borrar. Sin esto,
+    // recuperar una parcela la devolvía SIN su cálculo y había que ir a
+    // Proyectos a rescatarlo aparte — el mismo salto entre menús, en
+    // sentido contrario. Se ofrece siempre en la papelera: desde aquí no
+    // se sabe si su cálculo también está caído (la lista de eliminadas no
+    // trae `propuesta`), y pedirlo de más es inocuo — el servidor solo
+    // levanta los que de verdad estén en la papelera.
     const restaurar = async (p) => {
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
+            header: '¿Recuperar esta parcela?',
+            message: `«${p.nombre}» vuelve a tus parcelas.`,
+            nota: 'Si su cálculo también está en la papelera, puede volver con ella.',
+            hayPar: true,
+            solo: 'Solo la parcela',
+            conPar: 'La parcela y su cálculo',
+            destructivo: false,
+        });
+        if (!ok) return;
         try {
-            await restaurarParcelaTrazada(p.id.split('-')[1]);
+            const r = await restaurarParcelaTrazada(p.id.split('-')[1], { conProyecto: conPar });
             setEliminadas((prev) => prev.filter((x) => x.id !== p.id));
-            avisoOk('Parcela restaurada.');
+            avisoOk(fraseDeResultado({
+                verbo: 'recuperada', verboPar: 'recuperados', cuantas: 1,
+                singular: `«${p.nombre}»`, plural: 'parcelas',
+                pares: r?.proyectos ?? 0,
+                parSingular: 'su cálculo', parPlural: 'sus cálculos',
+            }));
         } catch (err) {
             avisoError(err, 'No se pudo restaurar.');
         }
     };
 
-    const eliminarPermanente = (p) =>
-        presentAlert({
+    // ── Purgar: aquí estaba el recorrido de cuatro pasos ────────────────
+    //
+    // El servidor contesta 409 mientras exista el proyecto de la parcela
+    // (clave ajena `ON DELETE NO ACTION`), así que borrar el par del todo
+    // era: papelera → ir a Proyectos → purgar el proyecto → volver →
+    // purgar la parcela. Con "y su cálculo" es un paso, y el 409 ya no
+    // aparece. El botón de "solo la parcela" se queda: purgar un cálculo
+    // sin querer no puede ser el camino por omisión, y el aviso de
+    // bloqueo con su botón "Ver el proyecto" sigue sirviendo a quien lo
+    // elija.
+    const eliminarPermanente = async (p) => {
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
             header: 'Eliminar permanentemente',
-            message: `Esto borra "${p.nombre}" para siempre. No se puede deshacer.`,
-            buttons: [
-                { text: 'Cancelar', role: 'cancel' },
-                {
-                    text: 'Eliminar para siempre',
-                    role: 'destructive',
-                    handler: async () => {
-                        try {
-                            await eliminarParcelaTrazadaPermanente(p.id.split('-')[1]);
-                            setEliminadas((prev) => prev.filter((x) => x.id !== p.id));
-                            avisoOk('Eliminada permanentemente.');
-                        } catch (err) {
-                            // Si lo que estorba es otro registro, el aviso
-                            // lleva hasta él. El backend dice cuál y dónde
-                            // (`bloqueado_por`), así que aquí no hay que
-                            // adivinar ninguna ruta.
-                            const bloqueo = err?.data?.bloqueado_por;
-                            avisoError(err, 'No se pudo eliminar.', bloqueo?.ruta ? {
-                                texto: 'Ver el proyecto',
-                                onClick: () => irABloqueo(bloqueo),
-                            } : null);
-                        }
-                    },
-                },
-            ],
+            message: `Esto borra «${p.nombre}» para siempre. No se puede deshacer.`,
+            nota: 'Su cálculo guardado, si lo tiene, bloquea el borrado a menos '
+                + 'que se vaya con ella.',
+            hayPar: true,
+            solo: 'Solo la parcela',
+            conPar: 'La parcela y su cálculo',
         });
+        if (!ok) return;
+        try {
+            const r = await eliminarParcelaTrazadaPermanente(
+                p.id.split('-')[1], { conProyecto: conPar });
+            setEliminadas((prev) => prev.filter((x) => x.id !== p.id));
+            avisoOk(fraseDeResultado({
+                verbo: 'borrada del todo', verboPar: 'borrados del todo', cuantas: 1,
+                singular: `«${p.nombre}»`, plural: 'parcelas',
+                pares: r?.proyectos ?? 0,
+                parSingular: 'su cálculo', parPlural: 'sus cálculos',
+            }));
+        } catch (err) {
+            // Si lo que estorba es otro registro, el aviso lleva hasta él.
+            // El backend dice cuál y dónde (`bloqueado_por`), así que aquí
+            // no hay que adivinar ninguna ruta.
+            const bloqueo = err?.data?.bloqueado_por;
+            avisoError(err, 'No se pudo eliminar.', bloqueo?.ruta ? {
+                texto: 'Ver el proyecto',
+                onClick: () => irABloqueo(bloqueo),
+            } : null);
+        }
+    };
 
     // Las parcelas del usuario, de verdad — ya no hay lista de ejemplo con
     // la que mezclarlas (pages/data/mecates.data.js quedó solo para los
@@ -246,10 +283,40 @@ const MiParcelaPage = () => {
     // libre" no significa nada, ahí solo interesa lo que de verdad coincide.
     // Con el relleno, el paginador (abajo) enseña SIEMPRE la capacidad
     // completa — de 3 en 3 — aunque todavía no exista ni una parcela.
+    // El cupo REAL del piloto, del servidor. Se vuelve a pedir cuando
+    // cambia la lista de parcelas (borrar, restaurar o calcular lo mueve) y
+    // al entrar a la pantalla: es un número chico y la alternativa era
+    // calcularlo aquí mal.
+    const [cupo, setCupo] = useState(null);
+    const refrescarCupo = useCallback(() => {
+        limiteProyectos().then(setCupo).catch(() => setCupo(null));
+    }, []);
+
+    // ── Los huecos son del TOPE DE CÁLCULOS, no del de parcelas ─────────
+    //
+    // Se calculaban con `MAX - todas.length`, o sea contando PARCELAS. Y el
+    // tope del piloto es de dimensionamientos: el servidor cuenta proyectos
+    // vivos cuya parcela sigue viva (`_tope_de_proyectos` y
+    // `/proyectos/limite`, backend/app/calculos/routes.py). Las dos cuentas
+    // discrepan en el caso normal:
+    //
+    //   · 6 parcelas trazadas y 2 calculadas → aquí 0 huecos, el servidor
+    //     deja calcular 4 más;
+    //   · una parcela en la papelera con su cálculo → el servidor libera el
+    //     sitio (es lo pedido: "las que están en papelera no cuentan como
+    //     límite") y aquí se seguía restando por la parcela.
+    //
+    // Ahora manda el número del servidor, que es el que se aplica de verdad
+    // al intentar dimensionar. Mientras no ha llegado (`cupo` null) se cae
+    // a la cuenta de antes: enseñar la capacidad completa de golpe haría
+    // parpadear la lista en cada entrada.
     const parcelasConEspacio = useMemo(() => {
-        const huecos = Math.max(0, MAX_PROYECTOS_POR_USUARIO - todas.length);
-        return [...todas, ...Array(huecos).fill(null)];
-    }, [todas]);
+        const libres = cupo?.restantes ?? Math.max(0, MAX_PROYECTOS_POR_USUARIO - todas.length);
+        // Nunca menos filas que parcelas hay: con 6 calculadas, `restantes`
+        // es 0 y las 6 tarjetas siguen ahí — los huecos se SUMAN a lo que
+        // existe, no lo sustituyen.
+        return [...todas, ...Array(Math.max(0, libres)).fill(null)];
+    }, [todas, cupo]);
 
     const paginaLocal = usePaginaLocal(parcelasConEspacio, 3);
     // Mientras se busca, la vista es la del servidor (`resultadoBusqueda`);
@@ -291,58 +358,91 @@ const MiParcelaPage = () => {
     const paginaEliminadas = usePaginaLocal(eliminadas);
     const [cargando, setCargando] = useState(parcelasTrazadasCargando);
 
+
     // ── Selección masiva de la papelera ─────────────────────────────────────
     // Marcar varias y borrarlas de una vez, en vez de una por una. Se vacía
     // sola al cambiar de página de la papelera (ver useSeleccionMasiva).
     const selElim = useSeleccionMasiva(paginaEliminadas.meta.pagina);
 
+    // La MISMA pregunta que al recuperar una sola: uno y varios tienen que
+    // comportarse igual. Reportado: "tanto si selecciono uno como si
+    // selecciono varios".
     const restaurarMasivo = async () => {
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
+            header: `Recuperar ${selElim.cantidad} parcela${selElim.cantidad === 1 ? '' : 's'}`,
+            message: 'Vuelven a tus parcelas.',
+            nota: 'Sus cálculos, si también están en la papelera, pueden volver con ellas.',
+            hayPar: true,
+            solo: 'Solo las parcelas',
+            conPar: 'Las parcelas y sus cálculos',
+            destructivo: false,
+        });
+        if (!ok) return;
         // El id de la tarjeta es "parcela-123"; el backend trabaja con el
         // numérico de la fila.
         const idsPorNumerico = new Map(
             [...selElim.seleccion].map((id) => [Number(id.split('-')[1]), id]),
         );
-        const resultado = await restaurarParcelasTrazadas([...idsPorNumerico.keys()]);
+        const resultado = await restaurarParcelasTrazadas(
+            [...idsPorNumerico.keys()], { conProyecto: conPar });
         const idsOk = new Set(resultado.ok.map((n) => idsPorNumerico.get(n)));
         setEliminadas((prev) => prev.filter((x) => !idsOk.has(x.id)));
         selElim.limpiar();
-        avisarResultadoMasivo(resultado, 'restauradas');
+        avisarResultadoMasivo(
+            resultado,
+            // El conteo EXACTO del servidor, como los otros masivos: decía
+            // "restauradas con su cálculo" en singular aunque volvieran
+            // cinco, y decía "con su cálculo" incluso cuando ninguna lo
+            // tenía (pedir el par no garantiza que hubiera par).
+            resultado?.proyectos
+                ? `restauradas, con ${resultado.proyectos} cálculo${resultado.proyectos === 1 ? '' : 's'}`
+                : 'restauradas',
+        );
     };
 
-    const eliminarPermanenteMasivo = () =>
-        presentAlert({
-            header: `Eliminar ${selElim.cantidad} parcela${selElim.cantidad === 1 ? '' : 's'} permanentemente`,
+    const eliminarPermanenteMasivo = async () => {
+        const n = selElim.cantidad;
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
+            header: `Eliminar ${n} parcela${n === 1 ? '' : 's'} permanentemente`,
             message: 'Esto las borra para siempre. No se puede deshacer.',
-            buttons: [
-                { text: 'Cancelar', role: 'cancel' },
-                {
-                    text: 'Eliminar para siempre',
-                    role: 'destructive',
-                    handler: async () => {
-                        // El id de la tarjeta es "parcela-123"; el backend
-                        // trabaja con el numérico de la fila.
-                        const idsPorNumerico = new Map(
-                            [...selElim.seleccion].map((id) => [Number(id.split('-')[1]), id]),
-                        );
-                        const resultado = await eliminarParcelasTrazadasPermanente([...idsPorNumerico.keys()]);
-                        const idsOk = new Set(resultado.ok.map((n) => idsPorNumerico.get(n)));
-                        setEliminadas((prev) => prev.filter((x) => !idsOk.has(x.id)));
-                        selElim.limpiar();
-                        // Con el botón que lleva a lo que bloquea: purgar una
-                        // parcela con proyecto guardado falla, y el backend
-                        // dice cuál es (ver common/masivo.py::ErrorFila).
-                        avisarResultadoMasivo(
-                            resultado, 'eliminadas permanentemente', irABloqueo,
-                        );
-                    },
-                },
-            ],
+            nota: 'Las que tengan cálculo guardado no se pueden borrar sin él.',
+            hayPar: true,
+            solo: 'Solo las parcelas',
+            conPar: 'Las parcelas y sus cálculos',
         });
+        if (!ok) return;
+        // El id de la tarjeta es "parcela-123"; el backend trabaja con el
+        // numérico de la fila.
+        const idsPorNumerico = new Map(
+            [...selElim.seleccion].map((id) => [Number(id.split('-')[1]), id]),
+        );
+        const resultado = await eliminarParcelasTrazadasPermanente(
+            [...idsPorNumerico.keys()], { conProyecto: conPar });
+        const idsOk = new Set(resultado.ok.map((x) => idsPorNumerico.get(x)));
+        setEliminadas((prev) => prev.filter((x) => !idsOk.has(x.id)));
+        selElim.limpiar();
+        // Con el botón que lleva a lo que bloquea: purgar una parcela con
+        // proyecto guardado falla si NO se pidió llevárselo, y el backend
+        // dice cuál es (ver common/masivo.py::ErrorFila).
+        avisarResultadoMasivo(
+            resultado,
+            resultado?.proyectos
+                ? `borradas del todo, con ${resultado.proyectos} cálculo${resultado.proyectos === 1 ? '' : 's'}`
+                : 'eliminadas permanentemente',
+            irABloqueo,
+        );
+    };
 
     useEffect(() => onCambioParcelasTrazadas((lista, cargandoLista) => {
         setTodas(lista);
         setCargando(cargandoLista);
-    }), []);
+        // El cupo se mueve con la lista: borrar, restaurar o calcular
+        // cambia cuántos sitios quedan. Se pide aquí y no en un efecto de
+        // montaje para que los huecos de la lista no mientan tras un
+        // borrado — que es justo lo que el usuario mira para saber si le
+        // queda espacio.
+        if (!cargandoLista) refrescarCupo();
+    }), [refrescarCupo]);
 
     // Ver `listoParaAbrir`: en cuanto la lista deja de cargar, se abre.
     //
@@ -417,24 +517,32 @@ const MiParcelaPage = () => {
     const selActivas = useSeleccionMasiva(paginaParcelas.meta.pagina);
     const salirDeSeleccion = () => { setModoSeleccion(false); selActivas.limpiar(); };
 
-    const eliminarActivasMasivo = () =>
-        presentAlert({
-            header: `Eliminar ${selActivas.cantidad} parcela${selActivas.cantidad === 1 ? '' : 's'}`,
-            message: 'Pasarán a "Parcelas eliminadas". Se pueden restaurar después.',
-            buttons: [
-                { text: 'Cancelar', role: 'cancel' },
-                {
-                    text: 'Eliminar',
-                    role: 'destructive',
-                    handler: async () => {
-                        const idsNumericos = [...selActivas.seleccion].map((id) => Number(id.split('-')[1]));
-                        const resultado = await borrarParcelasTrazadas(idsNumericos);
-                        salirDeSeleccion();
-                        avisarResultadoMasivo(resultado, 'eliminadas', irABloqueo);
-                    },
-                },
-            ],
+    const eliminarActivasMasivo = async () => {
+        const n = selActivas.cantidad;
+        // ¿Alguna de las marcadas tiene cálculo? Si ninguna, no hay par
+        // que ofrecer y el diálogo se queda con un solo botón.
+        const marcadas = todas.filter((p) => selActivas.seleccion.has(p.id));
+        const conCalculo = marcadas.filter((p) => p.propuesta?.proyectoId).length;
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
+            header: `Eliminar ${n} parcela${n === 1 ? '' : 's'}`,
+            message: 'Pasarán a «Parcelas eliminadas». Se pueden restaurar después.',
+            nota: `${conCalculo} tiene${conCalculo === 1 ? '' : 'n'} cálculo guardado.`,
+            hayPar: conCalculo > 0,
+            solo: conCalculo > 0 ? 'Solo las parcelas' : 'Eliminar',
+            conPar: 'Las parcelas y sus cálculos',
         });
+        if (!ok) return;
+        const idsNumericos = [...selActivas.seleccion].map((id) => Number(id.split('-')[1]));
+        const resultado = await borrarParcelasTrazadas(idsNumericos, { conProyecto: conPar });
+        salirDeSeleccion();
+        avisarResultadoMasivo(
+            resultado,
+            resultado?.proyectos
+                ? `eliminadas, con ${resultado.proyectos} cálculo${resultado.proyectos === 1 ? '' : 's'}`
+                : 'eliminadas',
+            irABloqueo,
+        );
+    };
 
     // El invitado ve la pantalla con el bloqueo dentro, no una redirección: así
     // entiende qué hay aquí y por qué le conviene una cuenta. Sin pull-to-

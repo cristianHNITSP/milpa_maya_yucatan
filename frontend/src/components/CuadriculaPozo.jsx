@@ -12,7 +12,9 @@ import {
     refreshOutline,
 } from 'ionicons/icons';
 import { pointInFeature, pointInRing } from '../utils/geo';
-import { redDeConduccion } from '../utils/redConduccion';
+import { bordeMasCercano } from '../utils/planTuberia';
+import { crearCanalTrazado } from '../utils/trazadoEnSegundoPlano';
+import { crearAvisoDeEspera } from '../utils/avisosTrabajo';
 import { mapaVivo } from '../utils/mapaVivo';
 import { clasificarPunto, impideMarcar } from '../utils/aguaEnMapa';
 import yucatanFrontera from '../pages/data/yucatan-frontera.json';
@@ -21,16 +23,16 @@ import {
     celdasMecate, microceldasBorde, hojasVisibles, segmentosRejilla,
 } from '../utils/rejillaMecates';
 import {
-    colorDeCultivo, cultivoPorNombre, iconoDeCultivo, gruposDeCultivo, SIN_USAR,
+    colorDeCultivo, cultivoPorNombre, gruposDeCultivo, SIN_USAR,
     colorZonaInactiva,
 } from '../utils/cultivos';
-import { asignarZonas } from '../utils/asignarZonas';
 import { obtenerCatalogos } from '../utils/catalogos';
 import {
     puntoColisionaConCultivo, mecatesLibresAlrededor, panelesQueCaben,
     MECATE_LADO_M,
 } from '../utils/zonaLibreEquipo';
 import './CuadriculaPozo.css';
+import IconoCultivo from './IconoCultivo';
 
 // Mismo criterio que MapView.jsx (§10, §2): nada de hex sueltos aquí. Se lee
 // el token ya calculado y se relee cada vez que hace falta un color —barato,
@@ -86,46 +88,6 @@ const RECINTO_B_MIN = Math.min(...PLAZAS_EQUIPO.map(([, b]) => b)) - MARGEN_RECI
 const RECINTO_B_MAX = Math.max(...PLAZAS_EQUIPO.map(([, b]) => b)) + MARGEN_RECINTO_M;
 const RECINTO_FONDO_M = Math.round(RECINTO_A_MAX - RECINTO_A_MIN);
 const RECINTO_ANCHO_M = Math.round(RECINTO_B_MAX - RECINTO_B_MIN);
-
-/**
- * El punto del borde del trazo más cercano al pozo, y a cuántos metros está.
- *
- * Es por donde entraría la tubería de verdad — el mismo criterio que
- * `_punto_de_entrada` en el backend (`ST_ClosestPoint` sobre el anillo), para
- * que la vista previa y el trazado ya dimensionado no digan cosas distintas.
- *
- * Devuelve las dos formas porque las dos hacen falta: `{px, py}` en METROS
- * relativos al pozo (con eso se saca la dirección y se arma el codo) y
- * `lngLat` para poder proyectarlo a pantalla.
- */
-const bordeMasCercano = (vertices, [lng, lat]) => {
-    if (!Array.isArray(vertices) || vertices.length < 3) return null;
-    const mLat = metrosPorGradoLat(lat);
-    const mLng = metrosPorGradoLng(lat);
-    const aMetros = ([vlng, vlat]) => [(vlng - lng) * mLng, (vlat - lat) * mLat];
-
-    let mejor = null;
-    for (let i = 0; i < vertices.length; i++) {
-        const a = aMetros(vertices[i]);
-        const b = aMetros(vertices[(i + 1) % vertices.length]);
-        const ex = b[0] - a[0];
-        const ey = b[1] - a[1];
-        const largo2 = ex * ex + ey * ey;
-        if (largo2 === 0) continue;
-        // Proyección del pozo (el origen, en estas coordenadas) sobre el lado.
-        const t = Math.max(0, Math.min(1, -(a[0] * ex + a[1] * ey) / largo2));
-        const px = a[0] + ex * t;
-        const py = a[1] + ey * t;
-        const d2 = px * px + py * py;
-        if (!mejor || d2 < mejor.d2) mejor = { d2, px, py };
-    }
-    if (!mejor) return null;
-    return {
-        ...mejor,
-        distanciaM: Math.sqrt(mejor.d2),
-        lngLat: [lng + mejor.px / mLng, lat + mejor.py / mLat],
-    };
-};
 
 /**
  * Cuánta tubería pide llegar del pozo al trazo, yendo EN ESCUADRA.
@@ -342,24 +304,65 @@ const CuadriculaPozo = ({
     const origen = vertices?.[0] ?? null;
 
     // ── Encuadrar al trazo, con margen para poder marcar fuera de él ────
+    //
+    // Depende de los VÉRTICES y no solo del mapa, y vuelve a encuadrar
+    // cuando el lienzo cambia de tamaño. Con "Mover el pozo y la bomba" se
+    // entra DIRECTO a este paso: el mapa ya estaba vivo (con la cámara donde
+    // se dejó el mapa grande) y el modal todavía se estaba abriendo, así que
+    // el único encuadre corría con el lienzo en 0 px o sin trazo, y no se
+    // repetía nunca — el paso enseñaba la costa en vez de la parcela.
+    // Reproducido en navegador.
+    const claveVertices = Array.isArray(vertices) ? JSON.stringify(vertices) : '';
     useEffect(() => {
-        if (!mapaVivo(mapa) || !Array.isArray(vertices) || vertices.length < 3) return;
-        mapa.resize();
+        if (!mapaVivo(mapa) || !Array.isArray(vertices) || vertices.length < 3) return undefined;
         const lngs = vertices.map((v) => v[0]);
         const lats = vertices.map((v) => v[1]);
-        // Más margen que PintorMecates (36 px): aquí el equipo puede ir
-        // FUERA del trazo, así que hace falta ver terreno alrededor, no
-        // solo la parcela misma.
-        mapa.fitBounds(
-            [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
-            { padding: 96, duration: 0, maxZoom: 20 },
-        );
-        const zoomIdeal = mapa.getZoom();
-        if (Number.isFinite(zoomIdeal)) {
-            mapa.setMinZoom(Math.max(9, zoomIdeal - 2));
-            mapa.setMaxZoom(Math.min(22, zoomIdeal + 5));
-        }
+        const encuadrar = () => {
+            if (!mapaVivo(mapa)) return;
+            const lienzo = mapa.getCanvas();
+            if (!lienzo?.clientWidth || !lienzo?.clientHeight) return;
+            // Más margen que PintorMecates (36 px): aquí el equipo puede ir
+            // FUERA del trazo, así que hace falta ver terreno alrededor, no
+            // solo la parcela misma.
+            mapa.fitBounds(
+                [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+                { padding: 96, duration: 0, maxZoom: 20 },
+            );
+            const zoomIdeal = mapa.getZoom();
+            if (Number.isFinite(zoomIdeal)) {
+                mapa.setMinZoom(Math.max(9, zoomIdeal - 2));
+                mapa.setMaxZoom(Math.min(22, zoomIdeal + 5));
+            }
+        };
+        mapa.resize();
+        encuadrar();
+        // Mientras el usuario no toque el mapa, lo manda el trazo: el lienzo
+        // cambia de tamaño mientras el modal termina de abrirse, y la
+        // pantalla del mapa grande restaura SU cámara guardada justo después
+        // (medido: el encuadre corría bien y un `jumpTo` posterior devolvía
+        // la vista a la costa). Cualquier movimiento que no venga de una mano
+        // y deje la parcela fuera de la vista se corrige; en cuanto el
+        // usuario mueve la cámara, se deja de intervenir.
+        let tocoElUsuario = false;
+        const parcelaVisible = () => {
+            const b = mapa.getBounds();
+            return lngs.every((x, i) => b.contains([x, lats[i]]));
+        };
+        const alRedimensionar = () => { if (!tocoElUsuario) encuadrar(); };
+        const alTerminarMovimiento = (e) => {
+            if (tocoElUsuario || e?.originalEvent) return;
+            if (!parcelaVisible()) encuadrar();
+        };
+        const alEmpezarMovimiento = (e) => { if (e?.originalEvent) tocoElUsuario = true; };
+        mapa.on('resize', alRedimensionar);
+        mapa.on('moveend', alTerminarMovimiento);
+        mapa.on('movestart', alEmpezarMovimiento);
         return () => {
+            if (mapaVivo(mapa)) {
+                mapa.off('resize', alRedimensionar);
+                mapa.off('moveend', alTerminarMovimiento);
+                mapa.off('movestart', alEmpezarMovimiento);
+            }
             // El mapa pudo perder el contexto WebGL —o desmontarse del
             // todo— entre que este efecto arrancó y que se limpia: la
             // comprobación se repite AQUÍ y no solo arriba, porque un
@@ -370,7 +373,7 @@ const CuadriculaPozo = ({
             mapa.setMaxZoom(24);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [mapa]);
+    }, [mapa, claveVertices]);
 
     // ── Qué cultivo hay en cada mecate, y la rejilla de mecates encima ────
     //
@@ -431,39 +434,62 @@ const CuadriculaPozo = ({
     // guardar. `cambios[clave]` trae el número de la zona GANADORA solo
     // cuando NO es `numeroZonaActiva`; las claves ausentes son de esta
     // zona (ver el contrato de `asignarZonas`).
-    const zonaDeCelda = useMemo(() => {
-        const zonasConPozo = [
-            { numero: numeroZonaActiva, puntoEquipo },
-            ...otrasZonas.filter((z) => z.puntoEquipo && z.numero !== numeroZonaActiva),
-        ].filter((z) => z.puntoEquipo);
-        if (zonasConPozo.length < 2 || !celdasParcela.length) return null;
-        // `zonaFijada` de verdad, no `false` a la fuerza. Forzarlo hacía que
-        // esta vista previa IGNORARA las reasignaciones a mano mientras el
-        // gemelo del backend (`trazado.py::asignar_zonas`) sí las respeta:
-        // los dos tienen que decir lo mismo o la previa miente sobre lo que
-        // va a quedar guardado.
-        const cambios = asignarZonas({
-            celdas: celdasParcela.map((c) => ({
-                clave: c.clave,
-                esquinas: c.esquinas,
-                zonaNumero: zonasManuales[c.clave] ?? numeroZonaActiva,
-                zonaFijada: zonasManuales[c.clave] != null,
-            })),
-            zonas: zonasConPozo,
+    // ── Zonas y tubería, EN SEGUNDO PLANO ────────────────────────────────
+    //
+    // A qué zona va cada mecate (gemelo de `trazado.py::asignar_zonas`) y la
+    // RED de tubería (gemelo de `trazado.py::ruta_de_conduccion`) se calculan
+    // en un worker (utils/planTuberia.js, workers/trazadoWorker.js). Eran dos
+    // `useMemo` en el hilo principal, recalculados en cada arrastre del pozo:
+    // con parcelas grandes y el pozo lejos, la pantalla se congelaba
+    // (reportado: "se queda atorado al repartir tuberías y al quitarlas";
+    // medido, 30 s con 400 mecates antes de optimizar el algoritmo). Mientras
+    // llega el resultado nuevo se sigue viendo el anterior. Solo si una
+    // espera pasa de 1.2 s (un teléfono lento con una parcela enorme) se
+    // avisa "Trazando tuberías…", y el aviso muere con el paso.
+    const canalTrazadoRef = useRef(null);
+    const avisoEsperaRef = useRef(null);
+    const [plan, setPlan] = useState({ zonaDeCelda: null, conduccion: null });
+    const datosPlan = useMemo(() => ({
+        celdasParcela: celdasParcela.map((c) => ({ clave: c.clave, esquinas: c.esquinas })),
+        sembradas: Object.entries(celdas ?? {})
+            .filter(([, cultivo]) => cultivo && cultivo !== SIN_USAR)
+            .map(([clave]) => clave),
+        sinTuberia: [...new Set(sinTuberia)],
+        zonasManuales,
+        numeroZonaActiva,
+        otrasZonas: otrasZonas.map((z) => ({ numero: z.numero, puntoEquipo: z.puntoEquipo })),
+        puntoEquipo,
+        vertices,
+    }), [celdasParcela, celdas, sinTuberia, zonasManuales, numeroZonaActiva, otrasZonas, puntoEquipo, vertices]);
+    useEffect(() => {
+        canalTrazadoRef.current = crearCanalTrazado();
+        avisoEsperaRef.current = crearAvisoDeEspera({ cargando: 'Trazando tuberías…' });
+        return () => {
+            canalTrazadoRef.current?.cerrar();
+            avisoEsperaRef.current?.cerrar();
+        };
+    }, []);
+    useEffect(() => {
+        const canal = canalTrazadoRef.current;
+        if (!canal) return;
+        avisoEsperaRef.current?.empezar();
+        canal.pedir(datosPlan).then((r) => {
+            avisoEsperaRef.current?.terminar();
+            setPlan(r);
+        }, (err) => {
+            // Reemplazada por otra más nueva: la nueva sigue con el aviso.
+            if (err?.descartado) return;
+            avisoEsperaRef.current?.terminar();
+            console.error('[trazado] falló el cálculo de la red', err);
         });
-        // Lo movido a mano MANDA sobre el reparto automático — y aquí hay
-        // que añadirlo explícitamente: `asignarZonas` devuelve solo lo que
-        // CAMBIA, y una celda fijada a la zona 2 no "cambia" (ya está ahí),
-        // así que no vendría en el diff y se leería como de esta zona.
-        for (const [clave, numero] of Object.entries(zonasManuales)) {
-            if (numero === numeroZonaActiva) delete cambios[clave];
-            else cambios[clave] = numero;
-        }
-        return cambios;
-    }, [celdasParcela, puntoEquipo, otrasZonas, numeroZonaActiva, zonasManuales]);
+    }, [datosPlan]);
+    const zonaDeCelda = plan.zonaDeCelda;
     const esDeOtraZona = (clave) => Boolean(zonaDeCelda && clave in zonaDeCelda);
 
     const sinTuberiaSet = useMemo(() => new Set(sinTuberia), [sinTuberia]);
+    // Del tema, no un hex: sigue a claro, oscuro y alto contraste.
+    const rojoSinTuberia = useMemo(() => getComputedStyle(document.documentElement)
+        .getPropertyValue('--ion-color-danger').trim(), []);
     const pintadas = useMemo(
         () => Object.entries(celdas ?? {})
             .filter(([clave]) => porClaveParcela.has(clave))
@@ -473,19 +499,27 @@ const CuadriculaPozo = ({
                     clave,
                     esquinas: porClaveParcela.get(clave).esquinas,
                     // Relajado si ya no es de esta zona — mismo criterio y
-                    // mismo helper que "Ver detalles" (MecateDetalleModal).
+                    // mismo helper que "Ver más información" (MecateDetalleModal).
                     // Y también si se le quitó la tubería: está sembrado
                     // pero esta bomba no lo riega, así que se lee igual que
                     // uno de otra zona — apagado, no ausente. Que la
                     // tubería no llegue ya se ve solo (la red se retraza),
                     // pero un mecate suelto sin línea se confunde con uno
                     // al que el trazo aún no ha llegado.
-                    color: (esDeOtraZona(clave) || sinTuberiaSet.has(clave))
-                        ? colorZonaInactiva(color) : color,
+                    // Sin tubería (quitada a mano): ROJO, pedido explícito —
+                    // "los cuadros deberían salir rojos" — y sin plantas
+                    // encima, que en 3D taparían el color. Es la advertencia
+                    // de que esta bomba no los va a regar.
+                    color: sinTuberiaSet.has(clave) && rojoSinTuberia ? rojoSinTuberia
+                        : esDeOtraZona(clave) ? colorZonaInactiva(color) : color,
+                    // Surcos a escala (utils/cultivosSurcos.js).
+                    cultivoId: sinTuberiaSet.has(clave) ? null : cultivo,
+                    angulo,
+                    origen,
                 };
             }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [celdas, porClaveParcela, zonaDeCelda, sinTuberiaSet],
+        [celdas, porClaveParcela, zonaDeCelda, sinTuberiaSet, angulo, origen],
     );
     const rejilla = useMemo(() => {
         if (!origen) return [];
@@ -511,34 +545,23 @@ const CuadriculaPozo = ({
     // cercano y con las rectas tensadas. Es geometría pura —no depende de la
     // cámara— así que se calcula una vez por pozo/reparto, no por cuadro.
     // Ver `utils/redConduccion.js` y su gemelo `trazado.py::ruta_de_conduccion`.
-    const conduccion = useMemo(() => {
-        if (!puntoEquipo || !celdasParcela.length) return null;
-        const sembradas = new Set(Object.entries(celdas ?? {})
-            .filter(([clave, cultivo]) => cultivo && cultivo !== SIN_USAR
-                // Con varias zonas, la tubería de ESTA solo llega a SUS
-                // propios mecates — igual que hará el backend al guardar
-                // (`trazado.ruta_de_conduccion(..., celdas_incluidas=...)`).
-                // Sin este filtro la vista previa trazaba hacia mecates que
-                // en realidad va a regar el otro pozo.
-                && !esDeOtraZona(clave)
-                // Y a los que se les quitó la tubería a mano: la red se
-                // retraza sin ellos, así que el ramal que los alimentaba
-                // desaparece del dibujo en el momento.
-                && !sinTuberiaSet.has(clave))
-            .map(([clave]) => clave));
-        // Con la bomba FUERA del trazo, la red arranca por el punto del
-        // perímetro más cercano; dentro, engancha directo con la retícula.
-        const fuera = !pointInRing(puntoEquipo[0], puntoEquipo[1], vertices);
-        const cerca = fuera ? bordeMasCercano(vertices, puntoEquipo) : null;
-        return redDeConduccion({
-            celdas: celdasParcela,
-            sembradas,
-            pozo: puntoEquipo,
-            entrada: cerca?.lngLat ?? null,
-        });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [celdasParcela, celdas, puntoEquipo, vertices, zonaDeCelda, sinTuberiaSet]);
+    const conduccion = plan.conduccion;
     const tuberiaM = conduccion?.longitudM ?? null;
+    // Tubería del pozo al PRIMER mecate sembrado: el tronco (ramal sin
+    // bloque) más el primer ramal, que es el del bloque más cercano. Misma
+    // lectura que `tuberia_hasta_cultivo_m` en el backend, que es la que
+    // pone el aviso en la propuesta y en el documento.
+    const hastaCultivoM = useMemo(() => {
+        const ramales = conduccion?.ramales ?? [];
+        if (!ramales.length) return null;
+        let i = 0;
+        let total = 0;
+        if (ramales[0].bloque == null) { total += ramales[0].longitud_m ?? 0; i = 1; }
+        if (i < ramales.length) total += ramales[i].longitud_m ?? 0;
+        return Math.round(total);
+    }, [conduccion]);
+    const pozoLejos = Boolean(puntoEquipo && hastaCultivoM != null
+        && hastaCultivoM > RADIO_AVISO_LEJOS_M);
 
     // Hacia arriba en cuanto cambia, con la forma que espera el backend
     // (`red_conduccion`: tramos en [lng, lat], metros y codos). En efecto y
@@ -1199,28 +1222,15 @@ const CuadriculaPozo = ({
         // cada lado, que es por donde de verdad entra la tubería — y es la
         // misma función que ya usa el dibujo, así que ahora el aviso y la
         // línea roja hablan del mismo metro.
-        const alBorde = bordeMasCercano(vertices, [lng, lat]);
-        const distMinima = alBorde ? alBorde.distanciaM : Math.min(
-            ...vertices.map((v) => distanciaM([lng, lat], v)));
+        // Lejos DEL CULTIVO: ya no se decide aquí. Se deriva de la red
+        // trazada (`pozoLejos`, abajo) para que se vea también al arrastrar
+        // el marcador y al volver a abrir el paso, y mide la tubería hasta
+        // el primer mecate sembrado, no la distancia a la orilla.
         let avisoDistancia = null;
-        if (distMinima > RADIO_AVISO_LEJOS_M) {
-            avisoDistancia = {
-                tono: 'warning',
-                // Se dice DE QUÉ está lejos y cuánta tubería son en total,
-                // que es el número que de verdad decide la bomba: los
-                // metros hasta la orilla son solo el principio del camino,
-                // y quedarse en ellos hacía pensar que el gasto era ese.
-                texto: `El pozo está a unos ${Math.round(distMinima)} m de la `
-                    + 'orilla más cercana de tu parcela. El agua todavía tiene '
-                    + 'que llegar desde ahí hasta cada mecate sembrado: '
-                    + 'mira los metros de tubería, que son los que deciden '
-                    + 'la bomba.',
-            };
-        }
 
         // Espacio: solo si hay una propuesta calculada de la que sacar
         // cuántos paneles hacen falta (ver limitación conocida, arriba).
-        if (!avisoDistancia && numPaneles && (anchoPanelM || PANEL_ANCHO_RESPALDO_M)) {
+        if (numPaneles && (anchoPanelM || PANEL_ANCHO_RESPALDO_M)) {
             const libres = mecatesLibresAlrededor([lng, lat], contexto);
             const caben = panelesQueCaben(libres, anchoPanelM || PANEL_ANCHO_RESPALDO_M);
             if (caben < numPaneles) {
@@ -1513,7 +1523,18 @@ const CuadriculaPozo = ({
                         `puntoEquipo`, la misma prop que dice de qué zona es
                         este dibujo. Así cambia solo al cambiar de zona, sin
                         arrastrar el texto de la zona anterior. */}
-                    {puntoEquipo && !aviso && (
+                    {pozoLejos && !aviso && (
+                        <IonChip className="cuadricula-pozo__aviso" color="warning">
+                            <IonIcon icon={warningOutline} />
+                            <IonLabel className="ion-text-wrap">
+                                {`El pozo de la Zona ${numeroZonaActiva} queda a ${hastaCultivoM} m de `
+                                    + 'tubería del primer mecate sembrado. Esos metros no riegan nada: '
+                                    + 'se compran y le quitan presión a la bomba. Si hay agua más cerca '
+                                    + 'del cultivo, el sistema sale más barato.'}
+                            </IonLabel>
+                        </IonChip>
+                    )}
+                    {puntoEquipo && !aviso && !pozoLejos && (
                         <IonChip className="cuadricula-pozo__aviso" color="success">
                             <IonIcon icon={checkmarkCircleOutline} />
                             <IonLabel className="ion-text-wrap">
@@ -1582,9 +1603,10 @@ const CuadriculaPozo = ({
                             >
                                 <IonIcon icon={refreshOutline} />
                                 <IonLabel className="ion-text-wrap">
-                                    {`${Object.keys(zonasManuales).length} mecate`
-                                     + `${Object.keys(zonasManuales).length === 1 ? '' : 's'} `
-                                     + 'movido a mano. Toca para volver al reparto automático.'}
+                                    {Object.keys(zonasManuales).length === 1
+                                        ? '1 mecate movido a mano. Toca para volver al reparto automático.'
+                                        : `${Object.keys(zonasManuales).length} mecates movidos a mano. `
+                                          + 'Toca para volver al reparto automático.'}
                                 </IonLabel>
                             </IonChip>
                         )}
@@ -1596,10 +1618,11 @@ const CuadriculaPozo = ({
                             >
                                 <IonIcon icon={warningOutline} />
                                 <IonLabel className="ion-text-wrap">
-                                    {`${sinTuberiaSet.size} mecate`
-                                     + `${sinTuberiaSet.size === 1 ? '' : 's'} sin tubería`
-                                     + ` en la Zona ${numeroZonaActiva}: están sembrados y esta`
-                                     + ' bomba no los riega. Toca para volver a tenderla.'}
+                                    {sinTuberiaSet.size === 1
+                                        ? `1 mecate sin tubería en la Zona ${numeroZonaActiva}: está sembrado y esta `
+                                          + 'bomba no lo riega. Toca para volver a tenderla.'
+                                        : `${sinTuberiaSet.size} mecates sin tubería en la Zona ${numeroZonaActiva}: `
+                                          + 'están sembrados y esta bomba no los riega. Toca para volver a tenderla.'}
                                 </IonLabel>
                             </IonChip>
                         )}
@@ -1618,7 +1641,7 @@ const CuadriculaPozo = ({
                                         <div className="cuadricula-pozo__riego">
                                             {resumenRiego.map(({ cultivo, metodo }) => (
                                                 <IonChip key={cultivo} className="cuadricula-pozo__riego-chip" color="medium">
-                                                    <span aria-hidden="true">{iconoDeCultivo(cultivo)}</span>
+                                                    <IconoCultivo nombre={cultivo} tam={16} />
                                                     <IonIcon icon={metodo.clave === 'goteo' ? waterOutline : sunnyOutline} />
                                                     <IonLabel>{`${cultivo}: ${metodo.nombre}`}</IonLabel>
                                                 </IonChip>

@@ -67,9 +67,49 @@ def solicitar(proyecto_id: int):
         # qué ids de proyecto existen.
         return jsonify({"error": "Proyecto no encontrado"}), 404
 
-    tipo = (request.get_json(silent=True) or {}).get("tipo", "propuesta")
+    cuerpo = request.get_json(silent=True) or {}
+    tipo = cuerpo.get("tipo", "propuesta")
     if tipo not in TIPOS:
         return jsonify({"error": f"Tipo inválido. Use uno de: {', '.join(TIPOS)}"}), 400
+
+    # ── Un documento no se emite de un cálculo que dejó de valer ───────
+    #
+    # Si la parcela cambió desde que se guardó este proyecto (se movió un
+    # pozo, se redibujó la tubería, se anexó una zona, se repintaron los
+    # cultivos), sus cifras ya no la describen — y la pantalla dejó de
+    # enseñarlas por eso mismo (ver `firma_entradas` en
+    # calculos/models.py). Un PDF es peor que la pantalla: sale de la app,
+    # se imprime y se lleva a una ventanilla, así que esconder el número y
+    # dejar imprimirlo sería el peor de los dos mundos.
+    #
+    # El botón del detalle ya está apagado en ese estado, pero el guardián
+    # tiene que estar AQUÍ: la pantalla es una de las formas de pedirlo, no
+    # la única (hay reintentos, y el móvil y el navegador son dos clientes).
+    #
+    # `forzar` sigue pasando por encima, que es para lo que existe
+    # (soporte: rehacer un PDF que salió mal sin tocar el proyecto).
+    if not bool(cuerpo.get("forzar")) and proyecto.entradas_cambiaron():
+        return jsonify({
+            "error": "Este dimensionamiento dejó de valer: la parcela cambió "
+                     "después de calcularlo. Vuelve a calcular y guarda antes "
+                     "de generar el documento.",
+            "codigo": "entradas_cambiaron",
+        }), 409
+
+    # `zona`: el documento de UNA zona, además del combinado. `None` es el
+    # combinado de siempre (todas las zonas en un documento).
+    zona_numero = cuerpo.get("zona")
+    fila_zona = None
+    if zona_numero is not None:
+        from app.calculos.models import ProyectoZona
+        try:
+            zona_numero = int(zona_numero)
+        except (TypeError, ValueError):
+            return jsonify({"error": "zona debe ser un número"}), 400
+        fila_zona = ProyectoZona.query.filter_by(
+            proyecto_id=proyecto_id, numero=zona_numero).first()
+        if fila_zona is None:
+            return jsonify({"error": f"El proyecto no tiene zona {zona_numero} calculada"}), 404
 
     # ── Si ya hay uno, no se genera otro ────────────────────────────
     #
@@ -83,12 +123,18 @@ def solicitar(proyecto_id: int):
     #
     # `forzar` queda para soporte: si un PDF salió mal por una plantilla
     # rota, hay que poder rehacerlo sin tocar el proyecto.
-    forzar = bool((request.get_json(silent=True) or {}).get("forzar"))
+    forzar = bool(cuerpo.get("forzar"))
     if not forzar:
+        # Solo vale uno HECHO DESPUÉS del último guardado del proyecto, y del
+        # MISMO alcance (combinado o esa zona). Desde que guardar dejó de
+        # generar documento, el de antes de recalcular seguía vivo y se
+        # devolvía como "ya lo tenías", con las cifras viejas.
         existente = (Reporte.query
-                     .filter_by(proyecto_id=proyecto_id, tipo=tipo)
+                     .filter_by(proyecto_id=proyecto_id, tipo=tipo,
+                                proyecto_zona_id=fila_zona.id if fila_zona else None)
                      .filter(Reporte.deleted_at.is_(None),
-                             Reporte.estado.in_(("listo", "generando")))
+                             Reporte.estado.in_(("listo", "generando")),
+                             Reporte.created_at >= proyecto.updated_at)
                      .order_by(Reporte.created_at.desc())
                      .first())
         if existente is not None:
@@ -115,7 +161,9 @@ def solicitar(proyecto_id: int):
         proyecto_id=proyecto_id,
         usuario_id=int(get_jwt_identity()),
         tipo=tipo,
-        titulo=f"Propuesta: {proyecto.nombre_proyecto or proyecto_id}",
+        proyecto_zona_id=fila_zona.id if fila_zona else None,
+        titulo=(f"Propuesta: {proyecto.nombre_proyecto or proyecto_id}"
+                + (f", zona {zona_numero}" if fila_zona else "")),
         estado="generando",
     )
     db.session.add(reporte)
@@ -125,7 +173,8 @@ def solicitar(proyecto_id: int):
     db.session.commit()
 
     tarea = generar_reporte_proyecto.delay(
-        proyecto_id, str(get_jwt_identity()), tipo, reporte.id)
+        proyecto_id, str(get_jwt_identity()), tipo, reporte.id, "neutro",
+        zona_numero if fila_zona else None)
     return jsonify({
         "mensaje": "Generación en curso. Se avisará al terminar.",
         "tarea_id": tarea.id,
@@ -187,7 +236,8 @@ def listar():
     # PAGINADA, así que en la página dos no están los documentos anteriores
     # y cualquier cuenta local saldría mal.
     #
-    # Por fecha ascendente: el primero que se generó es la v1.
+    # Por fecha ascendente: el primero que se generó es la v1. Y por ZONA:
+    # el documento de la zona 2 no es "la versión siguiente" del combinado.
     versiones = {}
     ids = [r.id for r in filas]
     if ids:
@@ -195,7 +245,8 @@ def listar():
         if proyectos:
             orden = db.session.execute(text("""
                 SELECT id, ROW_NUMBER() OVER (
-                           PARTITION BY proyecto_id ORDER BY created_at
+                           PARTITION BY proyecto_id, COALESCE(proyecto_zona_id, 0)
+                           ORDER BY created_at
                        ) AS version
                   FROM reportes.reporte
                  WHERE proyecto_id = ANY(:proyectos)

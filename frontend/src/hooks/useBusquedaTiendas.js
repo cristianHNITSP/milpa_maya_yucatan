@@ -26,73 +26,71 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { suscribir } from '../utils/hubSocket';
+import {
+    anotarBusqueda, darPorPerdida, obtenerBusquedas, olvidarBusqueda,
+    onCambioBusquedas,
+} from '../utils/busquedasEnCurso';
 
-// Cuánto se espera el aviso final antes de darlo por perdido. La tarea lo
-// publica SIEMPRE, también cuando revienta (ver `_terminar_busqueda` en
-// app/tasks.py), así que esto solo cubre que el worker muera de golpe o que
-// el socket esté caído. Sin este tope el botón se quedaría en "Buscando…"
-// para siempre, que es peor que decir que no se sabe.
-//
-// TIENE que ser mayor que el límite duro de la tarea
-// (`SEGUNDOS_BUSQUEDA_TIENDAS_DURO`, 270 s): el servidor sabe POR QUÉ paró
-// y lo dice con esas palabras ("tardó más de 4 minutos y se detuvo"),
-// mientras que este plantón solo sabe que no llegó nada. Si se cruzaran,
-// ganaría siempre el mensaje que menos explica.
-const ESPERA_MAXIMA_MS = 6 * 60 * 1000;
+// Sin plantón propio: vive en utils/busquedasEnCurso.js (`vigilar`), que
+// sigue contando con esta pantalla desmontada y desde la ÚLTIMA señal, no
+// desde el arranque. El de aquí (6 min desde el arranque, cancelado al
+// desmontar) fue justo lo que dejó la barra en 90 % cuando el worker se
+// reinició a mitad: el usuario había cambiado de sección.
 
 export default function useBusquedaTiendas() {
-    // `{clave: {progreso, diagnostico, error}}`. Un mapa y no un solo id:
-    // se pueden lanzar dos búsquedas y hay que poder ver las dos.
-    const [estados, setEstados] = useState({});
-    const [enCurso, setEnCurso] = useState(() => new Set());
+    // ── El estado NO vive aquí ──────────────────────────────────────────
+    //
+    // Vivía: `estados` y `enCurso` eran `useState` de este hook, y las
+    // búsquedas vivas un `useRef`. Con eso, salir de la sección
+    // desmontaba el componente, se iban las suscripciones y el mapa de
+    // vivas, y los avisos que el worker seguía publicando caían al vacío
+    // — al volver, la pantalla no sabía que había una búsqueda en curso y
+    // el candado del servidor seguía tomado. Reportado: "si cambio de
+    // sección el worker de Celery muere buscando" (no muere: la pantalla
+    // deja de escuchar) y "se quedó bucleado".
+    //
+    // Ahora la fuente es `utils/busquedasEnCurso.js`, que vive en el
+    // MÓDULO y escucha el bus una sola vez. Este hook solo se asoma: la
+    // API que ven las dos pantallas (`buscando`, `estadoDe`, `buscar`,
+    // `limpiar`) no cambia.
+    const [tabla, setTabla] = useState(obtenerBusquedas);
+    useEffect(() => onCambioBusquedas(setTabla), []);
 
-    // Las búsquedas vivas, con la función que las resuelve cuando llega su
-    // aviso final. Un ref y no estado: el suscriptor se registra UNA vez y
-    // no debe rehacerse a cada cambio, o se perdería el aviso justo en el
-    // hueco entre desuscribirse y volver a suscribirse.
+    // Las promesas que esperan el final, SOLO de las búsquedas lanzadas
+    // desde esta pantalla: quien pulsó el botón quiere `await`. Las de
+    // otras pantallas se ven igual (vienen del módulo) pero no hay a quién
+    // resolverle.
     const vivas = useRef(new Map());
 
-    const cerrar = useCallback((clave) => {
-        const viva = vivas.current.get(clave);
-        if (viva?.temporizador) clearTimeout(viva.temporizador);
-        vivas.current.delete(clave);
-        setEnCurso((s) => {
-            const siguiente = new Set(s);
-            siguiente.delete(clave);
-            return siguiente;
-        });
-    }, []);
+    const cerrar = useCallback((clave) => { vivas.current.delete(clave); }, []);
 
+    // El final de una búsqueda propia resuelve su promesa. Se mira la
+    // TABLA en vez de suscribirse al bus otra vez: así no hay dos fuentes
+    // que puedan discrepar.
     useEffect(() => {
-        const soltarProgreso = suscribir('BUSQUEDA_TIENDAS_PROGRESO', (ev) => {
-            // Un aviso de una búsqueda que ya terminó puede cruzarse con el
-            // final: llegan por caminos distintos y no hay orden garantizado.
-            if (!ev?.clave || !vivas.current.has(ev.clave)) return;
-            setEstados((p) => ({
-                ...p,
-                [ev.clave]: {
-                    ...(p[ev.clave] || {}),
-                    progreso: { progreso: ev.progreso, paso: ev.paso },
-                },
-            }));
-        });
+        for (const [clave, viva] of vivas.current.entries()) {
+            const b = tabla[clave];
+            if (b && b.terminadaEn) {
+                cerrar(clave);
+                viva.resolver?.(b);
+            }
+        }
+    }, [tabla, cerrar]);
 
-        const soltarListo = suscribir('BUSQUEDA_TIENDAS_LISTA', (ev) => {
-            if (!ev?.clave) return;
-            const viva = vivas.current.get(ev.clave);
-            setEstados((p) => ({
-                ...p,
-                [ev.clave]: ev.error
-                    ? { error: ev.error }
-                    : { diagnostico: ev.diagnostico ?? null },
-            }));
-            cerrar(ev.clave);
-            viva?.resolver?.(ev);
-        });
+    // Al desmontar NO se cancela nada ni se limpia el módulo: la búsqueda
+    // sigue, el panel de avisos la sigue enseñando y el aviso final lo da
+    // el módulo. Solo se sueltan las promesas propias, que ya no tienen a
+    // quién contestar.
+    useEffect(() => () => { vivas.current.clear(); }, []);
 
-        return () => { soltarProgreso?.(); soltarListo?.(); };
-    }, [cerrar]);
+    // La forma que las dos pantallas ya consumen: `{progreso: {...}}`
+    // mientras trabaja, `{diagnostico}` o `{error}` al terminar.
+    const estados = {};
+    for (const b of Object.values(tabla)) {
+        estados[b.clave] = b.terminadaEn
+            ? (b.error ? { error: b.error } : { diagnostico: b.diagnostico ?? null })
+            : { progreso: { progreso: b.progreso ?? 0, paso: b.paso ?? '' } };
+    }
 
     /**
      * Lanza la búsqueda y espera a su aviso final.
@@ -106,32 +104,19 @@ export default function useBusquedaTiendas() {
      * `peticion` es la llamada concreta, que cada pantalla ya tiene.
      * Devuelve el payload del aviso final.
      */
-    const buscar = useCallback(async (clave, peticion) => {
+    const buscar = useCallback(async (clave, peticion, etiquetas = {}) => {
         if (vivas.current.has(clave)) return null;
+        // Y tampoco si la lanzó OTRA pantalla y sigue viva: el candado del
+        // servidor contestaría 409 y el usuario vería un error donde en
+        // realidad hay trabajo en curso.
+        const yaViva = obtenerBusquedas()[clave];
+        if (yaViva && !yaViva.terminadaEn) return null;
 
         let resolver;
         const terminado = new Promise((r) => { resolver = r; });
-        const temporizador = setTimeout(() => {
-            setEstados((p) => ({
-                ...p,
-                [clave]: {
-                    error: 'La búsqueda no contestó. Puede que siga corriendo: '
-                        + 'vuelve a entrar en un momento antes de repetirla.',
-                },
-            }));
-            cerrar(clave);
-            resolver(null);
-        }, ESPERA_MAXIMA_MS);
-
-        vivas.current.set(clave, { resolver, temporizador });
-        setEnCurso((s) => new Set(s).add(clave));
-        setEstados((p) => ({
-            ...p,
-            // Se limpia lo de la vez anterior y se arranca con un paso
-            // propio: sin esto, el primer segundo enseña el resultado viejo,
-            // que es peor que no enseñar nada.
-            [clave]: { progreso: { progreso: 0, paso: 'Encolando la búsqueda' } },
-        }));
+        vivas.current.set(clave, { resolver });
+        // Al módulo: de aquí lo leen esta pantalla Y el panel de avisos.
+        anotarBusqueda(clave, etiquetas);
 
         try {
             const respuesta = await peticion();
@@ -145,28 +130,21 @@ export default function useBusquedaTiendas() {
             // Encolada. Lo que importa llega por el bus, no por aquí.
             return await terminado;
         } catch (err) {
-            setEstados((p) => ({
-                ...p,
-                [clave]: {
-                    error: err?.mensaje || err?.message
-                        || 'No se pudo buscar más tiendas.',
-                },
-            }));
+            // Sin anunciar: se relanza y la pantalla lo dice con su propio
+            // texto de respaldo (ver `darPorPerdida`).
+            darPorPerdida(clave, err?.mensaje || err?.message
+                || 'No se pudo buscar más tiendas.', { anunciar: false });
             cerrar(clave);
             throw err;
         }
     }, [cerrar]);
 
     /** Cerrar el mini-estado de una fila sin tocar las demás. */
-    const limpiar = useCallback((clave) => setEstados((p) => {
-        const siguiente = { ...p };
-        delete siguiente[clave];
-        return siguiente;
-    }), []);
+    const limpiar = useCallback((clave) => olvidarBusqueda(clave), []);
 
     return {
         estados,
-        buscando: (clave) => enCurso.has(clave),
+        buscando: (clave) => Boolean(tabla[clave] && !tabla[clave].terminadaEn),
         estadoDe: (clave) => estados[clave] || null,
         buscar,
         limpiar,

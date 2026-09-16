@@ -73,6 +73,7 @@ import './theme/identidad.css'
 
 import { vigilarArmazon } from './utils/armazon.js'
 import App from './App.jsx'
+import AvisosTrabajo from './components/ui/AvisosTrabajo.jsx'
 import { PlatformProvider } from './context/PlatformContext.jsx'
 import { ThemeProvider } from './context/ThemeContext.jsx'
 import { EscenarioProvider } from './context/EscenarioContext.jsx'
@@ -156,6 +157,10 @@ createRoot(document.getElementById('root')).render(
                   <App />
                 )}
               </AuthProvider>
+              {/* Avisos de trabajo en curso (Sileo con la piel del sistema):
+                  uno para toda la app, fuera del router, para que un cálculo
+                  que sigue al cambiar de pantalla no pierda su aviso. */}
+              <AvisosTrabajo />
             </AccessibilityProvider>
           </EscenarioProvider>
         </ThemeProvider>

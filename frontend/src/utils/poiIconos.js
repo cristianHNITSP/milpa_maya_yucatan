@@ -169,9 +169,21 @@ const PROPORCION_GLIFO = 0.58;
 // rasteriza SVG sin problema — es un camino de decodificación distinto al
 // de `createImageBitmap`) y se le pasan los píxeles ya listos a
 // `map.addImage`, que los acepta directo sin volver a decodificar nada.
+// ── Marcador SÍNCRONO mientras se dibuja ────────────────────────────────
+//
+// MapLibre espera que el manejador de 'styleimagemissing' añada la imagen EN
+// ESE MISMO instante; si no, avisa `Image "poi-…" could not be loaded` y
+// coloca el símbolo sin icono. Dibujar la insignia (SVG → lienzo) es
+// asíncrono, así que el aviso salía siempre (visto en consola al abrir Mis
+// Parcelas, con la fábrica de miniaturas). Se añade ya un cuadro transparente
+// del MISMO tamaño y, al terminar, se sustituyen sus píxeles con `updateImage`
+// (exige mismas dimensiones): el símbolo ya colocado pasa a verse con icono.
+const MARCADOR = new Uint8Array(LADO_ICONO_PX * LADO_ICONO_PX * 4);
+
 function construirIcono(map, grupo, colorFondo, colorBorde, prefijo = 'poi', iconoPorGrupo = ICONO_POR_GRUPO) {
     const id = `${prefijo}-${grupo}`;
     if (!map?.style || !map.hasImage || map.hasImage(id)) return;
+    map.addImage(id, { width: LADO_ICONO_PX, height: LADO_ICONO_PX, data: MARCADOR });
     const uri = `data:image/svg+xml;utf8,${encodeURIComponent(
         svgConEstilo(iconoPorGrupo[grupo], 'fill="#ffffff"')
     )}`;
@@ -190,11 +202,10 @@ function construirIcono(map, grupo, colorFondo, colorBorde, prefijo = 'poi', ico
         // Es el mismo caso que ya estaba resuelto en `iconosMecate.js`;
         // aquí faltaba.
         if (!map?.style || !map.hasImage) return;
-        if (map.hasImage(id)) return; // pudo registrarse mientras cargaba (dos disparadores casi juntos)
         const lienzo = document.createElement('canvas');
         lienzo.width = LADO_ICONO_PX;
         lienzo.height = LADO_ICONO_PX;
-        const ctx = lienzo.getContext('2d');
+        const ctx = lienzo.getContext('2d', { willReadFrequently: true }); // se lee con getImageData
         const centro = LADO_ICONO_PX / 2;
 
         // Círculo de fondo — mismo aspecto que tenía la capa 'circle' que
@@ -226,7 +237,9 @@ function construirIcono(map, grupo, colorFondo, colorBorde, prefijo = 'poi', ico
         // perder en ese rato. `addImage` sobre un mapa sin estilo lanza
         // igual que `hasImage`.
         if (!map?.style) return;
-        map.addImage(id, { width: LADO_ICONO_PX, height: LADO_ICONO_PX, data });
+        // El estilo pudo rehacerse (y perder el marcador) mientras se dibujaba.
+        if (map.hasImage(id)) map.updateImage(id, { width: LADO_ICONO_PX, height: LADO_ICONO_PX, data });
+        else map.addImage(id, { width: LADO_ICONO_PX, height: LADO_ICONO_PX, data });
     };
     // Sin red, o el data URI de algún ícono resultó inválido: esa categoría
     // se queda sin insignia — no es motivo para que fallen las demás.

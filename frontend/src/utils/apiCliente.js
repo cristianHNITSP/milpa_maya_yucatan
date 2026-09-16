@@ -1,3 +1,4 @@
+import { compartida, vaciarLecturasCompartidas } from './peticionCompartida';
 import { ENTORNO } from './entorno';
 // Cliente HTTP contra la API real. Patrón fijado en docs/CLAUDE.md: el JWT
 // viaja en cookies HttpOnly (el navegador las manda solo, nunca se leen ni
@@ -180,7 +181,48 @@ function avisarMantenimiento(error) {
  * (el cuerpo JSON de error, si lo hubo) — quien llama decide cómo mostrarlo,
  * mismo patrón que ya usan los `catch` del resto del frontend.
  */
+/**
+ * Un GET repetido dentro del mismo instante es UNA sola petición.
+ *
+ * ── Lo que se vio en los registros del backend ──────────────────────────
+ *
+ *     GET /api/calculos/clima-municipio?lat=…&lng=…        ×2
+ *     GET /api/calculos/parcelas/23623/calculo/horario…    ×2
+ *     GET /api/calculos/proyectos/sin-ver                  ×8 (mismo segundo)
+ *
+ * Tres causas distintas, un solo remedio: varias copias vivas del mismo hook
+ * (Ionic mantiene montadas las páginas ya visitadas, así que hay una cabecera
+ * por pestaña), dos componentes que necesitan el mismo dato, y en desarrollo
+ * StrictMode montando cada efecto dos veces. Ninguna es un bug de quien
+ * llama —todos necesitan el dato— y ninguna se arregla en su sitio sin
+ * inventar un estado global por cada dato.
+ *
+ * Se arregla aquí, que es por donde pasan todos: si ya hay una petición EN
+ * VUELO a la misma ruta, se devuelve ESA promesa. Cada duplicado que se
+ * ahorra es un viaje de red, un JSON que no se decodifica y un `setState`
+ * menos en el hilo principal — que es justo lo que se notaba como "el mapa
+ * va lento" mientras se abría una parcela.
+ *
+ * ── Y por qué solo los GET ──────────────────────────────────────────────
+ *
+ * Un GET es una pregunta: dos preguntas iguales a la vez tienen la misma
+ * respuesta. Un POST/PATCH/DELETE es una orden, y dos órdenes iguales NO son
+ * una (dos guardados, dos borrados). Además, cualquier escritura puede
+ * cambiar lo que respondería cualquier lectura, así que invalida lo
+ * guardado: sin eso, guardar y releer devolvería el estado de antes.
+ */
+const ES_LECTURA = (opciones) => !opciones?.method || opciones.method.toUpperCase() === 'GET';
+
 export async function apiFetch(ruta, opciones = {}) {
+    if (ES_LECTURA(opciones)) {
+        return compartida(`GET ${ruta}`, () => conRefresco(ruta, opciones));
+    }
+    // Una escritura puede cambiar lo que respondería cualquier lectura.
+    vaciarLecturasCompartidas();
+    return conRefresco(ruta, opciones);
+}
+
+async function conRefresco(ruta, opciones) {
     try {
         return await crudo(ruta, opciones);
     } catch (error) {

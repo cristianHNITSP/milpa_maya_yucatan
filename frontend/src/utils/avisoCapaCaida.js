@@ -87,8 +87,7 @@ export function doselEstaCaido() {
     return avisadas.has('Vegetación');
 }
 
-// Se reinicia junto con el resto del progreso de carga (ver
-// utils/progresoCarga.js): si el usuario sale del mapa y vuelve —o el
+// Se reinicia al entrar al mapa (MapPage.jsx): si el usuario sale y vuelve —o el
 // servidor se recupera entre una visita y otra— merece volver a intentarse
 // y, si vuelve a fallar, volver a avisarse.
 export function reiniciarAvisosCapaCaida() {

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { IonList, IonListHeader, IonLabel } from '@ionic/react';
+import { IonList, IonListHeader, IonLabel, useIonRouter } from '@ionic/react';
 import { notificationsOffOutline } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import AvisoDocumento from '../components/AvisoDocumento';
+import AvisoBusqueda from '../components/AvisoBusqueda';
+import { useAvisosBusquedas } from '../hooks/useAvisosBusquedas';
 import ListaVacia from '../components/ListaVacia';
 import Paginador from '../components/Paginador';
 import { SkeletonList } from '../components/LoadingSkeletons';
@@ -35,6 +37,13 @@ import '../components/NotificacionesModal.css';
  */
 const NotificacionesPage = () => {
     const { esInvitado } = useAuth();
+    // Las búsquedas del bot, las mismas que enseña el panel de la campana.
+    // No vienen del servidor (viven en utils/busquedasEnCurso.js, alimentadas
+    // por el socket), así que no pasan por `cargar` ni por el paginador:
+    // son un puñado y son de AHORA. Reportado: "esa notificación no sale
+    // en la ruta de notificaciones, solo sale en el panel".
+    const busquedas = useAvisosBusquedas();
+    const router = useIonRouter();
     const [datos, setDatos] = useState(null);
     const [pagina, setPagina] = useState(1);
     const cargando = datos === null;
@@ -166,6 +175,23 @@ const NotificacionesPage = () => {
                 ev?.detail?.complete?.();
             }}
         >
+            {(busquedas.vivas.length > 0 || busquedas.terminadas.length > 0) && (
+                <IonList inset>
+                    <IonListHeader>
+                        <IonLabel>Búsquedas del bot</IonLabel>
+                    </IonListHeader>
+                    <div className="avisos__lista lq-stagger">
+                        {[...busquedas.vivas, ...busquedas.terminadas].map((b) => (
+                            <AvisoBusqueda
+                                key={b.clave}
+                                b={b}
+                                onIrA={(bus) => router.push(busquedas.irA(bus), 'forward')}
+                                onQuitar={busquedas.descartar}
+                            />
+                        ))}
+                    </div>
+                </IonList>
+            )}
             {(cargando || refrescando) ? (
                 <SkeletonList title="Notificaciones" rows={6} icono chip />
             ) : (

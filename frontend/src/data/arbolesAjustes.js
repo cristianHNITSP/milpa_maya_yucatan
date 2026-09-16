@@ -16,7 +16,7 @@
 // rampa, la escena se acostaría a trozos.
 //
 //   · utils/arbolesCapa3d.js::ajustarDetallePorInclinacion  (árboles)
-//   · utils/infraCapa3d.js::ajustarVolumen                  (antenas, silos)
+//   · utils/puentesCapa3d.js::ajustarVolumen                (puentes)
 //   · components/MapView.jsx::alInclinar                    (edificios)
 //
 // Lo demás vive junto a la lógica que lo usa, que es donde se puede cambiar

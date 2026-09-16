@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>puentes 3D</title>
+<link rel="stylesheet" href="/node_modules/maplibre-gl/dist/maplibre-gl.css">
+<style>html,body,#mapa{margin:0;width:1280px;height:760px}</style>
+<div id="mapa"></div>
+<script type="module">
+// Arnés de los puentes 3D: MapLibre real, el PMTiles real de puentes que sirve
+// el backend (backend/scripts/puentes3d.py) y la capa real
+// (utils/puentesCapa3d.js), con las mismas calles y sonda que MapView.jsx.
+// Lo dirige scripts/prueba-arboles-navegador.cjs (fase de puentes).
+import maplibregl from 'maplibre-gl';
+import { fuentePmtilesRemota } from '/src/utils/relieveProtocol.js';
+import { callesUrl, puentes3dUrl } from '/src/utils/relieveConfig.js';
+import { CapaPuentes3D, FUENTE_PUENTES } from '/src/utils/puentesCapa3d.js';
+
+const anchoVia = (base, ancha) => ['interpolate', ['exponential', 2], ['zoom'],
+    12, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], ancha[0], base[0]],
+    16, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], ancha[1], base[1]],
+    20, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], ancha[2], base[2]]];
+const aRas = ['all',
+    ['any', ['!', ['has', 'bridge']], ['==', ['get', 'bridge'], 'no']],
+    ['any', ['!', ['has', 'tunnel']], ['==', ['get', 'tunnel'], 'no']]];
+const mapa = new maplibregl.Map({
+    container: 'mapa',
+    style: {
+        version: 8,
+        sources: {
+            calles: { type: 'vector', url: fuentePmtilesRemota(callesUrl()) },
+            [FUENTE_PUENTES]: { type: 'vector', url: fuentePmtilesRemota(puentes3dUrl()) },
+        },
+        layers: [
+            { id: 'fondo', type: 'background', paint: { 'background-color': '#ece6d8' } },
+            // Las mismas calles que Ciudad 3D (MapView.jsx: ANCHO_CALLE,
+            // ANCHO_FILO, sin puentes ni túneles a ras de suelo).
+            { id: 'calles-filo', type: 'line', source: 'calles', 'source-layer': 'calles', filter: aRas,
+                paint: { 'line-color': '#4a4334', 'line-width': anchoVia([1.3, 4.5, 44], [2.0, 8.5, 100]), 'line-opacity': 0.55 },
+                layout: { 'line-cap': 'round', 'line-join': 'round' } },
+            { id: 'calles', type: 'line', source: 'calles', 'source-layer': 'calles', filter: aRas,
+                paint: { 'line-color': '#fbf8f0', 'line-width': anchoVia([0.5, 2.5, 40], [1.2, 6, 96]) },
+                layout: { 'line-cap': 'round', 'line-join': 'round' } },
+            { id: 'sonda-puentes-3d', type: 'line', source: FUENTE_PUENTES, 'source-layer': 'puentes3d',
+                filter: ['==', ['get', '__sonda_nunca'], 1], paint: { 'line-opacity': 0 } },
+        ],
+    },
+    center: [-89.6205, 21.0480], zoom: 17.2, pitch: 60, bearing: 30,
+    canvasContextAttributes: { antialias: true, preserveDrawingBuffer: true },
+});
+window.__mapa = mapa;
+window.__errores = [];
+mapa.on('error', (e) => window.__errores.push(String(e.error?.message ?? e)));
+// Igual que MapView.jsx::agregarCapasCustom: al montar y, como MapLibre quita
+// las capas custom al perder el contexto WebGL, otra vez al restaurarlo.
+const agregar = () => {
+    const capa = new CapaPuentes3D({ concreto: '#bdb7ab', peatonal: '#d8c69c', madera: '#8a6a4a', rodamiento: '#fbf8f0' });
+    mapa.addLayer(capa);
+    capa.setVisible(true);
+    capa.ajustarVolumen(mapa.getPitch());
+    window.__puentes = capa;
+};
+mapa.on('pitch', () => window.__puentes?.ajustarVolumen(mapa.getPitch()));
+// Al restaurar el estilo todavía se está rehaciendo: se espera, como hace
+// MapView.jsx con `cuandoEstiloUsable`.
+mapa.on('webglcontextrestored', () => {
+    const intentar = () => { if (!mapa.getLayer('fondo')) return; mapa.off('styledata', intentar); agregar(); };
+    if (mapa.getLayer('fondo')) agregar(); else mapa.on('styledata', intentar);
+});
+mapa.on('load', () => { agregar(); window.__listo = true; });
+</script>

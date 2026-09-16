@@ -1,9 +1,8 @@
 // Árboles 3D como geometría real (no un campo de alturas). Es el ÚNICO
 // camino para que la copa vuele sobre el tronco: el terreno de MapLibre
 // guarda una sola altura por punto, así que ahí una copa que sobresale del
-// tronco es representable — por eso la fusión al DEM (utils/dosel.js +
-// relieveVegetacion.js, que se conserva y sigue siendo la opción por
-// defecto) llega como mucho a bultos apoyados en el suelo.
+// tronco NO es representable — por eso la antigua fusión del dosel al DEM
+// llegaba como mucho a bultos apoyados en el suelo (y se retiró).
 //
 // Patrón de posicionamiento: el del ejemplo oficial de MapLibre
 // (test/examples/add-a-3d-model-using-threejs.html), al pie de la letra,
@@ -24,9 +23,12 @@ import { MercatorCoordinate } from 'maplibre-gl';
 import { TOPE_ARBOLES } from './arbolesDatos';
 import { PITCH_SIN_VOLUMEN, PITCH_VOLUMEN_PLENO } from '../data/arbolesAjustes';
 import { geometriaSombra } from './arbolesCopa';
+import { tapadosPorCopas, copasDePuntos } from './oclusionArboles';
 import { construirModelo, PERFILES, NIVELES, VARIANTES_POR_NIVEL } from './arbolesModelos';
 import {
     hornearAtlas, materialImpostor, geometriaImpostor, vectoresDeCamara, columnaAtlas,
+    VIDA_GLSL, DURACION_VIDA_MS,
+    APLASTADO_GLSL, MAX_ANILLO,
 } from './arbolesImpostores';
 import { ESPECIES } from './arbolesMuestreo';
 import { perf, perfEvento } from './perfLog';
@@ -203,12 +205,46 @@ const SOMBRA_POR_COPA = 1.08;
 // como un simple "aparecer", no como un crecimiento. 450ms sigue siendo
 // rápido (no estorba mientras se navega) pero ya se alcanza a VER la copa
 // abrirse.
-const DURACION_CRECER = 450;
+const DURACION_CRECER = DURACION_VIDA_MS;
 // Simétrico a DURACION_CRECER — pedido explícito ("animación de entrada Y
 // salida"). Antes un árbol que salía de la vista (chunk que ya no entra en
 // el presupuesto, zoom que cambia de nivel de detalle) se borraba de un
 // tirón; ahora se encoge igual de suave que como creció.
-const DURACION_MORIR = 450;
+const DURACION_MORIR = DURACION_VIDA_MS;
+
+/** Inyecta en un material de three la escala de `VIDA_GLSL` (crecer/encoger en
+ *  la GPU, ver arbolesImpostores.js) y, si `achatar`, el achatado por
+ *  inclinación en Y. El modelo tiene el pie en y = 0: escalar el objeto antes
+ *  de la matriz de instancia lo hace crecer desde el suelo. */
+function inyectarVida(material, uniformes, achatar) {
+    material.onBeforeCompile = (sh) => {
+        for (const nombre of ['uReloj', 'uAchatado', 'uAnillo', 'uNAnillo', 'uCajaAnillo', 'uAplastar', 'uDisco']) {
+            sh.uniforms[nombre] = uniformes[nombre];
+        }
+        // Aplastado bajo la parcela (APLASTADO_GLSL): centro y radio salen de
+        // la matriz de la instancia. Solo en dibujo instanciado — el horneado
+        // del atlas usa el mismo material sin instancias.
+        const aplastar = achatar
+            ? 'transformed.y *= 1.0 - ap; transformed.xz *= 1.0 - ap * ap;'
+            : 'transformed *= 1.0 - ap;';
+        sh.vertexShader = `attribute vec2 aVida;\nuniform float uReloj;\nuniform float uAchatado;\n${VIDA_GLSL}\n${APLASTADO_GLSL}\n`
+            + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    transformed *= escalaVida();
+    ${achatar ? 'transformed.y *= uAchatado;' : ''}
+    #ifdef USE_INSTANCING
+    float ap = aplastado(vec2(instanceMatrix[3][0], instanceMatrix[3][2]), length(instanceMatrix[0].xyz));
+    ${aplastar}
+    #endif`);
+    };
+    material.customProgramCacheKey = () => `vida-aplastado-${achatar}`;
+}
+
+/** Atributo por instancia (inicio, modo) de la animación de vida. */
+function atributoVida(reserva) {
+    const a = new THREE.InstancedBufferAttribute(new Float32Array(reserva * 2), 2);
+    a.setUsage(THREE.DynamicDrawUsage);
+    return a;
+}
 
 /** Clave estable de un punto por su posición geográfica — el mismo árbol
  * físico da la misma clave mientras la rejilla de muestreo no cambie.
@@ -248,28 +284,13 @@ const esLejano = (p) => {
 
 
 // ── Aplastado del área que se está marcando ─────────────────────────────────
-// Cuánto se achata un árbol que cae dentro de la parcela en curso, y cuánto se
-// ensancha al hacerlo. No desaparece: se APLASTA, como el césped de un
-// videojuego cuando algo pasa por encima. Que quede una mancha baja y no un
-// hueco es lo que mantiene la sensación de que el terreno sigue teniendo
-// vegetación, solo que apartada.
 //
-// Dos correcciones sobre los primeros valores (0.16 de alto, 1.22 de ancho),
-// las dos reportadas mirando el reparto en el mapa:
-//
-//   · 16% de la altura seguía siendo un arbusto, y el relleno de los mecates
-//     va a ras de suelo: la copa aplastada le pasaba por delante y tapaba
-//     justo lo que hay que ver. A 4% queda una mancha de vegetación
-//     reconocible sin estorbar al color del cultivo.
-//
-//   · Ensanchar al aplastarse es lo natural en un césped pisado, pero aquí
-//     el aplastado se decide por el CENTRO del árbol: uno cuyo centro cae
-//     justo dentro del borde se aplasta entero, y con 1.22 su copa se
-//     derramaba varios metros FUERA del perímetro. Se veía como manchas
-//     aplastadas lejos de la parcela, sin ninguna razón visible. Sin
-//     ensanchar, la mancha no ocupa más suelo del que ya ocupaba el árbol.
-const APLASTADO_ALTO = 0.04;   // 4% de su altura: a ras del suelo
-const APLASTADO_ANCHO = 1.0;   // NO se ensancha — ver arriba
+// Los árboles bajo la parcela se aplastan hasta desaparecer (una parcela
+// desmontada no tiene copas; en su lugar van los surcos, utils/cultivosCapa3d.js),
+// y los que el borde solo roza, a medias. Se calcula en el vertex shader con el
+// polígono en uniformes (APLASTADO_GLSL, utils/arbolesImpostores.js), así que
+// sigue al trazo en el mismo cuadro mientras se arrastra. Esta es la duración
+// de la rampa al encender o apagar el aplastado.
 const DURACION_APLASTAR = 340; // ms
 
 // ── Achatado por INCLINACIÓN de cámara (vista de pájaro) ────────────────
@@ -277,7 +298,7 @@ const DURACION_APLASTAR = 340; // ms
 // Segundo motor del MISMO par de factores de arriba, no un sistema paralelo:
 // en picado el árbol se acuesta hacia el suelo, igual que ya hacen los
 // edificios de Ciudad 3D (MapView.jsx::alInclinar) y la infraestructura
-// (infraCapa3d.js::ajustarVolumen). Las tres usan las mismas rampas de
+// (puentesCapa3d.js::ajustarVolumen). Las tres usan las mismas rampas de
 // PITCH_SIN_VOLUMEN a PITCH_VOLUMEN_PLENO, así que la escena entera se
 // acuesta como una sola cosa y no como tres capas que animan por su cuenta.
 //
@@ -289,7 +310,7 @@ const DURACION_APLASTAR = 340; // ms
 // A 0.22 y no a APLASTADO_ALTO (0.04): aquel es "algo se posó encima de la
 // parcela" y debe quedar a ras; este es "estás mirando desde arriba", donde
 // la copa todavía tiene que leerse como copa. Mismo valor que ACHATADO_MIN de
-// infraCapa3d.js, por lo mismo.
+// puentesCapa3d.js, por lo mismo.
 const ACHATADO_PITCH_MIN = 0.22;
 
 // Y en picado la sombra pierde sentido: no hay volumen que la proyecte y se
@@ -314,30 +335,18 @@ const PASOS_PITCH = 16;
 const DURACION_PITCH_ENTRA = 550;
 const DURACION_PITCH_SALE = 300;
 
-/**
- * ¿Cae el punto dentro del anillo? Lanzamiento de rayo con regla par-impar.
- *
- * Escrito aquí y no importado porque `rejillaMecates.js` resuelve lo suyo con
- * un barrido de líneas y no expone una prueba de punto suelto. Son diez líneas
- * y evitan que este módulo, que corre dentro del bucle de render, dependa de
- * otro que carga geometría de mecates que aquí no hace falta.
- */
-function dentroDelAnillo(lng, lat, anillo) {
-    let dentro = false;
-    for (let i = 0, j = anillo.length - 1; i < anillo.length; j = i++) {
-        const [xi, yi] = anillo[i];
-        const [xj, yj] = anillo[j];
-        // `(yi > lat) !== (yj > lat)`: el lado cruza la horizontal del punto.
-        if ((yi > lat) !== (yj > lat)
-            && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) {
-            dentro = !dentro;
-        }
-    }
-    return dentro;
-}
 
 export class CapaArboles3D {
-    constructor() {
+    /**
+     * `sinAnimacion`: los árboles aparecen y se van DE UNA, sin los 450 ms
+     * de nacer ni de morir. Lo pide la fábrica de miniaturas: la captura
+     * espera a que no quede nada animándose (`creciendoOMuriendo`), y en una
+     * foto fija la animación no aporta nada — solo suma, por cada tanda de
+     * chunks que llega, otros 450 ms de espera antes de poder capturar.
+     * Reportado: "la miniatura se tarda demasiado en cargar".
+     */
+    constructor({ sinAnimacion = false } = {}) {
+        this.sinAnimacion = sinAnimacion;
         this.id = 'arboles-3d';
         this.type = 'custom';
         this.renderingMode = '3d';
@@ -367,7 +376,6 @@ export class CapaArboles3D {
         this._volumenPitch = 1;
         this._volumenPitchDestino = 1;
         this._pitchAnim = 0;
-        this._dentroCache = new Map();
         this._firmaAplastar = null;
         this._creciendoId = null;
         // Cuántas veces se ha perdido el contexto WebGL en esta sesión. Lo
@@ -550,6 +558,25 @@ export class CapaArboles3D {
         // del material — no hace falta `transparent`/animar `opacity` aquí.
         const material = new THREE.MeshLambertMaterial({ vertexColors: true });
         this._material = material;
+        // Reloj y achatado COMPARTIDOS por todos los materiales del bosque:
+        // `render` los actualiza una vez por cuadro.
+        this._uniformesVida ??= {
+            uReloj: { value: 0 },
+            uAchatado: { value: 1 },
+            uAnillo: { value: Array.from({ length: MAX_ANILLO }, () => new THREE.Vector2()) },
+            uNAnillo: { value: 0 },
+            uCajaAnillo: { value: new THREE.Vector4() },
+            uAplastar: { value: 0 },
+            // Claro del equipo: xy = centro, z = radio. Todo en las unidades
+            // locales de la capa, que SON metros (`_escala` sale de
+            // `meterInMercatorCoordinateUnits`). z = 0 lo apaga, que es el
+            // caso de siempre: sin riego calculado no hay equipo que
+            // despejar. Ver APLASTADO_GLSL en arbolesImpostores.js.
+            uDisco: { value: new THREE.Vector3(0, 0, 0) },
+        };
+        this._firmaAnilloLocal = null; // escena nueva: reponer el anillo
+        this._t0Reloj ??= performance.now();
+        inyectarVida(material, this._uniformesVida, true);
 
         // ── El catálogo de modelos: nivel × especie × variante ─────────────
         //
@@ -571,6 +598,7 @@ export class CapaArboles3D {
                 const reserva = reservaPieza(nivel, e);
                 for (let v = 0; v < VARIANTES_POR_NIVEL[nivel]; v++) {
                     const { follaje, ramas } = construirModelo(e, nivel, v);
+                    follaje.setAttribute('aVida', atributoVida(reserva));
                     const mFollaje = new THREE.InstancedMesh(follaje, material, reserva);
                     // Creado de antemano: el bucle escribe el color directo en
                     // el búfer, sin `setColorAt` (que lo crearía perezoso).
@@ -580,6 +608,7 @@ export class CapaArboles3D {
                     this.scene.add(mFollaje);
                     let mRamas = null;
                     if (ramas) {
+                        ramas.setAttribute('aVida', atributoVida(reserva));
                         mRamas = new THREE.InstancedMesh(ramas, material, reserva);
                         mRamas.count = 0;
                         mRamas.frustumCulled = false;
@@ -624,7 +653,10 @@ export class CapaArboles3D {
             opacity: OPACIDAD_SOMBRA,
             depthWrite: false,
         });
-        this._sombra = new THREE.InstancedMesh(geometriaSombra(), this._sombraMat, RESERVA_SOMBRA);
+        inyectarVida(this._sombraMat, this._uniformesVida, false);
+        const geoSombra = geometriaSombra();
+        geoSombra.setAttribute('aVida', atributoVida(RESERVA_SOMBRA));
+        this._sombra = new THREE.InstancedMesh(geoSombra, this._sombraMat, RESERVA_SOMBRA);
         this._sombra.count = 0;
         this._sombra.frustumCulled = false;
         this._sombra.renderOrder = -1;
@@ -635,6 +667,11 @@ export class CapaArboles3D {
         // ahí MapLibre ya espera que la capa toque el estado de GL.
         this._impostorGeo = geometriaImpostor(RESERVA_IMPOSTOR);
         this._impostorMat = materialImpostor(PERFILES.length * VARIANTES_ATLAS);
+        this._impostorMat.uniforms.uReloj = this._uniformesVida.uReloj;
+        this._impostorMat.uniforms.uAchatado = this._uniformesVida.uAchatado;
+        for (const nombre of ['uAnillo', 'uNAnillo', 'uCajaAnillo', 'uAplastar', 'uDisco']) {
+            this._impostorMat.uniforms[nombre] = this._uniformesVida[nombre];
+        }
         this._impostor = new THREE.Mesh(this._impostorGeo, this._impostorMat);
         this._impostor.frustumCulled = false;
         this.scene.add(this._impostor);
@@ -657,7 +694,25 @@ export class CapaArboles3D {
             follaje: p.follaje.geometry, ramas: p.ramas?.geometry ?? null,
         })));
         this.renderer.resetState();
+        // La foto del atlas, siempre con el árbol entero: sin achatar y sin el
+        // atributo de vida (un dibujo NO instanciado leería el de la instancia
+        // 0, que puede estar a medio crecer). Sin atributo vale (0, 0): quieto.
+        const achatado = this._uniformesVida.uAchatado.value;
+        this._uniformesVida.uAchatado.value = 1;
+        const aplastar = this._uniformesVida.uAplastar.value;
+        this._uniformesVida.uAplastar.value = 0;
+        const vidas = [];
+        for (const m of modelos.flat()) {
+            for (const g of [m.follaje, m.ramas]) {
+                if (!g?.getAttribute('aVida')) continue;
+                vidas.push([g, g.getAttribute('aVida')]);
+                g.deleteAttribute('aVida');
+            }
+        }
         this._atlas = hornearAtlas(this.renderer, this._material, this._luces, modelos, VARIANTES_ATLAS);
+        for (const [g, a] of vidas) g.setAttribute('aVida', a);
+        this._uniformesVida.uAchatado.value = achatado;
+        this._uniformesVida.uAplastar.value = aplastar;
         this._impostorMat.uniforms.uAtlas.value = this._atlas.texture;
         this.renderer.resetState();
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
@@ -688,45 +743,159 @@ export class CapaArboles3D {
      * que esto solo añade un factor más a esa misma multiplicación. Sin
      * shaders y sin una pasada de render extra.
      */
-    aplastarDentroDe(anillo) {
+    /** ¿Queda algún árbol naciendo, muriendo o aplastándose? MapView espera a
+     *  que esto sea falso antes de avisar "vegetación lista" (lo usa la fábrica
+     *  de miniaturas para capturar). No existía: la espera de MapView llamaba
+     *  `capa.creciendoOMuriendo?.()`, que daba `undefined`, y la miniatura se
+     *  capturaba con los árboles aún creciendo o de pie encima de la malla. */
+    creciendoOMuriendo() {
+        return this._nacidos.size > 0 || this._muriendo.size > 0 || this._animandoAplastado();
+    }
+
+    _animandoAplastado() {
+        return performance.now() - this._tAplastar < DURACION_APLASTAR;
+    }
+
+    /**
+     * Anillo bajo el que se aplastan los árboles, o null para levantarlos.
+     * Todo en la GPU (APLASTADO_GLSL en arbolesImpostores.js): aquí solo se
+     * guarda el polígono y el reloj del encendido/apagado. Arrastrar el
+     * polígono no reconstruye instancias: `render` sube el anillo nuevo en el
+     * mismo cuadro y cada árbol se aplasta según le pase el borde por encima.
+     */
+    aplastarDentroDe(anillo, claroEquipo = null) {
         const nuevo = Array.isArray(anillo) && anillo.length >= 3 ? anillo : null;
-        // Se compara por CONTENIDO, no por referencia. Quien llama a esto le
-        // pasa el array de vértices tal cual, y React entrega uno nuevo en cada
-        // render aunque los vértices sean los mismos: comparando referencias,
-        // cada render reiniciaba la transición desde cero. El resultado era el
-        // reportado — los árboles se redibujaban sin parar y nunca llegaban a
-        // aplastarse, porque el reloj volvía al principio antes de avanzar.
-        const firma = nuevo ? nuevo.map((v) => `${v[0]},${v[1]}`).join(';') : null;
+        // ── El claro del EQUIPO, además del anillo de la parcela ────────
+        //
+        // `{centro: [lng, lat], radioM}`, o null. Es una región MÁS, no un
+        // sustituto: la parcela y la instalación se despejan a la vez y con
+        // la misma rampa.
+        //
+        // Hacía falta porque el equipo casi siempre cae FUERA del contorno
+        // de la parcela —se planta en el hueco de al lado del pozo— y ahí
+        // el bosque seguía de pie encima de los paneles. Ver
+        // APLASTADO_GLSL para por qué un disco y no un segundo polígono.
+        const claro = claroEquipo?.centro && claroEquipo.radioM > 0 ? claroEquipo : null;
+        const firma = [
+            nuevo ? nuevo.map((v) => `${v[0]},${v[1]}`).join(';') : '',
+            claro ? `d${claro.centro[0]},${claro.centro[1]},${claro.radioM}` : '',
+        ].join('|');
         if (firma === this._firmaAplastar) return;
         this._firmaAplastar = firma;
+        // El anillo viejo se conserva al apagar: los árboles se levantan
+        // desde donde estaban aplastados, no desde ningún sitio.
         if (nuevo) this._anilloAplastar = nuevo;
-
-        // ── El RELOJ solo se reinicia al cambiar de ESTADO, no de POSICIÓN ──
-        //
-        // Bug real, reportado como "el árbol rebota al pasar la malla para
-        // dimensionar". Causa: mientras se ARRASTRA un vértice de la
-        // parcela, `dibujo` (el array de vértices) cambia en CADA
-        // `pointermove` — otra firma, distinta, en cada cuadro — pero
-        // `_aplastando` sigue siendo `true` todo el arrastre. Antes,
-        // `_tAplastar = performance.now()` se ejecutaba en cada cambio de
-        // firma sin condición: el reloj de la rampa de aplastado se
-        // reiniciaba decenas de veces por segundo y NUNCA llegaba a
-        // asentarse — la altura interpolada oscila entre "sin aplastar" y
-        // "a medio aplastar" en cada cuadro, que es exactamente el rebote.
-        //
-        // Arrastrar el polígono cambia DÓNDE se aplasta, no SI se aplasta:
-        // el reloj solo debe reiniciarse cuando `_aplastando` de verdad
-        // cambia de valor (se empieza o se deja de aplastar), no cuando
-        // solo cambia la forma del polígono.
-        const aplastandoAhora = !!nuevo;
-        const cambioDeEstado = aplastandoAhora !== this._aplastando;
+        if (claro) this._claroEquipo = claro;
+        // El reloj solo se reinicia al cambiar de ESTADO (encender/apagar),
+        // nunca por mover el polígono: con el reloj reiniciado en cada
+        // `pointermove` la rampa no llegaba a asentarse ("el árbol rebota").
+        const aplastandoAhora = !!(nuevo || claro);
+        if (aplastandoAhora !== this._aplastando) {
+            // Desde donde vaya la rampa ahora, no desde el extremo.
+            this._aplastarDesde = this._uniformesVida?.uAplastar.value ?? (aplastandoAhora ? 0 : 1);
+            this._tAplastar = performance.now();
+        }
         this._aplastando = aplastandoAhora;
-        if (cambioDeEstado) this._tAplastar = performance.now();
-        // `_dentroCache` SÍ se limpia siempre: mover el polígono cambia de
-        // verdad qué árboles caen dentro, y eso hay que recalcularlo en
-        // cada cambio de forma, no solo al empezar/terminar.
-        this._dentroCache.clear();
-        this._animarCrecimiento();
+        this._firmaAnilloLocal = null;
+        this.map?.triggerRepaint();
+    }
+
+    /** Sube el anillo (en metros del origen local de la capa) y la rampa. */
+    _actualizarAplastado() {
+        const u = this._uniformesVida;
+        const f = Math.min(1, (performance.now() - this._tAplastar) / DURACION_APLASTAR);
+        const e = 1 - (1 - f) ** 3;
+        const hasta = this._aplastando ? 1 : 0;
+        u.uAplastar.value = (this._aplastarDesde ?? hasta) + (hasta - (this._aplastarDesde ?? hasta)) * e;
+        if (f < 1) this.map?.triggerRepaint();
+        const apagarTodo = () => { u.uNAnillo.value = 0; u.uDisco.value.set(0, 0, 0); };
+        if (!this._aplastando && f >= 1) {
+            apagarTodo();
+            this._anilloAplastar = null;
+            this._claroEquipo = null;
+            this._firmaAnilloLocal = null;
+            return;
+        }
+        const anillo = this._anilloAplastar;
+        // Con claro de equipo y sin anillo (o al revés) hay que seguir: cada
+        // región se sube por su cuenta más abajo.
+        if ((!anillo && !this._claroEquipo) || !this._origen) { apagarTodo(); return; }
+        const clave = `${this._firmaAplastar}|${this._origen.x},${this._origen.y}`;
+        if (clave === this._firmaAnilloLocal) return;
+        this._firmaAnilloLocal = clave;
+        // El disco, en las MISMAS unidades locales que el anillo — y esas
+        // unidades son metros, así que el radio va tal cual.
+        const claro = this._claroEquipo;
+        if (claro) {
+            const mc = MercatorCoordinate.fromLngLat(
+                { lng: claro.centro[0], lat: claro.centro[1] }, 0);
+            u.uDisco.value.set(
+                (mc.x - this._origen.x) / this._escala,
+                (mc.y - this._origen.y) / this._escala,
+                claro.radioM,
+            );
+        } else {
+            u.uDisco.value.set(0, 0, 0);
+        }
+        if (!anillo) { u.uNAnillo.value = 0; return; }
+        // Más vértices que el tope: se toma uno de cada `paso` (una parcela
+        // de más de 128 esquinas es un trazo a mano muy fino; el error es de
+        // centímetros sobre el borde).
+        const paso = Math.ceil(anillo.length / MAX_ANILLO);
+        let n = 0;
+        let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+        for (let i = 0; i < anillo.length && n < MAX_ANILLO; i += paso) {
+            const mc = MercatorCoordinate.fromLngLat({ lng: anillo[i][0], lat: anillo[i][1] }, 0);
+            const x = (mc.x - this._origen.x) / this._escala;
+            const z = (mc.y - this._origen.y) / this._escala;
+            u.uAnillo.value[n++].set(x, z);
+            x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+        }
+        u.uNAnillo.value = n;
+        u.uCajaAnillo.value.set(x0, z0, x1, z1);
+    }
+
+    /**
+     * Cuáles de esos puntos del suelo quedan TAPADOS por una copa, desde
+     * donde está la cámara ahora mismo.
+     *
+     * Existe porque MapLibre dibuja las capas `symbol` sin prueba de
+     * profundidad: la bomba y los aspersores no pueden quedar detrás de un
+     * árbol por muy detrás que estén, y eso cambia de aspecto con cada giro
+     * de cámara ("según el contexto", reportado). Ver utils/oclusionArboles.js
+     * para el porqué completo; aquí solo se pone el dato que hace falta —los
+     * árboles y el ojo— que solo esta capa tiene.
+     *
+     * @param {Array<[number, number]>} lngLats
+     * @returns {boolean[]|null} uno por punto, o `null` si TODAVÍA no se puede
+     *   decidir (sin árboles, o antes del primer cuadro: el ojo aún no
+     *   existe). `null` y no "ninguno tapado" a propósito — quien llama
+     *   memoriza por posición de cámara, y confundir "no lo sé" con "no hay
+     *   nada tapado" le dejaría esa respuesta guardada para siempre.
+     */
+    tapados(lngLats) {
+        const puntos = this._ultimosPuntos;
+        if (!puntos?.length || !this._origen || !this._impostorMat) return null;
+        const ojoV = this._impostorMat.uniforms.uOjo.value;
+        // Antes del primer `render()` el ojo sigue en su valor de fábrica
+        // (0, 1e6, 0): con eso no se puede decidir nada.
+        if (!(ojoV.y < 1e5)) return null;
+        const o = this._origen, esc = this._escala;
+        const aLocal = (p) => {
+            const mc = MercatorCoordinate.fromLngLat({ lng: p.lng, lat: p.lat }, 0);
+            return [(mc.x - o.x) / esc, (mc.y - o.y) / esc];
+        };
+        // Las copas se rehacen solo cuando cambian los árboles: entre
+        // cuadros lo único que se mueve es la cámara.
+        if (this._copasFirma !== puntos) {
+            this._copasFirma = puntos;
+            this._copas = copasDePuntos(puntos, aLocal);
+        }
+        const suelo = lngLats.map(([lng, lat]) => {
+            const [x, z] = aLocal({ lng, lat });
+            return { x, y: 0, z };
+        });
+        return tapadosPorCopas({ x: ojoV.x, y: ojoV.y, z: ojoV.z }, suelo, this._copas);
     }
 
     actualizarArboles(puntos) {
@@ -827,7 +996,7 @@ export class CapaArboles3D {
             // instancias en cada cuadro durante 450 ms. A zoom 14 eso era
             // permanente mientras llegaban chunks (`nacen 24506` en 5 s en el
             // log del usuario, a 9 fps). Aparecen de una.
-            if (!this._clavesAnteriores.has(clave) && !this._nacidos.has(clave) && !esLejano(p)) {
+            if (!this.sinAnimacion && !this._clavesAnteriores.has(clave) && !this._nacidos.has(clave) && !esLejano(p)) {
                 this._nacidos.set(clave, performance.now());
                 hayNuevos = true;
             }
@@ -884,7 +1053,7 @@ export class CapaArboles3D {
         for (const p of this._puntosAnteriores) {
             const clave = clavePunto(p);
             if (!clavesNuevas.has(clave) && !this._muriendo.has(clave)) {
-                if (tapado(p) || esLejano(p)) continue; // lejos: se va sin animación (ver arriba)
+                if (this.sinAnimacion || tapado(p) || esLejano(p)) continue; // lejos: se va sin animación (ver arriba)
                 this._muriendo.set(clave, { t0: performance.now(), punto: p });
                 haySaliendo = true;
             }
@@ -913,10 +1082,8 @@ export class CapaArboles3D {
      *  volumen al inclinar la cámara. Lo llama `alInclinar` en MapView.jsx en
      *  cada `move`, con la misma rampa que edificios e infraestructura.
      *
-     *  No abre su propio `requestAnimationFrame`: se apunta al bucle de
-     *  `_animarCrecimiento`, por el mismo motivo que ya documenta el
-     *  aplastado del anillo — dos bucles reconstruyendo las mismas instancias
-     *  hacen el doble de trabajo para pintar lo mismo. */
+     *  Es un uniforme del shader (`uAchatado`): animarlo no reescribe ninguna
+     *  instancia. */
     ajustarDetallePorInclinacion(pitch) {
         const crudo = Math.min(1, Math.max(0,
             (pitch - PITCH_SIN_VOLUMEN) / (PITCH_VOLUMEN_PLENO - PITCH_SIN_VOLUMEN)));
@@ -939,7 +1106,6 @@ export class CapaArboles3D {
         cancelAnimationFrame(this._pitchAnim);
         if (sinMovimiento) {
             this._volumenPitch = destino;
-            this._reconstruirInstancias(this._ultimosPuntos);
             this.map?.triggerRepaint();
             return;
         }
@@ -949,8 +1115,8 @@ export class CapaArboles3D {
         const t0 = performance.now();
         const paso = () => {
             const q = Math.min(1, (performance.now() - t0) / dur);
+            // Solo el uniforme (ver `render`): sin reescribir instancias.
             this._volumenPitch = desde + (destino - desde) * (1 - (1 - q) ** 3);
-            this._reconstruirInstancias(this._ultimosPuntos);
             this.map?.triggerRepaint();
             if (q < 1) this._pitchAnim = requestAnimationFrame(paso);
         };
@@ -968,11 +1134,22 @@ export class CapaArboles3D {
     _animarCrecimiento() {
         cancelAnimationFrame(this._creciendoId);
         const paso = () => {
-            this._reconstruirInstancias(this._ultimosPuntos);
+            const ahora = performance.now();
+            // Crecer y encoger los anima el shader con el reloj: aquí solo se
+            // da de baja a quien terminó. Un árbol que terminó de CRECER no
+            // cambia nada en los búferes; uno que terminó de ENCOGERSE sí hay
+            // que sacarlo, y eso es UNA reconstrucción por tanda, no una por
+            // cuadro.
+            for (const [clave, t0] of this._nacidos) if (ahora - t0 >= DURACION_CRECER) this._nacidos.delete(clave);
+            let salieron = false;
+            for (const [clave, m] of this._muriendo) {
+                if (ahora - m.t0 >= DURACION_MORIR) { this._muriendo.delete(clave); salieron = true; }
+            }
+            // El aplastado va en la GPU (`_actualizarAplastado` en render):
+            // aquí solo se da de baja a quien terminó de encogerse.
+            if (salieron) this._reconstruirInstancias(this._ultimosPuntos);
             this.map?.triggerRepaint();
-            const aplastando = this._anilloAplastar
-                && performance.now() - this._tAplastar < DURACION_APLASTAR;
-            if (this._nacidos.size > 0 || this._muriendo.size > 0 || aplastando) {
+            if (this._nacidos.size > 0 || this._muriendo.size > 0) {
                 this._creciendoId = requestAnimationFrame(paso);
             }
         };
@@ -1031,6 +1208,8 @@ export class CapaArboles3D {
         const aTam = this._impostorGeo.attributes.aTam.array;
         const aCelda = this._impostorGeo.attributes.aCelda.array;
         const aColor = this._impostorGeo.attributes.aColor.array;
+        const aVidaImp = this._impostorGeo.attributes.aVida.array;
+        const vidaSombra = this._sombra.geometry.attributes.aVida.array;
         const porNivel = { D: 0, C: 0, M: 0, L: 0, P: 0 };
         let desbordes = 0;
         let nRamas = 0;
@@ -1040,17 +1219,8 @@ export class CapaArboles3D {
         const floracion = fraccionFloracion();
         const ahora = performance.now();
 
-        // Achatado por inclinación de cámara, UNA vez por reconstrucción y no
-        // por árbol: es el mismo número para todo el bosque.
-        const achatadoPitch = ACHATADO_PITCH_MIN
-            + (1 - ACHATADO_PITCH_MIN) * this._volumenPitch;
-        // Y la sombra se va con él: sin volumen que la proyecte, una mancha
-        // oscura en vista de pájaro se lee como suciedad en el mapa. Es una
-        // propiedad del material, así que se toca aquí y no por instancia.
-        if (this._sombraMat) {
-            this._sombraMat.opacity = OPACIDAD_SOMBRA
-                * (SOMBRA_PITCH_MIN + (1 - SOMBRA_PITCH_MIN) * this._volumenPitch);
-        }
+        // El achatado por inclinación y la opacidad de la sombra se aplican
+        // en `render` (uniforme y material): no dependen de cada árbol.
 
         // Aquí vivía `factorZoom`, la TERCERA rampa que agrandaba la copa al
         // alejarse (hasta un 60 %) para disimular que de lejos había menos
@@ -1069,7 +1239,7 @@ export class CapaArboles3D {
             // dibuja: el muestreo nuevo infla el radio de la copa para cubrir
             // el dosel que le toca (utils/arbolesMuestreo.js), así que aquí no
             // queda nada que aplanar ni hundir.
-            const { lng, lat, suelo, radio: radioBase, alto, densidad = 0 } = punto;
+            const { suelo, radio: radioBase, alto, densidad = 0 } = punto;
             const radio = radioBase * factorZoom;
 
             // Crecimiento/encogimiento — COMÚN a las dos representaciones
@@ -1087,76 +1257,23 @@ export class CapaArboles3D {
             const clave = der.clave;
             const tNacimiento = this._nacidos.get(clave);
             const muerte = this._muriendo.get(clave);
-            let crecimientoSuave;
+            // La curva (ease-out al crecer, ease-in al encoger) la aplica el
+            // shader (VIDA_GLSL); aquí solo se escribe cuándo empezó y hacia
+            // dónde va. Un árbol que ya terminó de encogerse ni se dibuja.
+            let vidaInicio = 0;
+            let vidaModo = 0;
             if (tNacimiento != null) {
-                const crecimiento = Math.min(1, (ahora - tNacimiento) / DURACION_CRECER);
-                if (crecimiento >= 1) this._nacidos.delete(clave);
-                // Ease-out cúbico: arranca rápido y se asienta suave, en vez
-                // de crecer a velocidad constante y frenar en seco al
-                // llegar a 1.
-                crecimientoSuave = 1 - (1 - crecimiento) ** 3;
+                if (ahora - tNacimiento >= DURACION_CRECER) this._nacidos.delete(clave);
+                else { vidaInicio = (tNacimiento - this._t0Reloj) / 1000; vidaModo = 1; }
             } else if (muerte != null) {
-                const fraccion = Math.min(1, (ahora - muerte.t0) / DURACION_MORIR);
-                if (fraccion >= 1) { this._muriendo.delete(clave); continue; } // ya terminó de encogerse — ni se dibuja
-                // Ease-in cúbico (empieza en 1, acelera hacia 0): lo
-                // contrario del crecimiento, para que la salida se sienta
-                // como "colapsa" y no como un desinflado a ritmo constante.
-                crecimientoSuave = (1 - fraccion) ** 3;
-            } else {
-                crecimientoSuave = 1;
+                if (ahora - muerte.t0 >= DURACION_MORIR) { this._muriendo.delete(clave); continue; }
+                vidaInicio = (muerte.t0 - this._t0Reloj) / 1000;
+                vidaModo = -1;
             }
+            const crecimientoSuave = 1;
 
-            // ── Aplastado ───────────────────────────────────────────────
-            // Dos factores separados y no uno: achatar es bajar la altura Y
-            // abrirse de ancho. Con un solo factor el árbol se encogería
-            // entero, que se lee como "desaparece", no como "algo se posó
-            // encima".
-            // Arranca en el achatado por INCLINACIÓN, que aplica a todo el
-            // bosque, y el anillo de parcela lo multiplica encima si el árbol
-            // cae dentro. Los dos motores comparten el par de factores en vez
-            // de tener cada uno el suyo: si no, el árbol dentro de una
-            // parcela en vista de pájaro se aplastaría dos veces por
-            // caminos distintos y el resultado dependería del orden.
-            let aplAlto = achatadoPitch;
-            let aplAncho = 1;
-            if (this._anilloAplastar) {
-                let dentro = this._dentroCache.get(clave);
-                if (dentro === undefined) {
-                    dentro = dentroDelAnillo(lng, lat, this._anilloAplastar);
-                    // Acotada: con el polígono quieto y la cámara paseando,
-                    // esta caché acumulaba la clave de cada árbol visto en la
-                    // sesión. Por encima del tope se vacía; rehacerla cuesta
-                    // una prueba punto-en-polígono por árbol, una vez.
-                    if (this._dentroCache.size > 60_000) this._dentroCache.clear();
-                    this._dentroCache.set(clave, dentro);
-                }
-                if (dentro) {
-                    const f = Math.min(1, (ahora - this._tAplastar) / DURACION_APLASTAR);
-                    // Ease-out: cede rápido al principio y se asienta, como
-                    // algo que se dobla bajo un peso.
-                    const s = 1 - (1 - f) ** 3;
-                    const desdeA = this._aplastando ? 1 : APLASTADO_ALTO;
-                    const hastaA = this._aplastando ? APLASTADO_ALTO : 1;
-                    const desdeW = this._aplastando ? 1 : APLASTADO_ANCHO;
-                    const hastaW = this._aplastando ? APLASTADO_ANCHO : 1;
-                    aplAlto = (desdeA + (hastaA - desdeA) * s) * achatadoPitch;
-                    aplAncho = desdeW + (hastaW - desdeW) * s;
-                    // Terminada la vuelta a la normalidad, se suelta el anillo
-                    // para dejar de comprobar nada en los cuadros siguientes.
-                    //
-                    // `_firmaAplastar` TAMBIÉN se limpia aquí — bug real: sin
-                    // esto, si volvía a llegar EL MISMO polígono (mismo
-                    // contenido, otra referencia — el caso normal en React),
-                    // `aplastarDentroDe` cortaba en el chequeo de firma antes
-                    // de reasignar `_anilloAplastar`, que se quedaba en
-                    // `null` para siempre: el aplastado dejaba de aplicarse
-                    // con ese polígono hasta que el usuario lo modificara.
-                    if (f >= 1 && !this._aplastando) {
-                        this._anilloAplastar = null;
-                        this._firmaAplastar = null;
-                    }
-                }
-            }
+            // El achatado por inclinación (`uAchatado`) y el aplastado bajo la
+            // parcela (APLASTADO_GLSL) van en el shader: aquí el árbol entero.
 
             // Metros respecto al origen. La Y de Mercator crece hacia el SUR,
             // y el giro de ejes de render() ya lo tiene en cuenta.
@@ -1201,10 +1318,12 @@ export class CapaArboles3D {
                 // Lo herbáceo (zacate, sibal, henequén) proyecta una sombra de
                 // mata, no de copa: pegada al pie y más chica.
                 const herbacea = perfil.forma === 'zacate' || perfil.forma === 'mata' || perfil.forma === 'agave';
-                const rSombra = radio * (herbacea ? 0.7 : SOMBRA_POR_COPA) * crecimientoSuave * aplAncho;
+                const rSombra = radio * (herbacea ? 0.7 : SOMBRA_POR_COPA) * crecimientoSuave;
                 if (nSombra < this._sombra.instanceMatrix.count) {
                     escribirTRS(this._sombra.instanceMatrix.array, nSombra,
                         ex + rSombra * 0.22, suelo + 0.35, ez + rSombra * 0.22, 0, rSombra, 1, rSombra);
+                    const vs = vidaSombra;
+                    vs[nSombra * 2] = vidaInicio; vs[nSombra * 2 + 1] = vidaModo;
                     nSombra++;
                 }
             }
@@ -1215,8 +1334,8 @@ export class CapaArboles3D {
             // 1), así que la escala ES la medida real del árbol. El suelo va
             // en 0 del modelo: aplastar (pitch o anillo de parcela) escala Y
             // y el árbol se acuesta sobre su base, sin hundirse ni flotar.
-            const rx = radio * crecimientoSuave * aplAncho;
-            const ry = alto * crecimientoSuave * aplAlto;
+            const rx = radio * crecimientoSuave;
+            const ry = alto * crecimientoSuave;
             const sinHojas = perfil.caduca ? secas : 0;
             // En secas la copa de las caducifolias se aclara: se ADELGAZA
             // (menos hoja, LAI 4.5 → 1.2) sin perder altura, y deja ver sus
@@ -1261,6 +1380,7 @@ export class CapaArboles3D {
                 aCelda[nImpostor] = columnaAtlas(especie,
                     Math.min(VARIANTES_ATLAS - 1, Math.floor(forma * VARIANTES_ATLAS)), VARIANTES_ATLAS);
                 aColor[o3] = tr; aColor[o3 + 1] = tg; aColor[o3 + 2] = tb;
+                aVidaImp[nImpostor * 2] = vidaInicio; aVidaImp[nImpostor * 2 + 1] = vidaModo;
                 nImpostor++;
                 porNivel[nivel]++;
                 continue;
@@ -1268,6 +1388,8 @@ export class CapaArboles3D {
 
             escribirTRS(pieza.follaje.instanceMatrix.array, pieza.n,
                 ex, suelo, ez, giro, rx * anchoFollaje, ry, rx * anchoFollaje);
+            const vf = pieza.follaje.geometry.attributes.aVida.array;
+            vf[pieza.n * 2] = vidaInicio; vf[pieza.n * 2 + 1] = vidaModo;
             const col = pieza.follaje.instanceColor.array;
             const oc = pieza.n * 3;
             col[oc] = tr;
@@ -1276,6 +1398,8 @@ export class CapaArboles3D {
 
             if (pieza.ramas) {
                 escribirTRS(pieza.ramas.instanceMatrix.array, pieza.n, ex, suelo, ez, giro, rx, ry, rx);
+                const vr = pieza.ramas.geometry.attributes.aVida.array;
+                vr[pieza.n * 2] = vidaInicio; vr[pieza.n * 2 + 1] = vidaModo;
                 nRamas++;
             }
             pieza.n++;
@@ -1293,18 +1417,25 @@ export class CapaArboles3D {
             attr.needsUpdate = true;
         };
         for (const pieza of this._piezas) {
+            // Invisible si está vacía: three ni la recorre al pintar (de 60
+            // piezas del catálogo, una vista típica usa 10-15).
+            pieza.follaje.visible = pieza.n > 0;
+            if (pieza.ramas) pieza.ramas.visible = pieza.n > 0;
             pieza.follaje.count = pieza.n;
             subir(pieza.follaje.instanceMatrix, pieza.n);
             subir(pieza.follaje.instanceColor, pieza.n);
+            subir(pieza.follaje.geometry.attributes.aVida, pieza.n);
             if (pieza.ramas) {
                 pieza.ramas.count = pieza.n;
                 subir(pieza.ramas.instanceMatrix, pieza.n);
+                subir(pieza.ramas.geometry.attributes.aVida, pieza.n);
             }
         }
         this._sombra.count = nSombra;
         subir(this._sombra.instanceMatrix, nSombra);
+        subir(this._sombra.geometry.attributes.aVida, nSombra);
         this._impostorGeo.instanceCount = nImpostor;
-        for (const nombre of ['aCentro', 'aTam', 'aCelda', 'aColor']) subir(this._impostorGeo.attributes[nombre], nImpostor);
+        for (const nombre of ['aCentro', 'aTam', 'aCelda', 'aColor', 'aVida']) subir(this._impostorGeo.attributes[nombre], nImpostor);
 
         // Traza (perfLog). Al resumen va lo que de verdad se necesita leer
         // seguido: cuántas reconstrucciones hubo y cuántas de ellas NO
@@ -1350,6 +1481,18 @@ export class CapaArboles3D {
         const tFrame0 = medirEsteFrame ? performance.now() : 0;
 
         if (!this.renderer || !this._origen) return;
+
+        // Reloj de la animación de vida y achatado por inclinación: uniformes,
+        // una vez por cuadro para todo el bosque (ver VIDA_GLSL). La sombra se
+        // va con el volumen: en vista de pájaro una mancha oscura se lee como
+        // suciedad en el mapa.
+        this._uniformesVida.uReloj.value = (performance.now() - this._t0Reloj) / 1000;
+        this._uniformesVida.uAchatado.value = ACHATADO_PITCH_MIN + (1 - ACHATADO_PITCH_MIN) * this._volumenPitch;
+        this._actualizarAplastado();
+        if (this._sombraMat) {
+            this._sombraMat.opacity = OPACIDAD_SOMBRA
+                * (SOMBRA_PITCH_MIN + (1 - SOMBRA_PITCH_MIN) * this._volumenPitch);
+        }
 
         // Billboard de los sprites lejanos — CADA CUADRO, no en cada
         // remuestreo, para que giren en tiempo real mientras se arrastra la

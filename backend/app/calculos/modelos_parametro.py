@@ -153,7 +153,20 @@ ESCENARIOS = ("neutro", "estudio")
 #      y no se puede comparar zona por zona con uno nuevo — de ahí el
 #      salto de versión, aunque el número de una parcela de un solo pozo
 #      no cambie ni un decimal.
-VERSION_CAPACIDADES_ACTUAL = 9
+#  10  el caudal de la bomba respeta al emisor y todo se guarda por zona.
+#      Con aspersión la bomba no puede dar menos de lo que pide UN aspersor
+#      (`tuberia.caudal_minimo_de_turno`): antes salían más turnos que
+#      aspersores y ninguno recibía su caudal, y sube la potencia de las
+#      parcelas chicas por aspersión. Y cada zona —también la única de una
+#      parcela de un pozo— guarda sus dos escenarios en `proyecto_zona`; con
+#      varias zonas el proyecto ya no guarda el cálculo de una bomba
+#      imaginaria que riega todo, sino el agregado.
+#  11  cada zona dice su riego y su horario completos. La cinta trae cada
+#      cuánto va un gotero y cuántos son; la propuesta avisa cuando el pozo
+#      queda lejos del cultivo (tubería que no riega); y el horario solo
+#      cuenta el agua que sale con presión, con el horario de cada turno y
+#      qué hacer si llovió.
+VERSION_CAPACIDADES_ACTUAL = 11
 
 
 class ParametroIngenieria(db.Model):

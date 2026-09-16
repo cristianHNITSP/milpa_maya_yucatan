@@ -1,7 +1,6 @@
 // Estilo de color de la capa de vegetación (utils/dosel.js) — preferencia
-// del usuario entre dos paletas, no una decisión nuestra fija. Mismo patrón
-// pub-sub que utils/progresoCarga.js (más liviano que un Context de React
-// para un valor que solo leen 2 sitios: PreferenciasMenu y MapView).
+// del usuario entre dos paletas, no una decisión nuestra fija. Pub-sub a mano
+// (más liviano que un Context de React para un valor que solo leen 2 sitios: PreferenciasMenu y MapView).
 const STORAGE_KEY = 'dosel-estilo';
 
 // El PRIMERO es el que se usa por defecto (ver ESTILO_POR_DEFECTO abajo), y
@@ -63,8 +62,7 @@ export function establecerEstiloDosel(valor) {
     oyentes.forEach((cb) => cb(estiloActual));
 }
 
-// cb se llama de entrada con el valor actual (mismo patrón que
-// onProgresoCarga) para que quien se suscribe no tenga que leer
+// cb se llama de entrada con el valor actual para que quien se suscribe no tenga que leer
 // obtenerEstiloDosel() aparte antes de suscribirse.
 export function onCambioEstiloDosel(cb) {
     oyentes.add(cb);

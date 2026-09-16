@@ -56,3 +56,12 @@ MAX_PROYECTOS_POR_USUARIO: int = 6
 # TypeError en el worker, y nadie se enteró porque nada los vigilaba. La
 # pantalla decía "generando el documento…" indefinidamente.
 MINUTOS_REPORTE_COLGADO: int = 10
+
+# ── Pozo lejos del cultivo ──────────────────────────────────────────────
+#
+# Metros de tubería antes de llegar al PRIMER mecate sembrado a partir de los
+# cuales se avisa. Esa tubería no riega nada: se compra, se entierra y le
+# quita presión a la bomba. Mismo radio que el aviso del paso "Marca tu pozo"
+# (`RADIO_AVISO_LEJOS_M` en CuadriculaPozo.jsx), para que la pantalla y la
+# propuesta digan lo mismo.
+DISTANCIA_POZO_LEJOS_M: float = 60.0

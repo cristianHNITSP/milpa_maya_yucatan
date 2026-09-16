@@ -93,34 +93,10 @@ export const colorDeCultivo = (nombre) =>
         ? COLOR_SIN_USAR
         : (cultivoPorNombre(nombre)?.color ?? COLOR_CULTIVO_DESCONOCIDO);
 
-// ── Un icono por cultivo, además del color ───────────────────────────────
+// ── El icono de cada cultivo ──────────────────────────────────────────────
 //
-// Pedido explícito: "haz que salga un icono flotante de maíz o calabaza
-// según el cultivo". El color YA distingue un cultivo de otro, pero solo
-// para quien recuerda cuál es cuál en ESTA parcela — con dos o tres
-// cultivos de colores parecidos (o para quien no distingue bien los
-// colores) el icono da una segunda pista, más directa, sin tener que leer
-// la etiqueta de texto.
-//
-// El catálogo (`parcelas.cultivo` en el backend) no trae un icono propio
-// —solo nombre, color y Kc—, así que esto es una tabla LOCAL por palabra
-// clave del nombre, no un campo de la base. Cualquier cultivo que no
-// encaje con ninguna clave cae al brote genérico: no hay "sin icono".
-const ICONOS_CULTIVO = [
-    [/ma[ií]z|milpa/i, '🌽'],
-    [/calabaza/i, '🎃'],
-    [/frijol/i, '🫘'],
-];
-const ICONO_CULTIVO_GENERICO = '🌱';
-
-/** Un emoji que representa el cultivo, para una insignia flotante sobre sus
- *  mecates — mismo criterio de "por palabra clave" en las dos funciones
- *  de arriba, no un campo del catálogo. */
-export const iconoDeCultivo = (nombre) => {
-    if (nombre === SIN_USAR || !nombre) return null;
-    const coincidencia = ICONOS_CULTIVO.find(([patron]) => patron.test(nombre));
-    return coincidencia ? coincidencia[1] : ICONO_CULTIVO_GENERICO;
-};
+// Vive en utils/iconosCultivo.js: dibujos SVG propios en vez de emojis, que
+// cada sistema dibujaba distinto.
 
 /** El color desde el ID, que es como la API guarda el cultivo de cada mecate.
  *

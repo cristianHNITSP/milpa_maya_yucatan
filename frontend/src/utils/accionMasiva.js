@@ -11,6 +11,22 @@ const NOMBRE_DE_PANTALLA = {
 };
 
 /**
+ * El participio, en singular, para cuando salió UNA sola.
+ *
+ * Los dieciséis llamadores lo pasan en plural porque concuerda con
+ * "elementos", y con uno la frase salía «1 eliminadas.» — visto tal cual en
+ * una pasada de navegador. Se le quita la -s a la PRIMERA palabra, que es
+ * la que concuerda: «eliminados permanentemente» → «eliminado
+ * permanentemente», «restauradas, con 2 cálculos» → «restaurada, con 2
+ * cálculos».
+ *
+ * ponytail: regla de la -s final. Vale para los participios en -ado/-ada
+ * que usa la app y para nada más; si algún día hace falta otra forma, el
+ * cambio es pasar `{uno, varios}` desde cada llamador.
+ */
+export const enSingular = (participio) => participio.replace(/^(\p{L}+?)s\b/u, '$1');
+
+/**
  * El aviso de cierre de una acción masiva.
  *
  * `resultado` es lo que devuelve el endpoint `eliminar-varios` (o
@@ -20,12 +36,15 @@ const NOMBRE_DE_PANTALLA = {
  * sola petición (ver `app/common/masivo.py`); aquí solo se traduce el
  * resultado a un mensaje.
  *
- * `participio` va en plural y concuerda con "elementos": "eliminados",
- * "eliminados permanentemente".
+ * `participio` va en PLURAL y concuerda con "elementos": "eliminados",
+ * "eliminados permanentemente". Con un solo elemento se singulariza aquí
+ * (ver `enSingular`), así que ningún llamador tiene que pasar las dos
+ * formas.
  */
 export function avisarResultadoMasivo({ ok, fallidos }, participio, irA = null) {
+    const cuantos = (n) => `${n} ${n === 1 ? enSingular(participio) : participio}`;
     if (fallidos.length === 0) {
-        avisoOk(`${ok.length} ${participio}.`);
+        avisoOk(`${cuantos(ok.length)}.`);
         return;
     }
 
@@ -90,7 +109,7 @@ export function avisarResultadoMasivo({ ok, fallidos }, participio, irA = null) 
         return;
     }
     avisoError(
-        `${ok.length} ${participio}. ${resumenFallos}`,
+        `${cuantos(ok.length)}. ${resumenFallos}`,
         'No se pudo completar la acción.',
         accion,
     );

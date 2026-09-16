@@ -24,6 +24,8 @@ const raiz = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const leer = (rel) => readFileSync(join(raiz, rel), 'utf8');
 
 const usoSuelo = leer('utils/usoSuelo.js');
+// La tabla de clases y el tinte viven en el módulo puro que usa el worker.
+const tintes = leer('utils/tintesRaster.js');
 const mapView = leer('components/MapView.jsx');
 const aviso = leer('utils/avisoCapaCaida.js');
 const leyenda = leer('components/LeyendaVegetacion.jsx');
@@ -39,7 +41,7 @@ const rutas = leer('../../backend/app/relieve/routes.py');
     // arranca `new PMTiles(...)` y `maplibre-gl` a nivel de módulo, que no
     // existen en Node. Es el mismo motivo por el que todas las pruebas de
     // esta carpeta espejan en vez de importar.
-    const bloque = usoSuelo.match(/CLASES_USO_SUELO = \{([\s\S]*?)\n\};/)[1];
+    const bloque = tintes.match(/CLASES_USO_SUELO = \{([\s\S]*?)\n\};/)[1];
     const clases = {};
     for (const m of bloque.matchAll(/(\d+):\s*\{\s*nombre:\s*'([^']+)',\s*color:\s*(null|\[[\d,\s]+\])\s*\}/g)) {
         clases[Number(m[1])] = { nombre: m[2], color: m[3] === 'null' ? null : JSON.parse(m[3]) };
@@ -204,7 +206,7 @@ const rutas = leer('../../backend/app/relieve/routes.py');
 {
     // Leído del fuente: importar usoSuelo.js arrastra maplibre e Ionic, que no
     // cargan en Node.
-    const fuente = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'usoSuelo.js'), 'utf8');
+    const fuente = tintes;
     const alfa = Number(fuente.match(/ALPHA_USO_SUELO = (\d+)/)[1]);
     const clases = {};
     for (const m of fuente.matchAll(/(\d+): \{ nombre: '([^']+)', color: \[(\d+), (\d+), (\d+)\] \}/g)) {

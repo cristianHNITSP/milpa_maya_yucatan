@@ -46,9 +46,10 @@
 // Se descuenta un núcleo del total en el caso normal: el hilo principal
 // (React, MapLibre, las tres capas custom de Three.js) también necesita el
 // suyo.
-import { PERF_NIVEL } from './perfLog';
+import { PERF_NIVEL, PERF_ACTIVO, perfEvento, fundirAcumulado } from './perfLog';
 import { onPmtilesLocal } from './relieveProtocol';
-import { WORKERS, WORKERS_TOPE } from './capacidadDispositivo';
+import { esClaveVectorMascara } from './mascaraTeselas';
+import { WORKERS, WORKERS_TOPE, NUCLEOS } from './capacidadDispositivo';
 
 // El tamaño sale de `utils/capacidadDispositivo.js`, que es donde vive TODO
 // lo que se dimensiona por aparato — ver el porqué de tenerlo en un solo sitio
@@ -98,22 +99,32 @@ const pendientes = new Map(); // id -> { resolve, reject }
 // menos carga ayude". Con esto se manda SIEMPRE al que tenga menos
 // pendientes en este instante, no al que le toque por turno.
 let cargaPorWorker = null;
+// Lo último que cada worker dijo de sus cachés (ver `perfResumen`).
+const memoriaPorWorker = new Map();
 
 function crearWorker() {
     const w = new Worker(new URL('../workers/arbolesChunkWorker.js', import.meta.url), { type: 'module' });
     // Un worker no ve `localStorage`, así que la bandera de instrumentación se
     // le dice. Va sin `id` a propósito: no espera respuesta y el despachador
     // de abajo no tiene nada que resolver. Ver utils/perfLog.js.
-    // Solo en nivel 2. Un worker no puede acumular en el resumen del hilo
-    // principal, y sus trazas (una por tesela de dosel, otra por chunk) eran
-    // la mitad del ruido que ahogaba la consola. Lo que hacía falta leer de
-    // ellas —cuánto tardó el dosel y cuánto los candidatos— ya viaja en el
-    // evento `chunk` que sí se agrega (ver arbolesDatos.js::construirChunk).
-    if (PERF_NIVEL >= 2) w.postMessage({ tipo: 'perf', activo: true });
+    // Con el nivel: en 1 el worker acumula (red, disco, fases, cachés) y lo
+    // manda cada 5 s para el resumen del hilo principal (`perfResumen`); solo
+    // en 2 imprime además una traza por chunk en su propia consola.
+    if (PERF_ACTIVO) w.postMessage({ tipo: 'perf', nivel: PERF_NIVEL });
     w.onmessage = (e) => {
+        if (e.data.tipo === 'perfResumen') {
+            fundirAcumulado(e.data.datos);
+            memoriaPorWorker.set(w, e.data.memoria);
+            return;
+        }
         const { id, ok, error } = e.data;
         const p = pendientes.get(id);
-        if (!p) return; // ya se resolvió/rechazó por otra vía, o es de un montaje anterior
+        if (!p) {
+            // Ya se resolvió/rechazó por otra vía (una tesela cancelada), o es
+            // de un montaje anterior. Una imagen que nadie espera se suelta ya.
+            e.data.bitmap?.close?.();
+            return;
+        }
         pendientes.delete(id);
         // Se resuelve con el mensaje COMPLETO (no solo `elegidos` o `sup`
         // sueltos): las dos funciones públicas de abajo extraen el campo que
@@ -144,8 +155,10 @@ const doselLocal = new Map();
 // Dosel y uso de suelo: los dos los lee el worker de árboles por chunk (ver
 // utils/usoSueloClases.js), así que los dos viajan al pool cuando están
 // descargados.
+// Y calles, edificios y puentes: la máscara de suelo construido
+// (utils/mascaraTeselas.js) también se lee en el worker.
 const esClaveDosel = (clave) => clave === 'estado/dosel' || clave.startsWith('dosel/')
-    || clave === 'estado/usosuelo' || clave.startsWith('usosuelo/');
+    || clave === 'estado/usosuelo' || clave.startsWith('usosuelo/') || esClaveVectorMascara(clave);
 
 function enviarDoselLocal(w, clave, archivo) {
     // Sin `id`: es configuración, no una petición con respuesta.
@@ -215,7 +228,9 @@ function revisarReposo() {
     // uno no deja ninguna tesela huérfana. Uno por revisión, no todos de
     // golpe: si la ráfaga vuelve, el pool ya está a medio camino.
     if (cargaPorWorker[workers.length - 1] !== 0) return;
-    workers.pop().terminate();
+    const retirado = workers.pop();
+    memoriaPorWorker.delete(retirado);
+    retirado.terminate();
     cargaPorWorker.pop();
     if (workers.length <= TAMANO_POOL) {
         clearInterval(temporizadorReposo);
@@ -228,11 +243,33 @@ function arrancarRevisionReposo() {
     temporizadorReposo = setInterval(revisarReposo, REVISION_REPOSO_MS);
 }
 
-function enviar(w, mensaje) {
+// Traza (`pool·<tipo>`): ida y vuelta de cada mensaje, con la espera en cola
+// incluida (el trabajo solo, sin cola, lo mide el worker: `w·<tipo>`), y los
+// bytes que cruzan entre hilos: `enviado` (lo transferido, p. ej. el PNG del
+// uso de suelo) y `recibido` (píxeles de Terrarium, bitmaps de los tintes).
+const bytesMensaje = (d) => (d?.pixeles?.byteLength ?? 0)
+    + (d?.bitmap ? d.bitmap.width * d.bitmap.height * 4 : 0);
+
+function enviar(w, mensaje, transfer = [], signal = null) {
     const id = ++idContador;
-    return new Promise((resolve, reject) => {
+    const t0 = performance.now();
+    const enviado = transfer.reduce((b, t) => b + (t.byteLength ?? 0), 0);
+    const anotar = (contadores) => perfEvento(`pool·${mensaje.tipo}`, performance.now() - t0,
+        enviado ? { ...contadores, 'enviado bytes': enviado } : contadores);
+    return new Promise((resolve0, reject0) => {
+        const resolve = (d) => { const b = bytesMensaje(d); anotar(b ? { 'recibido bytes': b } : null); resolve0(d); };
+        const reject = (err) => { anotar(err?.name === 'AbortError' ? { canceladas: true } : { fallos: true }); reject0(err); };
+        const cancelada = () => new DOMException('Tesela cancelada', 'AbortError');
+        if (signal?.aborted) { reject(cancelada()); return; }
         pendientes.set(id, { resolve, reject });
-        w.postMessage({ id, ...mensaje });
+        w.postMessage({ id, ...mensaje }, transfer);
+        // MapLibre cancela las teselas que la cámara ya dejó atrás (al alejar,
+        // decenas por segundo): el worker se entera y no pinta para nadie.
+        signal?.addEventListener('abort', () => {
+            if (!pendientes.delete(id)) return;
+            w.postMessage({ tipo: 'cancelar', idCancelado: id });
+            reject(cancelada());
+        }, { once: true });
     });
 }
 
@@ -249,12 +286,11 @@ function indiceMenosOcupado(pool) {
  * Construye los candidatos de un chunk (utils/arbolesDatos.js:construirChunk)
  * en un worker en vez del hilo principal. Devuelve `elegidos` SIN `.suelo`
  * — quien llama debe rellenarlo con `map.queryTerrainElevation`, que no se
- * puede pedir desde aquí. `sup` ya viene RESUELTO por quien llama (ver
- * `superficieDoselCompartida` más abajo) — este worker ya no pide dosel por
- * su cuenta, ver workers/arbolesChunkWorker.js.
+ * puede pedir desde aquí. El worker lee él mismo el dosel crudo, el uso de
+ * suelo y la máscara de suelo construido.
  *
  * Repartido AL MENOS OCUPADO (no por turno fijo), a propósito distinto del
- * enrutado estable de `superficieDoselCompartida`: aquí lo que importa es
+ * enrutado estable de `tinteDoselEnWorker`: aquí lo que importa es
  * repartir CARGA de CPU entre los workers, no compartir caché — cada chunk
  * es un cómputo independiente, no hay nada que ganar fijándolo siempre al
  * mismo worker. Antes era por turno (round-robin): si a un worker le tocaba
@@ -275,12 +311,16 @@ function indiceMenosOcupado(pool) {
  * de candidatos están sin contestar en este instante. Si `enVuelo` se queda
  * alto y quieto, hay chunks colgados.
  */
-// Milisegundos que tardó el ÚLTIMO trabajo dentro del worker (sin cola). Lo
-// lee arbolesDatos.js justo después de await, que es cuando le corresponde.
+// Milisegundos del trabajo de candidatos más reciente dentro de un worker: una
+// muestra de "cuánto tarda un chunk" para la precarga. El de CADA chunk viaja
+// en su propio resultado (`elegidos.msWorker`): leer este global tras un await
+// daba el de otro chunk concurrente y los resúmenes sumaban tiempos ajenos.
 let ultimoMsWorker = 0;
-let ultimoMsDosel = 0;
 export const msUltimoWorker = () => ultimoMsWorker;
-export const msUltimoDosel = () => ultimoMsDosel;
+
+/** Cachés de cada worker vivo, según su último `perfResumen`. */
+export const resumenMemoriaWorkers = () => (workers ?? [])
+    .map((w, i) => `w${i}: ${memoriaPorWorker.get(w) ?? 'sin dato aún'}`).join(' | ');
 
 export function estadoDelPool() {
     return {
@@ -289,7 +329,7 @@ export function estadoDelPool() {
         pool: workers ? workers.length : 0,
         enVuelo: pendientes.size,
         porWorker: cargaPorWorker ? [...cargaPorWorker] : [],
-        nucleos: navigator.hardwareConcurrency ?? null,
+        nucleos: NUCLEOS,
         // `undefined` en Safari/iOS: sin dato, no "poca". Ver `tamanoPoolIdeal`.
         memoriaGb: navigator.deviceMemory ?? null,
     };
@@ -302,14 +342,21 @@ export function construirCandidatosEnWorker(z, x, y, cupo, cupoBaja) {
     tUltimoTrabajo = performance.now();
     const i = indiceMenosOcupado(pool);
     cargaPorWorker[i]++;
-    // La máscara de calles y edificios ya no viaja: se aplica al emitir en el
-    // hilo principal (ver `sobreConstruido` en utils/arbolesDatos.js).
+    // La máscara de calles, edificios y puentes la lee el propio worker (ver
+    // utils/mascaraTeselas.js); `provisional` = no pudo leerla.
     // Sin superficie de dosel: el worker la lee cruda él mismo (ver
     // utils/doselSuperficie.js::alturasDoselCrudas).
     return enviar(pool[i], { tipo: 'candidatos', z, x, y, cupo, cupoBaja })
         // `msWorker` viaja de vuelta para poder separar trabajo de espera en
         // cola — ver el comentario en arbolesChunkWorker.js::onmessage.
-        .then((r) => { ultimoMsWorker = r.msWorker ?? 0; return r.elegidos; })
+        .then((r) => {
+            ultimoMsWorker = r.msWorker ?? 0;
+            // Propiedad del array en ESTE hilo (el clon estructurado no la
+            // llevaría): quien cachea la mira para no guardar un provisional.
+            if (r.provisional) r.elegidos.provisional = true;
+            r.elegidos.msWorker = r.msWorker ?? 0;
+            return r.elegidos;
+        })
         .finally(() => { cargaPorWorker[i]--; });
 }
 
@@ -317,7 +364,7 @@ export function construirCandidatosEnWorker(z, x, y, cupo, cupoBaja) {
 // mismo worker para la misma tesela z/x/y — a diferencia del round-robin de
 // arriba, aquí la meta es justo lo contrario: que la caché de
 // `superficieDosel` DENTRO de un worker sirva de caché COMPARTIDA real entre
-// los tres consumidores (árboles, relieveVegetacion.js, dosel.js). Sin esto,
+// los consumidores (árboles y el tinte de dosel.js). Sin esto,
 // la misma tesela pedida por dos consumidores distintos (o dos veces por el
 // mismo, en dos remuestreos) podía caer en DOS workers diferentes por pura
 // suerte del turno, y cada uno la volvía a bajar y procesar por su cuenta —
@@ -334,26 +381,41 @@ function indiceWorkerParaTile(z, x, y, poolLength) {
 }
 
 /**
- * Superficie de dosel (alturas/ancho/alto, o null fuera de cobertura) para
- * el tile z/x/y — MISMA función que `utils/doselSuperficie.js::superficieDosel`,
- * pero corriendo en el worker DUEÑO de esta tesela (ver
- * `indiceWorkerParaTile`) en vez de en quien llama. Usada por:
- *
- *   · utils/arbolesDatos.js (árboles) — antes de repartir el cómputo de
- *     candidatos entre el pool.
- *   · utils/relieveVegetacion.js y utils/dosel.js (hilo principal, terreno
- *     fusionado + color de dosel) — en vez de llamar a `superficieDosel`
- *     directo, que les daba SU PROPIA copia en la caché del hilo principal,
- *     separada de la de los árboles.
+ * Tesela de TINTE de dosel ya pintada (`{ bitmap }`, o null fuera de
+ * cobertura), en el worker DUEÑO de la tesela (`indiceWorkerParaTile`): el que
+ * ya tiene su superficie de dosel en caché. Lo pide el protocolo
+ * `dosel-color://` (utils/dosel.js) en vez de pintar en el hilo principal.
  */
-export function superficieDoselCompartida(z, x, y, tamSalida = 256) {
+export function tinteDoselEnWorker(z, x, y, estilo, signal) {
     const pool = asegurarPool();
-    // `TAMANO_POOL` y no `pool.length`: el enrutado por tesela tiene que ser
-    // ESTABLE aunque el pool crezca o se retire, o cada cambio de tamaño
-    // reasigna todas las teselas a otro dueño y tira la caché de dosel de
-    // todos los workers. Los workers de más allá del arranque no reciben
-    // dosel nunca, solo candidatos — ver `quizaCrecer`.
     const w = pool[indiceWorkerParaTile(z, x, y, TAMANO_POOL)];
-    return enviar(w, { tipo: 'dosel', z, x, y, tamSalida })
-        .then((r) => { ultimoMsDosel = r.msWorker ?? 0; return r.sup; });
+    return enviar(w, { tipo: 'tinteDosel', z, x, y, estilo }, [], signal)
+        .then((r) => (r.bitmap ? r : null));
+}
+
+/**
+ * Tesela de relieve Terrarium convertida a codificación mapbox:
+ * `{ data: Uint8ClampedArray, width, height }` o null si no existe. Para
+ * utils/relieveHybrid.js; al worker menos ocupado.
+ */
+export function terrariumEnWorker(url) {
+    const pool = asegurarPool();
+    const i = indiceMenosOcupado(pool);
+    cargaPorWorker[i]++;
+    return enviar(pool[i], { tipo: 'terrarium', url })
+        .then((r) => (r.pixeles ? { data: new Uint8ClampedArray(r.pixeles), width: r.ancho, height: r.alto } : null))
+        .finally(() => { cargaPorWorker[i]--; });
+}
+
+/**
+ * Tesela de uso de suelo teñida (`{ bitmap, tenidos, pxTotal }`) a partir de
+ * sus bytes PNG ya descargados, que se TRANSFIEREN. Al worker menos ocupado:
+ * no hay caché que aprovechar, solo CPU.
+ */
+export function tinteUsoSueloEnWorker(png, signal) {
+    const pool = asegurarPool();
+    const i = indiceMenosOcupado(pool);
+    cargaPorWorker[i]++;
+    return enviar(pool[i], { tipo: 'tinteUsoSuelo', png }, [png], signal)
+        .finally(() => { cargaPorWorker[i]--; });
 }

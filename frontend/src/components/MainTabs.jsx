@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { IonTabs, IonTabBar, IonTabButton, IonIcon, IonBadge, IonLabel, IonRouterOutlet, IonButton } from '@ionic/react';
+import { useEffect, useState } from 'react';
+import { IonTabs, IonTabBar, IonTabButton, IonIcon, IonBadge, IonLabel, IonRouterOutlet, IonButton, useIonRouter } from '@ionic/react';
 import { Route, Redirect, useLocation } from 'react-router';
 import { menuController } from '@ionic/core/components';
 import { useAccessibility } from '../context/AccessibilityContext';
@@ -9,8 +9,11 @@ import NotificacionesModal from './NotificacionesModal';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
 import { useAvisosReportes } from '../hooks/useAvisosReportes';
 import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
+import { useAvisosDescargas } from '../hooks/useAvisosDescargas';
 import { esModoIOS } from '../utils/platform';
 import { rutaInicioPorRol } from '../pages/data/perfil.data';
+import { alPedirAvisos, alPedirRuta, avisoOk, accionVerAvisos } from '../utils/avisos';
+import { iniciarHub, suscribir } from '../utils/hubSocket';
 
 import {
     map, mapOutline,
@@ -173,6 +176,56 @@ const MainTabs = () => {
     // del raíl para que su fondo cubra la pantalla entera y no solo la columna
     // de 72 px.
     const [avisosAbierto, setAvisosAbierto] = useState(false);
+
+    // ── "Ver en avisos", desde cualquier aviso de la app ─────────────────
+    //
+    // Pedido: que el aviso de documento generado lleve un botón que "manda
+    // al panel, primero cerrando modales, y lo manda a la sección".
+    //
+    // Los modales se cierran por el DOM y no por estado: los abre quien sea
+    // (el detalle de una parcela, el de un mecate, una hoja de opciones) y
+    // el armazón no tiene forma de saber cuáles hay ni referencias a ellos.
+    // `dismiss()` sobre un modal que no está presentado no hace nada, así
+    // que barrerlos todos es seguro — incluido el de avisos, que en ese
+    // momento está cerrado.
+    useEffect(() => alPedirAvisos(() => {
+        document.querySelectorAll('ion-modal').forEach((m) => m.dismiss?.());
+        setAvisosAbierto(true);
+    }), []);
+
+    // Y "Ver en Candidatos" (o donde sea) desde un aviso: misma barrida de
+    // modales, y luego la ruta. Es lo que usan los avisos de las
+    // búsquedas del bot (utils/busquedasEnCurso.js) para llevar a la
+    // sección y no al panel.
+    const router = useIonRouter();
+    useEffect(() => alPedirRuta((ruta) => {
+        document.querySelectorAll('ion-modal').forEach((m) => m.dismiss?.());
+        router.push(ruta, 'forward');
+        // `router` de useIonRouter se recrea por render; lo que importa es
+        // registrarse una vez y usar el último `push`, que es estable.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }), []);
+
+    // ── El documento terminó: se dice, se esté donde se esté ─────────────
+    //
+    // El aviso vivía dentro de MiResumenPage y solo con su pestaña de
+    // documentos a la vista: un PDF tarda unos segundos y suele terminar con
+    // el usuario mirando otra cosa —el mapa, una parcela—, y entonces nadie
+    // decía nada. Aquí, en el armazón, llega siempre.
+    //
+    // El botón lleva al panel de avisos, que es donde están el documento y
+    // su descarga. Se registra arriba, así que `accionVerAvisos()` ya no
+    // devuelve `null` cuando este efecto corre.
+    useEffect(() => {
+        iniciarHub();
+        return suscribir('REPORTE_LISTO', (ev) => {
+            // Un documento que terminó MAL ya tiene su propio aviso en la
+            // tarjeta ("no se pudo generar, se puede volver a pedir"):
+            // anunciarlo aquí en verde sería mentir.
+            if (ev?.estado === 'error') return;
+            avisoOk('Tu documento está listo.', accionVerAvisos());
+        });
+    }, []);
     // ── La campana del raíl cuenta LO MISMO que la de la barra móvil ─────
     //
     // Aquí solo se contaban los "primeros pasos", así que en escritorio
@@ -185,7 +238,9 @@ const MainTabs = () => {
     const { pasos: pasosPendientes } = usePrimerosPasos();
     const { sinLeer: reportesSinLeer } = useAvisosReportes();
     const { sinVer: proyectosSinVer } = useAvisosProyectos();
-    const pendientes = pasosPendientes.length + reportesSinLeer + proyectosSinVer;
+    // Y las descargas sin conexión que el servidor ya actualizó.
+    const { pendientes: descargasViejas } = useAvisosDescargas();
+    const pendientes = pasosPendientes.length + reportesSinLeer + proyectosSinVer + descargasViejas;
 
     // Índice de la pestaña activa para la pastilla deslizante. -1 (ruta
     // desconocida) se trata como 0 para no dejarla sin sitio donde posarse.

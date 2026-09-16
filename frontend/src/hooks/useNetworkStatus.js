@@ -5,7 +5,7 @@ import { Network } from '@capacitor/network';
 //
 // NO es "modo sin conexión": el punto no es simular una desconexión, es
 // forzar a la app a comportarse como si SOLO existiera lo que ya está
-// guardado en el dispositivo (relieve por municipio, capas GIS), aunque haya
+// guardado en el dispositivo (vegetación, Ciudad 3D, negocios, capas GIS), aunque haya
 // red de sobra. Pedido explícito: probar qué tanto del mapa funciona con lo
 // descargado, sin tener que cortar la conexión de verdad (modo avión,
 // devtools) solo para comprobarlo.

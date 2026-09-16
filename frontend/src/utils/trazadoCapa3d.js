@@ -27,7 +27,9 @@
 //     lo que estás marcando no puede desaparecer detrás de una loma.
 import * as THREE from 'three';
 import { MercatorCoordinate } from 'maplibre-gl';
-import { segmentosRejilla } from './rejillaMecates';
+import { analizarRejilla, conversorRejilla } from './rejillaShader';
+import { MECATE_LADO_M } from './mecates';
+import { perfEvento } from './perfLog';
 import {
     PASO_M, MAX_NUDOS, GROSOR_PX, GROSOR_REJILLA_PX, ALZADO_M,
     SALTO_ANIMABLE_M, K_REJILLA_GESTO, DURACION_ELEVACION_MS,
@@ -53,16 +55,10 @@ import {
 // lo que hace cualquier línea de mapa: el MISMO grosor en pantalla a cualquier
 // zoom.
 //
-// Así que el radio se recalcula a partir de los metros que mide un pixel al
-// zoom actual, y las mallas se rehacen cuando el zoom cambia lo suficiente. Las
-// elevaciones NO se vuelven a consultar en ese caso: se guardan al trazar y se
-// reutilizan, que es la parte cara.
+// Así que el radio sale de los metros que mide un pixel al zoom actual, en
+// cada cuadro, por uniform (ver `uRadio` en _construir).
 // (`GROSOR_PX`/`GROSOR_REJILLA_PX`, importadas de trazadoComun.js.)
 
-// Cuánto tiene que cambiar el zoom para rehacer las mallas. Bastante fino para
-// que no se note el escalón, bastante grueso para no reconstruir en cada cuadro
-// de un pellizco de zoom.
-const SALTO_ZOOM = 0.12;
 
 // Metros que mide un pixel de pantalla, a este zoom y latitud. Es la fórmula
 // estándar de Web Mercator con teselas de 512.
@@ -123,6 +119,113 @@ function saltoDeAltura(desde, hasta) {
     return max;
 }
 
+// ── Superficie de la parcela: relleno, cuadrícula y vértices ───────────────
+//
+// Iban en la fuente GeoJSON 'dibujo' de MapLibre, que se recorta en su worker:
+// al mover el trazo el contorno (esta capa) y los rótulos (DOM) iban al día y
+// el área y los círculos de vértice llegaban varios cuadros tarde (reportado
+// con capturas: el área y los vértices se quedaban atrás). Aquí se dibujan en
+// el MISMO cuadro que el contorno.
+//
+// La CUADRÍCULA base de 20 m no es geometría: la calcula el shader en cada
+// píxel del polígono (distancia a la línea más cercana en coordenadas de la
+// rejilla, con `fwidth` para un grosor fijo en pantalla y borde suave, como la
+// rejilla de construcción de un juego). Se desvanece cuando las celdas miden
+// pocos píxeles, para no hacer muaré de lejos.
+const VERT_SUPERFICIE = /* glsl */ `
+attribute vec2 aRejilla;
+varying vec2 vRejilla;
+void main() {
+    vRejilla = aRejilla;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+const FRAG_CUADRICULA = /* glsl */ `
+uniform float uLado;
+uniform float uAnchoPx;
+uniform vec3 uColor;
+uniform float uOpacidad;
+varying vec2 vRejilla;
+void main() {
+    vec2 g = vRejilla / uLado;
+    vec2 w = max(fwidth(g), vec2(1e-6));
+    vec2 d = abs(fract(g + 0.5) - 0.5) / w;
+    float linea = 1.0 - clamp(min(d.x, d.y) - (uAnchoPx * 0.5 - 0.5), 0.0, 1.0);
+    float celdaPx = 1.0 / max(w.x, w.y);
+    float a = uOpacidad * linea * smoothstep(5.0, 12.0, celdaPx);
+    if (a < 0.01) discard;
+    gl_FragColor = vec4(uColor, a);
+}`;
+const RADIO_VERTICE_PX = 9;
+const RADIO_CIERRE_PX = 13;
+
+// Vértices, con todo lo que antes eran cuatro capas de círculos GeoJSON (y
+// llegaban tarde al mover el trazo): el punto normal, el recién puesto que
+// cuaja con sobrepaso, el ARO que marca el último vértice, y el vértice de
+// cierre (más grande, colores invertidos, crece al acercar el puntero).
+// Radios en píxeles CSS; `uEsc` los pasa a píxeles del lienzo.
+const VERT_VERTICES = /* glsl */ `
+attribute float aT0;
+attribute float aCierre;
+attribute float aUltimo;
+uniform float uEsc;
+uniform float uReloj;
+uniform float uResalteCierre;
+varying float vRadio;
+varying float vHalo;
+varying float vHaloA;
+varying float vMedio;
+varying float vCierre;
+void main() {
+    float q = clamp((uReloj - aT0) / 0.32, 0.0, 1.0);
+    float e = 1.0 - pow(1.0 - q, 3.0);
+    float sobre = 1.0 + 0.12 * sin(3.14159 * min(1.0, q / 0.85));
+    float base = mix(${RADIO_VERTICE_PX.toFixed(1)}, ${RADIO_CIERRE_PX.toFixed(1)} + 4.0 * uResalteCierre, aCierre);
+    vRadio = base * e * sobre * uEsc;
+    // El ÚLTIMO vértice ("Aquí terminé") lleva su aro fijo de 22 px; al
+    // ponerlo, el aro crece desde el punto hasta su sitio.
+    vHalo = (6.0 + 16.0 * e) * uEsc;
+    vHaloA = aUltimo * 0.9 * min(1.0, e * 1.6);
+    vMedio = max(vRadio, vHaloA > 0.0 ? vHalo + 2.0 * uEsc : 0.0) + 1.0;
+    vCierre = aCierre;
+    gl_PointSize = 2.0 * vMedio;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+const FRAG_VERTICES = /* glsl */ `
+uniform vec3 uColor;
+uniform vec3 uCentro;
+uniform float uEsc;
+varying float vRadio;
+varying float vHalo;
+varying float vHaloA;
+varying float vMedio;
+varying float vCierre;
+void main() {
+    float d = length(gl_PointCoord * 2.0 - 1.0) * vMedio;
+    // Punto: normal = centro claro (6) y borde de color (3); cierre = centro
+    // de color (9) y borde claro (4). Borde exterior suavizado 1 px.
+    float aPunto = 1.0 - smoothstep(vRadio - 1.0, vRadio, d);
+    float interior = vRadio * mix(0.667, 0.692, vCierre);
+    float enBorde = smoothstep(interior - 0.75, interior + 0.75, d);
+    vec3 cPunto = mix(mix(uCentro, uColor, enBorde), mix(uColor, uCentro, enBorde), vCierre);
+    // Halo: aro de 2 px que se expande y se apaga.
+    float aHalo = vHaloA * (1.0 - smoothstep(0.5 * uEsc, 1.5 * uEsc, abs(d - vHalo)));
+    float a = aPunto + aHalo * (1.0 - aPunto);
+    if (a < 0.01) discard;
+    gl_FragColor = vec4(mix(uColor, cPunto, aPunto / max(a, 1e-3)), a);
+}`;
+const GROSOR_CUADRICULA_PX = 1.6;
+
+/** Firma por CONTENIDO de lo que define la malla (sin el color). */
+function firmaDatos({ vertices, cerrado, rejilla, angulo = 0, enGesto = false, mostrarRejillaEnGesto = false, relleno = 0, mostrarVertices = true, cerrable = false }) {
+    const v = (vertices ?? []).map((p) => `${p[0]},${p[1]}`).join(';');
+    const r = (rejilla ?? []).map((seg) => seg.map((p) => `${p[0]},${p[1]}`).join(':')).join('|');
+    // `enGesto` ENTRA en la firma: al soltar un Mover/Rotar llega la última
+    // posición otra vez pero ya sin gesto, y hay que rehacer lo que el gesto
+    // dejó oculto o a medio muestrear. Sin él, esa llamada se tomaba por
+    // repetida y la rejilla se quedaba oculta o a medias.
+    return `${cerrado ? 1 : 0}#${angulo}#${enGesto ? 1 : 0}${mostrarRejillaEnGesto ? 1 : 0}#${relleno}#${mostrarVertices ? 1 : 0}${cerrable ? 1 : 0}#${v}#${rejilla ? r : 'auto'}`;
+}
+
 export class CapaTrazado3D {
     constructor() {
         this.id = 'trazado-3d';
@@ -143,7 +246,6 @@ export class CapaTrazado3D {
         this._ladosObjetivo = null;
         this._rejillaObjetivo = null;
         this._animId = null;
-        this._zoomMallas = null;
         // Verdadero mientras `datos.enGesto` (Mover/Rotar arrastrando, ver
         // MapPage.jsx/MapView.jsx) o `_enMovimiento` (cámara, ver
         // _onMoveStart/_onMoveEnd) piden ocultar la rejilla. Se consulta en
@@ -223,17 +325,23 @@ export class CapaTrazado3D {
             canvas.removeEventListener('webglcontextlost', this._onLost);
             canvas.removeEventListener('webglcontextrestored', this._onRestored);
         }
-        this.map?.off('zoom', this._onZoom);
         this.map?.off('movestart', this._onMoveStart);
         this.map?.off('moveend', this._onMoveEnd);
         cancelAnimationFrame(this._animId);
         this._limpiarMallas();
+        this._limpiarSuperficie();
         this._material?.dispose();
         this._materialRejilla?.dispose();
+        this._materialRelleno?.dispose();
+        this._materialCuadricula?.dispose();
+        this._materialVertices?.dispose();
         this.renderer?.dispose();
     }
 
     _construir(gl) {
+        // Escena nueva (montaje o contexto restaurado): la próxima
+        // `actualizar()` tiene que construir aunque los datos sean los mismos.
+        this._firmaDatos = null;
         this.camera = new THREE.Camera();
         this.scene = new THREE.Scene();
 
@@ -275,6 +383,54 @@ export class CapaTrazado3D {
             depthWrite: false,
         });
 
+        // ── El grosor, en el SHADER ─────────────────────────────────────────
+        //
+        // Los tubos se construían con el radio del zoom de ese momento y se
+        // rehacían al cambiar el zoom más de SALTO_ZOOM: durante un pellizco
+        // o un `flyTo` el grosor iba a saltos, y cada salto rehacía TODA la
+        // malla (TubeGeometry de cada tramo de rejilla) en pleno gesto — la
+        // malla se veía ir detrás del mapa. Ahora se construyen con radio 1 y
+        // el vértice se desplaza por su normal hasta `uRadio`, que `render()`
+        // pone en cada cuadro con el zoom exacto. Sin reconstrucciones por
+        // zoom.
+        this._uRadio = { value: 1 };
+        this._uRadioRejilla = { value: 1 };
+        const conRadio = (material, uniforme) => {
+            material.onBeforeCompile = (shader) => {
+                shader.uniforms.uRadio = uniforme;
+                shader.vertexShader = `uniform float uRadio;\n${shader.vertexShader}`
+                    .replace('#include <begin_vertex>', 'vec3 transformed = vec3( position ) + normal * ( uRadio - 1.0 );');
+            };
+        };
+        conRadio(this._material, this._uRadio);
+        conRadio(this._materialRejilla, this._uRadioRejilla);
+
+        // Relleno: CON prueba de profundidad (un árbol o un surco delante lo
+        // tapan), sin escribirla.
+        this._materialRelleno = new THREE.MeshBasicMaterial({
+            color: 0x2c7da0, transparent: true, opacity: 0.22,
+            depthTest: true, depthWrite: false, side: THREE.DoubleSide,
+        });
+        // Cuadrícula y vértices: marcas de interfaz, siempre visibles.
+        this._materialCuadricula = new THREE.ShaderMaterial({
+            vertexShader: VERT_SUPERFICIE,
+            fragmentShader: FRAG_CUADRICULA,
+            uniforms: {
+                uLado: { value: MECATE_LADO_M }, uAnchoPx: { value: GROSOR_CUADRICULA_PX },
+                uColor: { value: new THREE.Color(0xffffff) }, uOpacidad: { value: 0.55 },
+            },
+            transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+        });
+        this._materialVertices = new THREE.ShaderMaterial({
+            vertexShader: VERT_VERTICES,
+            fragmentShader: FRAG_VERTICES,
+            uniforms: {
+                uEsc: { value: 1 }, uReloj: { value: 0 }, uResalteCierre: { value: 0 },
+                uColor: { value: new THREE.Color(0x2c7da0) }, uCentro: { value: new THREE.Color(0xfbfcf9) },
+            },
+            transparent: true, depthTest: false, depthWrite: false,
+        });
+
         this.renderer = new THREE.WebGLRenderer({
             canvas: this.map.getCanvas(),
             context: gl,
@@ -284,17 +440,100 @@ export class CapaTrazado3D {
 
         this._malla = null;
         this._mallaRejilla = null;
+        this._relleno = null;
+        this._cuadricula = null;
+        this._vertices = null;
+    }
 
-        // Rehacer las mallas al cambiar el zoom, para que el grosor se
-        // mantenga constante en pantalla. Solo reconstruye geometría: las
-        // elevaciones ya están muestreadas y no se vuelven a pedir.
-        this._onZoom = () => {
-            if (!this._lados.length) return;
-            const z = this.map.getZoom();
-            if (this._zoomMallas != null && Math.abs(z - this._zoomMallas) < SALTO_ZOOM) return;
-            this._reconstruirMallas();
+    _limpiarSuperficie() {
+        // El relleno y la cuadrícula comparten geometría: se suelta una vez.
+        (this._relleno ?? this._cuadricula)?.geometry.dispose();
+        for (const clave of ['_relleno', '_cuadricula', '_vertices']) {
+            if (!this[clave]) continue;
+            this.scene?.remove(this[clave]);
+            if (clave === '_vertices') this[clave].geometry.dispose();
+            this[clave] = null;
+        }
+    }
+
+    /**
+     * Relleno, cuadrícula por shader y vértices, en el mismo cuadro que el
+     * contorno. Barato (unos cuantos triángulos y puntos): se rehace en cada
+     * llamada, también durante un gesto.
+     */
+    _construirSuperficie(vertices, cerrado, analisis, datos) {
+        this._limpiarSuperficie();
+        const origen = this._origen, esc = this._escala;
+        const local = ([lng, lat]) => {
+            const mc = MercatorCoordinate.fromLngLat({ lng, lat }, 0);
+            return [(mc.x - origen.x) / esc, (mc.y - origen.y) / esc];
         };
-        this.map.on('zoom', this._onZoom);
+        const relleno = datos.relleno ?? 0;
+        const conCuadricula = cerrado && vertices.length >= 3 && analisis.reticula;
+        if (cerrado && vertices.length >= 3 && (relleno > 0 || conCuadricula)) {
+            const loc = vertices.map(local);
+            const aR = conversorRejilla(vertices[0], analisis.angulo);
+            const tri = THREE.ShapeUtils.triangulateShape(loc.map(([x, z]) => new THREE.Vector2(x, z)), []);
+            const pos = new Float32Array(loc.length * 3);
+            const rej = new Float32Array(loc.length * 2);
+            loc.forEach(([x, z], i) => {
+                pos.set([x, ALZADO_M * 0.25, z], i * 3);
+                rej.set(aR(vertices[i]), i * 2);
+            });
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geo.setAttribute('aRejilla', new THREE.BufferAttribute(rej, 2));
+            geo.setIndex(tri.flat());
+            if (relleno > 0) {
+                this._materialRelleno.color.setHex(datos.color);
+                this._materialRelleno.opacity = relleno;
+                this._relleno = new THREE.Mesh(geo, this._materialRelleno);
+                this._relleno.renderOrder = 996;
+                this._relleno.frustumCulled = false;
+                this.scene.add(this._relleno);
+            }
+            if (conCuadricula) {
+                this._cuadricula = new THREE.Mesh(geo, this._materialCuadricula);
+                this._cuadricula.renderOrder = 998;
+                this._cuadricula.frustumCulled = false;
+                this.scene.add(this._cuadricula);
+            }
+            if (!this._relleno && !this._cuadricula) geo.dispose();
+        }
+        if (datos.mostrarVertices !== false && vertices.length) {
+            const ahora = performance.now() / 1000;
+            const t0 = this._t0Vertices ?? [];
+            // Solo el que se AÑADE aparece animado; mover o rotar no.
+            const nuevos = vertices.length > (this._nVerticesPrevios ?? vertices.length) && !datos.enGesto;
+            const t0s = vertices.map((_, i) => (nuevos && i === vertices.length - 1 ? ahora : (t0[i] ?? 0)));
+            // El primero, cuando tocarlo cierra el trazo.
+            const cierre = vertices.map((_, i) => (i === 0 && datos.cerrable && !cerrado ? 1 : 0));
+            const ultimo = vertices.map((_, i) => (i === vertices.length - 1 ? 1 : 0));
+            this._t0Vertices = t0s;
+            this._nVerticesPrevios = vertices.length;
+            const pos = new Float32Array(vertices.length * 3);
+            vertices.forEach((v, i) => { const [x, z] = local(v); pos.set([x, ALZADO_M, z], i * 3); });
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geo.setAttribute('aT0', new THREE.BufferAttribute(new Float32Array(t0s), 1));
+            geo.setAttribute('aCierre', new THREE.BufferAttribute(new Float32Array(cierre), 1));
+            geo.setAttribute('aUltimo', new THREE.BufferAttribute(new Float32Array(ultimo), 1));
+            this._materialVertices.uniforms.uColor.value.setHex(datos.color);
+            this._vertices = new THREE.Points(geo, this._materialVertices);
+            this._vertices.renderOrder = 1000;
+            this._vertices.frustumCulled = false;
+            this.scene.add(this._vertices);
+        } else {
+            this._nVerticesPrevios = vertices.length;
+        }
+    }
+
+    /** El vértice de cierre crece al acercar el puntero (lo decide MapView). */
+    resaltarCierre(activo) {
+        const v = activo ? 1 : 0;
+        if (!this._materialVertices || this._materialVertices.uniforms.uResalteCierre.value === v) return;
+        this._materialVertices.uniforms.uResalteCierre.value = v;
+        this.map?.triggerRepaint();
     }
 
     _limpiarMallas(claves = ['_malla', '_mallaRejilla']) {
@@ -315,6 +554,23 @@ export class CapaTrazado3D {
     actualizar(datos) {
         this._datos = datos;
         if (!this.scene) return true;
+
+        // ── Los MISMOS datos no rehacen nada ────────────────────────────────
+        // Quien llama vuelve a llamar con cada render (y en cada 'zoomend')
+        // aunque nada haya cambiado. Sin relieve activo la altura es siempre
+        // 0, así que mismos vértices, cierre, rejilla y ángulo es exactamente
+        // la misma malla: rehacerla (y antes, animar 500 ms una diferencia de
+        // cero) era trabajo en pleno gesto de cámara.
+        const firma = firmaDatos(datos);
+        if (firma === this._firmaDatos && !this.map.getTerrain() && this._ladosObjetivo && !datos.enGesto) {
+            this._material.color.setHex(datos.color);
+            this._materialRelleno.color.setHex(datos.color);
+            this._materialVertices.uniforms.uColor.value.setHex(datos.color);
+            this.map?.triggerRepaint();
+            return true;
+        }
+        this._firmaDatos = firma;
+        const tPerf0 = performance.now();
 
         const { vertices, cerrado, color, rejilla, angulo = 0, enGesto = false, mostrarRejillaEnGesto = false } = datos;
         // Con la rejilla visible EN GESTO (Mover/Rotar arrastrando y
@@ -362,6 +618,16 @@ export class CapaTrazado3D {
             this._lados = [];
             this._rejilla = [];
             this._limpiarMallas();
+            // Con UN vértice no hay contorno pero sí el punto.
+            if (vertices?.length === 1) {
+                this._origen = MercatorCoordinate.fromLngLat({ lng: vertices[0][0], lat: vertices[0][1] }, 0);
+                this._escala = this._origen.meterInMercatorCoordinateUnits();
+                this._latRef = vertices[0][1];
+                this._construirSuperficie(vertices, false, { reticula: false, angulo: 0 }, datos);
+            } else {
+                this._limpiarSuperficie();
+                this._nVerticesPrevios = 0;
+            }
             this.map?.triggerRepaint();
             return true;
         }
@@ -380,6 +646,13 @@ export class CapaTrazado3D {
         this._escala = origen.meterInMercatorCoordinateUnits();
         this._latRef = latO;
 
+        // Qué parte de la rejilla va por shader y qué queda como tubos
+        // (subdivisiones, micromecates). Ver utils/rejillaShader.js.
+        const analisis = cerrado && vertices.length >= 3
+            ? analizarRejilla(vertices, rejilla ?? null, angulo)
+            : { angulo, reticula: false, extras: [] };
+        this._construirSuperficie(vertices, cerrado, analisis, datos);
+
         // Lados del contorno. El de cierre SOLO si el usuario cerró: la unión
         // es punto a punto y no se supone ninguna diagonal (ver MapView.jsx).
         const lados = [];
@@ -397,25 +670,14 @@ export class CapaTrazado3D {
         // el reparto de una superficie, y mientras se traza todavía no hay
         // superficie que repartir.
         //
-        // ── La rejilla se RECIBE, no se recalcula ───────────────────────────
+        // ── La rejilla se RECIBE, y la base va por shader ───────────────────
         //
-        // Antes esta capa llamaba a `segmentosRejilla(vertices)` por su cuenta,
-        // y ahí estaba el fallo: esa función solo conoce la malla base de
-        // 20×20. Los mecates PARTIDOS (los micromecates del borde y los que el
-        // usuario corta con "Partir en 4") no están en ella, así que sus
-        // divisiones no podían dibujarse nunca — se partía un mecate y en el
-        // mapa no cambiaba nada.
-        //
-        // El pintor ya calcula la rejilla completa, subdivisiones incluidas
-        // (PintorMecates.jsx), y la manda por la prop `rejilla`. Recibirla
-        // evita además que dos sitios calculen la misma malla con anclas
-        // distintas, que es como se desalineó la rejilla en su día.
-        //
-        // El respaldo a `segmentosRejilla` se queda para quien use la capa sin
-        // pasar rejilla (el mapa grande al trazar, donde aún no hay reparto)
-        // — con el MISMO `angulo` que "Rotar el trazo" (MapPage.jsx) ya
-        // aplicó al contorno, o la vista previa dejaría de coincidir con
-        // él en cuanto se rota.
+        // El pintor manda la rejilla completa (subdivisiones y micromecates
+        // incluidos). La retícula base de 20 m la dibuja el shader de la
+        // superficie (`_construirSuperficie`); aquí solo quedan como tubos los
+        // segmentos que no caen en ella (`analisis.extras`, ver
+        // utils/rejillaShader.js). Sin rejilla dada (el mapa grande al
+        // trazar) no queda ninguno.
         //
         // MIENTRAS SE ARRASTRA Y ADEMÁS ESTÁ OCULTA (Mover/Rotar EL TRAZO):
         // se salta este muestreo — es el caro, cientos de consultas de
@@ -442,7 +704,7 @@ export class CapaTrazado3D {
         if ((this._ocultarRejilla || saltarRejillaGesto) && this._rejillaObjetivo) {
             rejillaLista = this._rejillaObjetivo;
         } else if (cerrado && vertices.length >= 3) {
-            for (const [a, b] of (rejilla ?? segmentosRejilla(vertices, undefined, angulo))) {
+            for (const [a, b] of analisis.extras) {
                 const r = this._muestrear(a, b);
                 faltaTerreno = faltaTerreno || r.falta;
                 rejillaNueva.push(r.puntos);
@@ -514,8 +776,8 @@ export class CapaTrazado3D {
         // Con un cambio grande, pegarse al suelo ES la transición: el
         // relieve que se está levantando (o aplanando) bajo la malla es lo
         // que se ve moverse, y la malla encima, siempre en su sitio.
-        const animable = mismaEstructura && !enGesto
-            && saltoDeAltura(ladosAnteriores, ladosNuevos) <= SALTO_ANIMABLE_M;
+        const salto = mismaEstructura ? saltoDeAltura(ladosAnteriores, ladosNuevos) : Infinity;
+        const animable = mismaEstructura && !enGesto && salto > 0.01 && salto <= SALTO_ANIMABLE_M;
         if (animable) {
             this._animarElevacion(ladosAnteriores, rejillaAnterior, ladosNuevos, rejillaLista);
         } else {
@@ -541,6 +803,9 @@ export class CapaTrazado3D {
         // `_muestrear`) YA es la respuesta final, no un valor a medias
         // mientras se espera algo que nunca va a llegar — así que se cuenta
         // como lista.
+        // Traza: cuánto hilo principal se lleva rehacer la malla (entra en la
+        // atribución de tirones del pulso, ver perfLog.js::SINCRONAS).
+        perfEvento('trazado', performance.now() - tPerf0, { rehechas: true, gesto: Boolean(enGesto) });
         return this.map.getTerrain() ? !faltaTerreno : true;
     }
 
@@ -642,15 +907,12 @@ export class CapaTrazado3D {
         this._limpiarMallas(claves);
         if (!this._lados.length) { this.map?.triggerRepaint(); return; }
 
-        const zoom = this.map.getZoom();
-        this._zoomMallas = zoom;
-        const mpp = metrosPorPixel(zoom, this._latRef);
-
-        this._malla = this._tubos(this._lados, (GROSOR_PX / 2) * mpp, this._material, 999);
+        // Radio 1: el de verdad lo pone el shader (`uRadio`, ver _construir).
+        this._malla = this._tubos(this._lados, 1, this._material, 999);
         if (!this._ocultarRejilla && !saltarRejilla) {
             this._mallaRejilla = this._tubos(
                 this._rejilla,
-                (GROSOR_REJILLA_PX / 2) * mpp,
+                1,
                 this._materialRejilla,
                 // Por DEBAJO del contorno: donde una línea de rejilla cae sobre
                 // el borde de la parcela, manda el contorno.
@@ -684,7 +946,13 @@ export class CapaTrazado3D {
     }
 
     render(gl, options) {
-        if (!this.renderer || !this._origen || !this._malla) return;
+        if (!this.renderer || !this._origen || !(this._malla || this._vertices || this._relleno || this._cuadricula)) return;
+        const razon = this.map.getPixelRatio?.() ?? 1;
+        this._materialCuadricula.uniforms.uAnchoPx.value = GROSOR_CUADRICULA_PX * razon;
+        this._materialVertices.uniforms.uEsc.value = razon;
+        this._materialVertices.uniforms.uReloj.value = performance.now() / 1000;
+        // Mientras un vértice recién puesto crece, hay que seguir pintando.
+        if (this._t0Vertices?.some((t) => performance.now() / 1000 - t < 0.34)) this.map.triggerRepaint();
         // Solo la rejilla se apaga mientras dura un gesto — es la parte
         // cara. El contorno (`_malla`) se sigue dibujando siempre, para no
         // competir por el presupuesto de cuadro sin perder de vista lo que
@@ -701,6 +969,9 @@ export class CapaTrazado3D {
             this._mallaRejilla.visible = !this._ocultarRejilla
                 && !(OCULTAR_REJILLA_EN_MOVIMIENTO_CAMARA && this._enMovimiento);
         }
+        const mpp = metrosPorPixel(this.map.getZoom(), this._latRef);
+        this._uRadio.value = (GROSOR_PX / 2) * mpp;
+        this._uRadioRejilla.value = (GROSOR_REJILLA_PX / 2) * mpp;
         const esc = this._escala;
         this.camera.projectionMatrix = new THREE.Matrix4()
             .fromArray(options.defaultProjectionData.mainMatrix)

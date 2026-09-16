@@ -81,6 +81,13 @@ const AvisoDocumento = ({ a, onRegenerado }) => {
                 El dato ya viajaba (`Reporte.escenario`), solo que nadie lo
                 pintaba. Los documentos técnicos y de resumen no son de
                 ningún escenario y ahí no se pone nada. */}
+            {/* DE QUÉ ZONA. Una parcela con varias zonas puede pedir un
+                documento por zona además del de toda la parcela; sin esto
+                salían como v2, v3, v4 del mismo título. */}
+            {a.zona_numero != null && (
+                <span className="aviso__escenario">{`Zona ${a.zona_numero}`}</span>
+            )}
+
             {a.escenario && ETIQUETA_ESCENARIO[a.escenario] && (
                 <span className="aviso__escenario">
                     {ETIQUETA_ESCENARIO[a.escenario]}

@@ -86,7 +86,7 @@ sustituido, las 12 variables de Nginx sobreviven intactas y `nginx -t` pasa.
 | `ENABLE_SWAGGER` | `false` | Documentación de la API. En producción, apagada |
 | `ENABLE_ADMIN_PANEL` | `false` | Panel Flask-Admin, en **`/interno`** (no `/admin`: esa es la del panel de la app Ionic). Si se enciende, **restringir `/interno` por IP** en su bloque de `nginx.conf.template` |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | vacías | Correo saliente |
-| `DENUE_TOKEN` | `PRUEBA` | **Ya no lo usa el mapa**: los negocios salen de nuestra base (§4). Queda para la función antigua de la API de INEGI |
+| ~~`DENUE_TOKEN`~~ | — | **Retirado**: los negocios salen de nuestra base y llegan al mapa como `31_negocios.pmtiles` (`backend/scripts/denue_pmtiles.py`); ya no se consulta la API de INEGI |
 | `REPORTES_DIR` | `/var/lib/simdes/reportes` | Dónde se guardan los PDF. Es un volumen con nombre, no un directorio del host: los contenedores corren como `appuser` (uid 1001) y no pueden escribir en rutas del host. El punto de montaje se crea en el Dockerfile **con su dueño**, que es lo que el volumen hereda al estrenarse |
 | `ML_CLIENT_ID` / `ML_CLIENT_SECRET` | vacías | API de Mercado Libre para verificar precios del catálogo. Sin ellas, esa parte se salta sin romper nada |
 
@@ -203,12 +203,17 @@ del build (`backend/.dockerignore`) — sin esa exclusión el contexto eran
 | **PDF de propuesta** | los genera Celery bajo demanda | volumen `reportes_data` |
 | Calles, agua, océano, rótulos, POI | `scripts/osm_calles.py --clave 31` | Ocasional |
 | Edificios | `scripts/overture_edificios.py` | Ocasional |
-| **Negocios (DENUE)** | `scripts/denue_carga.py` | **Automático, mensual** |
+| **Negocios (DENUE)** | `scripts/denue_carga.py` → tabla; `scripts/denue_pmtiles.py` → `31_negocios.pmtiles` | **Automático, mensual** |
 
-DENUE vive en Postgres, no en archivos: lo recarga la tarea Celery
-`actualizar_denue` el día 3 de cada mes a las 04:00. No descarga de entrada —
-pregunta la fecha de publicación con un `HEAD` y solo baja el archivo si
-cambió. INEGI publica un par de veces al año.
+DENUE vive en Postgres: lo recarga la tarea Celery `actualizar_denue` el día 3
+de cada mes a las 04:00. No descarga de entrada — pregunta la fecha de
+publicación con un `HEAD` y solo baja el archivo si cambió. INEGI publica un par
+de veces al año. Tras recargar la tabla, la misma tarea regenera
+`31_negocios.pmtiles` (lo que pinta el mapa y lo que se descarga sin conexión).
+Para eso el worker (uid 1001) necesita escribir en `backend/scripts/data/relieve`:
+`sudo chgrp 1001 backend/scripts/data/relieve && sudo chmod g+ws backend/scripts/data/relieve`.
+Si no puede, la tarea devuelve `recargado_sin_teselas` y el archivo se genera a
+mano: `python3 backend/scripts/denue_pmtiles.py` (con `DATABASE_URL`).
 
 `deploy.sh` avisa (sin abortar) si falta `backend/scripts/data/relieve`: la
 app funciona, pero el mapa se queda sin relieve.
@@ -534,7 +539,7 @@ se hace una sola vez, a mano, al preparar el servidor:
 | El mapa sin relieve | Falta `backend/scripts/data/relieve` |
 | La app va bien pero nada se actualiza solo | El hub. `docker compose ... logs simdes-hub`; si dice "rechazado por origen", falta ese origen en `CORS_ORIGINS` |
 | Generar un PDF falla con `Permission denied` | El volumen `reportes_data` se estrenó antes de que el Dockerfile creara el punto de montaje. `docker volume rm <proyecto>_reportes_data` y volver a levantar |
-| El mapa sin negocios | `SELECT COUNT(*) FROM gis.denue_negocio` — si es 0, corre `denue_carga.py` |
+| El mapa sin negocios | ¿Existe `backend/scripts/data/relieve/31_negocios.pmtiles`? Si no, `denue_pmtiles.py`. Y `SELECT COUNT(*) FROM gis.denue_negocio` — si es 0, antes `denue_carga.py` |
 | El workflow de GitHub falla en el paso de SSH | `DEPLOY_HOST`/`DEPLOY_USER`/`DEPLOY_SSH_KEY` — revisar que la PRIVADA completa (con `BEGIN`/`END`) esté en el Secret, y que su pública esté en `authorized_keys` de `deploy` en el servidor (§8.2/§8.3) |
 | El workflow entra por SSH pero `git fetch`/`git reset` falla en el servidor | Falta la Deploy Key del servidor en GitHub → Settings → Deploy keys (§8.3-A), o se generó una nueva `github_deploy_key` sin actualizar la de GitHub |
 | El workflow falla con **"Host key verification failed"** aunque la Deploy Key SÍ está bien puesta en GitHub | Ojo, el mensaje engaña: parece que falló la conexión Actions→servidor, pero en realidad esa sesión SSH sí entró — el fallo real es un salto más adentro, cuando el SERVIDOR intenta `git fetch` a github.com y no tiene su huella en `~/.ssh/known_hosts` (nadie puede responder el "yes" interactivo en un script no interactivo). Se soluciona una vez, como `deploy`, con `ssh-keyscan -t ed25519,rsa github.com >> ~/.ssh/known_hosts` (detalle completo y verificación de huella en §8.2) — y ya olvidado, no se repite en despliegues siguientes |

@@ -172,6 +172,14 @@ services:
       target: ${DOCKER_TARGET:-dev}
     restart: unless-stopped
     command: celery -A app.tasks.celery_app worker --loglevel=info
+    # Al parar (despliegue, `compose restart`), Docker manda SIGTERM —apagado
+    # en caliente de Celery, que espera a las tareas en curso— y a los 10 s
+    # por omisión mata el proceso. Una búsqueda de tiendas dura hasta 270 s y
+    # un trozo de categoría 180 s (app/tasks.py): con 10 s, cualquier
+    # despliegue con una búsqueda corriendo la dejaba a medias, sin aviso
+    # final y con la barra parada. Mismo motivo por el que el recargador de
+    # desarrollo (scripts/celery_dev.py) espera antes de matar.
+    stop_grace_period: 600s
     env_file:
       - .env
     environment:

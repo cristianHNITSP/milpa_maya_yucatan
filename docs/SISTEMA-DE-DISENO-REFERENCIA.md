@@ -893,8 +893,9 @@ se **oculta** (o se sustituye por progreso), de modo que solo quede el spinner.
   no metidas en el placeholder.
 - **Selección de ubicación:** el mapa es el input primario; el resultado se
   confirma con `CoordinateChips` (mono) + municipio detectado. Un punto inválido
-  (fuera de Yucatán o sobre agua) se rechaza con `IonToast` `color="danger"` y
-  mensaje explicando por qué.
+  (fuera de Yucatán o sobre agua) se rechaza con un aviso de error
+  (`avisoError`/`presentarAviso` con `color: 'danger'`, ver §9.1) y mensaje
+  explicando por qué.
 - **El servidor es la verdad:** lo que se muestra antes de llamar a
   `/api/calculos` es PREVIEW; el dimensionamiento definitivo lo calcula el
   backend. Los validadores del cliente solo dan forma (tipos/rangos).
@@ -950,10 +951,86 @@ se **oculta** (o se sustituye por progreso), de modo que solo quede el spinner.
   de entrada (§11).
 - **Offline/error:** componente `OfflineEmpty` con mensaje humano en español y
   botón "Reintentar". Los errores se normalizan a `{ status, error }` en español;
-  el `IonToast` es para avisos efímeros, el estado vacío para el fallo persistente.
+  el aviso (§9.1) es para lo efímero, el estado vacío para el fallo persistente.
 - **Sin conexión es un caso real** (milpa, campo abierto): toda pantalla que
   dependa de la API define qué muestra sin red, y el dato cacheado se marca con
   un chip "Datos guardados" en vez de fingir que está fresco.
+
+### 9.1 Avisos (toasts): Sileo, no `IonToast`
+
+**Todos** los avisos de la app van por **Sileo** con la piel del sistema — no
+se usa `IonToast`, `useIonToast` ni `toastController`.
+
+- **API única:** `utils/avisos.js`. `avisoOk` / `avisoError` / `avisoInfo`
+  para lo normal, `presentarAviso(opciones)` con las mismas opciones que un
+  toast de Ionic (`message`, `header`, `color`, `duration`, `buttons`) cuando
+  hace falta algo propio. Para esperas largas, `crearAvisoDeEspera`
+  (`utils/avisosTrabajo.js`): solo aparece si la espera pasa del umbral y
+  muere con quien la creó — nunca un "cargando" que se queda girando.
+- **Contexto → estado:** `success` → éxito, `danger` → error, `warning` →
+  atención; lo demás, información. Mensaje corto → cabe en la píldora; largo
+  → título por estado y el texto se despliega debajo.
+- **Botones:** el primero que no sea "Cerrar" es la acción (un botón). El
+  "Cerrar" (`AVISO_DESCARTABLE`) es una **tachita** en la píldora, junto al
+  título, con área táctil de 44 px y Enter/Espacio (deslizar también quita,
+  pero no se descubre mirando). Nunca un botón ancho de "Cerrar".
+- **Caducan siempre:** Sileo pausa los temporizadores con el puntero encima
+  usando una marca global que se atasca si un aviso desaparece bajo el cursor;
+  `presentarAviso` lo vigila por su cuenta y quita cada aviso al cumplir su
+  tiempo en cuanto el puntero no está encima.
+- **Uno a la vez, en cola:** Sileo solo despliega uno por posición y el
+  desplegado taparía a los demás.
+- **Por encima de todo:** el contenedor va en un portal a `body`, fuera de
+  `ion-app`, así que se ve sobre los modales (que viven dentro de `ion-app`
+  con z-index 20000+).
+- **Dónde salen — lo decide la PANTALLA, no la plataforma**
+  (`components/ui/AvisosTrabajo.jsx`): con el **mapa grande** a la vista y
+  nada encima, **abajo al centro**; en todo lo demás, **arriba al centro**.
+  El motivo: en el mapa la mitad de arriba es donde está lo que se mira y
+  abajo solo hay terreno; en una pantalla de listas o formularios es al revés
+  — abajo están los botones y el teclado, y un aviso encima del botón que
+  acabas de pulsar tapa justo lo que confirma.
+  La señal es `utils/mapaAbierto.js::onCambioMapaPrincipal`, y las **dos**
+  condiciones importan: que MapPage esté a la vista Y que no haya otro mapa
+  registrado. Un modal con mapa dentro NO cuenta como "el map view" — tiene
+  sus propios botones abajo. Ese caso mixto (el detalle de una parcela
+  abierto encima del mapa) tapaba "Guardar la propuesta".
+- **Las esquinas, las de la app**: Sileo dibuja la píldora con 16 px de radio
+  sobre 40 de alto, casi una cápsula. En la piel **Material (Android y
+  escritorio) va a 8** — `--radius-sm`, el mismo radio que las tarjetas y los
+  controles del mapa que tiene al lado; con el doble de radio que todo lo
+  demás se leía "pegado de otra aplicación". **iOS se queda en 16**: ahí los
+  avisos del sistema son cápsulas (§14). Se pasa con `options={{ roundness }}`
+  al `Toaster` (el radio de la píldora lo dibuja un SVG, no se puede tocar por
+  CSS); la tachita y el botón siguen la misma regla, esos sí por CSS.
+- **Sin el filtro *gooey* de fábrica** (`theme/sileo-simdes.css`): Sileo
+  cuelga del `<svg>` de la píldora un `feGaussianBlur` + `feColorMatrix` +
+  `feComposite` para fundir píldora y cuerpo como dos gotas. Aquí va
+  `filter: none` — la app no usa liquid glass (§1.8) y esa cadena se
+  rasteriza en cada cuadro (reportado: "su blur es muy pesado, siento el mapa
+  lento"). Colores solo por tokens, movimiento solo escala y opacidad.
+- **No tocar `--sileo-width`/`--sileo-height`:** Sileo dibuja la píldora en un
+  SVG de 350 × 40 fijos en su JS; con otra medida el icono y el texto quedan
+  fuera de la píldora.
+- **"Ver en avisos":** el aviso de un documento terminado lleva el botón que
+  cierra los modales abiertos y abre el panel de avisos. Se pide con
+  `accionVerAvisos()` (`utils/avisos.js`); el CÓMO lo registra
+  `components/MainTabs.jsx` con `alPedirAvisos`, mismo reparto que
+  `alPedirCuenta` — este módulo no conoce el router.
+- **Estado de carga del mapa ≠ aviso, y ≠ Sileo**: lo que el mapa está
+  trayendo ahora mismo es una **leyenda**, no un toast —
+  `components/EstadoCargaMapa.jsx`, un div hermano del mapa (como
+  `LeyendaVegetacion`), alimentado por `utils/cargaMapa.js`. Empezó siendo un
+  toast y los tres defectos que se reportaron salían de eso: los avisos van
+  en un portal a `body`, así que se colocaban contra la VENTANA (encima del
+  raíl de escritorio, y también sobre el modal de detalle, donde no pinta
+  nada), y la píldora arrastraba el filtro SVG encima del mapa. **Regla: lo
+  que pertenece al mapa se monta DENTRO del mapa.**
+  Va abajo a la izquierda, a la derecha de la columna de créditos; sin botón,
+  sin tachita, sin caducidad y sin filtros: se va solo cuando deja de ser
+  cierto. Tres reglas para que no estorbe: no aparece si el trabajo dura
+  menos de 600 ms, varios trabajos a la vez son **una** línea con el resto
+  contado (`+2`), y se marca con `marcarCarga(clave, texto)` → `fin()`.
 
 ---
 
@@ -1280,8 +1357,8 @@ Por eso, **solo en `html.ios`** (`theme/ios-overlays.css`):
   también pasa a superficie sólida. En Material (`html.md`) el liquid glass se
   mantiene.
 
-**Qué NO se toca:** `ion-toast` conserva su color semántico (un toast success es
-verde a propósito). Y todo esto es de **iOS**: en Material (`html.md`) los
+**Qué NO se toca:** los avisos (Sileo, §9.1) conservan su color semántico (un
+aviso de éxito es verde a propósito). Y todo esto es de **iOS**: en Material (`html.md`) los
 overlays siguen personalizados con el tema y con liquid glass.
 
 > **`AvisoModal` cambia de componente según la piel.** Es el rechazo de una

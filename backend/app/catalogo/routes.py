@@ -28,7 +28,7 @@ from app import db
 from app.catalogo.models import (
     HistorialPrecio,
     Bomba, PanelSolar, Controlador, Tuberia, EnlaceProducto, ProductoCandidato,
-    enlace_en_pesos, enlaces_de, enlaces_por_producto, candidatos_pendientes_por_producto,
+    enlace_en_pesos, enlaces_de, enlaces_por_producto, precios_confiables, candidatos_pendientes_por_producto,
     guardar_version, restaurar_version,
     VersionProducto, CandidatoEvento, registrar_evento_candidato,
 )
@@ -146,10 +146,9 @@ def _sincronizar_precio(tipo_producto: str, producto):
     # sin convertir en `precio_mxn`, y por ser el más chico ganaba este
     # `min` y se publicaba como precio del producto. Ver `enlace_en_pesos`
     # en catalogo/models.py.
-    precios = [
-        e.precio_mxn for e in enlaces_de(tipo_producto, producto.id)
-        if enlace_en_pesos(e)
-    ]
+    # Y sin fichas de otra página ni lecturas atípicas: ver
+    # `precios_confiables` en catalogo/models.py.
+    precios = precios_confiables(enlaces_de(tipo_producto, producto.id))
     if precios:
         producto.precio_mxn = min(precios)
 
@@ -1427,6 +1426,23 @@ def _condicion_mas_de_una_tienda():
     )
 
 
+def _fecha_iso_o_none(texto: str) -> datetime | None:
+    """ISO 8601 → datetime, o `None` si no lo es.
+
+    El `+` del huso (`…T10:05:00+00:00`) llega como ESPACIO si quien pide
+    no lo codificó (`%2B`): `request.args` decodifica `+` como espacio.
+    El navegador sí lo codifica (`URLSearchParams`), pero un cliente a
+    mano o una prueba no, y el filtro se ignoraba en silencio. Se prueba
+    con el espacio vuelto a `+` antes de rendirse.
+    """
+    for candidato in (texto, texto.replace(" ", "+")):
+        try:
+            return datetime.fromisoformat(candidato)
+        except ValueError:
+            continue
+    return None
+
+
 @catalogo_bp.get("/candidatos")
 @jwt_required()
 @investigador_required
@@ -1451,8 +1467,38 @@ def listar_candidatos():
         query = query.filter_by(reingresado=True)
     if request.args.get("mas_de_una_tienda") == "1":
         query = query.filter(_condicion_mas_de_una_tienda())
+    # `desde=<ISO 8601>`: solo los encontrados a partir de ese momento. Es
+    # lo que usa "Ver en Candidatos" desde el aviso de una búsqueda para
+    # enseñar LOS DE ESA BÚSQUEDA y no la cola entera — reportado: "al
+    # presionar ver candidatos no hay una sección que me los filtre". El
+    # momento lo manda el servidor en el aviso final (`iniciada_en`, ver
+    # `buscar_categoria_paso`), así que no depende del reloj del teléfono.
+    # Un valor mal formado se ignora en vez de contestar 400: es un filtro
+    # de cortesía, no un dato del que dependa nada.
+    desde = request.args.get("desde")
+    if desde:
+        corte = _fecha_iso_o_none(desde)
+        if corte is not None:
+            query = query.filter(ProductoCandidato.encontrado_en >= corte)
     query = query.order_by(ProductoCandidato.encontrado_en.desc())
     filas, meta = paginar(query)
+    # ── Cuántos están LISTOS para aprobar, con los filtros puestos ──────
+    #
+    # Es el número que decide a qué dedicar el rato: un candidato completo
+    # se aprueba de un tirón (el formulario sale prellenado y solo hay que
+    # ponerle su clave interna), y uno incompleto pide ir a buscar datos a
+    # mano. Sin esta cuenta, la única forma de saber cuántos hay era
+    # activar el filtro y leer el total — así que había que cambiar de
+    # vista para decidir si valía la pena.
+    #
+    # Se cuenta sobre la MISMA consulta ya filtrada por tipo/península/
+    # tiendas, no sobre la cola entera: si no, diría 12 mientras la lista
+    # de delante enseña 3.
+    #
+    # Decisión tomada con el usuario: los candidatos SIEMPRE pasan por
+    # revisión humana, así que lo que se optimiza es el tiempo de esa
+    # revisión, no saltársela.
+    meta = {**meta, "listos": query.filter(_condicion_candidato_completo()).count()}
     return jsonify({"candidatos": [c.to_dict() for c in filas], "meta": meta}), 200
 
 
@@ -1744,10 +1790,25 @@ _ESPERA_BUSQUEDA_MANUAL_S = 3600  # 1 hora — no evita el uso, evita mashear el
 # Cuánto dura el candado que impide encolar DOS búsquedas del mismo producto
 # a la vez. Es un tope de seguridad, no la duración esperada: la tarea lo
 # suelta al terminar (`_terminar_busqueda` en tasks.py), y esto solo cubre el
-# caso de que el worker muera a mitad y no lo suelte nadie. Generoso a
-# propósito — una búsqueda con muchos resultados y fichas en PDF puede pasar
-# de los dos minutos.
-_CANDADO_BUSQUEDA_S = 600  # 10 minutos
+# caso de que el worker muera a mitad y no lo suelte nadie.
+#
+# ── Lo que dura UN trozo, no la cadena ──────────────────────────────────
+#
+# Era de 25 minutos, "la cadena completa de trozos". Y 25 minutos fue
+# exactamente lo que quedó bloqueado el botón cuando el worker se reinició
+# con un trozo a medias (medido en los logs: `[celery_dev] cambió el
+# código: reiniciando` a los 57 s del paso 2, sin `succeeded` después, y
+# ningún `BUSQUEDA_TIENDAS_LISTA`): la barra se quedó en 90 % y el
+# reintento contestaba "Ya se está buscando" sin nadie buscando.
+#
+# Ahora la cadena RENUEVA el candado al empezar cada trozo
+# (`candado.renovar` en `buscar_categoria_paso`), así que basta con que
+# dure lo que tarda un trozo más su espera en cola: el tope duro más largo
+# de una búsqueda es 270 s (`SEGUNDOS_BUSQUEDA_TIENDAS_DURO`; el trozo de
+# categoría, 180 s), y 7 minutos deja más de dos de margen para la cola.
+# Una cadena viva lo mantiene tomado de trozo en trozo; una muerta lo
+# suelta sola en 7 minutos en vez de 25.
+_CANDADO_BUSQUEDA_S = 7 * 60
 
 
 @catalogo_bp.post("/candidatos/<int:candidato_id>/buscar-mas-tiendas")
@@ -1881,8 +1942,22 @@ def buscar_candidatos_de_categoria(tipo_producto: str):
     if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
         return jsonify({"error": "Ya se está buscando para esta categoría."}), 409
 
-    from app.tasks import buscar_candidatos_de_categoria_tarea
-    tarea = buscar_candidatos_de_categoria_tarea.delay(
+    # ── Troceada: una tarea por consulta, encadenadas ───────────────
+    #
+    # Era UNA tarea de ~7 minutos que se estrellaba contra su propio
+    # límite de tiempo en cuanto un buscador se colgaba (medido en los
+    # logs del worker: `raised unexpected: SoftTimeLimitExceeded()` a los
+    # 479 s, y antes se perdía todo lo encontrado). Ahora cada consulta es
+    # su propia tarea de ~1 minuto y encola la siguiente, así que ninguna
+    # se acerca al tope y un buscador colgado en la consulta 3 no tira las
+    # otras seis. Ver `buscar_categoria_paso` en app/tasks.py.
+    #
+    # El candado sigue siendo uno para TODA la cadena (`categoria:<tipo>`)
+    # y lo suelta el último trozo con `_terminar_busqueda`: si fuera por
+    # tarea, un segundo clic a mitad de la cadena lanzaría una búsqueda
+    # paralela de lo mismo.
+    from app.tasks import buscar_categoria_paso
+    tarea = buscar_categoria_paso.delay(
         tipo_producto, int(get_jwt_identity()))
     return jsonify({
         "mensaje": "Búsqueda en curso. Se avisará al terminar.",

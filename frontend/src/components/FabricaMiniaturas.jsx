@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCultivos } from '../hooks/useCultivos';
 import MapView from './MapView';
 import { perf } from '../utils/perfLog';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
@@ -351,21 +352,35 @@ const FabricaMiniaturas = () => {
     }, [mapa, encargo, tomarSiguiente]);
 
     const parcela = encargo?.parcela ?? null;
+    // Memorizados: un derivado nuevo en cada render hacía que el mapa rehiciera
+    // la malla 3D y reenviara los mecates a su worker sin que nada cambiara
+    // (mismo arreglo que MecateDetalleModal.jsx). El catálogo entra como
+    // dependencia porque decide los colores.
+    const cultivosCatalogo = useCultivos();
     const vertices = parcela?.vertices ?? null;
     const angulo = parcela?.rejilla_meta?.angulo ?? 0;
-    const celdas = vertices
+    const celdas = useMemo(() => (vertices
         ? mecatesPintados(vertices, parcela.celdas,
                           parcela.rejilla_meta?.expandidas, colorDeCultivoId, angulo)
-        : null;
-    const rejilla = vertices && vertices.length >= 3
+        : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- el catálogo cambia los colores
+    ), [parcela, vertices, angulo, cultivosCatalogo]);
+    const rejilla = useMemo(() => (vertices && vertices.length >= 3
         ? segmentosRejilla(vertices, vertices[0], angulo)
-        : null;
-    const etiquetas = vertices ? etiquetasDeMecates(parcela, vertices) : null;
+        : null), [vertices, angulo]);
+    const etiquetas = useMemo(() => (vertices ? etiquetasDeMecates(parcela, vertices) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- el catálogo cambia los nombres
+        [parcela, vertices, cultivosCatalogo]);
 
     return (
         <div style={FUERA_DE_PANTALLA} aria-hidden="true">
             <MapView
                 capturable
+                // Sin animación de nacer/morir: la captura espera a que no
+                // quede ningún árbol animándose, y cada tanda de chunks
+                // sumaba 450 ms más de espera para una foto fija. Medido en
+                // el propio [perf][miniatura]: ver `motivo=vegetacion-lista`.
+                animarArboles={false}
                 // ── La configuración es la DEL USUARIO, no la nuestra ──
                 //
                 // Antes iban `terrain` y `mostrarDosel` forzados aquí. Se

@@ -83,6 +83,14 @@ function normalizar(p) {
         proyectoId: p.propuesta.proyecto_id,
         estado: p.propuesta.estado,
         obsoleta: p.propuesta.estado === 'obsoleto',
+        // POR QUÉ dejó de valer. El backend manda `estado: 'obsoleto'` en
+        // los dos casos —para quien mira es una sola cosa— pero el aviso
+        // tiene que poder decir cuál fue: cambió el TRAZO (el estado quedó
+        // guardado así en la base) o cambió algo de la INSTALACIÓN o del
+        // reparto (pozo, orientación, tubería, zonas, cultivos), que se
+        // detecta comparando huellas al leer. Ver `firma_entradas` y
+        // `entradas_cambiaron` en backend/app/calculos/models.py.
+        entradasCambiaron: Boolean(p.propuesta.entradas_cambiaron),
         costoMxn: p.propuesta.costo_total_mxn,
         // `numPaneles` se fue con el equipo elegido: cuántos módulos son
         // depende de cuál se compre. La potencia es el dato firme.
@@ -140,6 +148,8 @@ function normalizar(p) {
         // datos".
         preciosReferencia: p.propuesta.precios_referencia ?? null,
         costoTipicoMxn: p.propuesta.costo_tipico?.total_mxn ?? null,
+        // Varias zonas: el proyecto es la suma de N sistemas, no uno.
+        multizona: Boolean(p.propuesta.multizona),
     } : null;
 
     // "Recalculado" en vez de "Calculado": la fila del proyecto se
@@ -173,6 +183,9 @@ function normalizar(p) {
             ? (fueRecalculado ? 'Recalculado' : 'Calculado')
             : (ESTADO_LABEL[p.estado_parcela] ?? 'Borrador'),
         propuesta,
+        // Un cálculo hecho y SIN GUARDAR que sigue valiendo (el backend lo
+        // conserva). La tarjeta lo dice para que no parezca que se perdió.
+        precalculoEn: p.precalculo_en ?? null,
     };
 }
 
@@ -362,10 +375,34 @@ export async function actualizarParcelaTrazada(id, datos) {
     return { ...respuesta.parcela, ...respuesta };
 }
 
-/** Elimina (soft delete, recuperable) una parcela y refresca la lista. */
-export async function borrarParcelaTrazada(id) {
-    await apiFetch(`/api/gis/parcelas/${id}`, { method: 'DELETE' });
+// ── `conProyecto`: la parcela Y su cálculo, en una sola pasada ──────────
+//
+// Una parcela y su dimensionamiento son dos filas y dos pantallas, pero
+// para quien las usa son una sola cosa. Borrar la parcela dejaba el
+// proyecto VIVO y sin terreno que mirar: en la base del piloto había 3
+// proyectos así, todavía en la lista de Proyectos y con sus documentos.
+//
+// Pedido: "una opción para eliminar tanto la parcela como el proyecto
+// calculado de una vez en una sola pasada […] mejorar ese flujo que es
+// bastante molesto estar cambiando y cambiando entre menús".
+//
+// El servidor lo hace en UNA transacción (no dos peticiones: un fallo de
+// red entre ellas dejaría medio borrado) y devuelve CUÁNTOS cálculos se
+// llevó, que es lo que el aviso necesita para no adivinar. Ver
+// `_dar_de_baja_parcela` en backend/app/gis/routes.py.
+//
+// Por omisión `false`: quitar el terreno de la lista y conservar el
+// cálculo sigue siendo posible, y es lo que había.
+
+/** Elimina (soft delete, recuperable) una parcela y refresca la lista.
+ *  Devuelve `{proyectos}` — cuántos cálculos se fueron con ella. */
+export async function borrarParcelaTrazada(id, { conProyecto = false } = {}) {
+    const r = await apiFetch(
+        `/api/gis/parcelas/${id}${conProyecto ? '?con_proyecto=1' : ''}`,
+        { method: 'DELETE' },
+    );
     await recargarParcelasTrazadas();
+    return r ?? {};
 }
 
 /** Igual que `borrarParcelaTrazada`, pero VARIAS a la vez en una sola
@@ -373,10 +410,13 @@ export async function borrarParcelaTrazada(id) {
  * corre la misma regla fila por fila (ver `_dar_de_baja_parcela` en
  * app/gis/routes.py) y devuelve qué salió bien y qué no, en vez de que el
  * cliente llame al endpoint por-id una vez por parcela marcada. */
-export async function borrarParcelasTrazadas(ids) {
+export async function borrarParcelasTrazadas(ids, { conProyecto = false } = {}) {
     const resultado = await apiFetch('/api/gis/parcelas/eliminar-varios', {
         method: 'POST',
-        body: JSON.stringify({ ids }),
+        // La MISMA opción que el endpoint por-id: seleccionar una y
+        // seleccionar veinte tienen que hacer lo mismo. Reportado: "tanto
+        // si selecciono uno como si selecciono varios".
+        body: JSON.stringify({ ids, con_proyecto: conProyecto }),
     });
     await recargarParcelasTrazadas();
     return resultado;
@@ -391,30 +431,43 @@ export async function obtenerParcelasEliminadas() {
     return lista.map(normalizar);
 }
 
-export async function restaurarParcelaTrazada(id) {
-    await apiFetch(`/api/gis/parcelas/${id}/restaurar`, { method: 'POST' });
+/** Recupera una parcela. `conProyecto` trae también su cálculo: si el par
+ *  se fue junto, vuelve junto — sin ir a Proyectos a rescatar la otra
+ *  mitad. Devuelve `{parcela, proyectos}`. */
+export async function restaurarParcelaTrazada(id, { conProyecto = false } = {}) {
+    const r = await apiFetch(
+        `/api/gis/parcelas/${id}/restaurar${conProyecto ? '?con_proyecto=1' : ''}`,
+        { method: 'POST' },
+    );
     await recargarParcelasTrazadas();
+    return r ?? {};
 }
 
 /** Igual que `restaurarParcelaTrazada`, pero VARIAS a la vez. */
-export async function restaurarParcelasTrazadas(ids) {
+export async function restaurarParcelasTrazadas(ids, { conProyecto = false } = {}) {
     const resultado = await apiFetch('/api/gis/parcelas/restaurar-varios', {
         method: 'POST',
-        body: JSON.stringify({ ids }),
+        body: JSON.stringify({ ids, con_proyecto: conProyecto }),
     });
     await recargarParcelasTrazadas();
     return resultado;
 }
 
-export async function eliminarParcelaTrazadaPermanente(id) {
-    await apiFetch(`/api/gis/parcelas/${id}/permanente`, { method: 'DELETE' });
+/** Borra del todo. `conProyecto` purga también su cálculo — y eso es lo
+ *  que evita el 409 "su proyecto todavía existe", que obligaba a un
+ *  recorrido de cuatro pasos por dos pantallas. */
+export async function eliminarParcelaTrazadaPermanente(id, { conProyecto = false } = {}) {
+    return apiFetch(
+        `/api/gis/parcelas/${id}/permanente${conProyecto ? '?con_proyecto=1' : ''}`,
+        { method: 'DELETE' },
+    ) ?? {};
 }
 
 /** Igual que `eliminarParcelaTrazadaPermanente`, pero VARIAS de una vez. */
-export async function eliminarParcelasTrazadasPermanente(ids) {
+export async function eliminarParcelasTrazadasPermanente(ids, { conProyecto = false } = {}) {
     return apiFetch('/api/gis/parcelas/eliminar-varios/permanente', {
         method: 'POST',
-        body: JSON.stringify({ ids }),
+        body: JSON.stringify({ ids, con_proyecto: conProyecto }),
     });
 }
 
@@ -523,6 +576,34 @@ export function consumirModoPozo() {
     parcelaAMoverPozo = null;
     zonaAMover = 1;
     return parcela ? { parcela, numeroZona } : null;
+}
+
+// ── "Enséñame ESTA parcela en el mapa grande" ───────────────────────────────
+//
+// Mismo mecanismo de bandera de un solo uso que `pedirModoEdicion`, en el
+// otro sentido: no para editarla, para MIRARLA.
+//
+// El mapa grande nunca había sabido nada de las parcelas guardadas: servía
+// para trazar una nueva y ahí terminaba. Todo lo calculado —el reparto de
+// mecates, la tubería, el pozo, la bomba, los paneles, los emisores— solo
+// se veía en el recuadro de "Ver más información", que es pequeño y está
+// acotado a la propia parcela.
+//
+// Pedido tal cual: "el cálculo y la parcela con todos los elementos según
+// el usuario también debe verse en el mapa grande, o sea hay que traer data
+// extra del mismo para que él vea su parcela en acción en el mapa".
+//
+// Se manda la parcela ENTERA y no su id: la lista ya la tiene normalizada
+// (con `trazado`, `celdas`, `vertices` y `rejilla_meta`), así que el mapa
+// no necesita otra petición para pintarla.
+let parcelaAVerEnMapa = null;
+
+export const pedirVerEnMapa = (parcela) => { parcelaAVerEnMapa = parcela; };
+
+export function consumirVerEnMapa() {
+    const parcela = parcelaAVerEnMapa;
+    parcelaAVerEnMapa = null;
+    return parcela;
 }
 
 // ── "Ábreme el detalle de ESTA parcela al llegar" ───────────────────────────

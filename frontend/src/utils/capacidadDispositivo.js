@@ -13,8 +13,10 @@
 //
 // ── Qué se puede saber del aparato, y qué no ────────────────────────────
 //
-//   · `navigator.hardwareConcurrency` — hilos. Existe en todos lados, aunque
-//     WebKit lo topa por debajo del real.
+//   · `navigator.hardwareConcurrency` — hilos. Existe en todos lados, pero NO
+//     es de fiar hacia abajo: WebKit lo topa en iOS y los escudos antihuella
+//     (Brave, Firefox con `resistFingerprinting`) lo falsean en cualquier
+//     sistema. Ver el bloque de abajo: por debajo de 5 se mide.
 //   · `navigator.deviceMemory` — GB, REDONDEADO a {0.25, 0.5, 1, 2, 4, 8}.
 //     No existe en Firefox ni en Safari/iOS. Sin dato NO es "poca memoria":
 //     es "no se sabe", y entonces manda el otro indicador. Tratarlo como 4
@@ -22,8 +24,134 @@
 //   · El uso de CPU no se puede medir desde el navegador, y no lo va a haber.
 //     Lo que sí se mide son los bloqueos del hilo principal — eso vive en
 //     perfLog.js, no aquí.
-const NUCLEOS = navigator.hardwareConcurrency ?? 4;
-const MEMORIA_GB = navigator.deviceMemory ?? null;
+const NUCLEOS_INFORMADOS = navigator.hardwareConcurrency ?? 4;
+// Memoria IMPLAUSIBLE = escudo antihuella mintiendo, no un aparato de 256 MB.
+// Brave "farblea" `deviceMemory` con su escudo y puede devolver 0.25 o 0.5 en
+// un equipo de 16 GB; ningún teléfono capaz de abrir esta app tiene menos de
+// 1 GB. Por debajo de eso el dato no se usa: manda el otro indicador.
+const MEMORIA_CRUDA = navigator.deviceMemory ?? null;
+const MEMORIA_GB = MEMORIA_CRUDA != null && MEMORIA_CRUDA >= 1 ? MEMORIA_CRUDA : null;
+
+// ── Los hilos informados MIENTEN, y no solo en iPhone ───────────────────
+//
+// Reportado: "sigue detectando mi iPhone 13 como gama baja; estaba usando
+// Brave y es posible que en Safari también — hazlo multiplataforma para que
+// eso no pase: Brave, Safari, Chrome, Edge".
+//
+// `navigator.hardwareConcurrency` se topa o se falsea en varios sitios a la
+// vez, y por motivos distintos:
+//
+//   · WebKit (Safari, y CUALQUIER navegador en iOS —Brave, Chrome y Edge de
+//     iPhone son WebKit por obligación de la App Store—) informa 2 o 4 en
+//     todo iPhone y iPad, sea cual sea el chip, para que no se identifique el
+//     aparato.
+//   · Los escudos antihuella lo alteran a propósito: Brave devuelve 2 en modo
+//     estricto y un valor con ruido en el normal, en ESCRITORIO y en Android
+//     igual. Firefox con `resistFingerprinting` informa 2.
+//
+// Así que el número informado no es el de núcleos: es un TECHO cuando es
+// grande y una mentira cuando es pequeño. Por eso, en cuanto baja de 5, se
+// MIDE — en cualquier navegador y cualquier sistema, no solo en Apple. Con 5
+// o más nadie está topando nada y no vale la pena gastar milisegundos al
+// arrancar.
+const UA = navigator.userAgent ?? '';
+const APPLE_TACTIL = /iPhone|iPad|iPod/.test(UA)
+    || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1);
+// Un teléfono no tiene 8 núcleos grandes por mucho que corra rápido: el A15
+// del iPhone 13 son 6 (2 de rendimiento + 4 de eficiencia). El tope evita que
+// un móvil rápido pida el presupuesto de un escritorio.
+const ES_TELEFONO = APPLE_TACTIL || /Android|Mobile/.test(UA);
+
+// Trabajo FIJO, tiempo medido: 400 000 vueltas de coma flotante. Se eligió
+// fijo (y no "cuántas vueltas caben en N ms") porque el reloj de WebKit tiene
+// resolución de 1 ms —medido: `performance.now()` avanza de milisegundo en
+// milisegundo— y un presupuesto corto se cuantiza hasta un 25 %. Con trabajo
+// fijo, el caso más rápido ya tarda más de 2 ms y el más lento decenas.
+const VUELTAS = 400000;
+function msBucleFijo() {
+    let x = 0.5, acc = 0;
+    const arr = new Float64Array(256);
+    const t0 = performance.now();
+    for (let i = 0; i < VUELTAS; i++) {
+        x = (x * 3.9) * (1 - x);
+        arr[i & 255] = Math.sqrt(x * i + 1);
+        acc += arr[(i * 7) & 255] * 0.5;
+    }
+    return acc > 0 ? performance.now() - t0 : Infinity;
+}
+
+/**
+ * El motor de JavaScript NO cambia esta medida — comprobado, no supuesto.
+ *
+ * Hubo aquí un factor de corrección de 4.2 para WebKit, sacado de una primera
+ * calibración que decía que el mismo equipo tardaba 2.7 ms en Chromium y
+ * 11.4 en WebKit. Era mentira: ese medidor contaba VUELTAS DENTRO DE UN
+ * PRESUPUESTO DE TIEMPO, con un `performance.now()` por lote, y el reloj de
+ * WebKit y el de Firefox avanzan de milisegundo en milisegundo (medido) — o
+ * sea que estaba midiendo la resolución del reloj, no el procesador.
+ *
+ * Medido contra ESTA función (400 000 vueltas, tiempo medido, la mejor de
+ * cinco tras calentar), sobre la misma máquina de 8 hilos:
+ *
+ *     Chromium 2.0 ms · WebKit 2.0 ms · Firefox 2.0 ms
+ *
+ * Los tres iguales. Y con la CPU frenada, que es el eje que sí importa:
+ * ×2 → 4.1 ms, ×4 → 9.0, ×6 → 13.7, ×10 → 23.2.
+ *
+ * Por eso no hay factor por motor ni hace falta olfatear el navegador: lo que
+ * se mide es el procesador. Si alguien vuelve a ver una diferencia enorme
+ * entre motores, que sospeche primero de su medidor.
+ */
+
+/**
+ * Núcleos estimados a partir de lo que tardó el bucle. Pura: la prueba de
+ * mesa la llama con medidas sintéticas
+ * (`__pruebas__/capacidad_dispositivo.check.mjs`).
+ *
+ * Los cortes salen de la calibración de arriba: 2.0 ms a velocidad plena,
+ * 4.1 con la CPU frenada ×2, 9.0 ×4, 13.7 ×6 y 23.2 ×10.
+ */
+export function nucleosEstimados(msNormalizado, informados, esTelefono) {
+    const techo = esTelefono ? 6 : 8;
+    let estimados;
+    if (msNormalizado <= 4) estimados = 8;
+    else if (msNormalizado <= 8) estimados = 6;
+    else if (msNormalizado <= 16) estimados = 4;
+    else estimados = informados; // de verdad va lento: lo informado ya es suficiente
+    // Nunca POR DEBAJO de lo informado: si el navegador dice 4 y la medida
+    // sale peor, el que se queda corto es el medidor (contención al arrancar).
+    return Math.max(informados, Math.min(techo, estimados));
+}
+
+/** La MEJOR de varias medidas: la más rápida es la que menos contención tuvo. */
+function medirCpu() {
+    // Calentar el JIT: la PRIMERA medida es el intérprete. Medido en
+    // Chromium 5.2 ms contra 2.0 ya compilado, y en WebKit 7.0 contra 2.0.
+    msBucleFijo();
+    let mejor = Infinity;
+    const t0 = performance.now();
+    for (let i = 0; i < 3; i++) {
+        mejor = Math.min(mejor, msBucleFijo());
+        // Ya se sabe que es rápido, o ya se gastó demasiado en averiguarlo:
+        // en un aparato lento cada pasada cuesta decenas de ms y esto corre
+        // al arrancar, con la pantalla todavía en blanco.
+        if (mejor <= 4 || performance.now() - t0 > 60) break;
+    }
+    return mejor;
+}
+
+// Se mide la MEJOR de tres pasadas, no la primera ni la media: al arrancar,
+// el hilo principal comparte CPU con React, MapLibre y los workers, y una
+// medida solo puede salir PEOR por contención, nunca mejor.
+// Sin DOM (pruebas de mesa en Node) no se mide: ahí `navigator` es un doble
+// y el bucle mediría esta máquina, no el aparato del perfil que se prueba.
+export const MS_CPU = (NUCLEOS_INFORMADOS > 4 || typeof document === 'undefined') ? null : (() => {
+    try { return medirCpu(); } catch { return null; }
+})();
+
+export const NUCLEOS = MS_CPU == null
+    ? NUCLEOS_INFORMADOS
+    : nucleosEstimados(MS_CPU, NUCLEOS_INFORMADOS, ES_TELEFONO);
 
 /**
  * Un solo número de 0 a 1 que resume "cuánto aguanta este aparato", y del que
@@ -81,6 +209,17 @@ export const WORKERS = Math.max(2, Math.min(MITAD_HILOS - 1, escalar(2, 4)));
  * diciendo lo mismo, y de las dos solo una se acordaría de actualizarse.
  */
 export const WORKERS_TOPE = Math.max(WORKERS, escalar(WORKERS, Math.min(6, MITAD_HILOS)));
+
+/**
+ * Workers de MapLibre (teselas vectoriales, sombreado). MapLibre 5 usa UNO
+ * fuera de Safari: en Mérida cada tesela z14-15 trae decenas de miles de
+ * edificios, calles, rótulos y agua, y al alejar entran decenas de golpe —
+ * perfilado, 12.3 s de CPU en ese único worker en 25 s de alejamiento,
+ * mientras los de árboles quedaban ociosos. Uno por cada cuatro hilos
+ * (4 → 1, 8 → 2, 12+ → 3), y uno solo con memoria escasa: cada worker carga
+ * su copia del estilo y de las teselas en proceso.
+ */
+export const WORKERS_MAPLIBRE = CAPACIDAD === 0 ? 1 : Math.max(1, Math.min(3, Math.floor(NUCLEOS / 4)));
 
 /**
  * Trabajos EN VUELO a la vez. Es la contrapresión: cuántas peticiones nuevas
@@ -147,6 +286,28 @@ export const TOPE_CACHE_DOSEL = Math.max(16, Math.floor(
     (PRESUPUESTO_RAM_MB * 0.4 * 1024 * 1024) / BYTES_SUPERFICIE / Math.max(1, WORKERS_TOPE),
 ));
 
+/**
+ * Niveles de zoom de teselas que MapLibre guarda FUERA de vista, por fuente
+ * (`maxTileCacheZoomLevels`, 5 por defecto). No es una fuga —medido 8 vueltas
+ * Mérida↔Progreso: el heap se estabiliza en ~70 MB— pero es memoria de GPU: a
+ * la octava vuelta había 726 teselas guardadas, 89 de ellas de sombreado, y
+ * cada una retiene su textura de relieve, su framebuffer y su profundidad
+ * (~0.8 MB). En una tarjeta vieja eso es lo que precede a "WebGL context was
+ * lost". Gama baja guarda 2 niveles; gama alta, los 5 de MapLibre.
+ */
+export const NIVELES_CACHE_TESELAS = escalar(2, 5);
+
+/**
+ * Plantas de cultivo con modelo 3D a la vez (utils/cultivosCapa3d.js). Cada
+ * una son 90-150 triángulos: 3 000 son ~400 k en gama baja, 12 000 ~1.7 M en
+ * gama alta. Las de más allá se dibujan como tramos de surco.
+ */
+export const PLANTAS_CERCA = escalar(3000, 12000);
+
+/** Plantas con modelo SIMPLE (6-12 triángulos) en la vista media: toda la
+ *  parcela, si cabe. Más allá de esto la parcela se dibuja con tramos. */
+export const PLANTAS_MEDIA = escalar(25000, 80000);
+
 /** Entradas de la caché PERSISTENTE (IndexedDB). Es disco, no RAM, así que
  *  puede ser mucho más generosa — pero en un equipo con poca memoria también
  *  suele haber poco disco libre. */
@@ -155,8 +316,11 @@ export const TOPE_CACHE_DISCO = escalar(300, 1500);
 /** Resumen para el pulso de perfLog: sin esto no hay forma de saber en qué
  *  gama se clasificó el aparato del usuario cuando reporta algo. */
 export const resumenCapacidad = () => (
-    `cap ${CAPACIDAD.toFixed(2)} (hilos ${NUCLEOS}, mem ${MEMORIA_GB ?? 'n/d'})`
-    + ` → workers ${WORKERS}${WORKERS_TOPE > WORKERS ? `..${WORKERS_TOPE}` : ' (fijo)'}`
+    `cap ${CAPACIDAD.toFixed(2)} (hilos ${NUCLEOS}${NUCLEOS !== NUCLEOS_INFORMADOS
+        ? ` estimados de ${MS_CPU.toFixed(1)} ms de bucle, el navegador informa ${NUCLEOS_INFORMADOS}`
+        : ''}, mem ${MEMORIA_GB ?? 'n/d'}${MEMORIA_CRUDA != null && MEMORIA_GB == null ? ` (informa ${MEMORIA_CRUDA}, implausible)` : ''})`
+    + ` → workers ${WORKERS}${WORKERS_TOPE > WORKERS ? `..${WORKERS_TOPE}` : ' (fijo)'} + MapLibre ${WORKERS_MAPLIBRE}`
     + `, enVuelo ${EN_VUELO_MAX}, chunks ${CHUNKS_A_LA_VEZ}`
     + `, RAM ${PRESUPUESTO_RAM_MB} MB (árboles ${TOPE_ARBOLES_MEMORIA}, dosel ${TOPE_CACHE_DOSEL}/worker), disco ${TOPE_CACHE_DISCO}`
+    + `, caché teselas ${NIVELES_CACHE_TESELAS} niveles`
 );

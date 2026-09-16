@@ -542,6 +542,7 @@ def calcular_potencia_bombeo(
     eta_bomba: float,
     eta_transporte: float,
     eta_panel: float,
+    caudal_m3h: float | None = None,
 ) -> tuple[float, float]:
     """Potencia hidráulica (W) y fotovoltaica (kWp) del día que más pide.
 
@@ -551,11 +552,23 @@ def calcular_potencia_bombeo(
     `gis.models.ClimatologiaET0`. Quien llama ya tiene la tasa.
 
     Las tres eficiencias entran como argumento; ver la cabecera del módulo.
+
+    `caudal_m3h`: el caudal al que la bomba TIENE que trabajar, cuando es
+    mayor que repartir el volumen en las horas de sol. Pasa con aspersión:
+    un aspersor no funciona con menos agua de la que pide, así que la bomba
+    mueve el volumen del día en MENOS horas y a más potencia. La energía del
+    día no cambia; lo que cambia es la potencia que el arreglo tiene que
+    dar mientras bombea, y eso es lo que fija los kWp. Con `None` (o menor
+    que volumen/HSP) el resultado es exactamente el de siempre.
     """
     if hsp <= 0:
         return 0.0, 0.0
 
     vol_diario_m3 = demanda_m3_dia
+    if caudal_m3h and demanda_m3_dia > 0:
+        # Potencia a caudal real: equivale a mover `caudal × HSP` en las
+        # horas de sol, que es lo que el arreglo tiene que poder sostener.
+        vol_diario_m3 = max(demanda_m3_dia, caudal_m3h * hsp)
 
     # Eh (kWh) = (V * CDT) / (3.6e6/(ρ·g) * η_bomba * η_transporte)
     eh_kwh = (vol_diario_m3 * cdt_m) / (

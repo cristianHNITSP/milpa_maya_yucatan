@@ -847,7 +847,33 @@ const NuevaParcelaModal = ({
     // ¿Hay algo que se perdería al cerrar? Es lo que decide si el cierre
     // pregunta o no — y también cómo se comporta el ARRASTRE (ver `canDismiss`
     // en el modal, más abajo).
-    const hayTrabajo = Object.keys(celdas).length > 0 || nombre.trim().length > 0;
+    // ── Qué cuenta como "hay algo que perder" ───────────────────────────
+    //
+    // Esto es lo que decide si el arrastre hacia abajo pregunta antes de
+    // cerrar (`canDismiss`, más abajo). Miraba SOLO el reparto de cultivos
+    // y el nombre, y eso deja fuera casi todo el trabajo del asistente.
+    //
+    // Reportado con captura: el paso "Qué siembras" recién abierto, con un
+    // contorno de cuatro esquinas ya trazado en el mapa y ningún cultivo
+    // pintado todavía. `celdas` vacío y `nombre` vacío ⇒ `hayTrabajo` falso
+    // ⇒ `canDismiss` a `true` ⇒ la hoja se fue con un manotazo y se llevó
+    // el trazo, sin preguntar nada.
+    //
+    // Ahora cuenta TODO lo que el usuario puso con las manos y no está
+    // guardado: el contorno, el reparto, el nombre, el pozo/bomba de la
+    // Zona 1 con su orientación y su tubería, y las zonas extra. Editando
+    // una parcela que ya existe el contorno viene dado —no es trabajo de
+    // esta sesión— pero el resto sí, y de todos modos ahí siempre hay
+    // celdas, así que la pregunta sale igual.
+    const hayTrabajo = (
+        (!parcelaExistente && (vertices?.length ?? 0) >= 3)
+        || Object.keys(celdas).length > 0
+        || nombre.trim().length > 0
+        || puntoEquipo != null
+        || orientacionEquipo != null
+        || redConduccion != null
+        || zonasExtra.length > 0
+    );
 
     const confirmarSalida = () => new Promise((resolver) => {
         // Ya se dijo que sí. `canDismiss` se consulta TAMBIÉN cuando el cierre
@@ -858,8 +884,19 @@ const NuevaParcelaModal = ({
         if (!hayTrabajo) { resolver(true); return; }
         presentAlert({
             header: '¿Descartar esta parcela?',
-            message: 'Se perderá el reparto de cultivos que llevas hecho. El trazado del '
-                + 'mapa se queda como está.',
+            // El mensaje dice lo que DE VERDAD se pierde. Hablaba siempre
+            // del "reparto de cultivos", y con el arrastre cubriendo ya
+            // también el paso del pozo (ver `hayTrabajo`) salía esa frase
+            // en pantallas donde no hay ningún reparto hecho.
+            message: [
+                'Se perderá ',
+                [
+                    Object.keys(celdas).length > 0 && 'el reparto de cultivos',
+                    (puntoEquipo != null || redConduccion != null) && 'el pozo y su tubería',
+                    zonasExtra.length > 0 && 'las otras zonas',
+                ].filter(Boolean).join(', ') || 'lo que llevas hecho',
+                '. El trazado del mapa se queda como está.',
+            ].join(''),
             buttons: [
                 { text: 'Seguir aquí', role: 'cancel', handler: () => resolver(false) },
                 { text: 'Descartar', role: 'destructive', handler: () => resolver(true) },

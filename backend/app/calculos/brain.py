@@ -443,6 +443,15 @@ def dimensionar_proyecto(
     paneles = [p.to_dict() for p in PanelSolar.query.filter_by(activo=True).filter(
         PanelSolar.deleted_at.is_(None), PanelSolar.descontinuado.is_(False)).all()]
 
+    # ── El piso de caudal de un turno ─────────────────────────────────
+    #
+    # Con aspersión la bomba no puede dar menos de lo que pide UN aspersor:
+    # ver `tuberia.caudal_minimo_de_turno`. Cuando el volumen repartido en
+    # las horas de sol queda por debajo, la bomba trabaja a ese caudal y
+    # termina antes — y eso sube la potencia y la fricción del diseño.
+    from app.calculos.tuberia import caudal_minimo_de_turno
+    caudal_minimo_m3h = caudal_minimo_de_turno(tuberias, metodos_de_la_parcela)
+
     # ── El agua se calcula UNA vez; la hidráulica, una por diámetro ──
     #
     # Estas dos cosas estaban juntas y no debían estarlo. La fricción
@@ -505,6 +514,9 @@ def dimensionar_proyecto(
                     lluvia_efectiva=parametros["lluvia_efectiva"],
                     fraccion_riego=fraccion_riego,
                 )
+            caudal = demanda / d.hsp if d.hsp else 0.0
+            if caudal_minimo_m3h and demanda > 0:
+                caudal = max(caudal, caudal_minimo_m3h)
             serie.append({
                 "mes": d.mes,
                 "et0_mm_dia": d.et0_mm_dia,
@@ -521,10 +533,14 @@ def dimensionar_proyecto(
                 "demanda_m3_mes": round(demanda * dias_del_mes(d.mes), 2),
                 "por_cultivo": por_cultivo,
                 "hsp": d.hsp,
-                # El volumen del día repartido en las horas de sol. Sale
-                # aquí porque tampoco depende del diámetro: es lo que hay
-                # que mover, no lo que cuesta moverlo.
-                "caudal_m3_h": demanda / d.hsp if d.hsp else 0.0,
+                # El volumen del día repartido en las horas de sol, o el
+                # piso del turno si es mayor. Sale aquí porque tampoco
+                # depende del diámetro: es lo que hay que mover, no lo que
+                # cuesta moverlo.
+                "caudal_m3_h": caudal,
+                # Cuántas horas trabaja la bomba ese día. Igual a las HSP
+                # salvo cuando manda el piso del aspersor.
+                "horas_bombeo": round(demanda / caudal, 2) if caudal else 0.0,
             })
         return serie
 
@@ -568,6 +584,7 @@ def dimensionar_proyecto(
                 eta_bomba=parametros["eta_bomba"],
                 eta_transporte=parametros["eta_transporte"],
                 eta_panel=eta_panel,
+                caudal_m3h=caudal_m3_h,
             )
             filas.append({
                 **fila,
@@ -579,9 +596,16 @@ def dimensionar_proyecto(
             })
         return filas
 
+    def _exigencia(r):
+        """Qué mes le exige más al arreglo. Con el piso del aspersor varios
+        meses pueden pedir la MISMA potencia (manda el caudal, no el
+        volumen); ahí desempata el de más agua, que es el que más horas
+        tiene a la bomba trabajando."""
+        return (r["pfv_kwp"], r["demanda_m3_dia"])
+
     # Pasada 1: con el diámetro supuesto, solo para conocer el caudal.
     tanteo = _correr(diametro_supuesto_pulg)
-    caudal_critico = max(tanteo, key=lambda r: r["pfv_kwp"])["caudal_m3_h"]
+    caudal_critico = max(tanteo, key=_exigencia)["caudal_m3_h"]
 
     velocidad_max = float(parametros.get("velocidad_max_m_s")
                           or VELOCIDAD_MAX_DEFECTO)
@@ -620,7 +644,7 @@ def dimensionar_proyecto(
     for interior_mm, grupo in por_calibre.items():
         d_pulg = interior_mm / 25.4
         filas = _correr(d_pulg)
-        pfv = max(filas, key=lambda r: r["pfv_kwp"])["pfv_kwp"]
+        pfv = max(filas, key=_exigencia)["pfv_kwp"]
         cotizadas = [cotizar_tuberia(c, caudal_critico, longitud_conduccion_m,
                                      velocidad_max) for c in grupo]
         # Una tubería sin precio no se puede comparar por costo; se le
@@ -674,7 +698,7 @@ def dimensionar_proyecto(
     # 3. Mes crítico: el que más le exige al arreglo, no el de más déficit.
     # Comprobado en los 106 municipios que hoy coinciden; se elige por
     # potencia igual, que es la condición que de verdad hay que cubrir.
-    res_critico = max(temp_resultados, key=lambda r: r["pfv_kwp"])
+    res_critico = max(temp_resultados, key=_exigencia)
     ph_w = res_critico["ph_w"]
     pfv_kwp = res_critico["pfv_kwp"]
     cdt = res_critico["cdt_m"]
@@ -729,6 +753,20 @@ def dimensionar_proyecto(
     separacion = (separacion_cintas_m if separacion_cintas_m is not None
                   else float(parametros.get("separacion_cintas_defecto_m") or 0.75))
     traslape_asp = float(parametros.get("traslape_aspersion") or 0.60)
+    # Cuántos aspersores caben de verdad sobre los mecates (bloque por
+    # bloque), con la misma colocación que el trazado. Ver
+    # `trazado.contador_de_aspersores`.
+    contar_aspersores = None
+    if parcela_obj is not None and "aspersion" in metodos_de_la_parcela:
+        try:
+            from app.calculos.trazado import contador_de_aspersores
+            contar_aspersores = contador_de_aspersores(
+                parcela_obj, reparto, zona_numero=getattr(zona, "numero", None),
+                sin_tuberia=(zona.celdas_sin_tuberia() if zona is not None else None))
+        except Exception:
+            logger.exception("No se pudo contar aspersores sobre la geometría de %s",
+                             getattr(parcela_obj, "id", None))
+            contar_aspersores = None
     if len(metodos_de_la_parcela) > 1:
         # Cada método contra SU propia superficie. Cotizar los dos contra
         # el área entera sería pagar dos veces la misma tierra: cinta para
@@ -741,14 +779,16 @@ def dimensionar_proyecto(
             separacion_cintas_m=separacion,
             caudal_bomba_m3h=res_critico["caudal_m3_h"],
             traslape=traslape_asp,
-            separaciones_por_metodo=separaciones_por_metodo(reparto))
+            separaciones_por_metodo=separaciones_por_metodo(reparto),
+            contar_aspersores=contar_aspersores)
     else:
         reparto_riego = calcular_distribucion(
             # La cinta se compra para lo SEMBRADO, no para el barbecho.
             tuberias, area_ha=area_efectiva_ha, separacion_cintas_m=separacion,
             caudal_bomba_m3h=res_critico["caudal_m3_h"],
             metodo_riego=metodo.get("clave") or tipo_riego,
-            traslape=traslape_asp)
+            traslape=traslape_asp,
+            contar_aspersores=contar_aspersores)
 
     propuesta = equipo_que_cumple(
         bombas=bombas,
@@ -828,7 +868,8 @@ def dimensionar_proyecto(
             trazado = None
 
     # 6. Estructura de Respuesta Unificada
-    mes_critico = max(resultados_mensuales, key=lambda r: r.potencia_fv_kwp)
+    mes_critico = max(resultados_mensuales,
+                      key=lambda r: (r.potencia_fv_kwp, r.demanda_m3_dia))
 
     # Qué aporta cada cultivo al año, para poder enseñar el reparto en vez
     # de un solo número. Se arma de la serie mensual que ya se calculó: no
@@ -876,6 +917,15 @@ def dimensionar_proyecto(
             "perdidas": res_critico["perdidas"],
             "caudal_diseno_m3h": res_critico["caudal_m3_h"],
             "caudal_diseno_lpm": round(res_critico["caudal_m3_h"] * 1000 / 60, 2),
+            # De dónde sale ese caudal: del volumen repartido en las horas de
+            # sol, o del piso que pone el aspersor más chico. Con el piso la
+            # bomba trabaja MENOS horas que las HSP (ver `horas_bombeo_dia`).
+            "caudal_minimo_turno_m3h": caudal_minimo_m3h,
+            "origen_caudal_diseno": (
+                "aspersor" if caudal_minimo_m3h and res_critico["hsp"]
+                and caudal_minimo_m3h > res_critico["demanda_m3_dia"] / res_critico["hsp"] + 1e-9
+                else "volumen_hsp"),
+            "horas_bombeo_dia": res_critico.get("horas_bombeo"),
             "tipo_riego": tipo_riego,
             "longitud_conduccion_m": longitud_conduccion_m,
             "origen_longitud_conduccion": origen_longitud_conduccion,
@@ -975,6 +1025,10 @@ def dimensionar_proyecto(
                 "cultivos": len(reparto) if reparto else 0,
             },
             "area_mecate_m2": parametros.get("area_mecate_m2"),
+            # Dónde está, para lo que depende de la hora del sol (ver
+            # `calculos/horario_riego.py`). `None` en un cálculo por municipio.
+            "ubicacion": ({"lat": round(float(lat), 6), "lng": round(float(lng), 6)}
+                          if lat is not None and lng is not None else None),
             # La conducción con la que se calculó la fricción, y de dónde
             # salió: sin esto no se puede saber si son los metros de la
             # parcela o el supuesto por omisión.

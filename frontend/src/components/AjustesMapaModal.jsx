@@ -63,7 +63,7 @@ const ETIQUETAS_MODO_LLUVIA = {
  * deslizante de la barra (TabPill.jsx da por hecho que ese árbol no se
  * desmonta). Un modal no tiene ninguno de esos problemas —no toca el router, no
  * convive con otra página, no se apila— y es además el mismo gesto que ya usan
- * "Acerca de" y "Relieve por municipio" desde este mismo panel.
+ * "Acerca de" y "Descargas para trabajar sin internet" desde este mismo panel.
  *
  * Vocabulario de dosel/evapotranspiración/nivel freático no es de uso diario:
  * sigue fuera del flujo principal de Preferencias.

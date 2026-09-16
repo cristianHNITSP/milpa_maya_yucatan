@@ -163,7 +163,10 @@ export const BAJA_POR_CLASE = {
     // El cultivo de hoy es sobre todo milpa y potrero; el henequén queda en
     // parcelas (en hileras, ver `plantaDeHilera`).
     [CLASE.CULTIVO]: [['zacate', 0.52], ['henequén', 0.30], ['tsiuché', 0.18]],
-    [CLASE.DESNUDO]: [['zacate', 0.5], ['tsiuché', 0.3], ['henequén', 0.2]],
+    // Suelo desnudo (60) sin nada: en la costa es la ARENA de playa, y ahí
+    // salían henequenes y matas (reportado con captura del malecón de
+    // Progreso). Tierra adentro son sascaberas, bancos de material y caminos
+    // blancos: tampoco crece nada.
     [CLASE.CIENAGA]: [['sibal', 0.8], ['botoncillo', 0.2]],
     [CLASE.MANGLAR]: [['sibal', 0.45], ['botoncillo', 0.55]],
 };

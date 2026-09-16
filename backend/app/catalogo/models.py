@@ -941,6 +941,36 @@ def enlace_en_pesos(enlace) -> bool:
     return (enlace.moneda or "MXN") == "MXN" or enlace.tipo_cambio is not None
 
 
+# Un precio por debajo de esta fracción de la mediana de las demás tiendas
+# del MISMO producto no es una ganga: es una lectura equivocada. Pasó con la
+# bomba ALTAMIRA KOR2: el JSON-LD de una tienda decía 182 (de un accesorio o
+# un anticipo) contra 4,194 y 24,050 de las otras, y ese 182 se volvió el
+# precio del producto, el estimado de las bombas y el orden de la lista.
+FRACCION_PRECIO_ATIPICO = 0.25
+
+
+def precios_confiables(enlaces) -> list[float]:
+    """Los precios de un producto con los que se puede fijar su referencia.
+
+    · Solo en pesos (`enlace_en_pesos`).
+    · Solo de FICHAS del producto si hay alguna: una página de colección
+      publica el precio del modelo más barato de la serie, no el de éste.
+    · Sin atípicos por debajo: menos de `FRACCION_PRECIO_ATIPICO` de la
+      mediana del resto se descarta. Por arriba no se recorta: un precio
+      alto de más no esconde la opción barata, uno bajo de más sí la
+      inventa.
+    """
+    en_pesos = [e for e in enlaces if enlace_en_pesos(e)]
+    fichas = [e for e in en_pesos if e.enlace_es_ficha()]
+    precios = sorted(float(e.precio_mxn) for e in (fichas or en_pesos))
+    if len(precios) < 2:
+        return precios
+    mitad = len(precios) // 2
+    mediana = (precios[mitad] if len(precios) % 2
+               else (precios[mitad - 1] + precios[mitad]) / 2)
+    return [p for p in precios if p >= mediana * FRACCION_PRECIO_ATIPICO] or precios
+
+
 def enlaces_de(tipo_producto: str, producto_id: int) -> list["EnlaceProducto"]:
     """Enlaces activos de UN producto. Para listas usa `enlaces_por_producto`
     — este hace una consulta por producto (N+1)."""
@@ -1054,6 +1084,10 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
 
     enlaces_en_pesos = [e for e in enlaces if enlace_en_pesos(e)]
     precios = [e.precio_mxn for e in enlaces_en_pesos]
+    # El de REFERENCIA y el típico salen solo de precios confiables: sin
+    # páginas de colección si hay fichas, y sin lecturas atípicas por
+    # debajo (la KOR2 a $182). Ver `precios_confiables`.
+    confiables = precios_confiables(enlaces)
     # Solo descuentos VIGENTES: uno vencido no debe inflar el resumen
     # del producto ni pintarse como oferta en la lista del catálogo.
     con_descuento = [e for e in enlaces if e.descuento_vigente()]
@@ -1062,21 +1096,21 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
     # "−31.5%" colgado del producto, como si el producto entero estuviera
     # rebajado — y una oferta siempre es de UNA tienda concreta.
     mejor = max(con_descuento, key=lambda e: e.descuento_pct, default=None)
-    barato = min(precios) if precios else None
+    barato = min(confiables) if confiables else None
     # Lo que costaría el más barato SIN su oferta. Sin esto, el catálogo
     # enseñaba $6,026 a secas cuando ese número era el precio REBAJADO de
     # una promoción — se leía como el precio normal del producto, y al
     # terminar la oferta el catálogo quedaba anunciando un precio que ya
     # nadie cobra. Con los dos números la lista puede decir "oferta: de
     # $7,653 a $6,026", que es la verdad completa.
-    enlace_barato = min(enlaces_en_pesos, key=lambda e: e.precio_mxn,
-                        default=None)
+    enlace_barato = next((e for e in enlaces_en_pesos
+                          if barato is not None and float(e.precio_mxn) == barato), None)
     lista_del_barato = (
         enlace_barato.precio_lista()
         if enlace_barato is not None and enlace_barato.descuento_vigente()
         else None
     )
-    caro = max(precios) if precios else None
+    caro = float(max(precios)) if precios else None
     return {
         "enlaces": [e.to_dict() for e in enlaces],
         # El más barato encontrado, y de qué tienda — es el par que hace
@@ -1099,7 +1133,7 @@ def resumen_enlaces(tipo_producto: str, producto_id: int, precio_propio, enlaces
         # sistemática, y encima lo hace en un número que se presenta con
         # mediana, MAD y detección de atípicos: parece robusto y arranca de
         # un dato que no lo es.
-        "precio_tipico_mxn": _mediana_precios(precios, precio_propio),
+        "precio_tipico_mxn": _mediana_precios(confiables, precio_propio),
         # Cuánto se ahorra eligiendo el más barato en vez del más caro —
         # 0 (o None) si solo hay una tienda con precio, que es cuando no
         # hay nada que comparar.

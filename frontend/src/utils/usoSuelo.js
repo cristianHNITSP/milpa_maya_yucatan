@@ -25,7 +25,7 @@ import maplibregl from 'maplibre-gl';
 import { decodeAltura } from './doselSuperficie';
 import { onPmtilesLocal } from './relieveProtocol';
 import { teselaUsoSuelo, usarUsoSueloLocal, esClaveUsoSuelo } from './usoSueloClases';
-import { registrarSolicitud, registrarResuelto, registrarFallido } from './progresoCarga';
+import { perfEvento } from './perfLog';
 import { avisarCapaCaida } from './avisoCapaCaida';
 
 // Las teselas crudas salen de utils/usoSueloClases.js, que también las lee el
@@ -43,72 +43,16 @@ const ZOOM_MAX = ZOOM_MAX_USO_SUELO;
 // Zoom mínimo real del archivo (`--zoom 6..14` en uso_suelo.py).
 export const ZOOM_MIN_USO_SUELO = 6;
 
-// ── Las clases de WorldCover v200 ───────────────────────────────────────
-//
-// `color` en null = NO se pinta, a propósito. Tres motivos distintos:
-//
-//   · Tree cover (10): ya lo pinta la capa de dosel, con su relieve y su
-//     sombreado. Teñir encima solo lo oscurecería.
-//   · Built-up (50): restricción explícita — las carreteras, banquetas y
-//     techos NO se tocan. Es justo lo que el usuario pidió proteger al
-//     estirar cualquier cosa sobre el suelo.
-//   · Agua (80), humedal (90) y manglar (95): ya tienen sus propias capas
-//     (31_agua.pmtiles / 31_humedal.pmtiles) con geometría vectorial real,
-//     que es mejor dato que un ráster de 10 m. Duplicarlas aquí solo
-//     produciría dos tonos peleándose en el mismo píxel.
-//
-// Los colores de los que SÍ se pintan son fríos y desaturados a propósito:
-// el blanco cal y el pardo arcilla están ocupados por los edificios (--map-ciudad-edificio-*) y el fondo de
-// ciudad (#ece6d8), y ya costó una ronda que la banda baja del dosel
-// chocara justo contra ellos (ver la nota de `colorNatural` en dosel.js).
-// Estos tonos caen del lado verde/oliva de la temperatura de color, así que
-// se leen como vegetación baja y no como una manzana urbana.
-export const CLASES_USO_SUELO = {
-    10: { nombre: 'Selva / arbolado', color: null },
-    20: { nombre: 'Matorral', color: [128, 140, 70] },
-    30: { nombre: 'Pastizal', color: [222, 196, 92] },
-    40: { nombre: 'Agrícola', color: [196, 142, 84] },
-    50: { nombre: 'Construido', color: null },
-    60: { nombre: 'Suelo desnudo', color: [206, 170, 120] },
-    70: { nombre: 'Nieve/hielo', color: null },
-    80: { nombre: 'Agua', color: null },
-    90: { nombre: 'Humedal herbáceo', color: null },
-    95: { nombre: 'Manglar', color: null },
-    100: { nombre: 'Musgo/liquen', color: null },
-};
+// La tabla de clases, su opacidad y el tinte viven en utils/tintesRaster.js
+// (puro, lo usa el worker que pinta las teselas). Se reexportan aquí porque es
+// donde los busca la leyenda.
+import { CLASES_USO_SUELO } from './tintesRaster';
+import { tinteUsoSueloEnWorker } from './arbolesWorkerPool';
+import { transparente } from './dosel';
+import { pixelEn } from './pixelesImagen';
 
-// Opacidad del tinte. Bastante más bajo que el del dosel (120) a propósito:
-// esto es un lavado sobre superficies GRANDES y continuas, no un acento
-// sobre bultos sueltos. A 90 el tono cambia de forma clara sin tapar la
-// textura del mapa base debajo.
-// Subido de 90 a 145. A 90 (35 %) el lavado era tan tenue sobre el suelo
-// claro del estilo que no se distinguía del fondo — reportado como "tampoco
-// veo que pintaste una capa de pradera o lo hiciste visible", con la capa ya
-// conectada, la ruta sirviendo 206 y las teselas decodificando bien. Un
-// lavado que no se ve es lo mismo que no tenerlo.
-// Reportado: "no veo las zonas de praderas en el mapa". La capa sí pintaba
-// (17 % de píxeles teñidos en el pulso), pero con alfa 145 y tonos oliva
-// claros el pastizal quedaba a ΔE 9-16 del fondo y del dosel bajo: por debajo
-// de lo que el ojo separa como zona. Con alfa 205 y la paleta de arriba queda a
-// ΔE ≥ 25 (medido en __pruebas__/uso_suelo.check.mjs).
-export const ALPHA_USO_SUELO = 205;
+export { CLASES_USO_SUELO, ALPHA_USO_SUELO } from './tintesRaster';
 
-/** El código de clase de un pixel ya decodificado, o 0 si es nodata. */
-function claseDe(r, g, b) {
-    // `decodeAltura` aplica base+interval del formato compartido; aquí el
-    // número que sale ES el código de clase (ver la nota de cabecera).
-    const v = Math.round(decodeAltura(r, g, b));
-    return CLASES_USO_SUELO[v] ? v : 0;
-}
-
-async function pngTransparente() {
-    // Mismo motivo que en dosel.js: para una fuente raster, MapLibre espera
-    // bytes reales o un error lanzado. Con `null` el tile queda pendiente
-    // para siempre y la fuente nunca llega a `isSourceLoaded`.
-    const vacio = new OffscreenCanvas(256, 256);
-    vacio.getContext('2d');
-    return (await vacio.convertToBlob({ type: 'image/png' })).arrayBuffer();
-}
 
 let registrado = false;
 
@@ -138,72 +82,59 @@ export function registrarProtocoloUsoSuelo() {
     if (registrado) return;
     registrado = true;
 
-    maplibregl.addProtocol('uso-suelo-color', async (params) => {
+    maplibregl.addProtocol('uso-suelo-color', async (params, abortController) => {
         const m = params.url.match(/uso-suelo-color:\/\/(\d+)\/(\d+)\/(\d+)/);
         if (!m) throw new Error(`URL de uso-suelo-color inválida: ${params.url}`);
         const [z, x, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
 
-        registrarSolicitud();
+        const t0 = performance.now();
+        const traza = {};
         cuenta.pedidas++;
-        let bytes = 0;
         try {
             // Por encima del zoom del archivo no hay nada que pedir. Devolver
             // transparente (en vez de dejar que el PMTiles falle) evita
             // marcar la capa como caída por algo que es normal.
             if (z > ZOOM_MAX) {
                 cuenta.fueraDeZoom++;
-                const data = await pngTransparente();
-                bytes = data.byteLength;
-                return { data };
+                traza['usosuelo fuera de zoom'] = true;
+                return { data: await transparente() };
             }
 
             const tile = await teselaUsoSuelo(z, x, y).catch(() => {
                 cuenta.falladas++;
-                registrarFallido();
+                traza['usosuelo fallos'] = true;
                 avisarCapaCaida('31_usosuelo.pmtiles');
                 return null;
             });
             if (!tile) {
                 cuenta.sinTesela++;
-                const data = await pngTransparente();
-                bytes = data.byteLength;
-                return { data };
+                if (!traza['usosuelo fallos']) traza['usosuelo vacías'] = true;
+                return { data: await transparente() };
             }
 
-            const bitmap = await createImageBitmap(new Blob([tile.data]));
-            const lienzo = new OffscreenCanvas(bitmap.width, bitmap.height);
-            const ctx = lienzo.getContext('2d', { willReadFrequently: true });
-            ctx.drawImage(bitmap, 0, 0);
-            bitmap.close();
-
-            const img = ctx.getImageData(0, 0, lienzo.width, lienzo.height);
-            const d = img.data;
+            // El pintado (decodificar, teñir 65 536 píxeles) va en un worker
+            // y vuelve como ImageBitmap: en el hilo principal, con decenas de
+            // teselas nuevas al alejar, eran tirones seguros. La tesela ya
+            // bajada se transfiere, no se copia.
+            // Bytes de la tesela leída (red o disco) y del bitmap para la GPU.
+            traza['usosuelo leída bytes'] = tile.data.byteLength;
+            const r = await tinteUsoSueloEnWorker(tile.data.slice(0), abortController?.signal);
+            traza.usosuelo = true;
+            traza['usosuelo bytes'] = r.bitmap.width * r.bitmap.height * 4;
             cuenta.pintadas++;
-            cuenta.pxTotal += d.length / 4;
-            for (let i = 0; i < d.length; i += 4) {
-                const clase = claseDe(d[i], d[i + 1], d[i + 2]);
-                const color = CLASES_USO_SUELO[clase]?.color;
-                if (!color) {
-                    // Sin color = esta clase la pinta otra capa (o no se
-                    // pinta nunca). Transparente, no negro.
-                    d[i + 3] = 0;
-                    continue;
-                }
-                [d[i], d[i + 1], d[i + 2]] = color;
-                d[i + 3] = ALPHA_USO_SUELO;
-                cuenta.pxTenidos++;
-            }
-            ctx.putImageData(img, 0, 0);
-
-            const data = await (await lienzo.convertToBlob({ type: 'image/png' })).arrayBuffer();
-            bytes = data.byteLength;
-            return { data };
+            cuenta.pxTotal += r.pxTotal;
+            cuenta.pxTenidos += r.tenidos;
+            return { data: r.bitmap };
         } catch (err) {
-            registrarFallido();
-            avisarCapaCaida('31_usosuelo.pmtiles');
+            // Una tesela que MapLibre cancela (la cámara ya se fue) no es un
+            // fallo de la capa.
+            if (err?.name !== 'AbortError') {
+                traza['usosuelo fallos'] = true;
+                avisarCapaCaida('31_usosuelo.pmtiles');
+            } else traza['usosuelo canceladas'] = true;
             throw err;
         } finally {
-            registrarResuelto(bytes);
+            perfEvento('teselas', performance.now() - t0, traza);
         }
     });
 }
@@ -224,21 +155,13 @@ export async function usoSueloEn(lng, lat) {
     const tile = await teselaUsoSuelo(ZOOM_MAX, x, y).catch(() => null);
     if (!tile) return null;
 
-    const bitmap = await createImageBitmap(new Blob([tile.data]));
-    const lienzo = new OffscreenCanvas(bitmap.width, bitmap.height);
-    const ctx = lienzo.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(bitmap, 0, 0);
-    bitmap.close();
-
     // Pixel exacto dentro de la tesela: la fracción que le sobra a la
-    // conversión de arriba, escalada al ancho real del tile.
+    // conversión de arriba.
     const fx = ((lng + 180) / 360) * n - x;
     const fy = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n - y;
-    const px = Math.min(lienzo.width - 1, Math.max(0, Math.floor(fx * lienzo.width)));
-    const py = Math.min(lienzo.height - 1, Math.max(0, Math.floor(fy * lienzo.height)));
-
-    const [r, g, b] = ctx.getImageData(px, py, 1, 1).data;
-    const clase = claseDe(r, g, b);
+    const [r, g, b] = await pixelEn(tile.data, fx, fy);
+    const v = Math.round(decodeAltura(r, g, b));
+    const clase = CLASES_USO_SUELO[v] ? v : 0;
     if (!clase) return null;
     return { clase, nombre: CLASES_USO_SUELO[clase].nombre };
 }

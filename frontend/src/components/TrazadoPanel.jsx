@@ -67,6 +67,24 @@ const TrazadoPanel = ({
     const demasiadoGrande = mecatesDe(area) > MAX_MECATES_PARCELA;
     const puedeCerrar = vertices.length >= 3 && !invalido && !demasiadoGrande;
 
+    // ── Un modo de edición armado BLOQUEA "Dimensionar" ─────────────────
+    //
+    // Mover / Rotar / Ajustar rejilla son modos que se quedan encendidos
+    // esperando un arrastre, y el "Listo" (✓) es lo que los cierra. Con
+    // uno armado, "Dimensionar" abría el formulario con el gesto todavía
+    // a medias: el trazo que viajaba era el de ese instante, el modo
+    // seguía capturando el puntero detrás del formulario y al volver el
+    // mapa no se sabía si el giro había quedado aplicado o no.
+    //
+    // Pedido tal cual: que quede deshabilitado hasta dar el ✓. Es además
+    // lo que el propio ✓ ya significa —"esto ya está como lo quiero"—, así
+    // que confirmar deja de ser opcional justo donde importa.
+    const modoArmado = moviendo || rotando || ajustandoRejilla;
+    const porQueNoSePuede = modoArmado
+        ? `Termina de ${moviendo ? 'mover' : rotando ? 'rotar' : 'ajustar la rejilla'} `
+          + '(toca ✓) para continuar'
+        : undefined;
+
     const panelRef = useRef(null);
     const contenidoRef = useRef(null);
     // Primer pintado: el tamaño se fija SIN animar (ver la clase en el CSS), o
@@ -272,6 +290,7 @@ const TrazadoPanel = ({
                         className="trazado-panel__accion-icono"
                         onClick={onDeshacer}
                         aria-label="Deshacer"
+                        title="Deshacer"
                     >
                         <IonIcon slot="start" icon={arrowUndoOutline} />
                     </IonButton>
@@ -284,6 +303,7 @@ const TrazadoPanel = ({
                         className="trazado-panel__accion-icono"
                         onClick={onRehacer}
                         aria-label="Rehacer"
+                        title="Rehacer"
                     >
                         <IonIcon slot="start" icon={arrowRedoOutline} />
                     </IonButton>
@@ -316,6 +336,17 @@ const TrazadoPanel = ({
                     "Listo" propia (mismo patrón visual de antes), porque
                     ahí ya no hace falta el menú — solo terminar el que está
                     activo. */}
+                {/* ── `title` ADEMÁS de `aria-label` ────────────────────
+                    Los botones de solo icono de esta fila llevaban su nombre
+                    únicamente en `aria-label`. En el DOM servido eso no
+                    siempre queda a la vista —Ionic reparte los atributos
+                    entre el host y su botón nativo—, y el resultado es un
+                    control sin ninguna pista de qué hace: se reportó
+                    pegando el elemento tal cual, un `<button
+                    class="button-native">` con los slots vacíos y nada más.
+                    Con `title` el nombre está en el propio elemento y, de
+                    paso, el escritorio enseña el globo al pasar por encima,
+                    que es lo que un icono suelto necesita. */}
                 {cerrado && !moviendo && !rotando && !ajustandoRejilla && (
                     <IonButton
                         fill="clear"
@@ -324,6 +355,7 @@ const TrazadoPanel = ({
                         className="trazado-panel__accion-icono"
                         disabled={!puedeCerrar}
                         aria-label="Editar el trazo: mover, rotar o ajustar la rejilla"
+                        title="Editar el trazo: mover, rotar o ajustar la rejilla"
                         onClick={() => presentActionSheet({
                             header: 'Editar el trazo',
                             buttons: [
@@ -346,6 +378,7 @@ const TrazadoPanel = ({
                         onClick={onAlternarMover}
                         aria-pressed="true"
                         aria-label="Listo, terminar de mover"
+                        title="Listo, terminar de mover"
                     >
                         <IonIcon slot="start" icon={checkmarkCircleOutline} />
                     </IonButton>
@@ -359,6 +392,7 @@ const TrazadoPanel = ({
                         onClick={onAlternarRotar}
                         aria-pressed="true"
                         aria-label="Listo, terminar de rotar"
+                        title="Listo, terminar de rotar"
                     >
                         <IonIcon slot="start" icon={checkmarkCircleOutline} />
                     </IonButton>
@@ -372,6 +406,7 @@ const TrazadoPanel = ({
                         onClick={onAlternarAjustarRejilla}
                         aria-pressed="true"
                         aria-label="Listo, terminar de ajustar la rejilla"
+                        title="Listo, terminar de ajustar la rejilla"
                     >
                         <IonIcon slot="start" icon={checkmarkCircleOutline} />
                     </IonButton>
@@ -393,6 +428,7 @@ const TrazadoPanel = ({
                         className="trazado-panel__accion-icono"
                         onClick={onAjusteAutomatico}
                         aria-label="Ajuste automático de la rejilla"
+                        title="Ajuste automático de la rejilla"
                     >
                         <IonIcon slot="start" icon={syncOutline} />
                     </IonButton>
@@ -419,7 +455,19 @@ const TrazadoPanel = ({
                 <IonButton
                     fill={esModoIOS() ? 'clear' : 'solid'}
                     size="small"
-                    disabled={!puedeCerrar}
+                    // `modoArmado`: ver arriba. El `title`/`aria-label` dice
+                    // POR QUÉ está apagado — un botón gris sin motivo es el
+                    // mismo callejón sin salida que ya se corrigió en otras
+                    // pantallas.
+                    disabled={!puedeCerrar || modoArmado}
+                    // Esparcido y no `title={porQueNoSePuede}`: IonButton es
+                    // un componente web y reenvía la prop al botón nativo,
+                    // así que un `undefined` acababa en el DOM como
+                    // `title="undefined"` —visto en la verificación— y el
+                    // navegador enseñaba un globo que decía "undefined".
+                    {...(porQueNoSePuede
+                        ? { title: porQueNoSePuede, 'aria-label': porQueNoSePuede }
+                        : {})}
                     onClick={onCerrar}
                 >
                     <IonIcon slot="start" icon={checkmarkCircleOutline} />

@@ -1,4 +1,4 @@
-import { useRef, useEffect } from 'react';
+import { useRef } from 'react';
 import { IonChip, IonIcon, IonLabel } from '@ionic/react';
 import { navigateOutline, locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline, layersOutline } from 'ionicons/icons';
 import './CoordinateChips.css';
@@ -189,29 +189,16 @@ const ChipCompartir = ({ onCompartir }) => (
     </IonChip>
 );
 
-const CoordinateChips = ({ readout, onCopiar, onCompartir, onBordeCambia }) => {
+const CoordinateChips = ({ readout, onCopiar, onCompartir }) => {
     const filaRef = useRef(null);
     // Sin detección de scroll: se quitó el degradado de "hay más a la derecha"
     // (ver CoordinateChips.css), así que ya no hay nada que encender y sobra
     // todo el aparato de medir el scroll — un listener, un ResizeObserver y un
     // estado que re-renderizaba la fila en cada desplazamiento.
 
-    // Borde INFERIOR real de esta fila, para quien flote justo debajo (ver
-    // `.denue-cargando-chip` en pages/MapPage.jsx) — mismo patrón que
-    // `onTopeCambia` de TrazadoPanel.jsx (medir con ResizeObserver, no
-    // calcular a mano): la fila cambia de alto según haya o no `readout`, y
-    // un desplazamiento fijo en CSS se desincroniza en cuanto cambia.
-    const contRef = useRef(null);
-    useEffect(() => {
-        const el = contRef.current;
-        if (!el || !onBordeCambia) return undefined;
-        const ro = new ResizeObserver(() => onBordeCambia(el.getBoundingClientRect().bottom));
-        ro.observe(el);
-        return () => ro.disconnect();
-    }, [onBordeCambia]);
 
     return (
-        <div style={overlay} ref={contRef}>
+        <div style={overlay}>
             {readout ? (
                 <div className="chip-scroll-wrap">
                     <div style={scrollRow} ref={filaRef}>

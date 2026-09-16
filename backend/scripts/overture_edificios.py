@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Descarga y procesa huellas de edificio de Overture Maps para Yucatán.
+r"""Descarga y procesa huellas de edificio de Overture Maps para Yucatán.
 
 Complementa (no sustituye) los edificios de OpenFreeMap/OSM que ya usa la
 base "Ciudad 3D" del mapa (ver MapView.jsx::FUENTE_EDIFICIOS). Se verificó
@@ -55,9 +55,11 @@ corre en Celery beat. Se vuelve a correr solo cuando se quiera refrescar el
 dato (Overture publica una release nueva cada mes).
 """
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 DATA_DIR = Path(__file__).parent / "data"
 
@@ -93,7 +95,13 @@ def consultar_overture(duckdb_bin: Path, release: str, salida_geojson: Path) -> 
         INSTALL spatial; LOAD spatial;
         SET s3_region='us-west-2';
         COPY (
-            SELECT id, height, min_height, num_floors, class, geometry
+            -- Área de la huella en m² (grados² × m por grado, corregido por
+            -- el paralelo): decide desde qué zoom entra cada edificio, ver
+            -- ZOOM_POR_AREA.
+            SELECT id, height, min_height, num_floors, class,
+                   CAST(ST_Area(geometry) * 111320.0 * 111320.0
+                        * cos(radians(ST_Y(ST_Centroid(geometry)))) AS INTEGER) AS area_m2,
+                   geometry
             FROM read_parquet(
                 's3://{S3_BUCKET}/release/{release}/theme=buildings/type=building/*',
                 hive_partitioning=1
@@ -107,15 +115,45 @@ def consultar_overture(duckdb_bin: Path, release: str, salida_geojson: Path) -> 
     return salida_geojson
 
 
+# Desde qué zoom entra cada edificio, por el área de su huella. Antes cada
+# tesela llevaba todos los de su área: la z13 del centro de Mérida, 15 554
+# edificios y 959 KB, y la cámara lejana los extruía uno por uno aunque una
+# casa de 10 m mida medio píxel a z13 (9 m/px en teselas de 512 px a la
+# latitud de Yucatán). Era lo que ahogaba al único worker de MapLibre justo al
+# alejar de z16 a z13. Umbral ≈ 1.5 px de lado a ese zoom; de z14 en adelante
+# entran todos (lo cercano no cambia nada).
+ZOOM_POR_AREA = [(1000, 12), (200, 13)]  # (área mínima m², zoom mínimo); el resto, z14
+
+
+def _vrt_por_area(geojson_path: Path, zoom_max: int) -> tuple[Path, dict]:
+    capas, conf = [], {}
+    limites = [a for a, _ in ZOOM_POR_AREA]
+    for i, (area, z) in enumerate(ZOOM_POR_AREA + [(0, 14)]):
+        techo = limites[i - 1] if i > 0 else None
+        filtro = f"area_m2 >= {area}" + (f" AND area_m2 < {techo}" if techo else "")
+        nombre = f"edificios_{i}"
+        # Sin `area_m2`: solo decide el zoom, el mapa no lo lee (y pesaba un 5 %).
+        sql = f"SELECT id, height, min_height, num_floors, class FROM {geojson_path.stem} WHERE {filtro}"
+        capas.append(
+            f'  <OGRVRTLayer name="{nombre}"><SrcDataSource relativeToVRT="1">{geojson_path.name}</SrcDataSource>'
+            f'<SrcSQL dialect="OGRSQL">{escape(sql)}</SrcSQL></OGRVRTLayer>'
+        )
+        conf[nombre] = {"target_name": "edificios", "minzoom": min(z, zoom_max)}
+    vrt = geojson_path.with_suffix(".vrt")
+    vrt.write_text("<OGRVRTDataSource>\n" + "\n".join(capas) + "\n</OGRVRTDataSource>\n")
+    return vrt, conf
+
+
 def a_mbtiles(geojson_path: Path, zoom_min: int, zoom_max: int) -> Path:
     salida = geojson_path.with_suffix(".mbtiles")
     salida.unlink(missing_ok=True)
+    vrt, conf = _vrt_por_area(geojson_path, zoom_max)
     subprocess.run(
         [
-            "ogr2ogr", "-f", "MBTILES", str(salida), str(geojson_path),
+            "ogr2ogr", "-f", "MBTILES", str(salida), str(vrt),
+            "-dsco", f"CONF={json.dumps(conf)}",
             "-dsco", f"MINZOOM={zoom_min}", "-dsco", f"MAXZOOM={zoom_max}",
             "-dsco", "NAME=edificios", "-dsco", "DESCRIPTION=Edificios Overture Yucatán",
-            "-nln", "edificios",
             # Miles de escrituras SQLite pequeñas de golpe (una por tile) —
             # sin esto, cada una espera a que el disco confirme antes de
             # seguir. Es un archivo derivado, reproducible: si se corrompe a
@@ -164,7 +202,10 @@ def main():
     print(f"MBTiles: {mbtiles_path}")
 
     salida_final = DATA_DIR / "relieve" / f"{args.clave}_edificios.pmtiles"
-    pmtiles_path = a_pmtiles(mbtiles_path, Path(args.pmtiles_bin), salida_final)
+    # Primero junto al MBTiles y luego un rename atómico: el servidor sigue
+    # sirviendo el archivo anterior entero mientras se convierte.
+    temporal = a_pmtiles(mbtiles_path, Path(args.pmtiles_bin), tmp_dir / "edificios.pmtiles")
+    pmtiles_path = temporal.replace(salida_final)
     print(f"PMTiles listo: {pmtiles_path}")
 
 

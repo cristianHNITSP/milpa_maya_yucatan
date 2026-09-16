@@ -1,5 +1,5 @@
 /**
- * Qué trazado se dibuja en "Ver detalles", de entre los cuatro que puede
+ * Qué trazado se dibuja en "Ver más información", de entre los cuatro que puede
  * haber a la vez.
  *
  * Vive aquí, fuera del JSX, porque esta decisión ya se equivocó dos veces

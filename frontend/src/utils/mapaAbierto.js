@@ -36,6 +36,48 @@ export function mapaEstaAbierto() {
     return abiertos.size > 0;
 }
 
+// ── Y el MAPA GRANDE en concreto, que no es lo mismo ─────────────────────
+//
+// `mapaEstaAbierto()` dice "hay un mapa interactivo a la vista", y para lo
+// que se escribió (que el gesto de borde del menú no pelee con el del mapa)
+// eso es exactamente lo que hace falta: da igual cuál sea.
+//
+// Para OTRAS cosas no da igual. Los avisos van abajo en el mapa grande —ahí
+// la mitad de arriba es lo que se mira y abajo solo hay terreno— pero un
+// modal con mapa dentro NO es eso: tiene sus botones abajo, y un aviso
+// encima tapa justo lo que hay que pulsar. Reportado tal cual: "en modales
+// donde haya el mapa se abre abajo entorpeciendo mis botones; hay secciones
+// donde llamo mapas pero no es el mapa grande".
+//
+// Así que se distingue por QUIÉN se registró, no por si hay alguno.
+const ID_MAPA_PRINCIPAL = 'map-page';
+
+/**
+ * ¿Es el mapa GRANDE lo que se está mirando, y nada encima?
+ *
+ * Las dos condiciones, y las dos hacen falta:
+ *
+ *   · que MapPage esté a la vista, y
+ *   · que no haya NINGÚN otro mapa registrado — porque cualquier otro está
+ *     dentro de algo (un modal), y ese algo trae sus propios botones abajo.
+ *
+ * El caso que lo obliga es el mixto: el detalle de una parcela abierto
+ * ENCIMA del mapa grande. MapPage sigue registrado, así que mirar solo si
+ * está no bastaba, y el aviso salía abajo tapando "Guardar la propuesta" y
+ * "Generar el documento" (reportado con captura).
+ */
+export function mapaPrincipalAbierto() {
+    return abiertos.size === 1 && abiertos.has(ID_MAPA_PRINCIPAL);
+}
+
+/** Como `onCambioMapaAbierto`, pero solo para el mapa grande. */
+export function onCambioMapaPrincipal(cb) {
+    const envoltura = () => cb(mapaPrincipalAbierto());
+    oyentes.add(envoltura);
+    cb(mapaPrincipalAbierto());
+    return () => oyentes.delete(envoltura);
+}
+
 // cb se llama de entrada con el valor actual, mismo patrón que
 // onCambioEstiloDosel: quien se suscribe no tiene que leer mapaEstaAbierto()
 // aparte antes.

@@ -231,10 +231,13 @@ export async function restaurarVersion(recurso, productoId, version) {
  *  decidió antes. */
 export async function listarCandidatos({
     estado = 'pendiente', tipoProducto = null, enPeninsula = false, completo = false,
-    masDeUnaTienda = false, pagina = 1,
+    masDeUnaTienda = false, desde = null, pagina = 1,
 } = {}) {
     const params = new URLSearchParams({ estado, pagina });
     if (tipoProducto) params.set('tipo_producto', tipoProducto);
+    // Solo los encontrados a partir de un momento (ISO 8601): "los de ESTA
+    // búsqueda", ver `pedirSeccionAdmin` en utils/busquedasEnCurso.js.
+    if (desde) params.set('desde', desde);
     if (enPeninsula) params.set('en_peninsula', '1');
     // Filtrado en el SERVIDOR, no recortando en memoria lo que ya se
     // había cargado — con paginado de 10 en 10, filtrar del lado del

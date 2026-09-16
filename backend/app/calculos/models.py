@@ -11,6 +11,37 @@ from app.calculos.modelos_parametro import VERSION_CAPACIDADES_ACTUAL
 # calculos.proyecto_dimensionamiento
 # ─────────────────────────────────────────────────────────────
 
+def escenarios_ligeros(escenarios: dict | None) -> dict | None:
+    """Las cuatro cifras de cada escenario que enseñan las listas (costo,
+    kWp, agua, carga), con las MISMAS claves que el resultado del motor.
+
+    Las listas mandaban el resultado entero —trazado, catálogo con tiendas,
+    desglose mensual— de cada escenario de cada parcela: cientos de kB por
+    fila para pintar cuatro números. El detalle se pide por zona, cuando se
+    abre (GET /api/calculos/proyectos/<id>/zonas/<n>)."""
+    if not isinstance(escenarios, dict):
+        return None
+    salida = {}
+    for clave, r in escenarios.items():
+        if not isinstance(r, dict):
+            continue
+        ing = r.get("ingenieria") or {}
+        hid = r.get("hidraulica") or {}
+        prop = r.get("propuesta") or {}
+        costo = prop.get("costo_estimado") or {}
+        salida[clave] = {
+            "ingenieria": {"potencia_fv_kwp": ing.get("potencia_fv_kwp"),
+                           "demanda_max_m3_dia": ing.get("demanda_max_m3_dia")},
+            "hidraulica": {"cdt_calculada_m": hid.get("cdt_calculada_m")},
+            "propuesta": {"costo_total_mxn": prop.get("costo_total_mxn"),
+                          "costo_estimado": {k: costo.get(k) for k in
+                                             ("total_mxn", "rango_bajo_mxn", "rango_alto_mxn")}},
+            "supuestos": {"escenario": (r.get("supuestos") or {}).get("escenario", clave)},
+            **({"_agregado": True} if r.get("_agregado") else {}),
+        }
+    return salida
+
+
 class ProyectoDimensionamiento(db.Model):
     __tablename__ = "proyecto_dimensionamiento"
     __table_args__ = (
@@ -76,6 +107,31 @@ class ProyectoDimensionamiento(db.Model):
     calibre_cable_awg = db.Column(db.SmallInteger, nullable=True)
     costo_total_mxn = db.Column(db.Numeric(12, 2), nullable=True)
     estado_proyecto = db.Column(db.String(20), nullable=False, default="borrador")
+    # ── Con qué entradas se calculó esto ───────────────────────────────
+    #
+    # `por_zona.firma_de_instalacion(parcela)`: una huella POR CONTENIDO del
+    # trazo, de cada pozo con su orientación y su tubería, del reparto de
+    # mecates entre zonas, de los cultivos con su método, y de las columnas
+    # de la parcela que entran al motor.
+    #
+    # Existe porque el proyecto no tenía forma de saber si seguía
+    # correspondiendo a la parcela: solo cambiar el TRAZO lo marcaba
+    # obsoleto (`gis/routes.py`), así que mover el pozo, girar el equipo,
+    # redibujar la tubería, anexar o quitar una zona, repartir los mecates
+    # o repintar los cultivos dejaban en pantalla la bomba, el CDT y el
+    # costo VIEJOS presentados como vigentes — y con ellos "vigentes", los
+    # paneles de entrada del detalle seguían bloqueados.
+    #
+    # Se compara al LEER (ver `gis/routes.py::listar_parcelas_trazadas` y
+    # `to_dict` aquí abajo), igual que `desactualizado` con la versión del
+    # motor: así no hay que invalidar a mano en cada endpoint que escriba,
+    # ni migrar datos cuando cambie qué entra en la cuenta.
+    #
+    # `None` en los proyectos guardados ANTES de que esto existiera. Eso
+    # NO cuenta como obsoleto: no se sabe, y borrar de la pantalla un
+    # dimensionamiento bueno por no tener su huella sería peor que el
+    # defecto que esto arregla. Se sella en el siguiente guardado.
+    firma_entradas = db.Column(db.String(32), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -243,11 +299,15 @@ class ProyectoDimensionamiento(db.Model):
         guardados = self.escenarios_calculados
         if not isinstance(guardados, dict):
             return None, None
+        # Con varias zonas el proyecto guarda el AGREGADO (`_agregado`), que
+        # no es un resultado del motor: no hay un sistema "de la parcela"
+        # que explicar. El detalle vive en cada `ProyectoZona`.
+        reales = {k: v for k, v in guardados.items()
+                  if isinstance(v, dict) and not v.get("_agregado")}
         clave = escenario or self.escenario or "neutro"
-        if not isinstance(guardados.get(clave), dict):
-            clave = next((k for k, v in guardados.items()
-                          if isinstance(v, dict)), None)
-        return (guardados[clave], clave) if clave else (None, None)
+        if clave not in reales:
+            clave = next(iter(reales), None)
+        return (reales[clave], clave) if clave else (None, None)
 
     @property
     def memoria_disponible(self) -> bool:
@@ -262,7 +322,9 @@ class ProyectoDimensionamiento(db.Model):
         que se entregaron, y una memoria que explica un documento distinto
         es peor que no tener memoria.
         """
-        return self.detalle_guardado()[0] is not None
+        return (self.detalle_guardado()[0] is not None
+                or any(isinstance(z.escenarios_calculados, dict) and z.escenarios_calculados
+                       for z in self.zonas))
 
     def memoria(self, escenario: str | None = None) -> dict | None:
         """La memoria de cálculo, armada al leer. `None` si no hay fuente.
@@ -280,6 +342,37 @@ class ProyectoDimensionamiento(db.Model):
         from app.calculos.memoria import construir
 
         return construir(detalle)
+
+    def _parcela_en_papelera(self) -> bool:
+        """¿El terreno de este proyecto está eliminado? Ver `to_dict`."""
+        from app.parcelas.models import Parcela
+        parcela = db.session.get(Parcela, self.parcela_id)
+        return parcela is not None and parcela.deleted_at is not None
+
+    def entradas_cambiaron(self) -> bool:
+        """¿La parcela cambió desde que este proyecto se calculó?
+
+        Compara la huella guardada (`firma_entradas`) contra la de ahora.
+        `False` si no hay huella (proyecto anterior a la columna) o si la
+        parcela ya no existe: en los dos casos no se SABE, y no saber no
+        es motivo para borrar de la pantalla un dimensionamiento bueno.
+
+        Vive aquí y no en cada endpoint que escribe porque el defecto era
+        justo eso: la invalidación estaba en UN sitio (el cambio de trazo,
+        en `gis/routes.py`) y los otros seis caminos que mueven las
+        entradas —pozo de la zona 1, pozo de las zonas 2+, orientación,
+        tubería, anexar zona, quitar zona, repartir mecates, repintar
+        cultivos— no la tenían. Comparando al leer, no hay camino que se
+        pueda olvidar.
+        """
+        if not self.firma_entradas:
+            return False
+        from app.parcelas.models import Parcela
+        parcela = db.session.get(Parcela, self.parcela_id)
+        if parcela is None:
+            return False
+        from app.calculos.por_zona import firma_de_instalacion
+        return self.firma_entradas != firma_de_instalacion(parcela)
 
     def to_dict(self, *, incluir_reportes: bool = False) -> dict:
         """`incluir_reportes=True` dispara una consulta MÁS por proyecto
@@ -318,7 +411,7 @@ class ProyectoDimensionamiento(db.Model):
             # (MiResumenPage, AdminResumenPage) necesita saber cuál vista
             # tiene delante para poder alternarla.
             "escenario": self.escenario,
-            "escenarios_calculados": self.escenarios_calculados,
+            "escenarios_calculados": escenarios_ligeros(self.escenarios_calculados),
             # Si la pantalla puede ofrecer la pestaña de memoria. Se
             # publica el booleano y no la memoria entera: son varios kB
             # por proyecto y `listar_proyectos` llama esto una vez por
@@ -355,6 +448,26 @@ class ProyectoDimensionamiento(db.Model):
             "desactualizado": (
                 (self.version_capacidades or 0) < VERSION_CAPACIDADES_ACTUAL
             ),
+            # También DERIVADO: la parcela cambió desde que esto se calculó.
+            # Ver la columna `firma_entradas`. `False` cuando no hay huella
+            # guardada (proyecto viejo): no se sabe, y no se sabe no es
+            # "está mal".
+            "entradas_cambiaron": self.entradas_cambiaron(),
+            # ── ¿Su parcela está en la papelera? ───────────────────────
+            #
+            # Un proyecto VIVO cuya parcela está eliminada es un huérfano:
+            # sale en la lista de Proyectos sin terreno que mirar, no
+            # ocupa cupo del piloto (`_tope_de_proyectos` lo excluye por
+            # el join) y no hay nada en pantalla que lo explique. Era el
+            # estado real de 3 proyectos del piloto, porque borrar la
+            # parcela no tocaba su cálculo.
+            #
+            # Ahora el borrado puede llevarse el par (ver
+            # `_dar_de_baja_parcela(con_proyecto=…)`), así que no se
+            # crean nuevos; esto es para los que YA existen: que se vean
+            # y se puedan arreglar (restaurar la parcela, o tirar los
+            # dos) en vez de quedarse ahí sin explicación.
+            "parcela_en_papelera": self._parcela_en_papelera(),
         }
         # El desglose por pozo de la propuesta GUARDADA. Lista vacía en una
         # parcela de un solo sistema, que es lo normal — quien lo consume
@@ -470,9 +583,13 @@ class ProyectoZona(db.Model):
             "origen_longitud_conduccion": self.origen_longitud_conduccion,
             "requisitos": self.requisitos,
             "costo_estimado": self.costo_estimado,
-            "trazado": self.trazado,
             "materiales": self.materiales,
-            "escenarios_calculados": self.escenarios_calculados,
+            # El resultado entero (los dos escenarios, con trazado, catálogo
+            # y memoria) NO viaja aquí: son cientos de kB por zona y este
+            # dict va dentro de la lista de parcelas. Se pide por zona con
+            # GET /api/calculos/proyectos/<id>/zonas/<n>.
+            "escenarios": sorted(k for k, v in (self.escenarios_calculados or {}).items()
+                                 if isinstance(v, dict)),
         }
 
     def __repr__(self):

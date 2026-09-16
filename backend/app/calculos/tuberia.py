@@ -194,7 +194,8 @@ def distribucion(componentes: list[dict], area_ha: float,
                  caudal_bomba_m3h: float | None = None,
                  caudal_cinta_lph_m: float = CAUDAL_CINTA_DEFECTO_LPH_M,
                  metodo_riego: str = "goteo",
-                 traslape: float = _d.TRASLAPE_DEFECTO) -> dict | None:
+                 traslape: float = _d.TRASLAPE_DEFECTO,
+                 contar_aspersores=None) -> dict | None:
     """Lo que hay que comprar para repartir el agua DENTRO de la parcela.
 
     Depende del método, y hay que decirlo porque no decirlo costó caro:
@@ -204,7 +205,8 @@ def distribucion(componentes: list[dict], area_ha: float,
     de un material que no se iba a usar, y cero de lo que sí hace falta.
     """
     if metodo_riego == "aspersion":
-        return _por_aspersion(componentes, area_ha, caudal_bomba_m3h, traslape)
+        return _por_aspersion(componentes, area_ha, caudal_bomba_m3h, traslape,
+                              contar=contar_aspersores)
     if metodo_riego != "goteo":
         # Manual y microaspersión están desactivados; si vuelven, hay que
         # decidir qué compran. Devolver la cinta sería repetir el defecto.
@@ -283,9 +285,41 @@ def distribucion(componentes: list[dict], area_ha: float,
     }
 
 
+def _aspersores_disponibles(componentes: list[dict]) -> list[dict]:
+    return [c for c in componentes
+            if c.get("material") == "aspersor"
+            and c.get("activo", True) and not c.get("deleted_at")
+            and not c.get("descontinuado") and c.get("alcance_m")]
+
+
+def caudal_minimo_de_turno(componentes: list[dict],
+                           metodos: list[str]) -> float | None:
+    """El caudal por debajo del cual un turno de riego no puede funcionar.
+
+    Un aspersor no riega con menos agua de la que pide: a menos caudal no
+    llega a su presión y el chorro no alcanza. Así que la bomba tiene que
+    dar, como mínimo, lo que pide UN aspersor — el de menor caudal de los
+    que hay, porque con ese al menos un turno sí funciona.
+
+    Sin esto la bomba se dimensionaba repartiendo el volumen del día en
+    las horas de sol (volumen/HSP), y en una parcela chica ese número queda
+    por debajo de cualquier aspersor: salían siete aspersores en diez turnos
+    —más turnos que aspersores— y ninguno recibía su caudal.
+
+    Solo aspersión. Una cinta de goteo se reparte en tramos tan cortos como
+    haga falta, así que no impone un piso.
+    """
+    if "aspersion" not in (metodos or []):
+        return None
+    caudales = [float(a.get("caudal_lph") or 0) / 1000.0
+                for a in _aspersores_disponibles(componentes)
+                if a.get("caudal_lph")]
+    return round(min(caudales), 4) if caudales else None
+
+
 def _por_aspersion(componentes: list[dict], area_ha: float,
                    caudal_bomba_m3h: float | None,
-                   traslape: float) -> dict | None:
+                   traslape: float, contar=None) -> dict | None:
     """Cuántos aspersores y en cuántos sectores.
 
     El marco sale del alcance del emisor y del traslape: un aspersor no
@@ -308,12 +342,32 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
     aquí no es la superficie sino el caudal de la bomba. Así que se elige
     por costo, y los sectores se reportan como consecuencia.
     """
-    aspersores = [c for c in componentes
-                  if c.get("material") == "aspersor"
-                  and c.get("activo", True) and not c.get("deleted_at")
-                  and not c.get("descontinuado") and c.get("alcance_m")]
+    aspersores = _aspersores_disponibles(componentes)
     if not aspersores:
         return None
+
+    # ── Solo los que la bomba puede alimentar ───────────────────────────
+    #
+    # Un aspersor que pide más agua de la que da la bomba no funciona ni
+    # solo en su turno. No "cumple": se aparta, y se dice cuáles para que
+    # quien vea el catálogo no se pregunte por qué no sale.
+    no_caben = []
+    if caudal_bomba_m3h and caudal_bomba_m3h > 0:
+        caben = [a for a in aspersores
+                 if float(a.get("caudal_lph") or 0) / 1000.0
+                 <= float(caudal_bomba_m3h) + 1e-6]
+        no_caben = [a for a in aspersores if a not in caben]
+        # Si ninguno cabe (quien llama no aplicó el piso de
+        # `caudal_minimo_de_turno`), se conservan todos y se AVISA: sin
+        # aspersores no hay propuesta, y ocultarlos sería peor.
+        if caben:
+            aspersores = caben
+        else:
+            no_caben = []
+    caudal_insuficiente = bool(
+        caudal_bomba_m3h and all(
+            float(a.get("caudal_lph") or 0) / 1000.0 > float(caudal_bomba_m3h) + 1e-6
+            for a in aspersores))
 
     area_m2 = float(area_ha) * 10_000.0
 
@@ -321,7 +375,9 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
         alcance = float(a["alcance_m"])
         tr = float(a.get("traslape") or traslape)
         marco = alcance * 2.0 * tr
-        piezas = math.ceil(area_m2 / (marco ** 2))
+        # Sobre la geometría real si la hay (ver
+        # `trazado.contador_de_aspersores`); si no, por superficie.
+        piezas = (contar(marco) if contar else None) or math.ceil(area_m2 / (marco ** 2))
         precio = a.get("precio_mxn") or a.get("precio_referencia_mxn")
         costo = round(float(precio) * piezas, 2) if precio else None
         return piezas, costo, marco, tr, alcance
@@ -332,10 +388,24 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
     # que ni el alcance ni el precio bastan para decir cuál "conviene": son
     # compromisos distintos y la decisión es del agricultor. Aquí se
     # calculan las dos cifras para cada uno y se enseñan todas.
+    def _turnos(piezas: int, q_pieza: float) -> tuple[int | None, int | None]:
+        """Cuántos aspersores caben abiertos a la vez, y en cuántos turnos.
+
+        Se cuenta por PIEZAS enteras: la bomba abre aspersores completos,
+        no fracciones. Antes era `ceil(caudal_total / caudal_bomba)`, que
+        puede dar más turnos que aspersores hay."""
+        if not caudal_bomba_m3h or caudal_bomba_m3h <= 0 or q_pieza <= 0:
+            return None, None
+        por_turno = max(1, math.floor(float(caudal_bomba_m3h) / q_pieza + 1e-9))
+        por_turno = min(por_turno, max(1, piezas))
+        return por_turno, max(1, math.ceil(piezas / por_turno))
+
     cumplen = []
     for a in aspersores:
         piezas, costo, marco, tr, alcance = _evaluar(a)
-        caudal = piezas * float(a.get("caudal_lph") or 0) / 1000.0
+        q_pieza = float(a.get("caudal_lph") or 0) / 1000.0
+        caudal = piezas * q_pieza
+        por_turno, sectores = _turnos(piezas, q_pieza)
         cumplen.append({
             **a,
             "piezas": piezas,
@@ -343,8 +413,8 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
             "traslape": tr,
             "costo_total_mxn": costo,
             "caudal_total_m3h": round(caudal, 3),
-            "sectores": (max(1, math.ceil(caudal / float(caudal_bomba_m3h)))
-                         if caudal_bomba_m3h and caudal_bomba_m3h > 0 else None),
+            "aspersores_por_turno": por_turno,
+            "sectores": sectores,
         })
     cumplen.sort(key=lambda x: (str(x.get("marca") or "").lower(),
                                str(x.get("modelo") or "").lower()))
@@ -361,7 +431,8 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
     # eso se dice en la leyenda en vez de esconderlo.
     marcos = [c["marco_m"] for c in cumplen]
     marco_m = estimacion.mediana(marcos) or 0.0
-    piezas = math.ceil(area_m2 / (marco_m ** 2)) if marco_m else 0
+    piezas = (((contar(marco_m) if contar else None) or math.ceil(area_m2 / (marco_m ** 2)))
+              if marco_m else 0)
 
     # ── Y hasta dónde llega ese "aproximadamente" ───────────────────────
     #
@@ -384,9 +455,15 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
 
     caudal_total_m3h = estimacion.mediana(
         [c["caudal_total_m3h"] for c in cumplen]) or 0.0
-    sectores = None
-    if caudal_bomba_m3h and caudal_bomba_m3h > 0:
-        sectores = max(1, math.ceil(caudal_total_m3h / float(caudal_bomba_m3h)))
+    # Los turnos del plano salen de los de cada aspersor que cumple, no de
+    # dividir caudales de una mediana: así nunca hay más turnos que piezas.
+    sectores_de = [c["sectores"] for c in cumplen if c.get("sectores")]
+    sectores = (min(max(1, math.ceil(estimacion.mediana(sectores_de))), max(1, piezas))
+                if sectores_de else None)
+    por_turno_de = [c["aspersores_por_turno"] for c in cumplen
+                    if c.get("aspersores_por_turno")]
+    aspersores_por_turno = (max(1, math.floor(estimacion.mediana(por_turno_de)))
+                            if por_turno_de else None)
 
     costos = [c["costo_total_mxn"] for c in cumplen
               if c["costo_total_mxn"] is not None]
@@ -410,6 +487,11 @@ def _por_aspersion(componentes: list[dict], area_ha: float,
         "caudal_total_m3h": round(caudal_total_m3h, 3),
         "caudal_bomba_m3h": caudal_bomba_m3h,
         "sectores": sectores,
+        "aspersores_por_turno": aspersores_por_turno,
+        # Los que piden más agua de la que da la bomba, apartados.
+        "no_caben": [{"marca": a.get("marca"), "modelo": a.get("modelo"),
+                      "caudal_lph": a.get("caudal_lph")} for a in no_caben],
+        "caudal_insuficiente": caudal_insuficiente,
     }
 
 
@@ -514,7 +596,8 @@ def distribucion_mixta(componentes: list[dict],
                        caudal_bomba_m3h: float | None = None,
                        caudal_cinta_lph_m: float = CAUDAL_CINTA_DEFECTO_LPH_M,
                        traslape: float = _d.TRASLAPE_DEFECTO,
-                       separaciones_por_metodo: dict[str, float] | None = None) -> dict | None:
+                       separaciones_por_metodo: dict[str, float] | None = None,
+                       contar_aspersores=None) -> dict | None:
     """Lo que hay que comprar cuando la parcela no se riega toda igual.
 
     Se cotiza CADA MÉTODO CONTRA SU PROPIA SUPERFICIE y se suma. Cotizar
@@ -550,7 +633,8 @@ def distribucion_mixta(componentes: list[dict],
             separacion_cintas_m=separaciones.get(clave, separacion_cintas_m),
             caudal_bomba_m3h=caudal_bomba_m3h,
             caudal_cinta_lph_m=caudal_cinta_lph_m,
-            metodo_riego=clave, traslape=traslape)
+            metodo_riego=clave, traslape=traslape,
+            contar_aspersores=contar_aspersores)
         if parte is not None:
             partes[clave] = parte
 

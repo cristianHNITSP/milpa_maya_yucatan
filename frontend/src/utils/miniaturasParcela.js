@@ -32,7 +32,7 @@
  * sobre la misma instancia, en el orden en que se pidieron.
  */
 
-import { get, set, createStore } from 'idb-keyval';
+import { get, set, keys, delMany, createStore } from 'idb-keyval';
 import { webglDisponible } from './webglDisponible';
 import { preferenciasMapa, doselEfectivo } from './preferenciasMapa';
 import { obtenerEstiloDosel } from './doselEstilo';
@@ -54,6 +54,21 @@ import { obtenerEstiloDosel } from './doselEstilo';
 // con las descargas de relieve — son cosas distintas que conviene poder
 // vaciar por separado.
 const miniaturaStore = createStore('simdes-miniaturas', 'por-firma');
+
+// Versión de CÓMO se dibuja la miniatura. Subirla cuando cambie lo que sale en
+// la foto sin que cambie la parcela: las guardadas en disco se tiran y se
+// vuelven a capturar.
+// 2: los árboles se aplastan bajo la malla con riego o celdas, y la captura
+// espera a que termine la animación (antes salían de pie encima del goteo).
+const VERSION_DIBUJO = 2;
+let limpiezaHecha = false;
+function limpiarVersionesViejas() {
+    if (limpiezaHecha) return;
+    limpiezaHecha = true;
+    keys(miniaturaStore)
+        .then((ks) => delMany(ks.filter((k) => !String(k).startsWith(`d${VERSION_DIBUJO}|`)), miniaturaStore))
+        .catch(() => {});
+}
 const cache = new Map();
 const enCurso = new Map();
 const cola = [];
@@ -84,6 +99,7 @@ export function firmaDeParcela(parcela) {
                    doselEfectivo(prefs) ? 'v' : '-',
                    obtenerEstiloDosel()].join(';');
     return [
+        `d${VERSION_DIBUJO}`,
         parcela?.id,
         JSON.stringify(parcela?.vertices ?? null),
         celdas,
@@ -124,6 +140,7 @@ export function miniaturaDe(parcela) {
     // y esperando por algo que este navegador no puede hacer.
     if (!webglDisponible()) return Promise.resolve(null);
 
+    limpiarVersionesViejas();
     const firma = firmaDeParcela(parcela);
     if (cache.has(firma)) return Promise.resolve(cache.get(firma));
     if (enCurso.has(firma)) return enCurso.get(firma);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { avisoOk, avisoError, AVISO_DESCARTABLE } from '../utils/avisos';
+import { presentarAviso, avisoOk, avisoError, AVISO_DESCARTABLE } from '../utils/avisos';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
 import {
@@ -23,7 +23,6 @@ import {
     IonTitle,
     IonContent,
     useIonAlert,
-    useIonToast,
     useIonActionSheet,
 } from '@ionic/react';
 import {
@@ -174,7 +173,7 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
     // visible y otro no, justo cuando se cuelan las erratas que este juego
     // de campos existe para atrapar.
     const [verPassword, setVerPassword] = useState(false);
-    const [presentToast] = useIonToast();
+    const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
 
     const errores = {
         actual: requerido(form.actual, 'La contraseña actual'),
@@ -329,7 +328,7 @@ const ProfilePage = () => {
     const { esInvitado, perfil, actualizarPerfil } = useAuth();
     const { isMobile } = useBreakpoint();
     const [presentAlert] = useIonAlert();
-    const [presentToast] = useIonToast();
+    const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
     const [presentActionSheet] = useIonActionSheet();
     const confirmLogout = useLogoutConfirm();
 

@@ -25,6 +25,8 @@ import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
 import { useAvisosReportes } from '../hooks/useAvisosReportes';
 import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
+import { useAvisosDescargas } from '../hooks/useAvisosDescargas';
+import { useAvisosBusquedas } from '../hooks/useAvisosBusquedas';
 import NotificacionesModal from './NotificacionesModal';
 
 /**
@@ -65,7 +67,14 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
     // que aún no se han visto. Un reporte ya leído sigue en el panel para poder
     // volver a descargarlo, pero deja de contar — si no, el número no baja
     // nunca y la campana pasa a ser decorativa.
-    const pendientes = pasosPendientes.length + reportesSinLeer + proyectosSinVer;
+    // Y las descargas sin conexión que el servidor ya actualizó.
+    const { pendientes: descargasViejas } = useAvisosDescargas();
+    // Las búsquedas del bot también cuentan en la campana: una que sigue
+    // corriendo es justo lo que el usuario quiere poder consultar tras
+    // cambiar de sección, y sin número nadie abre el panel a comprobar.
+    const { pendientes: busquedasPendientes } = useAvisosBusquedas();
+    const pendientes = pasosPendientes.length + reportesSinLeer + proyectosSinVer
+        + descargasViejas + busquedasPendientes;
 
     const openOptions = () => present({
         header: 'Opciones',

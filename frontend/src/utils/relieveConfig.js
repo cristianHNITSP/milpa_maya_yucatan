@@ -9,8 +9,9 @@ const API_BASE = ENTORNO.API_BASE;
 
 export const RELIEVE_BASE = `${API_BASE}/api/relieve`;
 
-// PMTiles maestro: todo Yucatán, 15m, streaming online (el cliente solo pide
-// por HTTP Range los tiles del viewport actual, nunca los 73MB completos).
+// PMTiles maestro del relieve: todo Yucatán, 15 m. Solo para el sombreado
+// (hillshade), en línea: el cliente pide por HTTP Range los tiles del
+// viewport, nunca los 73 MB completos.
 export const relieveEstadoUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_15m.pmtiles`;
 
 // Altura de dosel (0m = sin copa: terreno abierto/milpa/agua), NO elevación
@@ -41,6 +42,9 @@ export const callesUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_calles.pmti
 // backend/scripts/osm_calles.py::construir_puentes3d.
 export const puentes3dUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_puentes3d.pmtiles`;
 export const aguaUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_agua.pmtiles`;
+// Negocios del DENUE (INEGI) en teselas vectoriales — ver
+// backend/scripts/denue_pmtiles.py. Visibles en las tres bases.
+export const negociosUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_negocios.pmtiles`;
 // Humedales (manglar/ciénaga) de ESA WorldCover. Fuente aparte de `agua`
 // porque no viene de OSM — ver backend/scripts/humedal_worldcover.py.
 export const humedalUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_humedal.pmtiles`;
@@ -52,14 +56,6 @@ export const humedalUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_humedal.pm
 export const oceanoUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_oceano.pmtiles`;
 export const rotulosUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_rotulos.pmtiles`;
 
-// Límites municipales para el MAPA (línea, no relleno) — el Marco
-// Geoestadístico 2020 de INEGI, el mismo polígono que ya vive en
-// `gis.municipio.geom` (backend/scripts/cargar_limites_municipales.py) y
-// que este archivo empaqueta aparte para teselas vectoriales
-// (backend/scripts/generar_limites_pmtiles.py). Nombre distinto de
-// `relieveMunicipioUrl` a propósito: esa es el recorte de RELIEVE por
-// municipio para el modo offline (un .pmtiles por CVEGEO); esto es UN
-// archivo con los 106 límites, para dibujar sobre el mapa.
 export const poiUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_poi.pmtiles`;
 
 // Zonas arqueológicas, ruinas y monumentos (OSM: historic=*, con nombre) —
@@ -70,23 +66,18 @@ export const historicosUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_histori
 // (Overture Maps) — ver backend/scripts/infraestructura_overture.py.
 export const infraestructuraUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_infraestructura.pmtiles`;
 
-// Manifiesto de recortes por municipio: [{clave, nombre, size_bytes, archivo}]
-// — lo que se puede descargar completo para el modo sin conexión.
-export const relieveManifestUrl = () => `${RELIEVE_BASE}/municipios/manifest.json`;
-
-export const relieveMunicipioUrl = (claveMunicipio) => `${RELIEVE_BASE}/municipios/${claveMunicipio}.pmtiles`;
-
+// Límites municipales para el MAPA (línea, no relleno) — el Marco
+// Geoestadístico 2020 de INEGI, el mismo polígono que ya vive en
+// `gis.municipio.geom` (backend/scripts/cargar_limites_municipales.py) y
+// que este archivo empaqueta aparte para teselas vectoriales
+// (backend/scripts/generar_limites_pmtiles.py): UN archivo con los 106
+// límites, para dibujar sobre el mapa.
 export const limitesMunicipalesUrl = (clave = '31') => `${RELIEVE_BASE}/${clave}_municipios.pmtiles`;
 
-// ── Descargas offline, generalizadas a cualquier capa ───────────────────────
-// (ver utils/relieveOffline.js). "relieve" es la única que ya estaba en
-// producción con este patrón — se le respeta su URL plana de siempre
-// (`relieveManifestUrl`/`relieveMunicipioUrl`, arriba); el resto usa la
-// subcarpeta por capa que genera
-// backend/scripts/generar_relieve_offline.py --capa <capa> y sirve
-// backend/app/relieve/routes.py (`/municipios/<capa>/...`).
+// ── Descargas sin conexión: el archivo estatal de cada capa ─────────────────
+// (ver utils/relieveOffline.js). El relieve ya no se descarga: solo alimenta
+// el sombreado, que se pide en línea (utils/relieveHybrid.js).
 export const URL_ESTATAL_POR_CAPA = {
-    relieve: relieveEstadoUrl,
     dosel: doselUrl,
     // Uso de suelo (WorldCover): viaja con el dosel en el paquete de
     // vegetación — el motor de árboles lo lee para saber dónde hay manglar,
@@ -95,6 +86,7 @@ export const URL_ESTATAL_POR_CAPA = {
     edificios: edificiosUrl,
     calles: callesUrl,
     puentes3d: puentes3dUrl,
+    negocios: negociosUrl,
     agua: aguaUrl,
     humedal: humedalUrl,
     oceano: oceanoUrl,
@@ -103,11 +95,3 @@ export const URL_ESTATAL_POR_CAPA = {
     historicos: historicosUrl,
     infraestructura: infraestructuraUrl,
 };
-
-export const municipioManifestUrl = (capa) => (
-    capa === 'relieve' ? relieveManifestUrl() : `${RELIEVE_BASE}/municipios/${capa}/manifest.json`
-);
-
-export const municipioCapaUrl = (capa, clave) => (
-    capa === 'relieve' ? relieveMunicipioUrl(clave) : `${RELIEVE_BASE}/municipios/${capa}/${clave}.pmtiles`
-);

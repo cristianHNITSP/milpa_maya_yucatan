@@ -18,46 +18,52 @@
 // necesitan `map.queryTerrainElevation`, atado a la instancia de MapLibre,
 // que no se puede mandar a un worker.
 //
-// Este worker atiende DOS tipos de mensaje (ver `self.onmessage` al final):
+// Tipos de mensaje (ver `self.onmessage` al final):
 //
-//   · `tipo: 'dosel'` — fetch+decode+procesado de UNA tesela de dosel
-//     (`superficieDosel`, doselSuperficie.js), para quien sea que la pida:
-//     árboles, pero TAMBIÉN utils/relieveVegetacion.js y utils/dosel.js
-//     desde el hilo principal (vía superficieDoselCompartida, ver
-//     utils/arbolesWorkerPool.js). El pool enruta SIEMPRE la misma tesela al
-//     MISMO worker del pool — así su caché local de verdad sirve de caché
-//     COMPARTIDA entre los tres consumidores, en vez de que cada uno pida su
-//     propia copia por red.
-//   · `tipo: 'candidatos'` — el bucle de candidatos de árboles en sí, que ya
-//     NO pide la tesela de dosel por su cuenta: la recibe en el mensaje
-//     (`sup`), porque quien orquesta (arbolesDatos.js, hilo principal) ya la
-//     pidió por la vía de arriba antes de repartir el trabajo de CPU.
-//
-// Caché de dosel COMPARTIDA de verdad, no solo "distribuida": ver
-// utils/arbolesWorkerPool.js::superficieDoselCompartida. Ese costo extra
-// ("misma tesela procesada dos veces, una por hilo") que este comentario
-// documentaba ANTES quedó confirmado en vivo con logs reales — etiquetando
-// el log de doselSuperficie.js por hilo (`[main]`/`[worker]`) se vio la
-// MISMA clave de tesela (ej. "14/4127,7252") procesada una vez en el hilo
-// principal (utils/relieveVegetacion.js/dosel.js, terreno+color) y OTRA VEZ
-// aquí, con el pmtiles de la segunda pasada 3-5x más lento — contención real
-// contra el mismo backend, no coincidencia. Por eso `superficieDosel` ya NO
-// se llama desde este worker: el hilo principal la pide una sola vez, con
-// enrutado ESTABLE por tesela (mismo z/x/y siempre al mismo worker del
-// pool), y aquí solo se RECIBE el resultado ya resuelto — ver
-// `construirCandidatos(z, x, y, cupo, sup)` más abajo.
-import { superficieDosel, usarDoselLocal, alturasDoselCrudas } from '../utils/doselSuperficie';
+//   · `tipo: 'candidatos'` — los árboles de un chunk: dosel crudo, uso de
+//     suelo, muestreo y máscara de suelo construido, todo leído aquí.
+//   · `tipo: 'tinteDosel'` / `'tinteUsoSuelo'` — las teselas ya PINTADAS de
+//     las capas ráster de vegetación (utils/dosel.js, utils/usoSuelo.js), como
+//     ImageBitmap transferido. El pool manda el dosel de una tesela SIEMPRE al
+//     mismo worker, así su caché de `superficieDosel` se reusa entre tintes.
+//     `tipo: 'cancelar'` descarta un tinte que MapLibre ya no quiere.
+//   · `tipo: 'terrarium'` — tesela de relieve de respaldo convertida a la
+//     codificación mapbox, como píxeles (utils/relieveHybrid.js).
+import { superficieDosel, usarDoselLocal, alturasDoselCrudas, memoriaDosel } from '../utils/doselSuperficie';
 import { muestrearChunk } from '../utils/arbolesMuestreo';
-import { clasesUsoSuelo, usarUsoSueloLocal, esClaveUsoSuelo } from '../utils/usoSueloClases';
+import { clasesUsoSuelo, usarUsoSueloLocal, esClaveUsoSuelo, memoriaUsoSuelo } from '../utils/usoSueloClases';
+import { tintarDosel, tintarUsoSuelo, terrariumAMapbox } from '../utils/tintesRaster';
+import { pixelesDeImagen, bitmapDePixeles } from '../utils/pixelesImagen';
+import { filtrarConstruido, usarVectorLocal, esClaveVectorMascara, memoriaMascara } from '../utils/mascaraTeselas';
+import { configurarPerf, observarRed, perfEvento, exportarAcumulado } from '../utils/perfLog';
 
 // ── La instrumentación, apagada salvo que se pida ───────────────────────────
 // Un worker no ve `localStorage`, así que no puede leer la bandera por su
 // cuenta como hace utils/perfLog.js en el hilo principal: se la manda el pool
 // en un mensaje al crearlo (utils/arbolesWorkerPool.js).
-let PERF_ACTIVO = false;
+//   · nivel 2: además, una traza por chunk en la consola del worker.
+//   · nivel ≥ 1: lo que este worker lee (red, disco), cuánto tarda cada
+//     trabajo y cuánto retienen sus cachés viaja al hilo principal cada 5 s
+//     (`perfResumen`), que lo imprime en su resumen como `w·…`.
+let PERF_DETALLE = false;
 const perf = (...partes) => {
-    if (PERF_ACTIVO) console.log(...partes);
+    if (PERF_DETALLE) console.log(...partes);
 };
+let latidoPerf = 0;
+function activarPerf(nivel) {
+    configurarPerf(nivel);
+    PERF_DETALLE = nivel >= 2;
+    clearInterval(latidoPerf);
+    if (nivel < 1) return;
+    observarRed();
+    latidoPerf = setInterval(() => {
+        self.postMessage({
+            tipo: 'perfResumen',
+            datos: exportarAcumulado(),
+            memoria: `${memoriaDosel()}, ${memoriaUsoSuelo()}, ${memoriaMascara()}`,
+        });
+    }, 5000);
+}
 
 
 // ── La foto de satélite ya no se descarga ───────────────────────────────
@@ -73,8 +79,9 @@ const perf = (...partes) => {
 // mide 0 m — y `ALTURA_MINIMA` ya los descarta. `verdor` sobre RGB, en cambio,
 // lo engañan las sombras, los techos verdosos y el asfalto mojado.
 //
-// Y lo construido lo cubre la máscara urbana (utils/mascaraUrbana.js), que es
-// vectorial y exacta, no una corazonada sobre el color de un píxel.
+// Y lo construido lo cubre la máscara de calles, edificios y puentes
+// (utils/mascaraTeselas.js), que es vectorial y exacta, no una corazonada
+// sobre el color de un píxel.
 //
 // El coste que se quita es la mitad de la red por chunk: esas teselas de Esri
 // solo se ven cuando el usuario elige vista satélite, así que en cualquier
@@ -101,37 +108,98 @@ async function construirCandidatos(z, x, y, cupo, cupoBaja, supDado) {
     // Todo el muestreo vive en utils/arbolesMuestreo.js, puro y probado
     // directamente (__pruebas__/muestreo_selva.check.mjs). Aquí solo se mide.
     //
-    // La máscara de calles y edificios ya no entra: se aplica al EMITIR en el
-    // hilo principal (ver `sobreConstruido` en utils/arbolesDatos.js), para
-    // que el resultado cacheado no dependa de qué teselas vectoriales habían
-    // llegado.
+    // La máscara de calles, edificios y puentes sale de los PMTiles (no de lo
+    // que MapLibre tenga cargado), así que es determinista y entra en el
+    // resultado cacheado. Ver utils/mascaraTeselas.js.
     const t0 = performance.now();
     // Clase de uso de suelo por píxel (manglar, ciénaga, matorral, pastizal,
     // cultivo…): decide la especie y dónde hay vegetación baja. Si falla o no
     // hay cobertura, el chunk sale como selva, igual que antes.
     // Dosel crudo leído AQUÍ, en el worker que muestrea (ver
     // `alturasDoselCrudas`); `supDado` queda para las pruebas que inyectan uno.
+    // Cada lectura con su propio reloj: van en paralelo, y `ms datos` solo no
+    // decía cuál de las dos esperaba.
+    let msDosel = 0;
+    let msUsoSuelo = 0;
     const [sup, clases] = await Promise.all([
-        supDado ? Promise.resolve(supDado) : alturasDoselCrudas(z, x, y, 128),
-        clasesUsoSuelo(z, x, y).catch(() => null),
+        (supDado ? Promise.resolve(supDado) : alturasDoselCrudas(z, x, y, 128))
+            .finally(() => { msDosel = performance.now() - t0; }),
+        clasesUsoSuelo(z, x, y).catch(() => null)
+            .finally(() => { msUsoSuelo = performance.now() - t0; }),
     ]);
     const tClases = performance.now();
     // Sin dosel = fuera de cobertura: chunk vacío, y es definitivo.
-    if (!sup) return [];
-    const elegidos = muestrearChunk({ z, x, y, cupo, cupoBaja, sup, clases });
-    perf(`[perf][chunk][worker] ${z}/${x},${y} elegidos=${elegidos.length} cupo=${cupo}`
-        + ` dosel+usoSuelo=${(tClases - t0).toFixed(1)}ms muestreo=${(performance.now() - tClases).toFixed(1)}ms`);
-    return elegidos;
+    if (!sup) return { elegidos: [], quitados: 0, provisional: false };
+    const muestra = muestrearChunk({ z, x, y, cupo, cupoBaja, sup, clases });
+    const tMuestreo = performance.now();
+    const r = await filtrarConstruido(muestra, z, x, y);
+    const tFin = performance.now();
+    perfEvento('candidatos', tFin - t0, {
+        'ms datos': Math.round(tClases - t0),
+        'ms dosel': Math.round(msDosel),
+        'ms usosuelo': Math.round(msUsoSuelo),
+        'ms muestreo': Math.round(tMuestreo - tClases),
+        'ms máscara': Math.round(tFin - tMuestreo),
+        'quitados por construido': r.quitados,
+        provisionales: r.provisional,
+    });
+    perf(`[perf][chunk][worker] ${z}/${x},${y} elegidos=${r.elegidos.length} cupo=${cupo} construido=${r.quitados}`
+        + ` dosel+usoSuelo=${(tClases - t0).toFixed(1)}ms muestreo=${(tMuestreo - tClases).toFixed(1)}ms`
+        + ` máscara=${(performance.now() - tMuestreo).toFixed(1)}ms${r.provisional ? ' (sin máscara: provisional)' : ''}`);
+    return r;
+}
+
+// Peticiones que MapLibre ya canceló (teselas que la cámara dejó atrás). Se
+// comprueba tras cada espera: pintar algo que nadie va a usar es justo el
+// trabajo que ahogaba al alejar.
+// Solo se anotan las que siguen en curso: una cancelación que llega tarde no
+// deja basura en el Set.
+const cancelados = new Set();
+const enCurso = new Set();
+
+async function tinteDosel(id, z, x, y, estilo) {
+    const sup = await superficieDosel(z, x, y);
+    if (!sup || cancelados.has(id)) return {};
+    return { bitmap: await bitmapDePixeles(tintarDosel(sup, estilo, z, y), sup.ancho, sup.alto) };
+}
+
+async function tinteUsoSuelo(id, png) {
+    const img = await pixelesDeImagen(png);
+    if (cancelados.has(id)) return {};
+    const tenidos = tintarUsoSuelo(img.data);
+    return { bitmap: await bitmapDePixeles(img.data, img.width, img.height), tenidos, pxTotal: img.width * img.height };
+}
+
+// Terrarium → píxeles mapbox. Un reintento ante 5xx (el proveedor da 502 de
+// vez en cuando); un 404 es que la tesela no existe: `{}`.
+async function terrarium(url) {
+    let res = await fetch(url);
+    if (!res.ok && res.status >= 500) {
+        await new Promise((r) => { setTimeout(r, 400); });
+        res = await fetch(url);
+    }
+    if (!res.ok) {
+        if (res.status >= 500) throw new Error(`Terrarium ${res.status}`);
+        return {};
+    }
+    const img = await pixelesDeImagen(await res.arrayBuffer());
+    terrariumAMapbox(img.data);
+    return { pixeles: img.data.buffer, ancho: img.width, alto: img.height };
 }
 
 self.onmessage = async (e) => {
     const { id, tipo, z, x, y } = e.data;
     // Sin `id`: no es una petición de trabajo, es la configuración que manda
     // el pool al crear el worker. No se responde nada.
-    if (tipo === 'perf') { PERF_ACTIVO = Boolean(e.data.activo); return; }
+    if (tipo === 'perf') { activarPerf(e.data.nivel); return; }
+    if (tipo === 'cancelar') {
+        if (enCurso.has(e.data.idCancelado)) cancelados.add(e.data.idCancelado);
+        return;
+    }
     // Un dosel descargado para offline (ver `usarDoselLocal`).
     if (tipo === 'doselLocal') {
         if (esClaveUsoSuelo(e.data.clave)) usarUsoSueloLocal(e.data.clave, e.data.archivo);
+        else if (esClaveVectorMascara(e.data.clave)) usarVectorLocal(e.data.clave, e.data.archivo);
         else usarDoselLocal(e.data.clave, e.data.archivo);
         return;
     }
@@ -141,20 +209,33 @@ self.onmessage = async (e) => {
     // el pool saturado la espera es casi todo. Separarlos es lo único que
     // distingue "el worker es lento" de "hay demasiada cola".
     const tW0 = performance.now();
+    enCurso.add(id);
+    let cancelada = false;
     try {
-        if (tipo === 'dosel') {
-            // Este worker ES el dueño estable de esta tesela (ver
-            // utils/arbolesWorkerPool.js::indiceWorkerParaTile) — puede venir
-            // del hilo principal (relieveVegetacion.js/dosel.js) o de
-            // arbolesDatos.js pidiendo para árboles; da igual, la caché de
-            // `superficieDosel` de ESTE worker sirve a los tres por igual.
-            const sup = await superficieDosel(z, x, y, e.data.tamSalida);
-            self.postMessage({ id, ok: true, sup, msWorker: performance.now() - tW0 });
+        if (tipo === 'terrarium') {
+            const r = await terrarium(e.data.url);
+            self.postMessage({ id, ok: true, ...r }, r.pixeles ? [r.pixeles] : []);
+        } else if (tipo === 'tinteDosel' || tipo === 'tinteUsoSuelo') {
+            const r = tipo === 'tinteDosel'
+                ? await tinteDosel(id, z, x, y, e.data.estilo)
+                : await tinteUsoSuelo(id, e.data.png);
+            if (cancelados.delete(id)) { r.bitmap?.close(); cancelada = true; return; }
+            self.postMessage({ id, ok: true, ...r }, r.bitmap ? [r.bitmap] : []);
         } else {
-            const elegidos = await construirCandidatos(z, x, y, e.data.cupo, e.data.cupoBaja, e.data.sup);
-            self.postMessage({ id, ok: true, elegidos, msWorker: performance.now() - tW0 });
+            const r = await construirCandidatos(z, x, y, e.data.cupo, e.data.cupoBaja, e.data.sup);
+            self.postMessage({ id, ok: true, ...r, msWorker: performance.now() - tW0 });
         }
     } catch (err) {
+        if (cancelados.delete(id)) { cancelada = true; return; }
+        perfEvento('fallos', null, { [tipo ?? 'candidatos']: true });
         self.postMessage({ id, ok: false, error: err?.message ?? String(err) });
+    } finally {
+        // Trabajo de ESTE worker por tipo (sin la espera en cola, que el
+        // hilo principal mide en `pool·…`). `candidatos` ya va con sus fases.
+        if (tipo && tipo !== 'candidatos') {
+            perfEvento(tipo, performance.now() - tW0, cancelada ? { canceladas: true } : null);
+        }
+        enCurso.delete(id);
+        cancelados.delete(id);
     }
 };

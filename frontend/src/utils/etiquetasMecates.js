@@ -1,7 +1,7 @@
 import {
     celdasMecate, microceldasBorde, hojasVisibles,
 } from './rejillaMecates';
-import { colorDeCultivoId, COLOR_SIN_USAR } from './cultivos';
+import { colorDeCultivoId } from './cultivos';
 import { obtenerCatalogos } from './catalogos';
 
 /**
@@ -11,9 +11,7 @@ import { obtenerCatalogos } from './catalogos';
  * el reparto, los overrides y el catálogo— y pedirlos otra vez por cada
  * tarjeta sería una consulta por miniatura.
  *
- * Los mecates SIN USAR también llevan el suyo, y ese es el punto: sin
- * marca, un mecate en barbecho se ve como un hueco y no como una decisión.
- * El rojo del rótulo es el mismo `COLOR_SIN_USAR` que pinta su relleno.
+ * Los mecates SIN USAR no llevan insignia (ver abajo).
  */
 export function etiquetasDeMecates(parcela, vertices) {
     if (!Array.isArray(vertices) || vertices.length < 3) return null;
@@ -54,17 +52,14 @@ export function etiquetasDeMecates(parcela, vertices) {
             esquinas.reduce((a, e) => a + e[1], 0) / esquinas.length,
         ];
 
-        let color;
-        let metodo = null;
+        // Un mecate SIN USAR ya no lleva insignia. Tenía una "⊖" para leerse
+        // como decisión y no como hueco, pero en una parcela grande eran
+        // cientos: tapaban el mapa y se dibujaban encima del equipo. Ahora
+        // se distingue porque no lleva color ni surcos, solo la división.
         const sinUsar = cultivoId == null;
-        if (sinUsar) {
-            // El mecate que se decidió NO sembrar. Con marca, porque sin
-            // ella se lee como un hueco y no como una decisión.
-            color = COLOR_SIN_USAR;
-        } else {
-            color = colorDeCultivoId(cultivoId);
-            metodo = claveMetodoDe(cultivoId);
-        }
+        if (sinUsar) continue;
+        const color = colorDeCultivoId(cultivoId);
+        const metodo = claveMetodoDe(cultivoId);
 
         features.push({
             type: 'Feature',

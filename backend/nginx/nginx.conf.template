@@ -122,8 +122,15 @@ http {
         # NOTA: Flask (Talisman) ya inyecta CSP, HSTS, X-Frame-Options, etc.
         # Aquí solo ponemos los que Talisman no cubre por defecto.
 
-        # Permissions Policy — deshabilita APIs del navegador no usadas
-        add_header Permissions-Policy "geolocation=(), camera=(), microphone=()" always;
+        # Permissions Policy — deshabilita las APIs del navegador que la app no
+        # usa. La GEOLOCALIZACIÓN sí la usa (botón "mi ubicación",
+        # utils/permisoUbicacion.js): `(self)`, no `()`, que la bloquearía.
+        #
+        # Y va repetida en `location /`: nginx descarta los `add_header` del
+        # `server` en cuanto un location pone uno propio (ese pone `Server`),
+        # así que aquí arriba nunca llegaba a la página HTML — comprobado con
+        # nginx:1.27-alpine, la respuesta de `/` salía sin la cabecera.
+        add_header Permissions-Policy "geolocation=(self), camera=(), microphone=()" always;
 
 
         # ── La app (SPA de React) ──────────────────────────────────────────────
@@ -157,6 +164,8 @@ http {
             proxy_hide_header  Server;
             proxy_hide_header  X-Powered-By;
             add_header         Server "SIMDES-Gate" always;
+            # La del `server` no se hereda aquí (ver arriba): es la página HTML.
+            add_header         Permissions-Policy "geolocation=(self), camera=(), microphone=()" always;
 
             proxy_connect_timeout 10s;
             proxy_read_timeout    30s;
@@ -257,11 +266,11 @@ http {
         # ── Relieve (DEM) — PMTiles estático, servido directo por Nginx ───────
         # FCAPS-P Desempeño: el cliente (MapLibre, vía pmtiles-js) hace HTTP
         # Range requests para pedir solo los bytes del tile que necesita —
-        # nunca descarga el .pmtiles completo (73MB el estatal, ~1-3MB cada
-        # recorte por municipio para el modo offline). `sendfile on` (arriba)
-        # ya hace que Nginx atienda Range nativamente; no hace falta proxy a
-        # Flask ni lógica de tiles en el backend. Generado por
-        # backend/scripts/inegi_cem.py + generar_relieve_offline.py.
+        # salvo que el usuario lo descargue para usarlo sin conexión.
+        # `sendfile on` (arriba) ya hace que Nginx atienda Range nativamente;
+        # no hace falta proxy a Flask ni lógica de tiles en el backend.
+        # Generados por los scripts de backend/scripts/ (inegi_cem.py,
+        # dosel_canopy.py, osm_calles.py, denue_pmtiles.py, ...).
         location /api/relieve/ {
             alias /var/www/relieve/;
 
@@ -273,17 +282,13 @@ http {
             add_header Access-Control-Allow-Origin  "*" always;
             add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
             add_header Access-Control-Allow-Headers "Range" always;
-            add_header Access-Control-Expose-Headers "Content-Length, Content-Range, Accept-Ranges" always;
+            add_header Access-Control-Expose-Headers "Content-Length, Content-Range, Accept-Ranges, ETag, Last-Modified" always;
             if ($request_method = OPTIONS) {
                 add_header Content-Length 0;
                 add_header Content-Type text/plain;
                 return 204;
             }
 
-            # manifest.json se regenera cada vez que se procesa un municipio
-            # nuevo — revalidar en vez de cachear ciego. Los .pmtiles
-            # (elevación real, no cambia) sí se cachean agresivo.
-            #
             # ── OJO: `alias` en un location REGEX necesita la captura ────
             #
             # Esto estaba escrito con `alias /var/www/relieve/;` a secas, y
@@ -300,13 +305,24 @@ http {
             # era correcto y la solución que eligió es la que rompía. La
             # forma buena es la de la documentación de Nginx: capturar el
             # nombre del archivo y ponerlo EN el alias.
-            location ~ ^/api/relieve/(?<archivo_relieve>.+\.json)$ {
-                alias /var/www/relieve/$archivo_relieve;
-                add_header Cache-Control "public, max-age=300, must-revalidate" always;
-            }
+            # ── OJO: `add_header` NO se hereda si el location hijo pone uno ──
+            #
+            # Nginx descarta TODOS los `add_header` del padre en cuanto el hijo
+            # declara alguno. Estos dos ponen Cache-Control, así que perdían
+            # las cabeceras CORS de arriba justo en los archivos que el cliente
+            # descarga: sin Allow-Origin ni Expose-Headers, la app de Capacitor
+            # no podía leer Content-Range ni ETag. Se repiten aquí.
+            #
+            # Y los .pmtiles ya NO son inmutables (se regeneran puentes, dosel,
+            # calles): una semana de caché ciega dejaba el mapa con el archivo
+            # viejo. Una hora y revalidación con ETag (304 sin cuerpo).
             location ~ ^/api/relieve/(?<archivo_pmtiles>.+\.pmtiles)$ {
                 alias /var/www/relieve/$archivo_pmtiles;
-                add_header Cache-Control "public, max-age=604800" always;
+                add_header Access-Control-Allow-Origin  "*" always;
+                add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+                add_header Access-Control-Allow-Headers "Range" always;
+                add_header Access-Control-Expose-Headers "Content-Length, Content-Range, Accept-Ranges, ETag, Last-Modified" always;
+                add_header Cache-Control "public, max-age=3600, must-revalidate" always;
             }
         }
 

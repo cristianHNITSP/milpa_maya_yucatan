@@ -220,8 +220,49 @@ def _puntos_de_aspersor(superficie, marco_m: float, lat: float,
     return puntos
 
 
+def contador_de_aspersores(parcela, reparto, zona_numero: int | None = None,
+                           sin_tuberia: set[str] | None = None):
+    """Una función `marco_m -> cuántos aspersores hacen falta` sobre los
+    mecates por aspersión, con la MISMA colocación que dibuja el trazado.
+
+    El presupuesto contaba `superficie / marco²`, que supone un terreno
+    continuo. Con los mecates repartidos en bloques sueltos no alcanza: cada
+    bloque necesita cubrirse entero, y tres mecates de 20×20 separados con
+    un marco de 13 m piden cuatro aspersores cada uno, doce en total, donde
+    la división decía ocho. El mapa dibujaba doce y el presupuesto compraba
+    ocho. `None` si no hay geometría con qué contar (simulación suelta).
+    """
+    from sqlalchemy import text
+
+    ids = {c.cultivo_id for c in (reparto or []) if c.metodo_riego_clave == "aspersion"}
+    if parcela is None or not ids:
+        return None
+    superficies = [g for cid, g in _union_por_cultivo(parcela.id, zona_numero, sin_tuberia).items()
+                   if cid in ids]
+    fila = db.session.execute(text(
+        "SELECT ST_Y(centroide::geometry) FROM parcelas.parcela WHERE id = :i"),
+        {"i": parcela.id}).first()
+    lat = float(fila[0]) if fila and fila[0] is not None else None
+    if not superficies or lat is None:
+        return None
+    angulo = float((parcela.rejilla_meta or {}).get("angulo") or 0.0)
+    memo: dict = {}
+
+    def contar(marco_m: float) -> int | None:
+        if not marco_m or marco_m <= 0:
+            return None
+        clave = round(float(marco_m), 3)
+        if clave not in memo:
+            memo[clave] = sum(len(_puntos_de_aspersor(g, float(marco_m), lat, angulo))
+                              for g in superficies)
+        return memo[clave] or None
+
+    return contar
+
+
 def _repartir_en_sectores(piezas: list, caudal_pieza_m3h: float,
-                          caudal_bomba_m3h: float | None) -> list[int]:
+                          caudal_bomba_m3h: float | None,
+                          por_sector: int | None = None) -> list[int]:
     """A qué sector le toca cada emisor.
 
     La bomba no puede alimentar todos a la vez, así que se riega por
@@ -230,6 +271,11 @@ def _repartir_en_sectores(piezas: list, caudal_pieza_m3h: float,
     vez de salpicado: nadie va a abrir seis llaves repartidas por el
     terreno.
     """
+    if por_sector:
+        # Lo que ya decidió la distribución (`aspersores_por_turno`): el
+        # dibujo no puede contar turnos distintos de los del presupuesto.
+        por_sector = max(1, int(por_sector))
+        return [i // por_sector + 1 for i in range(len(piezas))]
     if not caudal_bomba_m3h or caudal_bomba_m3h <= 0 or caudal_pieza_m3h <= 0:
         return [1] * len(piezas)
     por_sector = max(1, int(caudal_bomba_m3h // caudal_pieza_m3h))
@@ -296,6 +342,10 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
         distribucion.get("metodo") or metodo_clave: distribucion}
 
     caudal_por_pieza: dict = {}
+    por_turno: dict = {}
+    # La geometría REAL con la que se colocó cada tipo de pieza, para que
+    # viaje pegada al rasgo y el mapa no tenga que inventarse un tamaño.
+    medida_de_tipo: dict = {}
     for cultivo_id, superficie in superficies.items():
         clave = metodos.get(cultivo_id) or metodo_clave
         parte = partes.get(clave) or {}
@@ -305,6 +355,23 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
                 or separacion_parcela_m
             if not sep:
                 continue
+            # La MEDIDA con la que se colocó, guardada para que viaje con la
+            # pieza. La separación de GOTEROS no está en `parte` cuando esto
+            # corre —`por_zona._detallar_goteo` la anota DESPUÉS del
+            # cálculo—, así que se resuelve aquí con la misma regla que el
+            # resto del sistema (`separacion_con_origen`: lo que el
+            # agricultor puso, o su preset, o nada). Reportado: "cuántos
+            # goteros debe haber y a qué separación, tráelo del backend".
+            from app.calculos.desde_parcela import separacion_con_origen, EJE_GOTEROS
+            sep_goteros, origen_goteros = (separacion_con_origen(parcela, EJE_GOTEROS)
+                                           if parcela is not None else (None, "sin_dato"))
+            ancho_mojado = getattr(parcela, "ancho_mojado_m", None)
+            medida_de_tipo["cinta"] = {
+                "separacion_cintas_m": round(float(sep), 3),
+                "separacion_goteros_m": round(float(sep_goteros), 3) if sep_goteros else None,
+                "origen_separacion_goteros": origen_goteros,
+                "ancho_mojado_m": round(float(ancho_mojado), 3) if ancho_mojado else None,
+            }
             for linea in _lineas_de_cinta(superficie, float(sep), lat, angulo):
                 piezas.append((cultivo_id, linea, "cinta"))
             # Cada cinta entrega su caudal por metro; el sector se corta por
@@ -315,13 +382,55 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
             marco = float(parte.get("marco_m") or 0)
             if marco <= 0:
                 continue
+            # ── Lo que el aspersor MOJA de verdad ───────────────────────
+            #
+            # El mapa dibujaba un disco de tamaño inventado (4 m fijos), así
+            # que no decía nada sobre el riego real: "no veo que rieguen la
+            # distancia real", reportado.
+            #
+            # Hasta dónde llega el chorro lo dice el PRODUCTO: `alcance_m`
+            # de la ficha del aspersor (catalogo.tuberia), y de él salió el
+            # marco (tuberia.py::_evaluar). Se manda la mediana de los que
+            # cumplen —el mismo criterio con el que se toma su caudal— y no
+            # una cuenta a partir del marco: reportado, "ya deben enviar a
+            # cuántos metros llega su chorro, no hay que inventar nada".
+            # Sin ficha (un trazado viejo, un aspersor sin dato), el respaldo
+            # es la mitad de la diagonal del marco: lo que cubre las
+            # esquinas sin dejar seco.
+            from app.calculos import estimacion as _est
+            alcances = [float(a["alcance_m"]) for a in (parte.get("cumplen") or [])
+                        if a.get("alcance_m")]
+            alcance = _est.mediana(alcances) if alcances else None
+            medida_de_tipo["aspersor"] = {
+                "marco_m": round(marco, 3),
+                "alcance_m": round(alcance, 3) if alcance else None,
+                "radio_mojado_m": round(alcance if alcance else marco * math.sqrt(2) / 2, 3),
+                "origen_radio": "catalogo" if alcance else "marco",
+            }
             for punto in _puntos_de_aspersor(superficie, marco, lat, angulo):
                 piezas.append((cultivo_id, punto, "aspersor"))
+            # El caudal de UN aspersor: la mediana de los que cumplen. Se leía
+            # `caudal_emisor_lph`, del aspersor "elegido" que ya no existe;
+            # valía 0 y todos los aspersores caían en un solo sector —el
+            # mapa decía "8 aspersores, en 1 sector" con 8 turnos cotizados.
+            from app.calculos import estimacion
+            caudales = [float(a.get("caudal_lph")) / 1000.0
+                        for a in (parte.get("cumplen") or []) if a.get("caudal_lph")]
             caudal_por_pieza["aspersor"] = (
-                float(parte.get("caudal_emisor_lph") or 0) / 1000.0)
+                float(parte.get("caudal_emisor_lph") or 0) / 1000.0
+                or (estimacion.mediana(caudales) or 0.0))
+            por_turno["aspersor"] = parte.get("aspersores_por_turno")
 
     if not piezas:
         return None
+
+    # Las cintas se reparten en los MISMOS turnos que calculó la distribución
+    # (`sectores` de su parte), no en unos propios: el mapa decía 2 turnos
+    # donde el presupuesto y el horario decían 5.
+    parte_goteo = partes.get("goteo") or {}
+    n_cintas = sum(1 for _, _, t in piezas if t == "cinta")
+    if n_cintas and parte_goteo.get("sectores"):
+        por_turno["cinta"] = math.ceil(n_cintas / int(parte_goteo["sectores"]))
 
     # Los sectores no mezclan método —esa es la premisa que permite una
     # sola bomba— así que se reparten POR SEPARADO y luego se corren los
@@ -334,7 +443,8 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
             continue
         sectores = _repartir_en_sectores(
             del_tipo, caudal_por_pieza.get(tipo, 0.0),
-            distribucion.get("caudal_bomba_m3h"))
+            distribucion.get("caudal_bomba_m3h"),
+            por_sector=por_turno.get(tipo))
         for (cultivo_id, geom), sector in zip(del_tipo, sectores):
             features.append({
                 "type": "Feature",
@@ -345,9 +455,15 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
                     "cultivo_id": cultivo_id,
                     "cultivo": nombres.get(cultivo_id),
                     "sector": sector_base + sector,
+                    # Con qué medidas se colocó: el mapa las dibuja a escala
+                    # en vez de suponerlas. Ver `medida_de_tipo` arriba.
+                    **(medida_de_tipo.get(tipo) or {}),
                 },
             })
-        sector_base += (max(sectores) if sectores else 0) + 1
+        # Sin hueco entre métodos: con `+ 1` las cintas iban 1–2 y los
+        # aspersores empezaban en 4, y el resumen contaba un turno que no
+        # existe.
+        sector_base += (max(sectores) if sectores else 0)
 
     return {
         "type": "FeatureCollection",
@@ -365,9 +481,8 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
             # — si el trazado pone MÁS que lo cotizado, falta presupuesto.
             "piezas_cotizadas": distribucion.get("piezas")
                                 or distribucion.get("rollos"),
-            # `sector_base` quedó en el siguiente libre tras repartir los
-            # dos métodos, así que el último usado es el anterior.
-            "sectores": max(0, sector_base - 1),
+            # `sector_base` quedó en el último turno usado.
+            "sectores": sector_base,
             "sectores_cotizados": distribucion.get("sectores"),
             "por_cultivo": {
                 nombres.get(cid, str(cid)): sum(1 for c, _, _ in piezas if c == cid)
@@ -794,6 +909,13 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
          WHERE parcela_id = :p AND cultivo_id IS NOT NULL
     """), {"p": parcela.id}).first()
     siembra = wkb.loads(bytes(union[0])) if union and union[0] else None
+    # Preparada: `enderezar` le pregunta `crosses`/`within` por cada salto
+    # posible de cada ramal. Sin índice interno, cada pregunta recorre todos
+    # los lados de la siembra; preparada, usa su árbol de segmentos.
+    siembra_preparada = None
+    if siembra is not None:
+        from shapely.prepared import prep
+        siembra_preparada = prep(siembra)
     for clave_celda, cultivo_id, geom_wkb in celdas:
         if not geom_wkb:
             continue
@@ -824,13 +946,19 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
         return None
 
     # ── Bloques: celdas sembradas que se tocan son UNA sola cosa ────────
+    # Unión por nodos compartidos con un índice nodo → bloque (id): comparar
+    # cada celda contra todos los bloques era cuadrático. GEMELO de
+    # `utils/redConduccion.js`.
     bloques: list[set] = []
+    bloque_de_nodo: dict = {}
     for celda in celdas_sembradas:
-        tocan = [b for b in bloques if b & celda]
+        tocan = {id(bloque_de_nodo[n]): bloque_de_nodo[n] for n in celda if n in bloque_de_nodo}
         fundido = set(celda)
-        for b in tocan:
+        for b in tocan.values():
             fundido |= b
             bloques.remove(b)
+        for n in fundido:
+            bloque_de_nodo[n] = fundido
         bloques.append(fundido)
 
     # ── Dónde engancha la red ───────────────────────────────────────────
@@ -850,29 +978,46 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
         ancla = nodo((entrada[0], entrada[1]))
     raiz = min(grafo, key=lambda n: metros(n, ancla))
 
-    def camino_mas_corto(origenes: set, destinos: set):
-        """Dijkstra multi-origen hasta el primer nodo de `destinos`."""
+    def pendiente_mas_cercano(origenes: set, pendientes_por_nodo: dict):
+        """El mecate pendiente más cercano a lo ya tendido, con su camino.
+
+        UN Dijkstra multi-origen por paso de Prim que para en cuanto alcanza
+        un nodo de algún pendiente. Antes se lanzaba uno por CADA pendiente en
+        cada paso (N² búsquedas): en la vista previa del paso 4 eso eran 30 s
+        con 400 mecates y el pozo a 850 m. Mismo resultado: gana la menor
+        distancia y, a igual distancia, el pendiente que va antes en la lista.
+        GEMELO de `utils/redConduccion.js::pendienteMasCercano`.
+        """
         dist = {o: 0.0 for o in origenes}
         previo: dict = {}
         monton = [(0.0, o) for o in origenes]
         heapq.heapify(monton)
+        hallado = None  # (idx, nodo, d)
         while monton:
             d, actual = heapq.heappop(monton)
             if d > dist.get(actual, float("inf")):
                 continue
-            if actual in destinos:
-                ruta = [actual]
-                while ruta[-1] in previo:
-                    ruta.append(previo[ruta[-1]])
-                ruta.reverse()
-                return ruta, d
+            if hallado is not None and d > hallado[2]:
+                break
+            aqui = pendientes_por_nodo.get(actual)
+            if aqui:
+                idx = min(aqui)
+                if hallado is None or idx < hallado[0]:
+                    hallado = (idx, actual, d)
+                continue
             for vecino, peso in grafo.get(actual, ()):
                 nd = d + peso
                 if nd < dist.get(vecino, float("inf")):
                     dist[vecino] = nd
                     previo[vecino] = actual
                     heapq.heappush(monton, (nd, vecino))
-        return None, None
+        if hallado is None:
+            return None, None, None
+        ruta = [hallado[1]]
+        while ruta[-1] in previo:
+            ruta.append(previo[ruta[-1]])
+        ruta.reverse()
+        return ruta, hallado[2], hallado[0]
 
     # ── Tensar la cuerda ────────────────────────────────────────────────
     #
@@ -901,7 +1046,7 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
                 # tocando el borde de un mecate sembrado (es su destino),
                 # y con `intersects` eso contaría como estorbo y no se
                 # enderezaría nunca nada.
-                if not recta.crosses(siembra) and not recta.within(siembra):
+                if not siembra_preparada.crosses(recta) and not siembra_preparada.contains(recta):
                     break
                 salto -= 1
             salida.append(puntos[salto])
@@ -931,17 +1076,23 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
     # ser el mecate de al lado—, y de ahí salen los ramales de mecate a
     # mecate. `bloques` se conserva solo para CONTARLOS en la respuesta.
     pendientes = [set(c) for c in celdas_sembradas]
+    # Nodo → índices (en `pendientes`) de los mecates pendientes que lo tocan.
+    pendientes_por_nodo: dict = {}
+    for idx, celda in enumerate(pendientes):
+        for n in celda:
+            pendientes_por_nodo.setdefault(n, set()).add(idx)
     largo_total = 0.0
-    while pendientes:
-        mejor = None
-        for i, bloque in enumerate(pendientes):
-            ruta, d = camino_mas_corto(tendido, bloque)
-            if ruta is not None and (mejor is None or d < mejor[1]):
-                mejor = (ruta, d, i)
-        if mejor is None:
+    quedan = len(pendientes)
+    while quedan:
+        ruta, d, i = pendiente_mas_cercano(tendido, pendientes_por_nodo)
+        if ruta is None:
             break  # bloques inalcanzables por la retícula: se dejan fuera
-        ruta, d, i = mejor
-        pendientes.pop(i)
+        quedan -= 1
+        for n in pendientes[i]:
+            conjunto = pendientes_por_nodo[n]
+            conjunto.discard(i)
+            if not conjunto:
+                del pendientes_por_nodo[n]
         numero_bloque += 1
         if len(ruta) >= 2:
             recto = enderezar([a_grados(n) for n in ruta])
@@ -1350,34 +1501,63 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
     #
     # No tienen por qué caer dentro del terreno: el equipo se planta junto
     # al pozo, y el pozo está donde está.
-    # Las distancias son GENEROSAS a propósito, y siguen siendo las de una
-    # instalación real: el arreglo va a diez o quince metros del pozo. Con
-    # 3 y 8 m las piezas seguían leyéndose como un montón, porque los
-    # sprites tienen tamaño de PANTALLA y no de terreno: a la escala a la
-    # que se mira una parcela, ocho metros son cuatro dedos.
-    SEPARACION_CONTROLADOR_M = 8.0
-    SEPARACION_ARREGLO_M = 20.0
-    # De módulo a módulo DENTRO de una fila, y de fila a fila. Ya no es el
-    # ancho del panel más un hueco para las bridas: los sprites tienen tamaño
-    # de PANTALLA, no de terreno, así que dos módulos separados sus 2.7 m
-    # reales se dibujaban montados uno encima de otro. Lo que se reparte aquí
-    # es el DIBUJO, y por eso la medida es la que hace falta para que se lean
-    # como piezas distintas.
-    # A un LADO de la línea que va del pozo al arreglo, no encima. Con las
-    # tres piezas alineadas el cable de la bomba era un tramo más de la misma
-    # recta y no se distinguía del resto; apartándolo, el recorrido gira para
-    # llegar a él y se ve que ES una pieza aparte, con su entrada y su salida.
-    LADO_CONTROLADOR_M = 6.0
-    PASO_LATERAL_M = 5.0
-    PASO_FILA_M = 6.0
+    #
+    # ── El plano es a ESCALA REAL, y sale de la pieza ───────────────────
+    #
+    # Aquí había constantes de PANTALLA: controlador a 8 m, arreglo a 20 m,
+    # módulos a 5 m uno de otro, filas a 6 m. Estaban infladas a propósito
+    # porque los sprites del mapa tenían tamaño de píxeles y a 3 m se
+    # leían como un montón. Desde que el mapa dibuja las piezas con sus
+    # metros (`dim_m`, más abajo), esa compensación se volvió el defecto:
+    # una fila de dos módulos mide 2.29 m y sus cables salían de puntos a
+    # 5 m — reportado con captura, "los paneles no llegan a los cables".
+    #
+    # Ahora cada distancia se DERIVA del módulo real del catálogo
+    # (`largo_panel_m` × `ancho_panel_m`), que es lo que pide una
+    # instalación de verdad y lo único que hace que el cable termine en el
+    # panel: el paso entre módulos es su ancho más la brida, el paso entre
+    # filas es lo que ocupa una fila inclinada más el pasillo para montarla.
+    largo_panel_m = (float(panel["largo_mm"]) / 1000.0
+                     if isinstance(panel, dict) and panel.get("largo_mm") else 2.278)
+    ancho_panel_m = (float(panel["ancho_mm"]) / 1000.0
+                     if isinstance(panel, dict) and panel.get("ancho_mm") else 1.134)
+    # Inclinación de montaje en Yucatán: la latitud (~21°). Una fila
+    # inclinada ocupa en planta largo·cos(θ), no el largo entero.
+    INCLINACION_RAD = math.radians(21.0)
+    fondo_fila_m = largo_panel_m * math.cos(INCLINACION_RAD)
+
+    # El controlador, a mano del pozo y a un LADO de la línea que va al
+    # arreglo, no encima: alineado, el cable de la bomba era un tramo más de
+    # la misma recta y no se distinguía; apartado, el recorrido gira para
+    # llegar a él y se ve que ES una pieza aparte con su entrada y su salida.
+    # 3 m adelante y 2 m de lado (3.6 m del pozo): dentro de lo que se monta
+    # de verdad —el controlador va en un poste a unos metros del brocal— y
+    # lo bastante lejos para que, con la bomba y el controlador dibujados a
+    # tamaño de sprite (42 px, no a escala: "son componentes que miden
+    # centímetros, ahí no importa"), los dos no se pisen a z20 (52 px entre
+    # centros). A 2 m se montaban uno encima del otro.
+    SEPARACION_CONTROLADOR_M = 3.0
+    LADO_CONTROLADOR_M = 2.0
+    # El arreglo, donde no le haga sombra nada del pozo y se pueda rodear.
+    SEPARACION_ARREGLO_M = 6.0
+    # De módulo a módulo DENTRO de una fila: el ancho del módulo más la
+    # brida. Es la misma cuenta que el ancho de la `estructura` de abajo, y
+    # tiene que serlo: los cables salen de cada módulo y el caballete se
+    # dibuja tan ancho como la suma de ellos.
+    BRIDA_M = 0.02
+    PASO_LATERAL_M = ancho_panel_m + BRIDA_M
+    # De fila a fila: lo que ocupa la fila en planta más un pasillo de
+    # montaje, que además evita que una fila sombree a la de atrás.
+    PASILLO_M = 1.5
+    PASO_FILA_M = fondo_fila_m + PASILLO_M
     # Más de cuatro en línea y el arreglo se estira más que la propia parcela.
     # A partir de ahí crece hacia atrás, en filas — que además es como se
     # monta un arreglo grande de verdad.
     PANELES_POR_FILA = 4
     # Dónde corre la bandeja: la línea por la que bajan todos los cables del
-    # arreglo antes de girar hacia el controlador. Separada del arreglo para
-    # que el giro se vea como un giro y no como un pico.
-    RETRANQUEO_BANDEJA_M = 5.0
+    # arreglo antes de girar hacia el controlador, un paso por delante del
+    # borde delantero de la primera fila.
+    RETRANQUEO_BANDEJA_M = fondo_fila_m / 2 + 1.0
 
     # ── Y HACIA FUERA del terreno, no "al este" ─────────────────────────
     #
@@ -1460,6 +1640,26 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
     bomba = sitio(0.0)
     ctrl_xy = sitio(SEPARACION_CONTROLADOR_M, LADO_CONTROLADOR_M)
 
+    # ── Cuánto MIDE cada pieza, de verdad ───────────────────────────────
+    #
+    # El mapa las dibujaba con un tamaño de PANTALLA, y este archivo lo
+    # compensaba separándolas 8 y 20 m: dos compensaciones que se anulaban
+    # mal. Reportado: "los paneles deben cubrir su área, no importa el zoom
+    # in o out; ahora mismo está demasiado chico". Las distancias reales
+    # están arriba, junto a `largo_panel_m`.
+    #
+    # Con la medida pegada al rasgo, el mapa puede dibujarlas a escala y
+    # dejar de suponer. El PANEL sale del catálogo —`largo_mm`/`ancho_mm` de
+    # la ficha del módulo elegido, resueltos arriba, donde también mandan
+    # las distancias del plano— y lo demás son medidas de pieza estándar,
+    # que es lo que hay hasta que el catálogo guarde también las de bomba y
+    # controlador.
+
+    def _dim(largo_m: float, ancho_m: float, alto_m: float) -> dict:
+        """Caja envolvente de una pieza, en metros. `largo` es su lado mayor
+        en planta, `ancho` el menor, `alto` lo que levanta del suelo."""
+        return {"dim_m": [round(largo_m, 3), round(ancho_m, 3), round(alto_m, 3)]}
+
     features = [
         {"type": "Feature",
          "geometry": {"type": "Point", "coordinates": bomba},
@@ -1468,13 +1668,17 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
                         # cada sitio; qué marca comprar no lo decide el
                         # sistema, así que ponerle nombre aquí sería
                         # señalar un producto en un dibujo.
-                        "etiqueta": "Bomba"}},
+                        "etiqueta": "Bomba",
+                        # Brocal de pozo con su cabezal: ~1.2 m de boca.
+                        **_dim(1.2, 1.2, 1.1)}},
     ]
 
     features.append({
         "type": "Feature",
         "geometry": {"type": "Point", "coordinates": ctrl_xy},
-        "properties": {"tipo": "controlador", "etiqueta": "Controlador"},
+        "properties": {"tipo": "controlador", "etiqueta": "Controlador",
+                       # Caja mural de variador: ~45 × 25 cm, a 1.4 m de alto.
+                       **_dim(0.45, 0.25, 0.55)},
     })
 
     # Los módulos, en fila y con su hueco. `num_paneles` es lo que dice el
@@ -1510,6 +1714,10 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
                 "indice": i + 1,
                 "de": n,
                 "etiqueta": f"Panel {i + 1} de {n}",
+                # El módulo REAL del catálogo. Un panel de 2.28 × 1.13 m
+                # dibujado a escala ocupa lo que ocupa: es la mitad de la
+                # razón por la que el arreglo se veía como una miniatura.
+                **_dim(largo_panel_m, ancho_panel_m, 0.04),
             },
         })
 
@@ -1539,6 +1747,15 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
                 "n": en_fila,
                 "etiqueta": f"Estructura de montaje ({en_fila} "
                             f"panel{'es' if en_fila != 1 else ''})",
+                # La fila ENTERA: tantos módulos de ancho como lleve, más un
+                # dedo de brida entre ellos. Es el área que hay que dejar
+                # libre, y la que el mapa tiene que cubrir.
+                **_dim(en_fila * ancho_panel_m + (en_fila - 1) * BRIDA_M,
+                       largo_panel_m, 1.0),
+                # Con qué inclinación se monta: el mapa la usa para dibujar
+                # la fila levantada de verdad, no un rectángulo plano.
+                "inclinacion_grados": 21.0,
+                "paneles_en_fila": en_fila,
             },
         })
     # La bandeja de cableado sigue siendo su propio sitio (ver `bandeja_m`
@@ -1776,7 +1993,9 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
         plazas_todas.append((bandeja_m, 0.0))
         plazas_todas.extend(plazas)
     if len(plazas_todas) >= 2:
-        MARGEN_M = 3.0
+        # Un metro de respiro alrededor de las piezas, que ahora sí miden
+        # lo suyo: con 3 m sobre constantes infladas la zona era un campo.
+        MARGEN_M = 1.5
         adelantes = [a for a, _ in plazas_todas]
         lados = [b for _, b in plazas_todas]
         a_min, a_max = min(adelantes) - MARGEN_M, max(adelantes) + MARGEN_M

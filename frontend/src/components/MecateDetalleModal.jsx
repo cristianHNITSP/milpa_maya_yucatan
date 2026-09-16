@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useMemo} from 'react';
-import { avisoOk, avisoError } from '../utils/avisos';
+import { avisoOk, avisoError, accionVerAvisos } from '../utils/avisos';
 import { useEscenario } from '../context/EscenarioContext.jsx';
 import { pedirRegistro } from '../utils/accesoInicial';
 import { useAuth } from '../context/AuthContext';
@@ -26,10 +26,10 @@ import {
     IonGrid,
     IonRow,
     IonCol,
-    IonToggle,
-    IonCheckbox,
     IonSpinner,
     IonFooter,
+    IonAccordion,
+    IonAccordionGroup,
     useIonAlert,
 } from '@ionic/react';
 import {
@@ -57,6 +57,7 @@ import {
     openOutline,
     callOutline,
     warningOutline,
+    speedometerOutline,
 } from 'ionicons/icons';
 import MapView from './MapView';
 import RiegoMedidoPanel from './RiegoMedidoPanel';
@@ -65,11 +66,12 @@ import AccesoriosPresetPanel from './AccesoriosPresetPanel';
 import LimiteDeError from './LimiteDeError';
 import QueEsEsto from './QueEsEsto';
 import DatoProyecto from './DatoProyecto';
-import { SkeletonDatosProyecto, SkeletonRow } from './LoadingSkeletons';
+import { SkeletonDatosProyecto, SkeletonList, SkeletonRow } from './LoadingSkeletons';
 import { kpiGridStyle } from '../utils/rejillaKpis';
 import { colorDeCultivoId, colorZonaInactiva } from '../utils/cultivos';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
 import { etiquetasDeMecates } from '../utils/etiquetasMecates';
+import { useCultivos } from '../hooks/useCultivos';
 import { obtenerCatalogos } from '../utils/catalogos';
 import './MecateDetalleModal.css';
 import { pausarFabrica, reanudarFabrica } from '../utils/miniaturasParcela';
@@ -85,22 +87,26 @@ import DiagramaRiego from './DiagramaRiego';
 import { apiFetch } from '../utils/apiCliente';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
 import { DISTANCIAS_POZO, distanciaPresetDe } from '../pages/data/tuberiaPozo.data';
-import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva } from '../utils/lluviaEstilo';
 import {
     puedeDimensionar,
     datosFaltantes,
-    dimensionarParcela,
     guardarProyecto,
     limiteProyectos,
     resultadoAPropuesta,
-    resumenClimaticoDe,
+    riegoDeZona,
     CATEGORIAS,
 } from '../utils/dimensionamiento';
 import { actualizarParcelaTrazada, borrarParcelaTrazada } from '../utils/parcelasGuardadas';
-import { dimensionarPorZona } from '../utils/zonas';
+import useCalculoParcela from '../hooks/useCalculoParcela';
+import {
+    claveDeDetalle, pedirDetalleZona, trazadoDelResumen, zonasConDatos,
+} from '../utils/calculoZonas';
+import HorarioRiego from './HorarioRiego';
+import CompraPorZonas from './CompraPorZonas';
 import { solicitarReporte } from '../utils/reportes';
 import { trazadoVisible } from '../utils/trazadoVisible';
 import { recargarPrimerosPasos } from '../utils/primerosPasos';
+import IconoCultivo from './IconoCultivo';
 
 /** Los avisos de método ANTES de dimensionar.
  *
@@ -307,6 +313,267 @@ function avisosDelReparto(parcela) {
 // condiciones que ya tiene ESE botón (ver más abajo, el pie): no dispara si
 // hay algo sin guardar, si no se puede dimensionar o si no queda cupo — el
 // atajo no se salta ninguna de esas reglas, solo ahorra el toque.
+/** Los equipos que cumplen y de dónde salieron sus precios, de UNA zona. */
+function EquiposDeUnaZona({ p, tiendasDeReferencia }) {
+    return (
+        <>
+                    {CATEGORIAS.some(([k]) => p?.cumplen?.[k]?.length) && (
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Equipos que cumplen</IonLabel>
+                            </IonListHeader>
+                            <IonItem lines="full">
+                                <IonNote className="ion-text-wrap">
+                                    Todos estos cubren lo que tu parcela
+                                    necesita. No hay ninguno recomendado, y el
+                                    orden no significa nada: van por marca, en
+                                    orden alfabético. Cuál comprar lo decides tú,
+                                    con tu técnico y con lo que consigas cerca.
+                                </IonNote>
+                            </IonItem>
+                            {CATEGORIAS
+                                .filter(([clave]) => p.cumplen?.[clave]?.length)
+                                .map(([clave, titulo], gi, grupos) => (
+                                <IonItem key={clave} lines={gi === grupos.length - 1 ? 'none' : 'full'}>
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>{titulo} <IonNote>({p.cumplen[clave].length})</IonNote></h3>
+                                        <div className="opciones">
+                                            {p.cumplen[clave].map((x) => {
+                                                const ficha = fichaDe(clave, x);
+                                                const cuantos = cantidadDe(clave, x);
+                                                return (
+                                                <div key={`${x.id}-${x.modelo}`} className="opcion">
+                                                    <span className="opcion__nombre">
+                                                        {x.marca} {x.modelo}
+                                                        {/* QUÉ ENTREGA. Sin esto,
+                                                            un renglón de $45,630 al
+                                                            lado de otro de $2,682 no
+                                                            se podía juzgar: no había
+                                                            forma de saber qué da el
+                                                            caro que no dé el barato. */}
+                                                        {ficha && (
+                                                            <IonNote className="opcion__ficha">{ficha}</IonNote>
+                                                        )}
+                                                    </span>
+                                                    <span className="opcion__cifras">
+                                                        {/* CUÁNTO de este. Depende
+                                                            del producto: dos paneles
+                                                            de 550 W o tres de 400
+                                                            dan la misma potencia, y
+                                                            una tubería se mide en
+                                                            metros, no en tramos. */}
+                                                        {cuantos && (
+                                                            <span className="opcion__cuantos">{cuantos}</span>
+                                                        )}
+                                                        {precioDeOpcion(clave, x) != null ? (
+                                                            <span className="opcion__precio mono">
+                                                                ${Number(precioDeOpcion(clave, x)).toLocaleString('es-MX')}
+                                                            </span>
+                                                        ) : (
+                                                            // Un hueco en la columna de precios se lee
+                                                            // como un fallo. Se dice que no lo hay.
+                                                            <span className="opcion__precio opcion__precio--vacio">
+                                                                Sin precio
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                </div>
+                                                );
+                                            })}
+                                        </div>
+                                        {/* El ESTIMADO de esta categoría, al pie.
+                                            La columna de precios son opciones
+                                            sueltas; este es el número que entra en
+                                            el total, y sin él había que creerse la
+                                            suma sin poder seguirla renglón a
+                                            renglón. */}
+                                        {estimadoDe(p, clave) != null && (
+                                            <p className="opciones__pie">
+                                                Estimado de esta parte
+                                                <strong className="mono">
+                                                    ${estimadoDe(p, clave).toLocaleString('es-MX')}
+                                                </strong>
+                                            </p>
+                                        )}
+                                    </IonLabel>
+                                </IonItem>
+                            ))}
+                        </IonList>
+                    )}
+                    {tiendasDeReferencia.length > 0 && (
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>De dónde salieron los precios</IonLabel>
+                            </IonListHeader>
+                            <IonItem lines="full">
+                                <IonNote className="ion-text-wrap">
+                                    Cada precio viene de una tienda. No hay
+                                    acuerdo con ninguna ni se gana nada porque
+                                    compres ahí. Los precios cambian:
+                                    confírmalos antes de ir.
+                                </IonNote>
+                            </IonItem>
+                            {tiendasDeReferencia.map(({ titulo, producto, enlaces }, i) => (
+                                <IonItem key={`${titulo}-${producto.id}`}
+                                         lines={i === tiendasDeReferencia.length - 1 ? 'none' : 'full'}>
+                                    <IonLabel className="ion-text-wrap">
+                                        <h3>{producto.marca} {producto.modelo}</h3>
+                                        <IonNote>{titulo}</IonNote>
+                                        <div className="chips-tienda">
+                                            {enlaces.map((e) => (
+                                                // El ANCLA por fuera, y el chip dentro.
+                                                //
+                                                // `ion-chip` NO acepta `href`: no es un ancla, y
+                                                // el atributo se quedaba puesto en el elemento
+                                                // sin hacer absolutamente nada. El comentario que
+                                                // había aquí afirmaba lo contrario ("un chip que
+                                                // ES un enlace") y por eso nadie lo revisó: los
+                                                // enlaces a las tiendas llevaban sin funcionar
+                                                // desde que se escribieron, y son la única forma
+                                                // de ir a comprobar de dónde salió cada precio.
+                                                //
+                                                // Con un `<a>` de verdad vuelve todo lo que se
+                                                // prometía: abrir en otra pestaña, copiar la
+                                                // dirección, y que un lector de pantalla lo
+                                                // anuncie como enlace.
+                                                <a
+                                                    key={e.id}
+                                                    className="enlace-tienda"
+                                                    href={e.url || `tel:${e.telefono}`}
+                                                    target={e.url ? '_blank' : undefined}
+                                                    rel={e.url ? 'noreferrer noopener' : undefined}
+                                                >
+                                                <IonChip
+                                                    outline
+                                                    className="chip-tienda"
+                                                >
+                                                    <IonIcon icon={e.url ? openOutline : callOutline} />
+                                                    <IonLabel>
+                                                        {e.tienda}
+                                                        {e.precio_mxn != null && `, $${Number(e.precio_mxn).toLocaleString('es-MX')}`}
+                                                        {/* La oferta, sólo si sigue viva. Una
+                                                            vencida anunciada como oferta es una
+                                                            promesa que la tienda ya no cumple. */}
+                                                        {e.descuento_vigente && e.descuento_pct
+                                                            ? `, oferta ${Math.round(e.descuento_pct)} %` : ''}
+                                                    </IonLabel>
+                                                </IonChip>
+                                                </a>
+                                            ))}
+                                        </div>
+                                    </IonLabel>
+                                </IonItem>
+                            ))}
+                        </IonList>
+                    )}
+                                </>
+    );
+}
+
+/**
+ * Con varias zonas, la ventana de equipos va POR ZONA: cada bomba pide su
+ * caudal y su altura, cada arreglo su potencia, así que "los equipos que
+ * cumplen" no son los mismos. Antes enseñaba solo los de la zona abierta, sin
+ * decirlo, y parecía la lista de la parcela entera.
+ */
+function EquiposPorZonas({ resumen, escenario, abierto }) {
+    const [estado, setEstado] = useState({ clave: null, zonas: null });
+    const clave = resumen ? claveDeDetalle(resumen, 'equipos', escenario) : null;
+    useEffect(() => {
+        if (!abierto || !clave || estado.clave === clave) return undefined;
+        let vivo = true;
+        const numeros = zonasConDatos(resumen).map((z) => z.numero);
+        Promise.all(numeros.map((n) => pedirDetalleZona(resumen, n, escenario)
+            .then((d) => ({ numero: n, detalle: d }))
+            .catch(() => ({ numero: n, detalle: null }))))
+            .then((zonas) => { if (vivo) setEstado({ clave, zonas }); });
+        return () => { vivo = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `clave` resume resumen y escenario
+    }, [abierto, clave]);
+
+    const compra = resumen?.compra?.[escenario] ?? resumen?.compra?.neutro ?? null;
+    if (estado.clave !== clave || !estado.zonas) {
+        return <SkeletonList title="Equipos de cada zona" rows={4} />;
+    }
+    return (
+        <>
+            {estado.zonas.map(({ numero, detalle }) => {
+                const linea = compra?.zonas?.find((z) => z.numero === numero);
+                const prop = detalle?.resultado ? resultadoAPropuesta(detalle.resultado) : null;
+                return (
+                    <div key={numero} className="equipos-zona">
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>{`Zona ${numero}`}</IonLabel>
+                            </IonListHeader>
+                            <IonItem lines="none">
+                                <IonLabel className="ion-text-wrap">
+                                    <IonNote>
+                                        {linea
+                                            ? `Para la Zona ${numero} se requiere una bomba que dé al menos `
+                                              + `${linea.bomba_caudal_min_m3h ?? '—'} m³/h a ${linea.bomba_carga_min_m ?? '—'} m, `
+                                              + `paneles por ${linea.potencia_fv_kwp ?? '—'} kWp y su controlador`
+                                              + (linea.costo_total_mxn != null
+                                                  ? `. Estimado de la zona: $${Math.round(linea.costo_total_mxn).toLocaleString('es-MX')} MXN.`
+                                                  : '.')
+                                            : 'Esta zona no tiene cálculo.'}
+                                    </IonNote>
+                                </IonLabel>
+                            </IonItem>
+                        </IonList>
+                        {prop ? (
+                            <EquiposDeUnaZona p={prop} tiendasDeReferencia={referenciasDe(prop.cumplen)} />
+                        ) : (
+                            <IonList inset>
+                                <IonItem lines="none">
+                                    <IonNote>No se pudieron traer los equipos de esta zona.</IonNote>
+                                </IonItem>
+                            </IonList>
+                        )}
+                    </div>
+                );
+            })}
+            {compra?.totales && (
+                <IonList inset>
+                    <IonListHeader><IonLabel>En total</IonLabel></IonListHeader>
+                    <IonItem lines="none">
+                        <IonLabel className="ion-text-wrap">
+                            {`${compra.totales.bombas} bombas y ${compra.totales.controladores} controladores, `
+                             + `${compra.totales.potencia_fv_kwp ?? '—'} kWp de paneles`}
+                            <IonNote>
+                                {compra.totales.costo_total_mxn != null
+                                    ? ` · unos $${Math.round(compra.totales.costo_total_mxn).toLocaleString('es-MX')} MXN`
+                                    : ''}
+                            </IonNote>
+                        </IonLabel>
+                    </IonItem>
+                </IonList>
+            )}
+        </>
+    );
+}
+
+/**
+ * Los metros de TRONCO de una red de conducción: del pozo al terreno, antes
+ * de regar nada.
+ *
+ * Es el primer ramal, el único con `bloque: null` — el backend lo tiende
+ * delante a propósito (trazado.py::_red_conduccion). El resto de la red son
+ * los ramales que llegan a cada bloque sembrado, y `longitud_m` es la SUMA
+ * de todo, que es lo que se compra.
+ *
+ * Aparte del componente porque lo usan los dos sitios que enseñan metros de
+ * tubería —la fila de una sola zona y la de cada zona cuando hay varias— y
+ * las dos tenían el mismo defecto: llamar "tubería al pozo" / "tubería a la
+ * zona N" a un número que es el tendido completo.
+ */
+const troncoDeRed = (red) => {
+    const primero = (red?.ramales ?? [])[0];
+    return primero && primero.bloque == null
+        ? Math.round((Number(primero.longitud_m) || 0) * 10) / 10
+        : null;
+};
+
 const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcular = false }) => {
     const [presentAlert] = useIonAlert();
     // Quien entró sin cuenta puede descargar su propuesta, no guardarla.
@@ -339,40 +606,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         detalleTecnicoSembradoRef.current = true;
         setDetalleTecnico(Boolean(perfil?.incluir_detalle_calculo));
     }, [cargandoSesion, perfil?.incluir_detalle_calculo]);
-
-    // Al tocar el checkbox: SIEMPRE se aplica a esta propuesta (lo que ya
-    // hacía `setDetalleTecnico`), y ADEMÁS se pregunta si vale para las
-    // próximas — pedido explícito: "debería preguntar si desea guardar
-    // esta configuración para futuros proyectos". Quien dice que no se
-    // queda exactamente igual que antes de este cambio: la preferencia
-    // guardada no se toca, solo cambió para ESTE cálculo.
-    const alCambiarDetalleTecnico = (checked) => {
-        setDetalleTecnico(checked);
-        if (esInvitado) return; // nada que guardar en un perfil que no existe
-        presentAlert({
-            header: checked ? 'Incluir siempre el detalle' : 'Quitar siempre el detalle',
-            message: checked
-                ? 'Puedes dejarlo así para que tus próximos proyectos también incluyan el anexo con las fórmulas, sin tener que marcarlo cada vez.'
-                : 'Puedes dejarlo así para que tus próximos proyectos no incluyan el anexo con las fórmulas, sin tener que desmarcarlo cada vez.',
-            buttons: [
-                { text: 'Solo esta vez', role: 'cancel' },
-                {
-                    text: 'Guardar como mi preferencia',
-                    handler: async () => {
-                        try {
-                            const { user } = await apiFetch('/api/auth/me', {
-                                method: 'PATCH',
-                                body: JSON.stringify({ incluir_detalle_calculo: checked }),
-                            });
-                            actualizarPerfil(user);
-                        } catch (err) {
-                            avisoError(err, 'No se pudo guardar la preferencia.');
-                        }
-                    },
-                },
-            ],
-        });
-    };
 
     // ── Guardar TODO desde un pie fijo ─────────────────────────────────────
     //
@@ -441,185 +674,53 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             setGuardandoTodo(false);
         }
     };
-    // Preferencia GLOBAL (utils/lluviaEstilo.js) — este interruptor prende o
-    // apaga la lluvia en TODOS los mini-mapas 3D de la app a la vez (el de
-    // aquí abajo y el de cada tarjeta en Mis Parcelas, MecateCard.jsx), no
-    // solo en esta parcela. Se pidió justo "en el dimensionamiento" como el
-    // lugar natural para decidirlo.
-    const [lluvia, setLluvia] = useState(obtenerLluviaActiva);
-    const alternarLluvia = (activo) => {
-        setLluvia(activo);
-        establecerLluviaActiva(activo);
-    };
 
-    // Dimensionar (calcular) y guardar (persistir) son DOS pasos distintos:
-    // `resultadoCrudo` es lo que devuelve /dimensionar (una simulación, no
-    // cambia nada en la BD hasta que se le da a "Guardar propuesta"). Vive
-    // en estado LOCAL a propósito — reabrir el modal vuelve a mostrar "Falta
-    // dimensionar" aunque la parcela ya tenga un proyecto guardado de antes
-    // (el backend no trae el detalle del último proyecto en la lista de
-    // parcelas); recalcular es gratis y siempre da el dato más fresco.
-    const [resultadoCrudo, setResultadoCrudo] = useState(null);
-    // El dimensionamiento POR ZONA — "Total | Zona 1 | Zona 2…" (pedido:
-    // "todo en tabs desplegable"). Solo hace falta pedirlo cuando la
-    // parcela de verdad tiene más de un pozo; con una sola zona el
-    // agregado y la zona 1 son el mismo número, así que no vale la pena
-    // gastar la llamada. `null` mientras no se ha pedido o no aplica.
-    const [datosZonas, setDatosZonas] = useState(null);
-    // Se sube para volver a pedir el desglose por zona — al calcular,
-    // porque el que hay es de antes de ese cálculo. Un contador y no un
-    // booleano: hay que poder pedirlo dos veces seguidas.
-    const [refrescarZonas, setRefrescarZonas] = useState(0);
-    // ¿Falta calcular? Sin propuesta, o con una que ya no vale porque el
-    // trazo o los ajustes cambiaron después. Se declara AQUÍ ARRIBA —no
-    // junto a su uso en el pie— porque el efecto que pide el desglose por
-    // zona lo necesita para no pedirlo antes de que haya algo que
-    // desglosar.
-    const hayQueCalcular = !resultadoCrudo && (
+    // ── El cálculo, por zonas (1..N) ────────────────────────────────────
+    //
+    // Una sola fuente: `useCalculoParcela`. Trae lo GUARDADO o el
+    // PRECÁLCULO sin guardar (manda el más nuevo), por zonas y con los dos
+    // escenarios, y el detalle de cada zona (resultado, memoria de cálculo,
+    // horario de riego) solo cuando se abre su pestaña.
+    //
+    // Antes convivían tres fuentes que se pisaban —la simulación de la
+    // parcela entera (`resultadoCrudo`), las zonas recalculadas al vuelo en
+    // cada apertura (`datosZonas`) y la propuesta guardada—, y de ahí
+    // salían la pestaña "Total" de una bomba que no existe, las pestañas de
+    // zona sin marcar, el HSP "Sin dato disponible" y el cálculo sin guardar
+    // que se perdía al cerrar. Reportados los cuatro.
+    //
+    // El escenario que se mira es la preferencia GLOBAL
+    // (context/EscenarioContext.jsx), la misma que leen las tarjetas.
+    const { escenario: escenarioVisto, setEscenario: setEscenarioVisto } = useEscenario();
+    const calculo = useCalculoParcela({ parcela, isOpen, escenario: escenarioVisto || 'neutro' });
+    const calculando = calculo.calculando;
+    // Un cálculo hecho y todavía sin guardar es lo que se está mirando.
+    const hayPrecalculo = calculo.origen === 'precalculo';
+    const zonaVista = calculo.zonaVista;
+    const tieneVariasZonas = Math.max(calculo.zonas.length, parcela?.zonas?.length ?? 0) > 1;
+    // ¿Falta calcular? Sin cálculo en pantalla y sin propuesta, o con una
+    // que ya no vale porque el trazo o los ajustes cambiaron después.
+    const hayQueCalcular = !hayPrecalculo && (
         !parcela?.propuesta || parcela.propuesta.obsoleta
         || parcela?.estado_proyecto === 'obsoleto'
     );
-    // ¿Hay una propuesta GUARDADA de la que se pueda sacar un documento?
-    // El PDF se arma de lo guardado (el worker lee `escenarios_calculados`),
-    // no de la simulación que hay en pantalla, así que esto es lo que
-    // habilita el botón de generar.
+    // ¿Hay una propuesta GUARDADA de la que sacar un documento? El PDF se
+    // arma de lo guardado, no del precálculo.
     const hayPropuestaGuardada = Boolean(parcela?.propuesta?.proyectoId);
-    // Y si esa propuesta guardada es la VIGENTE (no una que dejó de valer
-    // porque el trazo o los ajustes cambiaron). Es lo que distingue "ya
-    // terminé, dame el papel" de "esto hay que rehacerlo": el desglose
-    // rápido del costo se retira en el primer caso y se queda en el
-    // segundo, donde todavía hay algo que decidir.
     const hayPropuestaGuardadaYVigente = hayPropuestaGuardada
-        && !hayQueCalcular && !resultadoCrudo;
-    // ¿Hay equipo que cumpla del que hablar? Mismo criterio que ya usaba la
-    // sección inline; se nombra para poder reusarlo en la puerta del modal.
-    const hayEquiposQueCumplen = CATEGORIAS.some(
-        ([k]) => parcela?.propuesta?.cumplen?.[k]?.length);
-    // 'total' (por omisión, el agregado de siempre) o el número de una
-    // zona concreta.
-    const [zonaVista, setZonaVista] = useState('total');
-    const tieneVariasZonas = (parcela?.zonas?.length ?? 0) > 1;
-    useEffect(() => {
-        let vigente = true;
-        // Diferido, no en línea: setState síncrono en el cuerpo del efecto
-        // encadena un render extra (react-hooks/set-state-in-effect). Mismo
-        // recurso que `autoCalcularHechoRef`, más arriba.
-        // `hayQueCalcular` en la guarda: este endpoint dimensiona CADA
-        // zona de verdad (una pasada del motor por pozo, con su equipo y
-        // su costo), así que pedirlo sin que nadie haya calculado es
-        // trabajo tirado — y peor, su resultado acababa dibujado en el
-        // mapa. Reportado tal cual: "salen paneles y controladores y no
-        // tiene sentido, todavía no he calculado".
-        if (!isOpen || !tieneVariasZonas || hayQueCalcular) {
-            Promise.resolve().then(() => {
-                if (!vigente) return;
-                setDatosZonas(null);
-                setZonaVista('total');
-            });
-            return () => { vigente = false; };
-        }
-        const idNumerico = Number(parcela.id.split('-')[1]);
-        dimensionarPorZona(idNumerico).then((datos) => { if (vigente) setDatosZonas(datos); })
-            .catch(() => { if (vigente) setDatosZonas(null); });
-        return () => { vigente = false; };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, tieneVariasZonas, hayQueCalcular, refrescarZonas]);
-    // La zona que se está mirando puede dejar de existir: se borra la Zona
-    // 2 desde el asistente mientras este modal recuerda `zonaVista = 2`.
-    // Entonces `filaZona` queda en `undefined` y la pantalla afirmaba que
-    // "a la Zona 2 le falta el método de riego" — de una zona que ya no
-    // está. Vuelta a "Total", que es el único valor siempre válido.
-    const numerosDeZona = (parcela?.zonas ?? []).map((z) => z.numero);
-    const zonaVistaValida = zonaVista === 'total'
-        || numerosDeZona.includes(zonaVista);
-    useEffect(() => {
-        if (!zonaVistaValida) Promise.resolve().then(() => setZonaVista('total'));
-    }, [zonaVistaValida]);
-    // Cuál de los dos juegos de supuestos se está mirando. `null` = el que
-    // vino por omisión.
-    //
-    // El backend devuelve los DOS completos en `escenarios` y el frontend
-    // se quedaba con uno, así que no había forma de ver el otro sin volver
-    // a calcular. Alternar aquí no pide nada al servidor.
-    //
-    // Y ya no es estado LOCAL de este modal: es la preferencia global de
-    // vista (context/EscenarioContext.jsx, mismo patrón que el tema
-    // claro/oscuro) — cambiarla aquí cambia también lo que muestran las
-    // tarjetas de "Mis Parcelas" y el resumen, y abrir cualquier otra
-    // parcela respeta lo último elegido.
-    const { escenario: escenarioVisto, setEscenario: setEscenarioVisto } = useEscenario();
-    // Qué se mira del dimensionamiento: el resumen o el cálculo paso a
-    // paso. Es una pestaña y no un desplegable dentro del resumen porque
-    // son dos LECTURAS del mismo resultado: quien audita entra directo al
-    // paso a paso, y quien va a comprar no tiene que atravesarlo.
-    const [vistaCalculo, setVistaCalculo] = useState('resumen');
-    // ── La memoria de cálculo de una propuesta YA GUARDADA ──────────────
-    //
-    // El listado de parcelas manda `memoria_disponible` (un booleano) y no
-    // la memoria: son varios kB de pasos por fila, para una pestaña que se
-    // abre de vez en cuando. Así que aquí se pide entera, y solo cuando
-    // alguien la abre de verdad.
-    //
-    // Se pide POR ESCENARIO: la pantalla deja alternar entre el prudente y
-    // el optimista, y cada uno tiene sus propias sustituciones. Sin el
-    // parámetro se veían los pasos de uno bajo el rótulo del otro.
-    const [memoriaPedida, setMemoriaPedida] = useState(null);
-    // Si la petición de la memoria FALLÓ. Aparte de `memoriaPedida`: sin
-    // esto, "todavía no llega" y "no va a llegar" son el mismo estado, y la
-    // pestaña se queda diciendo "Armando el paso a paso…" para siempre.
-    const [errorMemoria, setErrorMemoria] = useState(false);
-    // Se sube para volver a pedir la memoria tras un fallo. Un contador y no
-    // un booleano: hay que poder reintentar dos veces seguidas.
-    const [refrescarMemoria, setRefrescarMemoria] = useState(0);
+        && !hayQueCalcular && !hayPrecalculo;
+    // La propuesta de la ZONA abierta, del detalle perezoso. Sin "Total":
+    // con varias zonas lo común a todas es la lista de compra.
+    const detalleZona = calculo.detalle?.estado === 'listo' ? calculo.detalle.datos : null;
+    const p = useMemo(() => (detalleZona?.resultado
+        ? { ...resultadoAPropuesta(detalleZona.resultado),
+            memoria: detalleZona.memoria ?? null,
+            horario: detalleZona.horario ?? null }
+        : null), [detalleZona]);
+    const hayEquiposQueCumplen = CATEGORIAS.some(([k]) => p?.cumplen?.[k]?.length);
     // Cómo tiene configurado su mapa: se sigue, no se inventa.
     const [prefsMapa, setPrefsMapa] = useState(preferenciasMapa);
     useEffect(() => onCambioPreferenciasMapa(setPrefsMapa), []);
-
-    // Se dispara al abrir la pestaña, no al abrir el modal: si nadie mira
-    // "Cómo se calculó", esta llamada no ocurre.
-    const idProyectoGuardado = parcela?.propuesta?.proyectoId ?? null;
-    const hayMemoriaGuardada = Boolean(parcela?.propuesta?.memoriaDisponible);
-    const traeMemoriaConsigo = Boolean(parcela?.propuesta?.memoria);
-    useEffect(() => {
-        if (vistaCalculo !== 'memoria') return;
-        // Mirando una ZONA la memoria no se pide: viene con su propio
-        // desglose (`/zonas/dimensionar?detalle=1`). Esta petición es la del
-        // proyecto entero, y para una zona sería tráfico que no se usa.
-        if (zonaVista !== 'total') return;
-        if (!idProyectoGuardado || !hayMemoriaGuardada) return;
-        // Un cálculo recién hecho ya la trae en la respuesta; pedirla otra
-        // vez daría la GUARDADA, que puede ser de otro momento.
-        if (traeMemoriaConsigo) return;
-        let vigente = true;
-        const query = escenarioVisto
-            ? `?escenario=${encodeURIComponent(escenarioVisto)}` : '';
-        // CON `/api`. Sin el prefijo esto era un 404 silencioso —
-        // `apiFetch` solo concatena `API_BASE + ruta` (apiCliente.js) y
-        // todas las demás llamadas del proyecto sí lo llevan— así que el
-        // `.catch` de abajo dejaba la memoria en `null` para siempre y la
-        // pestaña "Cómo se calculó" se quedaba en "Armando el paso a
-        // paso…" sin salida. Reportado tal cual: "el cómo se calculó no
-        // envía nada". El endpoint funcionaba: devuelve sus secciones.
-        // El reinicio de la bandera va en el ÉXITO, no aquí arriba: un
-        // `setState` síncrono en el cuerpo del efecto encadena un render
-        // extra (`react-hooks/set-state-in-effect`).
-        apiFetch(`/api/calculos/proyectos/${idProyectoGuardado}/memoria${query}`)
-            .then((r) => {
-                if (!vigente) return;
-                setMemoriaPedida(r?.memoria ?? null);
-                setErrorMemoria(false);
-            })
-            // Un error aquí no puede tumbar el resto del detalle, que sí
-            // está completo — pero tampoco puede quedarse callado: sin
-            // esta bandera, "cargando" y "falló" se veían igual.
-            .catch(() => {
-                if (!vigente) return;
-                setMemoriaPedida(null);
-                setErrorMemoria(true);
-            });
-        return () => { vigente = false; };
-    }, [vistaCalculo, zonaVista, idProyectoGuardado, hayMemoriaGuardada,
-        traeMemoriaConsigo, escenarioVisto, refrescarMemoria]);
     const vistaMapa = leerVista();
     // La `key` del mapa: cambiarla lo vuelve a montar desde cero tras una
     // pérdida de contexto WebGL. Ver `onReintentar` en MapView.jsx.
@@ -637,7 +738,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     const claveApertura = `${parcela?.id ?? ''}|${isOpen}`;
     const [mapaListoDe, setMapaListoDe] = useState(null);
     const mapaListo = mapaListoDe === claveApertura;
-    const [calculando, setCalculando] = useState(false);
     const [guardando, setGuardando] = useState(false);
     const [guardado, setGuardado] = useState(false);
     const [error, setError] = useState(null);
@@ -676,23 +776,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // para siempre tras la primera apertura. Sin este efecto, el estado
     // local se arrastraba de una apertura a la siguiente — y de una PARCELA
     // a la siguiente: el botón se quedaba en "Propuesta guardada" y
-    // deshabilitado, la memoria era la de otra parcela, y `resultadoCrudo`
-    // viejo hacía que la pantalla enseñara una simulación que ya no venía
-    // a cuento (es `resultadoCrudo` quien decide `hayQueCalcular`, el pie y
-    // el selector de escenario).
-    //
-    // Los estados que YA se limpian en su propio efecto (`datosZonas`,
-    // `zonaVista`, `moviendoEquipo`) no se repiten aquí.
+    // deshabilitado. El CÁLCULO no se olvida: vive en el servidor como
+    // precálculo y `useCalculoParcela` lo vuelve a traer al abrir.
     useEffect(() => {
         if (isOpen) return;
         Promise.resolve().then(() => {
-            setResultadoCrudo(null);
             setGuardado(false);
             setError(null);
-            setMemoriaPedida(null);
-            setErrorMemoria(false);
             setVerReferencias(false);
-            setVistaCalculo('resumen');
         });
     }, [isOpen]);
 
@@ -832,62 +923,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         return { equipo: { type: 'FeatureCollection', features: rasgos } };
     }, [puntoPozo, redPrevia, zonasDeParcela]);
 
-    // ── El equipo COMPLETO de cada zona, sobre la propuesta YA GUARDADA ──
+    // ── El dibujo del cálculo ───────────────────────────────────────────
     //
-    // `parcela.trazado` (lo que ya se guardó) es de UN sistema —el de la
-    // zona 1—: con varias zonas, mirando "Total", solo se veía su bomba,
-    // sus paneles y su controlador; el segundo pozo aparecía suelto
-    // (`trazadoPrevio`, arriba) pero sin su propio arreglo. Aquí se funde
-    // el `trazado.equipo` de CADA zona —ya calculado en
-    // `dimensionarPorZona` (con `?detalle=1`, ver el efecto de
-    // `datosZonas` más abajo)— en una sola colección: la capa del mapa ya
-    // dibuja cualquier cantidad de piezas del mismo tipo (`icon-image`
-    // por `properties.tipo`, `MapView.jsx`), así que fundir features es
-    // toda la cirugía que hace falta, sin tocar ese componente.
-    //
-    // Mirando UNA zona concreta, en cambio, se enseña solo SU equipo —no
-    // el de las demás, que en ese momento se leen relajadas en el resto
-    // de la pantalla (los mecates, ver `celdasPintadas`).
-    const zonasDatos = datosZonas?.zonas ?? null;
-    const trazadoPorZonas = useMemo(() => {
-        if (!tieneVariasZonas || !zonasDatos) return null;
-        if (zonaVista !== 'total') {
-            const fila = zonasDatos.find((z) => z.numero === zonaVista);
-            return fila?.resultado?.trazado ?? null;
-        }
-        const rasgos = [];
-        // Los emisores (goteo/aspersores) TAMBIÉN son por zona — sin
-        // fundirlos, "Total" enseñaba el equipo de las dos bombas pero
-        // el riego dibujado sobre la tierra seguía siendo solo el de la
-        // zona 1, como si la zona 2 no tuviera mecates que regar.
-        const emisores = [];
-        for (const z of zonasDatos) {
-            const equipo = z.resultado?.trazado?.equipo?.features ?? [];
-            for (const f of equipo) {
-                // El sufijo "(zona N)" solo a las PIEZAS, nunca a los
-                // rótulos de cultivo. Ponérselo a todo feature con
-                // `etiqueta` producía cuatro insignias con dos parcelas de
-                // maíz: "Maíz (zona 1)" y "Maíz (zona 2)" en coordenadas
-                // idénticas, una tapando a la otra, y se leía como que la
-                // zona 1 había quedado vacía cuando estaba debajo.
-                // Reportado tal cual: "puse dos zonas pero ambos cultivos
-                // dicen zona 2". Ahora el backend ya devuelve los rótulos
-                // de CADA zona por separado (`sprites_equipo(zona=...)`),
-                // así que no hay nada que desambiguar en ellos: el nombre
-                // del cultivo se queda como el agricultor lo conoce.
-                const esRotuloDeCultivo = f.properties?.tipo === 'cultivo';
-                rasgos.push(f.properties?.etiqueta && !esRotuloDeCultivo
-                    ? { ...f, properties: { ...f.properties, etiqueta: `${f.properties.etiqueta} (zona ${z.numero})` } }
-                    : f);
-            }
-            emisores.push(...(z.resultado?.trazado?.emisores?.features ?? []));
-        }
-        if (!rasgos.length && !emisores.length) return null;
-        return {
-            equipo: { type: 'FeatureCollection', features: rasgos },
-            emisores: { type: 'FeatureCollection', features: emisores },
-        };
-    }, [tieneVariasZonas, zonasDatos, zonaVista]);
+    // El de TODAS las zonas a la vez (cada pieza con su "(zona N)"), del
+    // precálculo o de lo guardado: el mapa enseña las N bombas aunque la
+    // pestaña abierta sea una. Ver `trazadoDelResumen`.
+    const trazadoCalculado = useMemo(
+        () => trazadoDelResumen(calculo.resumen, escenarioVisto || 'neutro'),
+        [calculo.resumen, escenarioVisto]);
 
     // Qué le falta a la parcela para que el número signifique algo (cultivo,
     // método de riego). Vive aquí arriba por lo mismo que `sinCupo`: el
@@ -923,71 +966,31 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         // respetar lo mismo. Ver `datosFaltantes` para el porqué de cada uno.
         if (faltantes.length > 0) return;
         setError(null);
-        setCalculando(true);
         try {
-            const resultado = await dimensionarParcela(parcela);
-            setResultadoCrudo(resultado);
-            // Y el desglose por zona otra vez: el que hay es de ANTES de
-            // este cálculo. Se pide por el contador y no aquí mismo para
-            // que el efecto siga siendo el único sitio que lo trae.
-            setRefrescarZonas((n) => n + 1);
-            // Vuelta al escenario por omisión: el que se estaba mirando
-            // pertenecía al cálculo anterior y puede ni existir en el nuevo.
-            setEscenarioVisto(null);
+            await calculo.calcular();
             setGuardado(false);
-            // Y DECIRLO. Calcular cambiaba las cifras en silencio: si las
-            // nuevas se parecían a las viejas —que es lo normal al
-            // recalcular sin tocar nada— no había forma de saber si había
-            // pasado algo. Reportado: "le di recalcular y no estoy seguro
-            // de si se recalculó". Se nombra el paso que falta, porque
-            // calcular NO guarda: hasta que se guarde, esto es una
-            // simulación en pantalla.
-            avisoOk('Cálculo actualizado. Guárdalo para conservarlo.');
+            // Y DECIRLO, con lo que cambió: el cálculo ya no se pierde al
+            // cerrar, pero sigue sin ser una propuesta guardada.
+            avisoOk('Cálculo listo. Se conserva aunque cierres; guárdalo como propuesta para quedártelo.');
         } catch (err) {
             setError(err.data?.error || err.message || 'No se pudo calcular el dimensionamiento.');
-        } finally {
-            setCalculando(false);
         }
     };
 
     /**
      * Volver a calcular tras cambiar una ENTRADA, sin vaciar la pantalla.
      *
-     * Antes, cada panel que guardaba algo (riego por cultivo, accesorios,
-     * el equipo) hacía `setResultadoCrudo(null)`: el resultado anterior ya
-     * no valía —eso es cierto— pero borrarlo dejaba la pantalla como si
-     * nunca se hubiera calculado. Se iban de golpe la propuesta, los
-     * enlaces a las tiendas de donde salió cada precio y la comparación
-     * entre el escenario neutro y el optimista, y había que volver a
-     * empezar. Reportado tal cual: "el panel no persiste, una vez
-     * calculado todo eso se pierde, y tampoco sale el cálculo óptimo y
-     * neutro".
-     *
-     * Ahora el resultado viejo SE QUEDA en pantalla mientras se pide el
-     * nuevo, marcado como recalculándose. Lo que se ve sigue siendo
-     * verdad hasta que llega algo mejor, en vez de un hueco.
+     * Lo que se ve se queda (atenuado y avisando) mientras llega el nuevo:
+     * vaciarlo al guardar un ajuste dejaba la sensación de que el trabajo
+     * se había perdido.
      */
     const recalcular = async () => {
         setGuardado(false);
-        if (faltantes.length > 0) {
-            // Ya no se puede calcular (falta un dato): ahí sí se retira,
-            // porque mantener en pantalla un resultado que ya nadie puede
-            // reproducir sería peor que el hueco.
-            setResultadoCrudo(null);
-            return;
-        }
-        setCalculando(true);
+        if (faltantes.length > 0) return;
         try {
-            const resultado = await dimensionarParcela(parcela);
-            setResultadoCrudo(resultado);
-            setEscenarioVisto(null);
+            await calculo.calcular();
         } catch (err) {
-            // Se conserva lo que había: es de la versión anterior de las
-            // entradas, pero es más que nada, y el aviso dice que está
-            // desfasado.
             avisoError(err, 'Se guardó, pero no se pudo actualizar el cálculo.');
-        } finally {
-            setCalculando(false);
         }
     };
 
@@ -1044,83 +1047,135 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // existía y ya trae la guarda de "si hay uno vigente, te doy ese en vez
     // de hacer otro igual" (reportes/routes.py::solicitar).
     const [pidiendoPdf, setPidiendoPdf] = useState(false);
-    const generarPdf = async () => {
+    const pedirDocumentos = async ({ tecnico, porZona }) => {
         const proyectoId = parcela?.propuesta?.proyectoId;
-        if (!proyectoId || pidiendoPdf) return;
+        if (!proyectoId) return;
         setPidiendoPdf(true);
         try {
-            const r = await solicitarReporte(proyectoId, {
-                // El único ajuste que queda del documento: con el anexo de
-                // fórmulas o sin él. Lo demás ya no se pregunta.
-                tipo: detalleTecnico ? 'tecnico' : 'propuesta',
-            });
-            avisoOk(r?.reutilizado
+            const tipo = tecnico ? 'tecnico' : 'propuesta';
+            const r = await solicitarReporte(proyectoId, { tipo });
+            // "Además, uno por zona": uno por cada zona con cálculo. Antes
+            // la casilla vivía en el pie y solo llegaba a GUARDAR, que ya no
+            // genera nada: marcarla no hacía nada.
+            const zonas = porZona ? calculo.zonas.filter((z) => Object.keys(z.escenarios ?? {}).length) : [];
+            await Promise.all(zonas.map((z) => solicitarReporte(proyectoId, { tipo, zona: z.numero })));
+            // Con el botón que lleva al panel de avisos: es DONDE está el
+            // documento —listo para descargar, o con su barra mientras se
+            // genera— y desde aquí, con el modal de la parcela encima, no se
+            // llegaba sin cerrarlo a mano. `accionVerAvisos` cierra los
+            // modales abiertos y abre el panel (ver utils/avisos.js).
+            avisoOk(r?.reutilizado && !zonas.length
                 ? 'Ya tenías este documento: lo encuentras en tus documentos.'
-                : 'Tu documento se está generando. Se avisa al terminar.');
+                : (zonas.length
+                    ? `Se están generando ${zonas.length + 1} documentos. Se avisa al terminar.`
+                    : 'Tu documento se está generando. Se avisa al terminar.'),
+            accionVerAvisos());
         } catch (err) {
-            setError(err.data?.error || err.message
-                || 'No se pudo pedir el documento.');
+            setError(err.data?.error || err.message || 'No se pudo pedir el documento.');
         } finally {
             setPidiendoPdf(false);
         }
     };
 
-    // "Separar por zona": el combinado (todas las zonas en un documento)
-    // sale solo, sin pedirlo — esto es SOLO para pedir, además, uno por
-    // zona. Apagado por defecto: pedir N documentos donde uno ya alcanza
-    // no debería ser la opción que nadie tocó.
-    const [separarPorZona, setSepararPorZona] = useState(false);
+    // ── Qué documento, se pregunta al pedirlo ───────────────────────────
+    //
+    // Las dos casillas vivían fijas en el pie: lo hacían alto (media
+    // pantalla en un teléfono) para dos opciones que se usan al pedir el
+    // PDF, no antes. Ahora se preguntan en ese momento, con la preferencia
+    // guardada del usuario marcada, y con la opción de recordarla.
+    const generarPdf = () => {
+        if (!parcela?.propuesta?.proyectoId || pidiendoPdf) return;
+        const inputs = [
+            { type: 'checkbox', label: 'Incluir el detalle del cálculo (fórmulas y valores)',
+              value: 'tecnico', checked: detalleTecnico },
+            ...(tieneVariasZonas
+                ? [{ type: 'checkbox', label: 'Además, un documento por cada zona', value: 'zona' }]
+                : []),
+            ...(!esInvitado
+                ? [{ type: 'checkbox', label: 'Recordar lo del detalle para mis próximos proyectos', value: 'recordar' }]
+                : []),
+        ];
+        presentAlert({
+            header: 'Generar el documento',
+            message: 'Trae los dos juegos de supuestos, prudente y optimista'
+                + (tieneVariasZonas ? ', y todas las zonas.' : '.'),
+            inputs,
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Generar',
+                    handler: (valores = []) => {
+                        const tecnico = valores.includes('tecnico');
+                        setDetalleTecnico(tecnico);
+                        if (valores.includes('recordar')) {
+                            apiFetch('/api/auth/me', {
+                                method: 'PATCH',
+                                body: JSON.stringify({ incluir_detalle_calculo: tecnico }),
+                            }).then(({ user }) => actualizarPerfil(user))
+                                .catch((err) => avisoError(err, 'No se pudo guardar la preferencia.'));
+                        }
+                        pedirDocumentos({ tecnico, porZona: valores.includes('zona') });
+                    },
+                },
+            ],
+        });
+    };
+
+    // Lo que el mapa necesita para dibujar la parcela. Mismos helpers que
+    // la miniatura: si se calcularan aparte, el recuadro de la lista y el
+    // mapa de aquí podrían enseñar cosas distintas de la misma parcela.
+    //
+    // MEMORIZADO, y antes del `return` de abajo (reglas de hooks). Se
+    // recalculaba en cada render: cualquier cambio de estado del modal
+    // entregaba al mapa una malla y unos mecates NUEVOS aunque fueran los
+    // mismos, y el mapa rehacía la malla 3D y volvía a mandar los mecates a
+    // su worker — la malla y los vértices iban con retraso respecto al resto.
+    const cultivosCatalogo = useCultivos();
+    const vertices = parcela?.vertices ?? null;
+    const anguloRejilla = parcela?.rejilla_meta?.angulo ?? 0;
+    const celdasParcela = parcela?.celdas;
+    const expandidasParcela = parcela?.rejilla_meta?.expandidas;
+    // Mecates a los que se QUITÓ la tubería a mano (`red_conduccion.sin_tuberia`
+    // de cada zona, o de la parcela si tiene una sola): en rojo y sin plantas
+    // encima, igual que en el paso de marcar el pozo (CuadriculaPozo.jsx) —
+    // la advertencia de que ninguna bomba los riega.
+    const zonasParcela = parcela?.zonas;
+    const redParcela = parcela?.red_conduccion;
+    const sinTuberiaVista = useMemo(() => {
+        const zonas = zonasParcela?.length ? zonasParcela : [{ numero: 1, red_conduccion: redParcela }];
+        return new Set(zonas
+            .filter((z) => zonaVista === 'total' || !tieneVariasZonas || z.numero === zonaVista)
+            .flatMap((z) => z.red_conduccion?.sin_tuberia ?? []));
+    }, [zonasParcela, redParcela, zonaVista, tieneVariasZonas]);
+    const rojoSinTuberia = useMemo(() => getComputedStyle(document.documentElement)
+        .getPropertyValue('--ion-color-danger').trim(), []);
+    const celdasPintadas = useMemo(() => (vertices
+        ? mecatesPintados(vertices, celdasParcela, expandidasParcela, colorDeCultivoId, anguloRejilla)
+            // Mirando una zona concreta (no "Total"): los mecates de las
+            // DEMÁS zonas se leen relajados — es lo que hace que el mapa
+            // muestre "este es el área de esta bomba" en vez de pintar la
+            // parcela entera igual, sin importar qué pestaña esté abierta.
+            .map((c) => {
+                if (sinTuberiaVista.has(c.clave) && rojoSinTuberia) return { ...c, color: rojoSinTuberia, cultivoId: null };
+                if (zonaVista === 'total' || !tieneVariasZonas) return c;
+                const zonaDeLaCelda = celdasParcela?.[c.clave]?.zona_numero ?? 1;
+                return zonaDeLaCelda === zonaVista
+                    ? c : { ...c, color: colorZonaInactiva(c.color) };
+            })
+        : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- el catálogo cambia los colores
+    ), [vertices, celdasParcela, expandidasParcela, anguloRejilla, zonaVista, tieneVariasZonas, cultivosCatalogo, sinTuberiaVista, rojoSinTuberia]);
+    const rejillaMecates = useMemo(() => (vertices && vertices.length >= 3
+        ? segmentosRejilla(vertices, vertices[0], anguloRejilla)
+        : null), [vertices, anguloRejilla]);
+    const etiquetas = useMemo(() => (vertices ? etiquetasDeMecates(parcela, vertices) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- el catálogo cambia los nombres
+        [parcela, vertices, cultivosCatalogo]);
 
     if (!parcela) return null;
-    // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
-    // El resultado que se está MIRANDO. Con `escenarioVisto` puesto se
-    // toma ese de `escenarios`; si no existe (un backend viejo, o un solo
-    // escenario), se cae al que vino — nunca a nada.
-    const crudoVisto = (escenarioVisto && resultadoCrudo?.escenarios?.[escenarioVisto])
-        || resultadoCrudo;
-    // La ZONA que se está mirando ("Total" por omisión). Vale en TODOS los
-    // estados, también con un cálculo fresco en pantalla: `datosZonas` sale
-    // de `/zonas/dimensionar`, que dimensiona cada pozo por separado con
-    // los mismos datos, y se vuelve a pedir al calcular (`refrescarZonas`).
-    //
-    // Antes esto exigía `!crudoVisto`, así que las pestañas de zona
-    // desaparecían JUSTO al calcular — el momento en que hay algo que
-    // mirar. Y peor: `zonaVista` se quedaba pegado en "Zona 2", `filaZona`
-    // pasaba a null y la pantalla decía "la Zona 2 todavía no tiene mecates
-    // sembrados" (falso) y escondía el resumen y la memoria enteros.
-    const filaZona = zonaVista !== 'total'
-        ? datosZonas?.zonas.find((z) => z.numero === zonaVista) : null;
-    // ¿Existe la pestaña "Cómo se calculó" en lo que se está mirando? No,
-    // para una zona SIN memoria (una vacía, o una propuesta vieja): su
-    // botón no se pinta. Se DERIVA en vez de corregir `vistaCalculo` con un
-    // efecto porque a esta altura ya hubo un `return` temprano y aquí no
-    // pueden ir hooks — y porque un estado que se arregla solo al pintar es
-    // un estado que puede quedar mal un fotograma.
-    const hayPestanaMemoria = zonaVista === 'total' || Boolean(filaZona?.memoria);
-    // Lo que se enseña de verdad: si se pidió la memoria y no hay pestaña
-    // para ella, el resumen. Sin esto, cambiar a una zona vacía estando en
-    // "Cómo se calculó" dejaba la pantalla en blanco.
-    const vistaCalculoReal = (vistaCalculo === 'memoria' && !hayPestanaMemoria)
-        ? 'resumen' : vistaCalculo;
-    const p = filaZona?.resultado ? resultadoAPropuesta(filaZona.resultado)
-        : (crudoVisto ? resultadoAPropuesta(crudoVisto) : parcela.propuesta);
-    // La memoria del escenario que se está mirando. Sale de lo GUARDADO
-    // (`escenarios_calculados`), así que cerrar y volver a abrir la trae
-    // igual — no se recalcula, que daría otros números si el catálogo o
-    // la climatología cambiaron desde que se hizo la propuesta.
-    //
-    // Puede NO venir con la propuesta: el listado de parcelas manda el
-    // booleano `memoria_disponible` y no los kB de pasos, así que en una
-    // parcela ya guardada esto es `null` hasta que se abre la pestaña y se
-    // piden. Antes esa ausencia se leía como "no hay memoria" y la
-    // pantalla avisaba de que la propuesta se había calculado antes de que
-    // el sistema guardara el detalle — en propuestas recién hechas. Ver
-    // `memoriaPedida` más abajo.
-    const memoriaEnMano = p?.memoria ?? parcela?.propuesta?.memoria ?? null;
-    // La que se pidió al servidor (`memoriaPedida`) solo entra cuando no
-    // vino ninguna con la propuesta: un cálculo recién hecho ya la trae, y
-    // esa es la buena porque es la del resultado que se está mirando.
-    const memoria = memoriaEnMano ?? memoriaPedida;
+    // La fila de la zona abierta en el resumen: sus avisos (sin pozo,
+    // mecates sin tubería, vacía) no dependen del detalle.
+    const filaZona = calculo.zona;
     // ── Cuánta tubería, y de dónde sale el número ───────────────────────
     //
     // Por orden de qué sabe más:
@@ -1139,6 +1194,30 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // Cuántos ramales y codos tiene esa red, para poder decir que el número
     // no es una recta al pozo sino un recorrido que llega a cada bloque.
     const redDibujada = parcela.red_conduccion ?? null;
+    // ── "Tubería al pozo" decía una cosa y enseñaba otra ────────────────
+    //
+    // `tuberiaM` sale de `red_conduccion.longitud_m`, y eso es la suma de
+    // TODOS los tramos: el tronco que trae el agua del pozo al terreno MÁS
+    // el ramal que llega a cada bloque sembrado (ver
+    // trazado.py::_red_conduccion, `largo_total`). O sea la tubería que hay
+    // que comprar, no la distancia al pozo.
+    //
+    // Reportado tal cual: "más que tubería al pozo sería tubería o
+    // infraestructura total de tubería — la tubería al pozo sería la
+    // distancia del mecate inicial al pozo […] por lo que veo muestra el
+    // total". Correcto, y el nombre era el problema.
+    //
+    // El preset a mano (`longitud_tuberia_m`, "cerca/lejos · 50 m") SÍ es
+    // una distancia al pozo, así que el rótulo depende de cuál de los dos
+    // está mandando el número, en vez de llamarlos igual.
+    //
+    // El tronco es el primer ramal, el único con `bloque: null` — se
+    // reparte delante a propósito (mismo archivo). Enseñarlo al lado del
+    // total es lo que explica la cifra: "81 m en total, de los cuales 13
+    // del pozo al terreno".
+    const troncoM = troncoDeRed(redDibujada);
+    const tuberiaEsTotal = redDibujada != null && parcela.longitud_tuberia_m == null;
+    const rotuloTuberia = tuberiaEsTotal ? 'Tubería de conducción' : 'Distancia al pozo';
 
     // De dónde salió cada precio.
     //
@@ -1151,18 +1230,13 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     const tiendasDeReferencia = referenciasDe(p?.cumplen).length
         ? referenciasDe(p?.cumplen)
         : referenciasCongeladas(parcela?.propuesta?.preciosReferencia);
-    const { hsp: hspCalculado, precipitacionMm: precipitacionCalculada } = crudoVisto
-        ? resumenClimaticoDe(crudoVisto)
-        : { hsp: null, precipitacionMm: null };
     const hectareas = (parcela.areaM2 / 10000).toFixed(2);
     // Los ids de lo que la propuesta USA, para poder marcarlos en la lista
     // de compatibles. Sin esto, un equipo caro de la lista parecía el
     // precio del sistema.
-    // Los escenarios que el servidor calculó, y cuál se mira.
-    const escenariosDisponibles = Object.keys(resultadoCrudo?.escenarios ?? {});
-    const escenarioActual = escenarioVisto
-        ?? crudoVisto?.supuestos?.escenario
-        ?? escenariosDisponibles[0];
+    // Los escenarios que tiene la zona abierta, y cuál se mira.
+    const escenariosDisponibles = Object.keys(filaZona?.escenarios ?? {});
+    const escenarioActual = calculo.escenarioZona;
 
     // De dónde salió el Kc de CADA cultivo en el último cálculo real —
     // 'curva' (FAO-56, con las 4 etapas) o 'kc_medio' (el plano, cuando
@@ -1173,36 +1247,13 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // silencioso". Se usa el crudo si hay uno recién calculado en esta
     // sesión; si no, el de la última propuesta guardada.
     const origenKcPorCultivo = Object.fromEntries(
-        (crudoVisto?.agronomia?.reparto ?? parcela.propuesta?.agronomia?.reparto ?? [])
+        (detalleZona?.resultado?.agronomia?.reparto ?? [])
             .map((r) => [r.cultivo_id, r.origen_kc]),
     );
 
-    // Lo que el mapa necesita para dibujar la parcela. Mismos helpers que
-    // la miniatura: si se calcularan aparte, el recuadro de la lista y el
-    // mapa de aquí podrían enseñar cosas distintas de la misma parcela.
-    const vertices = parcela.vertices ?? null;
-    const anguloRejilla = parcela.rejilla_meta?.angulo ?? 0;
-    const celdasPintadas = vertices
-        ? mecatesPintados(vertices, parcela.celdas,
-                          parcela.rejilla_meta?.expandidas, colorDeCultivoId, anguloRejilla)
-            // Mirando una zona concreta (no "Total"): los mecates de las
-            // DEMÁS zonas se leen relajados — es lo que hace que el mapa
-            // muestre "este es el área de esta bomba" en vez de pintar la
-            // parcela entera igual, sin importar qué pestaña esté abierta.
-            .map((c) => {
-                if (zonaVista === 'total' || !tieneVariasZonas) return c;
-                const zonaDeLaCelda = parcela.celdas?.[c.clave]?.zona_numero ?? 1;
-                return zonaDeLaCelda === zonaVista
-                    ? c : { ...c, color: colorZonaInactiva(c.color) };
-            })
-        : null;
-    const rejillaMecates = vertices && vertices.length >= 3
-        ? segmentosRejilla(vertices, vertices[0], anguloRejilla)
-        : null;
-    const etiquetas = vertices ? etiquetasDeMecates(parcela, vertices) : null;
 
     const guardar = async () => {
-        if (!resultadoCrudo) return;
+        if (!hayPrecalculo) return;
         setError(null);
         setGuardando(true);
         // `parcela.id` viene normalizado como "PRC-<id numérico>" (ver
@@ -1210,7 +1261,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         const idNumerico = Number(parcela.id.split('-')[1]);
         try {
             await guardarProyecto(
-                idNumerico, resultadoCrudo, parcela.nombre,
+                // El backend guarda SU precálculo por zonas (o lo rehace si
+                // las entradas cambiaron): no se manda ningún resultado.
+                idNumerico, null, parcela.nombre,
                 // Lista VACÍA = "guarda, no generes nada": el documento se
                 // pide con su propio botón. Salvo sin cuenta, donde guardar
                 // es justo lo que NO se puede hacer y el documento es lo
@@ -1222,7 +1275,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 // único que puede tener quien entró como invitado, y
                 // pedirle lo otro le devolvería un 409 que no puede
                 // resolver desde este botón.
-                { soloDocumento: esInvitado, detalleTecnico, separarPorZona },
+                { soloDocumento: esInvitado, detalleTecnico },
             );
             // Marca la parcela como calculada — mismo campo que ya lee
             // normalizar() en parcelasGuardadas.js ('activo' →
@@ -1234,22 +1287,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             // seguía marcando el paso pendiente hasta el próximo login.
             recargarPrimerosPasos();
             setGuardado(true);
-            // ── Y se deja de mirar la simulación local ──────────────────
-            //
-            // `p` (más arriba) prioriza `crudoVisto` sobre
-            // `parcela.propuesta`, así que mientras `resultadoCrudo`
-            // existiera la pantalla seguía enseñando el cálculo en memoria
-            // y NO lo que se acababa de guardar. Con el modal montado de
-            // forma permanente (`keepContentsMounted`), eso obligaba a
-            // cerrarlo y abrirlo para ver el resultado — reportado tal
-            // cual: "el componente no se actualiza en tiempo real, tengo
-            // que estar cerrando y abriendo".
-            //
-            // Va DESPUÉS del `actualizarParcelaTrazada` de arriba, que
-            // dispara el refetch silencioso de la lista: cuando esto corre,
-            // `parcela.propuesta` ya viene en camino con lo guardado.
-            setResultadoCrudo(null);
-            setMemoriaPedida(null);
+            // Lo guardado pasa a ser lo que se mira: el backend ya descartó
+            // el precálculo, y el refetch silencioso de la lista trae la
+            // propuesta nueva. Se vuelve a preguntar en cuanto llega.
+            calculo.recargar();
             // El documento arranca SOLO al guardar (el backend lo encola),
             // así que no hay un segundo botón que nadie tocaba. Se dice
             // aquí para que la espera tenga explicación: guardar es
@@ -1383,7 +1424,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // `resultadoCrudo` cuenta también: un cálculo recién hecho en esta misma
     // pantalla es tan vigente como uno guardado.
     const ajustesAsentados = Boolean(
-        (parcela.propuesta && !parcela.propuesta.obsoleta) || resultadoCrudo,
+        (parcela.propuesta && !parcela.propuesta.obsoleta) || hayPrecalculo,
     );
 
     // Cuántas piezas de riego y cuántos turnos. El dibujo se lee de un
@@ -1443,7 +1484,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         (obtenerCatalogos().cultivos ?? []).find((c) => c.id === cultivoId)?.kc ?? null;
 
     const resumenEmisores = (() => {
-        const r = resultadoCrudo?.trazado?.emisores?.resumen;
+        const r = detalleZona?.resultado?.trazado?.emisores?.resumen;
         if (!r) return null;
         const que = r.metodo === 'goteo' ? 'líneas de cinta' : 'aspersores';
         // Coma y no punto medio: es una frase corta, y §3.1 deja el punto
@@ -1590,8 +1631,8 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         trazadoRiego={trazadoVisible({
                             variasZonas: tieneVariasZonas,
                             faltaCalcular: hayQueCalcular,
-                            crudo: crudoVisto?.trazado,
-                            porZonas: trazadoPorZonas,
+                            crudo: trazadoCalculado,
+                            porZonas: trazadoCalculado,
                             guardado: parcela.trazado,
                             previo: trazadoPrevio,
                         })}
@@ -1770,11 +1811,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             const usaKcPlano = origenKcPorCultivo[c.cultivo_id] === 'kc_medio';
                             return (
                                 <IonItem key={c.cultivo_id}>
-                                    <IonIcon
-                                        slot="start"
-                                        icon={leafOutline}
-                                        style={{ color: colorDeCultivoId(c.cultivo_id) }}
-                                    />
+                                    <span slot="start" style={{ display: 'inline-flex', marginInlineEnd: 16 }}>
+                                        <IconoCultivo nombre={c.nombre} tam={24} />
+                                    </span>
                                     <IonLabel>
                                         {c.nombre}
                                         <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
@@ -1848,11 +1887,33 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         calculado nada todavía. Al mirar una zona concreta
                         se vuelve a la fila editable de siempre —esa sí es
                         la de la zona activa, gracias a `p`. */}
-                    {tieneVariasZonas && zonaVista === 'total' && (zonasDeParcela ?? []).map((z) => (
+                    {tieneVariasZonas && (zonasDeParcela ?? []).map((z) => (
                         <IonItem key={z.numero} lines="none">
                             <IonIcon slot="start" icon={resizeOutline} color="primary" />
                             <IonLabel className="ion-text-wrap">
-                                {`Tubería a zona ${z.numero}`}
+                                {/* "Tubería DE la zona", no "a la zona": el
+                                    número es `red_conduccion.longitud_m`, o
+                                    sea TODO el tendido de esa zona —el tronco
+                                    del pozo al terreno más el ramal a cada
+                                    bloque sembrado—, no la distancia hasta
+                                    ella. Es el mismo defecto que se corrigió
+                                    en la fila de una sola zona («Tubería al
+                                    pozo» → «Tubería de conducción»), y estaba
+                                    igual aquí. */}
+                                {`Tubería de la zona ${z.numero}`}
+                                {z.red_conduccion?.longitud_m != null && (
+                                    <IonNote className="prefs-hint">
+                                        {'Todo el tendido de esta zona'}
+                                        {troncoDeRed(z.red_conduccion) != null
+                                            ? `: ${troncoDeRed(z.red_conduccion)} m del pozo al terreno`
+                                            : ''}
+                                        {z.red_conduccion.bloques
+                                            ? `${troncoDeRed(z.red_conduccion) != null ? ' y el resto' : ': '}`
+                                              + ` repartiendo a ${z.red_conduccion.bloques} `
+                                              + `${z.red_conduccion.bloques === 1 ? 'bloque' : 'bloques'}`
+                                            : ''}
+                                    </IonNote>
+                                )}
                             </IonLabel>
                             <IonNote slot="end">
                                 {z.red_conduccion?.longitud_m != null
@@ -1870,24 +1931,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         la tubería de esa zona, y se ignora por completo —
                         cada zona mide la suya desde su propio pozo, y eso
                         ya sale arriba, zona por zona. */}
-                    {tieneVariasZonas && zonaVista !== 'total' && (
-                        <IonItem lines="none">
-                            <IonIcon slot="start" icon={resizeOutline} color="primary" />
-                            <IonLabel className="ion-text-wrap">
-                                {`Tubería de la zona ${zonaVista}`}
-                            </IonLabel>
-                            <IonNote slot="end">
-                                {(() => {
-                                    const zv = (zonasDeParcela ?? [])
-                                        .find((z) => z.numero === zonaVista);
-                                    if (zv?.red_conduccion?.longitud_m != null) {
-                                        return `${Math.round(zv.red_conduccion.longitud_m * 10) / 10} m`;
-                                    }
-                                    return zv?.punto_equipo != null ? 'Sin trazo' : 'Sin pozo marcado';
-                                })()}
-                            </IonNote>
-                        </IonItem>
-                    )}
                     {!tieneVariasZonas && (
                     <IonItem lines="none">
                         <IonIcon slot="start" icon={resizeOutline} color="primary" />
@@ -1902,7 +1945,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         {editandoTuberia ? (
                             <>
                                 <IonSelect
-                                    label="Tubería al pozo"
+                                    label={rotuloTuberia}
                                     labelPlacement="stacked"
                                     interface="action-sheet"
                                     cancelText="Cancelar"
@@ -1946,30 +1989,35 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         ) : (
                             <>
                                 <IonLabel className="ion-text-wrap">
-                                    Tubería al pozo
+                                    {rotuloTuberia}
                                     {/* De DÓNDE salió el número. Una medida
                                         del trazo y un preset elegido a ojo
                                         no valen lo mismo, y quien va a
                                         comprar la manguera tiene que poder
                                         distinguirlo (mismo criterio que
-                                        `origen_profundidad`). */}
+                                        `origen_profundidad`).
+
+                                        Con la red dibujada se dice además
+                                        QUÉ mide el total: el tronco del pozo
+                                        al terreno y el reparto a los
+                                        bloques. Ver `troncoM` arriba para el
+                                        porqué. */}
                                     <IonNote className="prefs-hint">
                                         {parcela.longitud_tuberia_m != null
                                             ? (distanciaPresetDe(parcela.longitud_tuberia_m)?.etiqueta
                                                 ?? 'Corregida a mano')
                                             : redDibujada
-                                                // Lo que de verdad se trazó, con
-                                                // sus números: el recorrido llega
-                                                // a cada bloque sembrado, no es
-                                                // una recta al pozo, y decirlo
-                                                // es lo que explica el largo.
-                                                ? `Del recorrido que dibujaste`
+                                                ? 'Todo el tendido que dibujaste'
+                                                    + (troncoM != null
+                                                        ? `: ${troncoM} m del pozo al terreno`
+                                                        : '')
                                                     + (redDibujada.bloques
-                                                        ? `, a ${redDibujada.bloques} `
+                                                        ? `${troncoM != null ? ' y el resto' : ': '}`
+                                                          + ` repartiendo a ${redDibujada.bloques} `
                                                           + `${redDibujada.bloques === 1 ? 'bloque' : 'bloques'}`
                                                         : '')
                                                     + (redDibujada.codos
-                                                        ? ` y ${redDibujada.codos} `
+                                                        ? `, con ${redDibujada.codos} `
                                                           + `${redDibujada.codos === 1 ? 'vuelta' : 'vueltas'}`
                                                         : '')
                                                 : parcela.punto_equipo != null
@@ -1980,7 +2028,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 <IonNote slot="end">
                                     {tuberiaM != null ? `${Math.round(tuberiaM * 10) / 10} m` : 'Sin dato'}
                                 </IonNote>
-                                <IonButton slot="end" fill="clear" size="small" aria-label="Editar distancia de tubería"
+                                <IonButton slot="end" fill="clear" size="small" aria-label={`Editar ${rotuloTuberia.toLowerCase()}`}
                                     onClick={() => {
                                         setValorTuberia(parcela.longitud_tuberia_m != null ? String(parcela.longitud_tuberia_m) : '');
                                         setEditandoTuberia(true);
@@ -2014,6 +2062,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 <RiegoMedidoPanel
                     ref={refSuelo}
                     conPie
+                    modalAbierto={isOpen}
                     parcela={parcela}
                     onSeleccionSinGuardar={setSinGuardar}
                     // ASENTADO cuando ya hay una propuesta vigente: este dato
@@ -2039,9 +2088,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 <MetodoPorCultivoPanel
                     ref={refRiego}
                     conPie
+                    modalAbierto={isOpen}
                     parcela={parcela}
                     asentado={ajustesAsentados}
-                    avisos={resultadoCrudo?.agronomia?.avisos_metodo
+                    avisos={detalleZona?.resultado?.agronomia?.avisos_metodo
                         ?? avisosDelReparto(parcela)}
                     onGuardado={recalcular}
                 />
@@ -2085,184 +2135,141 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         a pelo y abrir una parcela así reventaba el modal entero.
                         Ahora se dice lo que pasa —que falta dimensionar— en vez de
                         enseñar ceros, que se leerían como un resultado real. */}
-                    {calculando && !p ? (
-                        // PRIMER cálculo: no hay nada anterior que enseñar,
-                        // así que el esqueleto. Nada de porcentaje:
-                        // /dimensionar es una simulación al vuelo, sin etapas
-                        // reales que reportar, y un progreso fabricado por
-                        // tiempo mentiría.
+                    {/* ── La propuesta, ZONA POR ZONA ──────────────────────
+                        Cada zona es un sistema: su bomba, sus paneles, su
+                        tubería. Con varias, una barra de pestañas fija arriba
+                        (la del sistema de diseño, §5.3: `IonToolbar` con
+                        `IonSegment`, y valores en TEXTO — con el número y los
+                        botones en texto ninguna pestaña quedaba marcada) y,
+                        al final, lo que se compra para todas. Ya no hay
+                        "Total": era el cálculo de una bomba que no existe.
+
+                        Lo que antes eran pestañas anidadas (Resumen / Cómo se
+                        calculó) son ahora secciones plegables: se puede tener
+                        abierto el paso a paso y el horario a la vez, y cambiar
+                        de zona no deja la pantalla en blanco. */}
+                    {calculo.cargando && !calculo.resumen ? (
                         <SkeletonDatosProyecto />
-                    ) : p ? (
+                    ) : calculo.resumen ? (
+                        <>
+                        <div className="modal-parcela__barra">
+                            {tieneVariasZonas && (
+                                <IonToolbar>
+                                    <IonSegment
+                                        value={String(zonaVista)}
+                                        onIonChange={(e) => calculo.setZonaVista(Number(e.detail.value))}
+                                    >
+                                        {calculo.zonas.map((z) => (
+                                            <IonSegmentButton key={z.numero} value={String(z.numero)}>
+                                                <IonLabel>{`Zona ${z.numero}`}</IonLabel>
+                                            </IonSegmentButton>
+                                        ))}
+                                    </IonSegment>
+                                </IonToolbar>
+                            )}
+                            {escenariosDisponibles.length > 1 && (
+                                <IonToolbar>
+                                    <IonSegment
+                                        value={escenarioActual}
+                                        onIonChange={(e) => setEscenarioVisto(e.detail.value)}
+                                    >
+                                        {escenariosDisponibles.map((clave) => (
+                                            <IonSegmentButton key={clave} value={clave}>
+                                                <IonLabel>{ETIQUETA_ESCENARIO[clave] ?? clave}</IonLabel>
+                                            </IonSegmentButton>
+                                        ))}
+                                    </IonSegment>
+                                </IonToolbar>
+                            )}
+                        </div>
                         <IonList inset className={calculando ? 'propuesta--actualizando' : undefined}>
                             <IonListHeader>
-                                <IonLabel>Propuesta de dimensionamiento</IonLabel>
+                                <IonLabel>
+                                    {tieneVariasZonas ? `Zona ${zonaVista}` : 'Propuesta de dimensionamiento'}
+                                </IonLabel>
                             </IonListHeader>
 
-                            {/* RECÁLCULO sobre una propuesta que ya existe.
-                                Se queda a la vista, atenuada y con este aviso
-                                encima, en vez de sustituirla por un esqueleto:
-                                vaciar la pantalla al guardar cualquier ajuste
-                                dejaba la sensación de que el trabajo se había
-                                perdido, y con él se iban los enlaces a las
-                                tiendas y la comparación de escenarios.
+                            {/* De dónde sale lo que se ve. El precálculo se
+                                conserva al cerrar, pero NO es una propuesta:
+                                decirlo evita creer que ya quedó guardado. */}
+                            <IonItem lines="full">
+                                <IonIcon slot="start" icon={hayPrecalculo ? calculatorOutline : checkmarkCircle}
+                                         color={hayPrecalculo ? 'warning' : 'success'} />
+                                <IonLabel className="ion-text-wrap">
+                                    {hayPrecalculo ? 'Cálculo sin guardar' : 'Propuesta guardada'}
+                                    <IonNote>
+                                        {` ${new Date(calculo.resumen.calculado_en).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}`}
+                                        {hayPrecalculo && ', se conserva aunque cierres. Guárdalo para quedártelo'}
+                                    </IonNote>
+                                </IonLabel>
+                                {hayPrecalculo && hayPropuestaGuardada && (
+                                    <IonButton slot="end" fill="clear" size="small" onClick={calculo.descartar}>
+                                        Ver lo guardado
+                                    </IonButton>
+                                )}
+                            </IonItem>
 
-                                El aviso es la condición para poder hacerlo:
-                                enseñar cifras de la versión anterior SIN
-                                decirlo sí sería engañoso, que es de lo que
-                                avisaba el esqueleto. Dicho, no lo es. */}
                             {calculando && (
                                 <IonItem lines="full">
                                     <IonSpinner name="dots" slot="start" />
                                     <IonLabel className="ion-text-wrap">
                                         <IonNote>
-                                            Actualizando con lo que acabas de guardar.
-                                            Las cifras de abajo son del cálculo anterior.
+                                            Calculando con lo último que guardaste. Las cifras de
+                                            abajo son del cálculo anterior.
                                         </IonNote>
                                     </IonLabel>
                                 </IonItem>
                             )}
 
-                            {/* Con qué supuestos. Los dos vienen ya
-                                calculados del servidor, así que alternar no
-                                pide nada — y no es un detalle menor: la
-                                diferencia entre ser prudente y ser optimista
-                                con la lluvia útil y la suciedad de los
-                                paneles vale un panel de cinco. Verla es lo
-                                que permite decidir cuánto margen se quiere. */}
                             {escenariosDisponibles.length > 1 && (
-                                <>
-                                    <IonItem lines="none">
-                                        <IonSegment
-                                            value={escenarioActual}
-                                            onIonChange={(e) => setEscenarioVisto(e.detail.value)}
-                                        >
-                                            {escenariosDisponibles.map((clave) => (
-                                                <IonSegmentButton key={clave} value={clave}>
-                                                    <IonLabel>{ETIQUETA_ESCENARIO[clave] ?? clave}</IonLabel>
-                                                </IonSegmentButton>
-                                            ))}
-                                        </IonSegment>
-                                    </IonItem>
-                                    <IonItem lines="full">
-                                        <IonNote className="ion-text-wrap">
-                                            {EXPLICACION_ESCENARIO[escenarioActual]
-                                                ?? 'Otro juego de supuestos.'}
-                                        </IonNote>
-                                    </IonItem>
-                                </>
-                            )}
-                            {/* Los DATOS simples (icono + etiqueta + valor) en
-                                una rejilla — 2 columnas en móvil, 3 desde
-                                tablet, con el mismo `DatoProyecto` que ya usa
-                                Mi Resumen para estos MISMOS campos del
-                                último proyecto. Lo que no es un dato suelto
-                                (el desglose de presión, la tubería, la
-                                lluvia, los avisos, "lo que la bomba tiene
-                                que dar") sigue como renglón de lista, debajo
-                                de la rejilla — pedido explícito: columnas
-                                con espacio para mostrarlas, filas en móvil. */}
-                            {/* Zonas de riego: "Total" (el agregado de
-                                siempre) o cada pozo por separado — pedido
-                                explícito: "todo en tabs desplegable". Solo
-                                aparece con más de un pozo, pero en TODOS
-                                los estados: antes se escondía en cuanto
-                                había un cálculo en pantalla (`!crudoVisto`),
-                                o sea justo cuando hay algo que mirar por
-                                zona. Ver `filaZona`, arriba. */}
-                            {tieneVariasZonas && (
-                                <IonItem lines="none">
-                                    <IonSegment
-                                        value={zonaVista}
-                                        onIonChange={(e) => {
-                                            const valor = e.detail.value === 'total' ? 'total' : Number(e.detail.value);
-                                            setZonaVista(valor);
-                                            // Sin "Cómo se calculó" por zona (ver más abajo):
-                                            // si se venía mirando esa pestaña en "Total", se
-                                            // cae a "Resumen" al cambiar de zona.
-                                            if (valor !== 'total') setVistaCalculo('resumen');
-                                        }}
-                                    >
-                                        <IonSegmentButton value="total">
-                                            <IonLabel>Total</IonLabel>
-                                        </IonSegmentButton>
-                                        {parcela.zonas.map((z) => (
-                                            <IonSegmentButton key={z.numero} value={String(z.numero)}>
-                                                <IonLabel>Zona {z.numero}</IonLabel>
-                                            </IonSegmentButton>
-                                        ))}
-                                    </IonSegment>
+                                <IonItem lines="full">
+                                    <IonNote className="ion-text-wrap">
+                                        {EXPLICACION_ESCENARIO[escenarioActual]
+                                            ?? 'Otro juego de supuestos.'}
+                                    </IonNote>
                                 </IonItem>
                             )}
-                            {/* Sin cálculo todavía no hay nada que
-                                desglosar, y el desglose ni se pide (ver el
-                                efecto de `datosZonas`). Antes esto ponía un
-                                "Calculando cada zona por separado…" que se
-                                quedaba girando para siempre, porque no
-                                había ninguna petición en curso. */}
-                            {zonaVista !== 'total' && hayQueCalcular && (
+
+                            {(filaZona?.vacia || filaZona?.incompleta) && (
                                 <IonItem lines="full">
+                                    <IonIcon icon={alertCircleOutline} slot="start" color="medium" />
                                     <IonLabel className="ion-text-wrap">
                                         <IonNote>
-                                            {`Falta calcular. Cuando lo hagas, aquí sale el `
-                                             + `sistema de la Zona ${zonaVista}: su bomba, sus `
-                                             + 'paneles y su controlador.'}
-                                        </IonNote>
-                                    </IonLabel>
-                                </IonItem>
-                            )}
-                            {zonaVista !== 'total' && !hayQueCalcular && !datosZonas && (
-                                <IonItem lines="full">
-                                    <IonSpinner name="dots" slot="start" />
-                                    <IonLabel className="ion-text-wrap">
-                                        <IonNote>Calculando cada zona por separado…</IonNote>
-                                    </IonLabel>
-                                </IonItem>
-                            )}
-                            {zonaVista !== 'total' && datosZonas && !filaZona?.resultado && (
-                                <IonItem lines="full">
-                                    <IonLabel className="ion-text-wrap">
-                                        <IonNote>
-                                            {filaZona?.vacia
-                                                ? `La Zona ${zonaVista} todavía no tiene mecates sembrados.`
-                                                : `A la Zona ${zonaVista} le falta el método de riego u otro `
-                                                    + 'dato para poder calcularla.'}
+                                            {filaZona.vacia
+                                                ? `La Zona ${zonaVista} todavía no tiene mecates sembrados que regar.`
+                                                : (filaZona.falta === 'metodo_riego'
+                                                    ? `A la Zona ${zonaVista} le falta decir con qué se riega cada cultivo.`
+                                                    : `A la Zona ${zonaVista} le falta decir qué siembras.`)}
                                         </IonNote>
                                     </IonLabel>
                                 </IonItem>
                             )}
 
                             {/* Mecates sembrados a los que el agricultor
-                                quitó la tubería a mano en el paso 4. Su
-                                agua NO entra en esta bomba, así que hay
-                                que decirlo aquí: si no, el número se lee
-                                como si la bomba regara toda la zona. */}
-                            {zonaVista !== 'total' && filaZona?.mecates_sin_tuberia > 0 && (
+                                quitó la tubería a mano en el paso 4. Solo los
+                                que SIGUEN siendo de esta zona: el backend poda
+                                los que se fueron a otra (antes avisaba de
+                                mecates que ya regaba la otra bomba). */}
+                            {filaZona?.mecates_sin_tuberia > 0 && (
                                 <IonItem lines="full">
                                     <IonIcon icon={warningOutline} slot="start" color="warning" />
                                     <IonLabel className="ion-text-wrap">
                                         <IonNote>
-                                            {`${filaZona.mecates_sin_tuberia} mecate`
-                                             + `${filaZona.mecates_sin_tuberia === 1 ? '' : 's'} `
-                                             + `de la Zona ${zonaVista} se quedó sin tubería, `
-                                             + 'así que esta bomba no lo riega y no cuenta en '
-                                             + 'lo de abajo. Se puede devolver en "Quitar '
-                                             + 'tubería", al marcar el pozo.'}
+                                            {filaZona.mecates_sin_tuberia === 1
+                                                ? `1 mecate de la Zona ${zonaVista} se quedó sin tubería: esta bomba no lo riega y no cuenta en lo de abajo.`
+                                                : `${filaZona.mecates_sin_tuberia} mecates de la Zona ${zonaVista} se quedaron sin tubería: esta bomba no los riega y no cuentan en lo de abajo.`}
+                                            {' Se devuelven en «Quitar tubería», al marcar el pozo.'}
                                         </IonNote>
                                     </IonLabel>
                                 </IonItem>
                             )}
 
-                            {/* Una zona SIN pozo marcado sí se calcula: cae
-                                a una tubería genérica de respaldo. Es una
-                                estimación legítima, pero presentarla igual
-                                que una medida sobre el trazo real sería
-                                hacerla pasar por lo que no es. */}
-                            {zonaVista !== 'total' && filaZona?.sin_pozo && (
+                            {filaZona?.sin_pozo && (
                                 <IonItem lines="full">
                                     <IonIcon icon={warningOutline} slot="start" color="warning" />
                                     <IonLabel className="ion-text-wrap">
                                         <IonNote>
-                                            {`A la Zona ${zonaVista} le falta marcar su pozo. `
+                                            {`${tieneVariasZonas ? `A la Zona ${zonaVista}` : 'A tu parcela'} le falta marcar su pozo. `
                                              + 'Lo de abajo sale con una tubería de referencia, '
                                              + 'no con la de tu terreno.'}
                                         </IonNote>
@@ -2270,67 +2277,22 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 </IonItem>
                             )}
 
-                            {/* Resumen o paso a paso. La memoria sale de lo
-                                GUARDADO, así que cerrar el modal y volver a
-                                abrirlo la trae igual — no se recalcula, que
-                                daría otros números si el catálogo o la
-                                climatología cambiaron desde la propuesta. */}
-                            {(zonaVista === 'total' || filaZona?.resultado) && (
-                            <IonItem lines="none">
-                                <IonSegment
-                                    value={vistaCalculoReal}
-                                    onIonChange={(e) => setVistaCalculo(e.detail.value)}
-                                >
-                                    <IonSegmentButton value="resumen">
-                                        <IonLabel>Resumen</IonLabel>
-                                    </IonSegmentButton>
-                                    {/* "Cómo se calculó", también POR ZONA.
-                                        Antes se escondía al mirar una zona
-                                        sola: la memoria era la del agregado
-                                        —un déficit sumado y una CDT que es
-                                        el máximo, o sea el cálculo de una
-                                        bomba que no existe— y enseñarla ahí
-                                        habría sido peor que no enseñarla.
-                                        Pero esconderla era la limitación, no
-                                        la respuesta: `memoria.construir` es
-                                        una función pura de un `resultado`,
-                                        así que ahora el backend manda la de
-                                        cada zona junto con el suyo (ver
-                                        `/zonas/dimensionar?detalle=1`). */}
-                                    {hayPestanaMemoria && (
-                                        <IonSegmentButton value="memoria">
-                                            <IonLabel>Cómo se calculó</IonLabel>
-                                        </IonSegmentButton>
-                                    )}
-                                </IonSegment>
-                            </IonItem>
+                            {calculo.detalle?.estado === 'cargando' && (
+                                <SkeletonRow ancho="80%" />
+                            )}
+                            {calculo.detalle?.estado === 'error' && (
+                                <IonItem lines="none">
+                                    <IonIcon slot="start" icon={alertCircleOutline} color="danger" />
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote color="danger">{calculo.detalle.error}</IonNote>
+                                    </IonLabel>
+                                    <IonButton slot="end" fill="clear" size="small" onClick={calculo.reintentarDetalle}>
+                                        Reintentar
+                                    </IonButton>
+                                </IonItem>
                             )}
 
-                            {vistaCalculoReal === 'memoria' && (
-                                <MemoriaCalculo
-                                    // Mirando una zona, la SUYA: viene con
-                                    // su `resultado` y se calcula sobre él,
-                                    // así que el paso a paso cuadra con la
-                                    // bomba de esa zona y no con una suma.
-                                    memoria={zonaVista === 'total' ? memoria : filaZona.memoria}
-                                    // Que el proyecto TENGA memoria y que ya
-                                    // haya llegado son dos cosas distintas.
-                                    // Por zona no hay esa espera: la memoria
-                                    // llega con el propio desglose.
-                                    disponible={zonaVista === 'total'
-                                        ? (!!memoria || hayMemoriaGuardada)
-                                        : !!filaZona.memoria}
-                                    cargando={zonaVista === 'total'
-                                        && hayMemoriaGuardada && !memoria && !errorMemoria}
-                                    // Solo la del proyecto puede fallar: la de
-                                    // una zona viene con su propio desglose,
-                                    // sin petición aparte.
-                                    error={zonaVista === 'total' && errorMemoria}
-                                    onReintentar={() => setRefrescarMemoria((n) => n + 1)}
-                                />
-                            )}
-
-                            {vistaCalculoReal === 'resumen' && (zonaVista === 'total' || filaZona?.resultado) && (
+                            {p && (
                             <>
                             <IonGrid style={kpiGridStyle}>
                                 <IonRow className="lq-stagger">
@@ -2350,19 +2312,25 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                         sizeMd="4"
                                         icon={sunnyOutline} color="warning"
                                         label={<>HSP promedio <QueEsEsto clave="hsp" /></>}
-                                        value={hspCalculado ?? p.hsp} unit="h/día"
+                                        value={p.hsp} unit="h/día"
                                     />
                                     <DatoProyecto
                                         sizeMd="4"
                                         icon={rainyOutline} color="primary"
                                         label="Precipitación"
-                                        value={precipitacionCalculada ?? p.precipitacionMm} unit="mm/mes"
+                                        value={p.precipitacionMm} unit="mm/mes"
                                     />
                                     <DatoProyecto
                                         sizeMd="4"
                                         icon={flashOutline} color="warning"
                                         label={<>Potencia fotovoltaica <QueEsEsto clave="kwp" /></>}
                                         value={p.potenciaFvKwp} unit="kWp"
+                                    />
+                                    <DatoProyecto
+                                        sizeMd="4"
+                                        icon={speedometerOutline} color="primary"
+                                        label="Caudal de la bomba"
+                                        value={p.caudalM3h} unit="m³/h"
                                     />
                                 </IonRow>
                             </IonGrid>
@@ -2384,6 +2352,22 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     </IonLabel>
                                 </IonItem>
                             )}
+                            {/* A qué caudal trabaja la bomba y cuántas horas. Con
+                                aspersión el caudal lo pone el aspersor: no
+                                riega con menos, así que la bomba termina antes
+                                que el sol. Decirlo explica por qué una parcela
+                                chica pide una bomba "de más". */}
+                            {p.caudalM3h != null && p.horasBombeo != null && (
+                                <IonItem lines="none">
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote>
+                                            {p.origenCaudal === 'aspersor'
+                                                ? `La bomba trabaja a ${p.caudalM3h} m³/h (${p.caudalLpm} L/min) porque un aspersor no riega con menos, y completa el agua del día en ${p.horasBombeo} h.`
+                                                : `La bomba reparte el agua del día a ${p.caudalM3h} m³/h (${p.caudalLpm} L/min) en ${p.horasBombeo} h de sol.`}
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            )}
                             {/* Cuánta tubería de conducción (pozo→parcela) entra
                                 en el CDT de arriba, y de dónde salió: de tu
                                 trazo real (con el pozo marcado en el mapa), lo
@@ -2401,6 +2385,23 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     </IonLabel>
                                 </IonItem>
                             )}
+                            {/* Cómo se riega DENTRO de la zona: cuántos
+                                aspersores y a qué distancia, o cuánta cinta y
+                                cada cuánto va un gotero. Antes solo se decía
+                                dentro de la ventana de equipos. */}
+                            {riegoDeZona(detalleZona?.resultado).map(({ metodo, texto }) => (
+                                <IonItem key={`riego-${metodo}`} lines="none">
+                                    <IonIcon slot="start" icon={metodo === 'goteo' ? waterOutline : sunnyOutline}
+                                             color="primary" />
+                                    <IonLabel className="ion-text-wrap">
+                                        <IonNote>
+                                            {`${tieneVariasZonas ? `Riego de la Zona ${zonaVista}` : 'Riego'}: `}
+                                            {texto.split('**').map((trozo, i) => (i % 2
+                                                ? <strong key={i}>{trozo}</strong> : trozo))}
+                                        </IonNote>
+                                    </IonLabel>
+                                </IonItem>
+                            ))}
                             {/* Cuánto se puede creer el número de agua.
                                 Va junto al resto de los orígenes y no
                                 pegado al KPI: es una lectura sobre el
@@ -2443,25 +2444,8 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             )}
                             </>
                             )}
-                            {/* Descartada — LLUVIA_HABILITADA en utils/lluviaEstilo.js.
-                                Era un adorno (no dato), y tras varias rondas de
-                                rediseño no convenció; el interruptor desaparece
-                                del todo en vez de quedar apagado pero visible. */}
-                            {LLUVIA_HABILITADA && (
-                                <IonItem lines="none">
-                                    <IonIcon slot="start" icon={rainyOutline} color="medium" />
-                                    <IonLabel className="ion-text-wrap">
-                                        Lluvia animada
-                                        <IonNote> según la precipitación de cada parcela</IonNote>
-                                    </IonLabel>
-                                    <IonToggle
-                                        slot="end"
-                                        checked={lluvia}
-                                        onIonChange={(e) => alternarLluvia(e.detail.checked)}
-                                        aria-label="Mostrar lluvia animada en los mini-mapas"
-                                    />
-                                </IonItem>
-                            )}
+                            {p && (
+                            <>
                             {/* Lo que NO cerró, antes que las cifras. Una parcela
                                 que pide más módulos que el tope devolvía el número
                                 de paneles en blanco, y en blanco se lee como una
@@ -2475,7 +2459,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     </IonLabel>
                                 </IonItem>
                             ))}
-                            <IonItem lines={resultadoCrudo ? 'full' : 'none'}>
+                            <IonItem lines="none">
                                 <IonIcon slot="start" icon={gridOutline} color="primary" />
                                 {/* Aquí decía "N paneles". Ese número depende de
                                     cuál se compre: con módulos de 550 W hacen
@@ -2500,7 +2484,49 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                         : ''}
                                 </IonNote>
                             </IonItem>
+                            </>
+                            )}
                         </IonList>
+
+                        {p && (
+                            <IonList inset>
+                                <IonAccordionGroup multiple>
+                                    <IonAccordion value="memoria">
+                                        <IonItem slot="header" lines="full">
+                                            <IonIcon slot="start" icon={documentTextOutline} color="primary" />
+                                            <IonLabel>{tieneVariasZonas ? `Cómo se calculó la Zona ${zonaVista}` : 'Cómo se calculó'}</IonLabel>
+                                        </IonItem>
+                                        <div slot="content">
+                                            {/* La memoria de ESTA zona y ESTE escenario:
+                                                viene con el detalle, así que cuadra con
+                                                su bomba y no con una suma. */}
+                                            <MemoriaCalculo memoria={p.memoria} disponible={Boolean(p.memoria)} />
+                                        </div>
+                                    </IonAccordion>
+                                </IonAccordionGroup>
+                            </IonList>
+                        )}
+
+                        {/* CUÁNDO REGAR, siempre abierto y de TODA la
+                            parcela: el sol se comparte y cada zona trae su
+                            tarjeta con su bomba, sus turnos y su lluvia. En
+                            un plegable dentro de la zona abierta nadie lo
+                            veía, y no decía de qué bomba era. */}
+                        <IonList inset>
+                            <IonListHeader>
+                                <IonLabel>Cuándo regar</IonLabel>
+                            </IonListHeader>
+                            <HorarioRiego resumen={calculo.resumen} escenario={escenarioVisto || 'neutro'}
+                                          mesCritico={p?.mesCritico ?? null} zonaVista={zonaVista} />
+                        </IonList>
+                        {tieneVariasZonas && (
+                            <CompraPorZonas
+                                compra={calculo.resumen.compra?.[escenarioVisto || 'neutro']
+                                    ?? calculo.resumen.compra?.neutro}
+                                escenarioEtiqueta={ETIQUETA_ESCENARIO[escenarioVisto || 'neutro']}
+                            />
+                        )}
+                        </>
                     ) : (
                         <IonList inset>
                             <IonListHeader>
@@ -2563,11 +2589,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     <h3>Conviene volver a calcular</h3>
                                     <IonNote>
                                         Estas cifras se guardaron con una versión anterior
-                                        del cálculo. Desde entonces la tubería se mide por
-                                        el camino real —en escuadra, no en diagonal, así
-                                        que sale más larga y pide algo más de bomba— y el
-                                        equipo ya no se planta fuera de tu parcela cuando
-                                        hay un mecate libre al lado.
+                                        del cálculo. Recalcular trae, por cada zona, cuántos
+                                        goteros o aspersores lleva y a qué distancia, el aviso
+                                        si el pozo queda lejos del cultivo, y un horario de
+                                        riego con la hora de cada turno y qué hacer si llovió.
                                     </IonNote>
                                 </IonLabel>
                             </IonItem>
@@ -2710,155 +2735,15 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             </IonToolbar>
                         </IonHeader>
                         <IonContent>
-                    {CATEGORIAS.some(([k]) => p?.cumplen?.[k]?.length) && (
-                        <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>Equipos que cumplen</IonLabel>
-                            </IonListHeader>
-                            <IonItem lines="full">
-                                <IonNote className="ion-text-wrap">
-                                    Todos estos cubren lo que tu parcela
-                                    necesita. No hay ninguno recomendado, y el
-                                    orden no significa nada: van por marca, en
-                                    orden alfabético. Cuál comprar lo decides tú,
-                                    con tu técnico y con lo que consigas cerca.
-                                </IonNote>
-                            </IonItem>
-                            {CATEGORIAS
-                                .filter(([clave]) => p.cumplen?.[clave]?.length)
-                                .map(([clave, titulo], gi, grupos) => (
-                                <IonItem key={clave} lines={gi === grupos.length - 1 ? 'none' : 'full'}>
-                                    <IonLabel className="ion-text-wrap">
-                                        <h3>{titulo} <IonNote>({p.cumplen[clave].length})</IonNote></h3>
-                                        <div className="opciones">
-                                            {p.cumplen[clave].map((x) => {
-                                                const ficha = fichaDe(clave, x);
-                                                const cuantos = cantidadDe(clave, x);
-                                                return (
-                                                <div key={`${x.id}-${x.modelo}`} className="opcion">
-                                                    <span className="opcion__nombre">
-                                                        {x.marca} {x.modelo}
-                                                        {/* QUÉ ENTREGA. Sin esto,
-                                                            un renglón de $45,630 al
-                                                            lado de otro de $2,682 no
-                                                            se podía juzgar: no había
-                                                            forma de saber qué da el
-                                                            caro que no dé el barato. */}
-                                                        {ficha && (
-                                                            <IonNote className="opcion__ficha">{ficha}</IonNote>
-                                                        )}
-                                                    </span>
-                                                    <span className="opcion__cifras">
-                                                        {/* CUÁNTO de este. Depende
-                                                            del producto: dos paneles
-                                                            de 550 W o tres de 400
-                                                            dan la misma potencia, y
-                                                            una tubería se mide en
-                                                            metros, no en tramos. */}
-                                                        {cuantos && (
-                                                            <span className="opcion__cuantos">{cuantos}</span>
-                                                        )}
-                                                        {precioDeOpcion(clave, x) != null ? (
-                                                            <span className="opcion__precio mono">
-                                                                ${Number(precioDeOpcion(clave, x)).toLocaleString('es-MX')}
-                                                            </span>
-                                                        ) : (
-                                                            // Un hueco en la columna de precios se lee
-                                                            // como un fallo. Se dice que no lo hay.
-                                                            <span className="opcion__precio opcion__precio--vacio">
-                                                                Sin precio
-                                                            </span>
-                                                        )}
-                                                    </span>
-                                                </div>
-                                                );
-                                            })}
-                                        </div>
-                                        {/* El ESTIMADO de esta categoría, al pie.
-                                            La columna de precios son opciones
-                                            sueltas; este es el número que entra en
-                                            el total, y sin él había que creerse la
-                                            suma sin poder seguirla renglón a
-                                            renglón. */}
-                                        {estimadoDe(p, clave) != null && (
-                                            <p className="opciones__pie">
-                                                Estimado de esta parte
-                                                <strong className="mono">
-                                                    ${estimadoDe(p, clave).toLocaleString('es-MX')}
-                                                </strong>
-                                            </p>
-                                        )}
-                                    </IonLabel>
-                                </IonItem>
-                            ))}
-                        </IonList>
-                    )}
-                    {tiendasDeReferencia.length > 0 && (
-                        <IonList inset>
-                            <IonListHeader>
-                                <IonLabel>De dónde salieron los precios</IonLabel>
-                            </IonListHeader>
-                            <IonItem lines="full">
-                                <IonNote className="ion-text-wrap">
-                                    Cada precio viene de una tienda. No hay
-                                    acuerdo con ninguna ni se gana nada porque
-                                    compres ahí. Los precios cambian:
-                                    confírmalos antes de ir.
-                                </IonNote>
-                            </IonItem>
-                            {tiendasDeReferencia.map(({ titulo, producto, enlaces }, i) => (
-                                <IonItem key={`${titulo}-${producto.id}`}
-                                         lines={i === tiendasDeReferencia.length - 1 ? 'none' : 'full'}>
-                                    <IonLabel className="ion-text-wrap">
-                                        <h3>{producto.marca} {producto.modelo}</h3>
-                                        <IonNote>{titulo}</IonNote>
-                                        <div className="chips-tienda">
-                                            {enlaces.map((e) => (
-                                                // El ANCLA por fuera, y el chip dentro.
-                                                //
-                                                // `ion-chip` NO acepta `href`: no es un ancla, y
-                                                // el atributo se quedaba puesto en el elemento
-                                                // sin hacer absolutamente nada. El comentario que
-                                                // había aquí afirmaba lo contrario ("un chip que
-                                                // ES un enlace") y por eso nadie lo revisó: los
-                                                // enlaces a las tiendas llevaban sin funcionar
-                                                // desde que se escribieron, y son la única forma
-                                                // de ir a comprobar de dónde salió cada precio.
-                                                //
-                                                // Con un `<a>` de verdad vuelve todo lo que se
-                                                // prometía: abrir en otra pestaña, copiar la
-                                                // dirección, y que un lector de pantalla lo
-                                                // anuncie como enlace.
-                                                <a
-                                                    key={e.id}
-                                                    className="enlace-tienda"
-                                                    href={e.url || `tel:${e.telefono}`}
-                                                    target={e.url ? '_blank' : undefined}
-                                                    rel={e.url ? 'noreferrer noopener' : undefined}
-                                                >
-                                                <IonChip
-                                                    outline
-                                                    className="chip-tienda"
-                                                >
-                                                    <IonIcon icon={e.url ? openOutline : callOutline} />
-                                                    <IonLabel>
-                                                        {e.tienda}
-                                                        {e.precio_mxn != null && `, $${Number(e.precio_mxn).toLocaleString('es-MX')}`}
-                                                        {/* La oferta, sólo si sigue viva. Una
-                                                            vencida anunciada como oferta es una
-                                                            promesa que la tienda ya no cumple. */}
-                                                        {e.descuento_vigente && e.descuento_pct
-                                                            ? `, oferta ${Math.round(e.descuento_pct)} %` : ''}
-                                                    </IonLabel>
-                                                </IonChip>
-                                                </a>
-                                            ))}
-                                        </div>
-                                    </IonLabel>
-                                </IonItem>
-                            ))}
-                        </IonList>
-                    )}
+                        {tieneVariasZonas ? (
+                            <EquiposPorZonas
+                                resumen={calculo.resumen}
+                                escenario={escenarioVisto || 'neutro'}
+                                abierto={verReferencias}
+                            />
+                        ) : (
+                            <EquiposDeUnaZona p={p} tiendasDeReferencia={tiendasDeReferencia} />
+                        )}
                         </IonContent>
                     </IonModal>
 
@@ -2949,16 +2834,25 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         propuesta con equipos y sin precios de tienda se
                         quedaba sin ninguna forma de abrirlo. Basta con que
                         haya equipos que cumplan. */}
-                    {(hayEquiposQueCumplen || tiendasDeReferencia.length > 0) && (
+                    {/* `calculo.zonas.length > 0`: sin cálculo en pantalla
+                        esta fila decía "de cada una de las 0 zonas" —visto
+                        en el detalle de una parcela cuya propuesta acababa
+                        de dejar de valer— y ofrecía abrir un modal de
+                        equipos que ya no tiene de dónde sacarlos. Los
+                        equipos son del CÁLCULO, así que la puerta solo
+                        existe cuando hay uno. */}
+                    {(hayEquiposQueCumplen || tiendasDeReferencia.length > 0)
+                        && calculo.zonas.length > 0 && (
                         <IonList inset>
                             <IonItem button detail lines="none"
                                      onClick={() => setVerReferencias(true)}>
                                 <IonIcon slot="start" icon={documentTextOutline} color="primary" />
                                 <IonLabel className="ion-text-wrap">
-                                    Ver los equipos que cumplen
+                                    {tieneVariasZonas ? 'Ver los equipos que cumplen, zona por zona' : 'Ver los equipos que cumplen'}
                                     <IonNote>
-                                        {' '}{tiendasDeReferencia.length} equipos, con la
-                                        tienda y el precio de donde salió cada cifra
+                                        {tieneVariasZonas
+                                            ? ` Lo que pide la bomba y los paneles de cada una de las ${calculo.zonas.length} zonas, con la tienda y el precio de donde salió cada cifra`
+                                            : ` ${tiendasDeReferencia.length} equipos, con la tienda y el precio de donde salió cada cifra`}
                                     </IonNote>
                                 </IonLabel>
                             </IonItem>
@@ -3166,7 +3060,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 debe salir la opción de claramente generar PDF sin tener que
                 estar moviéndome a otras secciones". */}
             {(hayCambiosPendientes || hayQueCalcular
-              || (resultadoCrudo && !guardado) || hayPropuestaGuardada) && (
+              || (hayPrecalculo && !guardado) || hayPropuestaGuardada) && (
                 <IonFooter className="modal-parcela__pie">
                     <IonToolbar>
                         {/* Guardar y Calcular, las DOS columnas, siempre las
@@ -3244,66 +3138,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 </IonRow>
                             </IonGrid>
                         )}
-                        {!hayCambiosPendientes && !hayQueCalcular && (
+                        {!hayCambiosPendientes && (hayPrecalculo || guardado) && (
                             <>
-                                {/* Qué tipo de documento pedir — ver el
-                                    porqué largo junto a `detalleTecnico`,
-                                    arriba. Esqueleto mientras el perfil
-                                    (de donde sale el valor por defecto)
-                                    todavía no llega del servidor: es una
-                                    preferencia DEL USUARIO, no un dato que
-                                    se pueda adivinar en cero. */}
-                                {!guardado && (cargandoSesion ? (
-                                    <SkeletonRow seleccionable ancho="70%" />
-                                ) : (
-                                    <IonItem lines="none">
-                                        <IonCheckbox
-                                            slot="start"
-                                            checked={detalleTecnico}
-                                            onIonChange={(e) => alCambiarDetalleTecnico(e.detail.checked)}
-                                        />
-                                        <IonLabel className="ion-text-wrap">
-                                            Incluir el detalle del cálculo
-                                            <p>
-                                                Añade un anexo con cada fórmula y los valores
-                                                que entraron en ella. Para revisar el cálculo,
-                                                no para comprar.
-                                            </p>
-                                        </IonLabel>
-                                    </IonItem>
-                                ))}
-                                {/* "Separar por zona": solo tiene sentido
-                                    con más de un pozo — el combinado (un
-                                    documento con todas las zonas) sale
-                                    solo, sin pedirlo. */}
-                                {tieneVariasZonas && !guardado && (
-                                    <IonItem lines="none">
-                                        <IonCheckbox
-                                            slot="start"
-                                            checked={separarPorZona}
-                                            onIonChange={(e) => setSepararPorZona(e.detail.checked)}
-                                        />
-                                        <IonLabel className="ion-text-wrap">
-                                            Además, un documento por zona
-                                            <p>
-                                                El documento de arriba ya trae las {parcela.zonas.length}{' '}
-                                                zonas juntas. Marca esto si además quieres uno
-                                                separado por cada pozo.
-                                            </p>
-                                        </IonLabel>
-                                    </IonItem>
-                                )}
-                                {/* ── Dos acciones, dos botones ──────────
-                                    Guardar y generar el documento eran UN
-                                    botón ("Guardar y generar documento") y
-                                    el backend encolaba el PDF solo. Pedido
-                                    explícito: "un botón para guardar el
-                                    cálculo y luego un botón para generar
-                                    pdf, nada de guardar y generar — yo
-                                    tengo la opción de generar el pdf".
-                                    Guardar ya no encola nada
-                                    (`generar_reportes` vacío por omisión,
-                                    calculos/routes.py). */}
+                                {/* Guardar SOLO cuando hay un cálculo sin guardar (o
+                                    se acaba de guardar, para decirlo). Con la
+                                    propuesta guardada y vigente no queda nada que
+                                    guardar, y el botón activo que no hacía nada
+                                    confundía. Las opciones del documento se
+                                    preguntan al pedirlo (ver `generarPdf`). */}
                                 <IonButton
                                     expand="block"
                                     color={guardado ? 'success' : 'primary'}
@@ -3329,7 +3171,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             puede repetir. En `clear` y a un lado porque no
                             es lo que se viene a hacer — se viene a guardar
                             lo que ya salió. */}
-                        {resultadoCrudo && !hayCambiosPendientes && (
+                        {(hayPrecalculo || hayPropuestaGuardadaYVigente) && !hayCambiosPendientes && (
                             <IonButton
                                 slot="end"
                                 fill="clear"
@@ -3357,10 +3199,20 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             la simulación que hay en pantalla. */}
                         {!esInvitado && (
                             <div className="modal-parcela__documento">
+                                {/* VIGENTE, no solo "guardada". Estaba a
+                                    `hayPropuestaGuardada`, o sea "existe una
+                                    fila de proyecto": con la propuesta
+                                    obsoleta las cifras ya no se enseñan en
+                                    pantalla (ver `useCalculoParcela`) pero
+                                    seguía pudiéndose emitir un PDF con
+                                    ellas — y un PDF sale de la app, se
+                                    imprime y se lleva al banco. Esconder el
+                                    número y dejar imprimirlo es peor que no
+                                    esconderlo. */}
                                 <IonButton
                                     expand="block"
                                     fill="outline"
-                                    disabled={!hayPropuestaGuardada || pidiendoPdf}
+                                    disabled={!hayPropuestaGuardadaYVigente || pidiendoPdf}
                                     onClick={generarPdf}
                                 >
                                     <IonIcon slot="start" icon={documentTextOutline} />
@@ -3369,10 +3221,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 </IonButton>
                                 <IonNote className="ion-margin-horizontal"
                                     style={{ display: 'block', fontSize: '0.75rem' }}>
-                                    {hayPropuestaGuardada
+                                    {hayPropuestaGuardadaYVigente
                                         ? ('Trae los dos juegos de supuestos, prudente y '
                                            + 'optimista, en el mismo PDF.')
-                                        : 'Guarda la propuesta y aquí podrás generar su PDF.'}
+                                        : (hayPropuestaGuardada
+                                            ? ('El documento saldría con las cifras de antes, '
+                                               + 'que ya no describen esta parcela. Vuelve a '
+                                               + 'calcular y guarda para poder generarlo.')
+                                            : 'Guarda la propuesta y aquí podrás generar su PDF.')}
                                 </IonNote>
                             </div>
                         )}

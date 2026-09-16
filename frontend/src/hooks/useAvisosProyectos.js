@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../utils/apiCliente';
+import { vaciarLecturasCompartidas } from '../utils/peticionCompartida';
 import { suscribir, iniciarHub, RECONECTADO } from '../utils/hubSocket';
 import { useAuth } from '../context/AuthContext';
 
@@ -41,6 +42,10 @@ export function useAvisosProyectos() {
     // resultado en vez de leer `datos.proyectos` justo después de llamar.
     const refrescar = useCallback(() => {
         if (!hayCuenta) return Promise.resolve([]);
+        // La ráfaga de ocho peticiones idénticas que se veía en los
+        // registros del backend (este hook vive en TRES sitios y un solo
+        // aviso del hub los despierta a todos) la colapsa `apiFetch`, que
+        // deduplica CUALQUIER GET en vuelo. Ver utils/peticionCompartida.js.
         return apiFetch('/api/calculos/proyectos/sin-ver')
             .then(({ sin_ver: n, proyectos }) => {
                 const lista = proyectos || [];
@@ -78,8 +83,11 @@ export function useAvisosProyectos() {
         // guardar un proyecto, al terminar su documento —que cambia el estado
         // del aviso de «generando» a «listo»— y al reconectar.
         const sueltas = [
-            suscribir('PROYECTO_GUARDADO', refrescar),
-            suscribir('REPORTE_LISTO', refrescar),
+            // Los dos vacían antes de refrescar: el cambio ocurrió en el
+            // SERVIDOR y no por una escritura de este navegador, así que
+            // `apiFetch` no lo sabe y serviría lo traído hace un instante.
+            suscribir('PROYECTO_GUARDADO', () => { vaciarLecturasCompartidas(); refrescar(); }),
+            suscribir('REPORTE_LISTO', () => { vaciarLecturasCompartidas(); refrescar(); }),
             // El progreso del documento, mientras se genera. Sin esto la
             // barra solo se movería al terminar, que es cuando ya no sirve:
             // lo que hace llevadera una espera es verla avanzar.

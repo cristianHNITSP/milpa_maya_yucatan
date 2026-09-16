@@ -34,16 +34,15 @@ import { isMobile, isPlatform } from './platform';
 import { tileDeLngLat, esquinaTile, ESTADOS } from './arbolesGeom';
 import {
     construirCandidatosEnWorker, estadoDelPool,
-    msUltimoWorker, msUltimoDosel,
+    msUltimoWorker,
 } from './arbolesWorkerPool';
-import { rasgosConstruidosDeLaVista, rasterizarVistaCompleta } from './mascaraUrbana';
 import { claveCache, leerChunk, guardarChunk } from './arbolesCachePersistente';
 import { perf, perfClave, perfEvento } from './perfLog';
 import { crearPeso, ponerConPeso, quitarConPeso, fijarPeso } from './lruConPeso.js';
-import { factorAclareo, sorteoAclareo } from './aclareo.js';
+import { factorAclareo, conservadosCon, sorteoAclareo, REFUERZO_DIBUJADO } from './aclareo.js';
 import { nivelConHisteresis } from './arbolesNiveles.js';
 import {
-    CHUNKS_A_LA_VEZ, EN_VUELO_MAX, TOPE_CACHE_MEMORIA, TOPE_ARBOLES_MEMORIA,
+    CHUNKS_A_LA_VEZ, EN_VUELO_MAX, TOPE_CACHE_MEMORIA, TOPE_ARBOLES_MEMORIA, NUCLEOS,
 } from './capacidadDispositivo';
 
 // Solo a partir de este zoom: más lejos, un árbol individual mide menos de un
@@ -325,7 +324,9 @@ function maxChunksPara(visibles) {
  * Devuelve el TOTAL; el reparto por chunk lo hace `puntosArbolesEnVista`.
  */
 export function presupuestoArboles(map) {
-    const nucleos = navigator.hardwareConcurrency ?? 4;
+    // Los de capacidadDispositivo.js: en iPhone/iPad WebKit topa los hilos a
+    // 2-4 y allí se estiman midiendo (ver NUCLEOS).
+    const nucleos = NUCLEOS;
     // `deviceMemory` no existe en Firefox ni en Safari/iOS. Tratarlo como 4
     // degradaba a gama media a cualquier equipo en esos navegadores: en el
     // log del usuario, un escritorio de 8 hilos y 12.7 Mpx se quedaba con
@@ -366,16 +367,15 @@ export function presupuestoArboles(map) {
 // El presupuesto de arriba nunca debe pasarse de aquí.
 export const TOPE_ARBOLES = 6000 * 1.8;
 
-// La máscara urbana rasterizada de la última vista, con la clave del encuadre
-// que la produjo. Rasterizarla cuesta ~113 ms de hilo principal y no cambia si
-// la cámara no se movió: sin esto se rehacía en cada remuestreo.
-let mascaraCacheada = null;
+/** Árboles por hoja del LOD: la densidad en pantalla, igual en todo equipo. */
+export const CUPO_HOJA_DENSIDAD = 512;
 
-/** ¿La última máscara se hizo con las teselas vectoriales todavía bajando?
- *  MapView lo consulta al llegar datos de calles/edificios para lanzar un
- *  remuestreo: con la cámara quieta no habría ningún otro disparador, y la
- *  máscara incompleta (árboles sobre techos) se quedaría puesta. */
-export const mascaraPendiente = () => mascaraCacheada?.completa === false;
+/** Instancias que la vista puede dibujar en ESTE equipo: su presupuesto con
+ *  holgura (1.8, la misma que da TOPE_ARBOLES en escritorio), sin pasar del
+ *  tope de GPU. Un teléfono queda en ~2 400, un escritorio en 10 800. */
+export function topeArbolesVista(presupuesto) {
+    return Math.min(TOPE_ARBOLES, Math.max(1500, Math.round(presupuesto * 1.8)));
+}
 
 // Teselas que pasaron el frustum en el remuestreo anterior — las que dan la
 // ventaja de permanencia que evita que el conjunto visible baile. Igual que
@@ -398,7 +398,7 @@ let aclareoAntes = Infinity;
 // Reparto de árboles por banda del último `emitir()`, solo para el log. Vive
 // aquí porque la línea de `[perf][vista]` se escribe después de emitir.
 let ultimoRepartoBandas = {
-    D: 0, C: 0, M: 0, L: 0, P: 0, pxMin: Infinity, pxMax: 0, filtradosConstruido: 0,
+    D: 0, C: 0, M: 0, L: 0, P: 0, pxMin: Infinity, pxMax: 0,
 };
 
 // ── Chunks ───────────────────────────────────────────────────────────────
@@ -569,12 +569,11 @@ async function construirChunk(map, z, x, y, cupo, hayTerreno) {
     // se hacía, no distingue "el worker es lento" de "hay demasiada cola", y
     // esas dos cosas se arreglan de formas opuestas: una optimizando el
     // bucle, la otra pidiendo menos a la vez.
-    const msTrabajoDosel = msUltimoDosel();
-    const msTrabajoCandidatos = msUltimoWorker();
+    const msTrabajo = elegidos.msWorker ?? 0;
     perfEvento('chunk', tSuelo - t0, {
         worker: true,
-        'ms trabajo': Math.round(msTrabajoDosel + msTrabajoCandidatos),
-        'ms espera': Math.max(0, Math.round((tWorker - t0) - msTrabajoDosel - msTrabajoCandidatos)),
+        'ms trabajo': Math.round(msTrabajo),
+        'ms espera': Math.max(0, Math.round((tWorker - t0) - msTrabajo)),
     });
     perf(
         `[perf][chunk] ${clave} elegidos=${elegidos.length} cupo=${cupo}` +
@@ -699,7 +698,7 @@ export const resumenMemoriaArboles = () => (
  * propio conservan su identidad en la capa, sin morir y renacer. Se busca
  * hacia arriba (hasta tres niveles) y si no, los hijos del nivel siguiente.
  */
-function datosDeOtroNivel(z, x, y, hayTerreno) {
+function datosPrestados(z, x, y, hayTerreno) {
     // Primero los HIJOS (nivel más fino): traen todos los árboles que el
     // nivel actual va a tener y más, así que al llegar el dato propio solo
     // se aclaran — no muere nada que luego renazca. Con el padre primero, al
@@ -743,15 +742,29 @@ function datosDeOtroNivel(z, x, y, hayTerreno) {
         const recorte = padre.filter((t) => cajas.some(([o, s2, e, n]) => t.lng >= o && t.lng < e && t.lat > s2 && t.lat <= n));
         return resultado ? resultado.concat(recorte) : recorte;
     }
-    if (resultado) return resultado;
-    // Último recurso: lo que se DIBUJÓ en la emisión anterior dentro de esta
-    // tesela, sea del nivel que sea. Sin esto un remuestreo cuyos chunks no
-    // tenían dato en ningún nivel emitía 0 árboles y la capa entera moría
-    // para renacer al llegar el worker — medido: `n=0 mueren=7369` y luego
-    // `renacen=763`. "Si no carga no quiere decir que no hagamos con los datos
-    // que tenemos."
+    return resultado;
+}
+
+function datosDeOtroNivel(z, x, y, hayTerreno) {
+    return conLoDibujado(datosPrestados(z, x, y, hayTerreno), z, x, y);
+}
+
+/**
+ * Un relleno provisional más lo que YA estaba dibujado en esta tesela. El
+ * relleno (hijos o padre en memoria, o el cálculo de esta tesela con OTRO
+ * cupo) puede no traer un árbol que se veía: medido en el arnés al alejar un
+ * nivel, 80-91 árboles morían en la pintura inicial y renacían 290 ms después
+ * al llegar el dato propio. Con lo dibujado dentro del relleno, al llegar el
+ * dato propio solo se aclara: nada muere para renacer.
+ */
+function conLoDibujado(relleno, z, x, y) {
     const previos = porTeselaDeUltimaSalida(z).get(`${x},${y}`);
-    return previos ?? null;
+    if (!previos?.length) return relleno;
+    if (!relleno?.length) return previos.slice();
+    const vistos = new Set(relleno.map((t) => `${t.lng},${t.lat}`));
+    const union = relleno.slice();
+    for (const t of previos) if (!vistos.has(`${t.lng},${t.lat}`)) union.push(t);
+    return union;
 }
 
 // Lo último emitido, agrupado por tesela del nivel pedido. Se agrupa una vez
@@ -759,7 +772,10 @@ function datosDeOtroNivel(z, x, y, hayTerreno) {
 let ultimaSalida = [];
 let agrupadoUltimaSalida = null;
 function porTeselaDeUltimaSalida(z) {
-    if (agrupadoUltimaSalida?.z === z && agrupadoUltimaSalida.fuente === ultimaSalida) return agrupadoUltimaSalida.mapa;
+    // Un agrupado por nivel (se piden z y z+1 alternando, uno por hoja).
+    if (agrupadoUltimaSalida?.fuente !== ultimaSalida) agrupadoUltimaSalida = { fuente: ultimaSalida, porNivel: new Map() };
+    const hecho = agrupadoUltimaSalida.porNivel.get(z);
+    if (hecho) return hecho;
     const mapa = new Map();
     const n = 2 ** z;
     for (const t of ultimaSalida) {
@@ -769,7 +785,7 @@ function porTeselaDeUltimaSalida(z) {
         const lista = mapa.get(k);
         if (lista) lista.push(t); else mapa.set(k, [t]);
     }
-    agrupadoUltimaSalida = { z, fuente: ultimaSalida, mapa };
+    agrupadoUltimaSalida.porNivel.set(z, mapa);
     return mapa;
 }
 
@@ -855,6 +871,7 @@ function chunkCacheado(map, z, x, y, cupo, hayTerreno, vistaMascara) {
         const vivo = cacheChunk.get(clave);
         cacheChunk.delete(clave);
         cacheChunk.set(clave, vivo);
+        perfEvento('chunk', null, { memoria: true });
         return vivo;
     }
     // ── memoria → IndexedDB → worker ────────────────────────────────────
@@ -882,13 +899,17 @@ function chunkCacheado(map, z, x, y, cupo, hayTerreno, vistaMascara) {
             // Solo se guarda el resultado DEFINITIVO. `null` = faltó
             // elevación y hay que reintentar: guardarlo dejaría un chunk a
             // medias en disco para siempre.
-            if (calculado) guardarChunk(clavePersistente, calculado);
+            // Ni uno PROVISIONAL: el worker no pudo leer la máscara de calles y
+            // edificios (sin red ni archivo) y lo dio sin descontar.
+            if (calculado && !calculado.provisional) guardarChunk(clavePersistente, calculado);
             return calculado;
         });
     }).then((r) => {
         // Solo se conserva el resultado DEFINITIVO. Si faltó elevación
         // (null), se borra para que el siguiente intento lo reconstruya.
         if (r === null) { quitarConPeso(cacheChunk, pesoCache, clave); return r; }
+        // Provisional: se pinta, pero el siguiente remuestreo lo vuelve a pedir.
+        if (r.provisional) quitarConPeso(cacheChunk, pesoCache, clave);
         // Actualiza el "último conocido" de este chunk FÍSICO (sin cupo en
         // la clave) — ver el comentario grande junto a `ultimoPorChunk`.
         // Cualquier cupo sirve: sea cual sea el que tocó calcular esta vez,
@@ -917,7 +938,7 @@ function chunkCacheado(map, z, x, y, cupo, hayTerreno, vistaMascara) {
  * final) — ver el comentario grande junto a `INTERVALO_PROGRESO_MS` más
  * abajo para el porqué y el riesgo que evita.
  */
-export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = false } = {}) {
+export async function puntosArbolesEnVista(map, alProgresar) {
     // Traza (perfLog).
     const t0 = performance.now();
     const zoomMapa = map.getZoom();
@@ -1268,8 +1289,20 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
     // presupuesto/8 (antes /4): la vista generaba 76-81 mil árboles por
     // remuestreo para dibujar 10 800 (medido en la cadena completa). Con /8 la
     // densidad en pantalla se mantiene y los workers producen la mitad.
-    const CUPO_HOJA = Math.max(16, cupoEnCubeta(presupuesto / 8));
+    //
+    // Y el cupo por hoja ya NO sale del presupuesto. El presupuesto escala con
+    // el área del lienzo y con el tipo de equipo, pero las hojas del LOD miden
+    // lo mismo en píxeles CSS en cualquier pantalla: una pantalla chica ya
+    // trae MENOS hojas. Dividir además el cupo de cada hoja castigaba dos
+    // veces — en un teléfono (1 400 × 0.6 → cupo 64) cada hoja salía 8 veces
+    // más pelona que en escritorio (512), y un escritorio de 4 hilos a la
+    // mitad. Reportado: "bug de densidad en dispositivos táctiles". La
+    // densidad es la misma en todo equipo; lo que el equipo limita es el TOTAL
+    // de instancias, y eso lo hace el aclareo con `topeVista` (abajo), que se
+    // lleva primero lo diminuto del horizonte.
+    const CUPO_HOJA = CUPO_HOJA_DENSIDAD;
     cupoHojaVigente = CUPO_HOJA;
+    const topeVista = topeArbolesVista(presupuesto);
     const cupoDeChunk = (t) => Math.max(1, cupoEnCubeta(
         Math.min(ARBOLES_POR_HECTAREA * hectareasDe(t.z ?? z), CUPO_HOJA),
     ));
@@ -1517,7 +1550,7 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
     // insertó primero. Este es el mapa que evita que un chunk se quede en
     // blanco mientras se recalcula, así que perderlo por antigüedad es
     // exactamente lo que hace parpadear una zona ya visitada.
-    const puntosPorChunk = dibujados.map(({ z: zt, x, y }) => {
+    const puntosPorChunk = dibujados.map(({ z: zt, x, y }, i) => {
         const claveFisica = claveFisicaChunk(zt, x, y, hayTerreno);
         const guardado = ultimoPorChunk.get(claveFisica);
         // Sin dato de ESTE nivel se pinta con el de otro (padre recortado o
@@ -1526,137 +1559,18 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
         if (guardado === undefined) return datosDeOtroNivel(zt, x, y, hayTerreno);
         ultimoPorChunk.delete(claveFisica);
         ultimoPorChunk.set(claveFisica, guardado);
+        // Lo guardado puede ser de OTRO cupo (la clave física no lo lleva):
+        // el recorrido pasó por zoom 14 y dejó estas z15 con un cupo menor; al
+        // alejar desde 16.4 se pintaban con menos árboles de los que se veían.
+        // Mientras llega el de este cupo, también con lo ya dibujado.
+        if (i < cupos.length && !hayEnMemoria(zt, x, y, cupos[i], hayTerreno, null)) {
+            return conLoDibujado(guardado, zt, x, y);
+        }
         return guardado;
     });
 
-    // ── Máscara de calles y edificios, UNA vez por vista ────────────────
-    //
-    // El patrón está medido en mascaraUrbana.js: rasterizar una vez y leer de
-    // ahí. Pero ya NO entra en el cálculo del chunk ni en su clave de caché:
-    // se aplica al EMITIR, árbol por árbol (ver `sobreConstruido`).
-    //
-    // ── Por qué salió del chunk: árboles sobre edificios, para siempre ──
-    //
-    // Reportado con captura: "empiezan a salir árboles sobre edificios, en
-    // teoría eso debería tener dosel 0". Tenía dos causas, las dos de diseño:
-    //
-    //   1. La máscara se rasterizaba sobre `map.getBounds()`, pero los chunks
-    //      se extienden mucho más allá — en el log, teselas de 4318 px en una
-    //      pantalla de 1773, o sea 2.4 pantallas. `recortarMascaraDeVista`
-    //      rellenaba lo que caía fuera con "nada construido", y el chunk se
-    //      guardaba en memoria Y en IndexedDB con la marca "calculado con
-    //      máscara". Al moverte, ese chunk volvía del disco con sus árboles
-    //      sobre los tejados, y ya no se recalculaba nunca.
-    //   2. `rasgosConstruidosDeLaVista` sabía distinguir "todavía bajando
-    //      teselas" (`completo`), y el comentario de allí decía que eso iba en
-    //      la clave. No iba: `rasterizarVistaCompleta` lo descartaba.
-    //
-    // Mientras la máscara forme parte del resultado cacheado, el resultado
-    // depende de QUÉ teselas vectoriales habían llegado en ese instante — y
-    // eso no es una propiedad del terreno. Las posiciones de los árboles sí lo
-    // son. Separándolos, la caché guarda solo lo determinista y el filtro usa
-    // siempre lo último que se sabe de calles y edificios.
-    //
-    // Y se rasteriza sobre la UNIÓN de los chunks dibujados, no sobre la
-    // pantalla: lo que se dibuja fuera del encuadre también tiene que salir
-    // filtrado, o al girar la cámara aparecen árboles sobre techos durante
-    // los 200 ms que tarda el siguiente remuestreo.
-    let bboxMascara = null;
-    // Solo sobre las teselas CERCANAS (los dos niveles más finos del LOD) y
-    // desde zoom 15. Lejos, un árbol mide unos pocos píxeles y no se distingue
-    // si pisa un techo — y rasterizar la ciudad entera a zoom 14 costaba 123-179
-    // ms de hilo principal por remuestreo en el log del usuario. Ahí el dosel
-    // de 10 m ya viene casi a cero sobre calles y edificios.
-    const ZOOM_MIN_MASCARA = 15;
-    for (const t of (zoomMapa >= ZOOM_MIN_MASCARA ? dibujados : [])) {
-        if (t.z < z - 1) continue;
-        const [lA, laA] = esquinaTile(t.x, t.y, t.z);
-        const [lB, laB] = esquinaTile(t.x + 1, t.y + 1, t.z);
-        const o = Math.min(lA, lB); const e = Math.max(lA, lB);
-        const s2 = Math.min(laA, laB); const n = Math.max(laA, laB);
-        if (!bboxMascara) bboxMascara = [o, s2, e, n];
-        else {
-            bboxMascara[0] = Math.min(bboxMascara[0], o);
-            bboxMascara[1] = Math.min(bboxMascara[1], s2);
-            bboxMascara[2] = Math.max(bboxMascara[2], e);
-            bboxMascara[3] = Math.max(bboxMascara[3], n);
-        }
-    }
-    // Acotado a tres veces el encuadre por lado. Con la cámara muy inclinada
-    // la unión de chunks llega al horizonte, y a 1024 px de lado la máscara
-    // perdería resolución justo donde miras. Lo que queda fuera de ese marco
-    // está tan lejos que no se distingue si un árbol pisa un techo.
-    if (bboxMascara) {
-        const anchoV = b.getEast() - b.getWest();
-        const altoV = b.getNorth() - b.getSouth();
-        bboxMascara = [
-            Math.max(bboxMascara[0], b.getWest() - anchoV),
-            Math.max(bboxMascara[1], b.getSouth() - altoV),
-            Math.min(bboxMascara[2], b.getEast() + anchoV),
-            Math.min(bboxMascara[3], b.getNorth() + altoV),
-        ];
-    }
-    const claveVista = bboxMascara
-        ? `${z}|${bboxMascara.map((v) => v.toFixed(5)).join(',')}` : null;
-    // Una máscara INCOMPLETA (teselas vectoriales todavía bajando) no se
-    // reusa: se vuelve a consultar en el siguiente remuestreo, que MapView
-    // dispara cuando esas fuentes terminan de cargar (ver
-    // `mascaraPendiente`).
-    let vistaMascara = mascaraCacheada?.clave === claveVista && mascaraCacheada.completa
-        ? mascaraCacheada.mascara : undefined;
-    // Sin caja que filtrar (zoom < 15 o sin teselas cercanas) no hay máscara que
-    // esperar: cuenta como COMPLETA. Marcada incompleta, `mascaraPendiente()`
-    // hacía que MapView remuestreara con cada tesela de calles que llegaba —
-    // en el log del usuario, `(máscara incompleta)` en todas las vistas a zoom
-    // 13-14, donde la máscara ni siquiera se calcula.
-    let mascaraCompleta = vistaMascara !== undefined || bboxMascara === null;
-    // Durante el gesto se reusa la última máscara aunque el encuadre haya
-    // cambiado: rasterizarla cuesta 15-193 ms de hilo principal (medido en el
-    // log del usuario) y con un remuestreo cada medio segundo eso serían
-    // tirones justo mientras te mueves. Lo que cae fuera de la máscara vieja
-    // sale sin filtrar unos cientos de milisegundos, hasta el remuestreo de
-    // `moveend`, que la rehace. Se marca incompleta para que ese remuestreo
-    // no la reuse.
-    // Sin caja (zoom < 15): ni se reusa ni se calcula. Reusar la vieja aquí la
-    // marcaba incompleta en vistas donde la máscara no aplica — en el log del
-    // usuario, `(máscara incompleta)` a zoom 13 — y cada tesela de calles que
-    // llegaba lanzaba otro remuestreo.
-    if (bboxMascara === null) vistaMascara = null;
-    if (vistaMascara === undefined && enMovimiento && mascaraCacheada?.mascara) {
-        vistaMascara = mascaraCacheada.mascara;
-        mascaraCompleta = false;
-    }
-    if (vistaMascara !== undefined) perfEvento('máscara', 0, { reusada: true });
-    else if (bboxMascara && !(enMovimiento && vistaMascara)) {
-        try {
-            const tMascara0 = performance.now();
-            const rasgos = rasgosConstruidosDeLaVista(map);
-            mascaraCompleta = rasgos.completo;
-            vistaMascara = rasterizarVistaCompleta(rasgos, bboxMascara);
-            perfEvento('máscara', performance.now() - tMascara0, {
-                rasterizada: true, incompleta: !rasgos.completo,
-            });
-        } catch {
-            vistaMascara = null; // una máscara que falla no debe tumbar el remuestreo
-        }
-    }
-    if (vistaMascara?.bbox) {
-        const [lngMin, latMin, lngMax, latMax] = vistaMascara.bbox;
-        if (!(lngMax > lngMin) || !(latMax > latMin)) vistaMascara = null;
-    }
-    mascaraCacheada = { clave: claveVista, mascara: vistaMascara, completa: mascaraCompleta };
-
-    // ¿Cae este punto sobre calle o edificio? Lectura directa del ráster, sin
-    // canvas: un índice por árbol.
-    const sobreConstruido = (lng, lat) => {
-        if (!vistaMascara) return false;
-        const [lngMin, latMin, lngMax, latMax] = vistaMascara.bbox;
-        if (lng < lngMin || lng > lngMax || lat < latMin || lat > latMax) return false;
-        const lado = vistaMascara.ladoPx;
-        const px = Math.min(lado - 1, ((lng - lngMin) / (lngMax - lngMin)) * lado | 0);
-        const py = Math.min(lado - 1, ((latMax - lat) / (latMax - latMin)) * lado | 0);
-        return vistaMascara.alfa[py * lado + px] > 0;
-    };
+    // Calles, edificios y puentes ya vienen descontados del worker (ver
+    // utils/mascaraTeselas.js): aquí no hay máscara que consultar ni dibujar.
 
     // La banda de dibujo se aplica aquí, no al guardar en `ultimoPorChunk` —
     // depende de dónde está la cámara AHORA, no de cuándo se calculó el
@@ -1665,7 +1579,6 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
         const cuentaBanda = { D: 0, C: 0, M: 0, L: 0, P: 0 };
         let pxMin = Infinity;
         let pxMax = 0;
-        let filtradosConstruido = 0;
         const ladoMayorLienzo = Math.max(anchoPx, altoPx);
 
         // ── Pasada 1: candidatos, con su tamaño en pantalla y su banda ─────
@@ -1675,7 +1588,6 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
             const r = puntosPorChunk[i];
             if (!r) continue;
             for (const t of r) {
-                if (sobreConstruido(t.lng, t.lat)) { filtradosConstruido++; continue; }
                 // Diámetro REAL de este árbol si lo trae (radio del worker, en
                 // metros), no el típico: una copa de 16 m y un arbusto de 4 m a
                 // la misma distancia no piden la misma malla.
@@ -1693,44 +1605,42 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
         // se conserva mientras quepa; lo diminuto del horizonte es lo que se
         // aclara, y se aclara PAREJO, sin agujeros con forma de chunk.
         let c = Infinity;
-        if (cand.length > TOPE_ARBOLES) {
-            const pesos = new Float32Array(cand.length);
-            for (let k = 0; k < cand.length; k++) pesos[k] = Math.max(0.02, Math.min(1, px[k] / PX_BANDA_MEDIO));
-            // Histéresis: el factor de la vista anterior sigue valiendo si con
-            // él salen entre el 80 % y el 100 % del tope. Recalcularlo en cada
-            // emisión (cada 150 ms mientras llegan chunks) movía el umbral del
-            // sorteo un poco cada vez, y los árboles cerca del umbral entraban
-            // y salían: la "capa moribunda" con la cámara casi quieta.
-            let esperados = 0;
-            if (Number.isFinite(aclareoAntes)) {
-                for (let k = 0; k < pesos.length; k++) esperados += Math.min(1, aclareoAntes * pesos[k]);
+        let pesos = null;
+        let sorteos = null;
+        if (cand.length > topeVista) {
+            pesos = new Float32Array(cand.length);
+            sorteos = new Float32Array(cand.length);
+            // Ver REFUERZO_DIBUJADO en utils/aclareo.js. Por POSICIÓN y no por
+            // objeto: el dato fresco del worker trae objetos nuevos del mismo árbol.
+            const clave = (t) => (t._clave ??= `${t.lng},${t.lat}`);
+            const dibujadoAntes = new Set(ultimaSalida.map(clave));
+            for (let k = 0; k < cand.length; k++) {
+                const t = cand[k];
+                pesos[k] = Math.max(0.02, Math.min(1, px[k] / PX_BANDA_MEDIO))
+                    * (dibujadoAntes.has(clave(t)) ? REFUERZO_DIBUJADO : 1);
+                sorteos[k] = sorteoAclareo(Number.isFinite(t.forma) ? t.forma : hashPosicion(t.lng, t.lat));
             }
-            //
-            // Y se apunta al 97 % del tope, no al tope. El sorteo es aleatorio:
-            // apuntando justo al tope, la mitad de las emisiones se pasaban por
-            // unas decenas o cientos, y el corte de seguridad de abajo (`break`)
-            // se llevaba la COLA del recorrido — siempre las últimas teselas del
-            // orden. Con la cámara quieta eso eran cientos de árboles de una
-            // misma tesela muriendo y renaciendo en cada remuestreo (medido:
-            // 347 arriba y abajo, 10 781 ↔ 10 445). El 3 % son ~3 desviaciones
-            // típicas del conteo con 10 800 árboles (√10 800 ≈ 104).
-            const objetivo = TOPE_ARBOLES * 0.97;
-            c = esperados >= objetivo * 0.8 && esperados <= objetivo
+            // Histéresis: el factor de la vista anterior sigue valiendo si con
+            // él salen entre el 93 % y el 100 % del tope. Recalcularlo en cada
+            // emisión (cada 150 ms mientras llegan chunks) movía el umbral un
+            // poco cada vez, y los árboles cerca del umbral entraban y salían:
+            // la "capa moribunda" con la cámara casi quieta. La ventana era del
+            // 80 %, cuando el conteo era un esperado con ruido; ahora es exacto
+            // (ver factorAclareo) y lo ya dibujado tiene su propio refuerzo.
+            const conAntes = Number.isFinite(aclareoAntes) ? conservadosCon(aclareoAntes, pesos, sorteos) : 0;
+            c = conAntes >= topeVista * 0.93 && conAntes <= topeVista
                 ? aclareoAntes
-                : factorAclareo(pesos, objetivo);
-            perf(`[perf][tope] ${cand.length} candidatos aclarados a ~${Math.round(TOPE_ARBOLES * 0.97)} (c=${c.toFixed(3)})`);
+                : factorAclareo(pesos, topeVista, sorteos);
+            perf(`[perf][tope] ${cand.length} candidatos aclarados a ${topeVista} (c=${c.toFixed(3)})`);
         }
         aclareoAntes = c;
         const salida = [];
         for (let k = 0; k < cand.length; k++) {
             const t = cand[k];
             if (c !== Infinity) {
-                const peso = Math.max(0.02, Math.min(1, px[k] / PX_BANDA_MEDIO));
-                const sorteo = sorteoAclareo(Number.isFinite(t.forma) ? t.forma : hashPosicion(t.lng, t.lat));
-                if (sorteo >= Math.min(1, c * peso)) continue;
-                // El aclareo es sobre el ESPERADO: por azar puede pasarse unos
-                // pocos del tope, y el tope es lo que la GPU tiene reservado.
-                if (salida.length >= TOPE_ARBOLES) break;
+                if (sorteos[k] >= Math.min(1, c * pesos[k])) continue;
+                // Exacto, pero el tope es lo que la GPU tiene reservado.
+                if (salida.length >= topeVista) break;
             }
             const banda = bandaDeArbol(px[k]);
             if (px[k] < pxMin) pxMin = px[k];
@@ -1746,7 +1656,7 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
             t.banda = banda;
             salida.push(t);
         }
-        ultimoRepartoBandas = { ...cuentaBanda, pxMin, pxMax, filtradosConstruido };
+        ultimoRepartoBandas = { ...cuentaBanda, pxMin, pxMax };
         ultimaSalida = salida;
         return salida;
     };
@@ -1818,8 +1728,7 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
     const MAX_NUEVOS_POR_VISTA = Math.max(PISO_NUEVOS, EN_VUELO_MAX - poolAhora.enVuelo);
     let nuevosLanzados = 0;
     const aPedir = elegidos.map(({ z: zt, x, y }, i) => {
-        // Sin máscara en la clave: ya no forma parte del resultado cacheado
-        // (se aplica al emitir, ver `sobreConstruido`).
+        // La máscara va dentro del chunk (worker), no en la clave.
         if (hayEnMemoria(zt, x, y, cupos[i], hayTerreno, null)) return true;
         if (nuevosLanzados >= MAX_NUEVOS_POR_VISTA) return false;
         nuevosLanzados += 1;
@@ -1931,7 +1840,7 @@ export async function puntosArbolesEnVista(map, alProgresar, { enMovimiento = fa
         // banda decidida por árbol eso ya no dice nada: un chunk aporta
         // árboles a varias bandas a la vez, que es justo el arreglo.
         ` bandas=${['D', 'C', 'M', 'L', 'P'].map((k) => `${ultimoRepartoBandas[k]}${k}`).join('/')}`
-        + ` sobreConstruido=${ultimoRepartoBandas.filtradosConstruido ?? 0}${mascaraCacheada?.completa === false ? '(máscara incompleta)' : ''}` +
+        +
         ` umbrales=${PX_BANDA_DETALLE.toFixed(0)}/${PX_BANDA_CERCA.toFixed(0)}/${PX_BANDA_MEDIO.toFixed(0)}/${PX_BANDA_LEJOS.toFixed(0)}px` +
         // Rango REAL de tamaño de árbol en pantalla, medido árbol por árbol
         // con la escala local. Antes salía de la media del chunk más central

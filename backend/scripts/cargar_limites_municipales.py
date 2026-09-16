@@ -9,9 +9,8 @@ que de verdad la contiene (ver `municipio_de_wkt`/`municipio_en` en
 app/gis/routes.py) — un error real cerca de cualquier frontera municipal.
 
 El dato ya estaba en el repo, sin usar: `recursos/municipios_yucatan.geojson`
-es el Marco Geoestadístico 2020 de INEGI, el mismo que
-generar_relieve_offline.py ya usa para recortar el relieve por municipio.
-No hace falta bajar nada de INEGI otra vez.
+es el Marco Geoestadístico 2020 de INEGI. No hace falta bajar nada de INEGI
+otra vez.
 
 Uso (dentro del contenedor, para tener la conexión a la BD):
     docker exec simdes-api python scripts/cargar_limites_municipales.py

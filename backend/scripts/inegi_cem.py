@@ -17,9 +17,8 @@ Pipeline:
        usan para exponer elevación en un PNG de 8 bits por banda.
     4. Lo tilea a MBTiles (rio-mbtiles) y lo convierte a PMTiles (go-pmtiles) —
        un solo archivo servible por HTTP Range requests (sin backend de tiles,
-       Nginx sirviéndolo como estático ya alcanza) y que además es el formato
-       que backend/scripts/generar_relieve_offline.py recorta por municipio
-       para el modo sin conexión.
+       Nginx sirviéndolo como estático ya alcanza). El mapa lo usa solo para
+       el sombreado (hillshade) y la altura del punto tocado.
 
 Salida final: backend/scripts/data/relieve/<clave_edo>_15m.pmtiles
 

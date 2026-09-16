@@ -1,167 +1,227 @@
 """
-Generación del documento de propuesta — SIMDES.
+Generación del documento de propuesta, SIMDES.
 
-Produce el PDF que el agricultor se lleva: qué necesita su parcela, qué
-equipo lo cubre y cuánto cuesta.
+Produce el PDF que el agricultor se lleva: qué necesita cada zona de su
+parcela, qué equipo lo cubre, cuánto cuesta, cuándo regar y qué se ahorra.
 
-Dos orígenes distintos, y la diferencia importa:
+── De dónde sale cada número ──────────────────────────────────────────
 
-  · Los NÚMEROS DEL DIMENSIONAMIENTO (déficit, CDT, potencia, los doce
-    meses) se leen del `ProyectoDimensionamiento` guardado, sin recalcular.
-    El documento debe decir exactamente lo que decía la pantalla cuando se
-    guardó; recalcular haría que el PDF de un proyecto viejo no coincidiera
-    con el proyecto.
-  · La LISTA DE EQUIPO se resuelve contra el catálogo del momento en que se
-    genera, porque el proyecto solo guarda el equipo elegido, no todos los
-    que cumplían. Eso es lo deseable —los precios y la disponibilidad
-    cambian— pero obliga a que el documento diga de cuándo son esos
-    precios, y por eso lleva la fecha de generación en la portada.
+TODO sale de lo GUARDADO, sin recalcular nada. Desde la versión 10 del motor
+cada zona guarda su resultado completo de los dos escenarios
+(`calculos.proyecto_zona.escenarios_calculados`), con el equipo que cumplía
+y sus precios del día del cálculo. El documento lo lee con
+`por_zona.calculo_de_proyecto` y dice exactamente lo que decía la pantalla:
+recalcular haría que el PDF de un proyecto viejo no coincidiera con el
+proyecto, y volver a preguntarle al catálogo de hoy haría que la lista de
+compra del papel y la de la pantalla no sumaran lo mismo.
 
-Sobre el equipo: se listan TODAS las opciones que cumplen, con sus precios,
-no una recomendación única. Es una decisión del proyecto, no técnica —
-señalar un solo producto convertiría la propuesta en una recomendación
-comercial, y ni el proyecto ni quien lo firma están en condiciones de
-responder por eso. El documento da los criterios y los candidatos; quien
-elige es el usuario.
+── Una zona es un sistema; la parcela no ──────────────────────────────
+
+Una parcela con dos pozos tiene dos bombas, dos arreglos y dos tuberías. El
+documento lleva un capítulo por zona con su cálculo entero y, antes, la
+LISTA DE COMPRA: qué lleva cada zona y cuánto suman. Nunca un "total" que
+se presente como el dimensionamiento de un sistema que no existe. Con una
+sola zona no aparece la palabra "Zona" en ningún sitio.
+
+── Sobre el equipo ────────────────────────────────────────────────────
+
+Se listan TODAS las opciones que cumplen, con sus precios, no una
+recomendación única. Señalar un solo producto convertiría la propuesta en
+una recomendación comercial, y ni el proyecto ni quien lo firma están en
+condiciones de responder por eso. El documento da los criterios y los
+candidatos; quien elige es el usuario.
+
+── Formato ────────────────────────────────────────────────────────────
+
+El de un manual de producto: carta, una columna en bandera, encabezado
+corriente con el nombre del producto y un filete, folio y capítulo al pie,
+índice con filetes y enlaces, capítulos numerados. Con los colores y la
+tipografía de la aplicación (Inter, OFL, embebida en `recursos/fuentes`).
 """
 from __future__ import annotations
 
 import hashlib
-from html import escape
 import io
+import logging
 import os
+import re
 from datetime import datetime, timezone
+from html import escape
 from pathlib import Path
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.lib.enums import TA_LEFT, TA_RIGHT
+from reportlab.lib.fonts import addMapping
 from reportlab.lib.pagesizes import letter
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.lib.units import cm
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
-    Flowable,
-    Image,
+    BaseDocTemplate,
+    Frame,
     KeepTogether,
+    NextPageTemplate,
     PageBreak,
+    PageTemplate,
     Paragraph,
-    SimpleDocTemplate,
     Spacer,
     Table,
     TableStyle,
 )
+from reportlab.platypus.flowables import Flowable
+from reportlab.platypus.tableofcontents import TableOfContents
+
+log = logging.getLogger(__name__)
 
 # Dónde se guardan los PDF. Volumen con nombre y NO `scripts/data/`: ese
 # directorio pertenece al host (uid 1000) y los contenedores corren como
-# `appuser` (uid 1001) — escribir ahí falla con Permission denied, que es
-# exactamente lo que ya nos pasó con la carga del DENUE.
+# `appuser` (uid 1001), así que escribir ahí falla con Permission denied.
 DIRECTORIO = Path(os.getenv("REPORTES_DIR", "/var/lib/simdes/reportes"))
 
-# Márgenes del documento, en un solo sitio: los usa `SimpleDocTemplate` y
-# también el reparto de columnas de las tablas. Tenerlos duplicados era lo que
-# permitía que una tabla se pasara del marco sin que nada lo notara.
-# El logo institucional, junto al generador y no leído del frontend: esto corre
-# en el worker de Celery, que no monta ese directorio. Es una copia consciente;
-# si cambia la identidad hay que reemplazar el archivo aquí también.
-LOGO = Path(__file__).resolve().parent / "recursos" / "logo-cicy.png"
+# El logo institucional y las fuentes, junto al generador y no leídos del
+# frontend ni del sistema: esto corre en el worker de Celery, que no monta
+# ese directorio y cuya imagen no trae fuentes. Copias conscientes.
+RECURSOS = Path(__file__).resolve().parent / "recursos"
+LOGO = RECURSOS / "logo-cicy.png"
+FUENTES = RECURSOS / "fuentes"
 
-MARGEN = 2 * cm
-ANCHO_UTIL = letter[0] - 2 * MARGEN
+# ── Página ──────────────────────────────────────────────────────────────
+# Carta, con los márgenes del formato de manual: 15 mm a los lados, más
+# arriba para el encabezado corriente y abajo para el folio.
+ANCHO_PAGINA, ALTO_PAGINA = letter
+MARGEN_LAT = 15 * mm
+MARGEN_SUP = 29 * mm
+MARGEN_INF = 22 * mm
+ANCHO_UTIL = ANCHO_PAGINA - 2 * MARGEN_LAT
+PRODUCTO = "SIMDES, propuesta de riego solar"
 
 MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun",
          "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
+NOMBRE_MES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+              "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
-# ── Paleta ──────────────────────────────────────────────────────────────────
+# ── Paleta ──────────────────────────────────────────────────────────────
 # Los mismos tokens que la app (frontend/src/theme/variables.css), no unos
-# inventados para el PDF. Antes el documento iba en un verde #2D6A4F y grises
-# de otra familia: al lado de la pantalla parecían dos productos distintos.
+# inventados para el PDF. Se copian como literales porque el worker no ve
+# el frontend: si cambia la identidad hay que tocar los dos sitios.
 #
-# Se copian como literales y no se leen del CSS porque este proceso corre en el
-# worker de Celery, sin acceso al frontend. Si cambia la identidad, hay que
-# tocar los dos sitios — por eso van con el nombre del token al lado.
+# Contraste sobre blanco (WCAG AA pide 4.5:1 para texto): AZUL 7.5, TINTA
+# 17, GRIS 4.8, NARANJA 5.4. MILPA da 4.46 y por eso NO se usa para texto,
+# solo para la hoja de la marca.
 AZUL = colors.HexColor("#235C74")        # --ion-color-primary
 TINTA = colors.HexColor("#121A1C")       # --text-strong
 GRIS = colors.HexColor("#6E7372")        # --text-muted
 GRIS_SUAVE = colors.HexColor("#FAFBF6")  # --surface-raised
 MILPA = colors.HexColor("#637F45")       # --ion-color-milpa, el verde de la hoja
-NARANJA = colors.HexColor("#9A5B12")     # --ion-color-warning, aviso de dato no confirmado
-FILO = colors.HexColor("#D2D4D0")        # --border
+NARANJA = colors.HexColor("#9A5B12")     # --ion-color-warning, avisos
+FILO = colors.HexColor("#D2D4D0")        # --border, solo decorativo
 
-# Nombre anterior, conservado para no tocar cada uso: el color es lo que
-# cambió, no el papel que cumple.
-VERDE = AZUL
+# Los colores de las zonas en el croquis, en orden. Salen de la paleta: con
+# más zonas que colores se repiten, y el rótulo "Zona N" dice cuál es cuál.
+COLORES_ZONA = (AZUL, NARANJA, GRIS)
 
 
-def _estilos():
-    hojas = getSampleStyleSheet()
+def _transparente(color, alfa):
+    return colors.Color(color.red, color.green, color.blue, alfa)
+
+
+# ── Tipografía ──────────────────────────────────────────────────────────
+
+def _registrar_fuentes() -> tuple[str, str, str]:
+    """(ligera, regular, negrita). Inter si están sus TTF en `recursos`;
+    Helvetica si faltan, para que un archivo perdido no tumbe el documento:
+    sale con otra letra, pero sale."""
+    try:
+        registradas = pdfmetrics.getRegisteredFontNames()
+        for nombre, archivo in (("Inter-Light", "Inter-Light.ttf"),
+                                ("Inter", "Inter-Regular.ttf"),
+                                ("Inter-Bold", "Inter-Bold.ttf")):
+            if nombre not in registradas:
+                pdfmetrics.registerFont(TTFont(nombre, str(FUENTES / archivo)))
+        # Para que `<b>` dentro de un párrafo use la negrita de Inter. No hay
+        # cursivas: el formato no las usa.
+        addMapping("Inter", 0, 0, "Inter")
+        addMapping("Inter", 1, 0, "Inter-Bold")
+        addMapping("Inter", 0, 1, "Inter")
+        addMapping("Inter", 1, 1, "Inter-Bold")
+        return "Inter-Light", "Inter", "Inter-Bold"
+    except Exception:  # noqa: BLE001
+        log.warning("Sin las fuentes Inter en %s; el PDF sale en Helvetica", FUENTES,
+                    exc_info=True)
+        return "Helvetica", "Helvetica", "Helvetica-Bold"
+
+
+LIGERA, REGULAR, NEGRITA = _registrar_fuentes()
+
+
+def _estilos() -> dict:
+    cuerpo = ParagraphStyle("cuerpo", fontName=REGULAR, fontSize=11, leading=13.2,
+                            textColor=TINTA, alignment=TA_LEFT, spaceAfter=6)
     return {
-        # Alineado a la IZQUIERDA, no centrado: ahora comparte línea con el
-        # logo, y un título centrado junto a una imagen a la izquierda deja el
-        # membrete descuadrado.
-        "titulo": ParagraphStyle("t", parent=hojas["Title"], fontSize=19,
-                                 textColor=AZUL, alignment=TA_LEFT, spaceAfter=2),
-        "subtitulo": ParagraphStyle("s", parent=hojas["Normal"], fontSize=10,
-                                    textColor=GRIS, alignment=TA_LEFT,
-                                    spaceAfter=16),
-        "seccion": ParagraphStyle("h", parent=hojas["Heading2"], fontSize=13,
-                                  textColor=VERDE, spaceBefore=14, spaceAfter=6),
-        "cuerpo": ParagraphStyle("p", parent=hojas["Normal"], fontSize=9.5,
-                                 leading=13),
-        "nota": ParagraphStyle("n", parent=hojas["Normal"], fontSize=8,
-                               textColor=GRIS, leading=11),
-        # Dato no confirmado usado igual en el cálculo (para no dejar la
-        # CDT peligrosamente baja) — pero el documento tiene que decirlo
-        # en el mismo tono con el que se leería un resultado a medias, no
-        # como una nota de pie de página más.
-        "aviso": ParagraphStyle("av", parent=hojas["Normal"], fontSize=9,
-                                textColor=NARANJA, leading=12, spaceBefore=4),
+        "cuerpo": cuerpo,
+        "nota": ParagraphStyle("nota", parent=cuerpo, fontSize=9, leading=11.5,
+                               textColor=GRIS, spaceAfter=4),
+        # Un dato no confirmado que igual entró al cálculo: se dice en el
+        # color de aviso de la app, no como otra nota más.
+        "aviso": ParagraphStyle("aviso", parent=cuerpo, fontSize=10, leading=12.5,
+                                textColor=NARANJA, spaceAfter=6),
+        # Sangría francesa: el rótulo sale al margen y el texto que se parte
+        # queda alineado debajo del texto, no debajo del rótulo.
+        "lista": ParagraphStyle("lista", parent=cuerpo, leftIndent=16,
+                                firstLineIndent=-16, spaceAfter=4),
+        "h1": ParagraphStyle("h1", parent=cuerpo, fontName=NEGRITA, fontSize=18,
+                             leading=22, textColor=AZUL, spaceAfter=14),
+        "h2": ParagraphStyle("h2", parent=cuerpo, fontSize=14, leading=17,
+                             textColor=AZUL, spaceBefore=16, spaceAfter=6,
+                             keepWithNext=1),
+        "rotulo": ParagraphStyle("rotulo", parent=cuerpo, fontName=NEGRITA,
+                                 fontSize=10, leading=12.5, spaceBefore=8,
+                                 spaceAfter=3, keepWithNext=1),
+        "portada_titulo": ParagraphStyle("pt", parent=cuerpo, fontName=LIGERA,
+                                         fontSize=36, leading=42, textColor=AZUL,
+                                         spaceAfter=10),
+        "portada_sub": ParagraphStyle("ps", parent=cuerpo, fontSize=14, leading=18,
+                                      textColor=GRIS, spaceAfter=40),
+        "portada_dato": ParagraphStyle("pd", parent=cuerpo, fontSize=12, leading=16,
+                                       spaceAfter=4),
     }
 
 
-def _mxn(valor) -> str:
-    """Formato de moneda. Dice "Sin dato" en vez de '$0.00' cuando no lo hay:
-    un precio ausente y un precio de cero no son lo mismo, y en una propuesta
-    de compra confundirlos es caro.
+EST = _estilos()
 
-    Con PALABRAS y no con un guion: este documento lo lee alguien que quizá
-    nunca ha visto una tabla donde el guion signifique "vacío", y en una
-    propuesta de compra el hueco es justo lo que hay que entender."""
+# Estilos de celda. Una celda de ReportLab NO parte el texto si recibe una
+# cadena suelta: la escribe en una línea y la deja salir por el borde. Solo
+# un `Paragraph` sabe partirse.
+_CELDA = ParagraphStyle("celda", fontName=REGULAR, fontSize=8.5, leading=10.5,
+                        textColor=TINTA)
+_CELDA_DER = ParagraphStyle("celda-der", parent=_CELDA, alignment=TA_RIGHT)
+_CELDA_FUERTE = ParagraphStyle("celda-fuerte", parent=_CELDA, fontName=NEGRITA)
+_CELDA_DER_FUERTE = ParagraphStyle("celda-der-fuerte", parent=_CELDA_FUERTE,
+                                   alignment=TA_RIGHT)
+_CELDA_CAB = ParagraphStyle("celda-cab", parent=_CELDA, fontName=NEGRITA,
+                            textColor=colors.white)
+
+
+# ── Formato de cifras ───────────────────────────────────────────────────
+
+def _mxn(valor) -> str:
+    """Dice "Sin dato" en vez de '$0.00' cuando no lo hay: un precio ausente
+    y uno de cero no son lo mismo, y en una propuesta de compra confundirlos
+    es caro."""
     if valor is None:
         return "Sin dato"
     return f"${float(valor):,.2f}"
 
 
 def _num(valor, decimales=2, sufijo="", vacio="Sin dato") -> str:
-    """Un número con formato, o `vacio` si no lo hay.
-
-    `vacio` es un parámetro porque no todos los huecos significan lo mismo.
-    En la tabla de RESULTADOS, "Sin dato" está bien: ahí cada fila es algo
-    que el sistema calculó, y que falte es una anomalía que hay que ver.
-
-    En las fichas del CATÁLOGO no: que una bomba no traiga sus caballos de
-    potencia no es un fallo del cálculo —esa cifra no se usa para nada, se
-    elige por caudal y carga— es un campo que el fabricante no publica.
-    Ahí "Sin dato" se lee como si faltara algo esencial y hace dudar de
-    todo el documento; un guion se lee como lo que es: no consta.
-    """
+    """Un número con formato, o `vacio` si no lo hay. `vacio` cambia según
+    lo que signifique el hueco: en un resultado del cálculo "Sin dato" es
+    una anomalía; en una ficha del catálogo es un campo que el fabricante no
+    publica."""
     if valor is None:
         return vacio
     return f"{float(valor):,.{decimales}f}{sufijo}"
-
-
-# Estilos de celda. Existen porque una celda de tabla en ReportLab NO ajusta
-# el texto si recibe una cadena suelta: la escribe en una línea y la deja salir
-# por el borde. Solo un `Paragraph` sabe partirse. Es la causa de que los textos
-# largos se desbordaran de la tabla.
-_CELDA = ParagraphStyle("celda", fontName="Helvetica", fontSize=8, leading=10,
-                        textColor=TINTA)
-_CELDA_DER = ParagraphStyle("celda-der", parent=_CELDA, alignment=TA_RIGHT)
-# La fila del equipo ELEGIDO. Peso, no símbolo — ver `_tabla`.
-_CELDA_FUERTE = ParagraphStyle("celda-fuerte", parent=_CELDA,
-                               fontName="Helvetica-Bold")
-_CELDA_DER_FUERTE = ParagraphStyle("celda-der-fuerte", parent=_CELDA_FUERTE,
-                                   alignment=TA_RIGHT)
-_CELDA_CAB = ParagraphStyle("celda-cab", parent=_CELDA, fontName="Helvetica-Bold",
-                            textColor=colors.white)
 
 
 def _fecha_corta(valor) -> str:
@@ -176,43 +236,34 @@ def _fecha_corta(valor) -> str:
         return texto
 
 
+def _sin_rayas(texto) -> str:
+    """Los textos de `calculos/memoria.py` usan "—" como hueco y "·" como
+    separador, y el sistema de diseño los prohíbe en lo que se lee (§3.1).
+    Se traducen aquí, al pintarlos, para no tocar el módulo que también usa
+    la pantalla."""
+    s = "" if texto is None else str(texto)
+    if s.strip() in ("—", ""):
+        return "Sin dato"
+    return s.replace(" · ", ", ").replace(" — ", ". ").replace("—", "sin dato")
+
+
 def _celda(valor, estilo):
-    """Envuelve para que el texto salte de línea. Los `Paragraph` que ya
-    vengan armados se dejan pasar tal cual."""
+    """Envuelve para que el texto salte de línea. `escape` porque el
+    contenido viene de la base (nombres de producto) y `Paragraph`
+    interpreta marcado: un `&` en el nombre de una bomba reventaría el
+    documento entero."""
     if isinstance(valor, Paragraph):
         return valor
-    # `escape` porque el contenido viene de la base (nombres de producto,
-    # observaciones) y `Paragraph` interpreta marcado: un `&` o un `<` en el
-    # nombre de una bomba reventaría el documento entero.
     return Paragraph(escape(str(valor if valor is not None else "")), estilo)
 
 
 def _tabla(datos, anchos, alineaciones=None, filas_fuertes=()):
-    """Tabla del documento. `filas_fuertes` son índices (1 = primera de
-    datos) que van en negrita.
-
-    ── Por qué negrita y no un símbolo ─────────────────────────────────
-
-    Para marcar el equipo elegido se probó un «►» delante del nombre, y
-    estaba mal por dos motivos, uno de forma y otro de fondo:
-
-      · La fuente base de ReportLab es Latin-1 y no tiene ese glifo: salía
-        un cuadrado de reemplazo, que parece un fallo de codificación.
-      · Y el de fondo: el sistema de diseño lo prohíbe
-        (docs/SISTEMA-DE-DISENO-REFERENCIA.md §3.1). Para contrastar
-        información se usa FORMATO NATIVO —peso, color, espacio— no
-        caracteres decorativos que hay que aprender a leer.
-
-    La negrita se ve igual impresa en blanco y negro, no depende de
-    ningún glifo y no hay nada que interpretar.
-    """
-    # Los anchos llegan en proporciones y se reparten sobre el ancho REAL del
-    # marco. Antes iban en centímetros fijos: una tabla de 16.6 cm cabía por
-    # poco, y en cuanto se tocaba un margen o se añadía una columna se salía de
-    # la página sin que nada avisara.
+    """Tabla del documento. `anchos` son proporciones que se reparten sobre el
+    ancho real de la caja, para que ninguna tabla pueda salirse del marco.
+    `filas_fuertes` (1 = primera de datos) van en negrita: para destacar se
+    usa peso, no símbolos que haya que aprender a leer (§3.1)."""
     total = sum(anchos)
     anchos = [ANCHO_UTIL * a / total for a in anchos]
-
     alineaciones = alineaciones or {}
     fuertes = set(filas_fuertes)
     cuerpo = [[_celda(c, _CELDA_CAB) for c in datos[0]]]
@@ -224,274 +275,341 @@ def _tabla(datos, anchos, alineaciones=None, filas_fuertes=()):
             for i, c in enumerate(fila)
         ])
     t = Table(cuerpo, colWidths=anchos, repeatRows=1)
-    estilo = [
-        ("BACKGROUND", (0, 0), (-1, 0), VERDE),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+    t.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), AZUL),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("GRID", (0, 0), (-1, -1), 0.4, FILO),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, GRIS_SUAVE]),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-    ]
-    t.setStyle(TableStyle(estilo))
+    ]))
     return t
 
 
-def _diagrama_sistema(proyecto, materiales, ancho, alto=118):
-    """El sistema dibujado, con SUS cantidades.
+def _p(texto, estilo="cuerpo"):
+    return Paragraph(texto, EST[estilo])
 
-    ── Por qué un dibujo y no otra tabla ───────────────────────────────
 
-    La sección 5.1 ya dice "24 m de tubería" y "uno cada 12.96 m", pero
-    leer eso no es lo mismo que verlo: hace falta imaginar dónde está el
-    pozo, por dónde va el tubo y a qué distancia queda un aspersor del
-    siguiente. Para quien nunca ha montado un riego, ese salto es el
-    difícil.
+def _figura(titulo, dibujo, pie=None) -> KeepTogether:
+    """Un diagrama a todo el ancho con su rótulo y su pie, sin partirse, y
+    con más aire debajo que arriba: así se lee pegado a su título."""
+    partes = [Spacer(1, 4), _p(titulo, "rotulo"), dibujo]
+    if pie:
+        partes += [Spacer(1, 3), _p(pie, "nota")]
+    partes.append(Spacer(1, 12))
+    return KeepTogether(partes)
 
-    Es el mismo recurso que la app usa en el alta de parcela
-    (components/DiagramaSistema.jsx) y por el mismo motivo: tres piezas y
-    una flecha explican en un vistazo lo que tres párrafos no.
 
-    La diferencia con aquel es que este lleva las cifras de ESTA parcela.
-    Un dibujo genérico decora; uno con los 24 m y los 2 paneles reales se
-    puede llevar al campo y comprobar.
+# ── Capítulos, índice, encabezado y pie ─────────────────────────────────
 
-    Sobre `Drawing` y no una imagen: mismo criterio que `_grafica_barras`
-    — matplotlib son ~60 MB para algo que aquí son diez primitivas.
-    """
-    from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, Rect, String
+class _Capitulos:
+    """Numera capítulos y secciones y les pone el ancla del índice.
+
+    El ancla va DENTRO del título (`<a name>`): así el enlace del índice y el
+    marcador del PDF llevan al título mismo, no al principio de la página."""
+
+    def __init__(self):
+        self.n = 0
+        self.s = 0
+
+    def capitulo(self, titulo, etiqueta=None, numerado=True):
+        clave = f"cap{self.n + 1 if numerado else 'x' + titulo[:3]}"
+        if numerado:
+            self.n += 1
+            self.s = 0
+            texto = f"Capítulo {self.n}: {titulo}"
+        else:
+            texto = titulo
+        p = Paragraph(f'<a name="{clave}"/>{escape(texto)}', EST["h1"])
+        # El índice no se lista a sí mismo: solo pone la etiqueta del pie.
+        p._toc = (0, texto if numerado else None, clave, etiqueta or titulo)
+        return p
+
+    def seccion(self, titulo):
+        self.s += 1
+        clave = f"cap{self.n}s{self.s}"
+        texto = f"{self.n}.{self.s}: {titulo}"
+        p = Paragraph(f'<a name="{clave}"/>{escape(texto)}', EST["h2"])
+        p._toc = (1, texto, clave, None)
+        return p
+
+
+class _RenglonIndice(Flowable):
+    """Una entrada del índice: texto en su sangría, folio al margen derecho y
+    un filete finísimo que va de la sangría al margen. Todo el renglón es un
+    enlace al título."""
+
+    def __init__(self, nivel, texto, pagina, clave):
+        super().__init__()
+        self.nivel, self.texto, self.pagina, self.clave = nivel, texto, pagina, clave
+        self.sangria = 0 if nivel == 0 else 18
+        self.alto = 20 if nivel == 0 else 15.5
+
+    def wrap(self, ancho, alto):
+        self.width = ancho
+        return ancho, self.alto
+
+    def draw(self):
+        c = self.canv
+        fuente, tam = (REGULAR, 11) if self.nivel == 0 else (REGULAR, 10)
+        c.setFillColor(TINTA if self.nivel == 0 else GRIS)
+        c.setFont(fuente, tam)
+        c.drawString(self.sangria, 4.5, self.texto)
+        c.drawRightString(self.width, 4.5, str(self.pagina))
+        c.setStrokeColor(FILO)
+        c.setLineWidth(0.25)
+        c.line(self.sangria, 0, self.width, 0)
+        if self.clave:
+            c.linkRect("", self.clave, (self.sangria, 0, self.width, self.alto),
+                       relative=1, thickness=0)
+
+
+class _Indice(TableOfContents):
+    """El índice de ReportLab (que ya sabe juntar las entradas en varias
+    pasadas), dibujado con renglones propios. Se parte entre páginas como
+    una tabla de una columna."""
+
+    def wrap(self, ancho, alto):
+        entradas = self._lastEntries or [(0, "Contenido", 0, None)]
+        self._table = Table([[_RenglonIndice(*e)] for e in entradas],
+                            colWidths=[ancho],
+                            style=[("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                   ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 0),
+                                   ("BOTTOMPADDING", (0, 0), (-1, -1), 0)])
+        self.width, self.height = self._table.wrapOn(self.canv, ancho, alto)
+        return self.width, self.height
+
+
+class _Documento(BaseDocTemplate):
+    """Portada sin encabezado ni pie; el resto con los dos."""
+
+    def __init__(self, destino, portada_extra, **kw):
+        super().__init__(destino, pagesize=letter, leftMargin=MARGEN_LAT,
+                         rightMargin=MARGEN_LAT, topMargin=MARGEN_SUP,
+                         bottomMargin=MARGEN_INF, **kw)
+        marco = Frame(MARGEN_LAT, MARGEN_INF, ANCHO_UTIL,
+                      ALTO_PAGINA - MARGEN_SUP - MARGEN_INF, id="caja",
+                      leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
+        self._portada_extra = portada_extra
+        self.capitulo = ""
+        self.addPageTemplates([
+            PageTemplate("portada", [marco], onPage=self._portada),
+            # Al TERMINAR la página y no al empezarla: así el pie ya sabe en
+            # qué capítulo quedó, porque su título se dibujó en ella.
+            PageTemplate("interior", [marco], onPageEnd=self._cabecera_y_pie),
+        ])
+
+    def afterFlowable(self, flowable):
+        toc = getattr(flowable, "_toc", None)
+        if not toc:
+            return
+        nivel, texto, clave, etiqueta = toc
+        if nivel == 0:
+            self.capitulo = etiqueta
+        if texto is None:
+            return
+        self.canv.addOutlineEntry(texto, clave, level=nivel, closed=nivel > 0)
+        self.notify("TOCEntry", (nivel, texto, self.page, clave))
+
+    def _portada(self, canv, _doc):
+        canv.saveState()
+        # La marca: la hoja y SIMDES tipográfico, como en la app
+        # (components/MarcaSimdes.jsx): "SIM" en tinta y "DES" en el azul.
+        y = ALTO_PAGINA - 22 * mm
+        _dibujar_hoja(canv, MARGEN_LAT, y - 4, 26)
+        canv.setFont(NEGRITA, 20)
+        canv.setFillColor(TINTA)
+        canv.drawString(MARGEN_LAT + 34, y + 2, "SIM")
+        canv.setFillColor(AZUL)
+        canv.drawString(MARGEN_LAT + 34 + pdfmetrics.stringWidth("SIM", NEGRITA, 20),
+                        y + 2, "DES")
+        if LOGO.exists():
+            canv.drawImage(str(LOGO), MARGEN_LAT, MARGEN_INF, width=30 * mm,
+                           height=30 * mm, preserveAspectRatio=True,
+                           anchor="sw", mask="auto")
+        canv.setFont(REGULAR, 8)
+        canv.setFillColor(GRIS)
+        canv.drawRightString(ANCHO_PAGINA - MARGEN_LAT, MARGEN_INF, self._portada_extra)
+        canv.restoreState()
+
+    def _cabecera_y_pie(self, canv, doc):
+        canv.saveState()
+        tope = ALTO_PAGINA - MARGEN_SUP + 30
+        canv.setFillColor(AZUL)
+        canv.setFont(LIGERA, 18)
+        canv.drawString(MARGEN_LAT, tope, PRODUCTO)
+        canv.setStrokeColor(AZUL)
+        canv.setLineWidth(0.5)
+        canv.line(MARGEN_LAT, tope - 8, ANCHO_PAGINA - MARGEN_LAT, tope - 8)
+        canv.setFont(NEGRITA, 8)
+        canv.drawString(MARGEN_LAT, 12 * mm, str(doc.page))
+        canv.setFont(LIGERA, 15)
+        canv.drawRightString(ANCHO_PAGINA - MARGEN_LAT, 11.4 * mm, self.capitulo)
+        canv.restoreState()
+
+
+def _dibujar_hoja(c, x, y, lado):
+    """La hoja de SIMDES (Ionicons `leaf-outline`, viewBox 512) con su trazo
+    original: escala sin pixelarse y no hay un PNG más que mantener."""
+    c.saveState()
+    k = lado / 512.0
+    c.translate(x, y + lado)
+    c.scale(k, -k)
+    c.setStrokeColor(MILPA)
+    c.setLineWidth(34)
+    c.setLineCap(1)
+    c.setLineJoin(1)
+    pt = c.beginPath()
+    pt.moveTo(321.89, 171.42)
+    pt.curveTo(233, 114, 141, 155.22, 56, 65.22)
+    pt.curveTo(36.2, 44.22, 47.7, 300.72, 154.1, 397.92)
+    pt.curveTo(231.89, 468.92, 352, 461, 392.5, 392)
+    pt.curveTo(433, 323, 410.78, 228.83, 321.89, 171.42)
+    c.drawPath(pt)
+    pt2 = c.beginPath()
+    pt2.moveTo(173, 253)
+    pt2.curveTo(259, 334, 348, 382, 465, 400)
+    c.drawPath(pt2)
+    c.restoreState()
+
+
+# ── Diagramas ───────────────────────────────────────────────────────────
+#
+# Todos con `reportlab.graphics` y no con imágenes: matplotlib son ~60 MB y
+# un backend que hay que forzar dentro del contenedor, para dibujos que aquí
+# son unas cuantas primitivas. Y así escalan sin pixelarse al imprimir.
+
+def _texto(d, x, y, cadena, tam=7.5, color=TINTA, fuente=None, ancla="start"):
+    from reportlab.graphics.shapes import String
+    d.add(String(x, y, cadena, fontName=fuente or REGULAR, fontSize=tam,
+                 fillColor=color, textAnchor=ancla))
+
+
+def _diagrama_sistema(profundidad_m, mat, ancho, alto=118):
+    """El sistema dibujado con SUS cantidades: panel, pozo con su
+    profundidad, la tubería con sus metros y los emisores con su separación.
+    Leer "42 m de tubería" no es lo mismo que verlo, y para quien nunca ha
+    montado un riego ese salto es el difícil. Un dibujo con las cifras de
+    esta zona se puede llevar al campo y comprobar."""
+    from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, Rect
 
     d = Drawing(ancho, alto)
     suelo = 46
-    tinta = colors.HexColor("#4a4a4a")
-
-    # El suelo, que es la referencia de todo lo demás.
     d.add(Line(0, suelo, ancho, suelo, strokeColor=FILO, strokeWidth=1.2))
 
-    # ── El arreglo de paneles, inclinado ────────────────────────────────
-    # Un panel en el dibujo, siempre. Antes se pintaban tantos como
-    # `num_paneles`, pero ese número dependía del módulo elegido y ya no se
-    # elige ninguno. El dibujo enseña CÓMO se conectan las piezas —sol,
-    # panel, controlador, bomba, parcela—, no cuántas hay de cada una; para
-    # eso está la tabla.
-    n_paneles = 1
+    # Un panel, siempre: el dibujo enseña cómo se conectan las piezas, no
+    # cuántas hay de cada una. Para eso está la tabla.
     panel_x = 26
     d.add(Line(panel_x + 14, suelo, panel_x + 14, suelo + 18,
-               strokeColor=tinta, strokeWidth=1.4))
+               strokeColor=TINTA, strokeWidth=1.4))
     d.add(Polygon([panel_x, suelo + 22, panel_x + 30, suelo + 34,
                    panel_x + 34, suelo + 27, panel_x + 4, suelo + 15],
-                  fillColor=colors.HexColor("#3d6b8f"), strokeColor=tinta,
-                  strokeWidth=0.7))
-    d.add(String(panel_x - 4, suelo + 40,
-                 f"{n_paneles} panel{'es' if n_paneles != 1 else ''}",
-                 fontName="Helvetica-Bold", fontSize=7.5, fillColor=VERDE))
+                  fillColor=AZUL, strokeColor=TINTA, strokeWidth=0.7))
+    _texto(d, panel_x - 4, suelo + 42, "Paneles", fuente=NEGRITA, color=AZUL)
 
-    # ── El pozo y la bomba ──────────────────────────────────────────────
     pozo_x = panel_x + 78
-    prof = getattr(proyecto, "profundidad_pozo_m", None)
-    d.add(Rect(pozo_x, suelo - 34, 15, 34, fillColor=colors.HexColor("#dfe6ea"),
+    d.add(Rect(pozo_x, suelo - 34, 15, 34, fillColor=GRIS_SUAVE,
                strokeColor=FILO, strokeWidth=0.6))
-    d.add(Rect(pozo_x + 3, suelo - 26, 9, 15,
-               fillColor=colors.HexColor("#2f2f2f"), strokeColor=None))
-    if prof is not None:
-        # La profundidad, con su flecha: es el dato del que cuelga la
-        # bomba entera y el que hay que ir a comprobar al pozo.
+    d.add(Rect(pozo_x + 3, suelo - 26, 9, 15, fillColor=TINTA, strokeColor=None))
+    _texto(d, pozo_x + 20, suelo - 22, "Bomba", tam=7, color=GRIS)
+    if profundidad_m is not None:
         d.add(Line(pozo_x - 9, suelo, pozo_x - 9, suelo - 34,
-                   strokeColor=tinta, strokeWidth=0.6))
-        d.add(String(pozo_x - 42, suelo - 20, f"{float(prof):.1f} m",
-                     fontName="Helvetica", fontSize=7, fillColor=tinta))
+                   strokeColor=TINTA, strokeWidth=0.6))
+        _texto(d, pozo_x - 12, suelo - 20, f"{float(profundidad_m):.1f} m", tam=7,
+               ancla="end")
 
-    # ── La conducción, del pozo a la parcela ────────────────────────────
-    cond = (materiales or {}).get("conduccion") or {}
     tubo_ini = pozo_x + 15
     tubo_fin = ancho - 16
     d.add(Line(tubo_ini, suelo + 9, tubo_fin, suelo + 9,
-               strokeColor=colors.HexColor("#3f83a3"), strokeWidth=2.4))
-    if cond.get("metros"):
-        d.add(String((tubo_ini + tubo_fin) / 2 - 22, suelo + 14,
-                     f"{float(cond['metros']):.0f} m de tubería",
-                     fontName="Helvetica", fontSize=7, fillColor=tinta))
+               strokeColor=AZUL, strokeWidth=2.4))
+    if mat.get("tuberia_m"):
+        _texto(d, (tubo_ini + tubo_fin) / 2, suelo + 14,
+               f"{float(mat['tuberia_m']):.0f} m de tubería", tam=7, ancla="middle")
 
-    # ── Los emisores, con su separación ─────────────────────────────────
-    riego = (materiales or {}).get("riego") or []
-    paso = 26
+    if mat.get("marco_m"):
+        etiqueta = f"un aspersor cada {float(mat['marco_m']):.1f} m"
+    elif mat.get("separacion_cintas_m"):
+        etiqueta = f"una cinta cada {float(mat['separacion_cintas_m']):.2f} m"
+    else:
+        etiqueta = None
     x = tubo_ini + 22
-    etiqueta_emisor = None
-    for r_ in riego:
-        if r_.get("marco_m"):
-            # "cada 12 m" se lee como una medida tomada, y el marco no lo
-            # es: cada aspersor pide el suyo según lo que alcanza. Cuando
-            # los que cumplen no coinciden, se dice el rango.
-            etiqueta_emisor = f"un aspersor cada {float(r_['marco_m']):.1f} m"
-            if r_.get("marco_min_m") and r_.get("marco_max_m"):
-                etiqueta_emisor = (
-                    f"un aspersor cada {float(r_['marco_m']):.1f} m "
-                    f"aprox. (de {float(r_['marco_min_m']):.1f} a "
-                    f"{float(r_['marco_max_m']):.1f} según cuál se monte)")
-        elif r_.get("separacion_m"):
-            etiqueta_emisor = f"una línea cada {float(r_['separacion_m']):.2f} m"
-        break
     while x < tubo_fin - 6:
-        d.add(Line(x, suelo + 9, x, suelo + 2, strokeColor=tinta, strokeWidth=0.7))
-        d.add(Circle(x, suelo, 2.2, fillColor=colors.HexColor("#7aa5bd"),
-                     strokeColor=None))
-        x += paso
-    if etiqueta_emisor:
-        d.add(String(tubo_ini + 16, suelo - 12, etiqueta_emisor,
-                     fontName="Helvetica", fontSize=7, fillColor=tinta))
-
+        d.add(Line(x, suelo + 9, x, suelo + 2, strokeColor=TINTA, strokeWidth=0.7))
+        d.add(Circle(x, suelo, 2.2, fillColor=AZUL, strokeColor=None))
+        x += 26
+    if etiqueta:
+        _texto(d, tubo_ini + 16, suelo - 12, etiqueta, tam=7)
     return d
 
 
 def _diagrama_riego(ancho, alto=104):
-    """Aspersión y goteo, uno al lado del otro y a la misma escala.
-
-    El equivalente impreso de `frontend/src/components/DiagramaRiego.jsx`, y
-    por el mismo motivo: la diferencia entre los dos métodos es geométrica
-    —uno moja el cuadro entero y el otro deja seco entre franjas— y eso se ve
-    en un dibujo, no se lee en un párrafo. De esa diferencia sale cuánta agua
-    hay que mover, y de ahí el tamaño de la bomba y el costo del sistema.
-
-    Los dos cuadros miden EXACTAMENTE lo mismo. Es lo único que hace que se
-    puedan comparar: dos dibujos de tamaños distintos no dicen nada uno del
-    otro.
-    """
-    from reportlab.graphics.shapes import Circle, Drawing, Line, Rect, String
+    """Aspersión y goteo lado a lado y a la misma escala: uno moja el cuadro
+    entero y el otro deja seco entre franjas. De esa diferencia sale cuánta
+    agua hay que mover, y de ahí el tamaño de la bomba. Equivalente impreso
+    de `frontend/src/components/DiagramaRiego.jsx`."""
+    from reportlab.graphics.shapes import Circle, Drawing, Line, Rect
 
     d = Drawing(ancho, alto)
-    lado = 74
-    base = 16
-    hueco = 44
+    lado, base, hueco = 74, 16, 44
     x_asp = max(10, (ancho - lado * 2 - hueco) / 2)
     x_got = x_asp + lado + hueco
-    tierra = colors.HexColor("#E9E6DF")
-    agua = colors.HexColor("#3D9BD6")
-
-    for x0, titulo in ((x_asp, "ASPERSIÓN"), (x_got, "GOTEO")):
-        d.add(Rect(x0, base, lado, lado, fillColor=tierra,
+    for x0, titulo in ((x_asp, "Aspersión"), (x_got, "Goteo")):
+        d.add(Rect(x0, base, lado, lado, fillColor=GRIS_SUAVE,
                    strokeColor=FILO, strokeWidth=0.8))
-        d.add(String(x0, base + lado + 8, titulo, fontName="Helvetica-Bold",
-                     fontSize=7.5, fillColor=TINTA))
+        _texto(d, x0, base + lado + 8, titulo, fuente=NEGRITA)
 
-    # ── Aspersión: cuatro círculos que se encinan ───────────────────────
-    #
-    # Se dibujan translúcidos para que se vea el solape, que es justo la
-    # razón de que el marco sea MENOR que el alcance del aspersor: sin
-    # encimarse quedarían las esquinas secas.
+    # Translúcidos para que se vea el solape: por eso el marco es MENOR que
+    # el alcance del aspersor, sin encimarse quedarían esquinas secas.
     paso = lado / 2
-    radio = paso * 0.72
     for fila in (0, 1):
         for col in (0, 1):
             cx = x_asp + paso * (col + 0.5)
             cy = base + paso * (fila + 0.5)
-            d.add(Circle(cx, cy, radio, fillColor=colors.Color(
-                agua.red, agua.green, agua.blue, 0.28), strokeColor=None))
+            d.add(Circle(cx, cy, paso * 0.72, fillColor=_transparente(AZUL, 0.22),
+                         strokeColor=None))
             d.add(Circle(cx, cy, 1.8, fillColor=TINTA, strokeColor=None))
 
-    # ── Goteo: franjas mojadas con seco en medio ────────────────────────
     n = 5
     paso_g = lado / n
-    franja = paso_g * 0.42
     for i in range(n):
         y = base + paso_g * (i + 0.5)
-        d.add(Rect(x_got, y - franja / 2, lado, franja,
-                   fillColor=colors.Color(agua.red, agua.green, agua.blue, 0.42),
-                   strokeColor=None))
-        d.add(Line(x_got, y, x_got + lado, y, strokeColor=TINTA,
-                   strokeWidth=0.5))
-        for t in (0.16, 0.38, 0.6, 0.82):
-            d.add(Circle(x_got + lado * t, y, 1.1, fillColor=TINTA,
-                         strokeColor=None))
+        d.add(Rect(x_got, y - paso_g * 0.21, lado, paso_g * 0.42,
+                   fillColor=_transparente(AZUL, 0.3), strokeColor=None))
+        d.add(Line(x_got, y, x_got + lado, y, strokeColor=TINTA, strokeWidth=0.5))
 
-    d.add(String(x_asp, 5, "Moja toda la tierra", fontName="Helvetica",
-                 fontSize=6.5, fillColor=GRIS))
-    d.add(String(x_got, 5, "Moja franjas, en medio queda seco",
-                 fontName="Helvetica", fontSize=6.5, fillColor=GRIS))
+    _texto(d, x_asp, 5, "Moja toda la tierra", tam=7, color=GRIS)
+    _texto(d, x_got, 5, "Moja franjas, en medio queda seco", tam=7, color=GRIS)
     return d
 
 
-# Los colores de las zonas en el croquis, en orden. Salen de la paleta que
-# ya está arriba: no se inventa ninguno (§ del sistema de diseño: cero hex
-# suelto). Con más zonas que colores se repiten, que es mejor que generar
-# tonos al azar — el rótulo "Zona N" sigue diciendo cuál es cuál.
-COLORES_ZONA = (AZUL, NARANJA, GRIS)
+def _croquis_de_zonas(parcela, ancho):
+    """El trazo de la parcela con los pozos, sus tuberías y los mecates de
+    cada zona, coloreados por zona. Lo único del documento que enseña de un
+    golpe QUÉ riega cada bomba. `None` si no hay geometría que dibujar."""
+    import math
 
-
-class _MarcaZona(Flowable):
-    """Cero alto y cero ancho: solo apunta en qué zona va el documento, para
-    que el pie de página lo pueda rotular.
-
-    Hace falta porque ReportLab dibuja el pie al EMPEZAR cada página —antes
-    de su contenido—, así que el pie no puede leer los flowables de su
-    propia página. Se coloca justo antes del salto de página de cada zona:
-    se dibuja al final de la página anterior y deja el número puesto para
-    la que viene.
-    """
-
-    def __init__(self, holder, numero):
-        super().__init__()
-        self.width = self.height = 0
-        self._holder = holder
-        self._numero = numero
-
-    def draw(self):
-        self._holder["actual"] = self._numero
-
-    def wrap(self, *_):
-        return (0, 0)
-
-
-def _croquis_de_zonas(parcela, zonas, ancho):
-    """El trazo de la parcela con los N pozos, sus tuberías y los mecates de
-    cada zona, coloreados por zona.
-
-    Es lo único del documento que enseña de un golpe QUÉ riega cada bomba.
-    Los datos ya estaban —`punto_equipo` y `red_conduccion` de cada zona, y
-    el `zona_numero` de cada mecate— y se descartaban: el PDF de una
-    parcela de dos pozos no llevaba ni un dibujo que los distinguiera.
-
-    `Drawing` de ReportLab, como las otras tres figuras del documento: nada
-    de matplotlib (~60 MB y un backend que hay que forzar dentro del
-    contenedor) para cuatro polígonos y dos líneas.
-
-    Devuelve `None` si no hay geometría que dibujar — sin trazo, sin
-    mecates o sin ningún pozo no hay croquis, y quien llama se lo salta.
-    """
-    from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, String
+    from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon
+    from sqlalchemy import text as _sql
 
     from app import db
 
-    # Los mecates con su zona, y el trazo de la parcela. En una consulta:
-    # es un dibujo, no vale un viaje por celda.
-    from sqlalchemy import text as _sql
     filas = db.session.execute(_sql("""
-        SELECT clave_celda, zona_numero,
-               ST_AsText(ST_ExteriorRing(geom::geometry)) AS anillo
+        SELECT zona_numero, ST_AsText(ST_ExteriorRing(geom::geometry)) AS anillo
           FROM parcelas.parcela_celda
          WHERE parcela_id = :p
     """), {"p": parcela.id}).all()
-    if not filas:
-        return None
 
     def _puntos(wkt):
-        """`LINESTRING(x y, ...)` → [(x, y), ...]. Sin shapely: es para
-        dibujar, no para calcular."""
         try:
             dentro = wkt[wkt.index("(") + 1:wkt.rindex(")")]
-            salida = []
-            for par in dentro.split(","):
-                x, y = par.strip().split()[:2]
-                salida.append((float(x), float(y)))
-            return salida
+            return [tuple(float(v) for v in par.strip().split()[:2])
+                    for par in dentro.split(",")]
         except (ValueError, AttributeError):
             return []
 
     celdas = [(f.zona_numero or 1, _puntos(f.anillo)) for f in filas]
     celdas = [(z, p) for z, p in celdas if len(p) >= 3]
-    if not celdas:
-        return None
-
-    # Los pozos y las tuberías de cada zona, por su `ZonaVista`.
     pozos, tuberias = {}, {}
     for zv in parcela.todas_las_zonas():
         punto = zv.punto_equipo_lnglat()
@@ -500,11 +618,9 @@ def _croquis_de_zonas(parcela, zonas, ancho):
         for tramo in ((zv.red_conduccion or {}).get("tramos") or []):
             if len(tramo) >= 2:
                 tuberias.setdefault(zv.numero, []).append(tramo)
-    if not pozos:
+    if not celdas or not pozos:
         return None
 
-    # Encuadre: todo lo que hay que dibujar, con un margen para que el
-    # rótulo del pozo no se salga del lienzo.
     todos = [p for _, ps in celdas for p in ps] + list(pozos.values())
     for tramos in tuberias.values():
         for tramo in tramos:
@@ -515,143 +631,224 @@ def _croquis_de_zonas(parcela, zonas, ancho):
     if x1 - x0 <= 0 or y1 - y0 <= 0:
         return None
 
-    # Alto proporcional al terreno, con tope: una parcela muy alargada no
-    # puede empujar el croquis fuera de la página. Y los grados de longitud
-    # miden menos que los de latitud, así que se corrige por el coseno o
-    # una parcela cuadrada saldría estirada a lo ancho.
-    import math
+    # Alto proporcional al terreno con tope, y corregido por el coseno: los
+    # grados de longitud miden menos que los de latitud.
     coseno = max(math.cos(math.radians((y0 + y1) / 2)), 0.2)
-    ancho_real = (x1 - x0) * coseno
-    alto = min(max(ancho * (y1 - y0) / ancho_real, 90), 260)
-    MARGEN_C = 22
-    escala_x = (ancho - 2 * MARGEN_C) / (x1 - x0)
-    escala_y = (alto - 2 * MARGEN_C) / (y1 - y0)
-    escala = min(escala_x, escala_y)
-    # Centrado: con la escala común (para no deformar), sobra sitio en uno
-    # de los dos ejes.
-    despl_x = MARGEN_C + ((ancho - 2 * MARGEN_C) - (x1 - x0) * escala) / 2
-    despl_y = MARGEN_C + ((alto - 2 * MARGEN_C) - (y1 - y0) * escala) / 2
+    alto = min(max(ancho * (y1 - y0) / ((x1 - x0) * coseno), 90), 260)
+    margen = 22
+    escala = min((ancho - 2 * margen) / ((x1 - x0) * coseno),
+                 (alto - 2 * margen) / (y1 - y0))
+    dx = margen + ((ancho - 2 * margen) - (x1 - x0) * coseno * escala) / 2
+    dy = margen + ((alto - 2 * margen) - (y1 - y0) * escala) / 2
 
     def px(x, y):
-        return (despl_x + (x - x0) * escala, despl_y + (y - y0) * escala)
+        return dx + (x - x0) * coseno * escala, dy + (y - y0) * escala
 
     def color_de(numero):
         return COLORES_ZONA[(numero - 1) % len(COLORES_ZONA)]
 
     d = Drawing(ancho, alto)
-    # Los mecates primero, al fondo: relleno suave de su zona.
     for numero, puntos in celdas:
-        plano = []
-        for x, y in puntos:
-            plano.extend(px(x, y))
+        plano = [v for x, y in puntos for v in px(x, y)]
         col = color_de(numero)
-        d.add(Polygon(plano, fillColor=col, strokeColor=col,
-                      strokeWidth=0.3, fillOpacity=0.18))
-    # Las tuberías encima.
+        d.add(Polygon(plano, fillColor=_transparente(col, 0.18), strokeColor=col,
+                      strokeWidth=0.3))
     for numero, tramos in tuberias.items():
-        col = color_de(numero)
         for tramo in tramos:
             for (ax, ay), (bx, by) in zip(tramo, tramo[1:]):
-                x_a, y_a = px(float(ax), float(ay))
-                x_b, y_b = px(float(bx), float(by))
-                d.add(Line(x_a, y_a, x_b, y_b, strokeColor=col, strokeWidth=1.1))
-    # Y los pozos al final, para que ningún relleno los tape.
+                d.add(Line(*px(float(ax), float(ay)), *px(float(bx), float(by)),
+                           strokeColor=color_de(numero), strokeWidth=1.1))
     for numero, (x, y) in sorted(pozos.items()):
         cx, cy = px(x, y)
         col = color_de(numero)
         d.add(Circle(cx, cy, 4.2, fillColor=col, strokeColor=colors.white,
                      strokeWidth=1.2))
-        d.add(String(cx + 7, cy - 3, f"Zona {numero}", fontName="Helvetica-Bold",
-                     fontSize=7.5, fillColor=col))
+        _texto(d, cx + 7, cy - 3, f"Zona {numero}", fuente=NEGRITA, color=col)
     return d
 
 
-def _grafica_barras(valores, etiquetas, ancho, alto, titulo, color=VERDE):
-    """Barras dibujadas a mano sobre un Drawing.
-
-    Se usa el módulo de gráficas mínimo de ReportLab en vez de generar una
-    imagen con matplotlib: matplotlib son ~60 MB y un backend gráfico que
-    hay que forzar a 'Agg' dentro del contenedor. Para doce barras no
-    compensa.
-    """
-    from reportlab.graphics.shapes import Drawing, Line, Rect, String
-
-    d = Drawing(ancho, alto)
-    margen_izq, margen_inf, margen_sup = 34, 22, 16
-    util_ancho = ancho - margen_izq - 6
-    util_alto = alto - margen_inf - margen_sup
-
-    d.add(String(0, alto - 10, titulo, fontName="Helvetica-Bold",
-                 fontSize=8.5, fillColor=VERDE))
+def _grafica_barras(valores, etiquetas, ancho, alto, destacar=None, unidad=""):
+    """Barras de los doce meses. El mes que dimensiona lleva su etiqueta en
+    negrita: es el que decide el equipo y tiene que encontrarse de un
+    vistazo."""
+    from reportlab.graphics.shapes import Drawing, Line, Rect
 
     maximo = max([v for v in valores if v is not None] or [0])
     if maximo <= 0:
-        # Sin datos no se dibuja un eje vacío que parezca una gráfica rota: se
-        # dice que no hay datos. Y el dibujo se ENCOGE al alto del aviso, en vez
-        # de seguir reservando el de una gráfica completa — eso dejaba un hueco
-        # en blanco de más de media página entre el título y la tabla de abajo,
-        # que se leía como si faltara contenido.
-        vacio = Drawing(ancho, 30)
-        vacio.add(String(0, 20, titulo, fontName="Helvetica-Bold",
-                         fontSize=8.5, fillColor=AZUL))
-        vacio.add(String(0, 6, "Sin datos mensuales registrados",
-                         fontName="Helvetica-Oblique", fontSize=8, fillColor=GRIS))
-        return vacio
-
-    # Eje y con tres marcas: suficiente para leer magnitudes sin convertir
-    # la gráfica en una tabla.
+        # Sin datos no se dibuja un eje vacío que parezca una gráfica rota.
+        d = Drawing(ancho, 16)
+        _texto(d, 0, 4, "Sin datos mensuales registrados", tam=8, color=GRIS)
+        return d
+    d = Drawing(ancho, alto)
+    izq, inf, sup = 44, 16, 6
+    util_ancho = ancho - izq
+    util_alto = alto - inf - sup
     for i in range(4):
-        y = margen_inf + util_alto * i / 3
-        d.add(Line(margen_izq, y, ancho - 6, y,
-                   strokeColor=colors.HexColor("#E5E7EB"), strokeWidth=0.4))
-        d.add(String(0, y - 3, f"{maximo * i / 3:,.0f}",
-                     fontName="Helvetica", fontSize=6, fillColor=GRIS))
-
+        y = inf + util_alto * i / 3
+        d.add(Line(izq, y, ancho, y, strokeColor=FILO, strokeWidth=0.4))
+        _texto(d, izq - 4, y - 3, f"{maximo * i / 3:,.1f}{unidad}", tam=6.5,
+               color=GRIS, ancla="end")
     paso = util_ancho / len(valores)
     for i, v in enumerate(valores):
-        if v is None:
-            continue
-        h = util_alto * (v / maximo)
-        x = margen_izq + i * paso
-        d.add(Rect(x + paso * 0.15, margen_inf, paso * 0.7, h,
-                   fillColor=color, strokeColor=None))
-        d.add(String(x + paso * 0.5, margen_inf - 9, etiquetas[i],
-                     fontName="Helvetica", fontSize=6, fillColor=GRIS,
-                     textAnchor="middle"))
+        x = izq + i * paso
+        if v is not None:
+            d.add(Rect(x + paso * 0.18, inf, paso * 0.64, util_alto * v / maximo,
+                       fillColor=AZUL, strokeColor=None))
+        _texto(d, x + paso * 0.5, inf - 10, etiquetas[i], tam=7,
+               fuente=NEGRITA if i == destacar else REGULAR,
+               color=TINTA if i == destacar else GRIS, ancla="middle")
     return d
 
 
-# Cómo se llama cada juego de supuestos para quien no lo calculó, y qué
-# supone. 'neutro' y 'estudio' son los nombres internos y no dicen nada.
-# Cómo se dice de dónde salió la profundidad, sin jerga.
-# Qué es cada renglón del costo, dicho para quien no lo calculó. El orden
-# es el de la tabla.
+def _eje_de_horas(d, x_de, h0, h1, y, alto_util):
+    from reportlab.graphics.shapes import Line
+    for h in range(int(h0), int(h1) + 1):
+        if h % 2:
+            continue
+        x = x_de(h)
+        d.add(Line(x, y, x, y + alto_util, strokeColor=FILO, strokeWidth=0.3))
+        _texto(d, x, y - 10, f"{h:02d}:00", tam=6.5, color=GRIS, ancla="middle")
+
+
+def _hora(hhmm):
+    """"08:10" → 8.1667. `None` si no hay hora."""
+    if not hhmm:
+        return None
+    h, m = hhmm.split(":")
+    return int(h) + int(m) / 60
+
+
+def _diagrama_horas_pico(mes, supuestos, ancho, h0, h1, p_max, alto=150):
+    """La potencia del arreglo a lo largo del día, contra lo que pide la
+    bomba.
+
+    Dos líneas horizontales cuentan la historia: la potencia de la bomba
+    (por encima, la bomba va a tope y lo que sobra no se usa) y el umbral de
+    presión (por debajo, la bomba da agua pero sin fuerza para repartirla).
+    El sombreado es la ventana de riego: de la hora de arrancar a la de
+    apagar."""
+    from reportlab.graphics.shapes import Drawing, Line, PolyLine, Rect
+
+    d = Drawing(ancho, alto)
+    izq, der, inf, sup = 44, 6, 16, 8
+    ux, uy = ancho - izq - der, alto - inf - sup
+
+    def X(h):
+        return izq + (h - h0) / (h1 - h0) * ux
+
+    def Y(p):
+        return inf + min(p, p_max) / p_max * uy
+
+    for i in range(3):
+        y = inf + uy * i / 2
+        d.add(Line(izq, y, izq + ux, y, strokeColor=FILO, strokeWidth=0.3))
+        _texto(d, izq - 4, y - 3, f"{p_max * i / 2:,.0f} W", tam=6.5, color=GRIS,
+               ancla="end")
+    _eje_de_horas(d, X, h0, h1, inf, uy)
+
+    arranque, apagado = _hora(mes.get("arranque")), _hora(mes.get("apagado"))
+    if arranque is not None:
+        fin = apagado if apagado is not None else _hora(mes.get("puesta_sol")) or h1
+        d.add(Rect(X(arranque), inf, X(fin) - X(arranque), uy,
+                   fillColor=_transparente(AZUL, 0.12), strokeColor=None))
+        _texto(d, (X(arranque) + X(fin)) / 2, inf + 6,
+               f"Riego de {mes['arranque']} a {mes.get('apagado') or 'la puesta del sol'}",
+               tam=7, fuente=NEGRITA, color=AZUL, ancla="middle")
+
+    puntos = [v for c in mes.get("curva") or [] for v in (X(c["hora"]), Y(c["potencia_w"]))]
+    if len(puntos) >= 4:
+        d.add(PolyLine(puntos, strokeColor=AZUL, strokeWidth=1.6))
+
+    pb = float(supuestos.get("potencia_bomba_w") or 0)
+    umbral = float(mes.get("umbral_potencia_w") or 0)
+    for valor, color, rayas, rotulo in (
+            (pb, TINTA, [4, 2], f"La bomba a toda su potencia: {pb:,.0f} W"),
+            (umbral, NARANJA, [1.5, 2], f"Desde aquí sale con presión: {umbral:,.0f} W")):
+        if valor <= 0:
+            continue
+        d.add(Line(izq, Y(valor), izq + ux, Y(valor), strokeColor=color,
+                   strokeWidth=0.8, strokeDashArray=rayas))
+        _texto(d, izq + ux - 2, Y(valor) + 3, rotulo, tam=7, color=color, ancla="end")
+    return d
+
+
+def _diagrama_apagado(meses, ancho, h0, h1, alto=160):
+    """El agua acumulada del día contra la hora, con la línea de lo que pide
+    el cultivo. Donde la curva la toca, se apaga la bomba aunque siga
+    habiendo sol. `agua_m3` sale de `horario_riego`, con la misma
+    integración que decide la hora de apagar: el papel y la pantalla dibujan
+    lo mismo."""
+    from reportlab.graphics.shapes import Circle, Drawing, Line, PolyLine
+
+    d = Drawing(ancho, alto)
+    izq, der, inf, sup = 44, 6, 16, 22
+    ux, uy = ancho - izq - der, alto - inf - sup
+    tope = max([float(m.get("demanda_m3_dia") or 0) for m, _ in meses] + [0.01]) * 1.15
+
+    def X(h):
+        return izq + (h - h0) / (h1 - h0) * ux
+
+    def Y(v):
+        return inf + min(v, tope) / tope * uy
+
+    for i in range(3):
+        y = inf + uy * i / 2
+        d.add(Line(izq, y, izq + ux, y, strokeColor=FILO, strokeWidth=0.3))
+        _texto(d, izq - 4, y - 3, f"{tope * i / 2:,.1f} m³", tam=6.5, color=GRIS,
+               ancla="end")
+    _eje_de_horas(d, X, h0, h1, inf, uy)
+
+    x_leyenda = izq
+    for (mes, color), rayas in zip(meses, (None, [3, 2])):
+        demanda = float(mes.get("demanda_m3_dia") or 0)
+        d.add(Line(x_leyenda, alto - 6, x_leyenda + 16, alto - 6, strokeColor=color,
+                   strokeWidth=1.6, strokeDashArray=rayas))
+        leyenda = f"{mes['nombre'].capitalize()}: pide {demanda:,.2f} m³ al día"
+        _texto(d, x_leyenda + 20, alto - 9, leyenda, tam=7, color=color)
+        x_leyenda += 30 + pdfmetrics.stringWidth(leyenda, REGULAR, 7)
+        if demanda <= 0:
+            continue
+        d.add(Line(izq, Y(demanda), izq + ux, Y(demanda), strokeColor=color,
+                   strokeWidth=0.5, strokeDashArray=[1, 2]))
+        puntos = [v for c in mes.get("curva") or []
+                  for v in (X(c["hora"]), Y(float(c.get("agua_m3") or 0)))]
+        if len(puntos) >= 4:
+            d.add(PolyLine(puntos, strokeColor=color, strokeWidth=1.6,
+                           strokeDashArray=rayas))
+        apagado = _hora(mes.get("apagado"))
+        if apagado is not None:
+            d.add(Circle(X(apagado), Y(demanda), 3, fillColor=color, strokeColor=None))
+            _texto(d, X(apagado) + 5, Y(demanda) + 4, f"Apagar a las {mes['apagado']}",
+                   tam=7, fuente=NEGRITA, color=color)
+    return d
+
+
+# ── Textos fijos ────────────────────────────────────────────────────────
+
+_NOMBRE_ESCENARIO = {"neutro": "Prudente", "estudio": "Optimista"}
+
+_EXPLICA_ESCENARIO = (
+    "El cálculo se hace dos veces. Con supuestos <b>prudentes</b> se supone "
+    "poca lluvia aprovechable y paneles con polvo: sale un sistema con margen, "
+    "que aguanta un año malo. Con supuestos <b>optimistas</b> se usan los del "
+    "estudio de Valladolid (más lluvia útil, paneles limpios): sale más barato "
+    "y deja menos margen si el año viene seco. El detalle del cálculo se da "
+    "con los prudentes, y al final se dice qué cambia con los optimistas.")
+
 _ORIGEN_PROFUNDIDAD = {
     "medido": "Medido en este pozo",
     "interpolado": "Estimado de pozos cercanos (CONAGUA)",
     "respaldo": "Valor de respaldo, sin pozos cerca",
 }
 
-_NOMBRE_ESCENARIO = {
-    "neutro": "Prudente",
-    "estudio": "Optimista",
+_ORIGEN_TUBERIA = {
+    "marcado": "medida desde donde se marcó el pozo en el mapa",
+    "medido": "medida a mano",
+    "respaldo": "de referencia, sin confirmar",
 }
 
-_EXPLICA_ESCENARIO = {
-    "neutro": "El prudente supone poca lluvia aprovechable y paneles con "
-              "polvo: pide un sistema con margen. El optimista usa los "
-              "supuestos del estudio de Valladolid. Sale más barato y deja "
-              "menos margen si el año viene malo.",
-    "estudio": "El optimista usa los supuestos del estudio de Valladolid "
-               "(más lluvia útil, paneles limpios). El prudente supone poca "
-               "lluvia aprovechable y paneles con polvo: cuesta más y "
-               "aguanta un año malo.",
-}
-
-
-# Cómo se lee el origen de un dato en el anexo. Son las mismas palabras
-# que usa el motor (`_origen`, `supuestos`, `origen_*`), traducidas a algo
-# que se pueda leer sin conocer el código.
+# Cómo se lee el origen de un dato. Son las palabras que usa el motor,
+# traducidas a algo que se pueda leer sin conocer el código.
 _ORIGENES = {
     "medido": "Medido en campo",
     "marcado": "Calculado de la geometría dibujada",
@@ -662,10 +859,6 @@ _ORIGENES = {
     "parcela": "Declarado en la parcela",
     "catalogo": "Del catálogo",
     "parametro": "De la tabla de parámetros",
-    # Los que publica `calculos/parametros.py` y `brain.py` con sus claves
-    # internas. Sin traducir, el anexo enseñaba "bd" y "metodo_riego".
-    # Los de la fracción mojada (`desde_parcela._fraccion_mojada_con_origen`).
-    # Sin estas entradas el anexo imprimía la clave cruda.
     "medida": "Medido en campo con cinta métrica",
     "estimada": "Estimado del tipo de suelo y el marco de siembra",
     "sin_dato": "No se pudo determinar; se supone superficie entera",
@@ -691,1436 +884,1092 @@ def _origen(clave) -> str:
     return texto
 
 
-def _detalle_del_calculo(proyecto, escenario: str | None) -> dict | None:
-    """El dict completo del motor para el escenario de ESTE documento.
+# ── Lecturas del resultado guardado ─────────────────────────────────────
 
-    Se lee de lo GUARDADO y no se recalcula. Recalcular daría otro
-    resultado si el catálogo o la climatología cambiaron desde que se
-    generó la propuesta, y entonces el anexo estaría explicando un
-    documento distinto del que se entregó — que es peor que no tener
-    anexo.
-    """
-    resolver = getattr(proyecto, "detalle_guardado", None)
-    if callable(resolver):
-        # Una sola regla para elegir escenario guardado, compartida con el
-        # reporte y con la pantalla. Ver calculos/models.py.
-        return resolver(escenario)[0]
-    # Un objeto que no es el modelo (una prueba, un contexto armado a mano).
-    guardados = getattr(proyecto, "escenarios_calculados", None) or {}
-    if not isinstance(guardados, dict):
-        return None
-    detalle = guardados.get(escenario or "neutro")
-    return detalle if isinstance(detalle, dict) else None
+def _riego_en_palabras(mat, corto=False) -> str:
+    partes = []
+    if mat.get("aspersores"):
+        partes.append(f"{int(mat['aspersores'])} aspersores")
+    if mat.get("cinta_m"):
+        partes.append(f"{float(mat['cinta_m']):,.0f} m de cinta de goteo"
+                      if not corto else f"{float(mat['cinta_m']):,.0f} m de cinta")
+    return " y ".join(partes) or "Sin dato"
 
 
-def _anexo_tecnico(resultados: dict, est) -> list:
-    """El detalle del cálculo: fórmula, valores sustituidos y resultado.
+_METODO = {"aspersion": "aspersión", "goteo": "goteo"}
 
-    ── Por qué va con los NÚMEROS SUSTITUIDOS ──────────────────────────
 
-    Una fórmula suelta no es auditable: para comprobarla hay que volver a
-    juntar los insumos, y ahí es donde se cuelan los errores que este
-    proyecto ya pagó (un factor 30 en un sitio y un ÷30 en otro, un
-    paréntesis mal puesto en Churchill que multiplicaba la fricción por
-    5.8). Con la sustitución escrita, cualquiera con una calculadora
-    encuentra el mismo número o encuentra el error.
-    """
-    hidr = resultados.get("hidraulica") or {}
-    agro = resultados.get("agronomia") or {}
-    ing = resultados.get("ingenieria") or {}
-    sup = resultados.get("supuestos") or {}
+def _metodos(res) -> set:
+    agro = res.get("agronomia") or {}
+    metodos = set(agro.get("metodos_riego") or [])
+    tipo = (res.get("hidraulica") or {}).get("tipo_riego")
+    if tipo:
+        metodos.add(tipo)
+    return metodos
+
+
+def _avisos_de(res, zona) -> list[str]:
+    """Todo lo que el cálculo marcó como dudoso, dicho en frases."""
+    avisos = []
+    prop = res.get("propuesta") or {}
+    agro = res.get("agronomia") or {}
+    for a in prop.get("avisos") or []:
+        texto = a.get("mensaje") if isinstance(a, dict) else a
+        if texto:
+            avisos.append(str(texto))
+    for a in agro.get("avisos_metodo") or []:
+        avisos.append(
+            f"{a.get('cultivo') or 'Un cultivo'} ({_num(a.get('area_ha'), 2, ' ha')}) "
+            f"se riega por {_METODO.get(a.get('usa'), a.get('usa'))}, pero le conviene "
+            f"{_METODO.get(a.get('sugerido'), a.get('sugerido'))}. "
+            f"{a.get('motivo') or ''}".strip())
+    fw = agro.get("aviso_fraccion_mojada")
+    if isinstance(fw, dict):
+        rango = fw.get("rango_fao") or [None, None]
+        avisos.append(
+            f"La geometría declarada dice que el goteo moja "
+            f"{_num((fw.get('valor') or 0) * 100, 0, ' %')} del suelo, y para goteo "
+            f"lo normal (FAO) es de {_num((rango[0] or 0) * 100, 0)} a "
+            f"{_num((rango[1] or 0) * 100, 0, ' %')}. Revise la separación de las "
+            "cintas o el método de riego.")
+    if zona.get("sin_pozo"):
+        avisos.append("El pozo no está marcado en el mapa: la tubería y la bomba "
+                      "salen de una distancia de referencia.")
+    if zona.get("mecates_sin_tuberia"):
+        avisos.append(f"{zona['mecates_sin_tuberia']} mecates no tienen tubería "
+                      "trazada y no entran en este cálculo.")
+    return avisos
+
+
+def _filas_equipo(cumplen) -> dict:
+    """Las tablas de equipo que cumple, desde lo guardado. Las N primeras:
+    vienen ordenadas por lo que cuesta el conjunto, así que son las que de
+    verdad compiten; una lista de veinte se hojea, no se compara."""
+    from app.data import MAX_ALTERNATIVAS
+
+    def recorta(clave):
+        return list((cumplen or {}).get(clave) or [])[:MAX_ALTERNATIVAS]
+
+    def riego(x):
+        return [x.get("marca") or "Sin marca", x.get("modelo") or "Sin modelo",
+                _num(x.get("piezas"), 0), _mxn(x.get("costo_total_mxn"))]
+
+    return {
+        # Caudal y carga, no caballos: la bomba se elige por cuánta agua
+        # mueve a qué altura, y el caudal lo publican todas.
+        "bombas": [[b.get("marca") or "Sin marca", b.get("modelo") or "Sin modelo",
+                    b.get("tipo_bomba") or "Sin tipo",
+                    _num(b.get("caudal_max_m3h"), 2, " m³/h", vacio="No publicado"),
+                    _num(b.get("carga_max_m"), 1, " m", vacio="No publicado"),
+                    _mxn(b.get("precio_mxn"))] for b in recorta("bombas")],
+        # Cuántas piezas y cuánto cuesta el arreglo entero: comparar paneles
+        # por su precio suelto engaña, uno de 550 W no vale lo que uno de 250.
+        "paneles": [[p.get("marca") or "Sin marca", p.get("modelo") or "Sin modelo",
+                     _num(p.get("potencia_w"), 0, " W", vacio="No publicado"),
+                     _num(p.get("piezas"), 0, vacio="Sin dato"),
+                     _num(p.get("kwp_instalado"), 3, " kWp", vacio="Sin dato"),
+                     _mxn(p.get("costo_arreglo_mxn"))] for p in recorta("paneles")],
+        # Voltajes y no potencia: los traen todos, y es lo que define a un
+        # controlador: casar con el arreglo por un lado y la bomba por otro.
+        "controladores": [[c.get("marca") or "Sin marca", c.get("modelo") or "Sin modelo",
+                           c.get("tipo") or "Sin tipo",
+                           c.get("voltaje_entrada_v") or "No publicado",
+                           c.get("voltaje_salida_v") or "No publicado",
+                           _mxn(c.get("precio_mxn"))] for c in recorta("controladores")],
+        "conduccion": [riego(x) for x in recorta("conduccion")],
+        "aspersores": [riego(x) for x in recorta("aspersores")],
+        "goteo": [riego(x) for x in recorta("goteo")],
+        "estructura": [riego(x) for x in recorta("estructura")],
+    }
+
+
+_TABLAS_EQUIPO = {
+    "bombas": ("Bombas", ["Marca", "Modelo", "Tipo", "Agua", "Altura", "Precio"],
+               [2.6, 4.2, 2.4, 2.2, 2.2, 2.9], {3: "RIGHT", 4: "RIGHT", 5: "RIGHT"}),
+    "paneles": ("Paneles", ["Marca", "Modelo", "Potencia", "Piezas", "Arreglo", "Costo"],
+                [2.6, 4.2, 2.0, 1.6, 2.4, 2.9], {2: "RIGHT", 3: "RIGHT", 4: "RIGHT", 5: "RIGHT"}),
+    "controladores": ("Controladores", ["Marca", "Modelo", "Tipo", "Entrada", "Salida", "Precio"],
+                      [2.6, 4.2, 2.4, 2.2, 2.2, 2.9], {5: "RIGHT"}),
+    "conduccion": ("Tubería del pozo a la parcela", ["Marca", "Modelo", "Tramos", "Costo"],
+                   [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
+    "aspersores": ("Aspersores", ["Marca", "Modelo", "Piezas", "Costo"],
+                   [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
+    "goteo": ("Cinta de goteo", ["Marca", "Modelo", "Rollos", "Costo"],
+              [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
+    "estructura": ("Estructura de montaje", ["Marca", "Modelo", "Tramos", "Costo"],
+                   [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
+}
+
+
+def _referencias(zonas, escenarios) -> list:
+    """De dónde salió cada precio: las tiendas de todo el equipo listado, de
+    todas las zonas y los dos escenarios, una sola vez. No es una guía de
+    compra, es la fuente del dato."""
+    from app.data import MAX_ALTERNATIVAS
+
+    etiquetas = (("bombas", "Bomba"), ("paneles", "Panel"), ("controladores", "Controlador"),
+                 ("conduccion", "Tubería"), ("aspersores", "Aspersor"), ("goteo", "Goteo"),
+                 ("estructura", "Estructura"))
+    filas, vistos = [], set()
+    for z in zonas:
+        for clave_esc in escenarios:
+            cumplen = (((z["resultados"].get(clave_esc) or {}).get("propuesta") or {})
+                       .get("cumplen") or {})
+            for clave, etiqueta in etiquetas:
+                for prod in list(cumplen.get(clave) or [])[:MAX_ALTERNATIVAS]:
+                    nombre = f"{prod.get('marca') or ''} {prod.get('modelo') or ''}".strip()
+                    for e in prod.get("enlaces") or []:
+                        if not e.get("activo", True):
+                            continue
+                        donde = e.get("url") or e.get("telefono") or "Preguntar en tienda"
+                        llave = (etiqueta, nombre, donde)
+                        if llave in vistos:
+                            continue
+                        vistos.add(llave)
+                        tienda = e.get("tienda") or "Sin tienda"
+                        if e.get("plaza"):
+                            tienda = f"{tienda}, {e['plaza']}"
+                        # El descuento, solo si sigue vigente: uno vencido
+                        # anunciado como oferta es una promesa incumplida.
+                        if e.get("descuento_vigente") and e.get("descuento_pct"):
+                            tienda = f"{tienda}, oferta {e['descuento_pct']:.0f} %"
+                        filas.append([etiqueta, nombre, _mxn(e.get("precio_mxn")),
+                                      _fecha_corta(e.get("precio_verificado_en")
+                                                   or e.get("precio_observado_en")),
+                                      f"{tienda}: {donde}"])
+    return filas
+
+
+# ── Capítulos ───────────────────────────────────────────────────────────
+
+def _cap_parcela(cap, proyecto, zonas, resumenes, principal, con_rotulo,
+                 zona_numero, zonas_totales) -> list:
+    parcela = proyecto.parcela
+    h = [cap.capitulo("Tu parcela")]
+    h.append(_p(
+        "SIMDES dimensiona y propone; no vende, no instala y no da seguimiento "
+        "en operación. Este documento sirve para que usted arme su propio "
+        "sistema o lo lleve a un instalador. <b>No calcula el cableado</b> "
+        "(calibre ni protecciones): eso lo define el instalador con la distancia "
+        "real entre los paneles y la bomba. Los cálculos usan la climatología "
+        "promedio del municipio (NASA POWER): un año seco o uno muy lluvioso se "
+        "apartarán de estos números."))
+    if zona_numero is not None:
+        h.append(_p(
+            f"Este documento es SOLO del pozo de la Zona {zona_numero}. La parcela "
+            f"tiene {zonas_totales} pozos y cada uno lleva su propia bomba, sus "
+            "paneles y su tubería: las cifras de aquí no son las de la parcela "
+            "entera. El documento completo trae todas las zonas y la lista de "
+            "compra de todas.", "aviso"))
+
+    h.append(cap.seccion("Lo que se siembra y cómo se riega"))
+    cultivos = {}
+    for r in resumenes:
+        for c in (r["escenarios"].get(principal) or {}).get("cultivos") or []:
+            cultivos[c.get("nombre")] = cultivos.get(c.get("nombre"), 0) + float(c.get("area_ha") or 0)
+    area_total = sum(float(z.get("area_ha") or 0) for z in zonas)
+    metodos = sorted({m for z in zonas for m in _metodos(z["resultados"].get(principal) or {})})
+    filas = [["Concepto", "Valor"],
+             ["Parcela", parcela.nombre if parcela else "Sin dato"],
+             ["Municipio", (parcela.municipio.nomgeo if parcela is not None
+                            and getattr(parcela, "municipio", None) else "Sin dato")],
+             ["Superficie sembrada", _num(area_total, 2, " ha")],
+             ["Cultivos", ", ".join(f"{n} ({a:,.2f} ha)" for n, a in cultivos.items() if n)
+              or "Sin dato"],
+             ["Riego", " y ".join({"aspersion": "aspersión", "goteo": "goteo"}.get(m, m)
+                                  for m in metodos) or "Sin dato"]]
+    if con_rotulo:
+        filas.append(["Pozos en la parcela", str(zonas_totales)])
+    h.append(_tabla(filas, [5, 11]))
+
+    if con_rotulo:
+        h.append(cap.seccion("Los pozos y lo que riega cada uno"))
+        h.append(_p(
+            f"La parcela tiene {zonas_totales} pozos. Cada uno es un sistema "
+            "aparte, con su bomba, sus paneles y su tubería, y riega sus propios "
+            "mecates: a eso se le llama zona. No se juntan en un sistema, así que "
+            "no hay una bomba de la parcela: hay una por zona."))
+        if zona_numero is None and parcela is not None:
+            croquis = _croquis_de_zonas(parcela, ANCHO_UTIL)
+            if croquis is not None:
+                h.append(_figura("Dónde está cada pozo", croquis,
+                                 "Cada color es una zona: su pozo, su tubería y los "
+                                 "mecates que riega. Es un croquis para ubicarse, no "
+                                 "un plano de obra: las medidas buenas son las de las "
+                                 "tablas."))
+        filas = [["Zona", "Superficie", "Cultivos", "Riego", "Pozo"]]
+        for z, r in zip(zonas, resumenes):
+            s = r["escenarios"].get(principal) or {}
+            filas.append([
+                f"Zona {z['numero']}", _num(z.get("area_ha"), 2, " ha"),
+                ", ".join(c.get("nombre") or "" for c in s.get("cultivos") or []) or "Sin dato",
+                {"aspersion": "Aspersión", "goteo": "Goteo"}.get(s.get("tipo_riego"),
+                                                                 s.get("tipo_riego") or "Sin dato"),
+                f"{_num(s.get('profundidad_pozo_m'), 1, ' m')}, "
+                f"{_ORIGEN_PROFUNDIDAD.get(s.get('origen_profundidad'), 'origen sin determinar').lower()}"])
+        h.append(_tabla(filas, [2.2, 2.4, 4.2, 2.4, 5.8], {1: "RIGHT"}))
+        faltan = zonas_totales - len(zonas) if zona_numero is None else 0
+        if faltan > 0:
+            h.append(_p(f"{faltan} de los pozos todavía no se pueden calcular: les "
+                        "falta sembrar mecates o decir con qué se riega.", "aviso"))
+
+    h.append(cap.seccion("Dos juegos de supuestos"))
+    h.append(_p(_EXPLICA_ESCENARIO))
+    return h
+
+
+def _linea_de_compra(linea, mat_resumen) -> str:
+    """"una bomba que dé al menos 1.59 m³/h a 35.6 m, 0.851 kWp de paneles…"."""
+    partes = [f"una bomba que dé al menos {_num(linea.get('bomba_caudal_min_m3h'), 2, ' m³/h')} "
+              f"a {_num(linea.get('bomba_carga_min_m'), 1, ' m')} y su controlador",
+              f"{_num(linea.get('potencia_fv_kwp'), 3, ' kWp')} de paneles"]
+    if linea.get("tuberia_m"):
+        partes.append(f"{_num(linea['tuberia_m'], 0, ' m')} de tubería de "
+                      f"{_num(linea.get('tuberia_diametro_mm'), 1, ' mm')}")
+    riego = _riego_en_palabras(mat_resumen)
+    if riego != "Sin dato":
+        partes.append(riego)
+    if linea.get("riel_m"):
+        partes.append(f"{_num(linea['riel_m'], 1, ' m')} de riel")
+    return ", ".join(partes[:-1]) + " y " + partes[-1] if len(partes) > 1 else partes[0]
+
+
+def _cap_compra(cap, zonas, resumenes, escenarios, con_rotulo) -> list:
+    from app.calculos.por_zona import compra_consolidada
+
+    h = [PageBreak(), cap.capitulo("Resumen y lista de compra", "Lista de compra")]
+    h.append(_p(
+        "Lo que hay que comprar, con los dos juegos de supuestos. "
+        + ("Cada zona es un sistema completo y se compra por separado; los "
+           "totales dicen cuánto suman, no describen un sistema más grande."
+           if con_rotulo else
+           "El capítulo siguiente explica de dónde sale cada cifra.")
+        + " El costo es el <b>precio de en medio</b> de los equipos que cumplen: "
+          "la mitad cuesta menos y la otra mitad más."))
+
+    compras = {}
+    for clave in escenarios:
+        compra = compra_consolidada(resumenes, clave)
+        if not compra:
+            continue
+        compras[clave] = compra
+        tot = compra["totales"]
+        h.append(cap.seccion(f"Con supuestos {_NOMBRE_ESCENARIO.get(clave, clave).lower()}s"))
+
+        cab = ["Bomba: al menos", "Paneles", "Tubería", "Riego", "Turnos", "Riel", "Costo"]
+        anchos = [3.2, 1.9, 2.6, 2.7, 1.5, 1.4, 2.4]
+        if con_rotulo:
+            cab, anchos = ["Zona"] + cab, [1.5] + anchos
+        filas = [cab]
+        for linea in compra["zonas"]:
+            r = next(x for x in resumenes if x["numero"] == linea["numero"])
+            mat = (r["escenarios"].get(clave) or {}).get("materiales") or {}
+            fila = [f"{_num(linea.get('bomba_caudal_min_m3h'), 2, ' m³/h')} a "
+                    f"{_num(linea.get('bomba_carga_min_m'), 1, ' m')}",
+                    _num(linea.get("potencia_fv_kwp"), 3, " kWp"),
+                    f"{_num(linea.get('tuberia_m'), 0, ' m')} de "
+                    f"{_num(linea.get('tuberia_diametro_mm'), 1, ' mm')}",
+                    _riego_en_palabras(mat, corto=True),
+                    _num(linea.get("turnos"), 0),
+                    _num(linea.get("riel_m"), 1, " m"),
+                    _mxn(linea.get("costo_total_mxn"))]
+            filas.append([f"Zona {linea['numero']}"] + fila if con_rotulo else fila)
+        alinea = {i: "RIGHT" for i in range(len(cab)) if cab[i] in ("Paneles", "Turnos", "Riel", "Costo")}
+        fuertes = ()
+        # Totales solo si hay algo que sumar: el documento separado de una
+        # zona lleva su rótulo, pero "1 bombas en total" no dice nada.
+        varias = len(compra["zonas"]) > 1
+        if varias:
+            filas.append(["Total", f"{tot['bombas']} bombas y {tot['controladores']} controladores",
+                          _num(tot.get("potencia_fv_kwp"), 3, " kWp"),
+                          _num(tot.get("tuberia_m"), 0, " m"),
+                          _riego_en_palabras({"aspersores": tot.get("aspersores"),
+                                              "cinta_m": tot.get("cinta_m")}, corto=True),
+                          "Por zona", _num(tot.get("riel_m"), 1, " m"),
+                          _mxn(tot.get("costo_total_mxn"))])
+            fuertes = (len(filas) - 1,)
+        h.append(_tabla(filas, anchos, alinea, filas_fuertes=fuertes))
+        h.append(Spacer(1, 8))
+
+        # La lista dicha con palabras, que es como se lleva a la tienda.
+        for linea in compra["zonas"]:
+            r = next(x for x in resumenes if x["numero"] == linea["numero"])
+            mat = (r["escenarios"].get(clave) or {}).get("materiales") or {}
+            quien = f"<b>Para la zona {linea['numero']}:</b> " if con_rotulo else "<b>Hace falta:</b> "
+            h.append(_p(quien + escape(_linea_de_compra(linea, mat)) + ".", "lista"))
+        bajo, alto = tot.get("costo_rango_bajo_mxn"), tot.get("costo_rango_alto_mxn")
+        cierre = (f"En total se requerirán {tot['bombas']} bombas, {tot['controladores']} "
+                  f"controladores y {_num(tot.get('potencia_fv_kwp'), 3, ' kWp')} de paneles, "
+                  if varias else "")
+        h.append(_p(
+            f"{cierre}{'y el' if varias else 'El'} precio estimado es de "
+            f"<b>{_mxn(tot.get('costo_total_mxn'))}</b>"
+            + (f", y lo razonable es esperar entre <b>{_mxn(bajo)}</b> y "
+               f"<b>{_mxn(alto)}</b>, según lo que se compre en cada parte."
+               if bajo is not None and alto is not None else ".")))
+        faltan = sorted({str(f).lower() for r in resumenes
+                         for f in (r["escenarios"].get(clave) or {}).get("categorias_sin_datos") or []})
+        if tot.get("incompleto") or faltan:
+            h.append(_p("Ojo: en el catálogo no hay nada que cumpla para "
+                        + (", ".join(faltan) or "alguna parte")
+                        + ". Ese gasto existe y no está sumado, así que el total se "
+                          "queda corto.", "aviso"))
+
+    if len(compras) > 1:
+        h.append(cap.seccion("Prudente u optimista"))
+        filas = [["Supuestos", "Paneles", "Costo estimado", "Rango razonable"]]
+        for clave, compra in compras.items():
+            tot = compra["totales"]
+            filas.append([_NOMBRE_ESCENARIO.get(clave, clave),
+                          _num(tot.get("potencia_fv_kwp"), 3, " kWp"),
+                          _mxn(tot.get("costo_total_mxn")),
+                          f"{_mxn(tot.get('costo_rango_bajo_mxn'))} a "
+                          f"{_mxn(tot.get('costo_rango_alto_mxn'))}"])
+        h.append(_tabla(filas, [3, 3, 3.5, 6], {1: "RIGHT", 2: "RIGHT"}))
+        h.append(Spacer(1, 6))
+        h.append(_p(
+            "La diferencia es el margen que se compra. Con los prudentes el "
+            "sistema aguanta un año seco y paneles sucios; con los optimistas "
+            "cuesta menos, pero en un año malo puede quedarse corto en los meses "
+            "de más calor."))
+
+    h.append(_p(
+        "<b>Sí incluye</b> la bomba, los paneles, el controlador, la tubería, los "
+        "emisores de riego y el riel que sostiene los paneles"
+        + (" de cada zona" if con_rotulo else "")
+        + ". <b>No incluye</b> la mano de obra, perforar o limpiar el pozo, el "
+          "cableado eléctrico, el cercado ni el flete. Los precios de tienda "
+          "cambian: confírmelos antes de comprar.", "nota"))
+    return h
+
+
+def _tabla_costo(costo_estimado, costo_tipico, sin_bomba) -> list:
+    """El precio de en medio de cada parte, el total, el total a precio
+    normal y, si no se marcó el pozo, qué parte del costo depende de eso."""
+    h = []
+    filas = [["Parte", "Equipos que cumplen", "Precio de en medio"]]
+    for c in costo_estimado.get("categorias") or []:
+        if c.get("n"):
+            cuantos = ("Solo uno" if c.get("unico")
+                       else f"{c['n']}, de {_mxn(c.get('minimo_mxn'))} a {_mxn(c.get('maximo_mxn'))}")
+            monto = _mxn(c.get("mediana_mxn"))
+        elif c.get("no_aplica"):
+            cuantos, monto = "No se riega así en esta zona", "No aplica"
+        else:
+            cuantos, monto = "Ninguno en el catálogo", "Sin dato"
+        filas.append([c.get("etiqueta") or "", cuantos, monto])
+    filas.append(["Total estimado", "", _mxn(costo_estimado.get("total_mxn"))])
+    h.append(_tabla(filas, [4.4, 7.0, 3.8], {2: "RIGHT"}, filas_fuertes=[len(filas) - 1]))
+    h.append(Spacer(1, 6))
+    # No el promedio: una bomba de gama alta de seis veces el precio lo
+    # arrastra detrás de ella y el presupuesto saldría casi del doble.
+    texto = ("Se usa el precio de en medio y no el promedio: en el catálogo hay "
+             "equipos de gama alta que cuestan varias veces lo normal, y el "
+             "promedio se va detrás de ellos. ")
+    bajo, alto = costo_estimado.get("rango_bajo_mxn"), costo_estimado.get("rango_alto_mxn")
+    if bajo is not None and alto is not None:
+        texto += (f"Contando que unas partes salgan más baratas y otras más caras, "
+                  f"lo razonable es esperar entre <b>{_mxn(bajo)}</b> y <b>{_mxn(alto)}</b>. ")
+    tipico = (costo_tipico or {}).get("total_mxn")
+    total = costo_estimado.get("total_mxn")
+    if tipico is not None and total is not None and round(float(tipico)) != round(float(total)):
+        # La tabla usa la tienda MÁS BARATA de cada equipo: es un piso.
+        texto += (f"Esa cifra supone la tienda más barata de cada equipo; a precio "
+                  f"normal el total sería <b>{_mxn(tipico)}</b>.")
+    h.append(_p(texto))
+    if sin_bomba and sin_bomba.get("costo_total_mxn") is not None and total is not None:
+        h.append(_p("Qué parte de este costo depende del pozo", "rotulo"))
+        h.append(_p(escape(sin_bomba.get("porque") or "")))
+        h.append(_tabla([
+            ["Lectura", "Costo estimado"],
+            ["Con una distancia estándar de tubería, con bomba", _mxn(total)],
+            ["Sin bomba: solo lo que no depende del pozo", _mxn(sin_bomba["costo_total_mxn"])],
+            ["Lo que descansa en ese supuesto", _mxn(float(total) - float(sin_bomba["costo_total_mxn"]))],
+        ], [11, 5.5], {1: "RIGHT"}))
+    return h
+
+
+def _cap_zona(cap, zona, principal, otro, con_rotulo, primera) -> list:
+    res = zona["resultados"].get(principal) or {}
+    agro = res.get("agronomia") or {}
+    hid = res.get("hidraulica") or {}
+    ing = res.get("ingenieria") or {}
+    prop = res.get("propuesta") or {}
+    req = prop.get("requisitos") or {}
+    presion = hid.get("desglose_presion") or {}
+    perdidas = hid.get("perdidas") or {}
+    from app.calculos.por_zona import materiales_de
+    mat = materiales_de(res)
     critico = agro.get("mes_critico") or {}
-    perdidas = hidr.get("perdidas") or {}
-    presion = hidr.get("desglose_presion") or {}
+    mes_c = int(critico.get("mes") or 0)
+    titulo = f"Zona {zona['numero']}" if con_rotulo else "Tu sistema"
+    h = [PageBreak(), cap.capitulo(titulo)]
+    h.append(_p(
+        (f"La zona {zona['numero']} riega {_num(zona.get('area_ha'), 2, ' ha')} con su propio "
+         "pozo. Todo lo de este capítulo es de ella sola, " if con_rotulo else
+         f"El sistema riega {_num(zona.get('area_ha'), 2, ' ha')}. Todo lo de este capítulo ")
+        + (f"con supuestos {_NOMBRE_ESCENARIO[principal].lower()}s; la última sección dice qué "
+           "cambia con los otros." if otro else "con los supuestos del cálculo.")))
 
-    bloques = [
-        Paragraph("Anexo técnico: cómo salieron los números", est["seccion"]),
-        Paragraph(
-            "Cada fórmula con los valores que de verdad entraron en ella. "
-            "Todo lo de aquí es reproducible con una calculadora: si algún "
-            "número no cuadra, es un error y hay que reportarlo.",
-            est["cuerpo"]),
-        Spacer(1, 8),
-    ]
+    # ── El agua ────────────────────────────────────────────────────────
+    meses = agro.get("desglose_mensual") or []
+    h.append(cap.seccion("El agua que pide, mes a mes"))
+    h.append(_p(
+        "El cálculo corre los doce meses con la climatología del municipio y se "
+        "queda con el que más agua pide"
+        + (f", que aquí es <b>{NOMBRE_MES[mes_c - 1]}</b>" if 0 < mes_c < 13 else "")
+        + ". Todo el equipo se dimensiona para ese mes: si aguanta el peor, "
+          "aguanta el resto del año."))
+    por_mes = {int(m.get("mes")): m for m in meses if m.get("mes")}
+    h.append(_figura("Agua que hay que dar cada día (m³)",
+                     _grafica_barras([(por_mes.get(i) or {}).get("demanda_m3_dia") for i in range(1, 13)],
+                                     MESES, ANCHO_UTIL, 120,
+                                     destacar=mes_c - 1 if mes_c else None)))
+    filas = [["Mes", "ET0\nmm/día", "Lluvia\nmm/mes", "Déficit\nmm/día", "Agua\nm³/día",
+              "Sol pico\nh", "Energía que pide\nkWh/día", "Energía que hay\nkWh/día"]]
+    for i in range(1, 13):
+        m = por_mes.get(i) or {}
+        filas.append([NOMBRE_MES[i - 1].capitalize(), _num(m.get("et0_mm_dia")),
+                      _num(m.get("precipitacion_mm_mes"), 1), _num(m.get("deficit_mm_dia")),
+                      _num(m.get("demanda_m3_dia")), _num(m.get("hsp")),
+                      _num(m.get("energia_requerida_kwh")), _num(m.get("energia_disponible_kwh"))])
+    h.append(_tabla(filas, [2.2, 1.6, 1.7, 1.7, 1.7, 1.6, 2.4, 2.4],
+                    {i: "RIGHT" for i in range(1, 8)},
+                    filas_fuertes=(mes_c,) if mes_c else ()))
+    h.append(_p("En negrita, el mes que dimensiona. La energía que hay sale del arreglo "
+                "propuesto; lo que sobra es sol que no hace falta para regar.", "nota"))
 
-    # ── A. El mes crítico ───────────────────────────────────────────────
-    meses = ("", "enero", "febrero", "marzo", "abril", "mayo", "junio",
-             "julio", "agosto", "septiembre", "octubre", "noviembre",
-             "diciembre")
-    mes_n = critico.get("mes") or 0
-    bloques += [
-        Paragraph("A. El mes que dimensiona el sistema", est["seccion"]),
-        Paragraph(
-            f"De los doce meses, el que más agua pide es "
-            f"<b>{meses[mes_n] if 0 < mes_n < 13 else 'sin dato'}</b>. "
-            "Todo el equipo se dimensiona para ese mes: si aguanta el peor, "
-            "aguanta el resto del año.",
-            est["cuerpo"]),
-        Spacer(1, 4),
-        _tabla([
-            ["Paso", "Fórmula", "Con los valores", "Resultado"],
-            ["Evapotranspiración del cultivo",
-             "ETc = ET0 × Kc",
-             f"{_num(critico.get('et0_mm_dia'), 3)} × {_num(critico.get('kc_mes'), 2)}",
-             f"{_num(critico.get('etc_mm_dia'), 3)} mm/día"],
-            ["Déficit a cubrir",
-             "D = ETc − (P × lluvia efectiva)",
-             f"{_num(critico.get('etc_mm_dia'), 3)} − "
-             f"({_num(critico.get('precipitacion_mm_dia'), 3)} × "
-             f"{_num(sup.get('lluvia_efectiva'), 2)})",
-             f"{_num(critico.get('deficit_mm_dia'), 3)} mm/día"],
-            ["Volumen diario",
-             "V = D × área × 10 / eficiencia",
-             f"{_num(critico.get('deficit_mm_dia'), 3)} × "
-             f"{_num((sup.get('area') or {}).get('efectiva_ha') if isinstance(sup.get('area'), dict) else None, 4)} ha "
-             f"× 10 ÷ {_num(sup.get('eficiencia_riego'), 2)}",
-             f"{_num(critico.get('demanda_m3_dia'), 3)} m³/día"],
-            ["Caudal de diseño",
-             "Q = V / horas de sol",
-             f"{_num(critico.get('demanda_m3_dia'), 3)} ÷ "
-             f"{_num(critico.get('hsp'), 2)} h",
-             f"{_num(hidr.get('caudal_diseno_m3h'), 3)} m³/h"],
-        ], [26, 26, 28, 20], {3: "RIGHT"}),
-        Paragraph(
-            "El volumen del día se reparte entre las HORAS DE SOL, no entre "
-            "las 24 del día: la bomba es solar y solo trabaja mientras hay "
-            "sol que la mueva.",
-            est["nota"]),
-        Paragraph(
-            (f"<b>Cuánto se puede creer este número.</b> El volumen queda "
-             f"entre {_num(agro.get('banda_demanda', {}).get('min'), 2)} y "
-             f"{_num(agro.get('banda_demanda', {}).get('max'), 2)} m³/día "
-             f"(±{_num(agro.get('banda_demanda', {}).get('banda_pct'), 0)} %). "
-             "No es un intervalo estadístico: es lo que se deduce del ORIGEN "
-             "de cada dato que entró. Un dato medido en el terreno estrecha "
-             "la banda; uno estimado del catálogo la ensancha.")
-            if agro.get("banda_demanda") else
-            "", est["nota"]),
+    # ── La carga ───────────────────────────────────────────────────────
+    h.append(cap.seccion("Contra qué empuja la bomba"))
+    h.append(_p(
+        "La bomba tiene que subir el agua desde el nivel del pozo y dejarla con "
+        "presión suficiente para el riego, venciendo el roce de la tubería. La "
+        "suma es la carga dinámica total (CDT), la altura con la que se elige la "
+        "bomba."))
+    h.append(_tabla([
+        ["Término", "De dónde sale", "Metros"],
+        ["Profundidad del agua", _ORIGEN_PROFUNDIDAD.get(hid.get("origen_profundidad"),
+                                                         _origen(hid.get("origen_profundidad"))),
+         _num(hid.get("profundidad_estimada_m"), 2)],
+        ["Abatimiento", "Cuánto baja el nivel mientras se bombea", _num(hid.get("abatimiento_m"), 2)],
+        ["Presión del riego", f"Emisor {_num(presion.get('emisor_m'), 1)}, filtrado "
+                              f"{_num(presion.get('filtrado_m'), 1)} y distribución "
+                              f"{_num(presion.get('distribucion_m'), 1)}",
+         _num(hid.get("presion_riego_m"), 2)],
+        ["Roce en la tubería", f"Tubería {_num(perdidas.get('friccion_m'), 3)} y accesorios "
+                               f"{_num(perdidas.get('accesorios_m'), 3)}",
+         _num(perdidas.get("total_m"), 2)],
+        ["Carga dinámica total", "La suma de los cuatro", _num(hid.get("cdt_calculada_m"), 2)],
+    ], [4.2, 9, 2.4], {2: "RIGHT"}, filas_fuertes=(5,)))
+    if hid.get("origen_profundidad") != "medido":
+        h.append(_p("<b>Mida su pozo antes de comprar.</b> La profundidad es una "
+                    "estimación y de ella depende la carga. Si el pozo resulta bastante "
+                    "más hondo, la bomba de esta propuesta se queda corta.", "aviso"))
+    h.append(_p("Con el agua a pocos metros puede bastar una bomba de superficie, más "
+                "fácil de sacar para darle servicio; a partir de unos siete u ocho "
+                "metros ya no succiona y hace falta una sumergible.", "nota"))
 
-        Spacer(1, 10),
-    ]
+    # ── Bomba y paneles ────────────────────────────────────────────────
+    h.append(cap.seccion("La bomba y los paneles"))
+    # De dónde sale el caudal: repartir el agua en las horas de sol, o el
+    # piso que pone el aspersor (no riega con menos). Decir lo primero
+    # cuando es lo segundo explicaría mal por qué la bomba es de ese tamaño.
+    if hid.get("origen_caudal_diseno") == "aspersor":
+        frase_caudal = (
+            f"al día. Un aspersor no riega con menos de "
+            f"{_num(hid.get('caudal_diseno_m3h'), 2, ' m³/h')}, así que la bomba trabaja a ese "
+            f"caudal y completa el agua en {_num(hid.get('horas_bombeo_dia'), 1, ' h')}")
+    else:
+        frase_caudal = (
+            f"al día. Repartidos en las horas de sol, son "
+            f"{_num(hid.get('caudal_diseno_m3h'), 2, ' m³/h')}")
+    h.append(_p(
+        f"En el mes que dimensiona hay que mover {_num(critico.get('demanda_m3_dia'), 2, ' m³')} "
+        f"{frase_caudal} "
+        f"contra {_num(hid.get('cdt_calculada_m'), 1, ' m')} de carga, y para eso la bomba "
+        f"necesita {_num(ing.get('potencia_hidraulica_w'), 0, ' W')}. Los paneles tienen que "
+        f"sumar al menos {_num(ing.get('potencia_fv_kwp'), 3, ' kWp')}."))
+    if req:
+        h.append(_tabla([
+            ["Qué", "Cuánto hace falta", "Hasta cuánto sirve"],
+            ["Altura que vence la bomba", _num(req.get("carga_min_m"), 1, " m"),
+             _num(req.get("carga_max_m"), 1, " m")],
+            ["Agua que mueve la bomba", _num(req.get("caudal_min_m3h"), 2, " m³/h"),
+             _num(req.get("caudal_max_m3h"), 2, " m³/h")],
+            ["Potencia de los paneles, sumada", _num(req.get("potencia_fv_kwp"), 3, " kWp"),
+             "Sin tope"],
+        ], [6.0, 4.6, 4.5], {1: "RIGHT", 2: "RIGHT"}))
+        h.append(_p(
+            f"El tope existe porque un equipo muy sobrado no es mejor: trabaja lejos de "
+            f"su punto de mejor rendimiento, gasta más energía por litro y le cuesta "
+            f"arrancar con poco sol. Está en {_num(req.get('holgura_maxima'), 1, ' veces')} "
+            "lo necesario.", "nota"))
+    h.append(_figura("Cómo se conecta", _diagrama_sistema(hid.get("profundidad_estimada_m"),
+                                                          mat, ANCHO_UTIL)))
 
-    # ── B. La carga dinámica total ──────────────────────────────────────
-    bloques += [
-        Paragraph("B. Contra qué tiene que empujar la bomba", est["seccion"]),
-        _tabla([
-            ["Término", "Qué es", "Metros"],
-            ["Profundidad del pozo",
-             _origen(hidr.get("origen_profundidad")),
-             _num(hidr.get("profundidad_estimada_m"), 2)],
-            ["Abatimiento",
-             "Cuánto baja el nivel mientras se bombea",
-             _num(hidr.get("abatimiento_m"), 2)],
-            ["Presión del riego",
-             f"Emisor {_num(presion.get('emisor_m'), 2)} + "
-             f"filtrado {_num(presion.get('filtrado_m'), 2)} + "
-             f"distribución {_num(presion.get('distribucion_m'), 2)}",
-             _num(hidr.get("presion_riego_m"), 2)],
-            ["Pérdida por fricción",
-             f"Tubería {_num(perdidas.get('friccion_m'), 3)} + "
-             f"accesorios {_num(perdidas.get('accesorios_m'), 3)}",
-             _num(perdidas.get("total_m"), 3)],
-            ["CDT total", "La suma de los cuatro",
-             _num(hidr.get("cdt_calculada_m"), 2)],
-        ], [24, 52, 14], {2: "RIGHT"}, filas_fuertes=(5,)),
-        Spacer(1, 10),
-    ]
+    # ── Tubería y riego ────────────────────────────────────────────────
+    h.append(cap.seccion("Tubería y riego"))
+    filas = [["Material", "Cuánto", "Cómo se calculó"]]
+    if mat.get("tuberia_m"):
+        origen = _ORIGEN_TUBERIA.get(hid.get("origen_longitud_conduccion"), "medida")
+        filas.append(["Tubería de conducción",
+                      f"{_num(mat['tuberia_m'], 0, ' m')} ({_num(mat.get('tuberia_tramos'), 0)} tramos)",
+                      f"Del pozo a los mecates ({origen}), {_num(mat.get('tuberia_diametro_mm'), 1, ' mm')} "
+                      "por dentro para que el agua no vaya demasiado rápido"])
+    if mat.get("aspersores"):
+        rango = (f" (de {_num(mat.get('marco_min_m'), 1)} a {_num(mat.get('marco_max_m'), 1, ' m')} "
+                 "según el aspersor)" if mat.get("marco_min_m") and mat.get("marco_max_m") else "")
+        alcance = (f"; cada uno moja {_num(mat.get('alcance_m'), 1, ' m')} alrededor"
+                   if mat.get("alcance_m") else "")
+        encimado = (f" y se enciman un {_num((mat.get('traslape') or 0) * 100, 0, ' %')}"
+                    if mat.get("traslape") else "")
+        filas.append(["Aspersores", f"{int(mat['aspersores'])} piezas",
+                      f"Uno cada {_num(mat.get('marco_m'), 1, ' m')} en cuadro{rango}{alcance}"
+                      f"{encimado}, para que no queden secos"])
+    if mat.get("cinta_m"):
+        rollos = f" ({int(mat['cinta_rollos'])} rollos)" if mat.get("cinta_rollos") else ""
+        goteros = (f", con un gotero cada {_num((mat.get('separacion_goteros_m') or 0) * 100, 0, ' cm')} "
+                   f"(unos {_num(mat.get('goteros'), 0)} goteros)" if mat.get("goteros") else "")
+        caudal = (f"; da {_num(mat.get('caudal_cinta_lph_m'), 2, ' L/h')} por metro"
+                  if mat.get("caudal_cinta_lph_m") else "")
+        filas.append(["Cinta de goteo", f"{_num(mat['cinta_m'], 0, ' m')}{rollos}",
+                      f"Una línea cada {_num(mat.get('separacion_cintas_m'), 2, ' m')} sobre lo "
+                      f"sembrado{goteros}{caudal}"])
+    if mat.get("turnos"):
+        por_turno = (f", {int(mat['aspersores_por_turno'])} aspersores por turno"
+                     if mat.get("aspersores_por_turno") else "")
+        filas.append(["Turnos de riego", f"{int(mat['turnos'])} turnos",
+                      f"La bomba no da para abrir todo a la vez, así que se riega por "
+                      f"partes{por_turno}"])
+    if mat.get("riel_m"):
+        filas.append(["Riel de montaje", _num(mat["riel_m"], 1, " m"),
+                      "Dos rieles por fila a lo ancho de cada panel; varía algo según el modelo"])
+    if len(filas) > 1:
+        h.append(_tabla(filas, [3.6, 3.0, 8.9]))
+    if hid.get("origen_longitud_conduccion") == "respaldo":
+        h.append(_p("<b>La distancia de la tubería no se confirmó</b>: nadie marcó el "
+                    "pozo en el mapa ni la midió. Se usó un valor de referencia para no "
+                    "quedarse corto de presión, pero no es la medida real. Verifíquela "
+                    "en campo antes de comprar la bomba.", "aviso"))
+    if primera:
+        # Una sola vez en el documento: es genérico, sin un dato de la zona.
+        h.append(_figura("Aspersión y goteo, a la misma escala", _diagrama_riego(ANCHO_UTIL),
+                         "De esta diferencia sale cuánta agua hay que mover, y de ahí el "
+                         "tamaño de la bomba."))
 
-    # ── C. Darcy-Weisbach ───────────────────────────────────────────────
-    bloques += [
-        Paragraph("C. La pérdida por fricción, término a término", est["seccion"]),
-        _tabla([
-            ["Magnitud", "Valor"],
-            ["Longitud que se COMPRA (toda la red)",
-             f"{_num(hidr.get('longitud_conduccion_m'), 2)} m "
-             f"({_origen(hidr.get('origen_longitud_conduccion'))})"],
-            ["Longitud que ROZA (camino del agua)",
-             f"{_num(hidr.get('longitud_friccion_m'), 2)} m "
-             f"({_origen(hidr.get('origen_longitud_friccion'))})"],
-            ["Velocidad del agua", f"{_num(perdidas.get('velocidad_ms'), 3)} m/s"],
-            ["Número de Reynolds", _num(perdidas.get("reynolds"), 0)],
-            ["Factor de fricción (Churchill)",
-             _num(perdidas.get("factor_friccion"), 4)],
-            ["Pérdida en la tubería", f"{_num(perdidas.get('friccion_m'), 3)} m"],
-            ["Pérdida en los accesorios",
-             f"{_num(perdidas.get('accesorios_m'), 3)} m"],
-        ], [50, 40], {1: "RIGHT"}),
-        Paragraph(
-            "La red entera se compra, pero el agua no la recorre seguida: "
-            "la fricción se calcula sobre el camino más largo desde la bomba "
-            "hasta el punto de riego más lejano, a caudal completo. Es una "
-            "cota superior, no una simulación de turnos.",
-            est["nota"]),
-        Spacer(1, 10),
-    ]
+    avisos = _avisos_de(res, zona)
+    if avisos:
+        h.append(cap.seccion("Avisos"))
+        for n, a in enumerate(avisos, start=1):
+            h.append(_p(f"{n}.&nbsp;&nbsp;{escape(a)}", "lista"))
 
-    # ── D. Energía y paneles ────────────────────────────────────────────
-    bloques += [
-        Paragraph("D. De los metros de agua a los paneles", est["seccion"]),
-        _tabla([
-            ["Paso", "Fórmula", "Con los valores", "Resultado"],
-            ["Potencia hidráulica",
-             "Ph = ρ·g·Q·H / (η bomba × η transporte)",
-             f"Q = {_num(hidr.get('caudal_diseno_m3h'), 3)} m³/h, "
-             f"H = {_num(hidr.get('cdt_calculada_m'), 2)} m, "
-             f"η = {_num(sup.get('eta_bomba'), 2)} × "
-             f"{_num(sup.get('eta_transporte'), 2)}",
-             f"{_num(ing.get('potencia_hidraulica_w'), 2)} W"],
-            ["Rendimiento del arreglo",
-             "η FV = 1 − pérdidas por suciedad y temperatura",
-             f"suciedad {_num(sup.get('perdida_suciedad'), 2)}",
-             _num(ing.get("eficiencia_panel"), 4)],
-            ["Potencia fotovoltaica",
-             "Pfv = E requerida / (HSP × η FV)",
-             f"E = {_num(critico.get('energia_requerida_kwh'), 3)} kWh, "
-             f"HSP = {_num(critico.get('hsp'), 2)} h",
-             f"{_num(ing.get('potencia_fv_kwp'), 3)} kWp"],
-        ], [22, 30, 28, 20], {3: "RIGHT"}),
-        Spacer(1, 10),
-    ]
+    # ── Equipo ─────────────────────────────────────────────────────────
+    h.append(cap.seccion("Equipo del catálogo que cumple"))
+    h.append(_p(
+        "<b>Esta no es una recomendación de compra.</b> Todo lo que aparece aquí "
+        "cumple con los requisitos de arriba, y aparece por eso y por nada más. "
+        "No hay uno señalado, y el orden es el del costo del conjunto. Cuál "
+        "comprar lo decide usted, con su técnico y con lo que consiga en su zona. "
+        "Con los números de arriba cualquiera puede comprobar si un equipo que no "
+        "está aquí también sirve."))
+    tablas = _filas_equipo(prop.get("cumplen"))
+    metodos = _metodos(res)
+    for clave, (nombre, cab, anchos, alinea) in _TABLAS_EQUIPO.items():
+        if clave == "aspersores" and "aspersion" not in metodos:
+            continue
+        if clave == "goteo" and "goteo" not in metodos:
+            continue
+        bloque = [_p(nombre, "rotulo")]
+        if tablas[clave]:
+            bloque.append(_tabla([cab] + tablas[clave], anchos, alinea))
+        else:
+            bloque.append(_p("Nada del catálogo cumple. Los requisitos de arriba siguen "
+                             "valiendo: llévelos a un proveedor y pregunte por un equipo "
+                             "que los cubra.", "nota"))
+        bloque.append(Spacer(1, 4))
+        h.append(KeepTogether(bloque))
 
-    # ── E. De dónde salió cada dato ─────────────────────────────────────
-    origenes = resultados.get("_origen") or {}
-    filas_origen = [["Dato", "De dónde salió"]]
-    for etiqueta, valor in (
-        ("Escenario de supuestos", _origen(sup.get("escenario"))),
-        ("Parámetros del cálculo", _origen(sup.get("origen_parametros"))),
-        ("Profundidad del pozo", _origen(hidr.get("origen_profundidad"))),
-        ("Longitud de conducción", _origen(hidr.get("origen_longitud_conduccion"))),
-        ("Longitud hidráulica", _origen(hidr.get("origen_longitud_friccion"))),
-        ("Eficiencia de riego", _origen(sup.get("origen_eficiencia_riego"))),
-        ("Tipo de suelo declarado", sup.get("suelo")),
-        ("Fracción de suelo mojada",
-         (f"{_num(sup.get('fraccion_mojada'), 4)} — "
-          f"{_origen(sup.get('origen_fraccion_mojada'))}")
-         if sup.get("fraccion_mojada") is not None else None),
-        ("Coeficiente de cultivo (Kc)", sup.get("kc")),
-        ("Cultivo dominante", origenes.get("cultivo_dominante")),
-        ("Criterio de riego", origenes.get("criterio_riego")),
-    ):
-        if valor:
-            filas_origen.append([etiqueta, str(valor)])
+    h.append(cap.seccion("Cuánto cuesta"))
+    if prop.get("costo_estimado"):
+        h.extend(_tabla_costo(prop["costo_estimado"], prop.get("costo_tipico"),
+                              prop.get("sin_bomba")))
+    else:
+        h.append(_p("El cálculo guardado no trae el costo de esta zona.", "aviso"))
 
-    bloques += [
-        Paragraph("E. De dónde salió cada dato", est["seccion"]),
-        Paragraph(
-            "Un dato medido y uno estimado no valen lo mismo. Esta tabla "
-            "dice cuál es cuál, para que quien revise el cálculo sepa dónde "
-            "mirar primero.",
-            est["cuerpo"]),
-        Spacer(1, 4),
-        _tabla(filas_origen, [40, 50]),
-    ]
-
-    return bloques
+    # ── El otro escenario ──────────────────────────────────────────────
+    res_o = zona["resultados"].get(otro) if otro else None
+    if res_o:
+        from app.calculos.por_zona import resumen_de_resultado
+        a, b = resumen_de_resultado(res), resumen_de_resultado(res_o)
+        ma, mb = a.get("materiales") or {}, b.get("materiales") or {}
+        n_a, n_b = _NOMBRE_ESCENARIO[principal], _NOMBRE_ESCENARIO.get(otro, otro)
+        h.append(cap.seccion(f"Con supuestos {n_b.lower()}s"))
+        ini = len(h)
+        h.append(_p(
+            "Los mismos mecates y el mismo pozo, con más lluvia aprovechable y "
+            "paneles limpios. Lo que cambia es el tamaño del equipo y el costo:"))
+        h.append(_tabla([
+            ["Concepto", n_a, n_b],
+            ["Agua del peor mes", _num(a.get("deficit_m3_dia"), 2, " m³/día"), _num(b.get("deficit_m3_dia"), 2, " m³/día")],
+            ["Carga de la bomba", _num(a.get("cdt_m"), 1, " m"), _num(b.get("cdt_m"), 1, " m")],
+            ["Agua que mueve la bomba", _num(a.get("caudal_m3h"), 2, " m³/h"), _num(b.get("caudal_m3h"), 2, " m³/h")],
+            ["Potencia de la bomba", _num(a.get("potencia_hidraulica_w"), 0, " W"), _num(b.get("potencia_hidraulica_w"), 0, " W")],
+            ["Paneles", _num(a.get("potencia_fv_kwp"), 3, " kWp"), _num(b.get("potencia_fv_kwp"), 3, " kWp")],
+            ["Tubería", _num(ma.get("tuberia_m"), 0, " m"), _num(mb.get("tuberia_m"), 0, " m")],
+            ["Riego", _riego_en_palabras(ma, True), _riego_en_palabras(mb, True)],
+            ["Turnos", _num(ma.get("turnos"), 0), _num(mb.get("turnos"), 0)],
+            ["Costo estimado", _mxn(a.get("costo_total_mxn")), _mxn(b.get("costo_total_mxn"))],
+            ["Rango razonable", f"{_mxn(a.get('costo_rango_bajo_mxn'))} a {_mxn(a.get('costo_rango_alto_mxn'))}",
+             f"{_mxn(b.get('costo_rango_bajo_mxn'))} a {_mxn(b.get('costo_rango_alto_mxn'))}"],
+        ], [5, 5.25, 5.25], {1: "RIGHT", 2: "RIGHT"}))
+        h.append(_p("El equipo que cumple con estos supuestos está en la pantalla de la "
+                    "propuesta, y sus tiendas en las referencias al final.", "nota"))
+        # Tabla y explicación juntas: partida, la tabla sin su encabezado de
+        # columnas no dice cuál es cuál.
+        h[ini:] = [KeepTogether(h[ini:])]
+    return h
 
 
-def _memoria_de_calculo(detalle: dict, est) -> list:
-    """El cálculo entero, paso a paso, tal y como lo ve la pantalla.
+def _diagrama_sol(sol, ancho, h0, h1, alto=120):
+    """La irradiancia del día claro típico del mes (W/m²) y su franja de sol
+    fuerte. Es el sol de la PARCELA: el mismo para todas sus zonas."""
+    from reportlab.graphics.shapes import Drawing, Line, PolyLine, Rect
 
-    No duplica la lógica: la arma `calculos/memoria.py` y aquí solo se
-    dibuja. Un documento que reconstruyera los pasos por su cuenta
-    acabaría, tarde o temprano, explicando un cálculo distinto del que la
-    aplicación enseña.
-    """
+    d = Drawing(ancho, alto)
+    izq, der, inf, sup = 44, 6, 16, 14
+    ux, uy = ancho - izq - der, alto - inf - sup
+    tope = max([1000.0] + [float(c.get("irradiancia_w_m2") or 0) for c in sol.get("curva") or []]) * 1.08
+
+    def X(h):
+        return izq + (h - h0) / (h1 - h0) * ux
+
+    def Y(v):
+        return inf + min(v, tope) / tope * uy
+
+    for valor in (0, 500, 1000):
+        d.add(Line(izq, Y(valor), izq + ux, Y(valor), strokeColor=FILO, strokeWidth=0.3))
+        _texto(d, izq - 4, Y(valor) - 3, f"{valor:,.0f} W/m²", tam=6.5, color=GRIS, ancla="end")
+    _eje_de_horas(d, X, h0, h1, inf, uy)
+    desde, hasta = _hora(sol.get("pico_desde")), _hora(sol.get("pico_hasta"))
+    if desde is not None and hasta is not None:
+        d.add(Rect(X(desde), inf, X(hasta) - X(desde), uy,
+                   fillColor=_transparente(NARANJA, 0.12), strokeColor=None))
+        _texto(d, (X(desde) + X(hasta)) / 2, alto - 10,
+               f"Sol fuerte de {sol['pico_desde']} a {sol['pico_hasta']}",
+               tam=7, fuente=NEGRITA, color=NARANJA, ancla="middle")
+    puntos = [v for c in sol.get("curva") or []
+              for v in (X(c["hora"]), Y(float(c.get("irradiancia_w_m2") or 0)))]
+    if len(puntos) >= 4:
+        d.add(PolyLine(puntos, strokeColor=NARANJA, strokeWidth=1.6))
+    for clave, rotulo in (("salida_sol", "Sale"), ("puesta_sol", "Se pone")):
+        h = _hora(sol.get(clave))
+        if h is not None:
+            _texto(d, X(h), inf + 4, f"{rotulo} {sol[clave]}", tam=6.5, color=GRIS, ancla="middle")
+    return d
+
+
+def _meses_de_referencia(res) -> tuple[int, int | None]:
+    """El mes que dimensiona y el de más lluvia (distinto del primero)."""
+    agro = res.get("agronomia") or {}
+    critico = int((agro.get("mes_critico") or {}).get("mes") or 1)
+    lluvioso = max((m for m in agro.get("desglose_mensual") or [] if int(m.get("mes") or 0) != critico),
+                   key=lambda m: float(m.get("precipitacion_mm_mes") or 0), default=None)
+    return critico, (int(lluvioso["mes"]) if lluvioso else None)
+
+
+def _bloque_horario(zona, principal, cap, varias) -> tuple[list, dict | None]:
+    """Cuándo prender y apagar la bomba de UNA zona, con su nombre en cada
+    título, gráfica y tabla: sin él, tres horarios seguidos parecían cifras
+    sueltas sin saber de qué bomba eran."""
+    from app.calculos.horario_riego import horario_de_riego
+
+    res = zona["resultados"].get(principal) or {}
+    horario = horario_de_riego(res)
+    n = zona["numero"]
+    de = f" de la Zona {n}" if varias else ""
+    rot = f"Zona {n} · " if varias else ""
+    h = [cap.seccion(f"Zona {n}: cuándo prender y apagar" if varias else "Cuándo prender y apagar la bomba")]
+    if not horario:
+        h.append(_p("No se puede calcular el horario: al cálculo guardado le falta la "
+                    "ubicación o la potencia del equipo. Vuelva a dimensionar la parcela.",
+                    "aviso"))
+        return h, None
+
+    meses = horario["meses"]
+    critico, lluvioso = _meses_de_referencia(res)
+    elegidos = [meses[critico - 1]] + ([meses[lluvioso - 1]] if lluvioso else [])
+    h0 = min(_hora(m["salida_sol"]) for m in elegidos) // 1
+    h1 = -(-max(_hora(m["puesta_sol"]) for m in elegidos) // 1)
+    sup = horario["supuestos"]
+    p_max = max([float(sup.get("potencia_bomba_w") or 0)]
+                + [float(m.get("potencia_pico_w") or 0) for m in elegidos]) * 1.1 or 1
+    mc = meses[critico - 1]
+    metodo = "aspersión" if horario["metodo"] == "aspersion" else "goteo"
+
+    if mc.get("sin_riego"):
+        h.append(_p(f"En {mc['nombre']} la lluvia cubre lo que pide el cultivo{de}: no hace falta prender la bomba."))
+    else:
+        texto = (f"La bomba{de} riega por {metodo}. En <b>{mc['nombre']}</b>, el mes que más pide, "
+                 f"se prende a las <b>{mc.get('arranque')}</b> y se apaga a las "
+                 # La HORA es la instrucción; los m³ son el motivo, no una
+                 # orden ("apágala al completar 6.7 m³" pedía un contador
+                 # que nadie tiene en el pozo). Mismo criterio que la
+                 # pantalla de "Cuándo regar" (HorarioRiego.jsx).
+                 f"<b>{mc.get('apagado') or 'puesta del sol'}</b>, que es cuando ya juntó "
+                 f"{_num(mc.get('demanda_m3_dia'), 1, ' m³')}")
+        if mc.get("horas_bombeo"):
+            texto += f": son {_num(mc['horas_bombeo'], 1, ' horas')}"
+            if (mc.get("turnos") or 1) > 1:
+                texto += f" repartidas en {mc['turnos']} turnos"
+        texto += "."
+        if mc.get("desde_primera_agua"):
+            texto += (" Ese mes hace falta todo el sol del día, así que se prende en cuanto la bomba "
+                      "saca agua; lo primero sale con poca fuerza.")
+        h.append(_p(texto))
+
+    for m, que in zip(elegidos, ("el mes que dimensiona", "el mes de más lluvia")):
+        pie = ("Este mes no hace falta regar." if m.get("sin_riego") else
+               f"Prender a las {m.get('arranque')}, apagar a las {m.get('apagado') or 'puesta del sol'}. ")
+        if not m.get("sin_riego") and m.get("agua_sin_presion_m3") and not m.get("desde_primera_agua"):
+            pie += (f"Antes de prender, la bomba ya podría sacar {_num(m['agua_sin_presion_m3'], 2, ' m³')} "
+                    "sin fuerza: si hay tanque, se llena en ese rato.")
+        h.append(_figura(f"{rot}{m['nombre'].capitalize()}, {que}: sus paneles y su bomba",
+                         _diagrama_horas_pico(m, sup, ANCHO_UTIL, h0, h1, p_max), pie))
+
+    h.append(_figura(f"{rot}Agua del día y hora de apagar",
+                     _diagrama_apagado(list(zip(elegidos, (AZUL, GRIS))), ANCHO_UTIL, h0, h1),
+                     "El agua se va juntando durante el día. Donde toca lo que pide el cultivo, "
+                     "se apaga aunque siga habiendo sol: regar de más encharca y lava el suelo."))
+
+    turnos = mc.get("horario_turnos") or []
+    if len(turnos) > 1:
+        h.append(_p(f"{rot}Turnos en {mc['nombre']}", "rotulo"))
+        filas = [["Turno", "Abre", "Cierra", "Dura", "Agua"]]
+        for t in turnos:
+            filas.append([str(t["turno"]), t["desde"], t["hasta"], f"{t['minutos']} min",
+                          _num(t["m3"], 2, " m³")])
+        h.append(_tabla(filas, [2, 2.5, 2.5, 2.5, 2.5], {i: "RIGHT" for i in range(1, 5)}))
+        h.append(_p("Los primeros turnos duran más porque a esa hora el sol da menos.", "nota"))
+
+    if not mc.get("sin_riego"):
+        lluvia = (f"<b>Si llueve{f' en la Zona {n}' if varias else ''}.</b> Si en las últimas 24 horas cayeron "
+                  f"<b>{_num(mc.get('no_regar_si_llueve_mm'), 1, ' mm')}</b> o más, ese día no se prende la "
+                  f"bomba. Un milímetro es un litro de agua sobre cada metro cuadrado")
+        if mc.get("lluvia_pone_m3"):
+            lluvia += (f": sobre lo sembrado{de} esa lluvia deja unos "
+                       f"{_num(mc['lluvia_pone_m3'], 1, ' m³')}")
+        lluvia += "."
+        if mc.get("apagado_si_llovio_media"):
+            lluvia += (f" Si cayó la mitad ({_num(mc.get('lluvia_media_mm'), 1, ' mm')}), se riega la mitad: "
+                       f"se apaga a las <b>{mc['apagado_si_llovio_media']}</b> en vez de las "
+                       f"{mc.get('apagado') or 'puesta del sol'}. Para medirla basta un vaso recto de boca "
+                       "ancha al descubierto: los milímetros de agua en el fondo son los de la lluvia.")
+        h.append(_p(lluvia))
+
+    h.append(_p(f"{rot}El horario, mes a mes", "rotulo"))
+    filas = [["Mes", "Prender", "Apagar", "Horas", "Turnos", "No regar si llovió",
+              "Si llovió la mitad, apagar"]]
+    for m in meses:
+        if m.get("sin_riego"):
+            filas.append([m["nombre"].capitalize(), "No se riega", "", "", "", "", ""])
+            continue
+        filas.append([m["nombre"].capitalize(), m.get("arranque") or "Sin dato",
+                      m.get("apagado") or "Al ponerse el sol", _num(m.get("horas_bombeo"), 1, vacio=""),
+                      _num(m.get("turnos"), 0, vacio=""),
+                      _num(m.get("no_regar_si_llueve_mm"), 1, " mm"),
+                      m.get("apagado_si_llovio_media") or ""])
+    h.append(_tabla(filas, [2.4, 1.8, 2.3, 1.3, 1.4, 2.6, 2.8],
+                    {i: "RIGHT" for i in range(1, 7)}, filas_fuertes=(critico,)))
+    return h, horario
+
+
+def _cap_horario(cap, zonas, principal, con_rotulo) -> list:
+    from app.calculos.horario_riego import sol_de_la_parcela
+
+    h = [PageBreak(), cap.capitulo("Cuándo regar")]
+    h.append(_p(
+        "Una bomba solar no se prende con un interruptor a una hora fija: trabaja "
+        "cuando hay sol. Este capítulo dice a qué hora prender y apagar "
+        + ("la bomba de cada zona, " if con_rotulo else "la bomba, ")
+        + "cuánto dura cada turno y qué hacer si llovió, mes por mes, con el equipo que "
+        f"dimensionan los supuestos {_NOMBRE_ESCENARIO[principal].lower()}s."))
+
+    # El SOL, una sola vez: es el de la parcela y vale para todas las zonas.
+    primera = next(((z["resultados"].get(principal) or {}) for z in zonas
+                    if z["resultados"].get(principal)), {})
+    sol = sol_de_la_parcela(primera)
+    if sol:
+        critico, lluvioso = _meses_de_referencia(primera)
+        elegidos = [sol[critico - 1]] + ([sol[lluvioso - 1]] if lluvioso else [])
+        h0 = min(_hora(m["salida_sol"]) for m in elegidos) // 1
+        h1 = -(-max(_hora(m["puesta_sol"]) for m in elegidos) // 1)
+        h.append(cap.seccion("Las horas de sol de la parcela"))
+        h.append(_p(
+            "Los paneles no dan lo mismo todo el día: la potencia sube desde que sale el sol, "
+            "llega a su pico a mediodía y baja hasta que se pone. "
+            + ("Este sol es el mismo para todas las zonas; lo que cambia de una a otra es su "
+               "bomba, sus paneles y el agua que pide su cultivo. " if con_rotulo else "")
+            + "Es un día claro típico, no un pronóstico: nublado, todo se corre más tarde."))
+        for m, que in zip(elegidos, ("el mes que dimensiona", "el mes de más lluvia")):
+            h.append(_figura(f"{m['nombre'].capitalize()}, {que}",
+                             _diagrama_sol(m, ANCHO_UTIL, h0, h1),
+                             f"Sale a las {m['salida_sol']} y se pone a las {m['puesta_sol']}; "
+                             f"{_num(m['hsp'], 1)} horas de sol pleno contadas juntas."))
+
+    horarios = []
+    for i, z in enumerate(zonas):
+        if i and con_rotulo:
+            h.append(PageBreak())
+        bloque, horario = _bloque_horario(z, principal, cap, varias=con_rotulo)
+        h.extend(bloque)
+        if horario:
+            horarios.append((z["numero"], horario))
+
+    if con_rotulo and len(horarios) > 1:
+        h.append(cap.seccion("Toda la parcela: cuándo queda todo apagado"))
+        filas = [["Mes", "Primera en prender", "Última en apagarse"]]
+        for mes in range(1, 13):
+            prenden = [(hz["meses"][mes - 1]["arranque"], n) for n, hz in horarios
+                       if hz["meses"][mes - 1].get("arranque")]
+            apagan = [(hz["meses"][mes - 1]["apagado"], n) for n, hz in horarios
+                      if hz["meses"][mes - 1].get("apagado")]
+            nombre = horarios[0][1]["meses"][mes - 1]["nombre"].capitalize()
+            if not prenden:
+                filas.append([nombre, "Ninguna zona riega", ""])
+                continue
+            filas.append([nombre, f"{min(prenden)[0]} (Zona {min(prenden)[1]})",
+                          f"{max(apagan)[0]} (Zona {max(apagan)[1]})" if apagan else "Al ponerse el sol"])
+        h.append(_tabla(filas, [3, 5, 5], {1: "RIGHT", 2: "RIGHT"}))
+        h.append(_p("Cada zona tiene su bomba y su horario. Después de la hora de la última columna "
+                    "no queda ninguna prendida.", "nota"))
+
+    if horarios:
+        h.append(cap.seccion("Consejos"))
+        for n, c in enumerate(horarios[0][1].get("consejos") or [], start=1):
+            h.append(_p(f"{n}.&nbsp;&nbsp;{escape(c)}", "lista"))
+    # Sin "El plus ecológico" (kWh de sol, m³ y CO₂ frente a la red): se
+    # retiró con el bloque `ecologico` de calculos/horario_riego.py — ver
+    # el comentario largo ahí. Pedido: "esto sobra".
+    return h
+
+
+def _memoria_de_calculo(detalle: dict, cap, secciones) -> list:
+    """El cálculo entero, paso a paso, tal como lo ve la pantalla. No duplica
+    la lógica: la arma `calculos/memoria.py` y aquí solo se dibuja; un
+    documento que reconstruyera los pasos por su cuenta acabaría explicando
+    un cálculo distinto del que la aplicación enseña."""
     from app.calculos.memoria import construir
 
-    memoria = construir(detalle)
-    if not memoria["secciones"]:
-        return []
-
-    bloques = [
-        Paragraph("Memoria de cálculo, paso a paso", est["seccion"]),
-        Paragraph(
-            "El camino completo, desde los datos de la parcela hasta los "
-            "paneles. Cada fórmula va con los valores que de verdad entraron "
-            "en ella: con una calculadora se llega al mismo número, o se "
-            "encuentra dónde no se llega.",
-            est["cuerpo"]),
-        Spacer(1, 8),
-    ]
-
-    for seccion in memoria["secciones"]:
-        bloques.append(Paragraph(seccion["titulo"], est["seccion"]))
+    h = []
+    for seccion in construir(detalle)["secciones"]:
+        titulo = re.sub(r"^\d+\.\s*", "", seccion["titulo"])
+        h.append(cap.seccion(titulo) if secciones else _p(titulo, "rotulo"))
         if seccion.get("descripcion"):
-            bloques.append(Paragraph(seccion["descripcion"], est["cuerpo"]))
-            bloques.append(Spacer(1, 4))
-
+            h.append(_p(escape(_sin_rayas(seccion["descripcion"]))))
         tabla = seccion.get("tabla")
         if tabla:
-            cabecera = [
-                f"{c}{chr(10)}{u}" if u else c
-                for c, u in zip(tabla["cabecera"],
-                                tabla.get("unidades") or [""] * len(tabla["cabecera"]))
-            ]
-            filas = [cabecera] + tabla["filas"]
-            # El mes crítico en negrita: es el que decide todo el equipo y
-            # tiene que poder encontrarse de un vistazo en doce renglones.
+            unidades = tabla.get("unidades") or [""] * len(tabla["cabecera"])
+            cab = [f"{c}\n{u}" if u else c for c, u in zip(tabla["cabecera"], unidades)]
             destacar = tabla.get("destacar")
-            fuertes = (destacar + 1,) if isinstance(destacar, int) and destacar >= 0 else ()
-            anchos = [14] + [10] * (len(tabla["cabecera"]) - 1)
-            alineado = {i: "RIGHT" for i in range(1, len(tabla["cabecera"]))}
-            bloques.append(_tabla(filas, anchos, alineado, filas_fuertes=fuertes))
-            bloques.append(Spacer(1, 8))
-
+            h.append(_tabla([cab] + [[_sin_rayas(v) for v in f] for f in tabla["filas"]],
+                            [2.2] + [1.5] * (len(cab) - 1),
+                            {i: "RIGHT" for i in range(1, len(cab))},
+                            filas_fuertes=(destacar + 1,) if isinstance(destacar, int)
+                            and destacar >= 0 else ()))
+            h.append(Spacer(1, 8))
         pasos = seccion.get("pasos") or []
         if pasos:
             filas = [["Paso", "Fórmula", "Con los valores", "Resultado"]]
             for p in pasos:
-                resultado = p["resultado"]
+                resultado = _sin_rayas(p["resultado"])
                 if p.get("unidad"):
                     resultado = f"{resultado} {p['unidad']}"
-                filas.append([p["concepto"], p["formula"], p["sustitucion"], resultado])
-            bloques.append(_tabla(filas, [22, 26, 32, 20], {3: "RIGHT"}))
+                filas.append([p["concepto"], _sin_rayas(p["formula"]),
+                              _sin_rayas(p["sustitucion"]), resultado])
+            h.append(_tabla(filas, [22, 26, 32, 20], {3: "RIGHT"}))
             for p in pasos:
                 if p.get("nota"):
-                    bloques.append(Paragraph(p["nota"], est["nota"]))
-            bloques.append(Spacer(1, 10))
+                    h.append(_p(escape(_sin_rayas(p["nota"])), "nota"))
+            h.append(Spacer(1, 6))
 
-    return bloques
-
-
-def _seccion_referencias(referencias, est) -> list:
-    """"4.9 De dónde salieron los precios", como lista de flowables.
-
-    Extraída de `_secciones_del_sistema` para poder sacarla del bucle de
-    zonas: los precios congelados se guardan por PROYECTO, no por zona
-    (ver `calculos/models.py`), así que esta tabla respalda TODO el
-    documento. Colgando de la última zona se leía como si fuera solo de
-    ella, respaldando equipo de las zonas anteriores que no aparece
-    listado ahí.
-    """
-    if not referencias:
-        return []
-    hist = []
-    hist.append(KeepTogether([
-        Paragraph("4.9 De dónde salieron los precios", est["seccion"]),
-        Paragraph(
-            "Cada precio de este documento viene de una tienda, en la "
-            "fecha que dice la tabla. No hay acuerdo con ninguna ni se "
-            "gana nada porque usted compre ahí: se listan para que "
-            "pueda comprobar de dónde sale cada número, y para que "
-            "sepa que el equipo existe y se consigue.",
-            est["cuerpo"]),
-        Spacer(1, 4),
-        _tabla([["Pieza", "Equipo", "Precio", "Consultado", "Dónde"]]
-               + referencias,
-               [1.9, 4.0, 2.2, 2.2, 6.2], {2: "RIGHT"}),
-        Spacer(1, 6),
-        Paragraph(
-            "Donde dice Sin dato, esa tienda no publica el precio en "
-            "línea y hay que preguntarlo. Los precios y las existencias "
-            "cambian, y una tienda puede quedarse sin el equipo: "
-            "confírmelo antes de ir.", est["nota"]),
-    ]))
-    return hist
+    hid = detalle.get("hidraulica") or {}
+    sup = detalle.get("supuestos") or {}
+    filas = [["Dato", "De dónde salió"]]
+    for etiqueta, valor in (
+            ("Parámetros del cálculo", _origen(sup.get("origen_parametros"))),
+            ("Profundidad del pozo", _origen(hid.get("origen_profundidad"))),
+            ("Longitud de conducción", _origen(hid.get("origen_longitud_conduccion"))),
+            ("Longitud hidráulica", _origen(hid.get("origen_longitud_friccion"))),
+            ("Eficiencia de riego", _origen(sup.get("origen_eficiencia_riego"))),
+            ("Tipo de suelo declarado", sup.get("suelo")),
+            ("Fracción de suelo mojada", _origen(sup.get("origen_fraccion_mojada"))
+             if sup.get("fraccion_mojada") is not None else None)):
+        if valor:
+            filas.append([etiqueta, _sin_rayas(valor)])
+    h.append(_p("De dónde salió cada dato", "rotulo"))
+    h.append(_tabla(filas, [6, 10]))
+    return h
 
 
-def _secciones_del_sistema(proyecto, parcela, resultados, candidatos,
-                           requisitos, costo_estimado, costo_tipico, est,
-                           referencias=None, rotulo_zona=None,
-                           primera_zona=True) -> list:
-    """Las secciones 1 a 5 — todo lo que describe UN sistema (un pozo, una
-    bomba, su tubería, su equipo, su costo) — para un `proyecto`-como-objeto
-    (duck-typed: mismos nombres de atributo que `ProyectoDimensionamiento`
-    o `ProyectoZona`, ver el truco ya usado en `tasks.py::_generar_reporte`
-    con `SimpleNamespace` para el escenario alterno).
-
-    Extraída de `construir_pdf` para poder llamarse UNA VEZ POR PARCELA (el
-    caso de siempre, una sola zona) o UNA VEZ POR ZONA (parcela con varios
-    pozos: "de hecho podían ponerse n mecates con n bombas") — ver el loop
-    en `construir_pdf`. El contenido es EXACTAMENTE el que había siempre;
-    solo se movió a una función para poder repetirlo.
-    """
-    hist = []
-    # ── 1. La parcela ───────────────────────────────────────────────────
-    #
-    # `rotulo_zona` ("Zona 2 de 3") es lo que hace honesta esta tabla con
-    # varios pozos: el encabezado dice "Parcela" y la fila "Superficie" es
-    # la de la ZONA, no la de la parcela. Repetida N veces sin decir de cuál
-    # es, se lee como si la parcela midiera lo que mide un pozo.
-    hist.append(Paragraph(
-        "1. Parcela" + (f" — {rotulo_zona}" if rotulo_zona else ""),
-        est["seccion"]))
-    hist.append(_tabla([
-        ["Concepto", "Valor"],
-        ["Parcela", parcela.nombre if parcela else "Sin dato"],
-        [("Superficie de esta zona" if rotulo_zona else "Superficie"),
-         _num(proyecto.area_ha, 2, " ha")],
-        ["Método de demanda", proyecto.metodo_demanda or "Sin dato"],
-        ["Estado del proyecto", (proyecto.estado_proyecto or "").capitalize()],
-    ], [7, 9.5]))
-
-    # ── 2. Lo que se calculó ────────────────────────────────────────────
-    hist.append(Paragraph("2. Resultados del dimensionamiento", est["seccion"]))
-    hist.append(_tabla([
-        ["Parámetro", "Valor", "Qué significa"],
-        ["Déficit hídrico", _num(proyecto.deficit_m3_dia, 2, " m³/día"),
-         "Agua que hay que reponer con riego"],
-        ["Carga dinámica total (CDT)", _num(proyecto.cdt_m, 2, " m"),
-         "Altura efectiva contra la que trabaja la bomba"],
-        ["Potencia hidráulica", _num(proyecto.potencia_hidraulica_w, 1, " W"),
-         "Trabajo útil sobre el agua"],
-        ["Potencia fotovoltaica", _num(proyecto.potencia_fv_kwp, 3, " kWp"),
-         "Tamaño del arreglo solar"],
-        # Aquí decía "Número de paneles". Ese número dependía del módulo
-        # elegido, y ya no se elige ninguno: con paneles de 550 W hacen
-        # falta menos que con los de 250 W. La potencia de la fila de
-        # arriba es el dato firme; cuántas piezas son va en la tabla de
-        # cada panel (sección 4.3).
-        ["HSP promedio", _num(proyecto.hsp_promedio, 2, " h"),
-         "Horas de sol pico del municipio"],
-        # El calibre de cable se quitó de esta tabla.
-        #
-        # SIMDES no lo calcula —no hay nada en el motor que lo haga— así
-        # que la fila salía siempre en «Sin dato», y una fila que nunca
-        # tiene valor no informa: hace pensar que faltó un dato que en
-        # realidad nunca se prometió. Se dice abajo, donde corresponde:
-        # entre lo que hay que confirmar con el instalador.
-    ], [5, 4, 7.5]))
-
-    # ── Con qué supuestos, y qué daría el otro ──────────────────────────
-    #
-    # Un dimensionamiento no es un número: es un número BAJO UNOS
-    # SUPUESTOS. Enseñarlo sin decir cuáles deja al lector sin poder
-    # juzgarlo, y sin el contraste no hay forma de ver cuánto margen se
-    # está comprando — que es justo la decisión que este documento
-    # tendría que ayudar a tomar.
-    if getattr(proyecto, "escenario", None):
-        hist.append(Spacer(1, 8))
-        # Se va la columna "Paneles": cuántos son depende del módulo que se
-        # compre, así que comparar dos escenarios por su número de piezas
-        # comparaba dos cifras que no están definidas. La potencia sí lo
-        # está, y es lo que de verdad cambia entre supuestos.
-        filas_esc = [["Supuestos", "Potencia", "Costo estimado"]]
-        filas_esc.append([
-            _NOMBRE_ESCENARIO.get(proyecto.escenario, proyecto.escenario),
-            _num(proyecto.potencia_fv_kwp, 3, " kWp"),
-            _mxn(proyecto.costo_total_mxn),
-        ])
-        # Cada escenario EXTRA que se guardó junto a este (`{clave:
-        # resultado completo}` — ver calculos/models.py), uno por fila.
-        # No asume que sea uno solo: si el día de mañana se guardan tres
-        # escenarios para el mismo proyecto, los tres salen aquí.
-        extra = getattr(proyecto, "escenarios_calculados", None) or {}
-        for clave, datos in extra.items():
-            # El escenario de ESTE documento ya salió arriba, en negrita.
-            # Desde que también se guarda el 'neutro' completo (para que el
-            # anexo técnico pueda existir), este mapa incluye al propio, y
-            # sin esta guarda saldría dos veces.
-            if clave == getattr(proyecto, "escenario", None):
-                continue
-            ingenieria_x = (datos or {}).get("ingenieria") or {}
-            propuesta_x = (datos or {}).get("propuesta") or {}
-            filas_esc.append([
-                _NOMBRE_ESCENARIO.get(clave, clave),
-                _num(ingenieria_x.get("potencia_fv_kwp"), 3, " kWp"),
-                _mxn(propuesta_x.get("costo_total_mxn")),
-            ])
-        hist.append(_tabla(filas_esc, [7.5, 4.0, 5.0],
-                           {1: "RIGHT", 2: "RIGHT"},
-                           filas_fuertes=[1]))
-        nota_esc = ("El renglón en negrita es el de este documento. "
-                    + _EXPLICA_ESCENARIO.get(proyecto.escenario, ""))
-        # Los proyectos anteriores a que se guardara el escenario propio
-        # solo tienen el alterno, y de ahí salen los equipos y los metros
-        # de las tablas de arriba. Se enseñan —es eso o un documento vacío
-        # que echa la culpa al catálogo— pero el papel tiene que decir con
-        # qué supuestos se calcularon, o estaría atribuyendo al escenario
-        # de la portada unas cifras que no son suyas.
-        de_donde = _detalle_del_calculo(proyecto, proyecto.escenario)
-        guardados_ok = getattr(proyecto, "escenarios_calculados", None) or {}
-        if de_donde is not None and not isinstance(
-                guardados_ok.get(proyecto.escenario), dict):
-            usada = next((k for k, v in guardados_ok.items()
-                          if isinstance(v, dict)), None)
-            nota_esc += (
-                " Aviso: el equipo y los materiales de este documento se "
-                "calcularon con los supuestos "
-                f"{_NOMBRE_ESCENARIO.get(usada, usada)}, que son los únicos "
-                "que quedaron guardados de esta propuesta. Vuelve a "
-                "dimensionar para tenerlos con los de la portada.")
-        hist.append(Paragraph(nota_esc, est["nota"]))
-
-    # ── El pozo: de dónde sale la mitad de la CDT ───────────────────────
-    #
-    # Faltaba ENTERO, y era el hueco más grande del documento. La CDT
-    # decide qué bomba se compra, y la CDT depende de lo hondo que esté el
-    # agua — un número que casi nunca se mide: se interpola de los pozos
-    # de CONAGUA cercanos.
-    #
-    # Sin esto, el documento enseñaba «CDT 36.52 m» y nadie podía saber
-    # que 4.45 de esos son una ESTIMACIÓN. Si el pozo real tiene 25 m, la
-    # bomba propuesta no sirve y no había forma de darse cuenta.
-    if getattr(proyecto, "profundidad_pozo_m", None) is not None:
-        hist.append(Spacer(1, 10))
-        hist.append(Paragraph("2.1 El pozo", est["seccion"]))
-        origen = getattr(proyecto, "origen_profundidad", None)
-        hist.append(_tabla([
-            ["Dato", "Valor", "De dónde sale"],
-            ["Profundidad al agua",
-             _num(proyecto.profundidad_pozo_m, 2, " m"),
-             _ORIGEN_PROFUNDIDAD.get(origen, "Sin determinar")],
-        ], [5, 4, 7.5]))
-        hist.append(Spacer(1, 6))
-        if origen != "medido":
-            hist.append(Paragraph(
-                "<b>Mida su pozo antes de comprar.</b> La profundidad de "
-                "arriba es una estimación, y de ella depende la carga "
-                "contra la que trabaja la bomba. Si su pozo resulta bastante "
-                "más hondo, la bomba de esta propuesta se queda corta.",
-                est["nota"]))
-        hist.append(Spacer(1, 4))
-        hist.append(Paragraph(
-            "El tipo de bomba también depende de esto. Con el agua a pocos "
-            "metros, una bomba de superficie puede bastar y suele ser más "
-            "fácil de sacar para darle servicio; a partir de unos siete u "
-            "ocho metros ya no puede succionar y hace falta una sumergible. "
-            "La propuesta elige la más barata que cumple, sea del tipo que "
-            "sea.", est["nota"]))
-
-    # ── 3. Comportamiento a lo largo del año ────────────────────────────
-    if resultados:
-        hist.append(Paragraph("3. Comportamiento mensual", est["seccion"]))
-        hist.append(Paragraph(
-            "El sistema no trabaja igual todo el año. Estos son los doce meses "
-            "según la climatología del municipio: el déficit manda en secas y "
-            "la energía disponible manda en nublados.", est["cuerpo"]))
-        hist.append(Spacer(1, 8))
-
-        por_mes = {r.mes: r for r in resultados}
-        deficit = [float(por_mes[m].deficit_hidrico_m3)
-                   if m in por_mes and por_mes[m].deficit_hidrico_m3 is not None
-                   else None for m in range(1, 13)]
-        balance = [float(por_mes[m].balance_energetico)
-                   if m in por_mes and por_mes[m].balance_energetico is not None
-                   else None for m in range(1, 13)]
-
-        hist.append(_grafica_barras(deficit, MESES, 16 * cm, 4.4 * cm,
-                                    "Déficit hídrico mensual (m³)"))
-        hist.append(Spacer(1, 12))
-        hist.append(_grafica_barras(balance, MESES, 16 * cm, 4.4 * cm,
-                                    "Balance energético mensual (kWh)",
-                                    colors.HexColor("#B45309")))
-        hist.append(Spacer(1, 10))
-
-        filas = [["Mes", "ET0 (mm/d)", "Irradiancia", "Déficit (m³)",
-                  "E. requerida", "E. disponible", "Balance"]]
-        for m in range(1, 13):
-            r = por_mes.get(m)
-            filas.append([
-                MESES[m - 1],
-                _num(r.eto_mm_dia if r else None),
-                _num(r.irradiancia_kwh_m2 if r else None),
-                _num(r.deficit_hidrico_m3 if r else None),
-                _num(r.energia_requerida_kwh if r else None),
-                _num(r.energia_disponible_kwh if r else None),
-                _num(r.balance_energetico if r else None),
-            ])
-        hist.append(_tabla(filas, [1.6] + [2.5] * 6,
-                           {c: "RIGHT" for c in range(1, 7)}))
-
-    hist.append(PageBreak())
-
-    # ── 4. Equipo que cumple ────────────────────────────────────────────
-    hist.append(Paragraph("4. Qué necesita su sistema", est["seccion"]))
-    hist.append(Paragraph(
-        "El cálculo de arriba dice lo que el equipo tiene que ser capaz de "
-        "hacer. Con esos números en la mano, cualquiera puede comprobar si "
-        "un equipo sirve, aunque no aparezca en las listas de más abajo.",
-        est["cuerpo"]))
-    hist.append(Spacer(1, 6))
-
-    if requisitos:
-        # El TOPE junto al mínimo, y no sólo el mínimo. Un equipo muy
-        # sobrado trabaja lejos de su mejor rendimiento, gasta más energía
-        # por litro y le cuesta arrancar en las horas flojas del día; por
-        # eso las listas no lo incluyen. Sin publicar el tope, quien mire su
-        # bomba de 150 m no puede saber por qué no aparece.
-        holgura = requisitos.get("holgura_maxima")
-        hist.append(_tabla([
-            ["Qué", "Cuánto hace falta", "Hasta cuánto sirve"],
-            ["Altura que vence la bomba",
-             _num(requisitos.get("carga_min_m"), 1, " m"),
-             _num(requisitos.get("carga_max_m"), 1, " m")],
-            ["Agua que mueve la bomba",
-             _num(requisitos.get("caudal_min_m3h"), 2, " m³/h"),
-             _num(requisitos.get("caudal_max_m3h"), 2, " m³/h")],
-            ["Potencia de los paneles, sumada",
-             _num(requisitos.get("potencia_fv_kwp"), 3, " kWp"),
-             "Sin tope"],
-        ], [6.0, 4.6, 4.5], {1: "RIGHT", 2: "RIGHT"}))
-        hist.append(Spacer(1, 4))
-        hist.append(Paragraph(
-            f"La columna de la derecha es el tope. Un equipo que da mucho "
-            f"más de lo que hace falta no es mejor: trabaja fuera de su "
-            f"punto de mejor rendimiento, gasta más energía por cada litro "
-            f"que sube, y le cuesta arrancar cuando el sol está flojo. El "
-            f"tope está en {_num(holgura, 1, ' veces')} lo necesario.",
-            est["nota"]))
-        hist.append(Spacer(1, 10))
-
-    hist.append(Paragraph("4.1 Equipo del catálogo que cumple", est["seccion"]))
-    hist.append(Paragraph(
-        "<b>Esta no es una recomendación de compra.</b> Todo lo que aparece "
-        "aquí cumple con los requisitos de arriba, y aparece por eso y por "
-        "nada más. No hay uno señalado, ni el orden significa nada: van por "
-        "orden alfabético de marca. Cuál comprar lo decide usted, con su "
-        "técnico y con lo que consiga en su zona.",
-        est["cuerpo"]))
-    hist.append(Spacer(1, 8))
-
-    etiquetas = {
-        "bombas": ("Bombas", ["Marca", "Modelo", "Tipo", "Agua", "Altura", "Precio"],
-                   [2.6, 4.2, 2.4, 2.2, 2.2, 2.9], {5: "RIGHT"}),
-        "paneles": ("Paneles", ["Marca", "Modelo", "Potencia", "Celda", "Rendimiento", "Precio"],
-                    [2.6, 4.2, 2.4, 2.2, 2.2, 2.9], {5: "RIGHT"}),
-        # Voltaje de entrada y salida y no potencia/corriente: la potencia
-        # solo la traen 6 de los 11 controladores del catálogo y la
-        # corriente 4, así que esas dos columnas salían casi vacías. El
-        # voltaje lo tienen los 11 — y además es lo que de verdad define a
-        # un controlador solar: tiene que casar con el arreglo por un lado
-        # y con la bomba por el otro.
-        "controladores": ("Controladores",
-                          ["Marca", "Modelo", "Tipo", "Entrada", "Salida", "Precio"],
-                          [2.6, 4.2, 2.4, 2.2, 2.2, 2.9], {5: "RIGHT"}),
-        "conduccion": ("Tubería del pozo a la parcela",
-                       ["Marca", "Modelo", "Tramos", "Costo"],
-                       [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
-        "aspersores": ("Aspersores", ["Marca", "Modelo", "Piezas", "Costo"],
-                       [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
-        "goteo": ("Cinta de goteo", ["Marca", "Modelo", "Rollos", "Costo"],
-                  [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
-        "estructura": ("Estructura de montaje",
-                       ["Marca", "Modelo", "Tramos", "Costo"],
-                       [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
-    }
-    # Las siete categorías, no tres. El costo suma tubería, aspersores,
-    # cinta y riel, y hasta ahora sólo se podían ver bombas, paneles y
-    # controladores: el total incluía cuatro renglones que el documento no
-    # enseñaba por ninguna parte.
-    for n_, (clave, (titulo, cabecera, anchos, alineado)) in enumerate(
-            etiquetas.items(), start=2):
-        filas_datos = candidatos.get(clave) or []
-        bloque = [Paragraph(f"4.{n_} {titulo}", est["seccion"])]
-        if not filas_datos:
-            bloque.append(Paragraph(
-                "Nada del catálogo cumple con estos requisitos. Los números "
-                "de arriba siguen valiendo: llévelos a un proveedor de su "
-                "zona y pregunte por un equipo que los cubra.", est["nota"]))
+def _cap_memoria(cap, zonas, principal, con_rotulo) -> list:
+    h = [PageBreak(), cap.capitulo("Memoria de cálculo", "Memoria de cálculo")]
+    h.append(_p(
+        "El camino completo desde los datos de la parcela hasta los paneles, con "
+        f"supuestos {_NOMBRE_ESCENARIO[principal].lower()}s. Cada fórmula va con los "
+        "valores que de verdad entraron en ella: con una calculadora se llega al "
+        "mismo número o se encuentra dónde no se llega, y eso es un error que hay "
+        "que reportar."))
+    for i, z in enumerate(zonas):
+        if i:
+            h.append(PageBreak())
+        if con_rotulo:
+            h.append(cap.seccion(f"Zona {z['numero']}"))
+        detalle = z["resultados"].get(principal)
+        if detalle:
+            h.extend(_memoria_de_calculo(detalle, cap, secciones=not con_rotulo))
         else:
-            bloque.append(_tabla([cabecera] + filas_datos, anchos, alineado))
-        hist.append(KeepTogether(bloque))
+            h.append(_p("Esta zona no guardó el detalle de su cálculo.", "aviso"))
+    return h
 
-    # ── 4.9 Referencias ─────────────────────────────────────────────────
-    #
-    # Antes esta tabla se llamaba "Dónde comprarlo" y listaba las tiendas
-    # del equipo elegido. Cambia lo que ES: no es una guía de compra —una
-    # dependencia pública no puede mandar a nadie a una tienda concreta—
-    # sino la FUENTE del dato. De aquí salió cada precio, este día. Es lo
-    # que permite comprobar el cálculo en vez de creérselo.
-    hist.extend(_seccion_referencias(referencias, est))
 
-    # ── 5. Costo ────────────────────────────────────────────────────────
-    hist.append(Paragraph("5. Cuánto puede costar", est["seccion"]))
-
-    # ── Por qué un rango y no una cifra ─────────────────────────────────
-    #
-    # Antes había un equipo elegido y su precio ERA el presupuesto. Sin
-    # equipo elegido no hay un precio: hay tantos como productos cumplan.
-    # La cifra que se enseña es la del punto medio, y el rango dice cuánto
-    # se mueve según qué se compre.
-    #
-    # El texto explica la mediana sin nombrarla. El agricultor no necesita
-    # el término; necesita entender por qué el número no es un promedio, y
-    # eso se entiende con el ejemplo.
-    if costo_estimado:
-        hist.append(Paragraph(
-            "No hay un precio: hay tantos como equipos sirvan. Lo que sigue "
-            "es el <b>precio de en medio</b> de cada parte, es decir, la "
-            "mitad de los equipos que cumplen cuesta menos y la otra mitad "
-            "cuesta más.", est["cuerpo"]))
-        hist.append(Paragraph(
-            "No se usa el promedio a propósito. En el catálogo hay bombas de "
-            "gama alta que cuestan seis veces lo que la bomba corriente, y "
-            "el promedio se va detrás de ellas: daría un presupuesto casi "
-            "del doble de lo que de verdad hace falta gastar. El precio de "
-            "en medio no se mueve por más caro que sea el equipo más caro.",
-            est["cuerpo"]))
-        hist.append(Spacer(1, 8))
-
-        filas_costo = [["Parte", "Equipos que cumplen", "Precio de en medio"]]
-        for c in costo_estimado.get("categorias") or []:
-            if c.get("n"):
-                cuantos = ("Sólo uno" if c.get("unico")
-                           else f"{c['n']}, de {_mxn(c['minimo_mxn'])} "
-                                f"a {_mxn(c['maximo_mxn'])}")
-                monto = _mxn(c.get("mediana_mxn"))
-            elif c.get("no_aplica"):
-                # No es un hueco: esta parcela no riega así. Decir "ninguno
-                # en el catálogo" mandaría a buscar fuera un equipo que no
-                # hace falta comprar.
-                cuantos = "No riega así en esta parcela"
-                monto = "No aplica"
-            else:
-                cuantos = "Ninguno en el catálogo"
-                monto = "Sin dato"
-            filas_costo.append([c.get("etiqueta") or "", cuantos, monto])
-        filas_costo.append(["Total estimado", "",
-                            _mxn(costo_estimado.get("total_mxn"))])
-        hist.append(_tabla(filas_costo, [4.4, 7.0, 3.8], {2: "RIGHT"},
-                           filas_fuertes=[len(filas_costo) - 1]))
-        hist.append(Spacer(1, 6))
-
-        # ── El mismo total, a precio normal ─────────────────────────
-        #
-        # La tabla de arriba usa, de cada equipo, el precio de su tienda
-        # MÁS BARATA. Eso es un piso, no lo que suele costar, y presentado
-        # solo se lee como lo segundo: el documento prometía menos de lo
-        # que va a pagar quien no se recorra todas las tiendas.
-        #
-        # Solo si difiere. Cuando ningún equipo tiene más de una tienda con
-        # precio, los dos números son el mismo y repetirlo confunde.
-        total_barato = costo_estimado.get("total_mxn")
-        total_tipico = (costo_tipico or {}).get("total_mxn")
-        if (total_tipico is not None and total_barato is not None
-                and round(float(total_tipico)) != round(float(total_barato))):
-            hist.append(Paragraph(
-                f"Esa cifra supone comprar en la tienda más barata de cada "
-                f"equipo. A precio normal el total sería "
-                f"<b>{_mxn(total_tipico)}</b>. La diferencia no es un error "
-                f"de la cuenta: es lo que se ahorra buscando, y depende de "
-                f"cuánto tiempo tenga usted para hacerlo.",
-                est["cuerpo"]))
-            hist.append(Spacer(1, 6))
-
-        bajo = costo_estimado.get("rango_bajo_mxn")
-        alto = costo_estimado.get("rango_alto_mxn")
-        if bajo is not None and alto is not None:
-            hist.append(Paragraph(
-                f"Contando que en unas partes se compre más barato y en "
-                f"otras más caro, lo razonable es esperar entre "
-                f"<b>{_mxn(bajo)}</b> y <b>{_mxn(alto)}</b>.",
-                est["cuerpo"]))
-
-        faltan = costo_estimado.get("categorias_sin_datos") or []
-        if faltan:
-            # Un total al que le falta una parte no es el costo del sistema.
-            # Callarlo sería enseñar una cifra que se queda corta sin decir
-            # en cuánto.
-            hist.append(Paragraph(
-                "Ojo: en el catálogo no hay nada que cumpla para "
-                + ", ".join(str(f).lower() for f in faltan)
-                + ". Ese gasto existe y no está sumado arriba, así que el "
-                  "total se queda corto.", est["nota"]))
-
-        # ── Las DOS lecturas, cuando no se marcó el pozo ────────────────
-        #
-        # Sin pozo marcado, los metros de tubería salen de un respaldo fijo
-        # de 24 m que no es el terreno de nadie. Ese número entra en la
-        # pérdida de carga y por tanto ELIGE LA BOMBA — y la bomba y lo que
-        # cuelga de ella son la parte más cara del sistema.
-        #
-        # Se imprimen las dos y no una: la de arriba, completa, sirve para
-        # hacerse una idea del gasto total; esta dice cuánto de ese gasto
-        # descansa en un supuesto. Enseñar solo la primera haría pasar por
-        # medido algo que no lo es; enseñar solo la segunda dejaría la
-        # propuesta coja. Ver `sin_bomba` en calculos/selector.py.
-        sin_bomba = (costo_estimado or {}).get("_sin_bomba")
-        if sin_bomba and sin_bomba.get("costo_total_mxn") is not None:
-            total_con = costo_estimado.get("total_mxn") or 0
-            total_sin = sin_bomba["costo_total_mxn"]
-            hist.append(Paragraph("Qué parte de este costo depende del pozo",
-                                  est["subtitulo"]))
-            hist.append(Paragraph(sin_bomba.get("porque", ""), est["cuerpo"]))
-            hist.append(_tabla([
-                ["Lectura", "Costo estimado"],
-                ["Con una distancia estándar de tubería (24 m), con bomba",
-                 _mxn(total_con)],
-                ["Sin bomba: solo lo que no depende del pozo",
-                 _mxn(total_sin)],
-                ["Diferencia: lo que descansa en ese supuesto",
-                 _mxn(total_con - total_sin)],
-            ], [11, 5.5], {1: "RIGHT"}))
-            hist.append(Paragraph(
-                "Al marcar el pozo en el mapa, la distancia se mide sobre el "
-                "terreno y la bomba se elige con ese dato en vez de con el "
-                "supuesto.", est["nota"]))
+def _cap_precios(cap, zonas, escenarios) -> list:
+    h = [PageBreak(), cap.capitulo("Precios y avisos")]
+    referencias = _referencias(zonas, escenarios)
+    h.append(cap.seccion("De dónde salieron los precios"))
+    if referencias:
+        h.append(_p(
+            "Cada precio de este documento viene de una tienda, en la fecha que dice "
+            "la tabla, y es el que había cuando se hizo el cálculo. No hay acuerdo con "
+            "ninguna ni se gana nada porque usted compre ahí: se listan para que pueda "
+            "comprobar de dónde sale cada número y sepa que el equipo existe y se "
+            "consigue."))
+        h.append(_tabla([["Pieza", "Equipo", "Precio", "Consultado", "Dónde"]] + referencias,
+                        [1.9, 4.0, 2.0, 1.9, 6.4], {2: "RIGHT"}))
+        h.append(Spacer(1, 4))
+        h.append(_p("Donde dice Sin dato, esa tienda no publica el precio en línea y hay "
+                    "que preguntarlo. Los precios y las existencias cambian: confírmelos "
+                    "antes de ir.", "nota"))
     else:
-        hist.append(_tabla([
-            ["Concepto", "Monto"],
-            ["Costo total estimado del sistema", _mxn(proyecto.costo_total_mxn)],
-        ], [11, 5.5], {1: "RIGHT"}))
+        h.append(_p("Ningún equipo listado trae tiendas registradas.", "nota"))
 
-    # ── De qué se compone cada partida ──────────────────────────────────
-    #
-    # El desglose decía "Emisores de riego $4,720" sin decir CUÁNTOS
-    # aspersores ni a qué distancia, y "Estructura $2,800" sin decir cuánto
-    # riel. Un monto sin la cantidad que lo produce no se puede comprobar
-    # ni comprar: al llegar a la tienda hace falta saber que son 5
-    # aspersores y 1,067 m de cinta.
-    mat = getattr(proyecto, "materiales", None) or {}
-    if mat:
-        filas_mat = [["Material", "Cuánto", "Cómo se calculó"]]
-
-        # Ya no dice "N paneles": ese número depende de cuál se compre.
-        # Con módulos de 550 W hacen falta menos que con los de 250 W, así
-        # que lo que se fija es la potencia y las piezas van en la tabla de
-        # cada panel (sección 4.3).
-        if proyecto.potencia_fv_kwp:
-            filas_mat.append([
-                "Paneles solares",
-                _num(proyecto.potencia_fv_kwp, 3, " kWp"),
-                "Los que hagan falta para juntar esa potencia. Cuántos son "
-                "depende del modelo: mire la columna de piezas en la "
-                "sección 4.3",
-            ])
-
-        estr = mat.get("estructura") or {}
-        if estr.get("metros"):
-            filas_mat.append([
-                "Riel de montaje",
-                _num(estr["metros"], 1, " m"),
-                "Dos rieles por fila a lo ancho de cada panel. Varía algo "
-                "según el modelo que se monte",
-            ])
-
-        cond = mat.get("conduccion") or {}
-        if cond.get("metros"):
-            # De dónde salió la distancia, con las mismas palabras que ya
-            # usa la app (el chip de MecateDetalleModal.jsx dice "Toca para
-            # marcarlo" / "Mover el equipo"): "marcado" es el pozo puesto en
-            # el mapa, "medido" es la que se tecleó a mano. La distancia es
-            # OPCIONAL (`guardar_proyecto` ya no lo exige): sin ninguno de
-            # los dos, "respaldo" es el valor de referencia — el aviso en
-            # grande de más abajo es lo que de verdad avisa de esto; aquí
-            # solo se nombra sin alarmar dos veces la misma fila.
-            origen_cond = {
-                "marcado": "medida desde donde se marcó el pozo en el mapa",
-                "medido": "medida a mano",
-                "respaldo": "de referencia, sin confirmar",
-            }.get(cond.get("origen"), "medida")
-            filas_mat.append([
-                "Tubería de conducción",
-                _num(cond["metros"], 1, " m"),
-                f"Del pozo a la parcela ({origen_cond}), diámetro "
-                f"{_num(cond.get('diametro_mm'), 1, ' mm')} para que el agua "
-                f"no vaya demasiado rápido",
-            ])
-
-        for r_ in mat.get("riego") or []:
-            if r_.get("piezas"):
-                filas_mat.append([
-                    f"Aspersores",
-                    f"{r_['piezas']} piezas",
-                    # Un decimal en el rango, no dos: dar centímetros en una
-                    # cifra que justamente se está declarando aproximada
-                    # sería volver a aparentar precisión.
-                    (f"Uno cada {_num(r_.get('marco_m'), 1, ' m')} en cuadro "
-                     f"aproximadamente, de "
-                     f"{_num(r_.get('marco_min_m'), 1, ' m')} a "
-                     f"{_num(r_.get('marco_max_m'), 1, ' m')} según el "
-                     f"aspersor que se monte. Se encima a propósito, para "
-                     f"que no queden secos"
-                     if r_.get("marco_min_m") and r_.get("marco_max_m") else
-                     f"Uno cada {_num(r_.get('marco_m'), 2, ' m')} en cuadro, "
-                     f"para que los círculos se encimen y no queden secos"),
-                ])
-            if r_.get("metros"):
-                filas_mat.append([
-                    "Cinta de goteo",
-                    _num(r_["metros"], 0, " m"),
-                    f"Una línea cada {_num(r_.get('separacion_m'), 2, ' m')} "
-                    f"sobre lo sembrado",
-                ])
-
-        if mat.get("sectores"):
-            filas_mat.append([
-                "Sectores de riego",
-                f"{mat['sectores']} turnos",
-                "La bomba no da para abrir todo a la vez, así que se riega "
-                "por partes",
-            ])
-
-        if len(filas_mat) > 1:
-            hist.append(Spacer(1, 10))
-            hist.append(KeepTogether([
-                Paragraph("5.1 De qué se compone", est["seccion"]),
-                # Antes del desglose: la tabla habla de aspersores y de cinta
-                # como si se supiera qué hace cada uno, y de esa diferencia
-                # sale cuánta agua hay que mover. Verlo primero es lo que hace
-                # que los números de abajo signifiquen algo.
-                #
-                # Solo en la PRIMERA zona: este dibujo es genérico (aspersión
-                # frente a goteo, sin un solo dato de la parcela), así que
-                # repetirlo idéntico bajo cada pozo es material didáctico
-                # duplicado que además hace pensar que dice algo de ESA zona.
-                *([] if rotulo_zona and not primera_zona
-                  else [_diagrama_riego(ANCHO_UTIL)]),
-                Spacer(1, 8),
-                # El dibujo ANTES de la tabla: enseña cómo encajan las
-                # piezas, y con eso la tabla de cantidades ya se lee sabiendo
-                # de qué habla. Al revés hay que leer los números a ciegas y
-                # después buscarles sitio.
-                _diagrama_sistema(proyecto, mat, ANCHO_UTIL),
-                Spacer(1, 6),
-                _tabla(filas_mat, [3.6, 2.6, 8.9]),
-                *([Paragraph(
-                    "<b>La distancia de la tubería de conducción no se "
-                    "confirmó</b> (nadie marcó el pozo en el mapa ni la "
-                    "midió a mano): se usó un valor de referencia para que "
-                    "el cálculo no se quedara corto de presión, pero es "
-                    "representativo, no la medida real. Verifíquela en "
-                    "campo antes de comprar la bomba.", est["aviso"],
-                )] if (mat.get("conduccion") or {}).get("representativo") else []),
-            ]))
-
-    hist.append(Spacer(1, 6))
-    # En singular, y ese singular importa: con varios pozos este párrafo se
-    # repetía tal cual bajo cada zona ("bomba, paneles, controlador…") y se
-    # leía como si fuera el costo del proyecto entero cada vez.
-    hist.append(Paragraph(
-        ("<b>Sí incluye</b> todos los materiales de arriba"
-         + (f" —los de esta zona, no los de toda la parcela—: su bomba, sus "
-            "paneles, su controlador, su tubería, sus emisores de riego y el "
-            "riel que sostiene sus paneles." if rotulo_zona else
-            ": bomba, paneles, controlador, tubería, emisores de riego y el "
-            "riel que sostiene los paneles.")
-         + " <b>No incluye</b> la mano de obra, perforar o limpiar el "
-           "pozo, el cableado eléctrico, el cercado ni el flete. Los precios "
-           "de tienda cambian: confírmelos antes de comprar."), est["nota"]))
-    return hist
+    h.append(cap.seccion("Antes de comprar, lea esto"))
+    h.append(_p("<b>Este documento no le dice qué comprar.</b> Le dice qué tiene que ser "
+                "capaz de hacer su sistema y qué equipos del catálogo cumplen con eso. No "
+                "hay ninguno recomendado ni preferido, y no hay acuerdo con ningún "
+                "fabricante ni tienda."))
+    h.append(_p("<b>Los datos de los equipos los publican sus fabricantes y "
+                "vendedores.</b> Se recogen de forma automática y no se verifican uno por "
+                "uno, así que puede haber errores en una ficha o un precio que ya cambió. "
+                "Antes de comprar, confirme con el proveedor que el equipo hace lo que "
+                "dice la tabla."))
+    h.append(_p("<b>Instalar hay que instalarlo bien.</b> La instalación eléctrica la "
+                "pide la norma NOM-001-SEDE hecha y firmada por un profesional con cédula. "
+                "Búsquelo antes de montar nada."))
+    h.append(_p("Si encuentra un dato equivocado, repórtelo: se corrige en el catálogo y "
+                "deja de salir mal para todos.", "nota"))
+    return h
 
 
+# ── El documento ────────────────────────────────────────────────────────
 
-def construir_pdf(proyecto, resultados, candidatos: dict,
-                  requisitos: dict | None = None,
-                  costo_estimado: dict | None = None,
-                  costo_tipico: dict | None = None,
-                  referencias: list | None = None,
-                  tipo: str = "propuesta",
-                  zonas: list | None = None,
+def construir_pdf(proyecto, zonas: list, tipo: str = "propuesta",
                   zona_numero: int | None = None,
-                  zonas_totales: int | None = None,
-                  sin_desglose_de_zonas: bool = False,
-                  escenarios: list | None = None) -> bytes:
+                  zonas_totales: int | None = None) -> bytes:
     """Arma el documento en memoria y devuelve los bytes.
 
-    `zonas` — parcela con varios pozos ("zonas de riego"): una lista de
-    `{"numero", "proyecto", "resultados", "candidatos", "requisitos",
-    "costo_estimado", "costo_tipico"}`, un elemento por zona (la 1
-    incluida), en vez de las secciones 1-5 de siempre para toda la
-    parcela. `None` (por omisión) es EXACTAMENTE el documento de antes,
-    byte a byte — ver `_secciones_del_sistema`.
+    `zonas` con la forma de `por_zona.calculo_de_proyecto(...)["zonas"]`
+    (solo las que tienen resultados): `[{"numero", "area_ha", "sin_pozo",
+    "mecates_sin_tuberia", "resultados": {"neutro": res, "estudio": res}}]`.
+    Todo lo demás (equipo, costos, lista de compra, horario, memoria) se lee
+    de ahí.
 
-    `zona_numero`/`zonas_totales` son para el documento SEPARADO de una
-    sola zona (`zonas=None`, un sistema, el formato clásico): sirven para
-    ROTULARLO. Sin ellos, el PDF de la zona 2 no decía "Zona 2" en ninguna
-    página —solo el nombre del archivo y el título de la lista—, así que
-    impreso y sobre una mesa junto al de la zona 1 era indistinguible.
+    `zona_numero`/`zonas_totales`: el documento SEPARADO de una zona de una
+    parcela con varios pozos. Se rotula como tal en la portada y en el
+    primer capítulo, para que impreso junto al de otra zona no se confundan.
 
-    `escenarios` — un documento con LOS DOS juegos de supuestos dentro:
-    una lista de `{"clave", "proyecto", "resultados", "candidatos",
-    "requisitos", "costo_estimado", "costo_tipico", "zonas"}`, una entrada
-    por escenario, y cada una sale como su propia parte. `None` o con una
-    sola entrada es el documento de siempre, byte a byte. Elegir escenario
-    dejó de ser una pregunta del flujo: antes salía un archivo por
-    escenario y había que pedir cada uno.
+    `tipo='tecnico'` añade la memoria de cálculo de cada zona. El agricultor
+    no necesita Darcy-Weisbach para decidir una compra; quien revisa, sí.
 
-    `sin_desglose_de_zonas` — la parcela TIENE varios pozos pero este
-    documento no los desglosa (solo el escenario prudente se persiste por
-    zona). Lo dice en la portada: presentar sumas como si fueran un solo
-    sistema, en silencio, es un documento que engaña sin querer.
-
-    Con `tipo='tecnico'` se añade un anexo con las fórmulas aplicadas y
-    sus valores sustituidos. El de siempre (`'propuesta'`) NO cambia: el
-    agricultor no necesita ver Darcy-Weisbach para decidir una compra.
-
-    En memoria y no a disco directamente para poder calcular el hash del
-    contenido ANTES de escribirlo: así el archivo y la fila de la base
-    nunca discrepan (si el hash se calculara releyendo el archivo, un fallo
-    entre escribir y leer dejaría una fila apuntando a algo distinto).
+    En memoria y no a disco para calcular el hash del contenido antes de
+    escribirlo: así el archivo y la fila de la base nunca discrepan.
     """
-    est = _estilos()
-    # En qué zona va el documento ahora mismo, para el pie. Lo mueven las
-    # `_MarcaZona` que se intercalan entre las secciones; `None` mientras
-    # no se ha entrado en ninguna (portada y tabla comparativa).
-    _zona_en_curso = {"actual": None}
+    if not zonas:
+        raise ValueError("No hay ninguna zona calculada que documentar.")
+    from app.calculos.por_zona import resumen_de_resultado
+
+    zonas_totales = zonas_totales or len(zonas)
+    con_rotulo = zonas_totales > 1
+    escenarios = [k for k in ("neutro", "estudio")
+                  if any(k in z["resultados"] for z in zonas)]
+    escenarios += sorted({k for z in zonas for k in z["resultados"]} - set(escenarios))
+    principal = escenarios[0]
+    otro = escenarios[1] if len(escenarios) > 1 else None
+    _NOMBRE_ESCENARIO.setdefault(principal, principal)
+    resumenes = [{"numero": z["numero"], "area_ha": z.get("area_ha"),
+                  "escenarios": {k: resumen_de_resultado(v) for k, v in z["resultados"].items()}}
+                 for z in zonas]
+
+    nombre = proyecto.nombre_proyecto or f"Proyecto {proyecto.id}"
+    hoy = datetime.now(timezone.utc).astimezone().strftime("%d/%m/%Y")
+    calculado = getattr(proyecto, "updated_at", None) or getattr(proyecto, "created_at", None)
     buffer = io.BytesIO()
-    doc = SimpleDocTemplate(
-        buffer, pagesize=letter,
-        leftMargin=MARGEN, rightMargin=MARGEN,
-        topMargin=1.8 * cm, bottomMargin=1.8 * cm,
-        # Con la zona en los metadatos: es el nombre que ve el visor de PDF
-        # en su barra de título y el que propone al imprimir. Con dos
-        # documentos abiertos, es lo único que los distingue en las
-        # pestañas.
-        title=("Propuesta de dimensionamiento"
+    doc = _Documento(
+        buffer, f"Proyecto {proyecto.id}",
+        # Con la zona en los metadatos: es lo que ve el visor en su pestaña.
+        title=(f"Propuesta de riego solar"
                + (f", zona {zona_numero}" if zona_numero is not None else "")
-               + f": {proyecto.nombre_proyecto or proyecto.id}"),
-        author="SIMDES",
-    )
-    hist = []
+               + f": {nombre}"),
+        author="SIMDES")
 
-    parcela = proyecto.parcela
-    # Membrete con el logo. Va en una tabla de una fila y no como imagen suelta
-    # para que el logo y el título compartan línea base y el bloque se mueva
-    # como una pieza si algún día cambia el margen.
-    # ── La marca SIMDES, junto a la del CICY ────────────────────────────
-    #
-    # Faltaba: el documento llevaba el logo institucional y ninguna marca
-    # propia, así que no se veía de dónde salía. Va TIPOGRÁFICA y no como
-    # imagen porque así es la marca en la aplicación (ver
-    # components/MarcaSimdes.jsx): "SIM" en tinta y "DES" en el azul de la
-    # aplicación, el mismo `--ion-color-primary` que ya está aquí arriba
-    # como `AZUL`. Una sola definición del color en vez de un PNG que se
-    # quedaría desactualizado si la paleta cambia.
-    #
-    # A tamaño grande, a la altura del logo del CICY: es la marca del
-    # documento, no un pie de página.
-    # La HOJA de la marca, el mismo glifo que el favicon y "Acerca de"
-    # (Ionicons `leaf-outline`, viewBox 0 0 512 512). Se dibuja con el
-    # trazo original en vez de incrustar un PNG: así no hay un archivo más
-    # que mantener y escala sin pixelarse a cualquier tamaño.
-    class _Hoja(Flowable):
-        """La hojita de SIMDES, dibujada a escala."""
-
-        def __init__(self, lado):
-            super().__init__()
-            self.width = self.height = lado
-
-        def draw(self):
-            c = self.canv
-            c.saveState()
-            # El path viene en un lienzo de 512 con el eje Y hacia abajo;
-            # ReportLab lo tiene hacia arriba. Se escala y se voltea.
-            k = self.height / 512.0
-            c.translate(0, self.height)
-            c.scale(k, -k)
-            c.setStrokeColor(MILPA)
-            c.setLineWidth(34)
-            c.setLineCap(1)
-            c.setLineJoin(1)
-            pt = c.beginPath()
-            pt.moveTo(321.89, 171.42)
-            pt.curveTo(233, 114, 141, 155.22, 56, 65.22)
-            pt.curveTo(36.2, 44.22, 47.7, 300.72, 154.1, 397.92)
-            pt.curveTo(231.89, 468.92, 352, 461, 392.5, 392)
-            pt.curveTo(433, 323, 410.78, 228.83, 321.89, 171.42)
-            c.drawPath(pt)
-            pt2 = c.beginPath()
-            pt2.moveTo(173, 253)
-            pt2.curveTo(259, 334, 348, 382, 465, 400)
-            c.drawPath(pt2)
-            c.restoreState()
-
-    hoja = _Hoja(1.2 * cm)
-    marca_simdes = Paragraph(
-        f'<font size="22" color="#{TINTA.hexval()[2:]}"><b>SIM</b></font>'
-        f'<font size="22" color="#{AZUL.hexval()[2:]}"><b>DES</b></font>',
-        est["titulo"])
-    titulo_doc = Paragraph("Propuesta de sistema de riego solar", est["titulo"])
-    if LOGO.exists():
-        marca = Image(str(LOGO), width=2.2 * cm, height=2.2 * cm, kind="proportional")
-        hist.append(Table(
-            [[marca, hoja, marca_simdes, titulo_doc]],
-            colWidths=[2.2 * cm, 1.3 * cm, 3.6 * cm, ANCHO_UTIL - 7.1 * cm],
-            style=TableStyle([
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (0, 0), 0),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-                ("TOPPADDING", (0, 0), (-1, -1), 0),
-            ]),
-        ))
-    else:
-        hist.append(Table(
-            [[hoja, marca_simdes, titulo_doc]],
-            colWidths=[1.3 * cm, 3.6 * cm, ANCHO_UTIL - 4.9 * cm],
-            style=TableStyle([
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (0, 0), 0),
-            ]),
-        ))
-    # ── DE QUÉ ESCENARIO ES ESTE DOCUMENTO ──────────────────────────────
-    #
-    # Se puede pedir el documento del escenario prudente y el del optimista
-    # a la vez, y salen dos PDF que se parecen mucho: mismo nombre de
-    # parcela, mismo formato, cifras distintas. Sin decirlo en la PRIMERA
-    # línea, la única forma de distinguirlos era llegar a la sección de
-    # supuestos, y en la lista de documentos ni eso — se veían como "v1" y
-    # "v2". Reportado tal cual: "no sale en el doc cuál es cuál".
-    #
-    # Va en el subtítulo, junto al nombre y la fecha, porque es lo primero
-    # que hay que saber para no comparar peras con manzanas: un sistema
-    # dimensionado con supuestos optimistas al lado de uno prudente NO es
-    # el mismo sistema más barato, es otra apuesta.
-    escenario = _NOMBRE_ESCENARIO.get(proyecto.escenario, proyecto.escenario)
-    hist.append(Paragraph(
-        f"{proyecto.nombre_proyecto or 'Proyecto ' + str(proyecto.id)}, "
-        f"generada el {datetime.now(timezone.utc).astimezone().strftime('%d/%m/%Y')}"
-        # La ZONA, en la portada y en negrita, cuando este documento es de
-        # una sola. Es lo primero que hay que saber: sin esto, el PDF
-        # separado de la zona 2 no decía "Zona 2" en ninguna página y era
-        # indistinguible del de la zona 1 salvo comparando cifras.
-        + (f" · <b>Zona {zona_numero}"
-           + (f" de {zonas_totales}" if zonas_totales else "")
-           + "</b>" if zona_numero is not None else "")
-        + (f" · Supuestos: <b>{escenario}</b>" if escenario else ""),
-        est["subtitulo"]))
-    if sin_desglose_de_zonas:
-        hist.append(Paragraph(
-            "Esta parcela tiene VARIOS POZOS, y este documento no los "
-            "separa: las cifras de aquí son del conjunto —la demanda y el "
-            "costo son la suma de todas las zonas, y la carga es la mayor "
-            "de ellas—, así que no corresponden a ninguna bomba concreta "
-            "que se pueda comprar. Para ver el equipo de cada pozo, genere "
-            "la propuesta con los supuestos prudentes: ese documento sí "
-            "trae una sección por zona.", est["aviso"]))
+    cap = _Capitulos()
+    h = [
+        Spacer(1, 150),
+        _p("Propuesta de riego solar", "portada_titulo"),
+        _p("Qué necesita su parcela, qué equipo lo cubre, cuánto cuesta y cuándo regar"
+           + (", con la memoria de cálculo" if tipo == "tecnico" else ""), "portada_sub"),
+        _p(f"<b>{escape(proyecto.parcela.nombre if proyecto.parcela else nombre)}</b>",
+           "portada_dato"),
+    ]
+    if not proyecto.parcela or nombre != proyecto.parcela.nombre:
+        h.append(_p(escape(nombre), "portada_dato"))
     if zona_numero is not None:
-        hist.append(Paragraph(
-            f"Este documento es SOLO del pozo de la Zona {zona_numero}. La "
-            "parcela tiene más de uno, y cada uno lleva su propia bomba, sus "
-            "paneles y su tubería: las cifras de aquí no son las del "
-            "proyecto completo. Para verlo entero, el documento combinado "
-            "trae todas las zonas y el total.", est["aviso"]))
+        h.append(_p(f"<b>Zona {zona_numero} de {zonas_totales}</b>", "portada_dato"))
+    h += [
+        _p("Supuestos " + " y ".join(_NOMBRE_ESCENARIO.get(k, k).lower() for k in escenarios),
+           "portada_dato"),
+        Spacer(1, 18),
+        _p(f"Generado el {hoy}"
+           + (f". Cálculo y precios del {calculado.astimezone().strftime('%d/%m/%Y')}"
+              if calculado else ""), "nota"),
+        NextPageTemplate("interior"),
+        PageBreak(),
+    ]
+    h.append(cap.capitulo("Contenido", "Contenido", numerado=False))
+    h.append(_Indice())
 
-    # ── Qué es esto, antes de leerlo ────────────────────────────────────
-    #
-    # Estaba al FINAL, como sección 6. Y ahí llegaba tarde por dos motivos:
-    #
-    #   · Quien lee ya se formó su idea de qué tiene entre manos. Decirle
-    #     entonces que esto no incluye instalación ni seguimiento es
-    #     corregir una expectativa que se pudo evitar.
-    #   · Y ocupaba una página entera para cuatro líneas, porque nunca
-    #     cabía en la anterior.
-    #
-    # Al principio hace de encabezado: qué es, qué no es, y de dónde salen
-    # los números. Eso es lo que hay que saber ANTES.
-    hist.append(Paragraph(
-        "SIMDES dimensiona y propone; no vende, no instala y no da "
-        "seguimiento en operación. Este documento sirve para que usted arme "
-        "su propio sistema o lo lleve a un instalador. <b>No calcula el "
-        "cableado</b> (calibre ni protecciones): eso lo define el instalador "
-        "con la distancia real entre el arreglo y la bomba. Los cálculos usan "
-        "datos climatológicos promedio del municipio (NASA POWER): un año "
-        "seco o uno muy lluvioso se apartarán de estos números.",
-        est["nota"]))
-    hist.append(Spacer(1, 10))
-
-    # ── 1-5: una vez por PARCELA, o una vez por cada ZONA ───────────────
-    #
-    # Con una sola zona (el caso de siempre) es exactamente lo de antes:
-    # una llamada, mismo resultado byte a byte. Con varias, cada pozo se
-    # documenta por separado —su propia superficie, su propia tubería, su
-    # propio equipo— detrás de una tabla comparativa que resume las N
-    # zonas antes de entrar en el detalle de cada una. "de hecho deberíamos
-    # haber una opción de no generar docs separados si no todo en un solo"
-    # — este es ese documento único; `escribir`/`_generar_reporte`
-    # deciden aparte si además se separa uno por zona.
-    # ── UN documento, LOS DOS escenarios ────────────────────────────────
-    #
-    # Elegir entre "prudente" y "optimista" dejó de ser una pregunta del
-    # flujo: el cálculo guarda los dos y el documento los trae los dos, cada
-    # uno como su propia parte. Antes se generaba un archivo por escenario y
-    # había que pedir cada uno; el resultado eran dos PDF casi idénticos que
-    # solo se distinguían comparando cifras.
-    #
-    # Con `escenarios` de un solo elemento —o sin él— esto es EXACTAMENTE el
-    # documento de antes, byte a byte: una parte, sin encabezado de parte.
-    _partes = list(escenarios) if (escenarios and len(escenarios) > 1) else [None]
-    for _i_esc, _esc in enumerate(_partes):
-        if _esc is None:
-            _pr, _res, _cand = proyecto, resultados, candidatos
-            _req, _ce, _ct, _zn = requisitos, costo_estimado, costo_tipico, zonas
-        else:
-            _pr = _esc["proyecto"]
-            _res = _esc.get("resultados") or []
-            _cand = _esc.get("candidatos") or {}
-            _req = _esc.get("requisitos")
-            _ce = _esc.get("costo_estimado")
-            _ct = _esc.get("costo_tipico")
-            # El desglose por pozo solo se persiste de un escenario, así que
-            # va con el que lo tenga y no se inventa para el otro.
-            _zn = _esc.get("zonas")
-            _nombre = _NOMBRE_ESCENARIO.get(_esc["clave"], _esc["clave"])
-            if _i_esc > 0:
-                hist.append(PageBreak())
-            hist.append(Paragraph(
-                f"Parte {_i_esc + 1} de {len(_partes)}: supuestos {_nombre}",
-                est["titulo"]))
-            hist.append(Paragraph(
-                _EXPLICA_ESCENARIO.get(_esc["clave"], ""), est["cuerpo"]))
-            hist.append(Spacer(1, 8))
-
-        if not _zn:
-            hist.extend(_secciones_del_sistema(
-                _pr, parcela, _res, _cand, _req,
-                _ce, _ct, est, referencias=referencias))
-        else:
-            # Cuántos pozos tiene la PARCELA, no cuántos se pudieron calcular:
-            # una zona sin mecates sembrados no produce fila y el documento
-            # declaraba menos pozos de los que hay en el terreno.
-            pozos_reales = len(getattr(parcela, "zonas_extra", []) or []) + 1
-            sin_calcular = pozos_reales - len(_zn)
-            hist.append(Paragraph(
-                f"Esta parcela tiene {pozos_reales} pozos, cada uno con su propia "
-                "bomba y su propia tubería. Lo que sigue es el sistema completo "
-                "de cada zona, con un resumen para comparar los pozos entre "
-                "sí antes del detalle."
-                + (f" {sin_calcular} de ellos todavía no se puede calcular: le "
-                   "falta sembrar mecates o decir con qué se riega."
-                   if sin_calcular > 0 else ""), est["cuerpo"]))
-            hist.append(Spacer(1, 8))
-            filas_cmp = [["Zona", "Superficie", "Déficit", "CDT", "Costo estimado"]]
-            for z in _zn:
-                zp = z["proyecto"]
-                filas_cmp.append([
-                    f"Zona {z['numero']}",
-                    _num(getattr(zp, "area_ha", None), 2, " ha"),
-                    _num(getattr(zp, "deficit_m3_dia", None), 2, " m³/día"),
-                    _num(getattr(zp, "cdt_m", None), 2, " m"),
-                    _mxn(getattr(zp, "costo_total_mxn", None)),
-                ])
-            # ── El TOTAL de la parcela ──────────────────────────────────────
-            #
-            # Faltaba por completo: quien abría un documento de dos zonas no
-            # encontraba en ninguna página lo que cuesta su proyecto, ni la
-            # superficie ni el déficit totales — tenía que sumar a mano las
-            # celdas de esta tabla. Y el último "Total estimado" de la última
-            # zona se lee como si lo fuera, que es peor que faltar.
-            #
-            # Los números salen del propio `proyecto`, que YA los trae: las
-            # columnas del proyecto son el agregado de las zonas (suma de
-            # demanda/costo, máximo de CDT — ver `guardar_proyecto`). No se
-            # vuelven a sumar aquí para que el papel y la base no puedan
-            # discrepar.
-            #
-            # La CDT no se suma —dos bombas no cargan una sobre la otra— así
-            # que la celda dice de cuál es la que se publica.
-            _cdt = [getattr(z["proyecto"], "cdt_m", None) for z in _zn]
-            _cdt = [c for c in _cdt if c is not None]
-            filas_cmp.append([
-                "Total de la parcela",
-                _num(getattr(_pr, "area_ha", None), 2, " ha"),
-                _num(getattr(_pr, "deficit_m3_dia", None), 2, " m³/día"),
-                (f"{max(_cdt):.2f} m (la mayor)" if _cdt else "Sin dato"),
-                _mxn(getattr(_pr, "costo_total_mxn", None)),
-            ])
-            hist.append(_tabla(filas_cmp, [3.6, 3.3, 3.3, 3.0, 3.9],
-                               {1: "RIGHT", 2: "RIGHT", 3: "RIGHT", 4: "RIGHT"},
-                               filas_fuertes=[len(filas_cmp) - 1]))
-            hist.append(Paragraph(
-                "El total es la suma de las _zn, salvo la CDT: cada bomba "
-                "vence su propia carga, así que ahí se publica la mayor de las "
-                "dos, no el resultado de sumarlas.", est["nota"]))
-            # El croquis: los pozos y sus tuberías sobre el trazo, coloreados
-            # por zona. Es lo único del documento que enseña de un golpe QUÉ
-            # riega cada bomba; los datos ya estaban y se descartaban.
-            hist.append(Spacer(1, 10))
-            croquis = _croquis_de_zonas(parcela, _zn, ANCHO_UTIL)
-            if croquis is not None:
-                hist.append(Paragraph("Dónde está cada pozo", est["seccion"]))
-                hist.append(croquis)
-                hist.append(Paragraph(
-                    "Cada color es una zona: su pozo, su tubería y los mecates "
-                    "que riega. Es un croquis para ubicarse, no un plano de "
-                    "obra — las medidas buenas son las de las tablas.",
-                    est["nota"]))
-            for i, z in enumerate(_zn):
-                # La marca va ANTES del salto para que el pie de la página que
-                # se abre ya sepa de qué zona es: ReportLab dibuja el pie al
-                # EMPEZAR la página, o sea antes de su contenido, así que una
-                # marca puesta después del salto llegaría un pie tarde.
-                hist.append(_MarcaZona(_zona_en_curso, z["numero"]))
-                if i > 0:
-                    hist.append(PageBreak())
-                hist.append(Paragraph(
-                    f"Zona {z['numero']} de {pozos_reales}", est["titulo"]))
-                hist.append(Spacer(1, 6))
-                # `referencias` NUNCA por zona: el precio congelado
-                # (`precios_referencia`) se guarda por PROYECTO, no por zona
-                # —ver `calculos/models.py`—, así que repetirlo bajo cada una
-                # mostraría la misma tabla de precios para equipo distinto.
-                #
-                # Antes se colgaba de la ÚLTIMA zona, y ahí se leía como si
-                # fuera solo de ella: una tabla de fuentes de precios dentro de
-                # la sección "Zona 3" respaldando las bombas de las zonas 1 y 2,
-                # que no aparecen listadas en ella. Ahora sale una vez, después
-                # de todas, a nivel de parcela — que es lo que es.
-                hist.extend(_secciones_del_sistema(
-                    z["proyecto"], parcela, z["resultados"], z["candidatos"],
-                    z.get("requisitos"), z.get("costo_estimado"),
-                    z.get("costo_tipico"), est, referencias=None,
-                    rotulo_zona=f"Zona {z['numero']} de {pozos_reales}",
-                    primera_zona=(i == 0)))
-        if referencias:
-            hist.append(_MarcaZona(_zona_en_curso, None))
-            hist.append(PageBreak())
-            hist.extend(_seccion_referencias(referencias, est))
-
-
-    # ── 6. Lo que este documento es, y lo que no ────────────────────────
-    #
-    # No es letra pequeña de trámite: son las tres cosas que un agricultor
-    # tiene que saber antes de gastar su dinero, y las tres que protegen a
-    # la dependencia. Van al final, completas, y en el mismo tono que el
-    # resto — un aviso escrito para no entenderse no avisa de nada.
-    hist.append(Spacer(1, 14))
-    hist.append(KeepTogether([
-        Paragraph("6. Antes de comprar, lea esto", est["seccion"]),
-        Paragraph(
-            "<b>Este documento no le dice qué comprar.</b> Le dice qué tiene "
-            "que ser capaz de hacer su sistema, y qué equipos del catálogo "
-            "cumplen con eso. No hay ninguno recomendado ni preferido, y no "
-            "hay acuerdo con ningún fabricante ni con ninguna tienda.",
-            est["cuerpo"]),
-        Paragraph(
-            "<b>Los datos de los equipos los publican sus fabricantes y "
-            "vendedores.</b> Se recogen de forma automática y no se "
-            "verifican uno por uno, así que puede haber errores en una "
-            "ficha o un precio que ya cambió. Antes de comprar, confirme "
-            "con el proveedor que el equipo hace lo que dice la tabla.",
-            est["cuerpo"]),
-        Paragraph(
-            "<b>Instalar hay que instalarlo bien.</b> Este cálculo sirve "
-            "para saber qué buscar y cuánto puede costar. La instalación "
-            "eléctrica es otra cosa: la norma NOM-001-SEDE pide que la "
-            "haga y la firme un profesional con cédula. Búsquelo antes de "
-            "montar nada.",
-            est["cuerpo"]),
-        Spacer(1, 4),
-        Paragraph(
-            "Si encuentra un dato equivocado en este documento, repórtelo. "
-            "Se corrige en el catálogo y deja de salir mal para todos.",
-            est["nota"]),
-    ]))
-
-    # ── Anexo técnico ───────────────────────────────────────────────────
-    #
-    # Solo en el documento técnico. Hace que cada propuesta sea auditable
-    # POR SÍ SOLA: las fórmulas con sus valores sustituidos, la cadena del
-    # mes crítico y el ORIGEN de cada dato. Reconstruir esto a mano cuesta
-    # días — se hizo una vez, para contrastar contra el estudio del CICY, y
-    # esa es exactamente la razón de que ahora salga impreso.
+    h += [PageBreak()] + _cap_parcela(cap, proyecto, zonas, resumenes, principal, con_rotulo,
+                                      zona_numero, zonas_totales)
+    h += _cap_compra(cap, zonas, resumenes, escenarios, con_rotulo)
+    for i, z in enumerate(zonas):
+        h += _cap_zona(cap, z, principal, otro, con_rotulo, primera=(i == 0))
+    h += _cap_horario(cap, zonas, principal, con_rotulo)
     if tipo == "tecnico":
-        cual_escenario = getattr(proyecto, "escenario", None) or "neutro"
-        # ── El anexo, POR ZONA ──────────────────────────────────────────
-        #
-        # Estaba fuera del bucle de zonas y con el `proyecto` de parcela, o
-        # sea el AGREGADO: con dos bombas el documento técnico enseñaba UN
-        # solo cálculo, y no era el de ninguna de las dos — un déficit que
-        # es la suma, una CDT que es el máximo, una potencia FV de una
-        # bomba que no se puede comprar. Y el anexo se presenta como
-        # reproducible con una calculadora, así que no cuadraba con nada.
-        #
-        # `_detalle_del_calculo` sobre el proxy de cada zona resuelve por su
-        # `escenarios_calculados` (ver `tasks.py::_datos_de_zona`), que es
-        # el detalle de ESA zona.
-        if zonas:
-            for z in zonas:
-                hist.append(_MarcaZona(_zona_en_curso, z["numero"]))
-                hist.append(PageBreak())
-                hist.append(Paragraph(
-                    f"Zona {z['numero']}: cómo salieron los números",
-                    est["titulo"]))
-                hist.append(Spacer(1, 6))
-                detalle_z = _detalle_del_calculo(z["proyecto"], cual_escenario)
-                if detalle_z:
-                    hist.extend(_anexo_tecnico(detalle_z, est))
-                    hist.append(PageBreak())
-                    hist.extend(_memoria_de_calculo(detalle_z, est))
-                else:
-                    hist.append(Paragraph(
-                        "Esta zona no guardó el detalle de su cálculo, así "
-                        "que su anexo no se puede reconstruir sin volver a "
-                        "dimensionar la parcela.", est["cuerpo"]))
-            # Y nada de anexo "de la parcela": el agregado no es un sistema
-            # que se pueda auditar paso a paso.
-            detalle = None
-        else:
-            detalle = _detalle_del_calculo(proyecto, cual_escenario)
-            hist.append(PageBreak())
-        if detalle:
-            hist.extend(_anexo_tecnico(detalle, est))
-            # La memoria completa: las doce iteraciones y cada fórmula con
-            # sus valores sustituidos. Sale del MISMO módulo que alimenta
-            # la pantalla de detalle (`calculos/memoria.py`), para que el
-            # papel y la aplicación no puedan decir cosas distintas del
-            # mismo cálculo.
-            hist.append(PageBreak())
-            hist.extend(_memoria_de_calculo(detalle, est))
-        elif not zonas:
-            # Propuestas anteriores a que se guardara el dict completo. Se
-            # dice en el documento en vez de inventar el anexo con números
-            # recalculados hoy, que no serían los de este documento.
-            hist.append(Paragraph(
-                "Anexo técnico: cómo salieron los números", est["seccion"]))
-            hist.append(Paragraph(
-                "Esta propuesta se calculó antes de que el sistema guardara "
-                "el detalle del cálculo, así que el anexo no se puede "
-                "reconstruir sin recalcularla — y recalcularla hoy daría "
-                "otros números, no los de este documento. Vuelva a "
-                "dimensionar la parcela para obtener una propuesta con "
-                "anexo técnico.",
-                est["cuerpo"]))
+        h += _cap_memoria(cap, zonas, principal, con_rotulo)
+    h += _cap_precios(cap, zonas, escenarios)
 
-    def _pie(canvas, documento):
-        canvas.saveState()
-        canvas.setFont("Helvetica", 7)
-        canvas.setFillColor(GRIS)
-        canvas.drawString(2 * cm, 1.1 * cm,
-                          f"SIMDES     Proyecto {proyecto.id}     {proyecto.uuid}")
-        # ── Qué zona es esta página ─────────────────────────────────────
-        #
-        # En un documento de tres zonas, cada una con unas seis páginas,
-        # una hoja suelta era imposible de ubicar: los encabezados 1-6 se
-        # reinician en cada zona y el pie no decía nada. Con esto, una
-        # página impresa y caída de la carpeta se vuelve a su sitio.
-        #
-        # `zona_numero` es el documento SEPARADO (una zona, constante);
-        # `_zona_en_curso` es el combinado, que va cambiando.
-        cual = zona_numero if zona_numero is not None else _zona_en_curso["actual"]
-        if cual is not None:
-            total = zonas_totales or (len(zonas) if zonas else None)
-            canvas.drawCentredString(
-                letter[0] / 2, 1.1 * cm,
-                f"Zona {cual}" + (f" de {total}" if total else ""))
-        canvas.drawRightString(letter[0] - 2 * cm, 1.1 * cm,
-                               f"Página {documento.page}")
-        canvas.restoreState()
-
-    doc.build(hist, onFirstPage=_pie, onLaterPages=_pie)
+    doc.multiBuild(h)
     return buffer.getvalue()
 
 
 def escribir(proyecto, contenido: bytes, zona: int | None = None) -> tuple[Path, str]:
     """Guarda el PDF y devuelve (ruta, sha256).
 
-    El nombre lleva el UUID del proyecto y la marca de tiempo: así dos
-    generaciones del mismo proyecto no se pisan y queda el histórico. Un
-    nombre fijo por proyecto haría que regenerar destruyera el documento
-    que quizá ya se le entregó a alguien.
-
-    `zona` — "separar por zona" (ver `tasks.py::_generar_reporte`): este
-    archivo es de UNA sola zona, y el nombre lo dice (`...-zona2-...pdf`).
-    `None` (por omisión) es el documento de siempre: toda la parcela, o el
-    combinado con todas las zonas adentro.
-    """
+    El nombre lleva el UUID del proyecto y la marca de tiempo: dos
+    generaciones no se pisan y queda el histórico. `zona` marca el archivo
+    de una sola zona (`...-zona2-...pdf`)."""
     DIRECTORIO.mkdir(parents=True, exist_ok=True)
     sello = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    # Con QUÉ SUPUESTOS, en el propio nombre del archivo. Se puede pedir el
-    # documento prudente y el optimista de la misma parcela, y descargados
-    # los dos quedaban como `propuesta-<uuid>-<fecha>.pdf` y
-    # `propuesta-<uuid>-<otra fecha>.pdf`: dos archivos que solo se
-    # distinguen por la hora. Hay que abrirlos para saber cuál es cuál, y en
-    # una carpeta de descargas eso no se hace.
-    #
-    # En palabras y no con la clave interna ('neutro'/'estudio'), que no
-    # dicen nada fuera del código.
-    cual = {"neutro": "prudente", "estudio": "optimista"}.get(
-        getattr(proyecto, "escenario", None) or "neutro", "")
-    sufijo = f"-{cual}" if cual else ""
-    sufijo += f"-zona{zona}" if zona is not None else ""
+    sufijo = f"-zona{zona}" if zona is not None else ""
     ruta = DIRECTORIO / f"propuesta{sufijo}-{proyecto.uuid}-{sello}.pdf"
     ruta.write_bytes(contenido)
     return ruta, hashlib.sha256(contenido).hexdigest()

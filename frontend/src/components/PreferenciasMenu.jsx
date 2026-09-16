@@ -23,10 +23,9 @@ import {
     IonRadio,
     IonChip,
     useIonAlert,
-    useIonToast,
 } from '@ionic/react';
 import { menuController } from '@ionic/core/components';
-import { AVISO_DESCARTABLE } from '../utils/avisos';
+import { presentarAviso, AVISO_DESCARTABLE } from '../utils/avisos';
 import {
     language,
     notifications,
@@ -129,7 +128,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     const confirmLogout = useLogoutConfirm();
     const { isDesktop } = useBreakpoint();
     const [presentAlert] = useIonAlert();
-    const [presentToast] = useIonToast();
+    const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
 
     const [general, setGeneral] = useState(cargarGeneral);
     const [acercaAbierto, setAcercaAbierto] = useState(false);
@@ -137,8 +136,8 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     const [ajustesMapaAbierto, setAjustesMapaAbierto] = useState(false);
     const [soloDescargas, setSoloDescargas] = useState(usarSoloDescargas);
     // Vegetación + capas de datos GIS del mapa: modal propio
-    // (components/AjustesMapaModal.jsx), igual que "Acerca de" y "Relieve por
-    // municipio". Ver ahí por qué dejó de ser una pantalla con ruta.
+    // (components/AjustesMapaModal.jsx), igual que "Acerca de" y las
+    // descargas sin conexión. Ver ahí por qué dejó de ser una pantalla con ruta.
 
     useEffect(() => {
         localStorage.setItem(STORAGE_GENERAL, JSON.stringify(general));
@@ -448,7 +447,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                             <IonLabel>
                                 Descargas para trabajar sin internet
                                 <IonNote className="prefs-hint">
-                                    Relieve, vegetación y capas de Ciudad 3D — por municipio o el estado completo.
+                                    Vegetación, Ciudad 3D, negocios y capas de datos de todo el estado.
                                 </IonNote>
                             </IonLabel>
                         </IonItem>

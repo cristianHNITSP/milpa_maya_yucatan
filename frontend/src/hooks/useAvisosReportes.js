@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../utils/apiCliente';
+import { vaciarLecturasCompartidas } from '../utils/peticionCompartida';
 import { suscribir, iniciarHub, RECONECTADO } from '../utils/hubSocket';
 import { useAuth } from '../context/AuthContext';
 
@@ -68,6 +69,9 @@ export function useAvisosReportes() {
         // Solo el CONTEO en la carga normal: la campana está en todas las
         // pantallas y el listado en una. Pedir reportes paginados para pintar
         // un número sería traer de más en cada pantalla de la app.
+        // Tres copias vivas del hook y un aviso del hub que las despierta
+        // todas: la ráfaga la colapsa `apiFetch` (ver
+        // utils/peticionCompartida.js y el chaparrón que lo motivó).
         apiFetch('/api/reportes/sin-leer')
             .then(({ sin_leer: n }) => setDatos((p) => ({ ...p, sinLeer: n ?? 0 })))
             .catch(() => { /* sin conteo, la campana simplemente no marca */ });
@@ -121,6 +125,10 @@ export function useAvisosReportes() {
         // que pasó mientras no estabas), con el aviso en vivo (lo que pasa
         // ahora) y al reconectar el socket (lo que pasó durante el corte).
         const soltarAviso = suscribir('REPORTE_LISTO', () => {
+            // El documento cambió de estado en el SERVIDOR, sin que este
+            // navegador escribiera nada: `apiFetch` no puede saberlo y
+            // serviría lo traído hace un instante.
+            vaciarLecturasCompartidas();
             refrescar();
             // El listado también: un documento que pasa a listo cambia de
             // "preparando" a descargable, y el que lo esté mirando tiene que

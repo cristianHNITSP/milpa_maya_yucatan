@@ -863,8 +863,7 @@ html.ios .pintor__control--expandir {
 }
 
 .pintor__cultivo-emoji {
-    font-size: 0.9rem;
-    line-height: 1;
+    line-height: 0;
 }
 
 /* Insignia de CULTIVO — mismo material y mismo porqué que

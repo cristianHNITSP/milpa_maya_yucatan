@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import maplibregl from 'maplibre-gl';
-import { IonSpinner, IonFab, IonFabButton, IonButton, IonIcon, useIonToast, useIonActionSheet, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
+import { IonFab, IonFabButton, IonButton, IonIcon, useIonActionSheet, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
 import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline, moveOutline, syncOutline, chevronUpOutline, chevronDownOutline } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
-import { AVISO_DESCARTABLE, avisoInfo } from '../utils/avisos';
+import { presentarAviso, AVISO_DESCARTABLE, avisoInfo } from '../utils/avisos';
 import { clasificarPunto, impideMarcar } from '../utils/aguaEnMapa';
 import { elevacionEnPunto } from '../utils/relieveHybrid';
 import { precargarMunicipios } from '../utils/buscarLugar';
@@ -14,6 +14,7 @@ import CreditosMapaModal from '../components/CreditosMapaModal';
 import MapaBuscadorModal from '../components/MapaBuscadorModal';
 import CoordinateChips from '../components/CoordinateChips';
 import LeyendaVegetacion from '../components/LeyendaVegetacion';
+import EstadoCargaMapa from '../components/EstadoCargaMapa';
 import LeyendaRaster from '../components/LeyendaRaster';
 import TrazadoPanel from '../components/TrazadoPanel';
 import '../components/TrazadoPanel.css';
@@ -23,8 +24,13 @@ import {
     centroDe, rotarVertices, metrosPorGradoLat, metrosPorGradoLng, anguloDominante,
 } from '../utils/mecates';
 import { useIonRouter } from '@ionic/react';
-import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, consumirModoPozo, pedirAbrirDetalle } from '../utils/parcelasGuardadas';
-import { crearZona, actualizarZona, reasignarZonas } from '../utils/zonas';
+import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, consumirModoPozo, consumirVerEnMapa, pedirAbrirDetalle, onCambioParcelasTrazadas, recargarParcelasTrazadas } from '../utils/parcelasGuardadas';
+import { firmaDeParcela } from '../utils/miniaturasParcela';
+import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaAutoVista, contornosDeParcelas } from '../utils/misParcelasEnMapa';
+import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
+import { colorDeCultivoId } from '../utils/cultivos';
+import { crearZona, actualizarZona, eliminarZona, reasignarZonas } from '../utils/zonas';
+import { planZonas } from '../utils/planZonas';
 import { pointInFeature, pointInRing } from '../utils/geo';
 import { mapaVivo } from '../utils/mapaVivo';
 import yucatanFrontera from './data/yucatan-frontera.json';
@@ -32,13 +38,11 @@ import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useBreakpoint } from '../hooks/useBreakpoint';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
 import {
-    reactivarDescargasLocales, obtenerMunicipiosActivos, reactivarVegetacionLocal, reactivarCiudad3DLocal,
+    reactivarVegetacionLocal, reactivarCiudad3DLocal, reactivarEstadoLocal,
 } from '../utils/relieveOffline';
-import { onProgresoCarga, reiniciarProgreso } from '../utils/progresoCarga';
 import { reiniciarAvisosCapaCaida, onCapaCaida, doselEstaCaido } from '../utils/avisoCapaCaida';
 import { alturaDoselEn } from '../utils/dosel';
 import { lugarCercano } from '../utils/lugarCercano';
-import { esModoIOS } from '../utils/platform';
 import { useAuth } from '../context/AuthContext';
 import {
     consumirPuntoParaElMapa, ubicacionSiYaHayPermiso,
@@ -97,7 +101,7 @@ export const NOMBRE_PARCELA_POR_DEFECTO = 'Parcela sin nombre';
 const YUCATAN_CENTER = [-89.624, 20.967];
 const YUCATAN_BOUNDS = [[-90.9, 19.2], [-87.0, 22.1]]; 
 const MapPage = () => {
-    const [presentToast] = useIonToast();
+    const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
     // El invitado no puede marcar parcelas: Mis Parcelas está detrás de
     // "Necesitas una cuenta", así que si pudiera trazar guardaría algo en una
     // pantalla que no puede abrir. Se sigue el mismo criterio que con
@@ -179,15 +183,12 @@ const MapPage = () => {
             avisoInfo('Ciudad 3D no está disponible ahora mismo. Se muestra Satélite.');
         });
     }, [baseLayer]);
-    // El terreno (DEM) está listo cuando el mapa quedó 'idle' tras cargar los
-    // tiles visibles; hasta entonces mostramos un loading y bloqueamos clics.
     // Para llevar a dimensionar desde el aviso de "parcela guardada".
     const router = useIonRouter();
 
-    // Cada visita al mapa es una carga NUEVA. Sin esto los totales de la
-    // tarjeta de progreso seguían sumando sobre la visita anterior — ver
-    // utils/progresoCarga.js.
-    useEffect(() => { reiniciarProgreso(); reiniciarAvisosCapaCaida(); }, []);
+    // Cada visita al mapa es una carga NUEVA: los avisos de capa caída de la
+    // visita anterior no cuentan (ver utils/avisoCapaCaida.js).
+    useEffect(() => { reiniciarAvisosCapaCaida(); }, []);
     // El gesto de borde de PreferenciasMenu.jsx (deslizar/mantener pulsado
     // para abrir el panel) vive fuera de esta pantalla y no tiene forma de
     // saber si el mapa está montado — ver utils/mapaAbierto.js.
@@ -210,10 +211,6 @@ const MapPage = () => {
     // (fuera de IonTabs, o un remonte por `key` en algún flujo futuro), que
     // no se quede la marca puesta para siempre.
     useEffect(() => () => marcarMapaCerrado('map-page'), []);
-    const [terrainReady, setTerrainReady] = useState(false);
-    // El motivo por el que este navegador no puede dibujar mapas, si es el
-    // caso. Lo dice MapView (`onSinMapa`).
-    const [sinMapa, setSinMapa] = useState(null);
     // Cuántas veces se ha vuelto a montar el mapa desde cero. Es la `key` del
     // <MapView>: cambiarla lo desmonta y lo monta de nuevo de verdad, con
     // contexto WebGL nuevo y TODOS sus efectos corriendo otra vez —que es lo
@@ -221,12 +218,6 @@ const MapPage = () => {
     // ponen efectos que ya corrieron y no volverían a correr sobre un mapa
     // rehecho por dentro. Ver `onReintentar` en MapView.jsx.
     const [generacionMapa, setGeneracionMapa] = useState(0);
-    // Negocios DENUE/INEGI en vuelo (MapView.jsx::pedirDenue) — un
-    // cache-miss en el backend puede tardar hasta 6s (ver denue.py). Sin
-    // ninguna señal, ese tiempo se siente como que la app se congeló; con
-    // esto se pinta un indicador sutil que no bloquea el mapa (a diferencia
-    // de `terrainReady`, que sí bloquea clics mientras carga el terreno).
-    const [cargandoDenue, setCargandoDenue] = useState(false);
     // Marcador del punto elegido, gestionado por MapView (se borra con null).
     const [marker, setMarker] = useState(null);
     // Qué aviso mostrar (clave de AVISOS) o null si no hay ninguno abierto.
@@ -285,48 +276,23 @@ const MapPage = () => {
     // criterio que `creditos`: cerrado al montar, sin persistencia.
     const [buscadorAbierto, setBuscadorAbierto] = useState(false);
 
-    // Progreso de carga del relieve (utils/relieveHybrid.js): no hay un
-    // total de MB conocido de antemano (los tiles que hacen falta cambian
-    // según hacia dónde mira la cámara), así que el "%" es tiles pedidos vs.
-    // resueltos — mismo criterio que usan otros mapas con terreno dinámico.
-    // Nota: en modo offline (offlineClaves) esto no aplica — ese camino no
-    // pasa por el protocolo híbrido, así que no hay progreso que mostrar.
-    const [progresoRelieve, setProgresoRelieve] = useState({ solicitados: 0, resueltos: 0, fallidos: 0, bytes: 0 });
-    useEffect(() => onProgresoCarga(setProgresoRelieve), []);
-    const porcentajeRelieve = progresoRelieve.solicitados
-        ? Math.round((progresoRelieve.resueltos / progresoRelieve.solicitados) * 100)
-        : 0;
-    const mbRelieve = (progresoRelieve.bytes / 1e6).toFixed(1);
-
-    // Relieve sin conexión: mientras hay red, siempre el maestro estatal
-    // (streaming, cubre todo Yucatán). Sin red, el municipio que el usuario
-    // marcó como activo en Preferencias → Datos sin conexión (si descargó
-    // alguno) — ver components/DescargasRelieveModal.jsx.
+    // Sin conexión: lo descargado en Preferencias → Datos sin conexión
+    // (components/DescargasRelieveModal.jsx) sustituye al streaming.
     const conectado = useNetworkStatus();
     const [municipioLocalListo, setMunicipioLocalListo] = useState(false);
     useEffect(() => {
-        // Las tres reactivaciones en paralelo: registran en el protocolo
-        // pmtiles:// (relieveProtocol.js) lo que ya se había descargado en
-        // una sesión anterior — el registro en MEMORIA no sobrevive un
-        // refresh, aunque el archivo en disco sí. `dosel`/Ciudad 3D usan el
-        // MISMO flag de "listo" que relieve: las tres deben resolver antes
-        // de que el mapa arme su estilo inicial (buildStyle, MapView.jsx),
-        // o esa primera versión del estilo se arma sin saber qué hay
-        // disponible localmente.
+        // Registran en el protocolo pmtiles:// (relieveProtocol.js) lo que ya
+        // se había descargado en una sesión anterior — el registro en MEMORIA
+        // no sobrevive un refresh, aunque el archivo en disco sí.
         Promise.all([
-            reactivarDescargasLocales(),
             reactivarVegetacionLocal(),
             reactivarCiudad3DLocal(),
+            reactivarEstadoLocal('negocios'),
         ]).finally(() => setMunicipioLocalListo(true));
     }, []);
-    const offlineClaves = !conectado && municipioLocalListo ? obtenerMunicipiosActivos() : [];
-    // Mismo criterio que `offlineClaves` arriba (sin red Y ya se leyó del
-    // disco lo que había) pero para dosel/Ciudad 3D — que no se combinan por
-    // municipio como el relieve, se usan como "todo el estado" o nada (ver
-    // utils/relieveOffline.js::fuenteCapaSegunConexion). Se evalúa UNA vez al
-    // montar el mapa (buildStyle, MapView.jsx) — igual que las demás fuentes
-    // 'ciudad3d-*', que tampoco se reconstruyen en caliente si la
-    // conectividad cambia a media sesión.
+    // Sin red Y ya se leyó del disco lo que había (ver
+    // utils/relieveOffline.js::fuenteCapaSegunConexion). MapView lo aplica al
+    // armar el estilo y en caliente si cambia (FUENTES_DESCARGABLES).
     const usarLocalCiudad3D = !conectado && municipioLocalListo;
 
     // ── Modo "marcar parcela" ───────────────────────────────────────────
@@ -452,6 +418,187 @@ const MapPage = () => {
     // normal. Con esto puesto, `handleGuardarParcela` hace PATCH en vez de
     // POST y el trazo no se pide de nuevo: ya existe (`parcela.vertices`).
     const [parcelaEnEdicion, setParcelaEnEdicion] = useState(null);
+    // ── La parcela que se está MIRANDO en el mapa grande ────────────────
+    //
+    // Distinta de `parcelaEnEdicion`: esto no abre el asistente ni el modo
+    // dibujo, solo pinta la parcela guardada con todo lo suyo encima
+    // (reparto de mecates, rejilla, tubería, pozo, bomba, paneles,
+    // emisores). Llega por `pedirVerEnMapa` desde el menú de la tarjeta de
+    // Mis Parcelas, y se va al tocar "Salir" del aviso.
+    //
+    // Pedido: "el cálculo y la parcela con todos los elementos según el
+    // usuario también debe verse en el mapa grande […] para que él vea su
+    // parcela en acción en el mapa".
+    const [parcelaVista, setParcelaVista] = useState(null);
+    const parcelaVistaRef = useRef(parcelaVista);
+    parcelaVistaRef.current = parcelaVista;
+    // La TARJETA ("Ver más información") es aparte de la vista: la parcela se
+    // dibuja sola desde la cámara, pero la tarjeta sale solo al TOCARLA y se
+    // cierra con su tachita o tocando fuera. Reportado: "sale 'ver más
+    // información' sin haberlo presionado; ahí sí tengo que presionar el
+    // mecate para que salga dicho elemento, o cerrarlo".
+    // Se guarda CON el id de la parcela: al cambiar de parcela la tarjeta de
+    // la anterior no vale (un estado suelto obligaba a un efecto que lo
+    // reseteara, y eso es un setState dentro de un efecto).
+    const [tarjetaDe, setTarjetaDe] = useState(null);
+    const tarjetaAbierta = tarjetaDe != null && tarjetaDe === parcelaVista?.id;
+    const setTarjetaAbierta = useCallback((v) => {
+        setTarjetaDe((prev) => {
+            const abierta = prev != null && prev === parcelaVistaRef.current?.id;
+            const siguiente = typeof v === 'function' ? v(abierta) : v;
+            return siguiente ? parcelaVistaRef.current?.id ?? null : null;
+        });
+    }, []);
+    const verticesVista = parcelaVista?.vertices ?? null;
+    const anguloVista = parcelaVista?.rejilla_meta?.angulo ?? 0;
+    // Los mismos dos helpers que usa el recuadro de "Ver más información"
+    // (MecateDetalleModal.jsx), con los mismos argumentos: una parcela no
+    // puede pintarse distinta según en qué mapa se mire.
+    const celdasVista = useMemo(() => (verticesVista?.length >= 3
+        ? mecatesPintados(verticesVista, parcelaVista?.celdas,
+                          parcelaVista?.rejilla_meta?.expandidas,
+                          colorDeCultivoId, anguloVista)
+        : null), [verticesVista, parcelaVista, anguloVista]);
+    const rejillaVista = useMemo(() => (verticesVista?.length >= 3
+        ? segmentosRejilla(verticesVista, verticesVista[0], anguloVista)
+        : null), [verticesVista, anguloVista]);
+    // ── MIS parcelas, como chinchetas en el mapa ────────────────────────
+    //
+    // Reportado: "no veo ningún icono especial para ubicar mis parcelas que
+    // están en el mapa grande [...] y no estoy seguro de si reflejan en
+    // tiempo real su estado".
+    //
+    // La lista viene del mismo sitio que Mis Parcelas
+    // (`utils/parcelasGuardadas.js`) y por su pub-sub, así que guardar,
+    // calcular o borrar una se ve aquí en el acto sin recargar nada — el
+    // "tiempo real" no hace falta inventarlo, ya existía y este mapa no
+    // estaba suscrito.
+    //
+    // Se PIDE la lista al entrar (silenciosa: no voltea nada a esqueleto,
+    // aquí no hay tarjetas que voltear), porque hasta ahora solo la traía
+    // Mis Parcelas y entrar directo al mapa la dejaba vacía.
+    const [misParcelasLista, setMisParcelasLista] = useState([]);
+    useEffect(() => onCambioParcelasTrazadas((lista) => setMisParcelasLista(lista ?? [])), []);
+    useEffect(() => { recargarParcelasTrazadas(true).catch(() => { /* sin lista, sin chinchetas */ }); }, []);
+
+    // En modo dibujo no: las chinchetas competirían con los vértices que se
+    // están poniendo, justo encima y del mismo tamaño. Y la que ya se está
+    // viendo tampoco lleva la suya — su propio contorno ya la señala.
+    const idParcelaVista = parcelaVista?.id != null
+        ? Number(String(parcelaVista.id).replace(/^PRC-/, ''))
+        : null;
+    const misParcelasGeo = useMemo(
+        () => (modoDibujo ? null : coleccionDeParcelas(misParcelasLista, idParcelaVista)),
+        [misParcelasLista, idParcelaVista, modoDibujo],
+    );
+    // Los contornos de TODAS, siempre (la que se mira va aparte, entera).
+    const contornosGeo = useMemo(
+        () => (modoDibujo ? null : contornosDeParcelas(misParcelasLista, idParcelaVista)),
+        [misParcelasLista, idParcelaVista, modoDibujo],
+    );
+
+    // ── La parcela a la vista se elige SOLA desde la cámara ─────────────
+    //
+    // Reportado: "la parcela sí o sí debe mostrarse en el mapa, no que salga
+    // ese indicador y tenga que presionarlo". Ver `parcelaAutoVista`: en cada
+    // `moveend`, de las que caen en el encuadre, la más cercana al centro; y
+    // ninguna por debajo del zoom en que manda la chincheta. La lista vive en
+    // una ref para que el escucha no se rehaga con cada recarga.
+    const misParcelasRef = useRef(misParcelasLista);
+    misParcelasRef.current = misParcelasLista;
+    const elegirVistaDesdeCamara = useCallback((map) => {
+        if (!mapaVivo(map)) return;
+        const b = map.getBounds();
+        const c = map.getCenter();
+        const actual = parcelaVistaRef.current;
+        const actualId = actual ? Number(String(actual.id).replace(/^PRC-/, '')) : null;
+        const elegida = parcelaAutoVista(misParcelasRef.current, {
+            zoom: map.getZoom(), centro: [c.lng, c.lat],
+            limites: [[b.getWest(), b.getSouth()], [b.getEast(), b.getNorth()]],
+        }, actualId);
+        const elegidaId = elegida ? Number(String(elegida.id).replace(/^PRC-/, '')) : null;
+        if (elegidaId !== actualId) { setParcelaVista(elegida); return; }
+        // ── La MISMA parcela, con contenido nuevo ────────────────────────
+        //
+        // Reportado: "en el mapa grande no se actualiza en tiempo real; solo
+        // hasta que doy explícitamente guardar, no cuando se pre-guarda".
+        // El precálculo SÍ recarga la lista (useCalculoParcela → recargar
+        // silencioso), pero aquí el id era el mismo y no se tocaba nada: el
+        // mapa seguía con el objeto viejo. Se compara la FIRMA (la misma de
+        // la miniatura: trazo, celdas, `actualizado_en` de la propuesta) y
+        // solo si cambió se sustituye — un objeto nuevo con lo mismo dentro
+        // rehacía capas para nada.
+        if (elegida && actual && elegida !== actual && firmaDeParcela(elegida) !== firmaDeParcela(actual)) {
+            setParcelaVista(elegida);
+        }
+    }, []);
+    // Y también cuando cambia la LISTA (una parcela recién guardada o
+    // recalculada): la cámara no se movió, pero lo que hay que enseñar sí.
+    useEffect(() => {
+        const map = mapaRef.current;
+        if (map && !modoDibujo) elegirVistaDesdeCamara(map);
+    }, [misParcelasLista, modoDibujo, elegirVistaDesdeCamara]);
+
+    // Tocar una chincheta enseña ESA parcela con todo lo suyo, igual que
+    // "Ver en el mapa" desde su tarjeta: mismo estado (`parcelaVista`), así
+    // que no hay dos caminos que puedan divergir.
+    const verParcelaEnMapa = useCallback((id) => {
+        const p = misParcelasLista.find((x) => Number(String(x.id).replace(/^PRC-/, '')) === Number(id));
+        if (!p) return;
+        setParcelaVista(p);
+        const centro = p.coords;
+        const mapa = mapaRef.current;
+        if (mapa && mapaVivo(mapa) && Array.isArray(centro)) {
+            mapa.flyTo({ center: centro, zoom: Math.max(mapa.getZoom(), 16.5), duration: 700 });
+        }
+    }, [misParcelasLista]);
+
+    // ── "Llévame a mis parcelas" ────────────────────────────────────────
+    //
+    // Reportado: "debe ser ubicable, o sea que si me alejo, una opción que me
+    // mande de nuevo a las N parcelas que tengo dimensionadas (recuerda que
+    // uno puede estar en Mérida y otra en Progreso, por lo tanto se requiere
+    // un mejor sistema)".
+    //
+    // Y ese "por lo tanto" es la clave: un botón de "centrar en mis parcelas"
+    // a secas encuadraría Mérida Y Progreso, o sea medio estado, con las dos
+    // parcelas convertidas en dos puntos. Así que lo que se ofrece es una
+    // LISTA por cercanía —"la de aquí al lado" primero, con su distancia— y
+    // el encuadre de todas como una opción más, no como la única.
+    const [hojaParcelas] = useIonActionSheet();
+    const irAMisParcelas = useCallback(() => {
+        const mapa = mapaRef.current;
+        if (!mapa || !mapaVivo(mapa)) return;
+        const centro = mapa.getCenter();
+        const cerca = parcelasPorCercania(misParcelasLista, [centro.lng, centro.lat]);
+        if (!cerca.length) {
+            avisoInfo('Todavía no has marcado ninguna parcela.');
+            return;
+        }
+        const todas = encuadreDeParcelas(coleccionDeParcelas(misParcelasLista));
+        hojaParcelas({
+            header: cerca.length === 1 ? 'Tu parcela' : `Tus ${cerca.length} parcelas`,
+            buttons: [
+                ...cerca.slice(0, 8).map((p) => ({
+                    // "La milpa · Progreso · a 35 km" — el municipio y la
+                    // distancia son lo que distingue dos parcelas con
+                    // nombres parecidos.
+                    text: [p.nombre, p.municipio, distanciaLegible(p.metros)]
+                        .filter(Boolean).join(' · '),
+                    handler: () => verParcelaEnMapa(Number(String(p.id).replace(/^PRC-/, ''))),
+                })),
+                // Solo con más de una: con una sola, "ver todas" es el mismo
+                // sitio que acaba de aparecer en la lista.
+                ...(cerca.length > 1 && todas ? [{
+                    text: 'Ver todas en el mapa',
+                    handler: () => mapa.fitBounds(todas, { padding: 80, maxZoom: 15, duration: 700 }),
+                }] : []),
+                { text: 'Cancelar', role: 'cancel' },
+            ],
+        });
+    }, [misParcelasLista, hojaParcelas, verParcelaEnMapa]);
+
+
     // Puesto solo cuando se entra por "Mover el pozo y la bomba" (menú de
     // tres puntos) — le dice a NuevaParcelaModal que salte directo al paso
     // 4, en esta zona. `null` el resto de las veces (comportamiento normal:
@@ -476,33 +623,6 @@ const MapPage = () => {
     // para el porqué de medir en vez de calcular a mano.
     const [topeTrazado, setTopeTrazado] = useState(null);
     const topeParaControles = limpiarEnDibujo ? topeTrazado : null;
-    // Borde inferior REAL de la fila de chips de coordenadas (medido por
-    // CoordinateChips.jsx con ResizeObserver, no un número fijo) — lo usa
-    // `.denue-cargando-chip` más abajo para no montarse encima de esa fila
-    // en escritorio, sea cual sea su alto en cada momento (con `readout` es
-    // más alta que sin él, y el propio contenido puede envolver distinto
-    // según el idioma/tamaño de fuente).
-    const [bordeChips, setBordeChips] = useState(null);
-    // Borde inferior real de "Marcar parcela" — vive a la DERECHA de los
-    // chips, no debajo, así que su alto no lo cubre `bordeChips`. En móvil
-    // angosto (icono solo, sin texto) es más chico; en pantallas altas con
-    // fuente grande puede ser más alto que la fila de chips. Reportado con
-    // captura: "buscando negocios cercanos" se montaba sobre la leyenda de
-    // abajo porque en móvil se anclaba al PIE con un desplazamiento fijo
-    // (`--map-ctrl-bottom` + alto de un control) en vez de leer lo que de
-    // verdad ocupa esa esquina — que es justo lo que aquí se mide.
-    const [bordeAccion, setBordeAccion] = useState(null);
-    const accionCrearRef = useRef(null);
-    useEffect(() => {
-        const el = accionCrearRef.current;
-        if (!el) { setBordeAccion(null); return undefined; }
-        const medir = () => setBordeAccion(el.getBoundingClientRect().bottom);
-        medir();
-        const ro = new ResizeObserver(medir);
-        ro.observe(el);
-        window.addEventListener('resize', medir);
-        return () => { ro.disconnect(); window.removeEventListener('resize', medir); };
-    }, [modoDibujo]);
     const creditosFabRef = useRef(null);
     useEffect(() => {
         elevarSobrePanel(creditosFabRef.current, topeParaControles);
@@ -533,6 +653,24 @@ const MapPage = () => {
         // pedido. `consumirModoEdicion()` se revisa primero: son excluyentes
         // (nunca se piden los dos a la vez), pero si algún día lo fueran,
         // editar una parcela concreta gana sobre "empezar una nueva".
+        // ── MIRAR una parcela guardada ─────────────────────────────────
+        //
+        // Va PRIMERO porque no compite con nada: no entra en modo dibujo,
+        // no abre el asistente y no toca `vertices`. Y no se filtra por
+        // invitado: mirar lo que ya es tuyo no crea nada.
+        const aVer = consumirVerEnMapa();
+        if (aVer) {
+            setReadout(null);
+            setMarker(null);
+            setModoDibujo(false);
+            setVertices([]);
+            setDibujoCerrado(false);
+            setParcelaEnEdicion(null);
+            setPozoAMover(null);
+            setParcelaVista(aVer);
+            return;
+        }
+
         const redibujar = eraRedimensionar();
         const parcela = consumirModoEdicion();
         // El invitado CON sesión también traza y edita: es lo que vino a
@@ -653,6 +791,10 @@ const MapPage = () => {
         // de trazado ocupan la misma franja inferior.
         setReadout(null);
         setMarker(null);
+        // Y se deja de mirar la parcela guardada: su reparto y su riego
+        // encima del trazo nuevo darían a entender que el terreno nuevo ya
+        // viene sembrado y con tubería.
+        setParcelaVista(null);
         setModoDibujo(true);
     };
 
@@ -671,10 +813,39 @@ const MapPage = () => {
     // deja al usuario reintentando un alta que ya existe. Devuelve si todo
     // cuajó, para poder decir la verdad más pequeña ("la parcela sí, las
     // zonas extra no") en su propio aviso.
-    const _crearZonasExtra = async (parcelaId, zonasExtra) => {
-        if (!zonasExtra?.length) return true;
+    //
+    // ── SINCRONIZA, no crea a ciegas ────────────────────────────────────
+    //
+    // Hacía POST a `/zonas` por cada entrada de `zonasExtra`, siempre. Al
+    // EDITAR, `NuevaParcelaModal` hidrata `zonasExtra` con las zonas que ya
+    // existen en la base, así que guardar sin tocar nada las volvía a
+    // crear, y `crear_zona` numera con `max + 1`: cada guardado duplicaba
+    // el juego entero (1,2 → 1,2,3 → 1..5 → 1..9). Reportado tal cual: "se
+    // crea como zona nueva y si trato de editar se va achocando hasta crear
+    // infinitas zonas nuevas".
+    //
+    // El reparto de las tres llamadas vive en `utils/planZonas.js`, puro y
+    // con prueba de mesa (`__pruebas__/plan_zonas.check.mjs`): el error era
+    // de lógica, no de red.
+    //
+    // Y de paso el pozo SÍ viaja en el PATCH. Antes solo se mandaban
+    // `orientacion` y `redConduccion`, así que mover el pozo de una zona
+    // extra no se guardaba nunca.
+    const _sincronizarZonasExtra = async (parcelaId, zonasExtra, zonasEnBase = []) => {
+        const { crear, actualizar, borrar } = planZonas(zonasExtra, zonasEnBase);
+        if (!crear.length && !actualizar.length && !borrar.length) return true;
         try {
-            for (const z of zonasExtra) {
+            for (const numero of borrar) {
+                await eliminarZona(parcelaId, numero);
+            }
+            for (const z of actualizar) {
+                await actualizarZona(parcelaId, z.numero, {
+                    puntoEquipo: z.puntoEquipo ?? null,
+                    orientacion: z.orientacion ?? null,
+                    redConduccion: z.redConduccion ?? null,
+                });
+            }
+            for (const z of crear) {
                 const creada = await crearZona(parcelaId, z.puntoEquipo);
                 const numeroReal = creada.zonas?.at(-1)?.numero;
                 if (numeroReal && (z.orientacion != null || z.redConduccion != null)) {
@@ -722,7 +893,12 @@ const MapPage = () => {
             if (editando) {
                 const idNumerico = Number(parcelaEnEdicion.id.split('-')[1]);
                 const res = await actualizarParcelaTrazada(idNumerico, datos);
-                const zonasOk = await _crearZonasExtra(idNumerico, datos.zonas_extra);
+                // Las que la parcela YA tiene en la base: sin esta lista, las
+                // existentes se volverían a crear (ver `_sincronizarZonasExtra`).
+                const zonasOk = await _sincronizarZonasExtra(
+                    idNumerico, datos.zonas_extra,
+                    (parcelaEnEdicion.zonas ?? []).map((z) => z.numero),
+                );
                 // Redimensionar tiene un costo que no se ve: los mecates que
                 // caen fuera del trazo nuevo se pierden, y el
                 // dimensionamiento guardado deja de valer porque se calculó
@@ -773,7 +949,9 @@ const MapPage = () => {
                 // polígono vacío ("GeoJSON inválido").
                 const idCreada = creada?.parcela?.id ?? creada?.id ?? null;
                 const zonasOk = idCreada
-                    ? await _crearZonasExtra(idCreada, datos.zonas_extra) : true;
+                    // Parcela recién creada: no hay zonas en la base todavía,
+                    // así que todo el juego es creación.
+                    ? await _sincronizarZonasExtra(idCreada, datos.zonas_extra, []) : true;
                 salirDeDibujo();
                 if (!zonasOk) _avisarZonasExtraFallidas();
                 // ── Y AHORA, ¿qué? ───────────────────────────────────────
@@ -993,6 +1171,9 @@ const MapPage = () => {
         // arrastre eso serían decenas de escrituras a sessionStorage por
         // segundo, y solo interesa dónde se quedó.
         map.on('moveend', () => guardarVista(map));
+        // La parcela a la vista, desde la cámara (ver `elegirVistaDesdeCamara`).
+        map.on('moveend', () => elegirVistaDesdeCamara(map));
+        elegirVistaDesdeCamara(map);
 
         // El salto pendiente va DESPUÉS de enganchar 'moveend', no antes: si se
         // concedió la ubicación mientras el mapa se construía, este salto es el
@@ -1006,20 +1187,18 @@ const MapPage = () => {
             map.jumpTo({ center: centroPendienteRef.current, zoom: 14 });
             centroPendienteRef.current = null;
         }
-        // Antes esto esperaba a que `queryTerrainElevation` respondiera
-        // (el DEM cargado, el mesh 3D activo) antes de dejar interactuar con
-        // el mapa — toda una máquina de reintentos con techo de 30 s. El
-        // relieve 3D real está desactivado en todas partes ahora (pedido
-        // explícito): no hay ningún mesh que esperar, así que no hay nada
-        // que bloquee el mapa. La elevación del readout se resuelve aparte,
-        // de forma asíncrona y sin bloquear nada — ver `elevacionEnPunto`
-        // en utils/relieveHybrid.js y `handleClick` más abajo.
-        setTerrainReady(true);
     };
 
     const handleClick = (e, map) => {
-        if (!terrainReady) return; // aún cargando terreno
         const { lng, lat } = e.lngLat;
+
+        // Tocar la parcela que se está mirando abre (o cierra) su tarjeta;
+        // tocar fuera la cierra. Solo mirando, no trazando.
+        if (!modoDibujo && parcelaVista?.vertices) {
+            const dentro = pointInRing(lng, lat, parcelaVista.vertices);
+            setTarjetaAbierta((v) => (dentro ? !v : false));
+            if (dentro) return;
+        }
 
         // La elevación YA NO se pregunta aquí, síncrona, contra el mesh 3D
         // (`map.queryTerrainElevation()` — el relieve 3D real está
@@ -2093,9 +2272,6 @@ const MapPage = () => {
             <MapView
                 key={generacionMapa}
                 onReintentar={() => {
-                    // El aviso se va con el mapa viejo; el nuevo dirá lo suyo
-                    // si vuelve a fallar.
-                    setSinMapa(null);
                     setGeneracionMapa((n) => n + 1);
                 }}
                 // Dónde abre el mapa, de lo más exacto a lo más general:
@@ -2130,8 +2306,6 @@ const MapPage = () => {
                 pitch={vistaGuardada?.pitch ?? 55}
                 bearing={vistaGuardada?.bearing ?? -18}
                 maxBounds={YUCATAN_BOUNDS}
-                terrain
-                offlineClaves={offlineClaves}
                 usarLocalCiudad3D={usarLocalCiudad3D}
                 mostrarDosel={mostrarDosel}
                 // PROVISIONAL: en Mis Parcelas cada mini-mapa usa la
@@ -2144,7 +2318,6 @@ const MapPage = () => {
                 // que la lluvia SÍ se vea aquí durante las pruebas — cámbialo
                 // por la consulta real en cuanto esté conectada.
                 precipitacionMm={150}
-                bloqueado={!terrainReady}
                 controles="completos"
                 // `terrain` a secas (true): esta prop solo decide si el
                 // estilo lleva la fuente del DEM (para el hillshade, ver
@@ -2161,22 +2334,59 @@ const MapPage = () => {
                 enDibujo={modoDibujo}
                 topeTrazado={topeParaControles}
                 marker={marker}
-                dibujo={modoDibujo || vertices.length ? vertices : null}
-                dibujoCerrado={dibujoCerrado}
+                // Trazando: el polígono en curso. MIRANDO una parcela
+                // guardada: su contorno, ya cerrado y como ÁREA (sin las
+                // esquinas numeradas ni sus rótulos — esos son andamio de
+                // captura, y aquí la parcela ya existe).
+                dibujo={modoDibujo || vertices.length ? vertices : verticesVista}
+                dibujoCerrado={dibujoCerrado || Boolean(verticesVista)}
+                dibujoSoloArea={!modoDibujo && Boolean(verticesVista)}
+                // Encuadrar a la parcela que se viene a mirar. `encuadrarA`
+                // se aplica una sola vez, cuando la caja ya tiene tamaño de
+                // verdad (ver MapView.jsx), así que no pelea con el paneo
+                // del usuario después.
+                encuadrarA={!modoDibujo ? verticesVista : null}
+                encuadreMargen={0.35}
+                encuadreZoomMax={19}
+                // Todo lo calculado de esa parcela, encima: tubería, pozo,
+                // bomba, controlador, paneles, emisores. Es el MISMO
+                // `trazado` que la lista ya trae normalizado (y que con
+                // varias zonas el backend funde en una sola colección, ver
+                // gis/routes.py::_trazado_de_zonas), así que no hace falta
+                // otra petición.
+                trazadoRiego={!modoDibujo ? (parcelaVista?.trazado ?? null) : null}
+                misParcelas={misParcelasGeo}
+                contornosParcelas={contornosGeo}
+                // "Mis parcelas" va en la columna DERECHA del mapa (con
+                // ubicación, capas, vegetación), no en el hub de abajo a la
+                // izquierda, que es solo para créditos. Solo si hay alguna y
+                // no se está trazando: saltar a mitad de un trazo lo tiraría.
+                onIrAMisParcelas={!modoDibujo && misParcelasLista.length > 0 ? irAMisParcelas : null}
+                onParcelaTocada={verParcelaEnMapa}
                 dibujoInvalido={trazadoInvalido || trazadoEnorme}
                 dibujoCerrable={vertices.length >= 3 && !trazadoInvalido && !trazadoEnorme}
                 onReady={handleReady}
-                onSinMapa={setSinMapa}
                 onClick={handleClick}
-                onCargandoDenue={setCargandoDenue}
                 style={{ position: 'absolute', inset: 0 }}
                 portalDestino={destinoPintor}
                 // Mientras el pintor está activo (`destinoPintor` no nulo),
                 // estos cuatro vienen de lo último que PintorMecates.jsx
                 // reportó (`onCapasCambian`, ver más arriba) — fuera de ahí,
                 // el mapa normal no tiene reparto de mecates que pintar.
-                celdasPintadas={destinoPintor ? (capasPintor?.celdasPintadas ?? null) : null}
-                rejilla={destinoPintor ? (capasPintor?.rejilla ?? null) : null}
+                // Con el pintor activo mandan sus capas; mirando una
+                // parcela guardada, las de ella; fuera de los dos casos, el
+                // mapa grande no tiene reparto que pintar.
+                // El `!modoDibujo` importa: entre entrar en modo dibujo y
+                // que el pintor monte sus capas, `destinoPintor` todavía es
+                // null — sin el guardia, en ese hueco se colaban los
+                // mecates de la parcela que se estaba MIRANDO encima del
+                // trazo nuevo.
+                celdasPintadas={destinoPintor
+                    ? (capasPintor?.celdasPintadas ?? null)
+                    : (modoDibujo ? null : celdasVista)}
+                rejilla={destinoPintor
+                    ? (capasPintor?.rejilla ?? null)
+                    : (modoDibujo ? null : rejillaVista)}
                 // Respaldo de trazadoCapa3d.js MIENTRAS se traza (antes de
                 // llegar al reparto, cuando `rejilla` de arriba todavía es
                 // null) — una vez hay `rejilla` de verdad, este valor no se
@@ -2203,7 +2413,6 @@ const MapPage = () => {
                     readout={readout}
                     onCopiar={handleCopiar}
                     onCompartir={navigator.share ? handleCompartir : undefined}
-                    onBordeCambia={setBordeChips}
                 />
             )}
 
@@ -2226,9 +2435,13 @@ const MapPage = () => {
                 junto a Deshacer y Cerrar. Cuando este botón también cambiaba a
                 "Salir", había dos botones idénticos en pantalla a la vez —uno
                 arriba y otro abajo— haciendo lo mismo. */}
+            {/* "Marcar parcela" se queda aunque haya una parcela a la vista:
+                desde que la vista la elige la cámara (`elegirVistaDesdeCamara`)
+                cerca de cualquier parcela SIEMPRE hay una, y esconderlo
+                dejaría sin poder trazar la parcela de al lado. La barra de la
+                que se mira va centrada arriba, no en este rincón. */}
             {!modoDibujo && (
                 <IonButton
-                    ref={accionCrearRef}
                     className="map-accion-crear"
                     onClick={entrarEnDibujo}
                     size="small"
@@ -2236,6 +2449,62 @@ const MapPage = () => {
                     <IonIcon slot="start" icon={createOutline} />
                     Marcar parcela
                 </IonButton>
+            )}
+
+            {/* ── La parcela que se está mirando ─────────────────────────
+                Dice CUÁL es (en el mapa del estado, una mancha de mecates
+                sin nombre no se sabe de quién es) y da las dos salidas:
+                volver a su detalle, o dejar el mapa limpio.
+
+                "Ver más información" y no "Ver detalles": es el mismo
+                nombre que lleva el botón de la tarjeta en Mis Parcelas
+                —pedido explícito— así que los dos caminos al mismo sitio
+                se llaman igual. */}
+            {!modoDibujo && parcelaVista && tarjetaAbierta && (
+                <div className="map-parcela-vista">
+                    <div className="map-parcela-vista__nombre">
+                        <IonIcon icon={mapOutline} aria-hidden="true" />
+                        <span>{parcelaVista.nombre}</span>
+                        <IonButton
+                            className="map-parcela-vista__cerrar"
+                            size="small"
+                            fill="clear"
+                            color="medium"
+                            aria-label="Cerrar"
+                            onClick={() => setTarjetaAbierta(false)}
+                        >
+                            <IonIcon slot="icon-only" icon={closeCircleOutline} />
+                        </IonButton>
+                    </div>
+                    {/* ── Y si no hay nada que dibujar, decirlo ──────────
+                        Reportado: "sale puntos, pero no sale geometría, o sea
+                        tuberías, cálculo, etc.". En la parcela de la captura
+                        era CIERTO y no era un fallo del mapa: comprobado en la
+                        base, ese borrador no tiene ni una celda ni proyecto —
+                        no hay tubería que pintar porque no se ha calculado.
+                        Pero el mapa no lo decía: enseñaba el contorno y ya, y
+                        desde fuera eso se lee como "se perdió el dibujo".
+                        Así que se distingue "no hay" de "falló". */}
+                    {!parcelaVista.trazado && (
+                        <p className="map-parcela-vista__nota">
+                            {parcelaVista.celdas && Object.keys(parcelaVista.celdas).length
+                                ? 'Sin calcular: por eso no se ven tuberías ni equipo.'
+                                : 'Solo el trazo: aún no se reparten mecates ni se calcula.'}
+                        </p>
+                    )}
+                    <div className="map-parcela-vista__acciones">
+                        <IonButton
+                            size="small"
+                            fill="solid"
+                            onClick={() => {
+                                pedirAbrirDetalle(String(parcelaVista.id).split('-').pop());
+                                router.push('/Parcelas', 'back');
+                            }}
+                        >
+                            Ver más información
+                        </IonButton>
+                    </div>
+                </div>
             )}
 
             {modoDibujo && (
@@ -2394,81 +2663,19 @@ const MapPage = () => {
                 vez de dejar que el propio flex la mida ya salió mal una vez
                 esta sesión (ver el comentario de TrazadoPanel/MapView sobre
                 `elevarSobrePanel.js`). */}
+            {/* Qué está trayendo el mapa, abajo a la izquierda. Va AQUÍ y no
+                en un portal como los avisos: así se coloca contra el mapa
+                —raíl de escritorio y barras ya descontados— y no existe
+                fuera de esta pantalla. Ver components/EstadoCargaMapa.jsx.
+                Se monta siempre (él decide si hay algo que decir): montarlo
+                solo cuando ya hay carga llegaría tarde a enterarse. */}
+            <EstadoCargaMapa />
             <div className="leyendas-mapa">
                 {/* Autocontrolada: se suscribe directo a rasterCapaEstilo.js
                     y decide sola si mostrarse, salvo en modo dibujo. */}
                 {!modoDibujo && <LeyendaRaster />}
                 {mostrarDosel && !modoDibujo && <LeyendaVegetacion />}
             </div>
-            {/* Indicador sutil, NO bloqueante (a diferencia del overlay de
-                terreno de abajo) — el mapa sigue usándose mientras carga. */}
-            {cargandoDenue && (
-                <div
-                    className="denue-cargando-chip"
-                    // Se ancla al borde REAL de lo que ocupa esa esquina —
-                    // chips de coordenadas o el botón "Marcar parcela", el
-                    // que llegue más abajo — medido con ResizeObserver, no a
-                    // un desplazamiento fijo. Antes, en móvil, se mandaba al
-                    // PIE con un número fijo y ahí abajo ya hay controles,
-                    // leyendas y la barra de pestañas: con la leyenda de
-                    // datos desplegada (gradiente + texto), este aviso se
-                    // montaba encima de ella (reportado con captura). Mismo
-                    // cálculo en las dos anchuras de pantalla ahora.
-                    style={(bordeChips != null || bordeAccion != null)
-                        ? { top: `${Math.max(bordeChips ?? 0, bordeAccion ?? 0) + 12}px` }
-                        : undefined}
-                >
-                    <IonSpinner name={esModoIOS() ? 'lines' : 'crescent'} />
-                    <span>Buscando negocios cercanos…</span>
-                </div>
-            )}
-            {/* El velo de carga NO se pone si el mapa no puede existir.
-                Sin WebGL no hay terreno que cargar, así que `terrainReady`
-                no llegaba nunca y este velo se quedaba para siempre —gris,
-                con un 0 % clavado— tapando el aviso de MapView que explica
-                justamente eso. La pantalla decía "espera" ante algo que no
-                iba a pasar. */}
-            {!terrainReady && !sinMapa && (
-                <div className="map-loading-overlay">
-                    <div className="map-loading-card">
-                        {/* El indicador de actividad de iOS es el de rayitas
-                            radiales (UIActivityIndicatorView); el arco suave de
-                            `crescent` es vocabulario de Material. El nombre es
-                            una prop, no CSS, así que la piel se consulta aquí.
-                            Se mira el MODO, no el aparato — ver esModoIOS(). */}
-                        <IonSpinner name={esModoIOS() ? 'lines' : 'crescent'} />
-                        <span className="map-loading-card__texto">Cargando terreno…</span>
-                        {/* Dos (o tres) datos separados por ESPACIADO, no por
-                            un "·" (§3: nada de caracteres decorativos). El
-                            tercero solo aparece si algo falló: sin él, un
-                            100 % con teselas caídas (404, sin red) se leía
-                            como "ya cargó" cuando en realidad no llegó nada
-                            — reportado tal cual, "dice que está al 100%
-                            [...] eso no tiene sentido". `porcentajeRelieve`
-                            cuenta intentos TERMINADOS (éxito o fallo), no
-                            éxitos — por diseño, para que la tarjeta no se
-                            quede colgada esperando algo que ya no va a
-                            volver a intentarse. */}
-                        <span className="map-loading-card__progreso">
-                            <span>{porcentajeRelieve}%</span>
-                            <span>{mbRelieve} MB</span>
-                            {progresoRelieve.fallidos > 0 && (
-                                <span>{progresoRelieve.fallidos} sin cargar</span>
-                            )}
-                        </span>
-                        {/* La tarjeta NO tapa el mapa (fondo transparente,
-                            ver MapPage.css) — el satélite ya se ve detrás
-                            mientras carga el relieve 3D. Sin esta línea, esa
-                            imagen de fondo se leía como algo decorativo o
-                            roto ("¿por qué veo el mapa si dice que está
-                            cargando?") en vez de una vista real ya
-                            disponible, solo que todavía no tocable. */}
-                        <span className="map-loading-card__subtexto">
-                            Ya puedes ver el mapa; espera un momento para tocarlo
-                        </span>
-                    </div>
-                </div>
-            )}
             <CreditosMapaModal
                 isOpen={creditos}
                 onDidDismiss={() => setCreditos(false)}
