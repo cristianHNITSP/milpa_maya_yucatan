@@ -280,19 +280,27 @@ const MetodoPorCultivoPanel = forwardRef(({
 
             {/* Dónde el método elegido no le conviene al cultivo, con el
                 motivo. No bloquea nada: es para decidir a sabiendas. */}
-            {avisos.map((a) => (a.tipo === 'emisor_fuera_de_presion'
-                // Un emisor del catálogo que pide MÁS presión que la de
-                // diseño (la mediana de las fichas) no se propone comprar:
-                // el backend lo aparta y lo dice (brain.py::emisores_a_la_presion).
+            {avisos.map((a) => (String(a.tipo || '').startsWith('emisor_')
+                // Un emisor del catálogo que no se propone: porque pide MÁS
+                // presión que la de diseño (`emisor_fuera_de_presion`) o
+                // porque su ficha no trae la presión
+                // (`emisor_sin_presion_en_ficha`). El backend lo aparta y
+                // redacta el mensaje (brain.py::emisores_a_la_presion).
                 ? (
                     <IonItem key={`presion-${a.producto}`} lines="none">
                         <IonIcon slot="start" icon={bulbOutline} color="medium" />
                         <IonLabel className="ion-text-wrap">
                             <p>{a.mensaje}</p>
-                            <IonNote>
-                                Su ficha pide {a.presion_ficha_m} m; el sistema se dimensiona a{' '}
-                                {a.presion_diseno_m} m, la presión que comparten los demás emisores.
-                            </IonNote>
+                            {a.tipo === 'emisor_fuera_de_presion' ? (
+                                <IonNote>
+                                    Su ficha pide {a.presion_ficha_m} m; el sistema se dimensiona a{' '}
+                                    {a.presion_diseno_m} m, la presión que comparten los demás emisores.
+                                </IonNote>
+                            ) : (
+                                <IonNote>
+                                    Captura su presión de operación en el catálogo (de la ficha del fabricante) para que vuelva a proponerse.
+                                </IonNote>
+                            )}
                         </IonLabel>
                     </IonItem>
                 ) : (

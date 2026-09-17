@@ -921,7 +921,9 @@ def _avisos_de(res, zona) -> list[str]:
         # Dos clases de aviso conviven aquí: el de método por cultivo (usa /
         # sugerido) y el del emisor apartado por presión (trae `mensaje`
         # ya redactado, ver brain.py::emisores_a_la_presion).
-        if a.get("tipo") == "emisor_fuera_de_presion":
+        if str(a.get("tipo") or "").startswith("emisor_"):
+            # `emisor_fuera_de_presion` y `emisor_sin_presion_en_ficha`:
+            # ambos traen `mensaje` ya redactado (brain.py).
             avisos.append(str(a.get("mensaje") or "").strip())
             continue
         avisos.append(
