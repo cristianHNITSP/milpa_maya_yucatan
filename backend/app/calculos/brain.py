@@ -62,15 +62,13 @@ from app.catalogo.models import Bomba, PanelSolar, Controlador, Tuberia
 #     con microaspersión o manual reventaba con "Tipo de riego no
 #     soportado" — dos de las cuatro opciones que el usuario puede elegir.
 #
-# Ahora se lee de la tabla. Estos valores quedan SOLO como red para el caso
-# en que el método no esté dado de alta (base recién creada, clave nueva
-# que todavía nadie sembró): son los de la propia tabla, no los viejos.
-_RESPALDO_METODO = {
-    "goteo":          {"aprovechamiento": 0.90, "presion_m": 10.0},
-    "aspersion":      {"aprovechamiento": 0.75, "presion_m": 25.0},
-    "microaspersion": {"aprovechamiento": 0.85, "presion_m": 15.0},
-    "manual":         {"aprovechamiento": 0.60, "presion_m": 2.0},
-}
+# Ahora se lee de la tabla, y SOLO de la tabla. Hubo aquí un `_RESPALDO_METODO`
+# con presiones "por si el método no estaba sembrado": fue exactamente lo
+# que dejó a producción dimensionando con 10 m de presión durante dos
+# semanas sin que nada lo dijera (fila sembrada sin desglose → respaldo
+# silencioso). Pedido explícito: "no debería haber un caso base, nada de
+# fallos silenciosos". Un método sin sembrar, o sin su desglose de presión,
+# o sin emisor con ficha, es un ERROR que se ve en la respuesta.
 
 
 # Qué filas del catálogo son los EMISORES de cada método.
@@ -119,9 +117,9 @@ def caracteristicas_riego(clave: str) -> dict:
     bomba, que es lo que se pidió: "la presión y todo eso va agarrado de los
     componentes que hay en la base de datos".
 
-    Devuelve además `origen` ('bd' o 'respaldo') para que el resultado del
-    dimensionamiento pueda decir de dónde salieron los números: si un día
-    vuelven a divergir, se ve en la respuesta y no hay que deducirlo.
+    Sin respaldos: un método sin desglose sembrado, o sin ningún emisor con
+    presión en su ficha, es un `ValueError` con el motivo — llega al cliente
+    como 400 en vez de dimensionar en silencio con un supuesto.
     """
     from app.parcelas.models import MetodoRiego
 
@@ -131,50 +129,45 @@ def caracteristicas_riego(clave: str) -> dict:
     # cálculo seguía funcionando con él — o sea, desactivarlo no servía de
     # nada. Ahora retirado es retirado.
     fila = MetodoRiego.query.filter_by(clave=clave).first()
-    if fila is not None and (not fila.activo or fila.deleted_at is not None):
+    if fila is None or not fila.activo or fila.deleted_at is not None:
+        # No dado de alta, o retirado: quien llama decide qué decir (ver
+        # `dimensionar_proyecto`, que lista los disponibles).
         return {}
-    if fila is not None and fila.aprovechamiento is not None:
-        emisor_catalogo, modelos = presion_emisor_del_catalogo(clave)
-        emisor_m = (emisor_catalogo if emisor_catalogo is not None
-                    else (float(fila.presion_emisor_m) if fila.presion_emisor_m is not None else None))
-        filtrado_m = float(fila.perdida_filtrado_m) if fila.perdida_filtrado_m is not None else None
-        distribucion_m = float(fila.perdida_distribucion_m) if fila.perdida_distribucion_m is not None else None
-        hay_desglose = emisor_m is not None and filtrado_m is not None and distribucion_m is not None
-        return {
-            "aprovechamiento": float(fila.aprovechamiento),
-            # El total SALE del desglose cuando lo hay (emisor del catálogo +
-            # pérdidas del método). Sin desglose —fila antigua— vale el
-            # total guardado, y sin eso el respaldo: mejor que sumarle cero
-            # metros al pozo y proponer una bomba que no levanta el emisor.
-            "presion_m": (
-                round(emisor_m + filtrado_m + distribucion_m, 2) if hay_desglose
-                else float(fila.presion_m) if fila.presion_m is not None
-                else _RESPALDO_METODO.get(clave, {}).get("presion_m", 10.0)
-            ),
-            # El desglose de ESE total — emisor, filtrado, distribución — y
-            # de DÓNDE salió el emisor: 'catalogo' (la ficha del producto,
-            # con sus modelos) o 'metodo' (la constante de respaldo).
-            "desglose_presion": (
-                {
-                    "emisor_m": emisor_m,
-                    "filtrado_m": filtrado_m,
-                    "distribucion_m": distribucion_m,
-                    "origen_emisor": "catalogo" if emisor_catalogo is not None else "metodo",
-                    "emisores": modelos,
-                }
-                if hay_desglose else None
-            ),
-            "nombre": fila.nombre,
-            # La clave viaja dentro: quien recibe la ficha la necesita para
-            # comparar métodos entre sí (una parcela puede tener dos) y
-            # tenía que llevarla aparte.
-            "clave": clave,
-            "origen": "bd",
-        }
-    if clave in _RESPALDO_METODO:
-        return {**_RESPALDO_METODO[clave], "nombre": clave,
-                "clave": clave, "origen": "respaldo"}
-    return {}
+    if fila.aprovechamiento is None or fila.perdida_filtrado_m is None or fila.perdida_distribucion_m is None:
+        raise ValueError(
+            f"El método de riego '{fila.nombre}' está sembrado sin su desglose de presión "
+            "(filtrado y distribución) o sin aprovechamiento: corre el seed o complétalo en la base. "
+            "No se dimensiona con valores supuestos."
+        )
+    emisor_m, modelos = presion_emisor_del_catalogo(clave)
+    if emisor_m is None:
+        raise ValueError(
+            f"Ningún {'gotero' if clave == 'goteo' else 'aspersor' if clave == 'aspersion' else 'emisor'} "
+            f"activo del catálogo trae su presión de operación (ficha del fabricante). "
+            "Agrégala en el catálogo antes de dimensionar con este método: la bomba se "
+            "calcula con la presión del producto real, no con una constante."
+        )
+    filtrado_m = float(fila.perdida_filtrado_m)
+    distribucion_m = float(fila.perdida_distribucion_m)
+    return {
+        "aprovechamiento": float(fila.aprovechamiento),
+        # El total SALE del desglose: emisor del catálogo + pérdidas del
+        # método. No hay otro camino.
+        "presion_m": round(emisor_m + filtrado_m + distribucion_m, 2),
+        "desglose_presion": {
+            "emisor_m": emisor_m,
+            "filtrado_m": filtrado_m,
+            "distribucion_m": distribucion_m,
+            "origen_emisor": "catalogo",
+            "emisores": modelos,
+        },
+        "nombre": fila.nombre,
+        # La clave viaja dentro: quien recibe la ficha la necesita para
+        # comparar métodos entre sí (una parcela puede tener dos) y
+        # tenía que llevarla aparte.
+        "clave": clave,
+        "origen": "bd",
+    }
 
 
 
@@ -831,14 +824,23 @@ def dimensionar_proyecto(
                        for k, f in _fichas_metodos.items()}
     tuberias, emisores_apartados = emisores_a_la_presion(tuberias, _presion_emisor)
     for e in emisores_apartados:
+        producto = f"{(e.get('marca') or '').strip()} {e.get('modelo')}".strip()
+        if e.get("motivo") == "sin_presion_en_ficha":
+            avisos_metodo.append({
+                "tipo": "emisor_sin_presion_en_ficha",
+                "producto": producto,
+                "presion_diseno_m": e.get("presion_diseno_m"),
+                "mensaje": (f"{producto} no tiene presión de operación en su ficha del catálogo: "
+                            "no se propone hasta que se capture."),
+            })
+            continue
         avisos_metodo.append({
             "tipo": "emisor_fuera_de_presion",
-            "producto": f"{e.get('marca') or ''} {e.get('modelo')}".strip(),
+            "producto": producto,
             "presion_ficha_m": float(e["presion_operacion_m"]),
             "presion_diseno_m": e["presion_diseno_m"],
-            "mensaje": (f"{(e.get('marca') or '').strip()} {e.get('modelo')} pide "
-                        f"{float(e['presion_operacion_m']):.1f} m de presión y el sistema se "
-                        f"dimensiona a {e['presion_diseno_m']:.1f} m: no se propone."),
+            "mensaje": (f"{producto} pide {float(e['presion_operacion_m']):.1f} m de presión y el "
+                        f"sistema se dimensiona a {e['presion_diseno_m']:.1f} m: no se propone."),
         })
 
     if len(metodos_de_la_parcela) > 1:

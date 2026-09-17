@@ -1512,6 +1512,67 @@ celery_app.conf.beat_schedule = {
 }
 
 
+def _emisores_sin_presion(leer_pagina=None) -> tuple[int, int]:
+    """Emisores ACTIVOS sin presión de operación: se captura de su ficha si
+    el extractor la reconoce; si no, se DESACTIVAN con la nota de por qué.
+
+    La presión del emisor (`catalogo.tuberia.presion_operacion_m`) es lo
+    que fija la bomba. Un gotero o aspersor activo sin ese dato no puede
+    proponerse, y dejarlo activo era un fallo silencioso: el dimensionador
+    lo apartaba con un aviso que nadie leía. Queda en el catálogo, visible,
+    y vuelve a activarse en cuanto alguien capture la presión (el
+    formulario ya no deja activarlo sin ella). Corre dentro de
+    `validar_fichas_catalogo` cada semana; `leer_pagina` se inyecta en las
+    pruebas para no tocar la red.
+
+    Devuelve (capturados, desactivados).
+    """
+    from app.catalogo.models import Tuberia
+    from app.scraping.extraccion_specs import presion_operacion_de_texto
+    leer = leer_pagina or _texto_de_pagina
+    capturados = apagados = 0
+    for emisor in Tuberia.query.filter(
+            Tuberia.material.in_(("cinta_goteo", "aspersor")), Tuberia.activo.is_(True),
+            Tuberia.deleted_at.is_(None), Tuberia.presion_operacion_m.is_(None)).all():
+        url = emisor.ficha_tecnica_url or (emisor.specs_fuente if str(emisor.specs_fuente or "").startswith("http") else None)
+        texto = ""
+        if url:
+            try:
+                texto = leer(url) or ""
+            except Exception:   # noqa: BLE001 — sin ficha legible: se trata como sin dato
+                texto = ""
+        presion = presion_operacion_de_texto(texto) if texto else None
+        hoy = datetime.now(timezone.utc).date()
+        if presion is not None:
+            emisor.presion_operacion_m = presion
+            emisor.specs_fuente = ((emisor.specs_fuente or "") + f" Presión de operación {presion} m.c.a. leída de la ficha ({hoy}).")[:500]
+            capturados += 1
+            logger.info("Emisor %s '%s': presión de operación %.2f m leída de su ficha", emisor.id, emisor.modelo, presion)
+            continue
+        emisor.activo = False
+        emisor.specs_fuente = ((emisor.specs_fuente or "") + f" DESACTIVADO {hoy}: sin presión de operación en la ficha; capturarla para reactivar.")[:500]
+        apagados += 1
+        logger.warning("Emisor %s '%s' desactivado: sin presión de operación en su ficha", emisor.id, emisor.modelo)
+    if capturados or apagados:
+        db.session.commit()
+    return capturados, apagados
+
+
+def _texto_de_pagina(url: str) -> str | None:
+    """El texto legible de una ficha, sea PDF o HTML — el mismo camino que
+    recorre `validar_fichas_catalogo` producto a producto, en una función
+    para poder pedirlo suelto."""
+    from app.scraping.cliente import obtener_bytes, obtener_html
+    if url.lower().split("?")[0].endswith(".pdf"):
+        crudo, _ = obtener_bytes(url)
+        return _texto_de_pdf(crudo) if crudo is not None else None
+    html, _ = obtener_html(url)
+    if html is None:
+        return None
+    from bs4 import BeautifulSoup
+    return BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
+
+
 def _texto_de_pdf(crudo: bytes) -> str | None:
     """Texto de una ficha técnica en PDF, o None si no se pudo leer.
 
@@ -1641,11 +1702,14 @@ def validar_fichas_catalogo():
                     )
                 db.session.commit()
 
+        capturados_presion, apagados_sin_presion = _emisores_sin_presion()
+
         duracion = (datetime.now(timezone.utc) - inicio_total).total_seconds()
         logger.info(
             "validar_fichas_catalogo terminó en %.1fs — %s revisados, %s marcados descontinuados, "
-            "%s por revisar a mano, %s sin ficha registrada",
-            duracion, revisados, marcados, sospechosos, sin_ficha,
+            "%s por revisar a mano, %s sin ficha registrada, %s emisores con presión capturada, "
+            "%s emisores desactivados por no traerla",
+            duracion, revisados, marcados, sospechosos, sin_ficha, capturados_presion, apagados_sin_presion,
         )
         return {
             "duracion_s": duracion,
@@ -1653,6 +1717,8 @@ def validar_fichas_catalogo():
             "marcados_descontinuados": marcados,
             "por_revisar": sospechosos,
             "sin_ficha": sin_ficha,
+            "emisores_presion_capturada": capturados_presion,
+            "emisores_desactivados_sin_presion": apagados_sin_presion,
         }
 
 

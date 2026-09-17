@@ -7,7 +7,7 @@ no exige ningún campo, se actualiza solo lo que llega.
 """
 import re
 
-from marshmallow import Schema, ValidationError, fields, validate
+from marshmallow import Schema, ValidationError, fields, validate, validates_schema
 
 
 class BombaCreateSchema(Schema):
@@ -267,6 +267,11 @@ class TuberiaCreateSchema(Schema):
     rugosidad_mm = fields.Float(allow_none=True)
     caudal_lph = fields.Float(allow_none=True)
     alcance_m = fields.Float(allow_none=True)
+    # Presión nominal de operación del emisor (m.c.a.), de su ficha. Entra al
+    # CDT: un emisor activo sin ella no se propone (calculos/tuberia.py).
+    presion_operacion_m = fields.Float(allow_none=True, validate=validate.Range(min=0.1, max=200))
+    # Fracción del diámetro mojado usada como separación (aspersores).
+    traslape = fields.Float(allow_none=True, validate=validate.Range(min=0.3, max=1.0))
     precio_mxn = fields.Float(allow_none=True)
     proveedor = fields.Str(validate=validate.Length(max=200), allow_none=True)
     proveedor_telefono = fields.Str(validate=validate.Length(max=50), allow_none=True)
@@ -276,6 +281,19 @@ class TuberiaCreateSchema(Schema):
     garantia_anios = fields.Int(allow_none=True)
     specs_fuente = fields.Str(validate=validate.Length(max=500), allow_none=True)
     descontinuado = fields.Bool()
+
+
+    @validates_schema
+    def _emisor_activo_con_presion(self, data, **kwargs):
+        """Un gotero o aspersor que se da de alta ACTIVO tiene que traer su
+        presión de operación: es lo que fija la bomba, y sin ella el
+        dimensionador lo aparta (no lo propone). Que lo diga el formulario,
+        no el cálculo dos pantallas después."""
+        if data.get("material") in ("cinta_goteo", "aspersor") and data.get("activo", True) \
+                and data.get("presion_operacion_m") is None:
+            raise ValidationError(
+                "Un gotero o aspersor activo necesita su presión de operación (m.c.a.) de la ficha.",
+                field_name="presion_operacion_m")
 
 
 class TuberiaUpdateSchema(Schema):
@@ -293,6 +311,11 @@ class TuberiaUpdateSchema(Schema):
     rugosidad_mm = fields.Float(allow_none=True)
     caudal_lph = fields.Float(allow_none=True)
     alcance_m = fields.Float(allow_none=True)
+    # Presión nominal de operación del emisor (m.c.a.), de su ficha. Entra al
+    # CDT: un emisor activo sin ella no se propone (calculos/tuberia.py).
+    presion_operacion_m = fields.Float(allow_none=True, validate=validate.Range(min=0.1, max=200))
+    # Fracción del diámetro mojado usada como separación (aspersores).
+    traslape = fields.Float(allow_none=True, validate=validate.Range(min=0.3, max=1.0))
     precio_mxn = fields.Float(allow_none=True)
     proveedor = fields.Str(validate=validate.Length(max=200), allow_none=True)
     proveedor_telefono = fields.Str(validate=validate.Length(max=50), allow_none=True)

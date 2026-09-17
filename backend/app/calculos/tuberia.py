@@ -301,20 +301,28 @@ def emisores_a_la_presion(componentes: list[dict],
     plan propone trabaja con la bomba que el plan propone — sin segunda
     vuelta de cálculo.
 
-    Un emisor sin `presion_operacion_m` en su ficha no se puede juzgar y se
-    deja pasar (es el caso de un catálogo viejo; ya se avisa aparte que la
-    presión salió del método). Puro: lo prueba test_riego_mixto.
+    Un emisor SIN `presion_operacion_m` en su ficha tampoco se propone: no
+    se sabe si trabaja a la presión de diseño, y "no se sabe" no es "sí".
+    Se aparta con `motivo = 'sin_presion_en_ficha'` para que quede dicho
+    qué producto le falta el dato — nada de dejarlo pasar en silencio.
+    Puro: lo prueba test_riego_mixto.
 
-    @returns (los que quedan, los apartados con `presion_diseno_m`)
+    @returns (los que quedan, los apartados con `presion_diseno_m` y `motivo`)
     """
     metodo_de_material = {m: k for k, m in _MATERIAL_POR_METODO.items()}
     quedan, apartados = [], []
     for c in componentes:
         clave = metodo_de_material.get(c.get("material"))
-        limite = presion_emisor_por_metodo.get(clave) if clave else None
+        if not clave:
+            quedan.append(c)          # no es un emisor
+            continue
+        limite = presion_emisor_por_metodo.get(clave)
         propia = c.get("presion_operacion_m")
-        if clave and limite is not None and propia is not None and float(propia) > float(limite) + 1e-6:
-            apartados.append({**c, "presion_diseno_m": float(limite)})
+        if propia is None:
+            apartados.append({**c, "presion_diseno_m": limite, "motivo": "sin_presion_en_ficha"})
+            continue
+        if limite is not None and float(propia) > float(limite) + 1e-6:
+            apartados.append({**c, "presion_diseno_m": float(limite), "motivo": "pide_mas_presion"})
             continue
         quedan.append(c)
     return quedan, apartados

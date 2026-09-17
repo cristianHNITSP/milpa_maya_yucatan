@@ -850,6 +850,14 @@ def editar_tuberia(tuberia_id: int):
     antes = tub.to_dict()
     for campo, valor in data.items():
         setattr(tub, campo, valor)
+    # La misma regla del alta, sobre el resultado de la edición: un gotero
+    # o aspersor no puede quedar ACTIVO sin su presión de operación (ni
+    # activándolo, ni borrándole la presión). Sin esto el dimensionador lo
+    # apartaría en silencio.
+    if tub.material in ("cinta_goteo", "aspersor") and tub.activo and tub.presion_operacion_m is None:
+        db.session.rollback()
+        return jsonify({"error": "Un gotero o aspersor activo necesita su presión de operación (m.c.a.) de la ficha.",
+                        "detalle": {"presion_operacion_m": ["obligatoria con el emisor activo"]}}), 400
     log_accion(
         accion="CATALOGO_TUBERIA_EDITAR", tabla_afectada="catalogo.tuberia",
         registro_id=tub.id, usuario_id=int(get_jwt_identity()),

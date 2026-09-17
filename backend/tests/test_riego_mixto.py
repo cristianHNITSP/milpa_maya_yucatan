@@ -1318,20 +1318,16 @@ def test_la_presion_del_emisor_sale_del_catalogo(app):
         assert d["filtrado_m"] == float(metodo.perdida_filtrado_m)
         assert d["distribucion_m"] == float(metodo.perdida_distribucion_m)
 
-        # 2) Sin dato en el catálogo: respaldo del método, y se dice.
-        guardadas = [(c, c.presion_operacion_m) for c in cintas]
+        # 2) Sin dato en el catálogo NO hay respaldo: el cálculo se niega y
+        #    dice por qué (ver test_sin_emisor_con_presion_el_calculo_se_niega).
         try:
             for c in cintas:
                 c.presion_operacion_m = None
             db.session.flush()
             emisor2, modelos2 = presion_emisor_del_catalogo("goteo")
             assert emisor2 is None and modelos2 == []
-            ficha2 = caracteristicas_riego("goteo")
-            assert ficha2["desglose_presion"]["origen_emisor"] == "metodo"
-            assert ficha2["desglose_presion"]["emisor_m"] == float(metodo.presion_emisor_m)
-            assert ficha2["presion_m"] == pytest.approx(
-                float(metodo.presion_emisor_m) + float(metodo.perdida_filtrado_m)
-                + float(metodo.perdida_distribucion_m), abs=0.01)
+            with pytest.raises(ValueError, match="presión de operación"):
+                caracteristicas_riego("goteo")
         finally:
             db.session.rollback()
 
@@ -1375,16 +1371,13 @@ def test_un_emisor_que_pide_mas_presion_que_el_diseno_no_se_propone():
     ]
     # Diseño a la mediana de los dos aspersores (24.6): el alto se aparta.
     quedan, fuera = emisores_a_la_presion(catalogo, {"aspersion": 24.6, "goteo": 10.2})
-    assert [c["modelo"] for c in fuera] == ["asp alto"]
+    assert [(c["modelo"], c["motivo"]) for c in fuera] == [("asp alto", "pide_mas_presion"), ("asp sin dato", "sin_presion_en_ficha")]
     assert fuera[0]["presion_diseno_m"] == 24.6
-    assert [c["modelo"] for c in quedan] == ["asp bajo", "asp sin dato", "cinta", "tubo"], (
-        "sin dato en la ficha no se juzga; la cinta cumple justo; la tubería no es emisor")
-    # Diseño AL alto: nadie se aparta (igual no es mayor).
+    assert [c["modelo"] for c in quedan] == ["asp bajo", "cinta", "tubo"], (
+        "sin dato en la ficha NO se propone; la cinta cumple justo; la tubería no es emisor")
+    # Diseño AL alto: solo se aparta el que no trae dato.
     quedan2, fuera2 = emisores_a_la_presion(catalogo, {"aspersion": 28.12, "goteo": 10.2})
-    assert fuera2 == [] and len(quedan2) == 5
-    # Sin presión de diseño para un método (respaldo sin desglose): no se filtra.
-    quedan3, fuera3 = emisores_a_la_presion(catalogo, {"aspersion": None})
-    assert fuera3 == [] and len(quedan3) == 5
+    assert [c["modelo"] for c in fuera2] == ["asp sin dato"] and len(quedan2) == 4
 
 
 def test_la_propuesta_solo_lleva_emisores_que_trabajan_a_su_presion(app):
@@ -1418,3 +1411,120 @@ def test_la_propuesta_solo_lleva_emisores_que_trabajan_a_su_presion(app):
             else:
                 assert a.modelo in modelos_ok
         assert esc["hidraulica"]["desglose_presion"]["emisor_m"] == mediana
+
+
+# ─────────────────────────────────────────────────────────────
+# NADA de casos base ni fallos silenciosos en la presión
+#
+# Pedido: "no debería haber un caso base, nada de fallos silenciosos".
+# Sin desglose sembrado, o sin ningún emisor con presión en su ficha, el
+# cálculo se NIEGA con el motivo — no dimensiona con 10 m supuestos como
+# hizo producción durante dos semanas.
+# ─────────────────────────────────────────────────────────────
+
+def test_sin_emisor_con_presion_el_calculo_se_niega_con_motivo(app):
+    from app import db
+    from app.catalogo.models import Tuberia
+    from app.calculos.brain import caracteristicas_riego
+
+    with app.app_context():
+        cintas = (Tuberia.query.filter_by(activo=True, material="cinta_goteo")
+                  .filter(Tuberia.deleted_at.is_(None), Tuberia.descontinuado.is_(False)).all())
+        if not cintas:
+            pytest.skip("sin cintas activas")
+        try:
+            for c in cintas:
+                c.presion_operacion_m = None
+            db.session.flush()
+            with pytest.raises(ValueError, match="presión de operación"):
+                caracteristicas_riego("goteo")
+        finally:
+            db.session.rollback()
+
+
+def test_sin_desglose_sembrado_el_calculo_se_niega_con_motivo(app):
+    from app import db
+    from app.parcelas.models import MetodoRiego
+    from app.calculos.brain import caracteristicas_riego
+
+    with app.app_context():
+        m = MetodoRiego.query.filter_by(clave="goteo").first()
+        if m is None:
+            pytest.skip("sin método goteo")
+        try:
+            m.perdida_filtrado_m = None
+            db.session.flush()
+            with pytest.raises(ValueError, match="desglose de presión"):
+                caracteristicas_riego("goteo")
+        finally:
+            db.session.rollback()
+
+
+def test_un_emisor_activo_sin_presion_no_pasa_en_silencio():
+    from app.calculos.tuberia import emisores_a_la_presion
+    catalogo = [
+        {"modelo": "con dato", "material": "aspersor", "presion_operacion_m": 21.09},
+        {"modelo": "sin dato", "material": "aspersor", "presion_operacion_m": None},
+    ]
+    quedan, fuera = emisores_a_la_presion(catalogo, {"aspersion": 21.09})
+    assert [c["modelo"] for c in quedan] == ["con dato"]
+    assert [(c["modelo"], c["motivo"]) for c in fuera] == [("sin dato", "sin_presion_en_ficha")]
+
+
+def test_el_formulario_no_deja_dar_de_alta_un_emisor_activo_sin_presion():
+    from marshmallow import ValidationError
+    from app.catalogo.schemas import TuberiaCreateSchema
+    base = {"modelo": "Aspersor X", "material": "aspersor", "diametro_interior_mm": 19.0, "caudal_lph": 1300, "alcance_m": 10}
+    with pytest.raises(ValidationError) as e:
+        TuberiaCreateSchema().load(base)
+    assert "presion_operacion_m" in e.value.messages
+    # Con la presión, pasa; e inactivo sin presión también (queda apagado, no se propone).
+    assert TuberiaCreateSchema().load({**base, "presion_operacion_m": 21.09})["presion_operacion_m"] == 21.09
+    assert TuberiaCreateSchema().load({**base, "activo": False})["activo"] is False
+    # Un tubo no es emisor: no se le exige.
+    assert TuberiaCreateSchema().load({"modelo": "Tubo", "material": "pvc", "diametro_interior_mm": 25.0})
+
+
+def test_el_extractor_lee_la_presion_de_las_fichas_reales():
+    """Las frases tal como aparecen en las fichas cargadas (Truper, Golden Tree)."""
+    from app.scraping.extraccion_specs import presion_operacion_de_texto as f, extraer_specs
+    assert f("Presión de trabajo de 30 a 90 psi, recomendado para uso agrícola") == 21.09
+    assert f("Presión de trabajo 40 a 90 psi") == 28.12
+    assert f("presión de trabajo 0.7-1.0 bar; presión nominal 1.0 bar; 1.0 l/h") == 10.2
+    assert f("Presión de operación 2 kg/cm²") == 20.0
+    assert f("Tubo PVC RD-26, presión máxima 11.2 kg/cm2") is None, "la máxima que aguanta no es la de operación"
+    # Y entra en las specs del candidato, que es lo que la tarea de Celery guarda.
+    specs = extraer_specs("Aspersor agrícola 3/4\" latón. Caudal 1300 l/h. Alcance 10 m. Presión de trabajo 30 a 90 psi.", "tuberia")
+    assert specs.get("presion_operacion_m") == 21.09 and specs.get("alcance_m") == 10.0
+
+
+def test_la_tarea_semanal_captura_o_apaga_emisores_sin_presion(app):
+    """`validar_fichas_catalogo` → `_emisores_sin_presion`: con ficha
+    legible captura la presión; sin ella, desactiva y lo dice. Sin red."""
+    from app import db
+    from app.catalogo.models import Tuberia
+    from app.tasks import _emisores_sin_presion
+
+    with app.app_context():
+        con_ficha = Tuberia(modelo="PRUEBA aspersor con ficha", material="aspersor", diametro_interior_mm=19,
+                            activo=True, ficha_tecnica_url="https://ficha.prueba/asp")
+        sin_ficha = Tuberia(modelo="PRUEBA gotero sin ficha", material="cinta_goteo", diametro_interior_mm=16, activo=True)
+        db.session.add_all([con_ficha, sin_ficha])
+        db.session.flush()
+        try:
+            def leer(url):
+                return "Presión de trabajo de 30 a 90 psi" if url.endswith("/asp") else None
+            capturados, apagados = _emisores_sin_presion(leer_pagina=leer)
+            assert (capturados, apagados) == (1, 1)
+            assert float(con_ficha.presion_operacion_m) == 21.09 and con_ficha.activo
+            assert sin_ficha.presion_operacion_m is None and sin_ficha.activo is False
+            assert "DESACTIVADO" in (sin_ficha.specs_fuente or "")
+            # Segunda pasada: nada que hacer (idempotente).
+            assert _emisores_sin_presion(leer_pagina=leer) == (0, 0)
+        finally:
+            db.session.rollback()
+            for t in (con_ficha, sin_ficha):
+                fila = Tuberia.query.filter_by(modelo=t.modelo).first()
+                if fila is not None:
+                    db.session.delete(fila)
+            db.session.commit()

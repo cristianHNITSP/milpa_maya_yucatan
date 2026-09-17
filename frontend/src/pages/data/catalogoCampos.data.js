@@ -167,6 +167,34 @@ export const CAMPOS_TUBERIA = [
         clave: 'rugosidad_mm', label: 'Rugosidad absoluta (mm)', tipo: 'numero',
         ayuda: 'PVC y polietileno ≈ 0.0015. Solo cambia si la pared no es lisa.',
     },
+    // ── Solo EMISORES (gotero / aspersor): lo que el cálculo lee de ellos ──
+    //
+    // Estos cuatro no existían en el formulario: los emisores se cargaban
+    // solo por script o migración, y un aspersor dado de alta aquí nacía
+    // sin caudal, sin alcance y sin presión — o sea, inservible para el
+    // dimensionador sin que nada lo dijera.
+    {
+        clave: 'caudal_lph', label: 'Caudal (L/h) — emisores',
+        tipo: 'numero',
+        ayuda: 'Aspersor: litros por hora de UN aspersor a su presión de operación. Cinta: litros por hora por METRO de cinta.',
+    },
+    {
+        clave: 'alcance_m', label: 'Alcance del chorro (m) — aspersores',
+        tipo: 'numero',
+        ayuda: 'Radio mojado a la presión de operación, de la ficha. Es lo que se dibuja en el mapa. Cinta de goteo: 0.',
+    },
+    {
+        clave: 'presion_operacion_m', label: 'Presión de operación (m.c.a.) — emisores',
+        tipo: 'numero',
+        ayuda: 'OBLIGATORIA para un gotero o aspersor activo: es la presión que fija la bomba. De la ficha: '
+            + 'con un rango (30–90 psi) el mínimo; con "nominal", esa. 1 psi = 0.7031 m; 1 bar = 10.2 m. '
+            + 'Sin ella el producto no se propone.',
+    },
+    {
+        clave: 'traslape', label: 'Traslape (0–1) — aspersores',
+        tipo: 'numero',
+        ayuda: 'Fracción del diámetro mojado que se usa como separación entre aspersores. Sin valor, manda el parámetro del escenario.',
+    },
     { clave: 'riesgo_stock', label: 'Riesgo de acabarse', tipo: 'toggle' },
     { clave: 'activo', label: 'Activo (disponible para el dimensionador)', tipo: 'toggle' },
     { clave: 'ficha_tecnica_url', label: 'Ficha técnica (PDF del fabricante)', tipo: 'texto' },

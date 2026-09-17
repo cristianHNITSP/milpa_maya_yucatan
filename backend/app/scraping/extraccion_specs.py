@@ -234,6 +234,53 @@ def _precio_es_por_metro(texto: str, precio: float | None) -> bool:
     return False
 
 
+# ── Presión de operación de un emisor, de su ficha ───────────────────────
+#
+# Lo que la tarea de descubrimiento (`descubrir_productos_candidatos` →
+# `extraer_specs`) tiene que sacar de la página de un gotero o aspersor
+# para que el candidato llegue con el dato que fija la bomba. Sin esto un
+# emisor aprobado desde un candidato nacía sin presión y el dimensionador
+# lo apartaba.
+#
+# Se admite en psi, bar, kg/cm² o m.c.a. y se devuelve en METROS de columna
+# de agua. Con un RANGO ("30 a 90 psi", "0.7-1.0 bar") se toma el MÍNIMO:
+# es el punto de operación válido de menor energía, el que conviene a una
+# bomba solar, y el mismo criterio con que se cargaron los Truper
+# (scripts/catalogo_investigacion.py). Si la ficha dice "nominal", manda
+# esa.
+_A_METROS = {"psi": 0.7031, "bar": 10.197, "kg/cm2": 10.0, "kg/cm²": 10.0, "kgf/cm2": 10.0,
+             "mca": 1.0, "m.c.a.": 1.0, "m.c.a": 1.0}
+_UNIDAD = r"(psi|bar|kgf?/cm[2²]|m\.?c\.?a\.?)"
+
+
+def presion_operacion_de_texto(texto: str) -> float | None:
+    t = texto.lower()
+    # 1) "presión nominal 1.0 bar": manda.
+    m = re.search(rf"presi[oó]n\s+nominal[^\d]{{0,25}}(\d+(?:[.,]\d+)?)\s*{_UNIDAD}", t)
+    if m:
+        return _a_mca(m.group(1), m.group(2))
+    # 2) rango de trabajo: "presión de trabajo 30 a 90 psi", "0.7-1.0 bar".
+    m = re.search(rf"presi[oó]n\s+(?:de\s+)?(?:trabajo|operaci[oó]n|servicio|recomendada)[^\d]{{0,25}}"
+                  rf"(\d+(?:[.,]\d+)?)\s*(?:{_UNIDAD})?\s*(?:a|-|–|hasta)\s*(\d+(?:[.,]\d+)?)\s*{_UNIDAD}", t)
+    if m:
+        return _a_mca(m.group(1), m.group(4))
+    # 3) un solo valor: "presión de trabajo 1 bar".
+    m = re.search(rf"presi[oó]n\s+(?:de\s+)?(?:trabajo|operaci[oó]n|servicio|recomendada)[^\d]{{0,25}}(\d+(?:[.,]\d+)?)\s*{_UNIDAD}", t)
+    if m:
+        return _a_mca(m.group(1), m.group(2))
+    return None
+
+
+def _a_mca(valor: str, unidad: str) -> float | None:
+    v = float(valor.replace(",", "."))
+    u = unidad.replace(" ", "")
+    factor = _A_METROS.get(u) or (0.7031 if u == "psi" else 10.197 if u == "bar" else 10.0 if u.startswith("kg") else 1.0)
+    metros = round(v * factor, 2)
+    # Fuera de lo que un emisor de riego trabaja (0.1–200 m.c.a.) no es una
+    # presión de operación: es la máxima de una tubería o un número suelto.
+    return metros if 0.1 <= metros <= 200 else None
+
+
 def _specs_tuberia(texto: str) -> dict:
     specs = {}
     material = _primero_que_aparezca(texto, _MATERIALES_TUBERIA)
@@ -256,6 +303,9 @@ def _specs_tuberia(texto: str) -> dict:
     alcance = _num(r"alcance", r"m\b", texto)
     if alcance is not None:
         specs["alcance_m"] = alcance
+    presion = presion_operacion_de_texto(texto)
+    if presion is not None:
+        specs["presion_operacion_m"] = presion
     # "rollo de 100 m" / "roll of 100 m" — el largo que sí completa el
     # precio: sin esto el técnico ve un precio y no tiene con qué
     # dividirlo para saber si es razonable.
