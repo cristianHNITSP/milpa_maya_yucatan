@@ -287,7 +287,7 @@ export class CapaRiego3D {
             if (pieza.tipo === 'aspersor' && pieza.radio) {
                 const disco = discoMojado(pieza.radio);
                 disco.position.set(x, altoCultivo + disco.position.y, z);
-                disco.renderOrder = -1;
+                disco.traverse((o) => { o.renderOrder = -1; o.frustumCulled = false; });
                 disco.frustumCulled = false;
                 this.scene.add(disco);
                 this._piezas3d.push(disco);

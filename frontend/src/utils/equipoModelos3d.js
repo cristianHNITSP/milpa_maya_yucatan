@@ -41,7 +41,7 @@
 // cuadro a cuadro, sin sprite plano de relevo. Ver `ajustarAlZoom`.
 import * as THREE from 'three';
 import { lienzoDeSprite } from './spritesRiego';
-import { RIEGO_AGUA } from '../components/graficas/paleta';
+import { RIEGO_MOJADO } from '../components/graficas/paleta';
 
 /**
  * Píxeles que como mínimo mide una pieza en pantalla, a cualquier zoom.
@@ -56,7 +56,7 @@ import { RIEGO_AGUA } from '../components/graficas/paleta';
 // El aspersor a 48 como la bomba: su dibujo (`alzadoAspersor`) ocupa solo
 // la mitad baja del lienzo —cabeza y vástago—, así que con 22 px la cabeza
 // medía 10 y no se distinguía del maíz. Reportado: "los aspersores no salen".
-const MIN_PX = { estructura: 34, bomba: 42, controlador: 42, aspersor: 48, gotero: 3 };
+const MIN_PX = { estructura: 40, bomba: 64, controlador: 60, aspersor: 52, gotero: 6 };
 
 /** Los colores del sprite de la estructura (`dibujoArreglo`), para que la
  *  placa 3D sea la misma pieza y no una parecida. */
@@ -215,16 +215,23 @@ export function vastago(alto) {
  * constante.
  */
 export function discoMojado(radio) {
-    const geo = new THREE.CircleGeometry(radio, 40);
-    geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({
-        color: RIEGO_AGUA, transparent: true, opacity: 0.13,
-        depthWrite: false, side: THREE.DoubleSide,
-    });
-    const m = new THREE.Mesh(geo, mat);
-    m.position.y = 0.05;
-    m.userData.tipo = 'disco';
-    return m;
+    const g = new THREE.Group();
+    // El relleno, tenue (varios se solapan a propósito), y su BORDE, más
+    // marcado: es el borde el que dice "hasta aquí llega el agua". Sin él,
+    // con cuatro discos encimados solo se veía una mancha azul sin forma.
+    const relleno = new THREE.Mesh(
+        new THREE.CircleGeometry(radio, 48),
+        new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+    );
+    const borde = new THREE.Mesh(
+        new THREE.RingGeometry(radio * 0.985, radio, 64),
+        new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+    );
+    for (const m of [relleno, borde]) { m.rotation.x = -Math.PI / 2; g.add(m); }
+    g.position.y = 0.05;
+    g.userData.tipo = 'disco';
+    g.userData.radio = radio;
+    return g;
 }
 
 /**
@@ -241,14 +248,17 @@ export function discoMojado(radio) {
  */
 export function goteros(puntosXZ, altura) {
     if (!puntosXZ.length) return null;
-    const geo = new THREE.CircleGeometry(1, 10);
-    geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color: RIEGO_AGUA, toneMapped: false });
+    // ESFERAS, no discos tumbados: un disco a ras de suelo se escorza con la
+    // cámara inclinada y bajo el cultivo no se veía ("las goteras no se
+    // ven"). Una esfera tiene el mismo tamaño desde cualquier ángulo, y va
+    // en el aguamarina de lo mojado, no en el azul de la cinta.
+    const geo = new THREE.SphereGeometry(1, 8, 6);
+    const mat = new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, toneMapped: false });
     const malla = new THREE.InstancedMesh(geo, mat, puntosXZ.length);
     const m = new THREE.Matrix4();
     for (let i = 0; i < puntosXZ.length; i++) {
         const [x, z] = puntosXZ[i];
-        m.makeTranslation(x, altura + 0.02, z);
+        m.makeTranslation(x, altura + 0.06, z);
         malla.setMatrixAt(i, m);
     }
     malla.instanceMatrix.needsUpdate = true;
@@ -280,8 +290,8 @@ export function ajustarAlZoom(piezas, ojo, mPorPx) {
                 p.userData.radio = r;
                 const pts = p.userData.puntos;
                 for (let i = 0; i < pts.length; i++) {
-                    m.makeTranslation(pts[i][0], p.userData.altura + 0.02, pts[i][1]);
-                    m.scale(new THREE.Vector3(r, 1, r));
+                    m.makeTranslation(pts[i][0], p.userData.altura + 0.06 + r, pts[i][1]);
+                    m.scale(new THREE.Vector3(r, r, r));
                     p.setMatrixAt(i, m);
                 }
                 p.instanceMatrix.needsUpdate = true;

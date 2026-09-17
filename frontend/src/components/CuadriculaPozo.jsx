@@ -1,3 +1,4 @@
+import { yHorizonte, delanteDeCamara, recortarAlHorizonte } from '../utils/horizonte';
 import {
     useEffect, useMemo, useRef, useState,
 } from 'react';
@@ -907,7 +908,12 @@ const CuadriculaPozo = ({
                     punto(DISTANCIA_ARREGLO_M + ARREGLO_FONDO_M / 2, ARREGLO_ANCHO_M / 2),
                     punto(DISTANCIA_ARREGLO_M - ARREGLO_FONDO_M / 2, ARREGLO_ANCHO_M / 2),
                 ];
-                const finito = (p) => Number.isFinite(p.x) && Number.isFinite(p.y);
+                // Delante de la cámara, no solo finito: con la vista
+                // inclinada, un punto por detrás se proyecta finito y del
+                // lado contrario (ver utils/horizonte.js) y el equipo se
+                // dibujaba disparado hacia arriba, fuera del lienzo.
+                const yHor = yHorizonte(mapa);
+                const finito = (p) => delanteDeCamara(p, yHor);
 
                 if (finito(bomba) && esquinas.every(finito)) {
                     const equipo = token('--map-equipo', '#a33c1f');
@@ -982,14 +988,26 @@ const CuadriculaPozo = ({
                     const rotulosRed = [];
                     if (conduccion) {
                         conduccion.tramos.forEach((tramo, i) => {
-                            const enPantalla = tramo.map((c) => mapa.project(c));
-                            if (!enPantalla.every(finito)) return;
-                            conHalo(() => {
-                                ctx.beginPath();
-                                ctx.moveTo(enPantalla[0].x, enPantalla[0].y);
-                                for (const q of enPantalla.slice(1)) ctx.lineTo(q.x, q.y);
-                                ctx.stroke();
-                            });
+                            const proyectado = tramo.map((c) => mapa.project(c));
+                            // Lo que queda por detrás de la cámara no se
+                            // dibuja, y el segmento que cruza el horizonte
+                            // se corta en él. Antes se saltaba el tramo
+                            // entero si UN vértice no era finito — y si era
+                            // finito pero reflejado, se dibujaba disparado
+                            // hacia arriba (reportado con captura).
+                            const visibles = recortarAlHorizonte(proyectado, yHor);
+                            if (!visibles.length) return;
+                            // Para las flechas y el rótulo se usa el trozo
+                            // más largo que quedó a la vista.
+                            const enPantalla = visibles.reduce((a, b) => (b.length > a.length ? b : a));
+                            for (const trozo of visibles) {
+                                conHalo(() => {
+                                    ctx.beginPath();
+                                    ctx.moveTo(trozo[0].x, trozo[0].y);
+                                    for (const q of trozo.slice(1)) ctx.lineTo(q.x, q.y);
+                                    ctx.stroke();
+                                });
+                            }
 
                             // ── Por dónde va el agua ──────────────────
                             //

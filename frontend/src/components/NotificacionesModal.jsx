@@ -573,6 +573,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                     // pero `vista` —de donde sale lo que se
                                     // ve— se quedaba con el aviso viejo.
                                     onRegenerado={recargarYCongelar}
+                                    onDescargado={onDidDismiss}
                                 />
                             ))}
                         </div>

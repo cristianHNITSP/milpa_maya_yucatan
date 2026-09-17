@@ -55,13 +55,18 @@ export function recargarAvisosReportes() {
 
 export function useAvisosReportes() {
     const { sesion } = useAuth();
-    // Un INVITADO no tiene reportes: no tiene cuenta a la que pertenezcan.
-    // Sin esta comprobación se le pedía el conteo y se le abría el socket en
-    // cada pantalla, y como no hay sesión respondía 401, se intentaba renovar
-    // —otro 401— y el socket entraba en bucle de reconexión. Medido en la
-    // consola del navegador: veinte 401 y cuatro intentos de socket solo por
-    // entrar sin cuenta y abrir el panel una vez.
-    const hayCuenta = sesion?.tipo === 'usuario';
+    // El invitado SIN sesión contra el backend (la marca optimista, sin
+    // cookie) no tiene nada que pedir: pedirle el conteo y abrirle el socket
+    // daba veinte 401 y un bucle de reconexión (medido). Por eso la puerta
+    // mira `puedeDimensionar`, que solo es cierto con la sesión establecida.
+    // Cuenta O invitado con sesión: el invitado genera su documento
+    // (`solo_documento`) y el backend se lo lista y le manda su
+    // REPORTE_LISTO — pero este hook lo dejaba fuera y la campana no le
+    // enseñaba nada ni contaba el pendiente; solo la ruta /notificaciones lo
+    // veía. Reportado con captura: "no sale en avisos ni en la campanita".
+    // `puedeDimensionar` es la sesión de invitado de verdad (contra el
+    // backend), no la marca optimista sin cookie.
+    const hayCuenta = sesion?.tipo === 'usuario' || (sesion?.tipo === 'invitado' && sesion?.puedeDimensionar === true);
     const [datos, setDatos] = useState({ sinLeer: 0, reportes: [] });
 
     const refrescar = useCallback(() => {

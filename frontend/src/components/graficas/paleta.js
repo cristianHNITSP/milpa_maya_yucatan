@@ -108,3 +108,8 @@ export const RIEGO_TINTA = '#4A4A4A';  // el gris metal del diagrama
 export const RIEGO_PANEL = '#3D6B8F';   // el azul del módulo
 export const RIEGO_METAL = '#7A7E77';   // postes, rieles y estructura
 export const RIEGO_TUBO = '#5AA9DD';    // la conducción
+// Lo que el agua MOJA (el disco del aspersor, el gotero): otro tono que la
+// tubería, un aguamarina claro. Con todo en el mismo azul, el riego se
+// perdía entre la cinta y la conducción — reportado: "todo es azul,
+// entonces el azul de riego se pierde".
+export const RIEGO_MOJADO = '#8FE0EA';

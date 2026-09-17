@@ -14,7 +14,7 @@ import { ETIQUETA_ESCENARIO } from '../utils/escenarios';
  * pantalla completa, con todos paginados— y una tarjeta copiada en dos
  * lugares es una tarjeta que acaba viéndose distinta en cada uno.
  */
-const AvisoDocumento = ({ a, onRegenerado }) => {
+const AvisoDocumento = ({ a, onRegenerado, onDescargado = null }) => {
     // Cuál de las dos acciones está en marcha, para desactivar las dos y
     // enseñar el giro en la que se pulsó. Dos toques seguidos en "volver a
     // generar" encolan dos tareas y salen dos documentos iguales.
@@ -168,6 +168,11 @@ const AvisoDocumento = ({ a, onRegenerado }) => {
                             setOcupado('descargando');
                             try {
                                 await descargarReporte(a.id, a.titulo);
+                                // Descargado: quien lo enseña en una hoja
+                                // (la campana) la cierra — lo que se vino a
+                                // hacer ya está hecho. Reportado: "si le doy
+                                // a descargar el modal no desaparece".
+                                onDescargado?.();
                             } catch (e) {
                                 avisoError(e, 'No se pudo descargar el documento.');
                             } finally {

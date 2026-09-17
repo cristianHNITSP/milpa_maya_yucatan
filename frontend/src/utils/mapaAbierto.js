@@ -98,4 +98,22 @@ export function onCambioMapaAbierto(cb) {
  * dispara uno arriba y luego de detectar que está en el mapa ya pasan
  * abajo". Con esto cada aviso pregunta por el contexto al nacer.
  */
-export const posicionAvisos = () => (mapaPrincipalAbierto() ? 'bottom-center' : 'top-center');
+export const posicionAvisos = () => (
+    mapaPrincipalAbierto() && !hayModalEncima() ? 'bottom-center' : 'top-center'
+);
+
+/**
+ * ¿Hay un modal, hoja o alerta de Ionic presentada AHORA? Un modal sin mapa
+ * (el de dimensionar, un formulario) no se registra en `abiertos`, así que
+ * "solo el mapa grande" seguía siendo cierto y el aviso salía abajo — bajo
+ * la hoja, tapando sus botones. Reportado: "al dimensionar los toasts salen
+ * abajo; entiendo que es por el mapa grande, pero estoy sobre ese elemento".
+ * Se mira el DOM al crear el aviso: Ionic marca lo presentado con
+ * `.show-modal` / `overlay-hidden` ausente.
+ */
+export function hayModalEncima() {
+    if (typeof document === 'undefined') return false;
+    return Boolean(document.querySelector(
+        'ion-modal.show-modal:not(.overlay-hidden), ion-action-sheet:not(.overlay-hidden), ion-alert:not(.overlay-hidden), ion-popover:not(.overlay-hidden)',
+    ));
+}
