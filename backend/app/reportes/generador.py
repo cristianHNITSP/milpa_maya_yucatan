@@ -917,6 +917,13 @@ def _avisos_de(res, zona) -> list[str]:
         texto = a.get("mensaje") if isinstance(a, dict) else a
         if texto:
             avisos.append(str(texto))
+        # `sin_bomba` trae las que más cerca estuvieron y por qué no
+        # (selector.py::diagnostico_sin_bomba): en papel también tiene que
+        # verse, es lo que el técnico necesita para buscar la bomba que falta.
+        if isinstance(a, dict) and a.get("candidatas"):
+            avisos.append("Las que más cerca estuvieron: " + "; ".join(
+                f"{(c.get('marca') or '').strip()} {c.get('modelo')} ({c.get('motivo')})".strip()
+                for c in a["candidatas"]) + ".")
     for a in agro.get("avisos_metodo") or []:
         # Dos clases de aviso conviven aquí: el de método por cultivo (usa /
         # sugerido) y el del emisor apartado por presión (trae `mensaje`

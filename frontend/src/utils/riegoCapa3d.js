@@ -22,8 +22,9 @@ import { perfEvento } from './perfLog';
 import { vectoresDeCamara } from './arbolesImpostores';
 import { ESTILOS_RIEGO, HALO_RIEGO, lineasDeRiego } from './riegoLineas';
 import { piezasDelTrazado } from './equipoPiezas';
-import { modeloDePieza, discoMojado, goteros, soltarModelo, ajustarAlZoom, soltarTexturasEquipo } from './equipoModelos3d';
+import { modeloDePieza, discoMojado, goteros, vastago, soltarModelo, ajustarAlZoom, soltarTexturasEquipo } from './equipoModelos3d';
 import { goterosAlineados } from './goterosAlineados';
+import { perfilDeCultivo } from './cultivosSurcos';
 
 const VERT = /* glsl */ `
 attribute vec3 aA;
@@ -267,19 +268,40 @@ export class CapaRiego3D {
         const bombaXZ = bomba ? local(bomba.lngLat) : null;
         for (const pieza of piezas) {
             const [x, z] = local(pieza.lngLat);
-            // Lo que moja, PRIMERO: va tumbado en el suelo y sin escribir
-            // profundidad, así que tiene que dibujarse antes que la pieza.
+            // ── El aspersor va SOBRE el cultivo, no dentro ──────────────
+            //
+            // Reportado: "dimensioné con aspersores y simplemente no salen
+            // en el mapa". Salían — a 0.85 m del suelo, dentro de un maíz
+            // de 2.2 m dibujado en 3D, con su disco de riego a ras de
+            // tierra bajo las matas. Como en el campo: el aspersor se monta
+            // en un vástago que asoma por encima del dosel, y lo que moja
+            // cae sobre el dosel. La altura sale del perfil del cultivo que
+            // riega (cultivosSurcos.js, el mismo que dibuja las matas).
+            const altoCultivo = pieza.tipo === 'aspersor'
+                ? (perfilDeCultivo(pieza.cultivo || '').alto || 0) : 0;
+            // Las matas varían hasta +14 % sobre el perfil (cultivosSurcos):
+            // el vástago pasa a la más alta, y medio metro más.
+            const yBase = pieza.tipo === 'aspersor' ? altoCultivo * 1.15 + 0.5 : 0;
+            // Lo que moja, PRIMERO: va tumbado y sin escribir profundidad,
+            // así que tiene que dibujarse antes que la pieza.
             if (pieza.tipo === 'aspersor' && pieza.radio) {
                 const disco = discoMojado(pieza.radio);
-                disco.position.set(x, disco.position.y, z);
+                disco.position.set(x, altoCultivo + disco.position.y, z);
                 disco.renderOrder = -1;
                 disco.frustumCulled = false;
                 this.scene.add(disco);
                 this._piezas3d.push(disco);
             }
+            if (yBase > 0) {
+                const tubo = vastago(yBase);
+                tubo.position.set(x, tubo.position.y, z);
+                tubo.frustumCulled = false;
+                this.scene.add(tubo);
+                this._piezas3d.push(tubo);
+            }
             const modelo = modeloDePieza(pieza);
             if (!modelo) continue;
-            modelo.position.set(x, 0, z);
+            modelo.position.set(x, yBase, z);
             if (modelo.userData.fijo && bombaXZ) {
                 // Girar +Z local (el frente) hacia el pozo.
                 modelo.rotation.y = Math.atan2(bombaXZ[0] - x, bombaXZ[1] - z);
@@ -343,7 +365,13 @@ export class CapaRiego3D {
         if (this._piezas3d?.length) {
             vectoresDeCamara(this.camera.projectionMatrix.elements, this._dcha, this._arriba, this._ojo);
             const lat = this.map.getCenter().lat;
-            const mPorPx = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom) / razon;
+            // Metros por píxel CSS, no por píxel del lienzo: `MIN_PX` es un
+            // tamaño que se toca con el dedo, y un dedo mide lo mismo en
+            // cualquier pantalla. Dividido por `razon` (píxeles físicos), en
+            // un teléfono con DPR 3 los 42 px quedaban en 14 px de pantalla
+            // — "la bomba y el controlador se ven demasiado pequeños en
+            // móviles", reportado.
+            const mPorPx = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom);
             ajustarAlZoom(this._piezas3d, this._ojo, mPorPx);
         }
         this.renderer.resetState();

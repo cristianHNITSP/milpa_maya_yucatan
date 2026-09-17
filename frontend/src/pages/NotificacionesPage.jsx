@@ -8,12 +8,10 @@ import { useAvisosBusquedas } from '../hooks/useAvisosBusquedas';
 import ListaVacia from '../components/ListaVacia';
 import Paginador from '../components/Paginador';
 import { SkeletonList } from '../components/LoadingSkeletons';
-import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { apiFetch } from '../utils/apiCliente';
 import { avisoError } from '../utils/avisos';
 import { suscribir, iniciarHub, RECONECTADO } from '../utils/hubSocket';
 import { conTiempoMinimo } from '../utils/tiempoMinimo';
-import { useAuth } from '../context/AuthContext';
 import '../components/NotificacionesModal.css';
 
 /**
@@ -36,7 +34,6 @@ import '../components/NotificacionesModal.css';
  * diez es trabajo y datos que nadie pidió.
  */
 const NotificacionesPage = () => {
-    const { esInvitado } = useAuth();
     // Las búsquedas del bot, las mismas que enseña el panel de la campana.
     // No vienen del servidor (viven en utils/busquedasEnCurso.js, alimentadas
     // por el socket), así que no pasan por `cargar` ni por el paginador:
@@ -103,7 +100,6 @@ const NotificacionesPage = () => {
     }, []);
 
     useEffect(() => {
-        if (esInvitado) return undefined;
         let vivo = true;
         // `vivo` corta la respuesta que llega tarde: pasar dos páginas
         // seguidas dejaría la primera respuesta pisando a la segunda.
@@ -113,7 +109,7 @@ const NotificacionesPage = () => {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         cargar(pagina, () => vivo);
         return () => { vivo = false; };
-    }, [pagina, cargar, esInvitado]);
+    }, [pagina, cargar]);
 
     // ── Y que se entere de lo que pasa MIENTRAS está abierta ─────────────
     //
@@ -133,7 +129,6 @@ const NotificacionesPage = () => {
     // REPORTE_LISTO sí recarga: ahí cambian el estado, el tamaño y la fecha,
     // y el documento pasa a ser descargable.
     useEffect(() => {
-        if (esInvitado) return undefined;
         iniciarHub();
         const soltarProgreso = suscribir('REPORTE_PROGRESO', (ev) => {
             if (!ev?.reporte_id) return;
@@ -151,19 +146,16 @@ const NotificacionesPage = () => {
         // Al reconectar, lo que se haya perdido durante el corte.
         const soltarRe = suscribir(RECONECTADO, () => cargar(pagina, undefined, true));
         return () => { soltarProgreso?.(); soltarListo?.(); soltarRe?.(); };
-    }, [esInvitado, cargar, pagina]);
+    }, [cargar, pagina]);
 
-    if (esInvitado) {
-        return (
-            <AppLayout title="Notificaciones" pageHead={false}>
-                <RequiereCuenta
-                    titulo="Necesitas una cuenta"
-                    mensaje="Aquí verás los documentos que se generen para tus parcelas."
-                />
-            </AppLayout>
-        );
-    }
-
+    // Sin muro para el invitado. Lo hubo ("Necesitas una cuenta") y era de
+    // cuando un invitado no podía generar nada; hoy SÍ genera su documento
+    // (`solo_documento`, calculos/routes.py) y el backend se lo lista en
+    // `/api/reportes` y le manda su REPORTE_LISTO por el hub — pero esta
+    // pantalla lo mandaba a registrarse y él lo leía como "mis
+    // notificaciones no persisten". Reportado tal cual. Lo que el invitado
+    // no puede es GUARDAR el proyecto, y eso se le dice donde intenta
+    // guardarlo, no aquí.
     const lista = datos?.reportes ?? [];
 
     return (

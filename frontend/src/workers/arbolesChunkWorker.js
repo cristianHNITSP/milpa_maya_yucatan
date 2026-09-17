@@ -29,7 +29,7 @@
 //     `tipo: 'cancelar'` descarta un tinte que MapLibre ya no quiere.
 //   · `tipo: 'terrarium'` — tesela de relieve de respaldo convertida a la
 //     codificación mapbox, como píxeles (utils/relieveHybrid.js).
-import { superficieDosel, usarDoselLocal, alturasDoselCrudas, memoriaDosel } from '../utils/doselSuperficie';
+import { superficieDosel, usarDoselLocal, alturasDoselCrudas, memoriaDosel, FALLO_TEMPORAL } from '../utils/doselSuperficie';
 import { muestrearChunk } from '../utils/arbolesMuestreo';
 import { clasesUsoSuelo, usarUsoSueloLocal, esClaveUsoSuelo, memoriaUsoSuelo } from '../utils/usoSueloClases';
 import { tintarDosel, tintarUsoSuelo, terrariumAMapbox } from '../utils/tintesRaster';
@@ -128,6 +128,10 @@ async function construirCandidatos(z, x, y, cupo, cupoBaja, supDado) {
             .finally(() => { msUsoSuelo = performance.now() - t0; }),
     ]);
     const tClases = performance.now();
+    // No se pudo traer el dosel (red, tope, fallo): chunk vacío PROVISIONAL —
+    // se pinta vacío ahora, no se guarda y se vuelve a pedir. Antes caía en
+    // el `null` de abajo y quedaba "sin árboles" para siempre.
+    if (sup === FALLO_TEMPORAL) return { elegidos: [], quitados: 0, provisional: true, fallo: true };
     // Sin dosel = fuera de cobertura: chunk vacío, y es definitivo.
     if (!sup) return { elegidos: [], quitados: 0, provisional: false };
     const muestra = muestrearChunk({ z, x, y, cupo, cupoBaja, sup, clases });
@@ -159,6 +163,10 @@ const enCurso = new Set();
 
 async function tinteDosel(id, z, x, y, estilo) {
     const sup = await superficieDosel(z, x, y);
+    // Un fallo temporal se LANZA: en el hilo principal (dosel.js) eso es
+    // "avisar y devolver transparente", y MapLibre vuelve a pedir la tesela
+    // luego. Devolver `{}` la daría por vacía y se cachearía transparente.
+    if (sup === FALLO_TEMPORAL) throw new Error('dosel: la tesela no llegó (temporal)');
     if (!sup || cancelados.has(id)) return {};
     return { bitmap: await bitmapDePixeles(tintarDosel(sup, estilo, z, y), sup.ancho, sup.alto) };
 }

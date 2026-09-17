@@ -386,6 +386,82 @@ def bombas_compatibles(bombas: list[dict], contexto: dict) -> list[dict]:
     return _orden_neutro(compatibles)
 
 
+_NOMBRE_REGLA_BOMBA = {
+    "bomba_activa": "no está activa",
+    "potencia_fv_en_rango": "su rango de arreglo FV no cubre los kWp del sistema",
+    "carga_alcanza": "no levanta la carga",
+    "succion_alcanza": "es de superficie y no succiona desde esa profundidad",
+    "caudal_alcanza": "no da el caudal",
+}
+
+
+def diagnostico_sin_bomba(bombas: list[dict], contexto: dict) -> dict:
+    """POR QUÉ ninguna bomba cumple, con la regla que tumbó a las que más
+    cerca estuvieron. Reportado en producción (proyecto 4, 0.64 ha por
+    aspersión, CDT 55.6 m, 6.85 m³/h, 5.73 kWp): el aviso decía "ninguna
+    bomba cubre 55.6 m con 6.85 m³/h" y era mentira a medias — tres bombas
+    SÍ cubren carga y caudal (EVANS SD4100ME300G3, HYUNDAI HYWP3020,
+    GRUNDFOS 40 SQF 5); lo que las tumbó fue `potencia_fv_en_rango`: el
+    sistema pide 5.7 kWp y su arreglo máximo es 2.5/5.0/2.5. O sea: hace
+    falta una bomba MÁS GRANDE de las que hay en el catálogo, no otra
+    hidráulica. El agricultor y quien mantiene el catálogo tienen que leer
+    eso, no una frase genérica.
+
+    Devuelve el aviso `sin_bomba` con `motivo_dominante`, `candidatas` (las
+    que fallan UNA sola regla, con cuál) y `necesita` (lo que el sistema
+    pide, en sus tres números)."""
+    arreglos = [k for k in (contexto.get("arreglos_kwp") or [contexto.get("pfv_kwp")]) if k is not None]
+    carga = float(contexto.get("carga_requerida_m") or 0)
+    caudal = float(contexto.get("caudal_requerido_m3h") or 0)
+    pfv = float(contexto.get("pfv_kwp") or 0)
+    candidatas = []
+    for b in bombas:
+        if not b.get("activo", True):
+            continue
+        # La regla que falla con el arreglo que MEJOR le va (el más cercano a
+        # su rango): así una bomba no aparece como "fuera de rango FV" por
+        # el arreglo equivocado.
+        mejor = None
+        for kwp in arreglos:
+            fallan = [cl.nombre for cl in REGLAS_BOMBA if not cl.predicado(b, {**contexto, "pfv_kwp": kwp})]
+            if mejor is None or len(fallan) < len(mejor):
+                mejor = fallan
+        if mejor and len(mejor) == 1:
+            candidatas.append({
+                "marca": b.get("marca"), "modelo": b.get("modelo"),
+                "regla": mejor[0], "motivo": _NOMBRE_REGLA_BOMBA.get(mejor[0], mejor[0]),
+                "carga_max_m": b.get("carga_max_m"), "caudal_max_m3h": b.get("caudal_max_m3h"),
+                "fv_min_kwp": b.get("fv_min_kwp"), "fv_max_kwp": b.get("fv_max_kwp"),
+            })
+    dominante = None
+    if candidatas:
+        conteo = {}
+        for c in candidatas:
+            conteo[c["regla"]] = conteo.get(c["regla"], 0) + 1
+        dominante = max(conteo, key=conteo.get)
+    necesita = {"carga_m": round(carga, 1), "caudal_m3h": round(caudal, 2), "kwp": round(pfv, 2)}
+    if dominante == "potencia_fv_en_rango":
+        por_fv = [c for c in candidatas if c["regla"] == "potencia_fv_en_rango"]
+        mayor = max((float(c.get("fv_max_kwp") or 0) for c in por_fv), default=0)
+        mensaje = (f"El sistema pide {pfv:.1f} kWp de arreglo, {carga:.1f} m de carga y {caudal:.2f} m³/h. "
+                   f"Hay bombas que dan la carga y el caudal "
+                   f"({', '.join(f'{c["marca"]} {c["modelo"]}' for c in por_fv[:3])}) pero ninguna admite "
+                   f"un arreglo tan grande: la mayor llega a {mayor:.1f} kWp. Hace falta una bomba de más "
+                   f"potencia en el catálogo — o reducir la demanda (menos superficie por pozo, otro método de riego).")
+    elif dominante == "carga_alcanza":
+        mensaje = (f"Ninguna bomba del catálogo levanta {carga:.1f} m de carga con {caudal:.2f} m³/h: las que dan "
+                   f"el caudal se quedan cortas de carga. Hace falta una bomba de más carga, o bajar la presión "
+                   f"del riego / la longitud de la tubería.")
+    elif dominante == "caudal_alcanza":
+        mensaje = (f"Ninguna bomba del catálogo da {caudal:.2f} m³/h a {carga:.1f} m: las que levantan la carga "
+                   f"no dan el caudal. Hace falta una bomba de más caudal, o más horas de riego.")
+    else:
+        mensaje = (f"Ninguna bomba del catálogo cubre {carga:.1f} m de carga con {caudal:.2f} m³/h "
+                   f"y {pfv:.1f} kWp de arreglo.")
+    return {"codigo": "sin_bomba", "mensaje": mensaje, "motivo_dominante": dominante,
+            "necesita": necesita, "candidatas": candidatas[:5]}
+
+
 def _sin_sobradas(bombas: list[dict], contexto: dict) -> list[dict]:
     """Fuera las que cumplen por MUCHÍSIMO de más.
 
@@ -711,11 +787,7 @@ def equipo_que_cumple(
         if aviso:
             avisos.append(aviso)
     if not opciones_bomba:
-        avisos.append({
-            "codigo": "sin_bomba",
-            "mensaje": (f"Ninguna bomba del catálogo cubre {carga_requerida_m:.1f} m "
-                        f"de carga con {caudal_requerido_m3h:.2f} m3/h."),
-        })
+        avisos.append(diagnostico_sin_bomba(bombas, {**contexto, "arreglos_kwp": arreglos or [potencia_fv_kwp]}))
 
     # Compatibilidad eléctrica MPPT — el catálogo trae los números
     # (PanelSolar.voltaje_oc_v, Controlador.voltaje_entrada_v) pero nadie

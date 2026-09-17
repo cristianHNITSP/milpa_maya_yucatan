@@ -88,7 +88,9 @@ export const CADUCIDAD_MS = 21 * 24 * 3600 * 1000;
 // 16: calles, edificios y puentes se descuentan DENTRO del chunk otra vez, pero
 // leídos del PMTiles en el worker (utils/mascaraTeselas.js): ya no depende de
 // qué teselas había cargado MapLibre, que era el motivo de la versión 9.
-const VERSION = 16;
+// 17: hasta la 16 un chunk cuyo dosel no llegó (red, tope) se guardaba como
+// VACÍO definitivo. Las entradas viejas pueden ser de esas: se descartan.
+const VERSION = 17;
 
 // Tope de entradas. Cada chunk son ~56 bytes por árbol (ver `aColumnas`), o
 // sea ~22 KB con el cupo máximo de 400. 600 entradas ≈ 13 MB en disco, que

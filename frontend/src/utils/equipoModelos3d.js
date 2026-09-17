@@ -53,7 +53,10 @@ import { RIEGO_AGUA } from '../components/graficas/paleta';
  * metro real ya mide más de 42 px (a partir de ~z21.5). La ESTRUCTURA sí
  * se queda a escala en cuanto puede: es la que tiene que cubrir su área.
  */
-const MIN_PX = { estructura: 34, bomba: 42, controlador: 42, aspersor: 22, gotero: 3 };
+// El aspersor a 48 como la bomba: su dibujo (`alzadoAspersor`) ocupa solo
+// la mitad baja del lienzo —cabeza y vástago—, así que con 22 px la cabeza
+// medía 10 y no se distinguía del maíz. Reportado: "los aspersores no salen".
+const MIN_PX = { estructura: 34, bomba: 42, controlador: 42, aspersor: 48, gotero: 3 };
 
 /** Los colores del sprite de la estructura (`dibujoArreglo`), para que la
  *  placa 3D sea la misma pieza y no una parecida. */
@@ -189,6 +192,20 @@ export function modeloDePieza(pieza) {
         default: return null;
     }
     if (m) m.userData.tipo = pieza.tipo;
+    return m;
+}
+
+/** El vástago que sube el aspersor por encima del cultivo: un tubo de
+ *  hierro de `alto` metros, con la base en el suelo. Sin él, un aspersor
+ *  montado sobre maíz de 2.2 m parecería flotar. */
+export function vastago(alto) {
+    if (!(alto > 0)) return null;
+    const m = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.025, 0.025, alto, 6),
+        new THREE.MeshBasicMaterial({ color: '#4E585C', toneMapped: false }),
+    );
+    m.position.y = alto / 2;
+    m.userData.tipo = 'vastago';
     return m;
 }
 

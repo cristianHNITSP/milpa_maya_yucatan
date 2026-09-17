@@ -79,22 +79,40 @@ export function usarDoselLocal(clave, archivo) {
 
 /** Tesela cruda de dosel: archivo descargado si lo cubre, red si no. La usan
  *  la superficie (aquí) y la consulta puntual del hilo principal (dosel.js). */
+// ── "No hay tesela" y "no se pudo traer" NO son lo mismo ────────────────
+//
+// Hasta aquí las dos caían en `null`, y el worker leía `null` como "fuera de
+// cobertura: chunk vacío, y es definitivo". Así que un corte de red, un
+// tiempo agotado o un fetch que reventó dejaban ese chunk SIN ÁRBOLES
+// guardado en IndexedDB —definitivo, para siempre— hasta que la caché lo
+// expulsara. Reportado: "queda vacío por alguna circunstancia y no se
+// rellena". Ahora lo temporal se devuelve como `FALLO_TEMPORAL`: quien lo
+// recibe lo marca provisional, no lo persiste y lo vuelve a pedir.
+export const FALLO_TEMPORAL = Symbol('dosel: fallo temporal');
+
 export async function teselaDosel(z, x, y) {
     if (fuentesLocales.size) {
         const [lngO, latN] = esquinaTileDosel(x + 0.5, y + 0.5, z);
         for (const { pm, cabecera } of fuentesLocales.values()) {
             const h = await cabecera;
             if (h && lngO >= h.minLon && lngO <= h.maxLon && latN >= h.minLat && latN <= h.maxLat) {
-                const t = await pm.getZxy(z, x, y).catch(() => null);
-                if (t) return t;
+                const t = await pm.getZxy(z, x, y).catch(() => FALLO_TEMPORAL);
+                if (t) return t;   // tesela, o FALLO_TEMPORAL (un archivo local ilegible)
             }
         }
     }
     // Sin archivo que la cubra: la red — salvo que no la haya. Esperar el
     // tiempo límite para cada tesela sin conexión eran diez segundos de
     // chunk colgado por tesela.
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
-    return conTope(doselPM.getZxy(z, x, y));
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return FALLO_TEMPORAL;
+    try {
+        const t = await conTope(doselPM.getZxy(z, x, y));
+        // `undefined` de pmtiles = la tesela no existe en el archivo: eso sí
+        // es "sin cobertura". El tope agotado es temporal.
+        return t === TIEMPO_AGOTADO ? FALLO_TEMPORAL : (t ?? null);
+    } catch {
+        return FALLO_TEMPORAL;
+    }
 }
 
 // Esquina geográfica de un punto de tesela (x e y fraccionarios permitidos).
@@ -304,7 +322,7 @@ export function superficieDosel(z, x, y, tamSalida = 256) {
         // distinguen aquí porque a quien llama le da igual el motivo — lo que
         // importa es que NO quede cacheado para siempre un resultado que
         // todavía podría resolverse bien.
-        if (r === null) cacheSuperficie.delete(claveCache);
+        if (r === null || r === FALLO_TEMPORAL) cacheSuperficie.delete(claveCache);
         return r;
     });
     cacheSuperficie.set(claveCache, anotarBytes(promesa));
@@ -332,7 +350,8 @@ async function _superficieDoselSinCache(z, x, y, tamSalida) {
         : { z, x, y, factor: 1, subX: 0, subY: 0 };
 
     const tile = await teselaDosel(anc.z, anc.x, anc.y);
-    if (!tile || tile === TIEMPO_AGOTADO) return null;
+    if (tile === FALLO_TEMPORAL) return FALLO_TEMPORAL;
+    if (!tile) return null;
     const tPM = performance.now();
     const img = await pixelesDeImagen(tile.data);
     const tDecode = performance.now();
@@ -441,7 +460,12 @@ function ancestroCrudo(za, xa, ya) {
     const promesa = (async () => {
         perfEvento('dosel', null, { 'teselas decodificadas': true });
         const tile = await teselaDosel(za, xa, ya);
-        if (!tile || tile === TIEMPO_AGOTADO) return null;
+        if (tile === FALLO_TEMPORAL) {
+            // No se guarda: la siguiente petición vuelve a intentarlo.
+            ancestrosCrudos.delete(clave);
+            return FALLO_TEMPORAL;
+        }
+        if (!tile) return null;
         const img = await pixelesDeImagen(tile.data);
         const alturas = new Float32Array(img.width * img.height);
         const d = img.data;
@@ -450,7 +474,7 @@ function ancestroCrudo(za, xa, ya) {
             alturas[k] = alt >= SIN_DATO ? 0 : alt;
         }
         return { alturas, ancho: img.width, alto: img.height };
-    })().catch(() => null);
+    })().catch(() => { ancestrosCrudos.delete(clave); return FALLO_TEMPORAL; });
     ancestrosCrudos.set(clave, anotarBytes(promesa));
     if (ancestrosCrudos.size > TOPE_ANCESTROS_CRUDOS) ancestrosCrudos.delete(ancestrosCrudos.keys().next().value);
     return promesa;
@@ -468,6 +492,7 @@ export async function alturasDoselCrudas(z, x, y, tam = 128) {
         ? tileAncestro(z, x, y, ZOOM_DOSEL_MAX)
         : { z, x, y, factor: 1, subX: 0, subY: 0 };
     const base = await ancestroCrudo(anc.z, anc.x, anc.y);
+    if (base === FALLO_TEMPORAL) return FALLO_TEMPORAL;
     if (!base) return null;
     const alturas = new Float32Array(tam * tam);
     for (let py = 0; py < tam; py++) {

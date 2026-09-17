@@ -69,7 +69,7 @@ async function crudo(ruta, opciones = {}, nombreCookieCsrf = 'csrf_access_token'
 // Rutas propias del flujo de sesión — nunca deben disparar el reintento de
 // abajo (si /login o /refresh mismos devuelven 401, es una sesión de verdad
 // vencida/inválida, no algo que un refresh vaya a arreglar).
-const RUTAS_SIN_REINTENTO = new Set(['/api/auth/login', '/api/auth/refresh', '/api/auth/register']);
+const RUTAS_SIN_REINTENTO = new Set(['/api/auth/login', '/api/auth/refresh', '/api/auth/register', '/api/auth/invitado', '/api/auth/invitado/resume']);
 
 // El refresh ROTA el refresh token (ver auth/routes.py: el usado queda en la
 // blocklist). Si dos peticiones chocan con 401 casi a la vez y cada una
@@ -85,6 +85,33 @@ function refrescarSesion() {
             .finally(() => { refrescoEnCurso = null; });
     }
     return refrescoEnCurso;
+}
+
+// ── El invitado se REANUDA, no se echa ─────────────────────────────────────
+//
+// La sesión de un invitado son 5 h (auth/routes.py::HORAS_SESION_INVITADO);
+// pasadas, su access y su refresh mueren a la vez. Hasta aquí eso se trataba
+// igual que una cuenta vencida: "Tu sesión terminó, vuelve a entrar" y a la
+// pantalla de acceso — a alguien que NO tiene cuenta y que a lo mejor estaba
+// a media parcela. Y era incoherente: la revalidación al volver a primer
+// plano (AuthContext) SÍ lo reanudaba en silencio con `/invitado/resume`,
+// pero una petición cualquiera a las 5 h lo echaba. Reportado: "las sesiones
+// de esos usuarios no caducan correctamente, se siente raro su flujo".
+//
+// Ahora el 401 de un invitado pasa por el resume ANTES de darse por vencido,
+// y la petición original se reintenta. Solo si el resume también falla
+// (cookie de 30 días vencida, fila adjudicada o caducada) se avisa que la
+// sesión terminó. La marca la deja AuthContext en localStorage
+// (`sesion-invitado`), que es lo único que sobrevive sin cookies.
+const CLAVE_INVITADO = 'sesion-invitado';
+const esInvitadoLocal = () => { try { return localStorage.getItem(CLAVE_INVITADO) === '1'; } catch { return false; } };
+let resumeEnCurso = null;
+function reanudarInvitado() {
+    if (!resumeEnCurso) {
+        resumeEnCurso = crudo('/api/auth/invitado/resume', { method: 'POST' })
+            .finally(() => { resumeEnCurso = null; });
+    }
+    return resumeEnCurso;
 }
 
 
@@ -237,10 +264,21 @@ async function conRefresco(ruta, opciones) {
         // con 401, el intento de refresco fallaba TAMBIÉN con 401 (falta la
         // cookie), y eso disparaba "Tu sesión terminó" para cualquiera que
         // jamás había entrado — reportado tal cual, con captura, en el login.
-        if (!leerCookie('csrf_refresh_token')) throw error;
+        // …salvo el invitado, que sin cookies de sesión todavía puede
+        // reanudarse con su cookie de resumen (ver `reanudarInvitado`).
+        if (!leerCookie('csrf_refresh_token') && !esInvitadoLocal()) throw error;
         try {
-            await refrescarSesion();
+            if (leerCookie('csrf_refresh_token')) await refrescarSesion();
+            else throw error;
         } catch (fallo) {
+            if (esInvitadoLocal() && ruta !== '/api/auth/invitado/resume') {
+                try {
+                    await reanudarInvitado();
+                    return crudo(ruta, opciones);
+                } catch {
+                    // Ni resume: el invitado ya no existe como tal.
+                }
+            }
             // El refresh también falló: esta sesión se acabó de verdad. Se
             // reporta el 401 original a quien llamó —para que su pantalla
             // haga lo suyo— pero ADEMÁS se avisa a la app, que es la que

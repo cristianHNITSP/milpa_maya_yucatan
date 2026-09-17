@@ -94,6 +94,10 @@ export function piezasDelTrazado(equipo, emisores) {
             radio: Number.isFinite(p.radio_mojado_m) && p.radio_mojado_m > 0
                 ? Number(p.radio_mojado_m) : null,
             sector: p.sector ?? null,
+            // El cultivo que riega: de él sale la altura de su vástago (ver
+            // riegoCapa3d — un aspersor de 0.85 m dentro de maíz de 2.2 m
+            // no se ve; se monta sobre el dosel, como en el campo).
+            cultivo: p.cultivo ?? null,
             etiqueta: p.etiqueta ?? null,
         });
     }

@@ -25,7 +25,7 @@ Object.defineProperty(globalThis, 'navigator', {
     value: { onLine: false, hardwareConcurrency: 8 }, configurable: true,
 });
 
-const { teselaDosel, usarDoselLocal } = await import('../doselSuperficie.js');
+const { teselaDosel, usarDoselLocal, FALLO_TEMPORAL } = await import('../doselSuperficie.js');
 
 // Una tesela z13 que el archivo cubre (Yucatán).
 const Z = 13; const X = 2053; const Y = 3604;
@@ -35,7 +35,10 @@ const Z = 13; const X = 2053; const Y = 3604;
     const t0 = performance.now();
     const t = await teselaDosel(Z, X, Y);
     const ms = performance.now() - t0;
-    assert(t === null, 'sin archivo y sin conexión la tesela debe ser null');
+    // FALLO_TEMPORAL, no null: sin conexión no se sabe si hay dosel ahí. Un
+    // `null` se leía como "fuera de cobertura, vacío definitivo" y quedaba
+    // guardado sin árboles para siempre (ver dosel_fallo_temporal.check.mjs).
+    assert(t === FALLO_TEMPORAL, 'sin archivo y sin conexión la tesela es un fallo TEMPORAL, no un vacío');
     assert(ms < 500, `sin conexión no puede esperar el tiempo límite de red (tardó ${ms.toFixed(0)} ms, el tope son 10 s por tesela)`);
     assert(peticionesRed === 0, `sin conexión no debe intentar la red (${peticionesRed} peticiones)`);
     console.log(`OK: sin archivo y sin conexión devuelve null en ${ms.toFixed(0)} ms, sin tocar la red — antes eran 10 s de chunk colgado por tesela`);
@@ -56,7 +59,9 @@ const Z = 13; const X = 2053; const Y = 3604;
 {
     // Una tesela en otro continente.
     const t = await teselaDosel(Z, 100, 100);
-    assert(t === null, 'una tesela fuera del archivo, sin conexión, debe ser null');
+    // Fuera del archivo y sin red tampoco se sabe: temporal. (Con red, un
+    // `undefined` de pmtiles —la tesela no existe— sí es null.)
+    assert(t === FALLO_TEMPORAL, 'una tesela fuera del archivo, sin conexión, es un fallo temporal');
     console.log('OK: una tesela fuera de los límites del archivo no sale de él (se consulta su cabecera) y sin conexión queda en null');
 }
 
@@ -64,7 +69,7 @@ const Z = 13; const X = 2053; const Y = 3604;
 {
     usarDoselLocal('estado/dosel', null);
     const t = await teselaDosel(Z, X, Y);
-    assert(t === null, 'al quitar la descarga, sin conexión, vuelve a null');
+    assert(t === FALLO_TEMPORAL, 'al quitar la descarga, sin conexión, vuelve a fallo temporal');
     console.log('OK: al eliminar la descarga se deja de usar el archivo');
 }
 

@@ -476,10 +476,15 @@ async function construirChunk(map, z, x, y, cupo, hayTerreno) {
         elegidos = await construirCandidatosEnWorker(z, x, y, cupo, cupoBajaDe(z, y));
     } catch (err) {
         // Un chunk que falla no debe tumbar el remuestreo entero — se
-        // registra y se sigue con los demás, igual que un chunk vacío por
-        // falta de cobertura de dosel.
+        // registra y se sigue con los demás. Pero NO como un chunk vacío
+        // definitivo (así se quedaba "sin árboles" guardado en disco): como
+        // PROVISIONAL, que no se persiste y se vuelve a pedir en el
+        // siguiente remuestreo — y hay uno, porque `puntosArbolesEnVista`
+        // deja `elevacionCompleta=false` cuando queda algo provisional.
         console.error(`[arboles] worker falló para ${clave}`, err);
-        return [];
+        const vacio = [];
+        vacio.provisional = true;
+        return vacio;
     }
     const tWorker = performance.now();
 
@@ -1749,6 +1754,11 @@ export async function puntosArbolesEnVista(map, alProgresar) {
         // — se deja el relleno viejo tal cual, si había, en vez de borrarlo
         // por un fallo temporal.
         if (r === null) { elevacionCompleta = false; return; }
+        // Provisional (el dosel no llegó, o el worker falló): se pinta lo
+        // que haya, pero la vista NO se da por completa — así el reintento
+        // temporizado de MapView vuelve a pedir el chunk sin que nadie mueva
+        // la cámara. Es el "que se rellene solo" pedido.
+        if (r.provisional) elevacionCompleta = false;
         puntosPorChunk[i] = r;
         if (!alProgresar) return;
         const ahora = performance.now();

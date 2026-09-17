@@ -434,9 +434,16 @@ export const AuthProvider = ({ children }) => {
     // está revocado.
     useEffect(() => alTerminarSesion(({ revocada }) => {
         detenerHub();
+        // Un invitado llega aquí SOLO si tampoco se pudo reanudar
+        // (apiCliente ya intentó `/invitado/resume`): su cookie de 30 días
+        // venció o su fila caducó. No tiene cuenta a la que "volver a
+        // entrar": se le dice lo que pasó y que puede seguir sin cuenta.
+        const eraInvitadoAhora = sesionRef.current?.tipo === 'invitado';
         avisoInfo(revocada
             ? 'Tu sesión se cerró desde otro dispositivo. Vuelve a entrar.'
-            : 'Tu sesión terminó. Vuelve a entrar para continuar.');
+            : eraInvitadoAhora
+                ? 'Tu sesión de invitado caducó (30 días). Puedes volver a entrar sin cuenta; lo que no se guardó con una cuenta ya no se conserva.'
+                : 'Tu sesión terminó. Vuelve a entrar para continuar.');
         try {
             window.history.replaceState(null, '', '/');
         } catch {

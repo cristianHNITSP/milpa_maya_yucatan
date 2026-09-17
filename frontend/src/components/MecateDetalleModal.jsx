@@ -2466,6 +2466,19 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     <IonIcon slot="start" icon={alertCircleOutline} color="danger" />
                                     <IonLabel className="ion-text-wrap">
                                         <p>{aviso.mensaje}</p>
+                                        {/* `sin_bomba` trae las que MÁS cerca
+                                            estuvieron y la regla que las tumbó
+                                            (selector.py::diagnostico_sin_bomba):
+                                            sin esto, "ninguna bomba" se leía como
+                                            una falla y no como lo que es — el
+                                            catálogo no tiene una bomba de ese
+                                            tamaño. */}
+                                        {aviso.candidatas?.length > 0 && (
+                                            <IonNote>
+                                                Las que más cerca estuvieron:{' '}
+                                                {aviso.candidatas.map((c) => `${c.marca ?? ''} ${c.modelo} (${c.motivo})`).join('; ')}.
+                                            </IonNote>
+                                        )}
                                     </IonLabel>
                                 </IonItem>
                             ))}

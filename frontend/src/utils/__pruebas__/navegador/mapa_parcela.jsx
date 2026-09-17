@@ -66,7 +66,7 @@ const emisores = { type: 'FeatureCollection', features: [
     // (calculos/trazado.py): `radio_mojado_m` es lo que de verdad alcanza el
     // aspersor — 9.16 m para un marco de 12.96, no los 2 m que el sprite
     // dibujaba a ojo.
-    properties: { tipo: 'aspersor', metodo: 'aspersion', sector: i % 3, marco_m: 12.96, radio_mojado_m: 9.164 },
+    properties: { tipo: 'aspersor', metodo: 'aspersion', sector: i % 3, marco_m: 12.96, radio_mojado_m: 9.164, cultivo: 'Maíz / Milpa', cultivo_id: 1 },
   })),
   ...cintas,
 ] };
