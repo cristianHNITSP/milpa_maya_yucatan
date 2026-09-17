@@ -156,6 +156,15 @@ const EstadoBusquedaTiendas = ({
                             <IonNote>
                                 de {revisadas} página{revisadas === 1 ? '' : 's'}
                                 {' '}revisada{revisadas === 1 ? '' : 's'}
+                                {/* Búsqueda por categoría: una consulta por
+                                    clic. Decir cuál fue y si quedan más es lo
+                                    que evita que "terminó" se lea como "no
+                                    encontró nada más". */}
+                                {typeof diagnostico.quedan === 'number' && (
+                                    diagnostico.quedan > 0
+                                        ? ` · consulta ${diagnostico.consulta} de ${diagnostico.consultas}; toca Buscar para seguir`
+                                        : ` · las ${diagnostico.consultas} consultas hechas; el próximo Buscar empieza otra vuelta`
+                                )}
                             </IonNote>
                         </IonLabel>
                         {onCerrar && (

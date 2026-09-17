@@ -30,7 +30,7 @@ import {
 import { RECURSOS_CATALOGO } from '../pages/data/catalogoCampos.data';
 import { avisarResultadoMasivo } from '../utils/accionMasiva';
 import { avisoOk, avisoError } from '../utils/avisos';
-import { consumirFiltroCandidatos, onSeccionAdmin } from '../utils/busquedasEnCurso';
+import { consumirFiltroCandidatos, onSeccionAdmin, onCandidatosCambiados } from '../utils/busquedasEnCurso';
 import { cuando } from '../utils/formatoAviso';
 
 // tipo_producto (backend, singular) → recurso (frontend, plural) — mismo
@@ -225,10 +225,13 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     // último, se tira. Lo mismo para el esqueleto: la primera respuesta
     // en llegar apagaba `cargando` con la segunda todavía en vuelo.
     const turnoRef = useRef(0);
-    const cargar = useCallback((p = pagina) => {
+    // `silencioso`: recarga de fondo (el bot guardó un candidato, ver
+    // `onCandidatosCambiados`) — sin voltear la lista a esqueleto bajo
+    // las manos de quien está revisando.
+    const cargar = useCallback((p = pagina, silencioso = false) => {
         const turno = ++turnoRef.current;
         const esVigente = () => turno === turnoRef.current;
-        return Promise.resolve().then(() => setCargando(true))
+        return Promise.resolve().then(() => { if (!silencioso) setCargando(true); })
             .then(() => listarCandidatos({
                 estado: 'pendiente', pagina: p,
                 tipoProducto: tipoFiltro || null,
@@ -246,6 +249,9 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]);
 
     useEffect(() => { cargar(pagina); }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Lo que el bot va guardando mientras se mira la cola, sin refrescar
+    // a mano (reportado: "debo refrescar yo manual").
+    useEffect(() => onCandidatosCambiados(() => cargar(undefined, true)), [cargar]);
 
     // Cambiar un filtro y quedarse en la página 3 de un resultado que ya
     // no existe deja la lista vacía sin explicación — se vuelve a la 1.
@@ -548,7 +554,11 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                 modo: 'actualizar_ficha', productoId: item.id, campos: datos,
             });
         }
-        avisoOk('Candidato aprobado.');
+        // Cuántas tiendas se llevó: la de origen más las activas que
+        // "Buscar más tiendas" le encontró (`_enlaces_del_candidato`).
+        const extra = (candidato.fuentes_adicionales || [])
+            .filter((f) => f.activo !== false && !f.enlace_muerto_en && f.url && f.url !== candidato.url).length;
+        avisoOk(extra ? `Candidato aprobado con ${1 + extra} tiendas.` : 'Candidato aprobado.');
         // Ver el comentario en `confirmarDescarte`: recarga la página en vez
         // de recortar la lista en memoria.
         cargar(pagina);

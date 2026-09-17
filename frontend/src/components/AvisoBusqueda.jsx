@@ -39,9 +39,14 @@ export default function AvisoBusqueda({ b, onIrA, onQuitar }) {
                     corta. */}
                 {trabajando
                     ? (b.paso || 'Trabajando…')
-                    : (b.error || (nuevos
+                    : (b.error || ((nuevos
                         ? `Terminó: ${nuevos} producto${nuevos === 1 ? '' : 's'} nuevo${nuevos === 1 ? '' : 's'} esperando revisión.`
-                        : 'Terminó sin encontrar nada nuevo.'))}
+                        : 'Terminó sin encontrar nada nuevo.')
+                        // Una consulta por clic: cuál fue y si quedan más.
+                        + (typeof b.quedan !== 'number' ? ''
+                            : b.quedan > 0
+                                ? ` Consulta ${b.consulta} de ${b.consultas}; toca Buscar para seguir.`
+                                : ` Se hicieron las ${b.consultas} consultas.`)))}
                 {trabajando && nuevos ? (
                     <span className="aviso__pct">{nuevos} guardados</span>
                 ) : null}

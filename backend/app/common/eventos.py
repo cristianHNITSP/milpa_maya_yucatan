@@ -122,6 +122,10 @@ _TABLAS_DEL_PANEL = {
     "reporte",
     "bomba", "panel_solar", "controlador",
     "auditoria",
+    # La cola de Candidatos: el badge de la pestaña en /admin cuenta los
+    # pendientes, y sin esto no se enteraba de que el bot guardó uno
+    # (había que salir y volver a entrar a la pestaña, reportado).
+    "producto_candidato",
 }
 
 # Un solo aviso cada N segundos, como mucho. Sin esto, `auditoria` —que se

@@ -1371,6 +1371,62 @@ def _enlace_del_candidato(candidato: ProductoCandidato) -> dict:
     }
 
 
+def _enlaces_del_candidato(candidato: ProductoCandidato) -> list[dict]:
+    """El de origen MÁS cada tienda activa de `fuentes_adicionales`, sin
+    URLs repetidas.
+
+    Existe por un dato perdido, comprobado en producción: el candidato
+    #84 tenía 6 tiendas encontradas con "Buscar más tiendas" (tres con
+    precio) y al aprobarlo el controlador quedó con UN enlace, el PDF de
+    origen sin precio — las seis se quedaban en el JSONB del candidato,
+    que ya nadie mira. Reportado tal cual: "al buscar más tiendas no sale
+    opción múltiple para seleccionar lo que más me convenga, solo me
+    salía una fuente".
+
+    La elección la hace el revisor ANTES de aprobar, en la lista de
+    tiendas del candidato (EnlacesCandidato.jsx): lo que dé de baja ahí
+    (`activo: false`) no pasa; lo que deje activo pasa entero, con su
+    precio, y `_sincronizar_precio` toma el más barato.
+    """
+    enlaces = [_enlace_del_candidato(candidato)]
+    vistas = {candidato.url}
+    for f in candidato.fuentes_adicionales or []:
+        url = (f.get("url") or "").strip()
+        if not url or url in vistas or f.get("activo") is False or f.get("enlace_muerto_en"):
+            continue
+        vistas.add(url)
+        enlaces.append({
+            "tienda": f.get("tienda") or f.get("etiqueta") or "Descubierto en la web",
+            "url": url,
+            "precio_mxn": f.get("precio_mxn"),
+            "principal": False,
+            "activo": True,
+        })
+    return enlaces
+
+
+def _crear_enlaces_del_candidato(candidato: ProductoCandidato, producto) -> list:
+    """Da de alta en el producto los enlaces de `_enlaces_del_candidato`
+    que aún no tenga (por URL). Devuelve los creados. Lanza
+    `ValidationError` si alguno no pasa el esquema — quien llama decide
+    el 400 y el rollback."""
+    creados = []
+    for datos in _enlaces_del_candidato(candidato):
+        ya_existe = EnlaceProducto.query.filter_by(
+            tipo_producto=candidato.tipo_producto, producto_id=producto.id,
+            url=datos["url"]).first()
+        if ya_existe:
+            continue
+        datos = _enlace_create.load(datos)
+        enlace = EnlaceProducto(tipo_producto=candidato.tipo_producto,
+                                producto_id=producto.id, origen="rutina", **datos)
+        db.session.add(enlace)
+        db.session.flush()
+        _snapshot_historial(enlace, "rutina")
+        creados.append(enlace)
+    return creados
+
+
 # Campos OBLIGATORIOS de cada tipo, según sus propios esquemas de alta
 # (CreateSchema, más arriba) — la misma fuente de verdad que ya usa el
 # backend para decidir si un alta manual pasa o no, no una lista aparte
@@ -1950,25 +2006,23 @@ def buscar_candidatos_de_categoria(tipo_producto: str):
     if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
         return jsonify({"error": "Ya se está buscando para esta categoría."}), 409
 
-    # ── Troceada: una tarea por consulta, encadenadas ───────────────
+    # ── Una consulta por clic ────────────────────────────────────────
     #
-    # Era UNA tarea de ~7 minutos que se estrellaba contra su propio
-    # límite de tiempo en cuanto un buscador se colgaba (medido en los
-    # logs del worker: `raised unexpected: SoftTimeLimitExceeded()` a los
-    # 479 s, y antes se perdía todo lo encontrado). Ahora cada consulta es
-    # su propia tarea de ~1 minuto y encola la siguiente, así que ninguna
-    # se acerca al tope y un buscador colgado en la consulta 3 no tira las
-    # otras seis. Ver `buscar_categoria_paso` en app/tasks.py.
+    # Cada clic hace UNA consulta de texto (~1 min) y termina con su
+    # recuento; la siguiente la pide el siguiente clic. Por dónde va la
+    # categoría (qué consulta toca, lo ya visitado) vive en Redis, ver
+    # `buscar_categoria_paso` en app/tasks.py. Antes era una cadena de
+    # ~10 tareas que se encolaban solas: 12-15 minutos con la barra
+    # subiendo y bajando, sin nada que la parara — "se pone a buscar
+    # infinitamente", reportado tal cual.
     #
-    # El candado sigue siendo uno para TODA la cadena (`categoria:<tipo>`)
-    # y lo suelta el último trozo con `_terminar_busqueda`: si fuera por
-    # tarea, un segundo clic a mitad de la cadena lanzaría una búsqueda
-    # paralela de lo mismo.
+    # El candado (`categoria:<tipo>`) cubre esa consulta y lo suelta
+    # `_terminar_busqueda` al acabar.
     from app.tasks import buscar_categoria_paso
     tarea = buscar_categoria_paso.delay(
         tipo_producto, int(get_jwt_identity()))
     return jsonify({
-        "mensaje": "Búsqueda en curso. Se avisará al terminar.",
+        "mensaje": "Buscando. Se avisará al terminar esta consulta.",
         "tarea_id": tarea.id,
         "clave": clave,
     }), 202
@@ -2049,7 +2103,11 @@ def aprobar_candidato(candidato_id: int):
             datos = schema_alta.load(data.get("datos") or {})
         except ValidationError as err:
             return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
-        if Modelo.query.filter_by(clave=datos.get("clave")).first():
+        # Solo la bomba tiene `clave`: filtrar por ella en un panel, un
+        # controlador o una tubería reventaba con InvalidRequestError
+        # (500) — aprobar como "nuevo" solo funcionaba para bombas.
+        if hasattr(Modelo, "clave") and datos.get("clave") \
+                and Modelo.query.filter_by(clave=datos["clave"]).first():
             return jsonify({"error": "Ya existe un producto con esa clave"}), 409
         producto = Modelo(**datos)
         db.session.add(producto)
@@ -2095,27 +2153,20 @@ def aprobar_candidato(candidato_id: int):
     else:
         return jsonify({"error": "modo debe ser 'nuevo' o 'actualizar_ficha'"}), 400
 
-    # El enlace de compra, en los dos modos — ver _enlace_del_candidato.
-    # Si ya existiera un enlace con esa URL para este producto (candidato
-    # re-encontrado tras haberlo aprobado antes de otra forma), no se
-    # duplica.
-    ya_existe = EnlaceProducto.query.filter_by(
-        tipo_producto=candidato.tipo_producto, producto_id=producto.id, url=candidato.url,
-    ).first()
-    if not ya_existe:
-        datos_enlace = _enlace_del_candidato(candidato)
-        try:
-            datos_enlace = _enlace_create.load(datos_enlace)
-        except ValidationError as err:
-            db.session.rollback()
-            return jsonify({"error": "El enlace del candidato no es válido", "detalle": err.messages}), 400
-        enlace = EnlaceProducto(tipo_producto=candidato.tipo_producto, producto_id=producto.id, origen="rutina", **datos_enlace)
-        db.session.add(enlace)
-        db.session.flush()
-        if enlace.principal:
-            _dejar_un_solo_principal(candidato.tipo_producto, producto.id, enlace.id)
+    # Los enlaces de compra, en los dos modos: el de origen Y las tiendas
+    # activas que se le encontraron (ver _enlaces_del_candidato). Los que
+    # ya existan por URL (candidato re-encontrado tras haberlo aprobado
+    # antes de otra forma) no se duplican.
+    try:
+        creados = _crear_enlaces_del_candidato(candidato, producto)
+    except ValidationError as err:
+        db.session.rollback()
+        return jsonify({"error": "Un enlace del candidato no es válido", "detalle": err.messages}), 400
+    if creados:
+        principal = next((e for e in creados if e.principal), None)
+        if principal is not None:
+            _dejar_un_solo_principal(candidato.tipo_producto, producto.id, principal.id)
         _sincronizar_precio(candidato.tipo_producto, producto)
-        _snapshot_historial(enlace, "rutina")
 
     candidato.estado = "aprobado"
     candidato.revisado_por = actor_id
@@ -2212,26 +2263,18 @@ def comparar_y_aprobar_candidatos():
             },
         )
 
-    # ── Los enlaces, uno por candidato aprobado ───────────────────────────
+    # ── Los enlaces: el de origen y las tiendas activas de cada aprobado ──
     ultimo_enlace = None
     for cid in ids_aprobar:
         candidato = por_id[cid]
-        ya_existe = EnlaceProducto.query.filter_by(
-            tipo_producto=tipo_producto, producto_id=producto.id, url=candidato.url,
-        ).first()
-        if not ya_existe:
-            datos_enlace = _enlace_del_candidato(candidato)
-            try:
-                datos_enlace = _enlace_create.load(datos_enlace)
-            except ValidationError as err:
-                db.session.rollback()
-                return jsonify({"error": f"El enlace del candidato #{cid} no es válido",
-                                "detalle": err.messages}), 400
-            enlace = EnlaceProducto(tipo_producto=tipo_producto, producto_id=producto.id, origen="rutina", **datos_enlace)
-            db.session.add(enlace)
-            db.session.flush()
-            ultimo_enlace = enlace
-            _snapshot_historial(enlace, "rutina")
+        try:
+            creados = _crear_enlaces_del_candidato(candidato, producto)
+        except ValidationError as err:
+            db.session.rollback()
+            return jsonify({"error": f"Un enlace del candidato #{cid} no es válido",
+                            "detalle": err.messages}), 400
+        if creados:
+            ultimo_enlace = creados[-1]
         candidato.estado = "aprobado"
         candidato.revisado_por = actor_id
         candidato.revisado_en = datetime.now(timezone.utc)

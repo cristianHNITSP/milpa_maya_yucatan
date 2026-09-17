@@ -57,14 +57,13 @@ const oyentes = new Set();
 // quedó en 90 % hasta recargar la app a mano.
 //
 // Aquí vive en el módulo, como el resto del estado, y cuenta desde la
-// ÚLTIMA SEÑAL, no desde el arranque: una categoría son ~7 trozos y
-// tarda más de 6 min en total, pero publica progreso cada pocos segundos
-// mientras trabaja (medido en los logs del hub: un `PANEL_CAMBIO` cada 3-4
-// s). Cinco minutos sin nada es más que el tope duro de un trozo (180 s)
-// más su espera en cola, y coincide con lo que tarda el servidor en soltar
-// solo el candado de una cadena muerta (`_CANDADO_BUSQUEDA_S`, 7 min desde
-// el arranque del último trozo): cuando esto dispara, reintentar ya no
-// contesta "ya se está buscando".
+// ÚLTIMA SEÑAL, no desde el arranque: una consulta de categoría tarda
+// hasta 2-3 min y publica progreso cada pocos segundos mientras trabaja
+// (medido en los logs del hub: un `PANEL_CAMBIO` cada 3-4 s). Cinco
+// minutos sin nada es más que el tope duro de una consulta (180 s) más su
+// espera en cola, y coincide con lo que tarda el servidor en soltar solo
+// el candado de una búsqueda muerta (`_CANDADO_BUSQUEDA_S`, 7 min): cuando
+// esto dispara, reintentar ya no contesta "ya se está buscando".
 const SIN_SENALES_MS = 5 * 60 * 1000;
 const vigias = new Map();
 
@@ -287,9 +286,38 @@ const RUTA_DE_DESTINO = { candidatos: '/admin', catalogo: '/admin' };
 function fraseFinal(b) {
     const que = String(b.clave).startsWith('candidato:') ? ['tienda', 'tiendas'] : ['candidato', 'candidatos'];
     const n = typeof b.nuevos === 'number' ? b.nuevos : null;
-    if (n === null) return `Terminó: ${b.titulo}.`;
-    if (n === 0) return `Terminó ${b.titulo}: nada nuevo que revisar.`;
-    return `${b.titulo}: ${n} ${n === 1 ? que[0] : que[1]} ${n === 1 ? 'nuevo' : 'nuevos'} por revisar.`;
+    // "Consulta 5 de 10 — toca Buscar para seguir": cada clic hace una
+    // consulta y para. Sin esto el usuario no sabía que había más por
+    // pedir, ni que la búsqueda había terminado de verdad.
+    const cola = typeof b.quedan !== 'number' ? ''
+        : b.quedan > 0
+            ? ` Consulta ${b.consulta} de ${b.consultas}; toca Buscar para seguir.`
+            : ` Se hicieron las ${b.consultas} consultas.`;
+    if (n === null) return `Terminó: ${b.titulo}.${cola}`;
+    if (n === 0) return `Terminó ${b.titulo}: nada nuevo que revisar.${cola}`;
+    return `${b.titulo}: ${n} ${n === 1 ? que[0] : que[1]} ${n === 1 ? 'nuevo' : 'nuevos'} por revisar.${cola}`;
+}
+
+// ── "Alguien tocó la cola de Candidatos" ────────────────────────────────
+//
+// El badge de la pestaña y la lista de Candidatos solo se releían al
+// entrar/salir de la pestaña o al aprobar/descartar desde ahí: lo que el
+// bot iba GUARDANDO mientras buscaba no se veía hasta refrescar a mano.
+// Reportado tal cual: "se buscaron candidatos pero en el badge no se
+// actualiza, debo refrescar yo manual o abrir la pestaña".
+//
+// Dos señales, por si una no llega: `PANEL_CAMBIO` lo publica el ORM al
+// confirmar una fila de `producto_candidato` (con antirrebote de 3 s en
+// el servidor, así que un lote de guardados puede juntarse en uno), y
+// `BUSQUEDA_TIENDAS_LISTA` es el final de cada búsqueda, que llega
+// siempre. Un `PANEL_CAMBIO` sin `tablas` es de una versión vieja del
+// servidor: se atiende igual, que releer de más no duele.
+export function onCandidatosCambiados(cb) {
+    const a = suscribir('PANEL_CAMBIO', (ev) => {
+        if (!Array.isArray(ev?.tablas) || ev.tablas.includes('producto_candidato')) cb();
+    });
+    const b = suscribir('BUSQUEDA_TIENDAS_LISTA', () => cb());
+    return () => { a?.(); b?.(); };
 }
 
 function anunciarFinal(b) {
@@ -354,6 +382,11 @@ suscribir('BUSQUEDA_TIENDAS_LISTA', (ev) => {
         // conserva el que anotó quien pulsó el botón.
         ...(ev.destino ? { destino: ev.destino } : {}),
         nuevos: typeof encontrados === 'number' ? encontrados : undefined,
+        // Cuál fue y cuántas quedan (búsqueda por categoría: una consulta
+        // por clic, ver `buscar_categoria_paso` en app/tasks.py). Es lo
+        // que convierte "Buscar" en "Seguir buscando (5 de 10)".
+        ...(typeof ev.quedan === 'number'
+            ? { consulta: ev.consulta, consultas: ev.consultas, quedan: ev.quedan } : {}),
     }, ev);
     anunciarFinal(busquedas[ev.clave]);
     // Se limpia sola al rato. `setTimeout` y no un barrido periódico: hay

@@ -165,6 +165,24 @@ const TablaComparativaCandidatos = ({
                                 <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
                                     {c.precio_mxn != null ? pesos(c.precio_mxn) : 'Sin precio'}
                                 </IonNote>
+                                {/* Las tiendas que "Buscar más tiendas" le encontró
+                                    y siguen activas van CON él al aprobarlo
+                                    (`_enlaces_del_candidato`, catalogo/routes.py).
+                                    Antes se quedaban en el candidato y el producto
+                                    salía con una sola tienda; reportado: "solo me
+                                    salía una fuente". Para dejar una fuera: darla
+                                    de baja en "Tiendas" del candidato. */}
+                                {(() => {
+                                    const extra = (c.fuentes_adicionales || [])
+                                        .filter((f) => f.activo !== false && !f.enlace_muerto_en && f.url && f.url !== c.url);
+                                    if (!extra.length) return null;
+                                    return (
+                                        <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                                            {`+ ${extra.length} tienda${extra.length === 1 ? '' : 's'} más: `}
+                                            {extra.map((f) => `${f.tienda || f.etiqueta || f.url}${f.precio_mxn != null ? ` ${pesos(f.precio_mxn)}` : ''}`).join(' · ')}
+                                        </IonNote>
+                                    );
+                                })()}
                             </IonLabel>
                         </IonItem>
                     ))}

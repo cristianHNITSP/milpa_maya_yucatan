@@ -80,7 +80,7 @@ import { retrasoEntrada } from '../utils/entradaEscalonada';
 import PanelDeSegmento from '../components/PanelDeSegmento';
 import CatalogoItemPanel from '../components/CatalogoItemPanel';
 import CandidatosPanel from '../components/CandidatosPanel';
-import { consumirSeccionAdmin, onSeccionAdmin } from '../utils/busquedasEnCurso';
+import { consumirSeccionAdmin, onSeccionAdmin, onCandidatosCambiados } from '../utils/busquedasEnCurso';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
 import EnlacesProducto from '../components/EnlacesProducto';
@@ -688,6 +688,9 @@ const AdminResumenPage = () => {
         // marca como riesgo de cascada.
         Promise.resolve().then(recargarTotalCandidatos);
     }, [recargarTotalCandidatos, segmento]);
+    // Y en vivo: lo que el bot guarda mientras busca, o lo que otra
+    // sesión aprueba. Ver `onCandidatosCambiados`.
+    useEffect(() => onCandidatosCambiados(recargarTotalCandidatos), [recargarTotalCandidatos]);
 
     // No pone `cargandoUsuarios` en `true` aquí: el estado ya arranca en
     // `true` (useState de arriba) para la carga inicial. Recargas
@@ -1978,8 +1981,13 @@ const AdminResumenPage = () => {
                                         buscar candidatos nuevos mientras se
                                         mira lo eliminado no tiene sentido. */}
                                     {!verEliminadosCatalogo && RECURSOS_CATALOGO[recursoActivo].tipoProducto && (() => {
-                                        const buscandoEsta = busquedaTiendas.buscando(
-                                            claveCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto));
+                                        const claveEsta = claveCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto);
+                                        const buscandoEsta = busquedaTiendas.buscando(claveEsta);
+                                        // Cada clic hace UNA consulta y para; si el
+                                        // servidor dijo que quedan más, el botón lo
+                                        // dice ("Seguir buscando") en vez de parecer
+                                        // que vuelve a empezar de cero.
+                                        const quedan = busquedaTiendas.estadoDe(claveEsta)?.diagnostico?.quedan;
                                         return (
                                             <LqBtn
                                                 icon={searchOutline}
@@ -1996,7 +2004,7 @@ const AdminResumenPage = () => {
                                                 onClick={() => buscarCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto)}
                                                 aria-label={`Buscar candidatos nuevos de ${RECURSOS_CATALOGO[recursoActivo].titulo}`}
                                             >
-                                                {buscandoEsta ? 'Buscando…' : 'Buscar'}
+                                                {buscandoEsta ? 'Buscando…' : (quedan > 0 ? 'Seguir buscando' : 'Buscar')}
                                             </LqBtn>
                                         );
                                     })()}

@@ -641,9 +641,13 @@ def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None,
             # este trozo: con el troceado, `consultas` tiene una sola y el
             # porcentaje saldría siempre 5 %.
             n = desplazamiento + i
-            bitacora.paso(
-                round(5 + 90 * n / max(len(todas), 1)),
-                f"Consulta {n + 1} de {len(todas)}: {consulta}")
+            # Con `solo_indice` (una consulta por clic, ver
+            # `buscar_categoria_paso`) la barra es de ESTA consulta y
+            # arranca en 5 %: ponerla en 5 + 90·n/N y que `revisando`
+            # la devolviera a 15 % era el sube-y-baja que se leía como
+            # "busca infinitamente".
+            pct = 5 if solo_indice is not None else round(5 + 90 * n / max(len(todas), 1))
+            bitacora.paso(pct, f"Consulta {n + 1} de {len(todas)}: {consulta}")
         for candidato in _buscar_y_procesar(
             consulta, vistos, tipo_producto=tipo_producto, relacionados_out=relacionados,
             bitacora=bitacora, sin_tiempo=sin_tiempo,

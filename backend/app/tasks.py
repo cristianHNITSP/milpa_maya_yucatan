@@ -3,6 +3,7 @@ Definición de tareas asíncronas con Celery para el sistema SIMDES.
 Incluye el proceso ETL de actualización climática optimizado y escalable.
 """
 
+import json
 import os
 import logging
 import re
@@ -2318,25 +2319,26 @@ SEGUNDOS_BUSQUEDA_CATEGORIA_DURO = 540
 SEGUNDOS_PRESUPUESTO_CATEGORIA = SEGUNDOS_BUSQUEDA_CATEGORIA - 60
 
 
-# ── Troceado: una tarea de Celery por CONSULTA ───────────────────────────
+# ── Una consulta por clic ────────────────────────────────────────────────
 #
-# La búsqueda de una categoría hace unas 7 consultas de texto y cada una
-# abre hasta 8 páginas con 12 s de espera: unos 7 minutos en total. En UNA
-# sola tarea eso es jugar contra el límite de Celery en cada corrida, y se
-# perdía —medido en los logs del worker:
+# La búsqueda de una categoría son ~10 consultas de texto (4 genéricas +
+# una por marca ya en el catálogo, `consultas_de`) y cada una abre hasta 8
+# páginas con 12 s de espera. Primero fue UNA tarea de ~7 minutos que se
+# estrellaba contra su límite (`SoftTimeLimitExceeded` a los 479 s,
+# medido); después una CADENA de tareas, una por consulta, que se
+# encolaban solas. La cadena arregló el tope pero desde la pantalla era
+# lo mismo: 12-15 minutos con la barra subiendo a 95 % y volviendo a 15 %
+# diez veces seguidas (`revisando` reinicia el porcentaje por lote), sin
+# nada que la parara. Reportado tal cual: "se pone a buscar infinitamente
+# y no hay nada que lo detenga; lo óptimo es que haga, busque, encuentre
+# y ya, listo — yo debo ser quien vuelve a dar para seguir buscando".
 #
-#     15:31:20  Task buscar_candidatos_de_categoria received
-#     15:39:19  raised unexpected: SoftTimeLimitExceeded()
-#
-# Troceado, cada tarea hace UNA consulta (~1 min) y encola la siguiente, así
-# que ninguna se acerca a su tope y el avance es más fino: la pantalla puede
-# decir "consulta 3 de 7" con la cuenta de verdad. Decisión tomada con el
-# usuario: "trocearlo en varias tareas".
-#
-# La memoria entre trozos (URLs ya visitadas y links por expandir) viaja en
-# los argumentos de la tarea, que es lo único que Celery garantiza entre
-# ejecuciones. Son listas de cadenas: serializan sin problema y no crecen
-# más allá de unos cientos de entradas por categoría.
+# Ahora cada clic hace UNA consulta y termina (~1 min), con su recuento y
+# su "consulta 4 de 10". La memoria entre clics (qué consulta toca, las
+# URLs ya visitadas y los links por expandir) vive en Redis por categoría
+# (`_cursor_categoria`), no en los argumentos de una tarea siguiente que
+# ya no existe. Al agotar las consultas se hace la coda de relacionados y
+# el cursor vuelve al principio: el siguiente clic empieza otra vuelta.
 SEGUNDOS_PASO_CATEGORIA = 150
 SEGUNDOS_PASO_CATEGORIA_DURO = 180
 
@@ -2344,105 +2346,139 @@ SEGUNDOS_PASO_CATEGORIA_DURO = 180
 # motivo que el de la búsqueda entera: terminar solo en vez de que lo maten.
 SEGUNDOS_PRESUPUESTO_PASO = SEGUNDOS_PASO_CATEGORIA - 40
 
+# Cuánto se recuerda por dónde iba una categoría entre clics. Una semana:
+# quien busca tubería hoy y sigue mañana no vuelve a la consulta 1; quien
+# lo deja un mes empieza de cero, que con buscadores que cambian es lo
+# que toca. Redis caído = cursor en cero, la búsqueda sigue funcionando.
+_CURSOR_CATEGORIA_S = 7 * 24 * 3600
+
+
+def _cursor_categoria(tipo_producto: str) -> dict:
+    """`{indice, vistos, relacionados}` de la categoría, o vacío."""
+    from app.common.eventos import _obtener_cliente
+    cliente = _obtener_cliente()
+    if cliente is None:
+        return {}
+    try:
+        crudo = cliente.get(f"simdes:busqueda-categoria:{tipo_producto}")
+        return json.loads(crudo) if crudo else {}
+    except Exception:  # noqa: BLE001
+        logger.debug("No se pudo leer el cursor de %s", tipo_producto, exc_info=True)
+        return {}
+
+
+def _guardar_cursor_categoria(tipo_producto: str, cursor: dict | None) -> None:
+    """`None` borra: la vuelta terminó y la próxima empieza de cero."""
+    from app.common.eventos import _obtener_cliente
+    cliente = _obtener_cliente()
+    if cliente is None:
+        return
+    clave = f"simdes:busqueda-categoria:{tipo_producto}"
+    try:
+        if cursor is None:
+            cliente.delete(clave)
+        else:
+            cliente.set(clave, json.dumps(cursor), ex=_CURSOR_CATEGORIA_S)
+    except Exception:  # noqa: BLE001
+        logger.debug("No se pudo guardar el cursor de %s", tipo_producto, exc_info=True)
+
 
 @celery_app.task(name="buscar_categoria_paso",
                  soft_time_limit=SEGUNDOS_PASO_CATEGORIA,
                  time_limit=SEGUNDOS_PASO_CATEGORIA_DURO)
-def buscar_categoria_paso(tipo_producto: str, usuario_id: int, indice: int = 0,
+def buscar_categoria_paso(tipo_producto: str, usuario_id: int, indice: int | None = None,
                           vistos: list | None = None,
                           relacionados: list | None = None,
                           acumulado: dict | None = None):
-    """UNA consulta de la búsqueda de categoría, y encola la siguiente.
+    """UNA consulta de la búsqueda de categoría — la que toque según el
+    cursor en Redis— y termina. NO encola la siguiente: la pide el
+    siguiente clic (ver el comentario grande de arriba).
 
-    El último trozo hace la expansión por productos relacionados y publica
-    el resumen final. Todos guardan lo suyo en cuanto pasa
-    (`_descubrir_candidatos_nuevos` confirma candidato por candidato), así
-    que un trozo que falle no se lleva por delante lo de los anteriores.
+    Los tres últimos argumentos solo existen para que un trozo que quedó
+    en cola de la versión encadenada (con `indice`/`vistos`/`relacionados`
+    en los argumentos) se ejecute igual con este código, una vez, y ya no
+    siga encadenando. Un clic nuevo llega sin ellos.
     """
     from app.scraping.busqueda_abierta import Bitacora, consultas_de
 
     clave = f"categoria:{tipo_producto}"
-    extra = {"tipo_producto": tipo_producto}
-    acumulado = dict(acumulado or {})
-    # Cuándo arrancó la CADENA (el primer trozo lo anota y los demás lo
-    # arrastran en `acumulado`, que viaja entre trozos): va en el aviso
-    # final para que la pantalla pueda pedir "los candidatos encontrados
-    # desde entonces" (`?desde=` en `listar_candidatos`). Hora del
-    # servidor, la misma con la que se sella `encontrado_en`.
-    acumulado.setdefault("iniciada_en", datetime.now(timezone.utc).isoformat())
-    vistos_set = set(vistos or [])
-    pendientes = list(relacionados or [])
-
     app = create_app()
     with app.app_context():
-        # El candado de la cadena se renueva en cada trozo: así dura lo que
-        # tarda UN trozo y no toda la cadena, y una cadena que muera a
-        # mitad (worker reiniciado, medido en los logs) lo suelta sola en
-        # minutos. Ver `_CANDADO_BUSQUEDA_S` en catalogo/routes.py.
+        # El candado que tomó la ruta dura lo que tarda un trozo más su
+        # espera en cola; se renueva aquí por si esperó mucho en cola.
         from app.catalogo.routes import _CANDADO_BUSQUEDA_S
         from app.common.candado import renovar
         renovar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S)
 
         consultas = consultas_de(tipo_producto)
+        cursor = (_cursor_categoria(tipo_producto) if indice is None
+                  else {"indice": indice, "vistos": vistos or [],
+                        "relacionados": relacionados or []})
+        indice = int(cursor.get("indice") or 0)
+        if indice >= len(consultas):
+            # Cursor de una versión con más marcas, o corrupto: de cero.
+            indice, cursor = 0, {}
+        vistos_set = set(cursor.get("vistos") or [])
+        pendientes = list(cursor.get("relacionados") or [])
         ultimo = indice >= len(consultas) - 1
+
+        # Qué consulta es y cuántas quedan: va en cada aviso, que es lo
+        # que la pantalla enseña junto al botón ("4 de 10 — toca Buscar
+        # para seguir"). `iniciada_en` es la hora del servidor con la que
+        # se sella `encontrado_en`, para que Candidatos pueda enseñar
+        # solo LO DE ESTE clic (`?desde=`).
+        extra = {"tipo_producto": tipo_producto, "destino": "candidatos",
+                 "consulta": indice + 1, "consultas": len(consultas),
+                 "quedan": max(len(consultas) - indice - 1, 0),
+                 "iniciada_en": datetime.now(timezone.utc).isoformat()}
+        bitacora = Bitacora(avisar=_avisador(clave, usuario_id, extra))
+        resultado: dict = {}
         try:
-            bitacora = Bitacora(avisar=_avisador(clave, usuario_id, extra))
             resultado = _descubrir_candidatos_nuevos(
                 [tipo_producto], bitacora=bitacora,
                 segundos_max=SEGUNDOS_PRESUPUESTO_PASO,
                 solo_indice=indice, vistos=vistos_set, relacionados=pendientes,
-                # Los relacionados son la coda de la categoría: los hace el
-                # último trozo, no cada uno.
+                # Los relacionados son la coda de la categoría: los hace la
+                # última consulta de la vuelta, no cada una.
                 con_relacionados=ultimo)
-            for k, v in resultado.items():
-                acumulado[k] = acumulado.get(k, 0) + v
         except SoftTimeLimitExceeded:
-            # Este trozo se pasó de tiempo. Lo que guardó SIGUE guardado, y
-            # la categoría continúa con el trozo siguiente: un buscador
-            # colgado en la consulta 3 ya no tira las otras seis.
-            logger.warning("El paso %s de la categoría %s se pasó de tiempo; "
-                           "se sigue con el siguiente", indice, tipo_producto)
+            # Se pasó de tiempo. Lo que guardó SIGUE guardado y la
+            # consulta se da por hecha: el siguiente clic pasa a la otra,
+            # en vez de atascarse en un buscador colgado.
+            logger.warning("La consulta %s de la categoría %s se pasó de tiempo",
+                           indice + 1, tipo_producto)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("Falló el paso %s de la categoría %s",
-                             indice, tipo_producto)
-            # `_motivo_humano` traduce el fallo a español y sin traza cruda
-            # (§13 del sistema de diseño); la segunda frase es lo que el
-            # troceado añade y antes no se podía decir: lo encontrado hasta
-            # aquí está guardado y no se pierde.
+            logger.exception("Falló la consulta %s de la categoría %s",
+                             indice + 1, tipo_producto)
             _terminar_busqueda(clave, usuario_id, {
-                **extra, "destino": "candidatos", **acumulado,
+                **extra,
                 "error": _motivo_humano(exc, SEGUNDOS_PASO_CATEGORIA)
                          + " Lo que alcanzó a encontrar YA quedó en Candidatos.",
             })
             raise
 
-        if not ultimo:
-            buscar_categoria_paso.apply_async(
-                (tipo_producto, usuario_id, indice + 1,
-                 sorted(vistos_set), pendientes, acumulado))
-            return acumulado
+        # El cursor avanza SIEMPRE que la consulta se hizo (o se agotó su
+        # tiempo): un clic = una consulta. Al cerrar la vuelta se borra.
+        _guardar_cursor_categoria(tipo_producto, None if ultimo else {
+            "indice": indice + 1, "vistos": sorted(vistos_set),
+            "relacionados": pendientes})
 
-        # Último trozo: el resumen.
         diagnostico = bitacora.resumen()
-        diagnostico["nuevos"] = acumulado.get("nuevos", 0)
+        diagnostico["nuevos"] = resultado.get("nuevos", 0)
+        diagnostico.update({k: extra[k] for k in ("consulta", "consultas", "quedan")})
         _terminar_busqueda(clave, usuario_id, {
-            **extra, **acumulado, "destino": "candidatos",
-            "nuevos": acumulado.get("nuevos", 0),
+            **extra, **resultado,
+            "nuevos": resultado.get("nuevos", 0),
             "diagnostico": diagnostico,
         })
-        return acumulado
+        return {**extra, **resultado}
 
 
 # La tarea `buscar_candidatos_de_categoria` (una sola, de ~7 minutos para
-# toda la categoría) se retiró: la sustituye `buscar_categoria_paso`, que
-# hace una consulta por tarea y encadena. Se quita en vez de dejarla al
-# lado porque dos caminos para lo mismo se separan con la primera
-# corrección — y este en concreto era el que se estrellaba contra su
-# límite de tiempo (`SoftTimeLimitExceeded` a los 479 s, medido).
-#
-# `SEGUNDOS_BUSQUEDA_CATEGORIA` se conserva: es el tope de reloj de la
-# CATEGORÍA completa, y de él sale el mensaje de "tardó demasiado" que
-# `_motivo_humano` sabe explicar.
+# toda la categoría) se retiró, y después la cadena de trozos que la
+# sustituyó dejó de encadenar (ver arriba). `SEGUNDOS_BUSQUEDA_CATEGORIA`
+# se conserva: es el tope de reloj de la CATEGORÍA completa, y de él sale
+# el mensaje de "tardó demasiado" que `_motivo_humano` sabe explicar.
 
 
 @celery_app.task(name="buscar_tiendas_catalogo")

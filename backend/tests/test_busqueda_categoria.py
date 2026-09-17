@@ -283,120 +283,153 @@ def test_cada_candidato_se_guarda_en_su_propia_transaccion(app, monkeypatch):
         db.session.commit()
 
 
-# ── El troceado: una tarea por consulta, encadenadas ───────────────────────
+# ── Una consulta por clic, con cursor en Redis ────────────────────────────
 
-def test_el_paso_encola_el_siguiente_y_solo_el_ultimo_publica(app, monkeypatch):
-    """Lo que compra el troceado: ninguna tarea se acerca a su límite.
+def _cursor_en_memoria(monkeypatch):
+    """Redis de mentira para el cursor: lo que importa es qué se guarda."""
+    guardado = {}
+    monkeypatch.setattr("app.tasks._cursor_categoria",
+                        lambda tipo: dict(guardado.get(tipo) or {}))
 
-    Y la consecuencia que hay que fijar: los trozos intermedios NO publican
-    el aviso final (si lo hicieran, la pantalla daría la búsqueda por
-    terminada en la primera consulta) y el acumulado viaja entre ellos.
+    def guardar(tipo, cursor):
+        if cursor is None:
+            guardado.pop(tipo, None)
+        else:
+            guardado[tipo] = cursor
+    monkeypatch.setattr("app.tasks._guardar_cursor_categoria", guardar)
+    return guardado
+
+
+def test_cada_clic_hace_una_consulta_avanza_el_cursor_y_publica(app, monkeypatch):
+    """Reportado: "se pone a buscar infinitamente y no hay nada que lo
+    detenga... yo debo ser quien vuelve a dar para seguir buscando".
+
+    Un clic = UNA consulta con su aviso final (que dice cuál fue y cuántas
+    quedan), NO encola otra, y el siguiente clic sigue por donde iba.
     """
     import app.tasks as tasks
 
-    publicados = []
-    encolados = []
+    publicados, encolados = [], []
     monkeypatch.setattr("app.tasks.publicar",
                         lambda tipo, payload, **kw: publicados.append((tipo, payload)))
     monkeypatch.setattr("app.tasks.buscar_categoria_paso.apply_async",
-                        lambda args: encolados.append(args))
+                        lambda *a, **k: encolados.append(a))
+    monkeypatch.setattr("app.tasks.buscar_categoria_paso.delay",
+                        lambda *a, **k: encolados.append(a))
     monkeypatch.setattr("app.scraping.busqueda_abierta.consultas_de",
                         lambda tipo: ["una", "dos", "tres"])
-    monkeypatch.setattr(
-        "app.tasks._descubrir_candidatos_nuevos",
-        lambda tipos, bitacora=None, **kw: {
-            "nuevos": 2, "actualizados": 0, "fuentes_sumadas": 0,
-            "reingresados": 0, "omitidos_conocidos": 0,
-        })
+    llamadas = []
 
-    # Trozo 0 de 3: encola el 1 y NO publica final.
-    tasks.buscar_categoria_paso("bomba", 1, 0)
-    assert [t for t, _ in publicados if t == "BUSQUEDA_TIENDAS_LISTA"] == [], (
-        "un trozo intermedio publicó el aviso final: la pantalla daría la "
-        "búsqueda por terminada en la primera consulta")
-    assert len(encolados) == 1
-    tipo, uid, indice, vistos, relacionados, acumulado = encolados[0]
-    assert (tipo, uid, indice) == ("bomba", 1, 1)
-    assert acumulado["nuevos"] == 2, "el acumulado tiene que viajar al siguiente"
+    def descubrir(tipos, bitacora=None, **kw):
+        llamadas.append(kw)
+        kw["vistos"].add(f"https://x/{kw['solo_indice']}")
+        return {"nuevos": 2, "actualizados": 0}
+    monkeypatch.setattr("app.tasks._descubrir_candidatos_nuevos", descubrir)
+    cursor = _cursor_en_memoria(monkeypatch)
 
-    # Trozo 1: sigue acumulando y encola el 2.
-    tasks.buscar_categoria_paso(*encolados[0])
-    assert len(encolados) == 2
-    assert encolados[1][5]["nuevos"] == 4
-
-    # Trozo 2 (el último): publica el resumen con el TOTAL de la cadena.
-    tasks.buscar_categoria_paso(*encolados[1])
+    # Clic 1: consulta 1 de 3, y termina.
+    tasks.buscar_categoria_paso("bomba", 1)
     finales = [p for t, p in publicados if t == "BUSQUEDA_TIENDAS_LISTA"]
-    assert len(finales) == 1, "el resumen tiene que salir UNA vez, al final"
-    assert finales[0]["nuevos"] == 6, (
-        f"el resumen dice {finales[0]['nuevos']} en vez del total de la cadena")
-    assert finales[0]["destino"] == "candidatos", (
-        "el aviso tiene que decir a qué sección lleva su resultado, para que "
-        "el panel pueda ofrecer el salto")
-    assert len(encolados) == 2, "el último trozo no debe encolar otro"
+    assert len(finales) == 1, "cada clic tiene que terminar con su aviso final"
+    assert encolados == [], "un clic NO encola la siguiente consulta"
+    assert (finales[0]["consulta"], finales[0]["consultas"], finales[0]["quedan"]) == (1, 3, 2)
+    assert finales[0]["diagnostico"]["quedan"] == 2
+    assert finales[0]["nuevos"] == 2
+    assert llamadas[0]["solo_indice"] == 0 and llamadas[0]["con_relacionados"] is False
+    assert cursor["bomba"]["indice"] == 1
+    assert cursor["bomba"]["vistos"] == ["https://x/0"]
+
+    # Clic 2: sigue por la 2, con lo ya visto.
+    tasks.buscar_categoria_paso("bomba", 1)
+    assert llamadas[1]["solo_indice"] == 1
+    assert "https://x/0" in llamadas[1]["vistos"], "lo visto tiene que viajar entre clics"
+    assert cursor["bomba"]["indice"] == 2
+
+    # Clic 3: la última hace la coda de relacionados y cierra la vuelta.
+    tasks.buscar_categoria_paso("bomba", 1)
+    assert llamadas[2]["con_relacionados"] is True
+    assert "bomba" not in cursor, "al cerrar la vuelta el cursor se borra"
+    ultimo = [p for t, p in publicados if t == "BUSQUEDA_TIENDAS_LISTA"][-1]
+    assert (ultimo["consulta"], ultimo["quedan"]) == (3, 0)
+
+    # Clic 4: otra vuelta desde el principio.
+    tasks.buscar_categoria_paso("bomba", 1)
+    assert llamadas[3]["solo_indice"] == 0
 
 
-def test_un_trozo_que_se_pasa_de_tiempo_no_corta_la_cadena(app, monkeypatch):
-    """Antes, un buscador colgado mataba la categoría entera. Ahora se
-    pierde ESA consulta y las demás siguen."""
+def test_una_consulta_que_se_pasa_de_tiempo_se_da_por_hecha(app, monkeypatch):
+    """Un buscador colgado no atasca la categoría: lo guardado sigue
+    guardado, se publica el final y el siguiente clic pasa a la otra."""
     import app.tasks as tasks
     from celery.exceptions import SoftTimeLimitExceeded
 
-    encolados = []
     publicados = []
     monkeypatch.setattr("app.tasks.publicar",
                         lambda tipo, payload, **kw: publicados.append((tipo, payload)))
-    monkeypatch.setattr("app.tasks.buscar_categoria_paso.apply_async",
-                        lambda args: encolados.append(args))
     monkeypatch.setattr("app.scraping.busqueda_abierta.consultas_de",
                         lambda tipo: ["una", "dos"])
     monkeypatch.setattr(
         "app.tasks._descubrir_candidatos_nuevos",
         lambda tipos, bitacora=None, **kw: (_ for _ in ()).throw(SoftTimeLimitExceeded()))
+    cursor = _cursor_en_memoria(monkeypatch)
 
-    # No revienta la tarea: se sigue con el trozo siguiente.
-    tasks.buscar_categoria_paso("bomba", 1, 0)
-    assert len(encolados) == 1, (
-        "un trozo que se pasó de tiempo cortó la cadena en vez de continuar")
-    assert [t for t, _ in publicados if t == "BUSQUEDA_TIENDAS_LISTA"] == []
+    tasks.buscar_categoria_paso("bomba", 1)
+    finales = [p for t, p in publicados if t == "BUSQUEDA_TIENDAS_LISTA"]
+    assert len(finales) == 1 and "error" not in finales[0]
+    assert cursor["bomba"]["indice"] == 1
 
 
-def test_cada_trozo_renueva_el_candado_y_el_final_trae_iniciada_en(app, monkeypatch):
-    """Lo que se vio en los logs: el recargador reinició el worker con el
-    trozo 2 a medias; nadie soltó el candado (25 min) y el botón contestaba
-    "ya se está buscando" sin nadie buscando. Ahora cada trozo renueva el
-    candado con la duración de UN trozo (`_CANDADO_BUSQUEDA_S`), así que una
-    cadena muerta lo suelta sola en minutos.
+def test_un_trozo_encolado_por_la_version_encadenada_corre_una_vez(app, monkeypatch):
+    """Compatibilidad con lo que quede en cola al desplegar: un trozo con
+    `indice`/`vistos`/`relacionados` en los argumentos se ejecuta, pero
+    ya no encadena, y deja el cursor donde tocaba."""
+    import app.tasks as tasks
 
-    Y `iniciada_en` (hora del servidor del primer trozo) viaja en el
-    acumulado hasta el aviso final: es el `desde` con el que la pantalla
-    pide "los candidatos de ESTA búsqueda".
+    encolados, publicados = [], []
+    monkeypatch.setattr("app.tasks.publicar",
+                        lambda tipo, payload, **kw: publicados.append((tipo, payload)))
+    monkeypatch.setattr("app.tasks.buscar_categoria_paso.apply_async",
+                        lambda *a, **k: encolados.append(a))
+    monkeypatch.setattr("app.scraping.busqueda_abierta.consultas_de",
+                        lambda tipo: ["una", "dos", "tres"])
+    llamadas = []
+    monkeypatch.setattr("app.tasks._descubrir_candidatos_nuevos",
+                        lambda tipos, bitacora=None, **kw: llamadas.append(kw) or {"nuevos": 0})
+    cursor = _cursor_en_memoria(monkeypatch)
+
+    tasks.buscar_categoria_paso("bomba", 1, 1, ["https://ya"], ["https://rel"], {"nuevos": 5})
+    assert llamadas[0]["solo_indice"] == 1 and "https://ya" in llamadas[0]["vistos"]
+    assert encolados == []
+    assert cursor["bomba"]["indice"] == 2
+    assert len([1 for t, _ in publicados if t == "BUSQUEDA_TIENDAS_LISTA"]) == 1
+
+
+def test_cada_clic_renueva_el_candado_y_el_final_trae_iniciada_en(app, monkeypatch):
+    """El candado dura lo que tarda UNA consulta (`_CANDADO_BUSQUEDA_S`):
+    un worker que muera a mitad lo suelta solo en minutos, no en 25.
+
+    Y `iniciada_en` (hora del servidor de ESTE clic) va en el aviso final:
+    es el `desde` con el que Candidatos enseña "los de esta búsqueda".
     """
     import app.tasks as tasks
     from app.catalogo.routes import _CANDADO_BUSQUEDA_S
 
-    renovados = []
-    publicados = []
-    encolados = []
+    renovados, publicados = [], []
     monkeypatch.setattr("app.common.candado.renovar",
                         lambda clave, segundos: renovados.append((clave, segundos)))
     monkeypatch.setattr("app.tasks.publicar",
                         lambda tipo, payload, **kw: publicados.append((tipo, payload)))
-    monkeypatch.setattr("app.tasks.buscar_categoria_paso.apply_async",
-                        lambda args: encolados.append(args))
     monkeypatch.setattr("app.scraping.busqueda_abierta.consultas_de",
                         lambda tipo: ["una", "dos"])
-    monkeypatch.setattr(
-        "app.tasks._descubrir_candidatos_nuevos",
-        lambda tipos, bitacora=None, **kw: {"nuevos": 1, "actualizados": 0})
+    monkeypatch.setattr("app.tasks._descubrir_candidatos_nuevos",
+                        lambda tipos, bitacora=None, **kw: {"nuevos": 1, "actualizados": 0})
+    _cursor_en_memoria(monkeypatch)
 
-    tasks.buscar_categoria_paso("bomba", 1, 0)
-    tasks.buscar_categoria_paso(*encolados[0])
+    tasks.buscar_categoria_paso("bomba", 1)
+    tasks.buscar_categoria_paso("bomba", 1)
 
-    assert renovados == [("busqueda-tiendas:categoria:bomba", _CANDADO_BUSQUEDA_S)] * 2, (
-        "cada trozo tiene que renovar el candado con la duración de UN trozo")
-    assert _CANDADO_BUSQUEDA_S <= 10 * 60, (
-        "el candado ya no cubre la cadena entera: una cadena muerta lo suelta en minutos")
-    final = [p for t, p in publicados if t == "BUSQUEDA_TIENDAS_LISTA"][0]
-    assert final["iniciada_en"] == encolados[0][5]["iniciada_en"], (
-        "la hora de arranque tiene que ser la del PRIMER trozo, no la del último")
+    assert renovados == [("busqueda-tiendas:categoria:bomba", _CANDADO_BUSQUEDA_S)] * 2
+    assert _CANDADO_BUSQUEDA_S <= 10 * 60
+    finales = [p for t, p in publicados if t == "BUSQUEDA_TIENDAS_LISTA"]
+    assert all("iniciada_en" in f for f in finales)
+    assert finales[0]["iniciada_en"] <= finales[1]["iniciada_en"]
