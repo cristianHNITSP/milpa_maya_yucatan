@@ -358,8 +358,8 @@ export class CapaRiego3D {
             .multiply(new THREE.Matrix4().makeTranslation(this._origen.x, this._origen.y, this._origen.z))
             .multiply(new THREE.Matrix4().makeScale(esc, -esc, esc))
             .multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
-        // Cada cuadro: los carteles encaran a la cámara (solo sobre su eje
-        // vertical) y todo respeta su MÍNIMO en píxeles — continuo con el
+        // Cada cuadro: los carteles encaran a la cámara (en los dos ejes)
+        // y todo respeta su MÍNIMO en píxeles — continuo con el
         // zoom, sin esperar a que MapLibre maquete nada. Ver
         // utils/equipoModelos3d.js::ajustarAlZoom.
         if (this._piezas3d?.length) {
@@ -372,7 +372,7 @@ export class CapaRiego3D {
             // — "la bomba y el controlador se ven demasiado pequeños en
             // móviles", reportado.
             const mPorPx = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom);
-            ajustarAlZoom(this._piezas3d, this._ojo, mPorPx);
+            ajustarAlZoom(this._piezas3d, this._ojo, mPorPx, this._dcha, this._arriba);
         }
         this.renderer.resetState();
         this.renderer.render(this.scene, this.camera);

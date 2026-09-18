@@ -56,7 +56,9 @@ import { RIEGO_MOJADO } from '../components/graficas/paleta';
 // El aspersor a 48 como la bomba: su dibujo (`alzadoAspersor`) ocupa solo
 // la mitad baja del lienzo —cabeza y vástago—, así que con 22 px la cabeza
 // medía 10 y no se distinguía del maíz. Reportado: "los aspersores no salen".
-const MIN_PX = { estructura: 40, bomba: 64, controlador: 60, aspersor: 52, gotero: 6 };
+// Bomba y controlador subieron de 64/60 a 84/80: "siguen un poco pequeños"
+// (reportado con captura de iPhone, tras el primer aumento).
+const MIN_PX = { estructura: 40, bomba: 84, controlador: 80, aspersor: 52, gotero: 6 };
 
 /** Los colores del sprite de la estructura (`dibujoArreglo`), para que la
  *  placa 3D sea la misma pieza y no una parecida. */
@@ -100,7 +102,7 @@ function cartel(id, anchoM, altoM) {
         side: THREE.DoubleSide, toneMapped: false,
     });
     const m = new THREE.Mesh(geo, mat);
-    m.userData.cartel = true;  // gira sobre su eje vertical hacia la cámara
+    m.userData.cartel = true;  // encara a la cámara (ver `ajustarAlZoom`)
     m.userData.anchoM = w;
     return m;
 }
@@ -275,12 +277,47 @@ export function goteros(puntosXZ, altura) {
  * @param ojo      posición de la cámara en coordenadas locales
  * @param mPorPx   metros por píxel al zoom actual
  */
-export function ajustarAlZoom(piezas, ojo, mPorPx) {
+export function ajustarAlZoom(piezas, ojo, mPorPx, derecha = null, arriba = null) {
     const m = new THREE.Matrix4();
+    // ── Las filas del arreglo, con UNA sola escala ──────────────────────
+    //
+    // Cada `estructura` crecía hasta su mínimo POR SEPARADO: una fila de un
+    // módulo (1.1 m) crecía el doble que una de cuatro (4.6 m), así que en
+    // el mismo arreglo unas se veían bien y otra desbordada, y la diferencia
+    // cambiaba con el zoom. Reportado con captura. Ahora todas usan la
+    // escala que necesita la MÁS ANCHA: el arreglo crece entero y en
+    // proporción, como una sola pieza.
+    //
+    // Y crecen alrededor del CENTRO del arreglo, no cada una del suyo: si
+    // no, dos filas a unos metros se encimaban al alejar. La posición real
+    // de cada fila se guarda la primera vez (`userData.base`).
+    let anchoArreglo = 0;
+    const centro = new THREE.Vector3();
+    let filas = 0;
+    for (const p of piezas) {
+        if (p.userData?.tipo !== 'estructura') continue;
+        if (!p.userData.base) p.userData.base = p.position.clone();
+        anchoArreglo = Math.max(anchoArreglo, p.userData.anchoM || 0);
+        centro.add(p.userData.base);
+        filas += 1;
+    }
+    if (filas) centro.divideScalar(filas);
+    // ── Carteles encarando la cámara en los DOS ejes ────────────────────
+    //
+    // Solo giraban sobre su eje vertical: con la cámara inclinada la bomba
+    // y el controlador se veían de canto —más chicos de lo que son y con
+    // una inclinación rara—. Reportado: "no siguen a la cámara, solo se
+    // mueven en un eje y no en dos". Con los ejes de pantalla (`derecha`,
+    // `arriba`, en coordenadas de la escena) el plano queda de frente, con
+    // su base clavada en el suelo (el origen del cartel está abajo).
+    const base = derecha && arriba ? new THREE.Matrix4() : null;
+    const normal = base ? new THREE.Vector3().crossVectors(derecha, arriba).normalize() : null;
+    if (base) base.makeBasis(derecha, arriba, normal);
     for (const p of piezas) {
         const tipo = p.userData?.tipo;
         if (p.userData?.cartel) {
-            p.rotation.y = Math.atan2(ojo.x - p.position.x, ojo.z - p.position.z);
+            if (base) p.quaternion.setFromRotationMatrix(base);
+            else p.rotation.y = Math.atan2(ojo.x - p.position.x, ojo.z - p.position.z);
         }
         if (tipo === 'gotero') {
             // Radio del gotero: 3 cm reales, o lo que hagan falta para que
@@ -299,11 +336,17 @@ export function ajustarAlZoom(piezas, ojo, mPorPx) {
             continue;
         }
         const minPx = MIN_PX[tipo];
-        const anchoM = p.userData?.anchoM;
+        const anchoM = tipo === 'estructura' ? anchoArreglo : p.userData?.anchoM;
         if (!minPx || !anchoM) continue;
         // Crece hasta el mínimo, nunca encoge por debajo de su tamaño real.
         const escala = Math.max(1, (minPx * mPorPx) / anchoM);
-        if (p.scale.x !== escala) p.scale.setScalar(escala);
+        if (p.scale.x !== escala) {
+            p.scale.setScalar(escala);
+            if (tipo === 'estructura') {
+                const b = p.userData.base;
+                p.position.set(centro.x + (b.x - centro.x) * escala, b.y, centro.z + (b.z - centro.z) * escala);
+            }
+        }
     }
 }
 

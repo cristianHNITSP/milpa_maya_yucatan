@@ -46,6 +46,9 @@ const trazado = { type: 'FeatureCollection', features: [
   { type: 'Feature', geometry: { type: 'Point', coordinates: aLL(-10, -10) }, properties: { tipo: 'bomba', etiqueta: 'Tu pozo y tu bomba', dim_m: [1.2, 1.2, 1.1] } },
   { type: 'Feature', geometry: { type: 'Point', coordinates: aLL(-16, -16) }, properties: { tipo: 'controlador', etiqueta: 'Controlador', dim_m: [0.45, 0.25, 0.55] } },
   { type: 'Feature', geometry: { type: 'Point', coordinates: aLL(-24, -24) }, properties: { tipo: 'estructura', etiqueta: 'Estructura (2 paneles)', n: 2, paneles_en_fila: 2, dim_m: [2.288, 2.278, 1.0] } },
+  // Una fila de UN módulo al lado de la de dos: el arreglo real de 5 paneles
+  // es 4 + 1, y cada fila crecía por su cuenta (la chica el doble).
+  { type: 'Feature', geometry: { type: 'Point', coordinates: aLL(-24, -19) }, properties: { tipo: 'estructura', etiqueta: 'Estructura (1 panel)', n: 1, paneles_en_fila: 1, dim_m: [1.134, 2.278, 1.0] } },
   { type: 'Feature', geometry: { type: 'MultiLineString', coordinates: [tuberia] }, properties: { tipo: 'tuberia', longitud_m: 100 } },
   { type: 'Feature', geometry: { type: 'Point', coordinates: aLL(40, 20) }, properties: { tipo: 'tuberia_ramal', etiqueta: 'Al bloque 1 (zona 2)', longitud_m: 20 } },
   { type: 'Feature', geometry: { type: 'Polygon', coordinates: [recintoEquipo] }, properties: { tipo: 'zona_equipo' } },
