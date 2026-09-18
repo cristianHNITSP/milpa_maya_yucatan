@@ -8,6 +8,7 @@ import {
 import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
 import CuadriculaPozo from './CuadriculaPozo';
+import { DISTANCIAS_POZO } from '../pages/data/tuberiaPozo.data';
 import DiagramaSistema from './DiagramaSistema';
 import DiagramaRiego from './DiagramaRiego';
 import { esModoIOS } from '../utils/platform';
@@ -202,6 +203,13 @@ const NuevaParcelaModal = ({
     // Rumbo del bloque, elegido en el mismo paso ("|"/"_"/diagonal, ocho
     // rumbos) — `null` es automático. Igual de opcional que `puntoEquipo`.
     const [orientacionEquipo, setOrientacionEquipo] = useState(null);
+    // Qué tan lejos está el pozo cuando NO se marca en el mapa — el paso 4
+    // es opcional, y saltarlo dejaba la parcela sin distancia: el detalle
+    // decía "Sin dato" y el dibujo salía con un pozo de ejemplo en la
+    // esquina. Reportado: "debería ser más inteligente y guiar un poco más
+    // al usuario cuando no seleccionó explícitamente la fase 4". Cadena
+    // (el valor del select) o `null`. Se ignora si hay pozo marcado.
+    const [distanciaPozo, setDistanciaPozo] = useState(null);
     // ── Zona 2 en adelante — "Anexar otra infraestructura" ──────────────
     //
     // La Zona 1 son las tres variables de arriba, sin tocar: es la parcela
@@ -512,6 +520,8 @@ const NuevaParcelaModal = ({
             // paso 4 con el mapa vacío en vez de la instalación real.
             setPuntoEquipo(parcelaExistente.punto_equipo ?? null);
             setOrientacionEquipo(parcelaExistente.orientacion_equipo_grados ?? null);
+            setDistanciaPozo(parcelaExistente.longitud_tuberia_m != null
+                ? String(Number(parcelaExistente.longitud_tuberia_m)) : null);
             setRedConduccion(parcelaExistente.red_conduccion ?? null);
             setZonasExtra(
                 (parcelaExistente.zonas ?? [])
@@ -576,6 +586,7 @@ const NuevaParcelaModal = ({
             setPuntoEquipo(null);
             setRedConduccion(null);
             setOrientacionEquipo(null);
+            setDistanciaPozo(null);
             // Y las zonas: sin esto, la segunda parcela que trazara el
             // usuario arrancaba con los pozos extra y los ajustes a mano de
             // la primera.
@@ -603,6 +614,7 @@ const NuevaParcelaModal = ({
         setPuntoEquipo(null);
         setRedConduccion(null);
         setOrientacionEquipo(null);
+        setDistanciaPozo(null);
     };
 
     const _guardarDeVerdadInterno = async () => {
@@ -681,6 +693,10 @@ const NuevaParcelaModal = ({
             // Rumbo del bloque, si se eligió un preset — mismo criterio
             // que `punto_equipo`, opcional en el backend.
             orientacion_equipo_grados: orientacionEquipo,
+            // Sin pozo marcado, la distancia elegida en su lugar; con pozo,
+            // `null`: la tubería se mide del dibujo y un preset al lado la
+            // contradiría (ver `rotuloTuberia` en MecateDetalleModal.jsx).
+            longitud_tuberia_m: puntoEquipo || distanciaPozo == null ? null : Number(distanciaPozo),
             // El recorrido de la tubería tal como se dibujó. `null` si no se
             // marcó el pozo o no hay nada sembrado todavía; el backend lo
             // valida (que no cruce siembra, que el largo cuadre con la
@@ -1217,6 +1233,38 @@ const NuevaParcelaModal = ({
                                     sinTuberia={sinTuberiaPorZona[zonaActiva] ?? VACIO}
                                     onQuitarTuberia={quitarTuberiaActiva}
                                 />
+                                {/* ── Sin marcar el pozo: al menos, qué tan lejos ──
+                                    Solo con la Zona 1 a la vista y sin pozo:
+                                    en cuanto se toca el mapa, la distancia se
+                                    mide del dibujo y esto desaparece. */}
+                                {zonaActiva === 1 && !puntoEquipo && (
+                                    <IonList inset className="paso-pozo__sin-marcar">
+                                        <IonItem lines="none">
+                                            <IonLabel className="ion-text-wrap">
+                                                ¿No sabes dónde marcarlo?
+                                                <IonNote className="prefs-hint">
+                                                    Elige qué tan lejos está y lo usamos para la
+                                                    bomba. El equipo del mapa será un ejemplo a esa
+                                                    distancia hasta que lo marques.
+                                                </IonNote>
+                                            </IonLabel>
+                                            <IonSelect
+                                                slot="end"
+                                                aria-label="Distancia al pozo"
+                                                interface="popover"
+                                                placeholder="Elige"
+                                                value={distanciaPozo ?? undefined}
+                                                onIonChange={(e) => setDistanciaPozo(e.detail.value ?? null)}
+                                            >
+                                                {DISTANCIAS_POZO.map((d) => (
+                                                    <IonSelectOption key={d.valor} value={String(d.valor)}>
+                                                        {`${d.etiqueta} · ${d.valor} m`}
+                                                    </IonSelectOption>
+                                                ))}
+                                            </IonSelect>
+                                        </IonItem>
+                                    </IonList>
+                                )}
                             </>
                         )}
 

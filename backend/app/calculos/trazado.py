@@ -784,6 +784,64 @@ def _metros_para_salir(parcela, lng: float, lat: float, ux: float, uy: float) ->
     return max(distancias) if distancias else 0.0
 
 
+# ── Retícula fina y tendido en escuadra ──────────────────────────────────
+# Gemelos de `PASO_NODO_M`, `ejeDeRejilla`, `alineadoCon` y `arranqueEnL` en
+# utils/redConduccion.js — cualquier cambio aquí se hace también allí.
+PASO_NODO_M = 5
+_SENO_ALINEADO = 0.035  # ~2°
+
+
+def _eje_de_rejilla(lados) -> tuple[float, float]:
+    """Rumbo de la rejilla: el más repetido de los lados (en metros),
+    módulo 90° y pesado por su largo."""
+    peso: dict = {}
+    for dx, dy in lados:
+        largo = math.hypot(dx, dy)
+        if largo < 0.01:
+            continue
+        ang = math.atan2(dy, dx) % (math.pi / 2)
+        cubeta = round(math.degrees(ang) * 2) % 180
+        peso[cubeta] = peso.get(cubeta, 0.0) + largo
+    mejor = max(peso, key=peso.get) if peso else 0
+    t = math.radians(mejor / 2)
+    return math.cos(t), math.sin(t)
+
+
+def _alineado_con(eje, dx: float, dy: float) -> bool:
+    largo = math.hypot(dx, dy)
+    if largo < 0.01:
+        return True
+    ux, uy = eje
+    s = abs(dx * uy - dy * ux) / largo
+    c = abs(dx * ux + dy * uy) / largo
+    return min(s, c) < _SENO_ALINEADO
+
+
+def _arranque_en_l(pozo, nodos, a_grados, eje, m_lng, m_lat, cruza, max_candidatos=60):
+    """`(raiz, esquina)` del tendido en L del pozo a la retícula, o None."""
+    ux, uy = eje
+    vx, vy = -uy, ux
+    candidatos = []
+    for n in nodos:
+        p = a_grados(n)
+        dx = (p[0] - pozo[0]) * m_lng
+        dy = (p[1] - pozo[1]) * m_lat
+        a = dx * ux + dy * uy
+        b = dx * vx + dy * vy
+        candidatos.append((abs(a) + abs(b), math.hypot(dx, dy), n, a, b, p))
+    candidatos.sort(key=lambda c: (c[0], c[1], c[2]))
+    for _, _, n, a, b, p in candidatos[:max_candidatos]:
+        if abs(a) < 0.05 or abs(b) < 0.05:
+            if not cruza(pozo, p):
+                return n, None
+            continue
+        for s, ex, ey in ((a, ux, uy), (b, vx, vy)):
+            esquina = [pozo[0] + s * ex / m_lng, pozo[1] + s * ey / m_lat]
+            if not cruza(pozo, esquina) and not cruza(esquina, p):
+                return n, esquina
+    return None
+
+
 def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = None) -> dict | None:
     """La RED de tubería: de la bomba a todos los bloques sembrados.
 
@@ -897,6 +955,7 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
     # Un grupo por CELDA sembrada; luego se funden las que comparten
     # esquina, que es lo que las hace un mismo bloque de siembra.
     celdas_sembradas: list[set] = []
+    lados_para_eje: list = []
     # Y la siembra como SUPERFICIE, para poder preguntarle a una recta si la
     # cruza (ver `enderezar`, más abajo). Se une en SQL con `ST_Union` y no
     # con `unary_union` de shapely: en este entorno esa función revienta
@@ -929,16 +988,26 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
         # línea recta, debe ser inteligente". Con el punto medio la ruta
         # entra por donde de verdad conviene, y sigue yendo por las orillas,
         # que es lo que evita partir la siembra.
+        #
+        # Y ya no solo por la mitad: cada ~PASO_NODO_M (5 m). Con nodos cada
+        # 10 m la tubería se seguía enganchando lejos de donde tocaba y hacía
+        # formas raras (reportado con captura en el paso 4). Gemelo de
+        # `puntosDelLado` en utils/redConduccion.js.
         de_esta: set = set()
         for a, b in zip(nodos, nodos[1:]):
             if a == b:
                 continue
-            medio = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
-            for x, y in ((a, medio), (medio, b)):
+            n = max(2, round(metros(a, b) / PASO_NODO_M))
+            pts = [(round(a[0] + (b[0] - a[0]) * k / n), round(a[1] + (b[1] - a[1]) * k / n))
+                   for k in range(n + 1)]
+            for x, y in zip(pts, pts[1:]):
+                if x == y:
+                    continue
                 d = metros(x, y)
                 grafo.setdefault(x, []).append((y, d))
                 grafo.setdefault(y, []).append((x, d))
-            de_esta.update((a, medio, b))
+            de_esta.update(pts)
+            lados_para_eje.append(((b[0] - a[0]) / ESCALA * m_lng, (b[1] - a[1]) / ESCALA * m_lat))
         if cultivo_id is not None and (
                 celdas_incluidas is None or clave_celda in celdas_incluidas):
             celdas_sembradas.append(de_esta)
@@ -967,16 +1036,38 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
     # Fuera, primero se llega al perímetro por el camino de siempre y desde
     # AHÍ se busca el nodo: así el tramo a campo abierto y el que va por las
     # orillas quedan separados y cada uno se mide como lo que es.
-    if dentro:
-        cabecera = [[lng0, lat0]]
-        ancla = nodo((lng0, lat0))
+    ux, uy = _eje_de_rejilla(lados_para_eje)
+
+    def cruza(p, q) -> bool:
+        # `crosses` y no `intersects`: ver `enderezar` más abajo.
+        if siembra_preparada is None:
+            return False
+        recta = LineString([p, q])
+        return siembra_preparada.crosses(recta) or siembra_preparada.contains(recta)
+
+    def alineado(p, q) -> bool:
+        return _alineado_con((ux, uy), (q[0] - p[0]) * m_lng, (q[1] - p[1]) * m_lat)
+
+    # Del pozo a la retícula en L alineada con los mecates (gemelo de
+    # `arranqueEnL`): el nodo más cerca en distancia de escuadra cuya L no
+    # cruce siembra. Antes se iba recto al punto del borde más cercano, y
+    # como el polígono no va alineado con la rejilla, eso era una diagonal.
+    # Si ninguno sirve, como siempre.
+    en_l = _arranque_en_l((lng0, lat0), grafo.keys(), a_grados, (ux, uy), m_lng, m_lat, cruza)
+    if en_l is not None:
+        raiz, esquina = en_l
+        cabecera = [[lng0, lat0]] + ([esquina] if esquina else [])
     else:
-        entrada = _punto_de_entrada(parcela, lng0, lat0)
-        if entrada is None:
-            return None
-        cabecera = [[lng0, lat0], [entrada[0], entrada[1]]]
-        ancla = nodo((entrada[0], entrada[1]))
-    raiz = min(grafo, key=lambda n: metros(n, ancla))
+        if dentro:
+            cabecera = [[lng0, lat0]]
+            ancla = nodo((lng0, lat0))
+        else:
+            entrada = _punto_de_entrada(parcela, lng0, lat0)
+            if entrada is None:
+                return None
+            cabecera = [[lng0, lat0], [entrada[0], entrada[1]]]
+            ancla = nodo((entrada[0], entrada[1]))
+        raiz = min(grafo, key=lambda n: metros(n, ancla))
 
     def pendiente_mas_cercano(origenes: set, pendientes_por_nodo: dict):
         """El mecate pendiente más cercano a lo ya tendido, con su camino.
@@ -1033,7 +1124,7 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
     # pisa cultivo: la recta aparece donde sobra sitio y el quiebro donde
     # hace falta. Es el "tensado de cuerda" clásico de un camino en rejilla.
     def enderezar(puntos: list) -> list:
-        if siembra is None or len(puntos) < 3:
+        if len(puntos) < 3:
             return puntos
         salida = [puntos[0]]
         i = 0
@@ -1041,12 +1132,13 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
             # Del más lejano hacia atrás: el primer salto que no cruce manda.
             salto = len(puntos) - 1
             while salto > i + 1:
-                recta = LineString([puntos[i], puntos[salto]])
-                # `crosses` y no `intersects`: la ruta ARRANCA y TERMINA
-                # tocando el borde de un mecate sembrado (es su destino),
-                # y con `intersects` eso contaría como estorbo y no se
-                # enderezaría nunca nada.
-                if not siembra_preparada.crosses(recta) and not siembra_preparada.contains(recta):
+                # `crosses` y no `intersects` (en `cruza`): la ruta ARRANCA
+                # y TERMINA tocando el borde de un mecate sembrado (es su
+                # destino), y con `intersects` eso contaría como estorbo y
+                # no se enderezaría nunca nada. Y solo en tramos ALINEADOS
+                # con la rejilla: una zanja no cruza en diagonal los mecates
+                # libres (gemelo de `enderezar` en redConduccion.js).
+                if alineado(puntos[i], puntos[salto]) and not cruza(puntos[i], puntos[salto]):
                     break
                 salto -= 1
             salida.append(puntos[salto])
@@ -1419,6 +1511,50 @@ def _esquina_para_el_equipo(parcela):
     return lng, lat
 
 
+def _pozo_supuesto_a_la_distancia_elegida(parcela, lng: float, lat: float):
+    """Aleja el pozo SUPUESTO del terreno hasta la distancia que se eligió.
+
+    Sin pozo marcado, el dibujo arrancaba en la esquina del terreno y el
+    rótulo decía "Desde el pozo 13.49 m (ejemplo)" mientras la bomba se
+    calculaba con los 60 m que el agricultor eligió en «Distancia al pozo».
+    Dos cifras para lo mismo en la misma pantalla — reportado con captura
+    ("el trazo obtenido está completamente bug"), parcela 11 de producción.
+
+    Con una distancia elegida (`longitud_tuberia_m`), el pozo se corre hacia
+    afuera, en escuadra con el lado más cercano, lo que le falte al tramo
+    que ya va por dentro del terreno hasta la siembra — así el "Desde el
+    pozo" del dibujo mide lo mismo que usa el cálculo. Sin distancia
+    elegida se queda en la esquina, como antes: no hay otra cifra con la
+    que contradecirse.
+    """
+    elegida = parcela.longitud_tuberia_m
+    if elegida is None:
+        return lng, lat
+    elegida = float(elegida)
+
+    def tronco_desde(punto):
+        ramales = (ruta_de_conduccion(parcela, desde=punto) or {}).get("ramales") or []
+        return (float(ramales[0]["longitud_m"])
+                if ramales and ramales[0].get("bloque") is None else 0.0)
+
+    ux, uy = _direccion_hacia_fuera(parcela, lng, lat)
+    m_lat, m_lng = metros_por_grado(lat)
+    m_lat = m_lat or 111_320.0
+    # Desde fuera, la red puede engancharse a la retícula por otro nodo que
+    # desde la esquina, así que el tramo de dentro cambia al mover el pozo.
+    # Se corrige el desfase unas pocas veces (converge en 2-3: cada paso
+    # solo cambia el tramo recto de fuera).
+    fuera = 0.0
+    punto = (lng, lat)
+    for _ in range(4):
+        falta = elegida - tronco_desde(punto)
+        if abs(falta) < 0.5:
+            break
+        fuera = max(fuera + falta, 0.0)
+        punto = (lng + ux * fuera / m_lng, lat + uy * fuera / m_lat)
+    return punto
+
+
 def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
                    panel: dict | None, zona=None) -> dict | None:
     """Bomba, controlador, arreglo y estructura, plantados en el pozo.
@@ -1482,6 +1618,7 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
             return None
         lng0, lat0 = propuesto
         origen_punto = "supuesto"
+        lng0, lat0 = _pozo_supuesto_a_la_distancia_elegida(parcela, lng0, lat0)
 
     _, m_lng = metros_por_grado(lat0)
 

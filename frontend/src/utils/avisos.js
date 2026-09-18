@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { sileo } from 'sileo';
-import { posicionAvisos } from './mapaAbierto';
+import { mostrarAvisoSileo } from './mapaAbierto';
 
 /**
  * Avisos de resultado, en un solo sitio.
@@ -158,11 +158,12 @@ function mostrarAhora(opciones) {
                 }, createElement('svg', { viewBox: '0 0 24 24', width: 14, height: 14, 'aria-hidden': 'true' },
                     createElement('path', { d: 'M6 6l12 12M18 6L6 18', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', fill: 'none' }))))
             : createElement('span', { 'data-aviso-id': id }, textoPildora);
-        sileo.show({
+        mostrarAvisoSileo({
             id,
             type: estado,
-            // La posición se fija AQUÍ, al crear: ver `posicionAvisos`.
-            position: posicionAvisos(),
+            // La posición la pone `mostrarAvisoSileo` según el contexto, y la
+            // CORRIGE si el contexto cambia con el aviso en pantalla (un
+            // modal que se cierra justo después): ver `recolocarAvisos`.
             title: titulo,
             description: corto ? undefined : texto,
             duration: duracion,

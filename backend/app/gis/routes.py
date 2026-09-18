@@ -971,6 +971,13 @@ def crear_parcela():
     if error is not None:
         return error
 
+    # Qué tan lejos está el pozo, si en "Marca tu pozo" no se marcó y se
+    # eligió una distancia en su lugar. Mismo rango que el PATCH.
+    longitud_tuberia = _numero_o_none(data.get("longitud_tuberia_m"), 0, 2000)
+    if longitud_tuberia is False:
+        return jsonify({"error": "longitud_tuberia_m va entre 0 y 2000 metros",
+                        "detalle": {"longitud_tuberia_m": ["Entre 0 y 2000 m."]}}), 400
+
     cultivo_id = _cultivo_o_none(data.get("cultivo_id"))
     if cultivo_id is False:
         return jsonify({"error": f"cultivo_id {data.get('cultivo_id')} no existe"}), 400
@@ -992,6 +999,7 @@ def crear_parcela():
         municipio_id=municipio_id,
         punto_equipo=punto_equipo_wkt,
         orientacion_equipo_grados=orientacion,
+        longitud_tuberia_m=longitud_tuberia,
         # Nace 'borrador': existe el terreno, pero nadie ha corrido aún el
         # cálculo del sistema de riego (ver ProyectoDimensionamiento).
         estado_parcela=data.get("estado_parcela", "borrador"),

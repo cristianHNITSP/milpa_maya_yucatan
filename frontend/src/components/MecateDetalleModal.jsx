@@ -623,8 +623,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // más: es UN solo número, sin más ajustes alrededor (a diferencia de
     // separación/ancho mojado, que sí traen su propio estimado/medido con
     // varias piezas). Vacío = "editar", con valor = "guardar este".
-    const [editandoTuberia, setEditandoTuberia] = useState(false);
-    const [valorTuberia, setValorTuberia] = useState('');
     const [guardandoTuberia, setGuardandoTuberia] = useState(false);
     // Arrastrar el equipo en el mapa para decir dónde está el pozo de
     // verdad — ver MapView.jsx (`moviendoEquipo`/`onMoverEquipo`) y el
@@ -978,20 +976,24 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     };
 
     /**
-     * Volver a calcular tras cambiar una ENTRADA, sin vaciar la pantalla.
+     * Tras GUARDAR una entrada (suelo, riego, accesorios, distancia, pozo):
+     * se relee lo que hay, NO se calcula.
      *
-     * Lo que se ve se queda (atenuado y avisando) mientras llega el nuevo:
-     * vaciarlo al guardar un ajuste dejaba la sensación de que el trabajo
-     * se había perdido.
+     * Antes esto corría el motor en cuanto se guardaba, y se leía como
+     * "le di a guardar y me calculó solo" — reportado tal cual, y visible
+     * en los logs de producción: `PATCH /parcelas/11` y un segundo después
+     * `POST /parcelas/11/calculo` sin que nadie pulsara Calcular. Guardar y
+     * calcular son dos botones del pie y cada uno hace lo suyo.
+     *
+     * No hace falta invalidar nada a mano: el backend firma el precálculo
+     * y la propuesta con el CONTENIDO de las entradas
+     * (`por_zona.firma_de_instalacion`), así que al releer el precálculo
+     * viejo ya no vale, la propuesta sale obsoleta y el pie ofrece
+     * "Calcular" por su cuenta.
      */
-    const recalcular = async () => {
+    const alGuardarEntrada = () => {
         setGuardado(false);
-        if (faltantes.length > 0) return;
-        try {
-            await calculo.calcular();
-        } catch (err) {
-            avisoError(err, 'Se guardó, pero no se pudo actualizar el cálculo.');
-        }
+        calculo.recargar();
     };
 
 
@@ -1216,6 +1218,17 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // total es lo que explica la cifra: "81 m en total, de los cuales 13
     // del pozo al terreno".
     const troncoM = troncoDeRed(redDibujada);
+    // Lo que el select enseña ELEGIDO: el preset guardado, o "Medida de tu
+    // trazo" ('') si hay pozo marcado y nadie la corrigió. Sin ninguna de
+    // las dos, `undefined` para que salga el placeholder y no una opción
+    // vacía. `Number` primero: la columna es NUMERIC y puede llegar como
+    // "60.00", que no casa con la opción "60" y dejaba el select sin nada
+    // elegido.
+    const valorTuberiaGuardado = parcela.longitud_tuberia_m != null
+        ? String(Number(parcela.longitud_tuberia_m))
+        : (parcela.punto_equipo != null || redDibujada ? '' : undefined);
+    // La medida del DIBUJO, sin la corrección a mano encima.
+    const tuberiaMedidaM = redDibujada?.longitud_m ?? null;
     const tuberiaEsTotal = redDibujada != null && parcela.longitud_tuberia_m == null;
     const rotuloTuberia = tuberiaEsTotal ? 'Tubería de conducción' : 'Distancia al pozo';
 
@@ -1333,18 +1346,17 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // campo, vuelve a estimarla de la geometría real (o al respaldo fijo
     // si tampoco hay pozo marcado). Mismo endpoint que ya usa
     // RiegoMedidoPanel.jsx, un solo campo a la vez.
-    const guardarTuberia = async () => {
+    const guardarTuberia = async (valor) => {
         setGuardandoTuberia(true);
         try {
             const idNumerico = Number(parcela.id.split('-')[1]);
             await actualizarParcelaTrazada(idNumerico, {
-                longitud_tuberia_m: valorTuberia === '' ? null : Number(valorTuberia),
+                longitud_tuberia_m: valor === '' ? null : Number(valor),
             });
-            avisoOk(valorTuberia === '' ? 'Se vuelve a estimar de tu trazo.' : 'Distancia guardada.');
-            setEditandoTuberia(false);
-            // Se rehace el cálculo con la distancia nueva SIN vaciar la
-            // pantalla: cambió una entrada, no desapareció la propuesta.
-            await recalcular();
+            avisoOk(valor === ''
+                ? 'Se vuelve a medir de tu trazo. Calcula para ver la propuesta con esto.'
+                : 'Distancia guardada. Calcula para ver la propuesta con esto.');
+            alGuardarEntrada();
         } catch (err) {
             avisoError(err, 'No se pudo guardar la distancia.');
         } finally {
@@ -1369,7 +1381,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             // Igual que arriba: el trazado y los metros de tubería salen de
             // este punto, así que hay que rehacer el cálculo — pero lo que
             // se ve se queda hasta que llegue el nuevo.
-            await recalcular();
+            alGuardarEntrada();
         } catch (err) {
             avisoError(err, 'No se pudo guardar la nueva posición.');
         } finally {
@@ -1707,9 +1719,20 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             <button
                                 type="button"
                                 className="chip-mapa chip-mapa--aviso"
-                                onClick={onEditar}
+                                // Al paso 4, «Marca tu pozo», y no a la
+                                // edición genérica: el botón recibía el
+                                // EVENTO del clic como paso, `editar` lo
+                                // descartaba y abría el asistente en el
+                                // reparto — lejos de lo que se pedía.
+                                onClick={() => onEditar(4)}
                             >
-                                No sabemos dónde está tu pozo. Toca para marcarlo
+                                {/* Qué es lo que se ve: sin pozo marcado, el
+                                    equipo y la tubería son un ejemplo. Con
+                                    distancia elegida, el ejemplo ya mide eso
+                                    (trazado.py::_pozo_supuesto_a_la_distancia_elegida). */}
+                                {parcela.longitud_tuberia_m != null
+                                    ? `Pozo sin marcar: el dibujo es un ejemplo a ${Number(parcela.longitud_tuberia_m)} m. Toca para marcarlo`
+                                    : 'Pozo sin marcar: el dibujo es un ejemplo. Toca para marcarlo'}
                             </button>
                         )}
                         {/* Arrastrar por sí solo YA NO manda nada — solo
@@ -1942,101 +1965,93 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             que hay y por eso se ofrecen en palabras
                             ("cerca", "lejos") y no en cifras que nadie
                             midió. */}
-                        {editandoTuberia ? (
-                            <>
-                                <IonSelect
-                                    label={rotuloTuberia}
-                                    labelPlacement="stacked"
-                                    interface="action-sheet"
-                                    cancelText="Cancelar"
-                                    placeholder="Elige qué tan lejos está"
-                                    value={valorTuberia}
-                                    onIonChange={(e) => setValorTuberia(e.detail.value)}
-                                >
-                                    {parcela.punto_equipo != null && (
-                                        <IonSelectOption value="">
-                                            {tuberiaM != null
-                                                ? `Medida de tu trazo (${Math.round(tuberiaM * 10) / 10} m)`
-                                                : 'Medida de tu trazo'}
-                                        </IonSelectOption>
-                                    )}
-                                    {/* Los presets ("cerca", "a media parcela",
-                                        "lejos") SOLO si no hay recorrido
-                                        dibujado. Con el pozo marcado en el
-                                        paso 4 la red está medida vuelta por
-                                        vuelta, y ofrecer al lado un "más o
-                                        menos 50 m" invita a sustituir un dato
-                                        medido por uno a ojo — que es
-                                        exactamente lo que no queremos que
-                                        pase. Sin dibujo siguen siendo la
-                                        respuesta buena, y por eso no se
-                                        quitan del todo. */}
-                                    {!redDibujada && DISTANCIAS_POZO.map((d) => (
-                                        <IonSelectOption key={d.valor} value={String(d.valor)}>
-                                            {`${d.etiqueta} · ${d.valor} m`}
-                                        </IonSelectOption>
-                                    ))}
-                                </IonSelect>
-                                <IonButton slot="end" fill="clear" size="small"
-                                    disabled={guardandoTuberia} onClick={guardarTuberia}>
-                                    {guardandoTuberia ? <IonSpinner name="dots" /> : <IonIcon icon={checkmarkCircle} slot="icon-only" />}
-                                </IonButton>
-                                <IonButton slot="end" fill="clear" size="small"
-                                    disabled={guardandoTuberia} onClick={() => setEditandoTuberia(false)}>
-                                    Cancelar
-                                </IonButton>
-                            </>
-                        ) : (
-                            <>
-                                <IonLabel className="ion-text-wrap">
-                                    {rotuloTuberia}
-                                    {/* De DÓNDE salió el número. Una medida
-                                        del trazo y un preset elegido a ojo
-                                        no valen lo mismo, y quien va a
-                                        comprar la manguera tiene que poder
-                                        distinguirlo (mismo criterio que
-                                        `origen_profundidad`).
+                        <IonLabel className="ion-text-wrap">
+                            {rotuloTuberia}
+                            {/* De DÓNDE salió el número. Una medida del
+                                trazo y un preset elegido a ojo no valen lo
+                                mismo, y quien va a comprar la manguera tiene
+                                que poder distinguirlo (mismo criterio que
+                                `origen_profundidad`). Con la red dibujada se
+                                dice además QUÉ mide el total — ver `troncoM`
+                                arriba. */}
+                            <IonNote className="prefs-hint">
+                                {parcela.longitud_tuberia_m != null
+                                    ? (distanciaPresetDe(parcela.longitud_tuberia_m)?.pista
+                                        ?? 'Corregida a mano')
+                                    : redDibujada
+                                        ? 'Todo el tendido que dibujaste'
+                                            + (troncoM != null
+                                                ? `: ${troncoM} m del pozo al terreno`
+                                                : '')
+                                            + (redDibujada.bloques
+                                                ? `${troncoM != null ? ' y el resto' : ': '}`
+                                                  + ` repartiendo a ${redDibujada.bloques} `
+                                                  + `${redDibujada.bloques === 1 ? 'bloque' : 'bloques'}`
+                                                : '')
+                                            + (redDibujada.codos
+                                                ? `, con ${redDibujada.codos} `
+                                                  + `${redDibujada.codos === 1 ? 'vuelta' : 'vueltas'}`
+                                                : '')
+                                        : parcela.punto_equipo != null
+                                            ? 'Medida de tu trazo'
+                                            : 'Sin el pozo marcado en el mapa, elige qué '
+                                              + 'tan lejos está: la bomba se calcula con esto.'}
+                            </IonNote>
+                        </IonLabel>
+                        {/* ── Un select a la vista, no un lápiz que lo abre ──
+                            Antes se leía "Sin dato" y había que tocar el
+                            lápiz, luego el select (en hoja modal) y luego una
+                            palomita para que se guardara. Reportado tal
+                            cual: "no es intuitivo". Ahora el select ES la
+                            fila: desplegable junto al campo (`popover`, no
+                            una hoja que tapa la pantalla), con lo guardado
+                            ya elegido, y elegir GUARDA.
 
-                                        Con la red dibujada se dice además
-                                        QUÉ mide el total: el tronco del pozo
-                                        al terreno y el reparto a los
-                                        bloques. Ver `troncoM` arriba para el
-                                        porqué. */}
-                                    <IonNote className="prefs-hint">
-                                        {parcela.longitud_tuberia_m != null
-                                            ? (distanciaPresetDe(parcela.longitud_tuberia_m)?.etiqueta
-                                                ?? 'Corregida a mano')
-                                            : redDibujada
-                                                ? 'Todo el tendido que dibujaste'
-                                                    + (troncoM != null
-                                                        ? `: ${troncoM} m del pozo al terreno`
-                                                        : '')
-                                                    + (redDibujada.bloques
-                                                        ? `${troncoM != null ? ' y el resto' : ': '}`
-                                                          + ` repartiendo a ${redDibujada.bloques} `
-                                                          + `${redDibujada.bloques === 1 ? 'bloque' : 'bloques'}`
-                                                        : '')
-                                                    + (redDibujada.codos
-                                                        ? `, con ${redDibujada.codos} `
-                                                          + `${redDibujada.codos === 1 ? 'vuelta' : 'vueltas'}`
-                                                        : '')
-                                                : parcela.punto_equipo != null
-                                                    ? 'Medida de tu trazo'
-                                                    : 'Aún sin elegir'}
-                                    </IonNote>
-                                </IonLabel>
-                                <IonNote slot="end">
-                                    {tuberiaM != null ? `${Math.round(tuberiaM * 10) / 10} m` : 'Sin dato'}
-                                </IonNote>
-                                <IonButton slot="end" fill="clear" size="small" aria-label={`Editar ${rotuloTuberia.toLowerCase()}`}
-                                    onClick={() => {
-                                        setValorTuberia(parcela.longitud_tuberia_m != null ? String(parcela.longitud_tuberia_m) : '');
-                                        setEditandoTuberia(true);
-                                    }}>
-                                    <IonIcon icon={createOutline} slot="icon-only" />
-                                </IonButton>
-                            </>
+                            Con el tendido DIBUJADO y sin corrección a mano
+                            no hay nada que elegir: la medida sale del
+                            dibujo, y ofrecer presets al lado invitaría a
+                            cambiar un dato medido por uno a ojo. */}
+                        {(!redDibujada || parcela.longitud_tuberia_m != null) ? (
+                            <IonSelect
+                                slot="end"
+                                aria-label={rotuloTuberia}
+                                interface="popover"
+                                placeholder="Elige qué tan lejos"
+                                disabled={guardandoTuberia}
+                                value={valorTuberiaGuardado}
+                                onIonChange={(e) => {
+                                    const v = e.detail.value;
+                                    if (v === valorTuberiaGuardado) return;
+                                    guardarTuberia(v);
+                                }}
+                            >
+                                {(parcela.punto_equipo != null || redDibujada) && (
+                                    <IonSelectOption value="">
+                                        {tuberiaMedidaM != null
+                                            ? `Medida de tu trazo · ${Math.round(tuberiaMedidaM * 10) / 10} m`
+                                            : 'Medida de tu trazo'}
+                                    </IonSelectOption>
+                                )}
+                                {/* Un valor puesto por API o de antes de los
+                                    presets también tiene que verse elegido,
+                                    no desaparecer del select. */}
+                                {valorTuberiaGuardado && !distanciaPresetDe(valorTuberiaGuardado) && (
+                                    <IonSelectOption value={valorTuberiaGuardado}>
+                                        {`Corregida a mano · ${valorTuberiaGuardado} m`}
+                                    </IonSelectOption>
+                                )}
+                                {!redDibujada && DISTANCIAS_POZO.map((d) => (
+                                    <IonSelectOption key={d.valor} value={String(d.valor)}>
+                                        {`${d.etiqueta} · ${d.valor} m`}
+                                    </IonSelectOption>
+                                ))}
+                            </IonSelect>
+                        ) : (
+                            <IonNote slot="end">
+                                {tuberiaM != null ? `${Math.round(tuberiaM * 10) / 10} m` : 'Sin dato'}
+                            </IonNote>
                         )}
+                        {guardandoTuberia && <IonSpinner slot="end" name="dots" />}
                     </IonItem>
                     )}
                     <IonItem lines="none">
@@ -2077,7 +2092,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     // Medir cambia el cálculo, así que la propuesta que
                     // había en pantalla deja de valer: se descarta en vez
                     // de dejarla ahí contradiciendo a las medidas nuevas.
-                    onGuardado={recalcular}
+                    onGuardado={alGuardarEntrada}
                 />
 
                 {/* Con qué se riega cada cultivo. Va junto a las medidas y
@@ -2093,7 +2108,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     asentado={ajustesAsentados}
                     avisos={detalleZona?.resultado?.agronomia?.avisos_metodo
                         ?? avisosDelReparto(parcela)}
-                    onGuardado={recalcular}
+                    onGuardado={alGuardarEntrada}
                     // Aquí no se cambia: se mira, y el botón manda al paso 3
                     // del trazado (`onEditar(3)` cierra este modal y abre el
                     // asistente en «Cómo riegas» — ver MecateCard.jsx). Pedido
@@ -2120,7 +2135,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         ref={refAccesorios}
                         conPie
                         parcela={parcela}
-                        onGuardado={recalcular}
+                        onGuardado={alGuardarEntrada}
                     />
                 )}
 

@@ -18,16 +18,17 @@ import { metrosPorGradoLat, metrosPorGradoLng } from './mecates';
  * revés.** Los dos siguen los mismos tres pasos, en el mismo orden y con
  * los mismos criterios:
  *
- *   1. Retícula de ORILLAS de mecate (esquinas y puntos medios de cada
- *      lado). Ir por ahí es lo que evita partir la siembra: son las calles
- *      entre cuadros, donde de verdad se abre una zanja.
+ *   1. Retícula de ORILLAS de mecate (un nodo cada ~5 m de cada lado,
+ *      `PASO_NODO_M`). Ir por ahí es lo que evita partir la siembra: son
+ *      las calles entre cuadros, donde de verdad se abre una zanja. Del
+ *      pozo a la retícula, en L alineada con los mecates (`arranqueEnL`).
  *   2. Se engancha cada BLOQUE sembrado (celdas que se tocan = un bloque)
  *      al ramal ya tendido más cercano, no a la bomba — así la red se
  *      ramifica como una instalación real en vez de volver al origen por
  *      cada destino. Prim sobre caminos mínimos.
  *   3. Se TENSA la cuerda: cada tramo se endereza hasta donde se pueda ir
- *      en recta sin cruzar siembra. La recta aparece donde sobra sitio y
- *      el quiebro solo donde hace falta.
+ *      en recta sin cruzar siembra, pero solo A LO LARGO de la rejilla —
+ *      nunca en diagonal por encima de los mecates libres.
  */
 
 // Los nodos se cuantizan a ~1 cm: dos mecates vecinos comparten esquina,
@@ -37,6 +38,102 @@ import { metrosPorGradoLat, metrosPorGradoLng } from './mecates';
 const ESCALA = 1e7;
 
 const clave = (x, y) => `${Math.round(x * ESCALA)},${Math.round(y * ESCALA)}`;
+
+// ── Retícula fina y tendido en escuadra ─────────────────────────────────
+//
+// Reportado con captura en el paso 4: "como los cuadros son grandes no se
+// agarra correctamente y hace formas extrañas". Dos causas, y las dos se
+// arreglan aquí (y en su gemelo `trazado.py::ruta_de_conduccion`):
+//
+//   · Nodos solo en esquinas y mitades de cada lado (cada 10 m en un mecate
+//     de 20): la tubería se enganchaba lejos de donde tocaba. Ahora cada
+//     lado se parte cada ~`PASO_NODO_M`.
+//   · Diagonales: del pozo se iba recto al punto del borde más cercano (el
+//     polígono no va alineado con la rejilla) y `enderezar` tensaba la
+//     cuerda cruzando en diagonal cualquier mecate libre. Una zanja va en
+//     escuadra con los mecates: ahora el pozo llega en L alineada con la
+//     rejilla, y solo se acorta en tramos alineados con ella.
+export const PASO_NODO_M = 5;
+// Tolerancia de "va alineado con la rejilla": ~2°.
+const SENO_ALINEADO = 0.035;
+
+/** Los puntos de un lado de mecate, de `a` a `b`, cada ~PASO_NODO_M. */
+export function puntosDelLado(a, b, largoM) {
+    const n = Math.max(2, Math.round(largoM / PASO_NODO_M));
+    const pts = [];
+    for (let k = 0; k <= n; k++) pts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+    return pts;
+}
+
+/** Dirección de la rejilla [ux, uy] (en metros): el rumbo más repetido de
+ * los lados de los mecates, módulo 90°, pesado por su largo. Los recortes
+ * del borde tienen lados torcidos, pero son pocos y cortos. */
+export function ejeDeRejilla(celdas, mLng, mLat) {
+    const peso = new Map();
+    for (const celda of celdas) {
+        const e = celda.esquinas;
+        for (let i = 0; i < e.length; i++) {
+            const a = e[i];
+            const b = e[(i + 1) % e.length];
+            const dx = (b[0] - a[0]) * mLng;
+            const dy = (b[1] - a[1]) * mLat;
+            const largo = Math.hypot(dx, dy);
+            if (largo < 0.01) continue;
+            let ang = Math.atan2(dy, dx) % (Math.PI / 2);
+            if (ang < 0) ang += Math.PI / 2;
+            const cubeta = Math.round((ang * 180) / Math.PI * 2) % 180;
+            peso.set(cubeta, (peso.get(cubeta) ?? 0) + largo);
+        }
+    }
+    let mejor = 0;
+    let mejorPeso = -1;
+    for (const [c, p] of peso) if (p > mejorPeso) { mejor = c; mejorPeso = p; }
+    const t = ((mejor / 2) * Math.PI) / 180;
+    return [Math.cos(t), Math.sin(t)];
+}
+
+/** ¿El vector (dx, dy) en metros va a lo largo de la rejilla? */
+export function alineadoCon([ux, uy], dx, dy) {
+    const largo = Math.hypot(dx, dy);
+    if (largo < 0.01) return true;
+    const s = Math.abs(dx * uy - dy * ux) / largo;
+    const c = Math.abs(dx * ux + dy * uy) / largo;
+    return Math.min(s, c) < SENO_ALINEADO;
+}
+
+/**
+ * Del pozo a la retícula en L, alineada con los mecates: el nodo más cerca
+ * en distancia de ESCUADRA (|a| + |b| sobre los ejes de la rejilla) cuya L
+ * no cruce siembra, y la esquina de esa L (`null` si ya va derecho).
+ * `null` si ninguno de los más cercanos sirve: quien llama cae al tendido
+ * de siempre.
+ */
+export function arranqueEnL({ pozo, claves, desdeClave, eje, mLng, mLat, cruza, maxCandidatos = 60 }) {
+    const [ux, uy] = eje;
+    const vx = -uy;
+    const vy = ux;
+    const candidatos = [];
+    for (const k of claves) {
+        const p = desdeClave(k);
+        const dx = (p[0] - pozo[0]) * mLng;
+        const dy = (p[1] - pozo[1]) * mLat;
+        const a = dx * ux + dy * uy;
+        const b = dx * vx + dy * vy;
+        candidatos.push([Math.abs(a) + Math.abs(b), Math.hypot(dx, dy), k, a, b, p]);
+    }
+    candidatos.sort((x, y) => x[0] - y[0] || x[1] - y[1] || (x[2] < y[2] ? -1 : x[2] > y[2] ? 1 : 0));
+    const desplazar = (s, ex, ey) => [pozo[0] + (s * ex) / mLng, pozo[1] + (s * ey) / mLat];
+    for (const [, , k, a, b, p] of candidatos.slice(0, maxCandidatos)) {
+        if (Math.abs(a) < 0.05 || Math.abs(b) < 0.05) {
+            if (!cruza(pozo, p)) return { raiz: k, esquina: null };
+            continue;
+        }
+        for (const esquina of [desplazar(a, ux, uy), desplazar(b, vx, vy)]) {
+            if (!cruza(pozo, esquina) && !cruza(esquina, p)) return { raiz: k, esquina };
+        }
+    }
+    return null;
+}
 
 /**
  * Montículo binario de mínimos por prioridad, con desempate por orden de
@@ -113,6 +210,8 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
     const mLat = metrosPorGradoLat(latP);
     const mLng = metrosPorGradoLng(latP);
     const metros = (a, b) => Math.hypot((b[0] - a[0]) * mLng, (b[1] - a[1]) * mLat);
+    // Rumbo de la rejilla: la tubería va en escuadra con él.
+    const eje = ejeDeRejilla(celdas, mLng, mLat);
 
     // ── 1. La retícula, con los puntos medios de cada lado ───────────────
     // Sin el punto medio la red solo puede entrar y salir por las ESQUINAS,
@@ -129,15 +228,13 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
         const anillo = [...celda.esquinas, celda.esquinas[0]];
         const suyos = new Set();
         for (let i = 0; i < anillo.length - 1; i++) {
-            const a = anillo[i];
-            const b = anillo[i + 1];
-            const medio = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-            const ka = clave(a[0], a[1]);
-            const km = clave(medio[0], medio[1]);
-            const kb = clave(b[0], b[1]);
-            if (ka !== km) une(ka, km, metros(a, medio));
-            if (km !== kb) une(km, kb, metros(medio, b));
-            suyos.add(ka).add(km).add(kb);
+            const pts = puntosDelLado(anillo[i], anillo[i + 1], metros(anillo[i], anillo[i + 1]));
+            for (let k = 0; k < pts.length - 1; k++) {
+                const ka = clave(pts[k][0], pts[k][1]);
+                const kb = clave(pts[k + 1][0], pts[k + 1][1]);
+                if (ka !== kb) une(ka, kb, metros(pts[k], pts[k + 1]));
+                suyos.add(ka).add(kb);
+            }
         }
         nodosDe.set(celda.clave, suyos);
     }
@@ -170,14 +267,6 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
     // Con la bomba fuera del trazo se llega primero al perímetro (`entrada`)
     // y de ahí se busca el nodo: así el tramo a campo abierto y el que va
     // por las orillas se miden cada uno como lo que son.
-    const ancla = entrada ?? pozo;
-    let raiz = null;
-    let mejorD = Infinity;
-    for (const k of grafo.keys()) {
-        const d = metros(desdeClave(k), ancla);
-        if (d < mejorD) { mejorD = d; raiz = k; }
-    }
-    if (!raiz) return null;
 
     /**
      * El pendiente MÁS CERCANO a lo ya tendido, con su camino: UN Dijkstra
@@ -245,7 +334,9 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
         let i = 0;
         while (i < puntos.length - 1) {
             let salto = puntos.length - 1;
-            while (salto > i + 1 && cruzaSiembra(puntos[i], puntos[salto])) salto -= 1;
+            while (salto > i + 1 && (cruzaSiembra(puntos[i], puntos[salto])
+                || !alineadoCon(eje, (puntos[salto][0] - puntos[i][0]) * mLng,
+                    (puntos[salto][1] - puntos[i][1]) * mLat))) salto -= 1;
             salida.push(puntos[salto]);
             i = salto;
         }
@@ -253,6 +344,22 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
     };
 
     // ── Prim: cada bloque se cuelga del ramal ya tendido más cercano ─────
+    // Del pozo a la retícula: en L alineada con los mecates si se puede
+    // (ver `arranqueEnL`); si no, como siempre, al nodo más cercano a la
+    // entrada.
+    const enL = arranqueEnL({
+        pozo, claves: grafo.keys(), desdeClave, eje, mLng, mLat, cruza: cruzaSiembra,
+    });
+    let raiz = enL?.raiz ?? null;
+    if (!raiz) {
+        const ancla = entrada ?? pozo;
+        let mejorD = Infinity;
+        for (const k of grafo.keys()) {
+            const d = metros(desdeClave(k), ancla);
+            if (d < mejorD) { mejorD = d; raiz = k; }
+        }
+        if (!raiz) return null;
+    }
     const tendido = new Set([raiz]);
     const tramos = [];
     // Metadatos en paralelo a `tramos`, mismo índice: a qué bloque alimenta
@@ -343,7 +450,9 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
 
     // El arranque: de la bomba (y del punto de entrada, si venía de fuera)
     // hasta donde engancha con la retícula.
-    const arranque = [pozo, ...(entrada ? [entrada] : []), desdeClave(raiz)];
+    const arranque = enL
+        ? [pozo, ...(enL.esquina ? [enL.esquina] : []), desdeClave(raiz)]
+        : [pozo, ...(entrada ? [entrada] : []), desdeClave(raiz)];
     const limpio = [arranque[0]];
     for (const p of arranque.slice(1)) {
         if (metros(limpio[limpio.length - 1], p) > 0.05) limpio.push(p);

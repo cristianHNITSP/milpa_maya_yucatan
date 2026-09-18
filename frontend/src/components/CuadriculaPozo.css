@@ -231,11 +231,11 @@
     height: 100%;
 }
 
-/* Fuera de las columnas, a lo ancho del panel: es la salida de las dos
-   secciones a la vez (suelta el punto Y la orientación que llevaba
-   puesta), no un dato más de ninguna de ellas. */
+/* En la fila de lecturas, al lado de "Pozo marcado": suelta el punto Y la
+   orientación que llevaba puesta. Estuvo al final del paso, lejos de lo que
+   quitaba. */
 .cuadricula-pozo__quitar {
-    margin-top: 0.25rem;
+    margin: 0;
 }
 
 

@@ -1,3 +1,5 @@
+import { sileo } from 'sileo';
+
 // Si hay un mapa INTERACTIVO grande visible ahora mismo — el mapa principal
 // (MapPage.jsx, ruta /map) o el de un modal como MecateDetalleModal.jsx.
 // NO cuenta una miniatura no interactiva (MecateCard, FabricaMiniaturas):
@@ -18,6 +20,7 @@ const oyentes = new Set();
 function avisar() {
     const abierto = abiertos.size > 0;
     oyentes.forEach((cb) => cb(abierto));
+    recolocarAvisos();
 }
 
 export function marcarMapaAbierto(id) {
@@ -116,4 +119,62 @@ export function hayModalEncima() {
     return Boolean(document.querySelector(
         'ion-modal.show-modal:not(.overlay-hidden), ion-action-sheet:not(.overlay-hidden), ion-alert:not(.overlay-hidden), ion-popover:not(.overlay-hidden)',
     ));
+}
+
+// ── Y que un aviso YA en pantalla se mueva si el contexto cambia ─────────
+//
+// Decidir al crear no basta: el aviso "parcela guardada en Mis Parcelas"
+// nace con el modal de trazado TODAVÍA abierto (→ arriba), el modal se
+// cierra un instante después y el aviso se quedaba arriba, encima del mapa
+// grande, tapando la barra de coordenadas. Reportado: "no lo detecta
+// claramente; el modal detecta eso y luego se cierra, hay un error en el
+// flujo".
+//
+// Sileo no deja cambiar la posición de un aviso vivo, pero volver a
+// mostrarlo con el MISMO id lo sustituye en su sitio nuevo
+// (`createToast` en sileo/dist/index.mjs). Así que se recuerdan las
+// opciones de cada aviso vivo y, cuando cambia algo que decide la posición
+// —un modal/hoja/alerta que se presenta o se cierra, el mapa grande que se
+// abre o se cierra—, los que estén en el lado equivocado se vuelven a
+// mostrar en el bueno.
+const avisosVivos = new Map(); // id -> { opciones, position }
+
+/** `sileo.show` con la posición del contexto, recolocable después. Las
+ * opciones deben traer `id` y un título con `data-aviso-id={id}`: es como
+ * se sabe si el aviso sigue en pantalla. */
+export function mostrarAvisoSileo(opciones) {
+    const position = posicionAvisos();
+    avisosVivos.set(opciones.id, { opciones, position });
+    return sileo.show({ ...opciones, position });
+}
+
+export function recolocarAvisos() {
+    if (typeof document === 'undefined' || avisosVivos.size === 0) return;
+    const position = posicionAvisos();
+    for (const [id, vivo] of avisosVivos) {
+        // Ya no está (caducó o se cerró): se olvida en vez de resucitarlo.
+        const el = document.querySelector(`[data-aviso-id="${id}"]`)
+            ?.closest('[data-sileo-toast]:not([data-exiting="true"])');
+        if (!el) { avisosVivos.delete(id); continue; }
+        if (vivo.position === position) continue;
+        vivo.position = position;
+        sileo.show({ ...vivo.opciones, position });
+    }
+}
+
+if (typeof document !== 'undefined') {
+    // Los overlays de Ionic emiten estos eventos burbujeando hasta
+    // `document`. Pero en `DidDismiss` la clase `overlay-hidden` TODAVÍA no
+    // está puesta (medido con Playwright: el aviso se quedaba arriba y
+    // llamando a mano un instante después sí bajaba), así que se mira en
+    // el siguiente turno y otra vez tras la animación. Es idempotente: un
+    // aviso ya en su sitio no se toca.
+    const alCambiarOverlay = () => {
+        setTimeout(recolocarAvisos, 0);
+        setTimeout(recolocarAvisos, 350);
+    };
+    for (const tipo of ['Modal', 'ActionSheet', 'Alert', 'Popover']) {
+        document.addEventListener(`ion${tipo}DidPresent`, alCambiarOverlay);
+        document.addEventListener(`ion${tipo}DidDismiss`, alCambiarOverlay);
+    }
 }

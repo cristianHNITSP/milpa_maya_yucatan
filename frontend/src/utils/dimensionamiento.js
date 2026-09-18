@@ -159,10 +159,31 @@ export function datosFaltantes(parcela) {
             // el pozo). Decía «Tubería al pozo», un nombre que ya no
             // existe en pantalla — ver `rotuloTuberia` en
             // MecateDetalleModal.jsx.
-            donde: 'Editar la parcela → paso «Marca tu pozo», o el lápiz '
-                + 'junto a «Distancia al pozo» aquí mismo',
+            donde: 'Aquí mismo, en el selector de «Distancia al pozo», o '
+                + 'marcándolo en el paso «Marca tu pozo» del trazado',
             porque: 'Entre más lejos el pozo, más presión pierde el agua en '
                 + 'el camino, y eso puede pedir una bomba más grande.',
+        });
+    }
+
+    // ── Sin tendido dibujado, ¿cómo va la tubería? ─────────────────────
+    //
+    // Con el pozo marcado en el paso 4 las vueltas y válvulas se CUENTAN
+    // del dibujo (`accesorios_de_red` en trazado.py) y no hay nada que
+    // preguntar. Sin él, el motor caía a un supuesto fijo de una Te que
+    // casi siempre se queda corto — y dejaba calcular igual. Reportado tal
+    // cual: "me deja calcular sin previamente haber asignado accesorios".
+    // Mismo criterio que la distancia de arriba: sin el dato, no se calcula
+    // con uno inventado.
+    const hayAccesorios = parcela.accesorios_preset_id != null
+        || Object.keys(parcela.accesorios ?? {}).length > 0;
+    if (!parcela.red_conduccion && !hayAccesorios) {
+        faltan.push({
+            clave: 'accesorios',
+            que: 'Falta decir cómo va la tubería del pozo a la parcela',
+            donde: 'Aquí mismo, en «Accesorios de la tubería», y luego Guardar',
+            porque: 'Cada vuelta o válvula frena el agua, y eso cambia '
+                + 'cuánta potencia necesita la bomba.',
         });
     }
 

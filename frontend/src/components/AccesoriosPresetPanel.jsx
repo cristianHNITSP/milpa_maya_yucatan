@@ -218,19 +218,16 @@ const AccesoriosPresetPanel = forwardRef(({ parcela, onGuardado, conPie = false 
                             </IonLabel>
                         </IonItem>
                     ) : (
-                        // Sin nada elegido, el cálculo no se queda sin
-                        // accesorios: cae a un supuesto fijo (una Te), el
-                        // mismo de siempre. Decirlo aquí es lo que le
-                        // faltaba a este panel para no dar la impresión de
-                        // que "no elegir nada" significa "sin accesorios".
+                        // Sin nada elegido no se calcula (ver
+                        // `datosFaltantes`, clave 'accesorios'): antes caía
+                        // a un supuesto fijo de una Te y dejaba calcular.
                         <IonItem lines="none">
                             <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
                             <IonLabel className="ion-text-wrap">
                                 <IonNote>
-                                    Sin elegir uno, el cálculo usa un supuesto
-                                    fijo y mínimo (una Te), que casi siempre se
-                                    queda corto. Elige el que más se parezca a
-                                    tu caso.
+                                    Elige el que más se parezca a tu caso y
+                                    guárdalo: sin esto no se puede calcular la
+                                    bomba.
                                 </IonNote>
                             </IonLabel>
                         </IonItem>

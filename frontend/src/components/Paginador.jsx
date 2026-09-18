@@ -18,7 +18,10 @@ import './Paginador.css';
  * desactivado es ruido. Pero el CONTEO sí se enseña siempre que haya algo,
  * porque "26 bombas" es información aunque quepan en una pantalla.
  */
-const Paginador = ({ meta, onPagina, etiqueta = 'elementos', className = '' }) => {
+// `conteo`: el texto del conteo, cuando lo que se pagina NO es todo del
+// mismo tipo — en Mis Parcelas se paginan las parcelas MÁS los huecos del
+// cupo, y "1 a 3 de 7 parcelas" con una sola parcela era falso.
+const Paginador = ({ meta, onPagina, etiqueta = 'elementos', className = '', conteo = null }) => {
     if (!meta || !meta.total) return null;
 
     const { total, pagina = 1, paginas = 1 } = meta;
@@ -27,13 +30,13 @@ const Paginador = ({ meta, onPagina, etiqueta = 'elementos', className = '' }) =
     return (
         <div className={`paginador${unaSola ? ' paginador--solo-conteo' : ''}${className ? ` ${className}` : ''}`}>
             <IonNote className="paginador__conteo">
-                {unaSola
+                {conteo ?? (unaSola
                     ? `${total} ${etiqueta}`
                     /* Qué se está viendo del total, no solo el número de
                        página: "11 a 20 de 26" dice cuánto falta; "página 2
                        de 3" obliga a multiplicar. */
                     : `${(pagina - 1) * meta.por_pagina + 1} a ` +
-                      `${Math.min(pagina * meta.por_pagina, total)} de ${total} ${etiqueta}`}
+                      `${Math.min(pagina * meta.por_pagina, total)} de ${total} ${etiqueta}`)}
             </IonNote>
 
             {!unaSola && (

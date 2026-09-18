@@ -865,6 +865,14 @@ const MiParcelaPage = () => {
                                 meta={paginaParcelas.meta}
                                 onPagina={irAPaginaParcelas}
                                 etiqueta="parcelas"
+                                // Sin buscar, la lista lleva también los
+                                // huecos del cupo: se cuentan aparte.
+                                conteo={enBusqueda ? null : (() => {
+                                    const n = todas.length;
+                                    const libres = parcelasConEspacio.length - n;
+                                    return `${n} ${n === 1 ? 'parcela' : 'parcelas'}`
+                                        + (libres > 0 ? ` · ${libres} ${libres === 1 ? 'espacio libre' : 'espacios libres'}` : '');
+                                })()}
                                 className="paginador--centrado"
                             />
                             <BarraSeleccionMasiva

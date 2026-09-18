@@ -14,6 +14,7 @@ import {
 } from 'ionicons/icons';
 import { pointInFeature, pointInRing } from '../utils/geo';
 import { bordeMasCercano } from '../utils/planTuberia';
+import { PASO_NODO_M, puntosDelLado } from '../utils/redConduccion';
 import { crearCanalTrazado } from '../utils/trazadoEnSegundoPlano';
 import { crearAvisoDeEspera } from '../utils/avisosTrabajo';
 import { mapaVivo } from '../utils/mapaVivo';
@@ -887,6 +888,64 @@ const CuadriculaPozo = ({
             // En TERRACOTA (`--map-equipo`) y no en el azul del diagrama:
             // sobre foto satelital el azul se apaga contra el verde y el
             // pardo. Es el mismo criterio de §10 que ya rige el marcador.
+            const yHorRejilla = yHorizonte(mapa);
+            const finitoRejilla = (p) => delanteDeCamara(p, yHorRejilla);
+
+            // ── Todo lo de abajo, DENTRO del marco de la regla ──────────
+            //
+            // El recinto, la red y sus rótulos se pintaban encima de la
+            // franja graduada y tapaban sus cifras — reportado con captura:
+            // "el área roja de infraestructura no está por debajo de la
+            // regla, se come a la regla, y lo mismo las tuberías". Se
+            // recorta el lienzo al interior del marco: lo que cruza el
+            // borde se corta limpio contra la regla, que queda siempre
+            // encima y legible.
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(GRUESO + 1, GRUESO + 1, anchoCss - GRUESO - 1, altoCss - GRUESO - 1);
+            ctx.clip();
+
+            // ── Cuadritos a escala por donde puede ir la tubería ────────
+            //
+            // Pedido con captura: "al hacer determinado zoom que salgan
+            // cuadritos a escala para indicar mejor dónde se va a trazar la
+            // tubería; como los cuadros son grandes no se agarra bien". La
+            // red se engancha a la orilla de cada mecate cada PASO_NODO_M
+            // (utils/redConduccion.js) — esto dibuja justo esas marcas, así
+            // que lo que se ve es por donde de verdad puede pasar. Solo con
+            // zoom suficiente (≥ 12 px por paso): más lejos serían rayas
+            // amontonadas, que es lo que ya se descartó (ver "Por qué una
+            // regla y no una rejilla" arriba). Y solo mecates a la vista.
+            if (PASO_NODO_M / metrosPorPx >= 12 && celdasParcela.length) {
+                ctx.strokeStyle = tinta;
+                ctx.globalAlpha = 0.18;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                for (const celda of celdasParcela) {
+                    const e = celda.esquinas;
+                    if (!e || e.length !== 4) continue;
+                    const q = e.map((c) => mapa.project(c));
+                    if (!q.every(finitoRejilla)) continue;
+                    const fuera = q.every((p) => p.x < 0) || q.every((p) => p.x > anchoCss)
+                        || q.every((p) => p.y < 0) || q.every((p) => p.y > altoCss);
+                    if (fuera) continue;
+                    // Líneas entre lados opuestos, por los mismos puntos que
+                    // usa la red.
+                    for (const [a0, a1, b0, b1] of [[0, 1, 3, 2], [1, 2, 0, 3]]) {
+                        const pa = puntosDelLado(e[a0], e[a1], distanciaM(e[a0], e[a1]));
+                        const pb = puntosDelLado(e[b0], e[b1], distanciaM(e[b0], e[b1]));
+                        if (pa.length !== pb.length) continue;
+                        for (let k = 1; k < pa.length - 1; k++) {
+                            const x = mapa.project(pa[k]);
+                            const y = mapa.project(pb[k]);
+                            ctx.moveTo(x.x, x.y);
+                            ctx.lineTo(y.x, y.y);
+                        }
+                    }
+                }
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+            }
             if (puntoEquipo && Array.isArray(vertices) && vertices.length >= 3) {
                 const [ux, uy] = direccionEquipo(vertices, puntoEquipo, orientacionEquipo);
                 const [lngP, latP] = puntoEquipo;
@@ -1174,6 +1233,7 @@ const CuadriculaPozo = ({
                     }
                 }
             }
+            ctx.restore();
         };
 
         redibujar();
@@ -1566,6 +1626,27 @@ const CuadriculaPozo = ({
                             dentro o fuera del trazo.
                         </IonNote>
                     )}
+                    {/* "Quitar el punto" JUNTO al estado del pozo, no al
+                        final del paso: allí quedaba debajo de la cuadrícula
+                        de rumbos y del segmento de modos, lejos de lo que
+                        quita. Reportado: "el botón de quitar punto está mal
+                        ubicado, hasta el final". */}
+                    {puntoEquipo && (
+                        <IonButton
+                            fill="clear"
+                            size="small"
+                            color="medium"
+                            className="cuadricula-pozo__quitar"
+                            onClick={() => {
+                                onCambiarPuntoEquipo(null);
+                                onCambiarOrientacion?.(null);
+                                setAviso(null);
+                            }}
+                        >
+                            <IonIcon slot="start" icon={closeCircleOutline} />
+                            Quitar el punto
+                        </IonButton>
+                    )}
                 </div>
 
                 {/* ── Qué hace tocar el mapa ─────────────────────────────
@@ -1786,22 +1867,6 @@ const CuadriculaPozo = ({
                 {/* Fuera de la cuadrícula, a lo ancho: no es dato de
                     ninguna de las dos columnas, es la salida de las dos a
                     la vez. */}
-                {puntoEquipo && (
-                    <IonButton
-                        expand="block"
-                        fill="clear"
-                        size="small"
-                        color="medium"
-                        className="cuadricula-pozo__quitar"
-                        onClick={() => {
-                            onCambiarPuntoEquipo(null);
-                            onCambiarOrientacion?.(null);
-                            setAviso(null);
-                        }}
-                    >
-                        Quitar el punto
-                    </IonButton>
-                )}
             </div>
         </div>
     );

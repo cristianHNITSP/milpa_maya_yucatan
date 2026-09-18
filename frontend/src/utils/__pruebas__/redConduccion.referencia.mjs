@@ -3,6 +3,9 @@
 // especificación: __pruebas__/red_conduccion.check.mjs exige que el
 // optimizado dé exactamente lo mismo. No se usa en la app.
 import { metrosPorGradoLat, metrosPorGradoLng } from '../mecates.js';
+// Las piezas de la retícula (nodos cada 5 m, eje, L, alineado) son las MISMAS:
+// lo que esta referencia fija es el Prim, no la retícula.
+import { puntosDelLado, ejeDeRejilla, alineadoCon, arranqueEnL } from '../redConduccion.js';
 
 /**
  * La RED de tubería: de la bomba a todos los bloques sembrados.
@@ -75,6 +78,8 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
     const mLat = metrosPorGradoLat(latP);
     const mLng = metrosPorGradoLng(latP);
     const metros = (a, b) => Math.hypot((b[0] - a[0]) * mLng, (b[1] - a[1]) * mLat);
+    // Rumbo de la rejilla: la tubería va en escuadra con él.
+    const eje = ejeDeRejilla(celdas, mLng, mLat);
 
     // ── 1. La retícula, con los puntos medios de cada lado ───────────────
     // Sin el punto medio la red solo puede entrar y salir por las ESQUINAS,
@@ -91,15 +96,13 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
         const anillo = [...celda.esquinas, celda.esquinas[0]];
         const suyos = new Set();
         for (let i = 0; i < anillo.length - 1; i++) {
-            const a = anillo[i];
-            const b = anillo[i + 1];
-            const medio = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-            const ka = clave(a[0], a[1]);
-            const km = clave(medio[0], medio[1]);
-            const kb = clave(b[0], b[1]);
-            if (ka !== km) une(ka, km, metros(a, medio));
-            if (km !== kb) une(km, kb, metros(medio, b));
-            suyos.add(ka).add(km).add(kb);
+            const pts = puntosDelLado(anillo[i], anillo[i + 1], metros(anillo[i], anillo[i + 1]));
+            for (let k = 0; k < pts.length - 1; k++) {
+                const ka = clave(pts[k][0], pts[k][1]);
+                const kb = clave(pts[k + 1][0], pts[k + 1][1]);
+                if (ka !== kb) une(ka, kb, metros(pts[k], pts[k + 1]));
+                suyos.add(ka).add(kb);
+            }
         }
         nodosDe.set(celda.clave, suyos);
     }
@@ -126,14 +129,6 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
     // Con la bomba fuera del trazo se llega primero al perímetro (`entrada`)
     // y de ahí se busca el nodo: así el tramo a campo abierto y el que va
     // por las orillas se miden cada uno como lo que son.
-    const ancla = entrada ?? pozo;
-    let raiz = null;
-    let mejorD = Infinity;
-    for (const k of grafo.keys()) {
-        const d = metros(desdeClave(k), ancla);
-        if (d < mejorD) { mejorD = d; raiz = k; }
-    }
-    if (!raiz) return null;
 
     const caminoMasCorto = (origenes, destinos) => {
         const dist = new Map();
@@ -175,7 +170,9 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
         let i = 0;
         while (i < puntos.length - 1) {
             let salto = puntos.length - 1;
-            while (salto > i + 1 && cruzaSiembra(puntos[i], puntos[salto])) salto -= 1;
+            while (salto > i + 1 && (cruzaSiembra(puntos[i], puntos[salto])
+                || !alineadoCon(eje, (puntos[salto][0] - puntos[i][0]) * mLng,
+                    (puntos[salto][1] - puntos[i][1]) * mLat))) salto -= 1;
             salida.push(puntos[salto]);
             i = salto;
         }
@@ -183,6 +180,22 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
     };
 
     // ── Prim: cada bloque se cuelga del ramal ya tendido más cercano ─────
+    // Del pozo a la retícula: en L alineada con los mecates si se puede
+    // (ver `arranqueEnL`); si no, como siempre, al nodo más cercano a la
+    // entrada.
+    const enL = arranqueEnL({
+        pozo, claves: grafo.keys(), desdeClave, eje, mLng, mLat, cruza: cruzaSiembra,
+    });
+    let raiz = enL?.raiz ?? null;
+    if (!raiz) {
+        const ancla = entrada ?? pozo;
+        let mejorD = Infinity;
+        for (const k of grafo.keys()) {
+            const d = metros(desdeClave(k), ancla);
+            if (d < mejorD) { mejorD = d; raiz = k; }
+        }
+        if (!raiz) return null;
+    }
     const tendido = new Set([raiz]);
     const tramos = [];
     // Metadatos en paralelo a `tramos`, mismo índice: a qué bloque alimenta
@@ -262,7 +275,9 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
 
     // El arranque: de la bomba (y del punto de entrada, si venía de fuera)
     // hasta donde engancha con la retícula.
-    const arranque = [pozo, ...(entrada ? [entrada] : []), desdeClave(raiz)];
+    const arranque = enL
+        ? [pozo, ...(enL.esquina ? [enL.esquina] : []), desdeClave(raiz)]
+        : [pozo, ...(entrada ? [entrada] : []), desdeClave(raiz)];
     const limpio = [arranque[0]];
     for (const p of arranque.slice(1)) {
         if (metros(limpio[limpio.length - 1], p) > 0.05) limpio.push(p);

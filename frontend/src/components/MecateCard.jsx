@@ -217,17 +217,28 @@ const MecateCard = ({
     // se filtra: solo un entero cuenta.
     const editar = (paso) => {
         const pasoPedido = Number.isInteger(paso) ? paso : null;
+        // Paso 4 = «Marca tu pozo»: lo pide el aviso "Pozo sin marcar" del
+        // detalle, cuando el equipo del mapa es solo un ejemplo.
+        const textos = {
+            3: ['Cambiar el método de riego',
+                `Se abrirá «${parcela.nombre}» en el mapa, en el paso «Cómo `
+                + 'riegas», para elegir el método de cada cultivo. El trazo '
+                + 'y el reparto no se tocan.', 'Ir al paso 3'],
+            4: ['Marcar tu pozo',
+                `Se abrirá «${parcela.nombre}» en el mapa, en el paso «Marca `
+                + 'tu pozo». Con el pozo en su sitio, la tubería se mide del '
+                + 'dibujo en vez de ser un ejemplo. El trazo y el reparto no se '
+                + 'tocan.', 'Ir al paso 4'],
+        };
+        const [header, message, boton] = textos[pasoPedido] ?? ['Editar la parcela',
+            `Se abrirá «${parcela.nombre}» en el mapa para cambiar el `
+            + 'reparto de mecates. El trazo no se toca.', 'Editar'];
         presentAlert({
-            header: pasoPedido === 3 ? 'Cambiar el método de riego' : 'Editar la parcela',
-            message: pasoPedido === 3
-                ? `Se abrirá «${parcela.nombre}» en el mapa, en el paso «Cómo `
-                  + 'riegas», para elegir el método de cada cultivo. El trazo '
-                  + 'y el reparto no se tocan.'
-                : `Se abrirá «${parcela.nombre}» en el mapa para cambiar el `
-                  + 'reparto de mecates. El trazo no se toca.',
+            header,
+            message,
             buttons: [
                 { text: 'Cancelar', role: 'cancel' },
-                { text: pasoPedido === 3 ? 'Ir al paso 3' : 'Editar', handler: () => irAEditar(pasoPedido) },
+                { text: boton, handler: () => irAEditar(pasoPedido) },
             ],
         });
     };

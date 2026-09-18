@@ -3461,14 +3461,29 @@ const MapView = ({
         // contados y el panel de trazado manda en la composición, así que
         // acostarlos los movía de donde ya estaban bien puestos.
         cont.classList.toggle('mapa-en-dibujo', Boolean(enDibujo));
-        const visibilidad = ocultarControlesExtra ? 'none' : '';
+        // ── Nada de esto con el lienzo PRESTADO ─────────────────────────
+        //
+        // Son ajustes del mapa GRANDE mientras se traza (librar el panel de
+        // trazado, esconder lo que sobra), escritos EN LÍNEA sobre los
+        // controles — y los controles viajan con el lienzo. Al prestarlo al
+        // asistente («Cómo riegas», «Marca tu pozo») se llevaban el
+        // `margin-bottom` medido contra el panel del mapa grande (136 px
+        // medidos en un recuadro de 307: el zoom flotando a media altura) y
+        // el selector de capa base oculto. Como el margen depende de lo que
+        // midiera el panel en ese instante, unas veces pasaba y otras no.
+        // Reportado: "ese hub no está pegado; a veces pasa, luego no,
+        // desaparecen elementos". Prestado, el CSS del mini-mapa manda solo;
+        // al devolverlo, este efecto vuelve a correr (depende de
+        // `portalDestino`) y lo reaplica.
+        const limpiar = Boolean(ocultarControlesExtra) && !portalDestino;
+        const visibilidad = limpiar ? 'none' : '';
         cont.querySelectorAll('.base-layer-ctrl, .raster-ctrl').forEach((el) => {
             el.style.display = visibilidad;
         });
         // El buscador se oculta SIEMPRE que se esté trazando, no solo cuando
         // hay que limpiar la pantalla por espacio (ver la prop `enDibujo`).
         cont.querySelectorAll('.buscador-ctrl').forEach((el) => {
-            el.style.display = (ocultarControlesExtra || enDibujo) ? 'none' : '';
+            el.style.display = (limpiar || enDibujo) ? 'none' : '';
         });
         // Zoom + compás (lo único que queda) tenían el mismo anclaje fijo al
         // borde inferior que traían YA CON los demás controles encima —
@@ -3478,8 +3493,8 @@ const MapView = ({
         // (TrazadoPanel: "Salir/Deshacer/Guardar") — ver utils/
         // elevarSobrePanel.js para el porqué de medir en vez de calcular.
         const columnaEsquina = cont.querySelector('.maplibregl-ctrl-bottom-right');
-        elevarSobrePanel(columnaEsquina, ocultarControlesExtra ? topeTrazado : null);
-    }, [ocultarControlesExtra, topeTrazado, enDibujo]);
+        elevarSobrePanel(columnaEsquina, limpiar ? topeTrazado : null);
+    }, [ocultarControlesExtra, topeTrazado, enDibujo, portalDestino]);
 
     // ── Valor de la capa de datos bajo el cursor, en vivo ────────────────
     //
