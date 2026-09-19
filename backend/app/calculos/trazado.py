@@ -1471,6 +1471,64 @@ def longitud_tuberia_en_escuadra(parcela, zona=None) -> float | None:
     return None if ruta is None else ruta["longitud_m"]
 
 
+def _eje_de_parcela(parcela) -> tuple[float, float]:
+    """El rumbo de la rejilla de mecates de esta parcela (ver
+    `_eje_de_rejilla`), leído de sus celdas."""
+    from shapely import wkb
+    from sqlalchemy import text
+    filas = db.session.execute(text(
+        "SELECT ST_AsBinary(geom::geometry) FROM parcelas.parcela_celda WHERE parcela_id = :p"),
+        {"p": parcela.id}).all()
+    lados = []
+    for (geom_wkb,) in filas:
+        if not geom_wkb:
+            continue
+        anillo = list(wkb.loads(bytes(geom_wkb)).exterior.coords)
+        m_lat, m_lng = metros_por_grado(anillo[0][1])
+        lados.extend(((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
+                     for a, b in zip(anillo, anillo[1:]))
+    return _eje_de_rejilla(lados)
+
+
+def red_tiene_diagonales(parcela, red) -> bool:
+    """¿La red GUARDADA trae algún tramo cruzado respecto a la rejilla?
+
+    Es la huella del algoritmo de antes (tensaba la cuerda en diagonal y
+    llegaba del pozo recto al borde). Se mira el contenido y no una
+    versión: las redes viejas no traen ninguna, y así cualquier red que se
+    haya colado en diagonal —venga de donde venga— se detecta igual."""
+    if not isinstance(red, dict) or not red.get("tramos"):
+        return False
+    eje = _eje_de_parcela(parcela)
+    for tramo in red["tramos"]:
+        for a, b in zip(tramo, tramo[1:]):
+            m_lat, m_lng = metros_por_grado(a[1])
+            dx, dy = (b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat
+            if math.hypot(dx, dy) > 0.5 and not _alineado_con(eje, dx, dy):
+                return True
+    return False
+
+
+def red_en_escuadra(parcela, zona) -> dict | None:
+    """La red de `zona` (un `ZonaVista`) rehecha con el algoritmo de hoy
+    —retícula de 5 m, pozo en L, sin diagonales—, con la misma forma que
+    guarda el paso 4 y conservando los mecates que se quitaron a mano
+    (`sin_tuberia`). `None` si no hay pozo o nada que regar."""
+    desde = zona.punto_equipo_lnglat()
+    if desde is None:
+        return None
+    sin = sorted(zona.celdas_sin_tuberia())
+    claves = _claves_de_zona(parcela, zona.numero) - set(sin)
+    if not claves:
+        return None
+    ruta = ruta_de_conduccion(parcela, desde=desde, celdas_incluidas=claves)
+    if not ruta:
+        return None
+    return {**ruta,
+            "codos": sum(max(0, len(t) - 2) for t in ruta["tramos"]),
+            "sin_tuberia": sin}
+
+
 def _claves_de_zona(parcela, numero: int) -> set[str]:
     """`clave_celda` de los mecates SEMBRADOS que pertenecen a la zona
     `numero`, para restringir `ruta_de_conduccion` a lo que esa bomba
