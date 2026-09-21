@@ -1,22 +1,9 @@
-import {
-    IonModal,
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonButtons,
-    IonButton,
-    IonIcon,
-    IonContent,
-    IonList,
-    IonListHeader,
-    IonLabel,
-    IonItem,
-    IonNote,
-    IonText,
-} from '@ionic/react';
+import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent, IonText } from '@ionic/react';
 import { close, openOutline } from 'ionicons/icons';
 import { CREDITOS } from './mapBaseLayers';
 import { useBreakpoint } from '../hooks/useBreakpoint';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 /**
  * Créditos de las tecnologías y datos del mapa.
@@ -61,9 +48,7 @@ const CreditosMapaModal = ({ isOpen, onDidDismiss, baseLayer }) => {
                 <IonToolbar>
                     <IonTitle>Créditos</IonTitle>
                     <IonButtons slot="end">
-                        <IonButton onClick={onDidDismiss} aria-label="Cerrar">
-                            <IonIcon slot="icon-only" icon={close} />
-                        </IonButton>
+                        <Boton variante="claro" icono={close} onClick={onDidDismiss} aria-label="Cerrar" />
                     </IonButtons>
                 </IonToolbar>
             </IonHeader>
@@ -88,10 +73,10 @@ const CreditosMapaModal = ({ isOpen, onDidDismiss, baseLayer }) => {
                     if (items.length === 0) return null;
 
                     return (
-                        <IonList inset key={seccion.grupo}>
-                            <IonListHeader>
-                                <IonLabel>{seccion.grupo}</IonLabel>
-                            </IonListHeader>
+                        <Seccion key={seccion.grupo}>
+                            <SeccionTitulo>
+                                <Rotulo>{seccion.grupo}</Rotulo>
+                            </SeccionTitulo>
 
                             {items.map((c) => (
                                 // Sin `url` (p. ej. un informe interno del
@@ -100,15 +85,15 @@ const CreditosMapaModal = ({ isOpen, onDidDismiss, baseLayer }) => {
                                 // pulsable, y aquí además se le quita el
                                 // ícono de "abre fuera" — mostrarlo
                                 // prometería un enlace que no existe.
-                                <IonItem
+                                <Renglon
                                     key={c.nombre}
                                     {...(c.url && { href: c.url, target: '_blank', rel: 'noreferrer' })}
                                     detail={false}
                                 >
-                                    <IonLabel className="ion-text-wrap">
+                                    <Rotulo className="ion-text-wrap">
                                         <h3>{c.nombre}</h3>
-                                        <IonNote>{c.detalle}</IonNote>
-                                    </IonLabel>
+                                        <Nota>{c.detalle}</Nota>
+                                    </Rotulo>
                                     {c.url && (
                                         <IonIcon
                                             slot="end"
@@ -117,9 +102,9 @@ const CreditosMapaModal = ({ isOpen, onDidDismiss, baseLayer }) => {
                                             color="medium"
                                         />
                                     )}
-                                </IonItem>
+                                </Renglon>
                             ))}
-                        </IonList>
+                        </Seccion>
                     );
                 })}
             </IonContent>

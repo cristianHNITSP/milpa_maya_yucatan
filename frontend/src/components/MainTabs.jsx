@@ -1,29 +1,24 @@
 import { useEffect, useState } from 'react';
-import { IonTabs, IonTabBar, IonTabButton, IonIcon, IonBadge, IonLabel, IonRouterOutlet, IonButton, useIonRouter } from '@ionic/react';
+import { IonTabs, IonTabBar, IonTabButton, IonIcon, IonLabel, IonRouterOutlet, useIonRouter } from '@ionic/react';
 import { Route, Redirect, useLocation } from 'react-router';
 import { menuController } from '@ionic/core/components';
 import { useAccessibility } from '../context/AccessibilityContext';
 import { useAuth } from '../context/AuthContext';
-import TabPill from './TabPill';
+import Dock from './bits/Dock';
+import ClickSpark from './bits/ClickSpark';
+import { esArmazonAncho, esArmazonBajo, onCambioArmazon } from '../utils/armazon';
 import NotificacionesModal from './NotificacionesModal';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
 import { useAvisosReportes } from '../hooks/useAvisosReportes';
 import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
 import { useAvisosDescargas } from '../hooks/useAvisosDescargas';
-import { esModoIOS } from '../utils/platform';
 import { rutaInicioPorRol } from '../pages/data/perfil.data';
 import { alPedirAvisos, alPedirRuta, avisoOk, accionVerAvisos } from '../utils/avisos';
 import { iniciarHub, suscribir } from '../utils/hubSocket';
+import { arrancarNuevaParcela } from '../utils/nuevaParcela';
 
-import {
-    map, mapOutline,
-    leaf, leafOutline,
-    speedometer, speedometerOutline,
-    statsChart, statsChartOutline,
-    person, personOutline,
-    settingsOutline,
-    notificationsOutline,
-} from 'ionicons/icons';
+import { settingsOutline, notificationsOutline, add } from 'ionicons/icons';
+import { esActivo, pestanasVisibles, perfilEnCabeceraMovil } from '../utils/pestanas';
 
 import MapPage          from '../pages/MapPage';
 import MiResumenPage    from '../pages/MiResumenPage';
@@ -32,125 +27,6 @@ import AdminResumenPage from '../pages/AdminResumenPage';
 import NotificacionesPage from '../pages/NotificacionesPage';
 import ProfilePage      from '../pages/ProfilePage';
 
-// Cada tab con su icono relleno (activo) y outline (inactivo).
-//
-// ── Orden e íconos, revisados ────────────────────────────────────────────
-//
-// Antes: Mapa, Mi Resumen, Mis Parcelas, Dashboard, Perfil — con Mi Resumen
-// llevando el ícono de gráfica de barras (`statsChart`) y el Dashboard de
-// administración uno de cuadrícula (`grid`), al revés de lo que cada uno
-// ES: el Dashboard de admin (AdminResumenPage.jsx) es el que está lleno de
-// gráficas —dona, barras, dispersión—, y Mi Resumen es un tablero de
-// MÉTRICAS propias (parcelas, hectáreas, kWp, inversión), no una lista de
-// categorías. Reportado tal cual: "los íconos no son los correctos para
-// representar cada sección".
-//
-// Orden nuevo, por flujo de trabajo: se traza en el MAPA, se administra en
-// MIS PARCELAS, se revisa el resultado en MI RESUMEN — "hacer" antes que
-// "revisar". Dashboard (solo admin) y Perfil se quedan al final, que es
-// donde ya estaban y donde tiene sentido lo que no es tarea del día a día.
-//
-// Solo esto: el orden del arreglo y el ícono de cada fila. La pastilla
-// (TabPill.jsx) y el resto del maquetado no se tocan — miden estos mismos
-// botones, sea cual sea su ORDEN, así que no hay nada que ajustar ahí.
-const TABS = [
-    { tab: 'map',       href: '/map',       label: 'Mapa',         on: map,         off: mapOutline },
-    { tab: 'Parcelas',  href: '/Parcelas',  label: 'Mis Parcelas', on: leaf,        off: leafOutline },
-    { tab: 'miresumen', href: '/miresumen', label: 'Mi Resumen',   on: speedometer, off: speedometerOutline },
-    // `soloAdmin`: se oculta a quien no tiene permiso (invitado o rol sin
-    // acceso). Una pestaña que siempre lleva a un cartel de "no puedes" es
-    // peor que no tenerla.
-    { tab: 'admin',     href: '/admin',     label: 'Dashboard',    on: statsChart,  off: statsChartOutline, soloAdmin: true },
-    { tab: 'perfil',    href: '/perfil',    label: 'Mi perfil',    on: person,      off: personOutline },
-];
-
-const esActivo = (pathname, href) => pathname.toLowerCase() === href.toLowerCase();
-
-// Rail lateral estilo WhatsApp Desktop. Solo se muestra en escritorio (CSS);
-// es un contenedor propio (no el ion-tab-bar) para tener control total del
-// layout. Navega con el router vía routerLink. El último item (perfil) se
-// ancla abajo con la clase `rail-item--bottom`.
-const RailItem = ({ href, label, on, off, activo }) => (
-    <IonButton
-        className={`rail-item${activo ? ' rail-item--active' : ''}`}
-        routerLink={href}
-        routerDirection="root"
-        fill="clear"
-        title={label}
-        aria-label={label}
-    >
-        <IonIcon slot="icon-only" icon={activo ? on : off} />
-    </IonButton>
-);
-
-const DesktopRail = ({ pathname, tabs, onAvisos, pendientes }) => {
-    // Perfil va abajo (junto a Preferencias); el resto arriba. `tabs` es
-    // SIEMPRE `tabsVisibles` (calculado en MainTabs, ya filtrado por
-    // `soloAdmin`) — nunca la lista `TABS` cruda: antes este rail la leía
-    // directo de `TABS` e ignoraba el permiso por completo, así que el
-    // ícono de Administración aparecía en el rail de escritorio para
-    // CUALQUIER rol (incluido agricultor), aunque la pestaña móvil de abajo
-    // sí lo ocultaba bien.
-    const navTabs = tabs.filter((t) => t.tab !== 'perfil');
-    const perfil = tabs.find((t) => t.tab === 'perfil');
-
-    // `lq-stagger`: los íconos entran uno tras otro, escala+opacidad, SIN el
-    // desenfoque de la entrada normal —se pidió expreso "sin entrar en lo
-    // que respecta a blur"—, así que `--fx-blur: 0` lo apaga aquí mismo
-    // (ver theme/desktop-nav.css). Solo corre una vez, al montar el raíl
-    // —esta lista no se vuelve a montar entre pantallas—, y solo en
-    // Material: en iOS estas clases se desactivan enteras desde
-    // ios-overlays.css (§11 del sistema de diseño, "Solo Material").
-    return (
-        <div className="desktop-rail lq-stagger">
-            {navTabs.map((t) => (
-                <RailItem key={t.tab} {...t} activo={esActivo(pathname, t.href)} />
-            ))}
-
-            {/* Grupo inferior: Avisos + Preferencias (abre el menú) + Perfil. */}
-            <div className="desktop-rail__bottom">
-                {/* La campana JUNTO al engranaje, que es donde se pidió. En
-                    escritorio no hay barra superior con botones —el raíl hace
-                    ese papel—, así que el acceso a los avisos tiene que estar
-                    aquí o no existe en esta plataforma. */}
-                <IonButton
-                    className="rail-item"
-                    fill="clear"
-                    title="Avisos"
-                    aria-label={`Avisos${pendientes ? `, ${pendientes} sin leer` : ''}`}
-                    onClick={onAvisos}
-                >
-                    <span style={{ position: 'relative', display: 'inline-flex' }}>
-                        <IonIcon slot="icon-only" icon={notificationsOutline} />
-                        {pendientes > 0 && (
-                            <IonBadge
-                                color="danger"
-                                style={{
-                                    position: 'absolute', top: -2, right: -6,
-                                    fontSize: '0.6rem', minWidth: 15, height: 15,
-                                    borderRadius: '50%', padding: 0,
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                }}
-                            >
-                                {pendientes}
-                            </IonBadge>
-                        )}
-                    </span>
-                </IonButton>
-                <IonButton
-                    className="rail-item"
-                    fill="clear"
-                    title="Preferencias"
-                    aria-label="Preferencias"
-                    onClick={() => menuController.open('preferencias')}
-                >
-                    <IonIcon slot="icon-only" icon={settingsOutline} />
-                </IonButton>
-                <RailItem {...perfil} activo={esActivo(pathname, perfil.href)} />
-            </div>
-        </div>
-    );
-};
 
 const MainTabs = () => {
     const { pathname } = useLocation();
@@ -169,12 +45,11 @@ const MainTabs = () => {
     // Las pestañas visibles dependen del permiso. Todo lo de abajo (índice
     // activo, pastilla, navegación al soltar) trabaja sobre ESTA lista, no
     // sobre TABS, o los índices se descuadrarían al ocultar una.
-    const tabsVisibles = TABS.filter((t) => !t.soloAdmin || puedeAdministrar);
+    const tabsVisibles = pestanasVisibles(puedeAdministrar);
 
-    // Los avisos se abren desde el raíl de escritorio. El estado vive aquí, en
-    // el armazón, y no dentro de `DesktopRail`: el modal tiene que quedar fuera
-    // del raíl para que su fondo cubra la pantalla entera y no solo la columna
-    // de 72 px.
+    // Los avisos se abren desde el Dock en escritorio. El estado vive aquí, en
+    // el armazón, y no dentro del Dock: el modal tiene que quedar fuera de él
+    // para que su fondo cubra la pantalla entera.
     const [avisosAbierto, setAvisosAbierto] = useState(false);
 
     // ── "Ver en avisos", desde cualquier aviso de la app ─────────────────
@@ -242,25 +117,84 @@ const MainTabs = () => {
     const { pendientes: descargasViejas } = useAvisosDescargas();
     const pendientes = pasosPendientes.length + reportesSinLeer + proyectosSinVer + descargasViejas;
 
-    // Índice de la pestaña activa para la pastilla deslizante. -1 (ruta
-    // desconocida) se trata como 0 para no dejarla sin sitio donde posarse.
-    const indiceActivo = Math.max(0, tabsVisibles.findIndex((t) => esActivo(pathname, t.href)));
+    // ¿Armazón de escritorio? Solo decide si el Dock suma Avisos y
+    // Preferencias (en el teléfono están en la cabecera). Mismo origen que
+    // el CSS (`html.armazon-ancho`), para que no se contradigan.
+    const [ancho, setAncho] = useState(esArmazonAncho);
+    useEffect(() => onCambioArmazon(setAncho), []);
+    // ¿Poco alto (teléfono tumbado)? Ahí el raíl vertical tiene que caber
+    // en ~375 px: sin el «+», que en el teléfono ya lo da "Marcar parcela".
+    const [bajo, setBajo] = useState(esArmazonBajo);
+    useEffect(() => {
+        const medir = () => setBajo(esArmazonBajo());
+        window.addEventListener('resize', medir);
+        return () => window.removeEventListener('resize', medir);
+    }, []);
+
+    // Cambiar de pestaña = pulsar su botón (invisible) de la barra de Ionic:
+    // ver el comentario del hueco del Dock, abajo.
+    const irAPestana = (tab) => document.getElementById(`tab-button-${tab}`)?.click();
+
+    // El «+»: trazar una parcela nueva desde cualquier pantalla (va al mapa
+    // en modo de trazado). Lo pidió el usuario; sustituye al botón flotante
+    // de Mis Parcelas.
+    const itemNueva = {
+        clave: 'nueva', etiqueta: 'Nueva parcela', icono: add, destacado: true,
+        onClick: () => arrancarNuevaParcela(router),
+    };
+    const itemDe = ({ tab, href, label, on, off }) => ({
+        clave: tab, etiqueta: label, icono: off, iconoActivo: on,
+        activo: esActivo(pathname, href),
+        onClick: () => irAPestana(tab),
+    });
+    const perfil = tabsVisibles.find((t) => t.tab === 'perfil');
+    const sinPerfil = tabsVisibles.filter((t) => t.tab !== 'perfil');
+
+    let itemsDock;
+    if (ancho) {
+        // Barra lateral: los sitios arriba (el «+» tras Mis Parcelas, que es
+        // lo que crea) y al pie lo de la cuenta: Avisos, Preferencias y Mi
+        // perfil (pedido: "el usuario va junto a notificaciones y
+        // preferencias").
+        const arriba = sinPerfil.map(itemDe);
+        const iParcelas = arriba.findIndex((i) => i.clave === 'Parcelas') + 1;
+        itemsDock = [
+            ...arriba.slice(0, iParcelas), ...(bajo ? [] : [itemNueva]), ...arriba.slice(iParcelas),
+            {
+                clave: 'avisos', etiqueta: 'Avisos', icono: notificationsOutline,
+                insignia: pendientes, alFinal: true,
+                onClick: () => setAvisosAbierto(true),
+            },
+            {
+                clave: 'preferencias', etiqueta: 'Preferencias', icono: settingsOutline,
+                onClick: () => menuController.open('preferencias'),
+            },
+            ...(perfil ? [itemDe(perfil)] : []),
+        ];
+    } else {
+        // Teléfono: solo los destinos, sin el «+» (pedido: "en horizontal
+        // móviles ese botón de más quitarlo"; trazar se hace desde el mapa
+        // con "Marcar parcela"). Mi perfil va a la cabecera cuando el número
+        // es impar (utils/pestanas.js, `perfilEnCabeceraMovil`).
+        itemsDock = (perfilEnCabeceraMovil(puedeAdministrar) ? sinPerfil : tabsVisibles).map(itemDe);
+    }
 
     return (
-        // Shell flex: en escritorio, rail (72px) + contenido como columnas
-        // hermanas en flujo normal (sin overlaps → clickable). En móvil, el
-        // shell usa display:contents (CSS) y todo queda como antes.
+        // Shell: en escritorio llena el ion-page; en móvil usa
+        // display:contents (CSS) y todo queda como antes. La navegación es el
+        // Dock, flotante, fuera del flujo.
         <div className="tabs-shell">
             <NotificacionesModal
                 isOpen={avisosAbierto}
                 onDidDismiss={() => setAvisosAbierto(false)}
             />
-            <DesktopRail
-                pathname={pathname}
-                tabs={tabsVisibles}
-                onAvisos={() => setAvisosAbierto(true)}
-                pendientes={pendientes}
-            />
+
+            {/* La navegación principal, igual en iOS y Android: el Dock
+                (bits/Dock.jsx, de React Bits). En escritorio es la barra
+                lateral (primera columna del armazón, vertical); en el
+                teléfono flota abajo sobre el contenido. `key`: al cambiar
+                de armazón se monta de nuevo en su otra forma. */}
+            <Dock key={ancho ? 'v' : 'h'} items={itemsDock} vertical={ancho} />
 
             <div className="tabs-shell__main">
                 <IonTabs>
@@ -281,17 +215,11 @@ const MainTabs = () => {
                         <Route path="/notificaciones" render={() => <NotificacionesPage />} exact />
                         <Route path="/admin"     render={() => (puedeAdministrar ? <AdminResumenPage /> : <Redirect to="/map" />)} exact />
                         <Route path="/perfil"    render={() => <ProfilePage />}      exact />
-                        {/* DENTRO de este mismo IonRouterOutlet a propósito,
-                            aunque no tenga botón propio en la barra de abajo
-                            (ver components/AjustesMapaModal.jsx): la pastilla
-                            deslizante (TabPill.jsx) mide en vivo la caja de
-                            la barra real y asume que ese árbol NUNCA se
-                            desmonta. Puesta como ruta HERMANA de MainTabs
-                            (fuera de IonTabs, en App.jsx) se rompía — sin
-                            animación al volver y la pastilla se quedaba
-                            "pegada" (reportado con captura). Aquí adentro
-                            usa la misma transición de página que ya
-                            funciona entre /map y /perfil. */}
+                        {/* Las rutas sin pestaña propia (notificaciones) van
+                            DENTRO de este mismo IonRouterOutlet: puestas como
+                            ruta hermana de MainTabs (fuera de IonTabs, en
+                            App.jsx) perdían la transición de página al volver.
+                            Aquí adentro usan la misma que /map y /perfil. */}
 
                         {/* Cajón de sastre: cualquier URL que no case con
                             nada de arriba va al aterrizaje del rol.
@@ -312,13 +240,17 @@ const MainTabs = () => {
                         <Route render={() => <Redirect to={rutaInicio} />} />
                     </IonRouterOutlet>
 
-                    {/* Tab bar inferior (móvil). Se oculta en escritorio vía CSS. */}
-                    {/* Mismo criterio que el raíl de escritorio: entrada
-                        escalonada de los botones, sin blur (ver
-                        theme/ios-tabbar.css / material.css para el
-                        `--fx-blur: 0` local). Solo Material — en iOS
-                        ios-overlays.css apaga estas clases. */}
-                    <IonTabBar slot="bottom" className="mobile-tab-bar lq-stagger">
+                    {/* ── La barra de Ionic, sin sitio en pantalla ───────
+                        No se ve ni ocupa alto (desktop-nav.css): la
+                        pantalla es entera y el Dock flota encima. Se queda
+                        montada porque sus botones son los que cambian de
+                        pestaña: el Dock los PULSA, que es el único camino
+                        fiable con IonTabs (medido: 30 de 30, contra
+                        `router.push`, que desincronizaba las pestañas).
+                        Invisible, además, sale del orden de tabulación y
+                        del lector de pantalla: la navegación se anuncia una
+                        sola vez, en el Dock. */}
+                    <IonTabBar slot="bottom" className="mobile-tab-bar">
                         {tabsVisibles.map(({ tab, href, label, on, off }) => {
                             const activo = esActivo(pathname, href);
                             return (
@@ -336,69 +268,7 @@ const MainTabs = () => {
                     </IonTabBar>
                 </IonTabs>
 
-                {/* Pastilla deslizante con físicas sobre la barra.
-                    SOLO en la piel iOS: la cápsula de vidrio es identidad de
-                    iOS y en Material desentona — allí la pestaña activa se
-                    marca como marca Ionic por defecto. Se comprueba el MODO,
-                    no el aparato (en un navegador de escritorio con MODO_UI
-                    'ios' también aplica; ver esModoIOS).
-
-                    Se decide con un `&&` y no ocultándola por CSS a propósito:
-                    así en Material NO se monta el portal, ni el bucle de
-                    físicas por rAF, ni el gesto, ni el observador de layout.
-                    Ocultarla con `display: none` dejaría todo ese trabajo
-                    corriendo para nada.
-
-                    Va FUERA de IonTabBar a la fuerza: su render filtra
-                    cualquier hijo que no sea un IonTabButton (ver TabPill.jsx). */}
-                {esModoIOS() && <TabPill
-                    activeIndex={indiceActivo}
-                    // Los dos argumentos importan y por motivos DISTINTOS:
-                    //
-                    // · DIRECCIÓN ('forward'/'back'): imprescindible para que
-                    //   haya animación. El StackManager de Ionic fuerza
-                    //   `duration: 0` cuando la dirección es 'root' o 'none', así
-                    //   que con 'root' el animationBuilder se llamaba pero no se
-                    //   veía nada (medido: cero translateX en las páginas).
-                    //
-                    // · ACCIÓN 'replace' y NO 'push': es lo que evita apilar. Con
-                    //   la acción por defecto ('push') se creaban entradas de
-                    //   historial dentro del outlet de pestañas, que Ionic no
-                    //   gestiona como pila — 4 `.ion-page` visibles a la vez y
-                    //   cabeceras huérfanas con la barra de carga encendida para
-                    //   siempre. Cambiar de pestaña es conmutar, no apilar.
-                    onSelect={(i) => {
-                        // ── Navegar y animar, por separado ──────────────────
-                        //
-                        // NAVEGAR: se pulsa el botón de la pestaña, igual que
-                        // si lo tocaras. Es el único camino fiable — medido:
-                        // 30 de 30 aciertos a toda velocidad, mientras que
-                        // `router.push` desde aquí desincronizaba la pastilla
-                        // de forma reproducible al encadenar arrastres.
-                        //
-                        // ANIMAR: `router.push` admitía un constructor de
-                        // animación y el clic no, así que la transición
-                        // direccional se lanza a mano sobre las páginas.
-                        // `IonTabs` no anima entre pestañas por su cuenta
-                        // (comprobado: cero transformaciones medidas), o sea
-                        // que no se pisa con nada suyo.
-                        const boton = document.getElementById(`tab-button-${tabsVisibles[i].tab}`);
-                        if (boton) boton.click();
-
-                        // NOTA: aquí se intentó lanzar a mano la transición
-                        // direccional (deslizarEntrePestanas) sobre las páginas
-                        // entrante y saliente, ya que el clic no admite pasar un
-                        // constructor de animación. No funcionó: la página nueva
-                        // no se localiza de forma fiable desde fuera del outlet
-                        // (medido: cero transiciones disparadas, sondeando hasta
-                        // 20 cuadros).
-                        //
-                        // La animación SOLO se consigue pasándola a
-                        // `router.push`, pero ese camino desincroniza la
-                        // pastilla al encadenar arrastres (medido: falla 3 de 3
-                        // veces). Se ha preferido que la pastilla no se rompa.
-                    }}
-                />}
+                <ClickSpark />
             </div>
         </div>
     );

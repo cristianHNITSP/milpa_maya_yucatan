@@ -29,14 +29,17 @@
  * utils/catalogoAdmin.js.
  */
 import { useMemo, useState } from 'react';
-import {
-    IonButton, IonCheckbox, IonIcon, IonItem, IonLabel, IonNote,
-    IonRadio, IonRadioGroup, IonSegment, IonSegmentButton, IonSpinner,
-} from '@ionic/react';
-import { checkmarkCircleOutline, closeOutline, listOutline, storefrontOutline, swapHorizontalOutline } from 'ionicons/icons';
+import { IonIcon } from '@ionic/react';
+import SpringCheck from './bits/SpringCheck';
+import RubberSegment from './bits/RubberSegment';
+import { closeOutline, listOutline, storefrontOutline, swapHorizontalOutline } from 'ionicons/icons';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { compararYAprobarCandidatos } from '../utils/catalogoAdmin';
 import './TablaComparativaCandidatos.css';
+import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
+import SlideCommit from './bits/SlideCommit';
+import { Renglon, Rotulo, Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 const pesos = (n) => (n == null ? null : `$${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 2 })}`);
 
@@ -113,6 +116,8 @@ const TablaComparativaCandidatos = ({
             onGuardado?.();
         } catch (err) {
             avisoError(err, 'No se pudo guardar la comparación.');
+            // Y al control, que sacude y dice "No se pudo" (SlideCommit).
+            throw err;
         } finally {
             setGuardando(false);
         }
@@ -129,42 +134,41 @@ const TablaComparativaCandidatos = ({
             <div className="panel-edicion__caja">
                 <div className="panel-edicion__cuerpo tabla-comparativa">
                     <div className="tabla-comparativa__cabecera">
-                        <IonSegment value={tab} onIonChange={(e) => setTab(e.detail.value)}>
-                            <IonSegmentButton value="tiendas">
-                                <IonIcon icon={storefrontOutline} />
-                                <IonLabel>Tiendas</IonLabel>
-                            </IonSegmentButton>
-                            <IonSegmentButton value="specs">
-                                <IonIcon icon={swapHorizontalOutline} />
-                                <IonLabel>Especificaciones</IonLabel>
-                            </IonSegmentButton>
-                        </IonSegment>
+                        <RubberSegment
+                            pestanas
+                            ancho
+                            aria-label="Qué comparar"
+                            value={tab}
+                            onChange={(v) => setTab(v)}
+                            items={[
+                                { value: 'tiendas', label: 'Tiendas', icon: <IonIcon icon={storefrontOutline} aria-hidden="true" /> },
+                                { value: 'specs', label: 'Especificaciones', icon: <IonIcon icon={swapHorizontalOutline} aria-hidden="true" /> },
+                            ]}
+                        />
                         {onCerrar && (
-                            <IonButton fill="clear" size="small" onClick={onCerrar} aria-label="Cerrar comparación">
-                                <IonIcon slot="icon-only" icon={closeOutline} />
-                            </IonButton>
+                            <Boton variante="claro" tam="sm" icono={closeOutline} onClick={onCerrar} aria-label="Cerrar comparación" />
                         )}
                     </div>
 
             {tab === 'tiendas' ? (
                 <div className="tabla-comparativa__tiendas">
-                    <IonNote className="tabla-comparativa__nota">
+                    <Nota className="tabla-comparativa__nota">
                         Marcadas, se agregan como tienda real. Sin marcar, el
                         candidato queda revisado pero no se lista dónde comprar.
-                    </IonNote>
+                    </Nota>
                     {candidatos.map((c) => (
-                        <IonItem key={c.id} lines="full">
-                            <IonCheckbox
+                        <Renglon key={c.id} lines="full">
+                            <SpringCheck
                                 slot="start"
                                 checked={Boolean(seleccion[c.id])}
                                 onIonChange={() => alternarTienda(c.id)}
                                 aria-label={`Agregar ${c.tienda || c.titulo_pagina || 'esta tienda'} como tienda`}
                             />
-                            <IonLabel className="ion-text-wrap">
+                            <Rotulo className="ion-text-wrap">
                                 {c.tienda || c.titulo_pagina || c.url}
-                                <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                                <Nota className="ion-text-wrap" style={{ display: 'block' }}>
                                     {c.precio_mxn != null ? pesos(c.precio_mxn) : 'Sin precio'}
-                                </IonNote>
+                                </Nota>
                                 {/* Las tiendas que "Buscar más tiendas" le encontró
                                     y siguen activas van CON él al aprobarlo
                                     (`_enlaces_del_candidato`, catalogo/routes.py).
@@ -177,14 +181,14 @@ const TablaComparativaCandidatos = ({
                                         .filter((f) => f.activo !== false && !f.enlace_muerto_en && f.url && f.url !== c.url);
                                     if (!extra.length) return null;
                                     return (
-                                        <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                                        <Nota className="ion-text-wrap" style={{ display: 'block' }}>
                                             {`+ ${extra.length} tienda${extra.length === 1 ? '' : 's'} más: `}
                                             {extra.map((f) => `${f.tienda || f.etiqueta || f.url}${f.precio_mxn != null ? ` ${pesos(f.precio_mxn)}` : ''}`).join(' · ')}
-                                        </IonNote>
+                                        </Nota>
                                     );
                                 })()}
-                            </IonLabel>
-                        </IonItem>
+                            </Rotulo>
+                        </Renglon>
                     ))}
                 </div>
             ) : (
@@ -194,16 +198,16 @@ const TablaComparativaCandidatos = ({
                         el radio. Marcar una tienda al lado NO decide esto
                         (ver el docstring de arriba) y eso es fácil de dar
                         por hecho al revés. */}
-                    <IonNote className="tabla-comparativa__nota">
+                    <Nota className="tabla-comparativa__nota">
                         Por cada dato, elige de dónde sale el valor final.
                         "Actual" deja lo que el producto ya tiene; lo demás
                         no cambia solo con marcar una tienda en la otra
                         pestaña.
-                    </IonNote>
+                    </Nota>
                     {/* Grid con flex, NO una <table> real: cada fila necesita
-                        su PROPIO IonRadioGroup (elegir el valor de "marca" es
+                        su PROPIO grupo de radio (elegir el valor de "marca" es
                         independiente de elegir el de "precio"), y un
-                        ion-radio-group entre <tr> y <td> es HTML inválido —
+                        grupo entre <tr> y <td> es HTML inválido —
                         el navegador lo saca de la tabla entera (movido fuera
                         con "foster parenting"), rompiendo el layout. Esto
                         logra la misma cuadrícula con divs, sin ese problema. */}
@@ -223,7 +227,7 @@ const TablaComparativaCandidatos = ({
                         {filas.map((campo) => {
                             const valorActual = producto[campo.clave];
                             return (
-                                <IonRadioGroup
+                                <GrupoRadio
                                     key={campo.clave}
                                     value={elegido[campo.clave] ?? 'actual'}
                                     onIonChange={(e) => setElegido((s) => ({ ...s, [campo.clave]: e.detail.value }))}
@@ -233,7 +237,7 @@ const TablaComparativaCandidatos = ({
                                         {campo.label}
                                     </div>
                                     <div className="tabla-comparativa__celda">
-                                        <IonRadio value="actual" aria-label={`Mantener ${campo.label.toLowerCase()} actual`} />
+                                        <OpcionRadio value="actual" aria-label={`Mantener ${campo.label.toLowerCase()} actual`} />
                                         <span>{formatea(valorActual, campo) ?? 'Sin dato'}</span>
                                     </div>
                                     {candidatos.map((c) => {
@@ -243,17 +247,14 @@ const TablaComparativaCandidatos = ({
                                             <div key={c.id} className="tabla-comparativa__celda">
                                                 {texto !== null && (
                                                     <>
-                                                        <IonRadio
-                                                            value={String(c.id)}
-                                                            aria-label={`Usar ${campo.label.toLowerCase()} de ${c.tienda || c.url}`}
-                                                        />
+                                                        <OpcionRadio value={String(c.id)} aria-label={`Usar ${campo.label.toLowerCase()} de ${c.tienda || c.url}`} />
                                                         <span>{texto}</span>
                                                     </>
                                                 )}
                                             </div>
                                         );
                                     })}
-                                </IonRadioGroup>
+                                </GrupoRadio>
                             );
                         })}
                         {filas.length === 0 && (
@@ -267,11 +268,11 @@ const TablaComparativaCandidatos = ({
             )}
 
                     <div className="tabla-comparativa__pie">
-                        <IonNote>
+                        <Nota>
                             Se actualiza el producto ya existente en el catálogo.
                             {' '}
                             {nAprobar} de {candidatos.length} tienda{candidatos.length === 1 ? '' : 's'} se agregar{nAprobar === 1 ? 'á' : 'án'}.
-                        </IonNote>
+                        </Nota>
                         {/* "Guardar" a secas no decía QUÉ se guarda: un
                             producto REAL del catálogo, en uso, no un
                             borrador — reportado: "no se entiende si estoy
@@ -279,15 +280,17 @@ const TablaComparativaCandidatos = ({
                             Mismo criterio que ya tiene CatalogoItemPanel
                             para el alta nueva (`textoGuardar="Aprobar"`,
                             CandidatosPanel.jsx) — el botón dice la acción,
-                            no el verbo genérico del formulario. */}
-                        <IonButton size="small" disabled={guardando} onClick={guardar}>
-                            {guardando ? <IonSpinner name="dots" /> : (
-                                <>
-                                    <IonIcon slot="start" icon={checkmarkCircleOutline} />
-                                    Actualizar producto real
-                                </>
-                            )}
-                        </IonButton>
+                            no el verbo genérico del formulario. Y se DESLIZA
+                            (bits/SlideCommit): cambia un producto en uso, así
+                            que pide un gesto deliberado, no un toque que se
+                            escape, y dice en el propio control si salió. */}
+<SlideCommit
+                            label="Desliza para actualizar el producto"
+                            doneLabel="Producto actualizado"
+                            errorLabel="No se pudo actualizar"
+                            disabled={guardando}
+                            onConfirm={guardar}
+                        />
                     </div>
                 </div>
             </div>

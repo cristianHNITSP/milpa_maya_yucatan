@@ -1,14 +1,16 @@
-import { useRef, useEffect, useState } from 'react';
-import { IonButton, IonIcon, IonNote, useIonActionSheet } from '@ionic/react';
+import { useRef, useEffect, useLayoutEffect, useState } from 'react';
+import { useIonActionSheet } from '@ionic/react';
+import Boton from './bits/Boton';
+import StatusMark from './bits/StatusMark';
+import WarmTooltip from './bits/WarmTooltip';
 import {
     arrowUndoOutline, arrowRedoOutline, checkmarkCircleOutline, closeOutline, compassOutline, gridOutline,
-    moveOutline, shuffleOutline, syncOutline, warningOutline,
+    moveOutline, shuffleOutline, syncOutline,
 } from 'ionicons/icons';
 import {
     areaPoligonoM2, textoMecates, textoArea, mecatesDe, MECATE_LADO_M, MAX_MECATES_PARCELA,
     PRESETS_TAMANO_PARCELA,
 } from '../utils/mecates';
-import { esModoIOS } from '../utils/platform';
 import './TrazadoPanel.css';
 
 // Panel del modo "marcar parcela": la medida en vivo y los tres controles del
@@ -30,6 +32,23 @@ import './TrazadoPanel.css';
 // "está súper separado" y, con el cálculo anterior, tapado otra vez). Mandar
 // la posición real deja que quien la reciba mida la distancia de verdad en
 // vez de reconstruir esa cuenta a ciegas.
+// Una acción de solo icono: Boton claro con su nombre en un Warm Tooltip.
+function AccionIcono({ icono, etiqueta, onClick, activo = false, disabled = false }) {
+    return (
+        <WarmTooltip content={etiqueta} side="top">
+            <Boton
+                variante={activo ? 'secundario' : 'claro'}
+                tam="sm"
+                icono={icono}
+                onClick={onClick}
+                disabled={disabled}
+                aria-label={etiqueta}
+                aria-pressed={activo || undefined}
+            />
+        </WarmTooltip>
+    );
+}
+
 const TrazadoPanel = ({
     vertices, cerrado, invalido, onDeshacer, onCerrar, onCancelar, onTopeCambia,
     // Deshacer/Rehacer del trazado — pila de verdad en MapPage.jsx, así que
@@ -127,7 +146,12 @@ const TrazadoPanel = ({
         if (!panel || !cont) return;
 
         const medir = () => {
-            const r = cont.getBoundingClientRect();
+            // `offsetWidth`/`offsetHeight` y NO `getBoundingClientRect`: el
+            // panel entra con una animación de ESCALA (map-modo-entra), y el
+            // rectángulo de pantalla sale escalado mientras dura — se escribía
+            // un ancho un 4 % menor y "Unir el trazo" quedaba cortado
+            // (reportado con captura). El tamaño de maquetación no se escala.
+            const r = { width: cont.offsetWidth, height: cont.offsetHeight };
             const cs = getComputedStyle(panel);
             const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
             const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
@@ -145,8 +169,22 @@ const TrazadoPanel = ({
         medir();
         const ro = new ResizeObserver(medir);
         ro.observe(cont);
+        // Y cuando las fuentes terminan de cargar (cambia el ancho del texto).
+        document.fonts?.ready.then(medir);
         return () => ro.disconnect();
     }, []);
+    // Tras cada pintado (otro estado = otros botones), sin esperar al observador.
+    useLayoutEffect(() => {
+        const panel = panelRef.current;
+        const cont = contenidoRef.current;
+        if (!panel || !cont) return;
+        const r = { width: cont.offsetWidth, height: cont.offsetHeight };
+        const cs = getComputedStyle(panel);
+        const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+        const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+        if (!window.matchMedia('(max-width: 30rem)').matches) panel.style.width = `${Math.ceil(r.width + padX)}px`;
+        panel.style.height = `${Math.ceil(r.height + padY)}px`;
+    });
 
     // Qué pista dar debajo de la cifra. Una sola variable en vez de cuatro
     // bloques condicionales: así siempre ocupa la MISMA ranura y el panel no
@@ -181,67 +219,51 @@ const TrazadoPanel = ({
                 escrito y la transición. */}
             <div className="trazado-panel__cont" ref={contenidoRef}>
             <div className="trazado-panel__medida">
-                {/* El icono se dibuja SIEMPRE y se oculta con `visibility`
-                    cuando no hay nada que avisar, en vez de montarse y
-                    desmontarse: así su hueco está siempre reservado y el panel
-                    no crece 20 px de golpe al aparecer la alerta. Con
-                    `visibility: hidden` sigue sin leerse por lectores de
-                    pantalla ni recibir toques. */}
-                <IonIcon
-                    className={`trazado-panel__alerta${invalido || demasiadoGrande ? '' : ' trazado-panel__alerta--vacia'}`}
-                    icon={warningOutline}
-                    color="danger"
-                    aria-hidden="true"
+                {/* El estado en un glifo (bits/StatusMark): pendiente sin
+                    esquinas, en curso llenándose con cada esquina hasta la
+                    tercera, hecho con un contorno válido, fallido si se cruza
+                    o es demasiado grande. Antes un triángulo de aviso que solo
+                    aparecía en el error. */}
+                <StatusMark
+                    size={22}
+                    status={invalido || demasiadoGrande ? 'failed'
+                        : vertices.length >= 3 ? 'done'
+                            : vertices.length > 0 ? 'running' : 'pending'}
+                    progress={vertices.length > 0 && vertices.length < 3 ? vertices.length / 3 : undefined}
+                    label=""
                 />
-                <span
-                    // `key` con el propio texto: al cambiar la medida React
-                    // monta un nodo nuevo y la animación de pulso (ver el CSS)
-                    // vuelve a correr. Sin esto la animación solo se veía la
-                    // primera vez y los cambios siguientes eran saltos secos.
-                    key={titulo}
-                    className={`trazado-panel__cifra${vertices.length >= 3 && !invalido && !demasiadoGrande ? '' : ' trazado-panel__cifra--guia'}`}
-                    // La medida cambia con cada toque y el usuario puede no
-                    // estar mirando el panel: `polite` hace que el lector de
-                    // pantalla la anuncie sin interrumpir lo que esté leyendo.
-                    aria-live="polite"
-                >
-                    {titulo}
+                <span className="trazado-panel__textos">
+                    <span
+                        key={titulo}
+                        className={`trazado-panel__cifra${vertices.length >= 3 && !invalido && !demasiadoGrande ? '' : ' trazado-panel__cifra--guia'}`}
+                        aria-live="polite"
+                    >
+                        {titulo}
+                    </span>
+                    {/* El área solo si DICE ALGO DISTINTO de la cifra de
+                        arriba (en parcelas pequeñas las dos serían "170 m²"). */}
+                    <span className="trazado-panel__ayuda">
+                        {area > 0 && !demasiadoGrande && textoArea(area) !== titulo
+                            ? <><span className="trazado-panel__area mono">{textoArea(area)}</span> · </>
+                            : null}
+                        {ayuda}
+                    </span>
                 </span>
-                {/* Ranura de área y ranura de ayuda: SIEMPRE presentes, aunque
-                    estén vacías. Antes se montaban y desmontaban según el
-                    estado y el panel crecía y encogía en cada toque —dando
-                    tumbos justo mientras el usuario intenta apuntar a una
-                    esquina—. Reservando el hueco, el texto cambia dentro pero
-                    la caja no se mueve. */}
-                {/* El área solo se enseña si DICE ALGO DISTINTO de la cifra
-                    de arriba. En parcelas pequeñas `textoMecates` ya devuelve
-                    metros cuadrados, así que salía el mismo "170 m²" dos veces
-                    seguidas — se leía como un fallo, no como dos datos. */}
-                <IonNote className="trazado-panel__area">
-                    {area > 0 && !demasiadoGrande && textoArea(area) !== titulo
-                        ? textoArea(area)
-                        : '\u00A0'}
-                </IonNote>
-                <IonNote className="trazado-panel__ayuda">{ayuda}</IonNote>
             </div>
 
             <div className="trazado-panel__acciones">
-                {/* "Salir" y no "Cancelar": es la palabra que usa el resto de
-                    la app para abandonar algo (ver useLogoutConfirm). */}
-                <IonButton fill="clear" size="small" color="medium" onClick={onCancelar}>
-                    <IonIcon slot="start" icon={closeOutline} />
+                {/* "Salir" y no "Cancelar": la palabra del resto de la app
+                    para abandonar algo (ver useLogoutConfirm). */}
+                <Boton variante="claro" tam="sm" icono={closeOutline} onClick={onCancelar}>
                     Salir
-                </IonButton>
-                {/* Colocar la parcela de un toque por tamaño en mecates, en vez
-                    de trazarla a mano — solo tiene sentido ANTES de la primera
-                    esquina: en cuanto hay algo trazado (a mano o por preset ya
-                    colocado) esto desaparece, no hay nada que "elegir" encima
-                    de un contorno que ya existe. */}
+                </Boton>
+                {/* Colocar la parcela de un toque por tamaño en mecates: solo
+                    ANTES de la primera esquina. */}
                 {vertices.length === 0 && !cerrado && (
-                    <IonButton
-                        fill="clear"
-                        size="small"
-                        color="medium"
+                    <Boton
+                        variante="claro"
+                        tam="sm"
+                        icono={gridOutline}
                         onClick={() => presentActionSheet({
                             header: 'Tamaño de la parcela',
                             buttons: [
@@ -249,9 +271,6 @@ const TrazadoPanel = ({
                                     text: `${p.mecates} mecate${p.mecates === 1 ? '' : 's'} (${p.cols}×${p.filas})`,
                                     handler: () => onElegirPreset?.(p),
                                 })),
-                                // Distinto de "Cancelar" (ese solo cierra el
-                                // menú sin tocar nada): esto vuelve al trazado
-                                // a mano si ya había un tamaño elegido.
                                 ...(presetElegido
                                     ? [{ text: 'Trazar a mano', role: 'destructive', handler: () => onElegirPreset?.(null) }]
                                     : []),
@@ -259,103 +278,26 @@ const TrazadoPanel = ({
                             ],
                         })}
                     >
-                        {/* "Tamaño" y no "Elegir/Cambiar tamaño": la fila ya
-                            tiene hasta 4 botones en algunos estados (ver el
-                            comentario de ancho en TrazadoPanel.css) — cuanto
-                            más corta la etiqueta, menos aprieta a las demás.
-                            El estado (elegir vs. cambiar) ya lo dice el
-                            título/ayuda de arriba. */}
-                        <IonIcon slot="start" icon={gridOutline} />
                         Tamaño
-                    </IonButton>
+                    </Boton>
                 )}
-                {/* Oculto (no solo deshabilitado) sin nada que deshacer NI
-                    mientras Mover/Rotar/Ajustar rejilla está armado — antes
-                    se quedaba visible-pero-gris en esos tres modos, y sumado
-                    a "Automático"/"Aleatorio" desbordaba la fila (reportado
-                    con el HTML: hasta 6 acciones a la vez). Mismo criterio
-                    que ya se aplicaba a Mover/Rotar entre sí: un botón
-                    inerte solo ocupa sitio sin decir nada útil.
-                    Solo-icono SIEMPRE (no solo en pantalla angosta,
-                    `.trazado-panel__accion-icono`): con hasta 5 acciones
-                    posibles a la vez (Salir/Deshacer/Rehacer/Mover o
-                    Rotar/Dimensionar), mantenerlas compactas de forma
-                    constante es más predecible que alternar por ancho de
-                    pantalla. */}
+                {/* Los de solo icono llevan su nombre en un Warm Tooltip
+                    (bits/): al pasar el ratón, o con un toque largo en el
+                    teléfono. Ocultos —no grises— cuando no aplican: un botón
+                    inerte solo ocupa sitio (la fila tiene presupuesto de 5). */}
                 {puedeDeshacer && !moviendo && !rotando && !ajustandoRejilla && (
-                    <IonButton
-                        fill="clear"
-                        size="small"
-                        color="medium"
-                        className="trazado-panel__accion-icono"
-                        onClick={onDeshacer}
-                        aria-label="Deshacer"
-                        title="Deshacer"
-                    >
-                        <IonIcon slot="start" icon={arrowUndoOutline} />
-                    </IonButton>
+                    <AccionIcono icono={arrowUndoOutline} etiqueta="Deshacer" onClick={onDeshacer} />
                 )}
                 {puedeRehacer && !moviendo && !rotando && !ajustandoRejilla && (
-                    <IonButton
-                        fill="clear"
-                        size="small"
-                        color="medium"
-                        className="trazado-panel__accion-icono"
-                        onClick={onRehacer}
-                        aria-label="Rehacer"
-                        title="Rehacer"
-                    >
-                        <IonIcon slot="start" icon={arrowRedoOutline} />
-                    </IonButton>
+                    <AccionIcono icono={arrowRedoOutline} etiqueta="Rehacer" onClick={onRehacer} />
                 )}
-                {/* Mover el trazo entero: solo tiene sentido sobre un contorno
-                    YA cerrado y válido — abierto o cruzado no hay nada que
-                    trasladar todavía. El propio botón alterna el modo (armar/
-                    desarmar); el arrastre en sí lo maneja MapPage.jsx sobre el
-                    lienzo del mapa.
-
-                    Oculto (no solo deshabilitado) mientras se está ROTANDO:
-                    los dos modos son mutuamente excluyentes (ver
-                    MapPage.jsx) y un botón inerte aquí solo ocuparía sitio
-                    sin decir nada útil — mismo criterio que Deshacer/
-                    Rehacer, que también desaparecen en vez de quedarse
-                    deshabilitados.
-
-                    ── Tres botones sueltos, o uno con menú ────────────────
-                    Mover/Rotar/Ajustar rejilla son tres modos mutuamente
-                    excluyentes. Mientras NINGUNO está armado, mostrar los
-                    tres a la vez llevaba la fila a 6 acciones — más de las
-                    5 que el panel tiene presupuestadas (ver el comentario
-                    de ancho en TrazadoPanel.css) y se desbordaba, sobre
-                    todo notorio durante la animación de ajuste del ancho
-                    (reportado con el HTML de la barra: 6 botones a la vez).
-                    Con NINGUNO armado se colapsan en UN botón que abre un
-                    menú (mismo `presentActionSheet` que ya usa "Tamaño"
-                    más arriba) — la fila vuelve a las 5 de siempre. En
-                    cuanto se arma uno, ese botón se PARTE en su versión
-                    "Listo" propia (mismo patrón visual de antes), porque
-                    ahí ya no hace falta el menú — solo terminar el que está
-                    activo. */}
-                {/* ── `title` ADEMÁS de `aria-label` ────────────────────
-                    Los botones de solo icono de esta fila llevaban su nombre
-                    únicamente en `aria-label`. En el DOM servido eso no
-                    siempre queda a la vista —Ionic reparte los atributos
-                    entre el host y su botón nativo—, y el resultado es un
-                    control sin ninguna pista de qué hace: se reportó
-                    pegando el elemento tal cual, un `<button
-                    class="button-native">` con los slots vacíos y nada más.
-                    Con `title` el nombre está en el propio elemento y, de
-                    paso, el escritorio enseña el globo al pasar por encima,
-                    que es lo que un icono suelto necesita. */}
+                {/* Mover/Rotar/Ajustar rejilla: tres modos excluyentes en UN
+                    botón con menú; armado uno, ese botón es su "Listo". */}
                 {cerrado && !moviendo && !rotando && !ajustandoRejilla && (
-                    <IonButton
-                        fill="clear"
-                        size="small"
-                        color="medium"
-                        className="trazado-panel__accion-icono"
+                    <AccionIcono
+                        icono={moveOutline}
+                        etiqueta="Editar el trazo: mover, rotar o ajustar la rejilla"
                         disabled={!puedeCerrar}
-                        aria-label="Editar el trazo: mover, rotar o ajustar la rejilla"
-                        title="Editar el trazo: mover, rotar o ajustar la rejilla"
                         onClick={() => presentActionSheet({
                             header: 'Editar el trazo',
                             buttons: [
@@ -365,136 +307,38 @@ const TrazadoPanel = ({
                                 { text: 'Cancelar', role: 'cancel' },
                             ],
                         })}
-                    >
-                        <IonIcon slot="start" icon={moveOutline} />
-                    </IonButton>
+                    />
                 )}
                 {moviendo && (
-                    <IonButton
-                        fill="clear"
-                        size="small"
-                        color="primary"
-                        className="trazado-panel__accion-icono"
-                        onClick={onAlternarMover}
-                        aria-pressed="true"
-                        aria-label="Listo, terminar de mover"
-                        title="Listo, terminar de mover"
-                    >
-                        <IonIcon slot="start" icon={checkmarkCircleOutline} />
-                    </IonButton>
+                    <AccionIcono activo icono={checkmarkCircleOutline} etiqueta="Listo, terminar de mover" onClick={onAlternarMover} />
                 )}
                 {rotando && (
-                    <IonButton
-                        fill="clear"
-                        size="small"
-                        color="primary"
-                        className="trazado-panel__accion-icono"
-                        onClick={onAlternarRotar}
-                        aria-pressed="true"
-                        aria-label="Listo, terminar de rotar"
-                        title="Listo, terminar de rotar"
-                    >
-                        <IonIcon slot="start" icon={checkmarkCircleOutline} />
-                    </IonButton>
+                    <AccionIcono activo icono={checkmarkCircleOutline} etiqueta="Listo, terminar de rotar" onClick={onAlternarRotar} />
                 )}
                 {ajustandoRejilla && (
-                    <IonButton
-                        fill="clear"
-                        size="small"
-                        color="primary"
-                        className="trazado-panel__accion-icono"
-                        onClick={onAlternarAjustarRejilla}
-                        aria-pressed="true"
-                        aria-label="Listo, terminar de ajustar la rejilla"
-                        title="Listo, terminar de ajustar la rejilla"
-                    >
-                        <IonIcon slot="start" icon={checkmarkCircleOutline} />
-                    </IonButton>
-                )}
-                {/* Acciones de un solo toque, SOLO mientras "Ajustar
-                    rejilla" está armado: no hace falta arrastrar para
-                    llegar a un ángulo razonable. Solo-icono, NO con texto:
-                    con Salir + estas dos + Ajustar rejilla (Listo) +
-                    Dimensionar ya son 5 acciones a la vez, y con etiqueta
-                    completa desbordaban la fila (reportado con el HTML de
-                    la barra armada). Mismo criterio de compactación que
-                    Deshacer/Rehacer/Mover/Rotar — el nombre sigue
-                    disponible por `aria-label`. */}
-                {ajustandoRejilla && (
-                    <IonButton
-                        fill="clear"
-                        size="small"
-                        color="medium"
-                        className="trazado-panel__accion-icono"
-                        onClick={onAjusteAutomatico}
-                        aria-label="Ajuste automático de la rejilla"
-                        title="Ajuste automático de la rejilla"
-                    >
-                        <IonIcon slot="start" icon={syncOutline} />
-                    </IonButton>
+                    <AccionIcono activo icono={checkmarkCircleOutline} etiqueta="Listo, terminar de ajustar la rejilla" onClick={onAlternarAjustarRejilla} />
                 )}
                 {ajustandoRejilla && (
-                    <IonButton
-                        fill="clear"
-                        size="small"
-                        color="medium"
-                        className="trazado-panel__accion-icono"
-                        onClick={onAjusteAleatorio}
-                        aria-label="Ángulo aleatorio (experimental)"
-                        // Experimental — pedido explícito para probar, no
-                        // una promesa de que se quede tal cual.
-                        title="Experimental: prueba un ángulo al azar"
-                    >
-                        <IonIcon slot="start" icon={shuffleOutline} />
-                    </IonButton>
+                    <AccionIcono icono={syncOutline} etiqueta="Ajuste automático de la rejilla" onClick={onAjusteAutomatico} />
                 )}
-                {/* `fill` según la piel: en iOS un botón de barra es texto en
-                    azul (el peso lo marca como principal, ver el CSS); en
-                    Material el relleno sólido es su forma de señalar la acción
-                    por defecto. */}
-                <IonButton
-                    fill={esModoIOS() ? 'clear' : 'solid'}
-                    size="small"
-                    // `modoArmado`: ver arriba. El `title`/`aria-label` dice
-                    // POR QUÉ está apagado — un botón gris sin motivo es el
-                    // mismo callejón sin salida que ya se corrigió en otras
-                    // pantallas.
+                {ajustandoRejilla && (
+                    <AccionIcono icono={shuffleOutline} etiqueta="Experimental: prueba un ángulo al azar" onClick={onAjusteAleatorio} />
+                )}
+                {/* "Unir el trazo" (no "Cerrar": se leía como cerrar la
+                    ventana, junto a "Salir") y luego "Dimensionar" (no
+                    "Guardar": abre el formulario, no guarda nada). */}
+                <Boton
+                    tam="sm"
+                    destacado
+                    icono={checkmarkCircleOutline}
                     disabled={!puedeCerrar || modoArmado}
-                    // Esparcido y no `title={porQueNoSePuede}`: IonButton es
-                    // un componente web y reenvía la prop al botón nativo,
-                    // así que un `undefined` acababa en el DOM como
-                    // `title="undefined"` —visto en la verificación— y el
-                    // navegador enseñaba un globo que decía "undefined".
                     {...(porQueNoSePuede
                         ? { title: porQueNoSePuede, 'aria-label': porQueNoSePuede }
                         : {})}
                     onClick={onCerrar}
                 >
-                    <IonIcon slot="start" icon={checkmarkCircleOutline} />
-                    {/* "Dimensionar" y no "Guardar": este botón no guarda
-                        nada por sí mismo, abre el formulario que lleva al
-                        cálculo del sistema (ver MapPage.jsx: onCerrar solo
-                        hace `setFormAbierto(true)`) — el guardado real, si el
-                        usuario lo pide, es un paso aparte dentro de ese
-                        formulario (NuevaParcelaModal.jsx, que sí dice
-                        "Guardar"). Con la acción principal del mapa ya
-                        abierta al invitado, la palabra "Guardar" aquí
-                        prometía algo que un invitado no puede hacer todavía
-                        en este punto del flujo. */}
-                    {/* "Unir el trazo" y no "Cerrar". Se reportó: "este
-                        mensaje de cerrar no se entiende, ¿cerrar qué?" — y con
-                        razón, por dos motivos a la vez. Uno: "cerrar" es lo que
-                        se le hace a una ventana, no a una línea, así que se
-                        leía como "salir de aquí". Dos: justo al lado hay un
-                        botón que se llama "Salir", o sea que las dos palabras
-                        que más se parecían hacían cosas opuestas.
-
-                        "Unir" dice lo que de verdad pasa: la última esquina se
-                        junta con la primera y el contorno queda cerrado. Es
-                        además lo mismo que dice la pista de arriba, con las
-                        mismas palabras. */}
                     {cerrado ? 'Dimensionar' : 'Unir el trazo'}
-                </IonButton>
+                </Boton>
             </div>
             </div>
         </div>

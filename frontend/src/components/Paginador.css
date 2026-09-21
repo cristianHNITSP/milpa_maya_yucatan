@@ -11,7 +11,7 @@
     justify-content: space-between;
     gap: 12px;
     padding: 8px 16px 10px;
-    border-top: 1px solid var(--ion-color-step-100, rgba(128, 128, 128, 0.12));
+    border-top: 1px solid var(--border-light);
 }
 
 /* Con una sola página no hay botones, así que el conteo se queda solo: sin
@@ -30,6 +30,7 @@
 
 .paginador__conteo {
     font-size: 0.75rem;
+    color: var(--text-secondary);
     /* Los dígitos ocupan lo mismo: sin esto el conteo baila al cambiar de
        página y parece que la lista entera se mueve. */
     font-variant-numeric: tabular-nums;

@@ -1,29 +1,6 @@
 import { useState, useEffect } from 'react';
-import {
-    IonMenu,
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonButtons,
-    IonButton,
-    IonContent,
-    IonList,
-    IonListHeader,
-    IonItem,
-    IonIcon,
-    IonLabel,
-    IonNote,
-    IonToggle,
-    IonSelect,
-    IonSelectOption,
-    IonRange,
-    IonSegment,
-    IonSegmentButton,
-    IonRadioGroup,
-    IonRadio,
-    IonChip,
-    useIonAlert,
-} from '@ionic/react';
+import { IonMenu, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent, IonIcon, useIonAlert } from '@ionic/react';
+import SquishSwitch from './bits/SquishSwitch';
 import { menuController } from '@ionic/core/components';
 import { presentarAviso, AVISO_DESCARTABLE } from '../utils/avisos';
 import {
@@ -50,10 +27,8 @@ import { usarSoloDescargas, establecerUsarSoloDescargas } from '../hooks/useNetw
 import { PALETAS } from '../context/themeOptions';
 import { useAccessibility, ESCALA_MIN, ESCALA_MAX, ESCALA_PASO } from '../context/AccessibilityContext';
 import { useLogoutConfirm } from '../utils/useLogoutConfirm';
-import { useBreakpoint } from '../hooks/useBreakpoint';
-// `sinTacto`: si el gesto de arrastre tiene sentido aquí. Importado aparte
-// del `isDesktop` de useBreakpoint() de abajo, que es OTRA cosa (ancho de
-// pantalla, para elegir popover vs. action-sheet más abajo) — mezclarlas
+// `sinTacto`: si el gesto de arrastre tiene sentido aquí. NO el `isDesktop`
+// de useBreakpoint(), que es OTRA cosa (ancho de pantalla) — mezclarlas
 // fue justo el error: un portátil táctil ancho y una tableta angosta
 // quedan cada uno del lado CONTRARIO al que le toca, porque el ancho no
 // dice nada de si hay o no un dedo con el que arrastrar. `isDesktop` de
@@ -72,8 +47,16 @@ import './PreferenciasMenu.css';
 // Mismas clases de la tarjeta de ubicación, para el aviso de "hace falta
 // recargar" de más abajo — mismo lenguaje visual, sin inventar uno nuevo.
 import './AvisoUbicacion.css';
+import GlideSelect, { Opcion } from './bits/GlideSelect';
+import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
+import ScrubField from './bits/ScrubField';
+import BellToggle from './bits/BellToggle';
+import usePreferenciasGenerales from '../hooks/usePreferenciasGenerales';
+import Pastilla from './bits/Pastilla';
+import JellyRadio from './bits/JellyRadio';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
-const STORAGE_GENERAL = 'prefs-general';
 
 // Margen del gesto nativo de IonMenu (`maxEdgeStart` más abajo). Ionic ya
 // resuelve el arrastre-abre-el-panel — reinventarlo a mano (createGesture o
@@ -103,14 +86,6 @@ const MODOS_TEMA = [
     { valor: 'oscuro', label: 'Oscuro', icono: moonOutline },
 ];
 
-const cargarGeneral = () => {
-    try {
-        return { idioma: 'es-MX', notif: true, ...(JSON.parse(localStorage.getItem(STORAGE_GENERAL)) || {}) };
-    } catch {
-        return { idioma: 'es-MX', notif: true };
-    }
-};
-
 /**
  * Vista previa en vivo del tema: el usuario ve el efecto de tema, alto
  * contraste, escala de texto y negrita sin tener que cerrar Preferencias y
@@ -126,11 +101,11 @@ const PreferenciasMenu = ({ type = 'push' }) => {
         restablecer, enDefecto, reinicioPendiente,
     } = useAccessibility();
     const confirmLogout = useLogoutConfirm();
-    const { isDesktop } = useBreakpoint();
     const [presentAlert] = useIonAlert();
     const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
 
-    const [general, setGeneral] = useState(cargarGeneral);
+    // Compartidas con el panel de Avisos (hooks/usePreferenciasGenerales.js).
+    const [general, setGeneral] = usePreferenciasGenerales();
     const [acercaAbierto, setAcercaAbierto] = useState(false);
     const [descargasAbierto, setDescargasAbierto] = useState(false);
     const [ajustesMapaAbierto, setAjustesMapaAbierto] = useState(false);
@@ -138,10 +113,6 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     // Vegetación + capas de datos GIS del mapa: modal propio
     // (components/AjustesMapaModal.jsx), igual que "Acerca de" y las
     // descargas sin conexión. Ver ahí por qué dejó de ser una pantalla con ruta.
-
-    useEffect(() => {
-        localStorage.setItem(STORAGE_GENERAL, JSON.stringify(general));
-    }, [general]);
 
     // El mapa (MapPage.jsx) y los modales con su propio mapa interactivo
     // (MecateDetalleModal.jsx) tienen gestos horizontales propios —
@@ -226,9 +197,9 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                 <IonToolbar>
                     <IonTitle>Preferencias</IonTitle>
                     <IonButtons slot="end">
-                        <IonButton onClick={() => menuController.close('preferencias')}>
+                        <Boton variante="claro" onClick={() => menuController.close('preferencias')}>
                             Listo
-                        </IonButton>
+                        </Boton>
                     </IonButtons>
                 </IonToolbar>
             </IonHeader>
@@ -236,12 +207,12 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             <IonContent className="prefs-content">
                 <div className="lq-stagger">
                     {/* ── Cuenta ──────────────────────────────────────────── */}
-                    <IonList inset>
+                    <Seccion>
                         {/* `detail` y no un IonIcon de chevron a mano: es el
                             mismo glifo, colocado y coloreado por Ionic según la
                             piel, y de paso marca la fila como navegable para
                             lectores de pantalla. */}
-                        <IonItem
+                        <Renglon
                             button
                             detail
                             lines="none"
@@ -260,23 +231,23 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 de fingir una cuenta con datos de nadie. Sigue
                                 llevando a /perfil, que es donde está el bloqueo
                                 con el botón para entrar (ui/RequiereCuenta). */}
-                            <IonLabel className="prefs-cuenta">
+                            <Rotulo className="prefs-cuenta">
                                 <h2 className="prefs-cuenta__nombre">
                                     {esInvitado ? 'Sin cuenta' : `${perfil?.nombre ?? ''} ${perfil?.apellido_paterno ?? ''}`}
                                 </h2>
-                                <IonNote className="prefs-cuenta__correo">
+                                <Nota className="prefs-cuenta__correo">
                                     {esInvitado
                                         ? 'Entra con tu cuenta para ver tu perfil y tus parcelas'
                                         : perfil?.email}
-                                </IonNote>
+                                </Nota>
                                 {mostrarRol && (
-                                    <IonChip className={`chip-tint chip-tint--${rol.tono}`}>
+                                    <Pastilla className={`chip-tint chip-tint--${rol.tono}`}>
                                         {rol.label}
-                                    </IonChip>
+                                    </Pastilla>
                                 )}
-                            </IonLabel>
-                        </IonItem>
-                    </IonList>
+                            </Rotulo>
+                        </Renglon>
+                    </Seccion>
 
                     {/* ── Apariencia ──────────────────────────────────────────
                         La paleta y el modo claro/oscuro eran DOS listas
@@ -286,20 +257,21 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                         nativa y desactiva el modo). Juntas, se leen como lo que
                         son; separadas, parecían dos ajustes sin relación.
 
-                        La paleta pasa a `IonRadioGroup` + `IonRadio`, que es el
-                        componente de Ionic para "elige uno de estos". Antes era
+                        La paleta es un grupo de radio (`GrupoRadio` +
+                        `OpcionRadio`, bits/JellyRadio.jsx): "elige uno de
+                        estos". Antes era
                         una lista de botones con un icono de check pintado a
                         mano en el elegido: se veía parecido, pero ni anunciaba
                         el grupo a un lector de pantalla ni respondía a las
                         flechas del teclado (§1.5). */}
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Apariencia</IonLabel>
-                        </IonListHeader>
+                    <Seccion>
+                        <SeccionTitulo>
+                            <Rotulo>Apariencia</Rotulo>
+                        </SeccionTitulo>
 
-                        <IonRadioGroup value={paleta} onIonChange={(e) => setPaleta(e.detail.value)}>
+                        <GrupoRadio value={paleta} onIonChange={(e) => setPaleta(e.detail.value)}>
                             {PALETAS.map((p) => (
-                                <IonItem key={p.valor}>
+                                <Renglon key={p.valor}>
                                     <IonIcon
                                         slot="start"
                                         icon={colorPaletteOutline}
@@ -310,97 +282,91 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                         pegada al borde derecho, que es donde la
                                         pone iOS; por defecto se acerca al texto
                                         y queda flotando a media fila. */}
-                                    <IonRadio value={p.valor} justify="space-between" labelPlacement="start">
-                                        <IonLabel>
+                                    <OpcionRadio value={p.valor}>
+                                        <Rotulo>
                                             {p.label}
-                                            <IonNote className="prefs-hint">
+                                            <Nota className="prefs-hint">
                                                 {p.valor === 'deep'
                                                     ? 'Azul profundo, oscuro nativo (Yucatán Milpa).'
                                                     : 'Paleta CICY mate, con modo claro y oscuro.'}
-                                            </IonNote>
-                                        </IonLabel>
-                                    </IonRadio>
-                                </IonItem>
+                                            </Nota>
+                                        </Rotulo>
+                                    </OpcionRadio>
+                                </Renglon>
                             ))}
-                        </IonRadioGroup>
+                        </GrupoRadio>
 
-                        <IonItem lines="none">
-                            <IonSegment
+                        <Renglon lines="none">
+                            {/* Solo iconos: teléfono, sol y luna se leen sin
+                                texto y así el segmento no se aprieta con la
+                                escala de texto grande. La etiqueta sigue
+                                disponible para lectores de pantalla y como
+                                tooltip, y se explica bajo el segmento. */}
+                            <JellyRadio
+                                etiqueta="Tema de la aplicación"
                                 value={paletaFijaModo ? 'oscuro' : modo}
                                 disabled={paletaFijaModo}
-                                onIonChange={(e) => setModo(e.detail.value)}
-                                aria-label="Tema de la aplicación"
-                            >
-                                {/* Solo iconos: teléfono, sol y luna se leen sin
-                                    texto y así el segmento no se aprieta con la
-                                    escala de texto grande. La etiqueta sigue
-                                    disponible para lectores de pantalla y como
-                                    tooltip, y se explica bajo el segmento. */}
-                                {MODOS_TEMA.map(({ valor, label, icono }) => (
-                                    <IonSegmentButton
-                                        key={valor}
-                                        value={valor}
-                                        aria-label={label}
-                                        title={label}
-                                    >
-                                        <IonIcon icon={icono} aria-hidden="true" />
-                                    </IonSegmentButton>
-                                ))}
-                            </IonSegment>
-                        </IonItem>
+                                onChange={(v) => setModo(v)}
+                                items={MODOS_TEMA.map(({ valor, label, icono }) => ({ value: valor, label, icon: icono }))}
+                            />
+                        </Renglon>
 
-                    </IonList>
+                    </Seccion>
 
                     {/* Nota AL PIE del grupo, fuera de la lista. Estaba dentro,
                         en un `IonItem` sin nada más, y un renglón de texto
                         metido en una fila de lista se lee como una opción que
                         no responde al tocarla. Debajo del grupo es donde iOS
                         pone las explicaciones, y ahí no finge ser una fila. */}
-                    <IonNote className="prefs-nota">
+                    <Nota className="prefs-nota">
                         {paletaFijaModo
                             ? 'El tema SIMDES Deep es oscuro nativo: el modo claro/oscuro no aplica.'
                             : modo === 'sistema'
                               ? `Sigue al dispositivo, que ahora pide tema ${dark ? 'oscuro' : 'claro'}.`
                               : `Siempre en tema ${modo}, sin importar el ajuste del dispositivo.`}
-                    </IonNote>
+                    </Nota>
 
                     {/* ── General ─────────────────────────────────────────── */}
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>General</IonLabel>
-                        </IonListHeader>
-                        <IonItem>
+                    <Seccion>
+                        <SeccionTitulo>
+                            <Rotulo>General</Rotulo>
+                        </SeccionTitulo>
+                        <Renglon>
                             <IonIcon slot="start" icon={language} color="medium" aria-hidden="true" />
-                            <IonSelect
+                            <GlideSelect
                                 label="Idioma"
                                 value={general.idioma}
-                                interface={isDesktop ? 'popover' : 'action-sheet'}
-                                cancelText="Cancelar"
                                 onIonChange={(e) => setGeneral((g) => ({ ...g, idioma: e.detail.value }))}
                             >
                                 {IDIOMAS.map(({ valor, label, disponible = true }) => (
-                                    <IonSelectOption key={valor} value={valor} disabled={!disponible}>
+                                    <Opcion key={valor} value={valor} disabled={!disponible}>
                                         {label}
-                                    </IonSelectOption>
+                                    </Opcion>
                                 ))}
-                            </IonSelect>
-                        </IonItem>
-                        <IonItem lines="none">
+                            </GlideSelect>
+                        </Renglon>
+                        <Renglon lines="none">
                             <IonIcon slot="start" icon={notifications} color="medium" aria-hidden="true" />
-                            <IonToggle
-                                checked={general.notif}
-                                onIonChange={(e) => setGeneral((g) => ({ ...g, notif: e.detail.checked }))}
-                            >
-                                <IonLabel>
-                                    Notificaciones
-                                    <IonNote className="prefs-hint">
-                                        Avisos de mantenimiento estimado y nuevas propuestas.
-                                    </IonNote>
-                                </IonLabel>
-                            </IonToggle>
-                        </IonItem>
+                            {/* BellToggle (bits/, de React Bits): la pastilla
+                                de "avísame" con campana que suena al encenderla. */}
+                            <Rotulo>
+                                Notificaciones
+                                <Nota className="prefs-hint">
+                                    Avisos de mantenimiento estimado y nuevas propuestas.
+                                </Nota>
+                            </Rotulo>
+                            <BellToggle
+                                slot="end"
+                                size="sm"
+                                pressed={general.notif}
+                                onChange={(v) => setGeneral((g) => ({ ...g, notif: v }))}
+                                label="Notificaciones"
+                                offLabel="Apagadas"
+                                onLabel="Activas"
+                            />
+                        </Renglon>
 
-                    </IonList>
+                    </Seccion>
 
                     {/* Aquí SOLO se decide si quieres avisos. Leerlos es otra
                         cosa y vive en su propio panel, que se abre desde la
@@ -409,11 +375,11 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                         aquí una muestra del aviso y se reportó que no pintaba
                         nada en Preferencias — es la misma separación que hace
                         cualquier sistema entre Ajustes y la bandeja. */}
-                    <IonNote className="prefs-nota">
+                    <Nota className="prefs-nota">
                         {general.notif
                             ? 'Los avisos que recibas se leen en la campana de arriba.'
                             : 'Con los avisos apagados no te llegará nada, ni de mantenimiento ni de propuestas nuevas.'}
-                    </IonNote>
+                    </Nota>
 
                     {/* ── Mapa y datos ───────────────────────────────────────
                         Las dos entradas van JUNTAS y bajo una cabecera. Estaban
@@ -429,28 +395,28 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                         propia (ver ese archivo: transparencia entre páginas,
                         arrastre del armazón en escritorio y copias apiladas).
                         El modal es el mismo gesto que el resto de este panel. */}
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Mapa y datos</IonLabel>
-                        </IonListHeader>
-                        <IonItem button detail onClick={() => setAjustesMapaAbierto(true)}>
+                    <Seccion>
+                        <SeccionTitulo>
+                            <Rotulo>Mapa y datos</Rotulo>
+                        </SeccionTitulo>
+                        <Renglon button detail onClick={() => setAjustesMapaAbierto(true)}>
                             <IonIcon slot="start" icon={layersOutline} color="medium" aria-hidden="true" />
-                            <IonLabel>
+                            <Rotulo>
                                 Ajustes avanzados del mapa
-                                <IonNote className="prefs-hint">
+                                <Nota className="prefs-hint">
                                     Cómo se ve la vegetación y qué datos se pintan encima.
-                                </IonNote>
-                            </IonLabel>
-                        </IonItem>
-                        <IonItem button detail onClick={() => setDescargasAbierto(true)}>
+                                </Nota>
+                            </Rotulo>
+                        </Renglon>
+                        <Renglon button detail onClick={() => setDescargasAbierto(true)}>
                             <IonIcon slot="start" icon={cloudDownloadOutline} color="medium" aria-hidden="true" />
-                            <IonLabel>
+                            <Rotulo>
                                 Descargas para trabajar sin internet
-                                <IonNote className="prefs-hint">
+                                <Nota className="prefs-hint">
                                     Vegetación, Ciudad 3D, negocios y capas de datos de todo el estado.
-                                </IonNote>
-                            </IonLabel>
-                        </IonItem>
+                                </Nota>
+                            </Rotulo>
+                        </Renglon>
                         {/* "Usar solo lo descargado", NO "modo sin conexión" — el punto no
                             es simular estar desconectado, es forzar a la app a comportarse
                             como si SOLO existiera lo ya guardado en el dispositivo, aunque
@@ -460,27 +426,27 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                             mecanismo. Va AQUÍ, en "Mapa y datos" — no dentro del modal de
                             descargas, porque no descarga nada, cambia cómo se COMPORTA el
                             mapa con lo que ya se descargó. */}
-                        <IonItem lines="none">
+                        <Renglon lines="none">
                             <IonIcon slot="start" icon={cloudOfflineOutline} color="medium" aria-hidden="true" />
-                            <IonToggle
+                            <SquishSwitch
                                 checked={soloDescargas}
                                 onIonChange={(e) => {
                                     establecerUsarSoloDescargas(e.detail.checked);
                                     setSoloDescargas(e.detail.checked);
                                 }}
                             >
-                                <IonLabel className="ion-text-wrap">
+                                <Rotulo className="ion-text-wrap">
                                     Usar solo lo descargado
-                                    <IonNote className="prefs-hint">
+                                    <Nota className="prefs-hint">
                                         Para probar el mapa sin internet, sin desconectarte de verdad.
-                                    </IonNote>
-                                </IonLabel>
-                            </IonToggle>
-                        </IonItem>
-                    </IonList>
+                                    </Nota>
+                                </Rotulo>
+                            </SquishSwitch>
+                        </Renglon>
+                    </Seccion>
 
                     {/* ── Accesibilidad ───────────────────────────────────── */}
-                    <IonList inset>
+                    <Seccion>
                         {/* "Restablecer" va AL LADO del título, al final de su
                             fila, y solo baja a una segunda línea si no cabe.
 
@@ -494,101 +460,71 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                             y su `min-width` intacto, así que cuando el espacio
                             aprieta el que salta de línea es el botón y nunca
                             se parte "Accesibilidad". */}
-                        <IonListHeader>
-                            <IonLabel>Accesibilidad</IonLabel>
+                        <SeccionTitulo>
+                            <Rotulo>Accesibilidad</Rotulo>
                             {!enDefecto && (
-                                <IonButton fill="clear" size="small" onClick={confirmarRestablecer}>
-                                    <IonIcon slot="start" icon={refreshOutline} aria-hidden="true" />
+                                <Boton variante="claro" tam="sm" icono={refreshOutline} onClick={confirmarRestablecer}>
+                                    
                                     Restablecer
-                                </IonButton>
+                                </Boton>
                             )}
-                        </IonListHeader>
+                        </SeccionTitulo>
 
-                        <IonItem lines="full">
-                            <IonRange
-                                aria-label="Tamaño de texto"
+                        <Renglon lines="full">
+                            {/* ScrubField (bits/, de React Bits): se ARRASTRA el
+                                rótulo para subir o bajar por pasos, o se toca la
+                                cifra y se escribe. Cambiar el tamaño ya no mueve
+                                la pantalla: el contexto de accesibilidad corrige
+                                el scroll para que el control se quede bajo el
+                                dedo (AccessibilityContext.jsx). */}
+                            <ScrubField
+                                label="Tamaño de texto"
+                                unidad="%"
                                 min={Math.round(ESCALA_MIN * 100)}
                                 max={Math.round(ESCALA_MAX * 100)}
                                 step={Math.round(ESCALA_PASO * 100)}
-                                snaps
-                                ticks
-                                /* Sin `pin`. Su burbuja es un círculo de tamaño
-                                   FIJO en Material —relleno horizontal cero y
-                                   una gota de 26 px dibujada con `::before`, ver
-                                   range.md.css— así que `100%` se sale por los
-                                   lados, y no se puede ensanchar desde fuera:
-                                   `.range-pin` vive en el shadow DOM y este
-                                   componente solo expone las partes `bar` y
-                                   `label`.
+                                value={String(Math.round(escalaTexto * 100))}
+                                onIonInput={(e) => setEscalaTexto(Number(e.detail.value) / 100)}
+                                // Por pasos y sin pasarse: sin la goma que
+                                // dejaba ver valores fuera del límite al
+                                // arrastrar, sin precisión fina (decimales) y
+                                // sin la etiqueta "+N" que se salía de la caja.
+                                rubberReach={0}
+                                fineMultiplier={1}
+                                coarseMultiplier={1}
+                                showDelta={false}
+                            />
+                        </Renglon>
 
-                                   Se probó sustituir `IonRange` por un control
-                                   propio con `<input type="range">`. Se
-                                   descartó: dentro del menú, arrastrarlo
-                                   secuestraba el gesto de deslizar el panel y la
-                                   UI se movía entera. `IonRange` bloquea ese
-                                   conflicto con el controlador de gestos de
-                                   Ionic, y reimplementarlo es rehacer lo que el
-                                   componente ya resuelve.
-
-                                   El valor no se pierde: va al lado, en la
-                                   etiqueta de la derecha. Visible siempre, sin
-                                   depender de una burbuja que no cabe. */
-                                value={Math.round(escalaTexto * 100)}
-                                onIonInput={(e) => setEscalaTexto(e.detail.value / 100)}
-                            >
-                                <IonLabel slot="start" style={{ fontSize: '0.8rem' }} aria-hidden="true">A</IonLabel>
-                                <IonLabel slot="end" aria-hidden="true">
-                                    <span style={{ fontSize: '1.4rem' }}>A</span>
-                                    <span className="prefs-escala-valor">{Math.round(escalaTexto * 100)}%</span>
-                                </IonLabel>
-                            </IonRange>
-                            {/* SIN badge de porcentaje al lado. Había uno fijo y
-                                sobraba por dos motivos:
-
-                                · Duplicaba al `pin`, que es el indicador NATIVO
-                                  de Ionic — la burbuja que sale sobre el pomo
-                                  mientras arrastras. Dos indicadores del mismo
-                                  número, uno de ellos siempre presente.
-                                · No es nativo en ningún contexto: iOS (Ajustes →
-                                  Tamaño del texto) no muestra cifra alguna, solo
-                                  la A pequeña y la A grande con las marcas;
-                                  Material 3 muestra el valor en la etiqueta del
-                                  pomo, o sea el pin; y en escritorio pasa igual.
-
-                                El valor sigue disponible para lectores de
-                                pantalla: IonRange expone `aria-valuenow` por su
-                                cuenta, y el control tiene `aria-label`. */}
-                        </IonItem>
-
-                        <IonItem>
+                        <Renglon>
                             <IonIcon slot="start" icon={contrastOutline} color="medium" aria-hidden="true" />
-                            <IonToggle
+                            <SquishSwitch
                                 checked={altoContraste}
                                 onIonChange={(e) => setAltoContraste(e.detail.checked)}
                             >
-                                <IonLabel>
+                                <Rotulo>
                                     Alto contraste
-                                    <IonNote className="prefs-hint">
+                                    <Nota className="prefs-hint">
                                         Colores más marcados y sin efectos de cristal.
-                                    </IonNote>
-                                </IonLabel>
-                            </IonToggle>
-                        </IonItem>
+                                    </Nota>
+                                </Rotulo>
+                            </SquishSwitch>
+                        </Renglon>
 
-                        <IonItem>
+                        <Renglon>
                             <IonIcon slot="start" icon={textOutline} color="medium" aria-hidden="true" />
-                            <IonToggle checked={negrita} onIonChange={(e) => setNegrita(e.detail.checked)}>
+                            <SquishSwitch checked={negrita} onIonChange={(e) => setNegrita(e.detail.checked)}>
                                 {/* Con pista, como sus dos vecinos. Era el
                                     único de los tres sin ella y la fila se veía
                                     a media altura entre las otras dos. */}
-                                <IonLabel>
+                                <Rotulo>
                                     Texto en negrita
-                                    <IonNote className="prefs-hint">
+                                    <Nota className="prefs-hint">
                                         Engrosa la letra de toda la app sin cambiar su tamaño.
-                                    </IonNote>
-                                </IonLabel>
-                            </IonToggle>
-                        </IonItem>
+                                    </Nota>
+                                </Rotulo>
+                            </SquishSwitch>
+                        </Renglon>
 
                         {/* Igual que el `animated` de Ionic (main.jsx): el
                             valor con el que arrancó la app es el que
@@ -609,57 +545,54 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                         de Ionic (ventanas y avisos emergentes).
                                     </p>
                                     <div className="aviso-ubicacion__acciones">
-                                        <IonButton
-                                            size="small"
-                                            onClick={() => window.location.reload()}
-                                        >
-                                            <IonIcon slot="start" icon={refreshOutline} />
+                                        <Boton tam="sm" icono={refreshOutline} onClick={() => window.location.reload()}>
+                                            
                                             Recargar ahora
-                                        </IonButton>
+                                        </Boton>
                                     </div>
                                 </div>
                             </div>
                         )}
 
-                        <IonItem lines="none">
+                        <Renglon lines="none">
                             <IonIcon slot="start" icon={accessibilityOutline} color="medium" aria-hidden="true" />
-                            <IonToggle
+                            <SquishSwitch
                                 checked={reducirMovimiento}
                                 onIonChange={(e) => setReducirMovimiento(e.detail.checked)}
                             >
-                                <IonLabel>
+                                <Rotulo>
                                     Reducir movimiento
-                                    <IonNote className="prefs-hint">
+                                    <Nota className="prefs-hint">
                                         Quita las animaciones de entrada y las transiciones entre pantallas.
-                                    </IonNote>
-                                </IonLabel>
-                            </IonToggle>
-                        </IonItem>
-                    </IonList>
+                                    </Nota>
+                                </Rotulo>
+                            </SquishSwitch>
+                        </Renglon>
+                    </Seccion>
 
                     {/* ── Información ─────────────────────────────────────── */}
-                    <IonList inset>
-                        <IonItem button detail lines="none" onClick={() => setAcercaAbierto(true)}>
+                    <Seccion>
+                        <Renglon button detail lines="none" onClick={() => setAcercaAbierto(true)}>
                             <IonIcon slot="start" icon={informationCircle} color="medium" aria-hidden="true" />
-                            <IonLabel>Acerca de <MarcaSimdes /></IonLabel>
-                        </IonItem>
-                    </IonList>
+                            <Rotulo>Acerca de <MarcaSimdes /></Rotulo>
+                        </Renglon>
+                    </Seccion>
 
                     {/* ── Sesión ──────────────────────────────────────────── */}
-                    <IonList inset>
+                    <Seccion>
                         {/* "Salir" en los dos casos: al invitado, "cerrar
                             sesión" le sugiere que tenía una cuenta. La
                             diferencia se explica en el aviso de confirmación
                             (ver utils/useLogoutConfirm). */}
-                        <IonItem button detail={false} lines="none" onClick={() => confirmLogout()}>
+                        <Renglon button detail={false} lines="none" onClick={() => confirmLogout()}>
                             <IonIcon slot="start" icon={exit} color="danger" aria-hidden="true" />
-                            <IonLabel color="danger">Salir</IonLabel>
-                        </IonItem>
-                    </IonList>
+                            <Rotulo color="danger">Salir</Rotulo>
+                        </Renglon>
+                    </Seccion>
 
-                    <IonNote className="prefs-version">
+                    <Nota className="prefs-version">
                         <MarcaSimdes /> versión <span className="mono">1.0.0</span>
-                    </IonNote>
+                    </Nota>
                 </div>
             </IonContent>
 

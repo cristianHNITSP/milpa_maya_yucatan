@@ -1,23 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
-import {
-    IonModal,
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonButtons,
-    IonButton,
-    IonIcon,
-    IonContent,
-    IonSearchbar,
-    IonList,
-    IonItem,
-    IonLabel,
-    IonNote,
-    IonSpinner,
-} from '@ionic/react';
+import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent, IonSearchbar } from '@ionic/react';
 import { close, locationOutline, businessOutline, starOutline, timeOutline, trashOutline } from 'ionicons/icons';
 import { buscarLugar } from '../utils/buscarLugar';
 import { obtenerRecientes, agregarReciente, borrarRecientes } from '../utils/busquedasRecientes';
+import LatticeLoader from './bits/LatticeLoader';
+import { Seccion, Renglon, Rotulo, Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 // Cuánto se espera tras la última tecla antes de disparar la búsqueda. Un
 // municipio se resuelve local e instantáneo (utils/buscarLugar.js), pero la
@@ -135,9 +123,7 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                 <IonToolbar>
                     <IonTitle>Buscar lugar</IonTitle>
                     <IonButtons slot="end">
-                        <IonButton onClick={onDidDismiss}>
-                            <IonIcon slot="icon-only" icon={close} />
-                        </IonButton>
+                        <Boton variante="claro" icono={close} onClick={onDidDismiss} />
                     </IonButtons>
                 </IonToolbar>
                 <IonToolbar>
@@ -162,21 +148,21 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                     manda la búsqueda en curso (spinner/resultados/"sin
                     resultados"), nunca los dos a la vez. */}
                 {!buscando && texto.trim().length === 0 && recientes.length > 0 && (
-                    <IonList inset>
+                    <Seccion>
                         {/* Sin `ion-no-padding`: esa clase le quita al item TODO el
                             relleno, incluido el de arranque, y el rótulo quedaba
                             pegado al filo de la tarjeta —casi desbordándose,
                             reportado con captura— mientras las filas de debajo sí
                             respetaban el margen. Se veía torcido justo donde una
                             cabecera tiene que alinear con lo que encabeza. */}
-                        <IonItem lines="full">
-                            <IonLabel color="medium">Recientes</IonLabel>
-                            <IonButton fill="clear" size="small" onClick={limpiarRecientes}>
+                        <Renglon lines="full">
+                            <Rotulo color="medium">Recientes</Rotulo>
+                            <Boton variante="claro" tam="sm" onClick={limpiarRecientes}>
                                 <IonIcon slot="icon-only" icon={trashOutline} aria-label="Borrar recientes" />
-                            </IonButton>
-                        </IonItem>
+                            </Boton>
+                        </Renglon>
                         {recientes.map((r, i) => (
-                            <IonItem
+                            <Renglon
                                 key={`${r.nombre}-${r.lat}-${r.lng}`}
                                 button
                                 detail={false}
@@ -184,31 +170,31 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                                 onClick={() => elegir(r)}
                             >
                                 <IonIcon slot="start" icon={timeOutline} color="medium" aria-hidden="true" />
-                                <IonLabel>
+                                <Rotulo>
                                     {r.nombre}
                                     {r.capital ? (
-                                        <IonNote className="prefs-hint">Capital del estado</IonNote>
+                                        <Nota className="prefs-hint">Capital del estado</Nota>
                                     ) : r.tipo === 'municipio' ? (
-                                        <IonNote className="prefs-hint">Municipio</IonNote>
+                                        <Nota className="prefs-hint">Municipio</Nota>
                                     ) : r.tipo === 'coordenadas' && (
-                                        <IonNote className="prefs-hint">Coordenadas</IonNote>
+                                        <Nota className="prefs-hint">Coordenadas</Nota>
                                     )}
-                                </IonLabel>
-                            </IonItem>
+                                </Rotulo>
+                            </Renglon>
                         ))}
-                    </IonList>
+                    </Seccion>
                 )}
 
                 {buscando && (
                     <div className="ion-text-center ion-padding">
-                        <IonSpinner name="dots" />
+                        <LatticeLoader soloGlifo cellSize={4} label="Cargando" />
                     </div>
                 )}
 
                 {!buscando && resultados.length > 0 && (
-                    <IonList inset>
+                    <Seccion>
                         {resultados.map((r, i) => (
-                            <IonItem
+                            <Renglon
                                 key={`${r.nombre}-${r.lat}-${r.lng}`}
                                 button
                                 detail={false}
@@ -221,23 +207,23 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                                     color={r.capital ? 'primary' : 'medium'}
                                     aria-hidden="true"
                                 />
-                                <IonLabel>
+                                <Rotulo>
                                     {r.nombre}
                                     {/* Mérida es capital del estado, no "un municipio
                                         más" — reportado como confuso verla con la
                                         misma etiqueta que cualquier comisaría (ver
                                         utils/buscarLugar.js, único caso especial). */}
                                     {r.capital ? (
-                                        <IonNote className="prefs-hint">Capital del estado</IonNote>
+                                        <Nota className="prefs-hint">Capital del estado</Nota>
                                     ) : r.tipo === 'municipio' ? (
-                                        <IonNote className="prefs-hint">Municipio</IonNote>
+                                        <Nota className="prefs-hint">Municipio</Nota>
                                     ) : r.tipo === 'coordenadas' && (
-                                        <IonNote className="prefs-hint">Coordenadas</IonNote>
+                                        <Nota className="prefs-hint">Coordenadas</Nota>
                                     )}
-                                </IonLabel>
-                            </IonItem>
+                                </Rotulo>
+                            </Renglon>
                         ))}
-                    </IonList>
+                    </Seccion>
                 )}
 
                 {!buscando && sinResultados && (

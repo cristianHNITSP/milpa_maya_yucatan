@@ -1,20 +1,72 @@
-/* Navegación responsive estilo WhatsApp Desktop.
+/* Armazón responsive: navegación y encabezado de página.
 
-   En móvil: el tab bar inferior de Ionic (por defecto).
-   En escritorio (>=768px): un rail lateral propio de 72px a la izquierda,
-   icon-only, items compactos arriba, pastilla en el activo y el perfil abajo.
+   La navegación es el Dock (components/bits/Dock.jsx), igual en iOS y en
+   Android — decidido con el usuario:
+     · Teléfono: flota abajo SOBRE el contenido. La pantalla es entera: nada
+       de franja reservada debajo (el usuario lo reportó como "unos píxeles
+       de margen, terriblemente mal"). Lo que cambia es el FINAL del scroll
+       y lo que va anclado abajo, que suben lo que tapa el Dock
+       (`--hueco-dock`, abajo).
+     · Escritorio: barra lateral fija a todo lo alto (el Dock en vertical),
+       primera columna del armazón, como el raíl de antes.
 
-   Clave: el rail va en FLUJO NORMAL como flex item (no `fixed`), en un shell
-   flex junto al contenido. Así rail y contenido son columnas hermanas que NO se
-   solapan → el rail siempre es clickable (los intentos con `fixed`/z-index
-   fallaban porque ion-tabs se pintaba encima y capturaba los clics).
-
-   En móvil, el shell usa `display: contents` para desaparecer y que IonTabs se
-   comporte exactamente como antes. */
-
-.desktop-rail {
-    display: none;
+   La barra de Ionic (`ion-tab-bar.mobile-tab-bar`) sigue montada porque sus
+   botones son los que el Dock pulsa para cambiar de pestaña (MainTabs.jsx),
+   pero no se ve ni ocupa sitio. */
+ion-tab-bar.mobile-tab-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 0;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+    visibility: hidden;
+    border: 0;
+    --border: 0;
+    box-shadow: none;
 }
+
+/* ── El hueco del Dock ───────────────────────────────────────────────────────
+   Lo que tapa el Dock abajo en el teléfono (su alto + margen + área segura).
+   Es 0 en escritorio (allí va de lado) y dentro de los modales (que cubren
+   el Dock). Todo lo que se ancla abajo en una pantalla lo suma. */
+.tabs-shell {
+    --hueco-dock: 0px;
+}
+html:not(.armazon-ancho) .tabs-shell {
+    --hueco-dock: calc(var(--dock-reserva) + env(safe-area-inset-bottom, 0px));
+    /* Los controles del mapa, sus leyendas y el panel de trazado nacen de
+       este token (MapView.css): suben sobre el Dock con el mapa a pantalla
+       completa por debajo. Se redeclara aquí porque un `var()` se resuelve
+       donde se declara: el de `html` no ve `--hueco-dock`. */
+    --map-ctrl-bottom: calc(1rem + var(--hueco-dock));
+}
+.tabs-shell ion-modal,
+.tabs-shell ion-popover {
+    --hueco-dock: 0px;
+    --map-ctrl-bottom: 1rem;
+}
+
+/* El final del scroll de cada pantalla: la última fila se puede subir por
+   encima del Dock. `::part(scroll)` gana a la regla interna de Ionic, así
+   que se repite su suma completa (relleno + teclado + desplazamiento + área
+   segura) y se le añade el hueco. Solo en pantallas con scroll
+   (`.contenido-bajo-dock`, AppLayout): el mapa va entero por debajo. */
+.tabs-shell ion-content.contenido-bajo-dock::part(scroll) {
+    padding-bottom: calc(
+        var(--padding-bottom, 0px) + var(--keyboard-offset, 0px) + var(--offset-bottom, 0px)
+        + var(--internal-content-safe-area-padding-bottom, 0px) + var(--hueco-dock)
+    );
+}
+
+/* Los botones flotantes de una pantalla (`slot="fixed"`), por encima del
+   Dock. Los del mapa (`.map-fab-stack`) ya van con `--map-ctrl-bottom`. */
+.tabs-shell ion-content > ion-fab[vertical='bottom']:not(.map-fab-stack) {
+    bottom: calc(10px + var(--hueco-dock));
+}
+
 /* Encabezado de página (título + búsqueda): solo escritorio. */
 .desktop-page-head {
     display: none;
@@ -55,6 +107,10 @@ html.armazon-ancho .tabs-shell {
     position: absolute;
     inset: 0;
 }
+/* La barra lateral (el Dock en vertical) es la primera columna. */
+html.armazon-ancho .tabs-shell > .bits-dock--vertical {
+    display: block;
+}
 html.armazon-ancho .tabs-shell__main {
     display: block;
     position: relative; /* contenedor de IonTabs (position:absolute) */
@@ -62,10 +118,9 @@ html.armazon-ancho .tabs-shell__main {
     min-width: 0;
 }
 
-/* Ocultar el tab bar inferior Y el header móvil en escritorio. El título
+/* Ocultar el header móvil en escritorio. El título
    grande colapsable (.app-header-condense) es un patrón de scroll móvil:
    en escritorio ya está el título grande de .desktop-page-head. */
-html.armazon-ancho .mobile-tab-bar,
 html.armazon-ancho .app-header,
 html.armazon-ancho .app-header-condense {
     display: none;
@@ -120,101 +175,6 @@ html.armazon-ancho .desktop-page-head ion-searchbar {
     --border-radius: 12px;
 }
 
-/* Rail lateral (flex item en flujo, altura completa por stretch). */
-html.armazon-ancho .desktop-rail {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    flex: 0 0 72px;
-    width: 72px;
-    padding-top: 10px;
-    background: var(--ion-background-color, #fff);
-    border-inline-end: 0.55px solid var(--ion-border-color, rgba(0, 0, 0, 0.12));
-}
-
-/* En temas oscuros el raíl se hundía en el contenido: los dos daban el
-   mismo color y el borde de 0.55px no bastaba para separarlos (ver el
-   comentario largo en PreferenciasMenu.css — misma causa, misma cura).
-   Superficie hundida, igual que el panel de Preferencias, para que las dos
-   superficies de navegación se lean como un mismo plano. */
-html.armazon-ancho.ion-palette-dark .desktop-rail {
-    background: var(--surface-nav);
-    border-inline-end-width: 1px;
-}
-
-/* Botones del rail: pastilla redondeada, icono centrado.
- *
- * `--background`/`--color` de Ionic ya cambian de golpe por su cuenta —
- * sin transición propia, pasar de inactivo a activo (o el hover) se veía
- * como un salto seco. Se le agrega SOLO eso (transición) y un poco más de
- * peso al icono activo (escala, nunca `translate` — §1.4). El pill en sí
- * NO se toca: ya estaba aprobado, esto es pulirlo, no rehacerlo.
- *
- * `background` de un `ion-button` se pinta en `.button-native`, DENTRO de
- * su shadow DOM (comprobado contra el CSS fuente de Ionic, no adivinado)
- * — una `transition` puesta en el host no llega ahí. Por eso el fondo se
- * transiciona vía `::part(native)` (el único punto de entrada permitido al
- * shadow DOM, ver §2.3) y el color —que Ionic SÍ pinta en el propio
- * host— se queda en el selector normal. */
-html.armazon-ancho .desktop-rail .rail-item {
-    --color: var(--ion-color-medium);
-    --padding-start: 0;
-    --padding-end: 0;
-    --border-radius: 22px;
-    width: 52px;
-    height: 44px;
-    margin: 0;
-    transition: color 0.16s ease;
-}
-html.armazon-ancho .desktop-rail .rail-item::part(native) {
-    transition: background-color 0.16s ease;
-}
-html.armazon-ancho .desktop-rail .rail-item ion-icon {
-    font-size: 24px;
-    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-/* Activo: color primario + pastilla tintada (estilo WhatsApp), con el
- * icono un punto más grande — la misma seña de "esto manda" que en
- * Android, expresada en escala en vez de en una forma nueva. */
-html.armazon-ancho .desktop-rail .rail-item--active {
-    --color: var(--ion-color-primary);
-    --background: rgba(var(--ion-color-primary-rgb), 0.14);
-}
-html.armazon-ancho .desktop-rail .rail-item--active ion-icon {
-    transform: scale(1.08);
-}
-
-/* Hover sutil en los inactivos. */
-html.armazon-ancho .desktop-rail .rail-item:not(.rail-item--active):hover {
-    --background: rgba(var(--ion-text-color-rgb, 0, 0, 0), 0.06);
-}
-
-/* Un poco de liquid glass al montar el raíl (§11 del sistema de diseño,
- * "Solo Material" — en iOS estas clases se anulan enteras desde
- * ios-overlays.css, así que esto solo corre con la piel Material puesta,
- * en escritorio o en móvil da igual). Los botones entran escalonados,
- * solo escala + opacidad — sin el desenfoque de la entrada normal,
- * pedido expreso ("sin entrar en lo que respecta a blur"): se apaga aquí
- * el paso de desenfoque del CONTENEDOR (`.lq-stagger`); los hijos
- * (`.lq-stagger > *`) ya son escala+opacidad puros, sin blur, por diseño
- * de la propia clase. Clase puesta en MainTabs.jsx. */
-.desktop-rail.lq-stagger {
-    --fx-blur: 0;
-}
-
-/* Grupo inferior (Preferencias + Perfil) anclado abajo, como WhatsApp. */
-html.armazon-ancho .desktop-rail__bottom {
-    margin-top: auto;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    padding-bottom: 10px;
-}
-
-
 /* ── Dos columnas en pantalla ancha ──────────────────────────────────────────
    Se reportó, y es la otra mitad de por qué la app "se ve Android": en un
    monitor, cada sección ocupaba el ancho ENTERO y todo caía en una sola columna
@@ -233,8 +193,8 @@ html.armazon-ancho .desktop-rail__bottom {
    `break-inside: avoid` en los hijos impide que una lista se parta por la mitad
    entre las dos columnas.
 
-   El corte es 62rem (992 px), el mismo `isDesktop` que usan el raíl lateral y el
-   hook `useBreakpoint`. Por debajo, una sola columna: es lo correcto en un
+   El corte es 62rem (992 px), el mismo `isDesktop` que usa el hook
+   `useBreakpoint`. Por debajo, una sola columna: es lo correcto en un
    teléfono y en una tableta en vertical, y por eso no se toca nada de lo que ya
    estaba bien ahí. */
 @media (min-width: 62rem) and (min-height: 32rem) {
@@ -252,8 +212,15 @@ html.armazon-ancho .desktop-rail__bottom {
        una tercera. Mi Perfil (5) y Administración (4) se parten; Mi Resumen (2)
        y Mis Parcelas (1), no. */
     .pagina-columnas:has(> ion-list:nth-of-type(3)),
-    .pagina-columnas:has(> ion-card:nth-of-type(3)) {
-        columns: 2;
+    .pagina-columnas:has(> ion-card:nth-of-type(3)),
+    .pagina-columnas:has(> .seccion ~ .seccion ~ .seccion),
+    /* `.cargado` (bits/Cargado) envuelve una sección mientras carga: cuenta
+       como ella. */
+    .pagina-columnas:has(> :is(.seccion, .cargado) ~ :is(.seccion, .cargado) ~ :is(.seccion, .cargado)),
+    .pagina-columnas:has(> .filtrado > :is(.seccion, .cargado) ~ :is(.seccion, .cargado) ~ :is(.seccion, .cargado)) {
+        /* Ancho de columna, no número: dos en un portátil, tres en un
+           monitor ancho, y nunca una columna más angosta que 24rem. */
+        columns: 24rem;
         column-gap: 1rem;
     }
 
@@ -276,7 +243,11 @@ html.armazon-ancho .desktop-rail__bottom {
        la izquierda o en la derecha según lo que tenga encima. */
 
     /* Nada se parte entre columnas. */
-    .pagina-columnas > * {
+    /* `.filtrado` (theme/segmentos.css) es `display: contents`: sus hijos
+       fluyen aquí como si fueran directos, así que cada regla de hijo directo
+       los nombra también. */
+    .pagina-columnas > *,
+    .pagina-columnas > .filtrado > * {
         break-inside: avoid;
         /* Sin esto, el primer elemento de cada columna arrastra el margen
            superior de su hermano anterior y las dos columnas empiezan a
@@ -292,7 +263,9 @@ html.armazon-ancho .desktop-rail__bottom {
     .pagina-columnas > ion-grid,
     .pagina-columnas > .desktop-page-head,
     .pagina-columnas > .filtro-pildoras,
-    .pagina-columnas > .col-completa {
+    .pagina-columnas > .col-completa,
+    .pagina-columnas > .filtrado > .filtro-pildoras,
+    .pagina-columnas > .filtrado > .col-completa {
         column-span: all;
     }
 
@@ -303,7 +276,8 @@ html.armazon-ancho .desktop-rail__bottom {
 
        Se enumera por exclusión —cualquier hijo que no sea lista ni tarjeta—
        para que una pantalla nueva no tenga que acordarse de marcar nada. */
-    .pagina-columnas > *:not(ion-list):not(ion-card):not(ion-note) {
+    .pagina-columnas > *:not(ion-list):not(ion-card):not(ion-note):not(.seccion):not(.filtrado):not(.cargado),
+    .pagina-columnas > .filtrado > *:not(ion-list):not(ion-card):not(ion-note):not(.seccion):not(.cargado) {
         column-span: all;
     }
 
@@ -326,7 +300,8 @@ html.armazon-ancho .desktop-rail__bottom {
        la pantalla se queda vacía mirando.
        `:has()` lo resuelve sin que ninguna pantalla tenga que acordarse de
        marcar su lista: si dentro hay un panel, la lista cruza. */
-    .pagina-columnas > ion-list:has(.panel-edicion) {
+    .pagina-columnas > :is(ion-list, .seccion, .cargado):has(.panel-edicion),
+    .pagina-columnas > .filtrado > :is(ion-list, .seccion, .cargado):has(.panel-edicion) {
         column-span: all;
     }
 }

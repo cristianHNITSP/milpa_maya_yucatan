@@ -1,7 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
-import { IonPage, IonContent, IonIcon, IonButton, IonSpinner } from '@ionic/react';
+import { IonPage, IonContent, IonIcon } from '@ionic/react';
 import { constructOutline, refreshOutline } from 'ionicons/icons';
 import { apiFetch } from '../utils/apiCliente';
+import LatticeLoader from './bits/LatticeLoader';
+import Boton from './bits/Boton';
 
 // Reintento automático, además del botón: nadie se queda mirando la
 // pantalla esperando a acordarse de tocar "Reintentar". `/api/gis/municipios`
@@ -56,11 +58,11 @@ export default function PantallaMantenimiento({ mensaje, onListo }) {
                     <p style={{ margin: 0, maxWidth: '32ch', color: 'var(--ion-color-medium)' }}>
                         {mensaje}
                     </p>
-                    <IonButton fill="outline" onClick={comprobar} disabled={comprobando}>
+                    <Boton variante="secundario" icono={refreshOutline} onClick={comprobar} disabled={comprobando}>
                         {comprobando
-                            ? <IonSpinner name="dots" />
-                            : <><IonIcon slot="start" icon={refreshOutline} />Reintentar ahora</>}
-                    </IonButton>
+                            ? <LatticeLoader soloGlifo cellSize={4} label="Cargando" />
+                            : <>Reintentar ahora</>}
+                    </Boton>
                 </div>
             </IonContent>
         </IonPage>

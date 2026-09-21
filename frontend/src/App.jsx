@@ -1,4 +1,4 @@
-import { IonRouterOutlet, IonSpinner } from '@ionic/react';
+import { IonRouterOutlet } from '@ionic/react';
 import { IonReactRouter } from '@ionic/react-router';
 import { Route } from 'react-router';
 
@@ -16,6 +16,7 @@ import { alPedirCuenta } from './utils/avisos';
 import { confirmarDescarte } from './utils/confirmarDescarte';
 import { alEntrarEnMantenimiento, apiFetch } from './utils/apiCliente';
 import { cancelarAvisoProximo } from './utils/mantenimientoProximo';
+import LatticeLoader from './components/bits/LatticeLoader';
 
 function App() {
   const { haySesion, cargandoSesion, rol, esInvitado } = useAuth();
@@ -120,7 +121,7 @@ function App() {
   if (cargandoSesion || !mantenimientoResuelto) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
-        <IonSpinner name="crescent" />
+        <LatticeLoader label="Cargando" />
       </div>
     );
   }
@@ -135,7 +136,7 @@ function App() {
   if (fueraDelSpa) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
-        <IonSpinner name="crescent" />
+        <LatticeLoader label="Cargando" />
       </div>
     );
   }

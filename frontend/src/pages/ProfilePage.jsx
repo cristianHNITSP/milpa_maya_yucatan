@@ -2,29 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { presentarAviso, avisoOk, avisoError, AVISO_DESCARTABLE } from '../utils/avisos';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
-import {
-    IonAvatar,
-    IonInput,
-    IonList,
-    IonListHeader,
-    IonItem,
-    IonLabel,
-    IonButton,
-    IonSpinner,
-    IonButtons,
-    IonIcon,
-    IonNote,
-    IonChip,
-    IonBadge,
-    IonSkeletonText,
-    IonModal,
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonContent,
-    useIonAlert,
-    useIonActionSheet,
-} from '@ionic/react';
+import { IonAvatar, IonButtons, IonIcon, IonModal, IonHeader, IonToolbar, IonTitle, IonContent, useIonAlert, useIonActionSheet } from '@ionic/react';
 import {
     cameraOutline,
     saveOutline,
@@ -50,7 +28,8 @@ import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import AvatarImg from '../components/ui/AvatarImg';
 import LqBtn from '../components/ui/LqBtn';
-import { SkeletonList } from '../components/LoadingSkeletons';
+import { SkeletonList, Hueso } from '../components/LoadingSkeletons';
+import Cargado from '../components/bits/Cargado';
 import { useBreakpoint } from '../hooks/useBreakpoint';
 import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { validar, requerido, correoValido, telefonoValido, longitudMin, longitudMax, hayCambios } from '../utils/validacion';
@@ -66,6 +45,11 @@ import { ESTADO as ESTADO_UBIC } from '../utils/permisoUbicacion';
 import { ROLES, TONO_RESUMEN } from './data/perfil.data';
 import './ProfilePage.css';
 import { useHistory } from 'react-router-dom';
+import KpiCard, { RejillaKpi } from '../components/KpiCard';
+import Pastilla from '../components/bits/Pastilla';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota, Campo } from '../components/bits/Seccion';
+import LatticeLoader from '../components/bits/LatticeLoader';
+import Boton from '../components/bits/Boton';
 
 // Topes de longitud — mismos que PerfilUpdateSchema (auth/schemas.py),
 // espejo de las columnas reales de `Usuario` (auth/models.py). Sin esto el
@@ -234,30 +218,12 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
     // a la vez (mismo `verPassword`), así que repetirlo en cada fila no
     // sumaría nada más que ruido — ver el comentario junto a `verPassword`.
     const campo = (clave, label, autocomplete, conOjo = false) => (
-        <IonItem>
-            <IonInput
-                type={verPassword ? 'text' : 'password'}
-                label={label}
-                labelPlacement="floating"
-                autocomplete={autocomplete}
-                maxlength={PASSWORD_MAX}
-                value={form[clave]}
-                className={tocado && errores[clave] ? 'ion-invalid ion-touched' : ''}
-                errorText={tocado ? errores[clave] ?? undefined : undefined}
-                onIonInput={(e) => setForm((f) => ({ ...f, [clave]: e.detail.value }))}
-            />
+        <Renglon>
+            <Campo type={verPassword ? 'text' : 'password'} label={label} autoComplete={autocomplete} maxLength={PASSWORD_MAX} value={form[clave]} error={tocado ? errores[clave] : undefined} onIonInput={(e) => setForm((f) => ({ ...f, [clave]: e.detail.value }))} />
             {conOjo && (
-                <IonButton
-                    slot="end"
-                    fill="clear"
-                    size="small"
-                    onClick={() => setVerPassword((v) => !v)}
-                    aria-label={verPassword ? 'Ocultar las contraseñas' : 'Mostrar las contraseñas'}
-                >
-                    <IonIcon slot="icon-only" icon={verPassword ? eyeOffOutline : eyeOutline} />
-                </IonButton>
+                <Boton variante="claro" tam="sm" icono={verPassword ? eyeOffOutline : eyeOutline} slot="end" onClick={() => setVerPassword((v) => !v)} aria-label={verPassword ? 'Ocultar las contraseñas' : 'Mostrar las contraseñas'} />
             )}
-        </IonItem>
+        </Renglon>
     );
 
     return (
@@ -287,28 +253,26 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
                 <IonToolbar>
                     <IonTitle>Cambiar contraseña</IonTitle>
                     <IonButtons slot="end">
-                        <IonButton onClick={cerrar} aria-label="Cerrar">
-                            <IonIcon slot="icon-only" icon={closeOutline} />
-                        </IonButton>
+                        <Boton variante="claro" icono={closeOutline} onClick={cerrar} aria-label="Cerrar" />
                     </IonButtons>
                 </IonToolbar>
             </IonHeader>
             <IonContent>
                 <div className="lq-stagger">
-                    <IonList inset>
+                    <Seccion>
                         {campo('actual', 'Contraseña actual', 'current-password', true)}
                         {campo('nueva', 'Nueva contraseña', 'new-password')}
                         {campo('confirma', 'Confirmar nueva contraseña', 'new-password')}
-                    </IonList>
+                    </Seccion>
                     <div className="ion-padding">
                         {error && (
                             <p className="ion-no-margin ion-text-wrap" style={{ color: 'var(--ion-color-danger)', fontSize: '0.85rem', marginBottom: 8 }} role="alert">
                                 {error}
                             </p>
                         )}
-                        <IonNote className="perfil-nota">
+                        <Nota className="perfil-nota">
                             Usa al menos 8 caracteres. Al cambiarla se cierran las demás sesiones activas.
-                        </IonNote>
+                        </Nota>
                         <LqBtn
                             expand="block"
                             className="ion-margin-top"
@@ -671,18 +635,9 @@ const ProfilePage = () => {
 
     // Campo de texto del formulario, con su error solo cuando ya fue tocado.
     const campo = (clave, label, props = {}) => (
-        <IonItem>
-            <IonInput
-                label={label}
-                labelPlacement="floating"
-                value={form[clave]}
-                className={tocados[clave] && errores[clave] ? 'ion-invalid ion-touched' : ''}
-                errorText={tocados[clave] ? errores[clave] ?? undefined : undefined}
-                onIonInput={set(clave)}
-                onIonBlur={marcarTocado(clave)}
-                {...props}
-            />
-        </IonItem>
+        <Renglon>
+            <Campo label={label} value={form[clave]} error={tocados[clave] ? errores[clave] : undefined} onIonInput={set(clave)} onBlur={marcarTocado(clave)} {...props} />
+        </Renglon>
     );
 
     // Sin cuenta no hay perfil que mostrar. Se pinta el bloqueo dentro de la
@@ -742,20 +697,11 @@ const ProfilePage = () => {
                             cargando={cargando}
                         />
                     </IonAvatar>
-                    <IonButton
-                        className="perfil-avatar__btn"
-                        size="small"
-                        shape="round"
-                        onClick={abrirOpcionesFoto}
-                        disabled={cargando}
-                        aria-label="Cambiar foto de perfil"
-                    >
-                        <IonIcon slot="icon-only" icon={cameraOutline} />
-                    </IonButton>
+                    <Boton tam="sm" icono={cameraOutline} className="perfil-avatar__btn" onClick={abrirOpcionesFoto} disabled={cargando} aria-label="Cambiar foto de perfil" />
                 </div>
 
                 {cargando ? (
-                    <IonSkeletonText animated style={{ width: '45%', height: 22, margin: '0.5rem auto' }} />
+                    <Hueso ancho="45%" alto={22} style={{ margin: '0.5rem auto' }} />
                 ) : (
                     <h2 className="perfil-head__nombre">
                         {form.nombres} {form.apellidoPaterno} {form.apellidoMaterno}
@@ -764,13 +710,13 @@ const ProfilePage = () => {
 
                 <div className="meta-tags perfil-head__meta">
                     {mostrarRol && rol && (
-                        <IonChip className={`chip-tint chip-tint--${rol.tono}`}>{rol.label}</IonChip>
+                        <Pastilla className={`chip-tint chip-tint--${rol.tono}`}>{rol.label}</Pastilla>
                     )}
                     {perfil?.email_verificado && (
-                        <IonChip className="chip-tint chip-tint--success">
+                        <Pastilla className="chip-tint chip-tint--success">
                             <IonIcon icon={checkmarkCircle} aria-hidden="true" />
-                            <IonLabel>Verificado</IonLabel>
-                        </IonChip>
+                            Verificado
+                        </Pastilla>
                     )}
                     <span className="id-tag">
                         <span className="id-tag__lbl">Usuario</span>
@@ -779,32 +725,31 @@ const ProfilePage = () => {
                 </div>
             </section>
 
-            {/* ── Resumen de la cuenta (dimensionamiento, no telemetría) ──── */}
-            <div className="perfil-resumen lq-stagger">
+            {/* ── Resumen de la cuenta (dimensionamiento, no telemetría) ────
+                Las mismas losetas que Mi Resumen (KpiCard: Spotlight Card +
+                Glass Icon), pero como tarjetas sueltas con su margen: aquí
+                la hoja a ras del borde no pegaba entre el saludo y los
+                datos personales (pedido, con captura). */}
+            <RejillaKpi etiqueta="Resumen de tu cuenta" tarjetas>
                 {resumen.map(({ clave, label, valor }) => (
-                    <div key={clave} className="perfil-kpi card-mate">
-                        <span className={`ident-ic ident-ic--${TONO_RESUMEN[clave] ?? 'medium'}`}>
-                            <IonIcon icon={clave === 'parcelas' ? leafOutline : documentTextOutline} />
-                        </span>
-                        {cargandoResumen ? (
-                            <IonSkeletonText animated style={{ width: 32, height: 22 }} />
-                        ) : (
-                            <strong className="perfil-kpi__valor mono">{valor}</strong>
-                        )}
-                        <span className="perfil-kpi__label">{label}</span>
-                    </div>
+                    <KpiCard
+                        key={clave}
+                        icon={clave === 'parcelas' ? leafOutline : documentTextOutline}
+                        color={TONO_RESUMEN[clave] ?? 'medium'}
+                        valor={valor}
+                        label={label}
+                        cargando={cargandoResumen}
+                    />
                 ))}
-            </div>
+            </RejillaKpi>
 
             {/* ── Datos personales ────────────────────────────────────────── */}
-            {cargando ? (
-                <SkeletonList title="Datos personales" rows={4} />
-            ) : (
-                <IonList inset className="lq-enter">
-                    <IonListHeader>
-                        <IonLabel>Datos personales</IonLabel>
-                    </IonListHeader>
-                    {campo('usuario', 'Usuario', { autocomplete: 'username', autocapitalize: 'off', maxlength: USUARIO_MAX })}
+            <Cargado cargando={cargando} esqueleto={<SkeletonList title="Datos personales" rows={4} />}>
+<Seccion className="lq-enter">
+                    <SeccionTitulo>
+                        <Rotulo>Datos personales</Rotulo>
+                    </SeccionTitulo>
+                    {campo('usuario', 'Usuario', { autoComplete: 'username', autoCapitalize: 'off', maxLength: USUARIO_MAX })}
                     {/* ── Los tres campos que el backend NO deja tocar ────────
                         `PerfilUpdateSchema` (backend/app/auth/schemas.py) acepta
                         exactamente cinco: username, email, telefono,
@@ -821,18 +766,18 @@ const ProfilePage = () => {
                         la peor combinación. `disabled` no recibe foco, no entra
                         en el recorrido del tabulador y se anuncia como
                         deshabilitado a un lector de pantalla. */}
-                    {campo('nombres', 'Nombres', { disabled: true, maxlength: NOMBRE_MAX })}
-                    {campo('apellidoPaterno', 'Apellido paterno', { disabled: true, maxlength: APELLIDO_MAX })}
-                    {campo('apellidoMaterno', 'Apellido materno', { disabled: true, maxlength: APELLIDO_MAX })}
-                </IonList>
-            )}
+                    {campo('nombres', 'Nombres', { disabled: true, maxLength: NOMBRE_MAX })}
+                    {campo('apellidoPaterno', 'Apellido paterno', { disabled: true, maxLength: APELLIDO_MAX })}
+                    {campo('apellidoMaterno', 'Apellido materno', { disabled: true, maxLength: APELLIDO_MAX })}
+                </Seccion>
+</Cargado>
 
             {!cargando && (
                 /* Por qué esos tres están apagados. Sin decirlo, un campo gris
                    se lee como un fallo de la app, no como una decisión. */
-                <IonNote className="perfil-nota-grupo">
+                <Nota className="perfil-nota-grupo">
                     Tu nombre y apellidos vienen de tu cuenta y no se cambian desde aquí.
-                </IonNote>
+                </Nota>
             )}
 
             </div>
@@ -845,28 +790,26 @@ const ProfilePage = () => {
                 tiene un efecto inmediato y visible — se rellena el campo que
                 tienes delante. Es el sitio donde el permiso se entiende sin
                 explicaciones. */}
-            {cargando ? (
-                <SkeletonList title="Contacto" rows={4} />
-            ) : (
-                <IonList inset className="lq-enter">
-                    <IonListHeader>
-                        <IonLabel>Contacto</IonLabel>
-                    </IonListHeader>
+            <Cargado cargando={cargando} esqueleto={<SkeletonList title="Contacto" rows={4} />}>
+<Seccion className="lq-enter">
+                    <SeccionTitulo>
+                        <Rotulo>Contacto</Rotulo>
+                    </SeccionTitulo>
                     {campo('correo', 'Correo electrónico', {
                         type: 'email',
-                        inputmode: 'email',
-                        autocomplete: 'email',
-                        autocapitalize: 'off',
-                        maxlength: EMAIL_MAX,
+                        inputMode: 'email',
+                        autoComplete: 'email',
+                        autoCapitalize: 'off',
+                        maxLength: EMAIL_MAX,
                     })}
                     {campo('telefono', 'Teléfono', {
                         type: 'tel',
-                        inputmode: 'tel',
-                        autocomplete: 'tel',
+                        inputMode: 'tel',
+                        autoComplete: 'tel',
                         placeholder: '999 123 4567',
-                        maxlength: 20,
+                        maxLength: 20,
                     })}
-                    {campo('organizacion', 'Organización', { placeholder: 'Opcional', maxlength: 200 })}
+                    {campo('organizacion', 'Organización', { placeholder: 'Opcional', maxLength: 200 })}
                     {/* Buscador en vez de una lista plana de 106 municipios de
                         un tirón (MunicipioPickerModal.jsx) — mismo patrón de
                         hoja/bottom-sheet que el resto de pickers secundarios
@@ -874,21 +817,16 @@ const ProfilePage = () => {
                         IonInput de solo lectura para conservar el look de
                         floating label del resto del formulario; el tap abre
                         el buscador real. */}
-                    <IonItem
+                    <Renglon
                         button
                         detail={false}
                         lines="none"
                         disabled={listaMunicipios.length === 0}
                         onClick={() => setMunicipioAbierto(true)}
                     >
-                        <IonInput
-                            label="Municipio"
-                            labelPlacement="floating"
-                            value={listaMunicipios.length === 0 ? 'Cargando…' : (form.municipio || 'Sin municipio')}
-                            readonly
-                        />
+                        <Campo label="Municipio" value={listaMunicipios.length === 0 ? 'Cargando…' : (form.municipio || 'Sin municipio')} readOnly />
                         <IonIcon slot="end" icon={chevronDownOutline} color="medium" aria-hidden="true" />
-                    </IonItem>
+                    </Renglon>
                     {/* ── Detectarlo, aquí ────────────────────────────────
                         La única forma de poner el municipio era buscarlo en
                         una lista de 106 y elegirlo a mano. Y el aviso que
@@ -899,25 +837,20 @@ const ProfilePage = () => {
 
                         Este botón está SIEMPRE: es el campo del municipio,
                         y es donde se busca. */}
-                    <IonItem lines="none">
-                        <IonButton
-                            size="small"
-                            fill="clear"
-                            disabled={detectando}
-                            onClick={detectarMunicipio}
-                        >
+                    <Renglon lines="none">
+                        <Boton variante="claro" tam="sm" icono={locateOutline} disabled={detectando} onClick={detectarMunicipio}>
                             {detectando
-                                ? <IonSpinner name="dots" />
+                                ? <LatticeLoader soloGlifo cellSize={4} />
                                 : (
                                     <>
-                                        <IonIcon slot="start" icon={locateOutline} />
+                                        
                                         Detectarlo con mi ubicación
                                     </>
                                 )}
-                        </IonButton>
-                    </IonItem>
-                </IonList>
-            )}
+                        </Boton>
+                    </Renglon>
+                </Seccion>
+</Cargado>
 
             <MunicipioPickerModal
                 isOpen={municipioAbierto}
@@ -935,15 +868,15 @@ const ProfilePage = () => {
                 registro de dónde estás conectado. Mezclarlos ponía una acción de
                 credenciales en medio de un historial. */}
             {!cargando && (
-                <IonList inset className="lq-enter">
-                    <IonListHeader>
-                        <IonLabel>Contraseña</IonLabel>
-                    </IonListHeader>
-                    <IonItem button detail lines="none" onClick={() => setPasswordAbierto(true)}>
+                <Seccion className="lq-enter">
+                    <SeccionTitulo>
+                        <Rotulo>Contraseña</Rotulo>
+                    </SeccionTitulo>
+                    <Renglon button detail lines="none" onClick={() => setPasswordAbierto(true)}>
                         <IonIcon slot="start" icon={lockClosedOutline} color="medium" aria-hidden="true" />
-                        <IonLabel>Cambiar contraseña</IonLabel>
-                    </IonItem>
-                </IonList>
+                        <Rotulo>Cambiar contraseña</Rotulo>
+                    </Renglon>
+                </Seccion>
             )}
 
             {/* ── Sesiones activas ────────────────────────────────────────────
@@ -955,12 +888,10 @@ const ProfilePage = () => {
                 que leerse el grupo entero para descubrir que existía —y quedaba
                 pegada a una acción que hace algo distinto—. Encabezando lo que
                 afecta, se entiende de un vistazo sobre qué actúa. */}
-            {cargandoSesiones ? (
-                <SkeletonList title="Sesiones activas" rows={3} />
-            ) : (
-                <IonList inset className="lq-enter">
-                    <IonListHeader>
-                        <IonLabel>Sesiones activas</IonLabel>
+            <Cargado cargando={cargandoSesiones} esqueleto={<SkeletonList title="Sesiones activas" rows={3} />}>
+<Seccion className="lq-enter">
+                    <SeccionTitulo>
+                        <Rotulo>Sesiones activas</Rotulo>
                         {/* `chip-tint` y no el `color="medium"` de fábrica: es
                             el vocabulario de la app para contadores y
                             etiquetas (theme/info-patterns.css §chips
@@ -975,24 +906,24 @@ const ProfilePage = () => {
                             (`--tint-primary` de fondo con `--tint-primary-fg`
                             de texto), que la paleta redefine en oscuro y en
                             alto contraste. */}
-                        <IonBadge className="chip-tint chip-tint--primary">
+                        <Pastilla className="chip-tint chip-tint--primary">
                             {sesiones.length}
-                        </IonBadge>
-                    </IonListHeader>
+                        </Pastilla>
+                    </SeccionTitulo>
 
                     {/* Solo tiene sentido si hay algo más que cerrar además de
                         esta misma sesión. */}
                     {sesiones.filter((s) => !s.actual).length > 0 && (
-                        <IonItem button detail={false} onClick={cerrarOtrasSesiones}>
+                        <Renglon button detail={false} onClick={cerrarOtrasSesiones}>
                             <IonIcon slot="start" icon={closeOutline} color="danger" aria-hidden="true" />
-                            <IonLabel color="danger">Cerrar todas las demás sesiones</IonLabel>
-                        </IonItem>
+                            <Rotulo color="danger">Cerrar todas las demás sesiones</Rotulo>
+                        </Renglon>
                     )}
 
                     {paginaSesiones.items.map((ses, i) => (
-                        <IonItem key={ses.id} lines={i === paginaSesiones.items.length - 1 ? 'none' : 'full'}>
+                        <Renglon key={ses.id} lines={i === paginaSesiones.items.length - 1 ? 'none' : 'full'}>
                             <IonIcon slot="start" icon={phonePortraitOutline} color="medium" aria-hidden="true" />
-                            <IonLabel>
+                            <Rotulo>
                                 <h3>{ses.dispositivo}</h3>
                                 <div className="chain">
                                     {/* Sin geolocalización de IP por ahora — ver
@@ -1001,50 +932,41 @@ const ProfilePage = () => {
                                     <span className="chain__seg">{ses.ultimoAcceso}</span>
                                     {ses.actual && <span className="chain__tag">Esta sesión</span>}
                                 </div>
-                            </IonLabel>
+                            </Rotulo>
                             {!ses.actual && (
-                                <IonButton
-                                    slot="end"
-                                    fill="clear"
-                                    color="danger"
-                                    size="small"
-                                    onClick={() => cerrarSesionRemota(ses)}
-                                    aria-label={`Cerrar la sesión de ${ses.dispositivo}`}
-                                >
-                                    <IonIcon slot="icon-only" icon={closeOutline} />
-                                </IonButton>
+                                <Boton variante="claro" tam="sm" icono={closeOutline} slot="end" onClick={() => cerrarSesionRemota(ses)} aria-label={`Cerrar la sesión de ${ses.dispositivo}`} className="boton--tinta-peligro" />
                             )}
-                        </IonItem>
+                        </Renglon>
                     ))}
                     <Paginador
                         meta={paginaSesiones.meta}
                         onPagina={paginaSesiones.irAPagina}
                         etiqueta="sesiones"
                     />
-                </IonList>
-            )}
+                </Seccion>
+</Cargado>
 
             {/* Salir, solo. No es "seguridad" ni administra sesiones ajenas:
                 termina la tuya. Aislado al final es donde iOS y Material ponen
                 la salida, y así no se confunde con las acciones de la lista de
                 arriba. */}
             {!cargando && (
-                <IonList inset className="lq-enter">
-                    <IonItem button detail={false} lines="none" onClick={() => confirmLogout()}>
+                <Seccion className="lq-enter">
+                    <Renglon button detail={false} lines="none" onClick={() => confirmLogout()}>
                         <IonIcon slot="start" icon={logOutOutline} color="danger" aria-hidden="true" />
-                        <IonLabel color="danger">Salir de este dispositivo</IonLabel>
-                    </IonItem>
-                </IonList>
+                        <Rotulo color="danger">Salir de este dispositivo</Rotulo>
+                    </Renglon>
+                </Seccion>
             )}
 
             </div>
             </div>
 
             <div className="ion-padding perfil-legal">
-                <IonNote className="perfil-nota">
+                <Nota className="perfil-nota">
                     Tus datos se usan únicamente para gestionar tu cuenta dentro de la plataforma
                     SIMDES y no se comparten con terceros.
-                </IonNote>
+                </Nota>
             </div>
 
             {/* ── Barra de guardado ───────────────────────────────────────────
@@ -1057,9 +979,9 @@ const ProfilePage = () => {
                         <span>Tienes cambios sin guardar</span>
                     </div>
                     <div className="perfil-guardar__acciones">
-                        <IonButton fill="clear" size="small" onClick={descartar} disabled={guardando}>
+                        <Boton variante="claro" tam="sm" onClick={descartar} disabled={guardando}>
                             Descartar
-                        </IonButton>
+                        </Boton>
                         <LqBtn
                             size="small"
                             icon={saveOutline}

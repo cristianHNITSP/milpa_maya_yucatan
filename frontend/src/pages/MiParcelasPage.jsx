@@ -3,21 +3,18 @@ import ListaVacia from '../components/ListaVacia';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { preguntarPorElPar, fraseDeResultado } from '../utils/confirmarBorradoPar';
 import { limiteProyectos } from '../utils/dimensionamiento';
+import { useIonAlert, useIonViewWillEnter } from '@ionic/react';
+import Boton from '../components/bits/Boton';
+import Lista, { Fila, CabeceraLista } from '../components/bits/Lista';
+import SpringCheck from '../components/bits/SpringCheck';
 import {
-    IonGrid, IonRow, IonCol, IonFab, IonFabButton, IonIcon, IonCheckbox,
-    IonList, IonListHeader, IonLabel, IonItem, IonNote, IonButton, IonButtons,
-    useIonAlert, useIonViewWillEnter,} from '@ionic/react';
-import {
-    addOutline, checkmarkDoneOutline, closeOutline, eyeOffOutline, eyeOutline,
+    checkmarkDoneOutline, closeOutline, eyeOffOutline, eyeOutline,
     refreshOutline, trashOutline,
 } from 'ionicons/icons';
 import { useIonRouter } from '@ionic/react';
 import AppLayout from '../components/AppLayout';
 import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
 import FabricaMiniaturas from '../components/FabricaMiniaturas';
-import {
-    ESTADO, consultarPermiso, ubicacionActual,
-} from '../utils/permisoUbicacion';
 import Mecates from '../components/Mecates';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
@@ -29,11 +26,12 @@ import { MAX_PROYECTOS_POR_USUARIO } from '../data/limites';
 import AvisoLimiteParcelas from '../components/AvisoLimiteParcelas';
 import '../components/Mecates.css';
 import { SkeletonCard, SkeletonList } from '../components/LoadingSkeletons';
+import Cargado from '../components/bits/Cargado';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
-    recargarParcelasTrazadas, pedirModoDibujo, borrarParcelasTrazadas,
+    recargarParcelasTrazadas, borrarParcelasTrazadas,
     obtenerParcelasEliminadas, restaurarParcelaTrazada, eliminarParcelaTrazadaPermanente,
     eliminarParcelasTrazadasPermanente, restaurarParcelasTrazadas, listarParcelasPaginado,
 } from '../utils/parcelasGuardadas';
@@ -477,31 +475,6 @@ const MiParcelaPage = () => {
 
     // Lleva al mapa YA en modo trazado. La bandera se deja antes de navegar
     // porque MapPage la consume en su estado inicial (ver MapPage.jsx).
-    const nuevaParcela = async () => {
-        // Si la ubicación está concedida, se arranca ahí. No se PIDE aquí:
-        // el permiso se pide en su tarjeta, con su explicación; robarle el
-        // diálogo a un botón de "Nueva parcela" es justo lo que hace que la
-        // gente diga que no. Sin permiso, se sigue igual que siempre.
-        let centro = null;
-        if (await consultarPermiso() === ESTADO.CONCEDIDO) {
-            // Con TOPE. `getCurrentPosition` puede tardar sus buenos segundos
-            // con el GPS frío o bajo techo, y esto está en el camino de un
-            // botón: quedarse esperando convierte "Nueva parcela" en un botón
-            // que no responde. La ubicación es una comodidad —centra el mapa—,
-            // no un requisito: si no llega a tiempo, se sigue sin ella.
-            centro = await Promise.race([
-                ubicacionActual(),
-                new Promise((r) => setTimeout(() => r(null), 2500)),
-            ]);
-        }
-        pedirModoDibujo(centro);
-        // 'forward', no 'root'/'replace': con esa tripleta el StackManager
-        // de Ionic no intercambia la página visible del outlet (aunque la
-        // pestaña sí se enciende aparte) y `useIonViewWillEnter` de MapPage
-        // nunca dispara — ver el comentario grande en
-        // MecateCard.jsx::irAEditar, mismo bug, mismo arreglo.
-        router.push('/map', 'forward');
-    };
 
     const handleRefresh = async (event) => {
         await recargarParcelasTrazadas();
@@ -606,28 +579,12 @@ const MiParcelaPage = () => {
                     onClick: () => (modoSeleccion ? salirDeSeleccion() : setModoSeleccion(true)),
                 },
             ]}
-            /* Trazar una parcela nueva. Lleva al Mapa, que es donde ocurre; el
-               botón vive aquí porque es aquí donde se echa en falta una parcela
-               que no se tiene. Va por prop y no dentro de `children` porque
-               `slot="fixed"` solo funciona en hijos directos de ion-content —
-               dentro del div de columnas quedaba pegado a la primera tarjeta. */
-            fab={(
-                <>
-                    {!verEliminadas && !modoSeleccion && (
-                        <IonFab vertical="bottom" horizontal="end" slot="fixed">
-                            <IonFabButton onClick={nuevaParcela} aria-label="Marcar una parcela nueva en el mapa">
-                                <IonIcon icon={addOutline} />
-                            </IonFabButton>
-                        </IonFab>
-                    )}
-                    {/* Aparte del de "+": explica el límite de parcelas del
-                        piloto y por qué el paginador enseña espacios sin
-                        tarjeta. Siempre disponible, no solo cuando la lista
-                        está vacía — el paginador con huecos se ve en
-                        cualquier momento, no solo al principio. */}
-                    <AvisoLimiteParcelas />
-                </>
-            )}
+            /* Por prop y no dentro de `children`: `slot="fixed"` solo
+               funciona en hijos directos de ion-content. El «+» de nueva
+               parcela ya no está aquí: vive en el Dock (MainTabs), a mano
+               desde cualquier pantalla. Queda el aviso que explica el límite
+               de parcelas del piloto y por qué el paginador enseña huecos. */
+            fab={<AvisoLimiteParcelas />}
         >
             {/* El ÚNICO mapa de esta pantalla: dibuja las vistas previas de
                 todas las tarjetas, una tras otra, fuera de pantalla. Antes
@@ -655,86 +612,89 @@ const MiParcelaPage = () => {
                 además los duplicaba. En el teléfono no hay panel —el
                 buscador se abre desde la barra de navegación— así que aquí
                 siguen siendo la única forma de llegar a ellos. */}
-            <IonList inset className="solo-estrecho">
-                <IonItem lines="none">
-                    <IonButtons slot="end" style={{ marginLeft: 'auto' }}>
-                        {!verEliminadas && todas.length > 0 && (
-                            <IonButton onClick={() => (modoSeleccion ? salirDeSeleccion() : setModoSeleccion(true))}>
-                                <IonIcon slot="start" icon={modoSeleccion ? closeOutline : checkmarkDoneOutline} />
-                                {modoSeleccion ? 'Cancelar' : 'Seleccionar'}
-                            </IonButton>
-                        )}
-                        <IonButton onClick={() => setVerEliminadas((v) => !v)}>
-                            <IonIcon slot="start" icon={verEliminadas ? eyeOutline : eyeOffOutline} />
-                            {verEliminadas ? 'Ver mis parcelas' : 'Parcelas eliminadas'}
-                        </IonButton>
-                    </IonButtons>
-                </IonItem>
-            </IonList>
+            <div className="solo-estrecho mp-acciones">
+                {!verEliminadas && todas.length > 0 && (
+                    <Boton
+                        variante="claro"
+                        tam="sm"
+                        icono={modoSeleccion ? closeOutline : checkmarkDoneOutline}
+                        onClick={() => (modoSeleccion ? salirDeSeleccion() : setModoSeleccion(true))}
+                    >
+                        {modoSeleccion ? 'Cancelar' : 'Seleccionar'}
+                    </Boton>
+                )}
+                <Boton
+                    variante="claro"
+                    tam="sm"
+                    icono={verEliminadas ? eyeOutline : eyeOffOutline}
+                    onClick={() => setVerEliminadas((v) => !v)}
+                >
+                    {verEliminadas ? 'Ver mis parcelas' : 'Parcelas eliminadas'}
+                </Boton>
+            </div>
 
             {verEliminadas ? (
-                cargandoEliminadas ? (
-                    <SkeletonList title="Parcelas eliminadas" rows={2} />
-                ) : (
-                    <>
-                    <IonList inset>
-                        <IonListHeader>
-                            <IonLabel>Parcelas eliminadas</IonLabel>
-                            {paginaEliminadas.items.length > 0 && (
-                                <IonButton onClick={() => selElim.alternarTodos(paginaEliminadas.items.map((p) => p.id))}>
-                                    <IonIcon slot="start" icon={checkmarkDoneOutline} />
-                                    {selElim.cantidad === paginaEliminadas.items.length ? 'Ninguna' : 'Todas'}
-                                </IonButton>
-                            )}
-                        </IonListHeader>
-                        {eliminadas.length === 0 && (
-                            <ListaVacia>No hay parcelas eliminadas.</ListaVacia>
+                (<Cargado cargando={cargandoEliminadas} esqueleto={<SkeletonList title="Parcelas eliminadas" rows={2} />}>
+<>
+                    <CabeceraLista titulo="Parcelas eliminadas" cuenta={eliminadas.length || null}>
+                        {paginaEliminadas.items.length > 0 && (
+                            <Boton
+                                variante="claro"
+                                tam="sm"
+                                icono={checkmarkDoneOutline}
+                                onClick={() => selElim.alternarTodos(paginaEliminadas.items.map((p) => p.id))}
+                            >
+                                {selElim.cantidad === paginaEliminadas.items.length ? 'Ninguna' : 'Todas'}
+                            </Boton>
                         )}
-                        {paginaEliminadas.items.map((p, i) => (
-                            <IonItem key={p.id} className="lq-enter" lines={i === paginaEliminadas.items.length - 1 ? 'none' : 'full'}>
-                                <IonCheckbox
-                                    slot="start"
-                                    checked={selElim.estaMarcado(p.id)}
-                                    onIonChange={() => selElim.alternar(p.id)}
-                                    aria-label={`Seleccionar ${p.nombre}`}
-                                />
-                                <IonLabel>
-                                    <h3 style={{ fontWeight: 600 }}>{p.nombre}</h3>
-                                    <IonNote>{p.cultivo}</IonNote>
-                                </IonLabel>
-                                <IonButtons slot="end">
-                                    <IonButton onClick={() => restaurar(p)}>
-                                        <IonIcon slot="start" icon={refreshOutline} />
-                                        Restaurar
-                                    </IonButton>
-                                    <IonButton color="danger" onClick={() => eliminarPermanente(p)}>
-                                        <IonIcon slot="start" icon={trashOutline} />
-                                        Eliminar
-                                    </IonButton>
-                                </IonButtons>
-                            </IonItem>
+                    </CabeceraLista>
+                    {/* Recuperar y borrar del todo preguntan por el par
+                        (parcela + su cálculo): botones a la vista, no
+                        deslizar — una fila deslizada se va antes de que
+                        el diálogo conteste. */}
+                    <Lista
+                        etiqueta="Parcelas eliminadas"
+                        vacia={<ListaVacia>No hay parcelas eliminadas.</ListaVacia>}
+                    >
+                        {paginaEliminadas.items.map((p) => (
+                            <Fila
+                                key={p.id}
+                                icono={trashOutline}
+                                color="medium"
+                                titulo={p.nombre}
+                                detalle={p.cultivo}
+                                inicio={(
+                                    <SpringCheck
+                                        checked={selElim.estaMarcado(p.id)}
+                                        onIonChange={() => selElim.alternar(p.id)}
+                                        aria-label={`Seleccionar ${p.nombre}`}
+                                    />
+                                )}
+                                fin={(
+                                    <>
+                                        <Boton variante="secundario" tam="sm" icono={refreshOutline} onClick={() => restaurar(p)}>
+                                            Restaurar
+                                        </Boton>
+                                        <Boton
+                                            variante="claro"
+                                            tam="sm"
+                                            className="boton--tinta-peligro"
+                                            icono={trashOutline}
+                                            onClick={() => eliminarPermanente(p)}
+                                            aria-label={`Eliminar ${p.nombre} para siempre`}
+                                        />
+                                    </>
+                                )}
+                            />
                         ))}
-                        <Paginador
-                            meta={paginaEliminadas.meta}
-                            onPagina={paginaEliminadas.irAPagina}
-                            etiqueta="parcelas eliminadas"
-                        />
-                    </IonList>
-                    {/* FUERA del IonList: `ion-list[inset]` trae `overflow:
-                        hidden` (y `contain: content` incluso sin `inset`) de
-                        fábrica en el CSS de Ionic — eso vuelve a ese IonList
-                        el contenedor de scroll más cercano para cualquier
-                        `position: sticky` de dentro, y como el propio IonList
-                        no es lo que hace scroll (es ion-content quien
-                        scrollea), la barra se quedaba clavada en su sitio
-                        sin flotar y, más grave, dejaba de reservar hueco
-                        visible según el resto del layout. Reportado tal
-                        cual: "sale para seleccionarlos pero no el botón para
-                        eliminarlos arriba, como cantidad". Mismo problema, y
-                        misma solución, en las otras tres pantallas con
-                        selección masiva (ver el comentario largo en
-                        AvisoUbicacion.css sobre `sticky` necesitando estar
-                        DENTRO del contenedor real que scrollea). */}
+                    </Lista>
+                    <Paginador
+                        meta={paginaEliminadas.meta}
+                        onPagina={paginaEliminadas.irAPagina}
+                        etiqueta="parcelas eliminadas"
+                    />
+                    {/* Fuera de cualquier caja con `overflow`: la barra flota
+                        contra el contenedor que de verdad hace scroll. */}
                     <BarraSeleccionMasiva
                         cantidad={selElim.cantidad}
                         onCancelar={selElim.limpiar}
@@ -754,7 +714,7 @@ const MiParcelaPage = () => {
                         }]}
                     />
                     </>
-                )
+</Cargado>)
             ) : (
                 <>
                     {/* ── Esqueletos SOLO en la primera carga ──────────
@@ -800,18 +760,14 @@ const MiParcelaPage = () => {
                         // mientras se busca: las de la página actual si ya hay
                         // alguna (se ve como "se están actualizando"), si no, el
                         // tamaño de página fijo (3).
-                        <IonGrid className="mecates-grid">
-                            <IonRow>
-                                {(buscando && !cargando
-                                    ? Array(paginaParcelas.items.length || 3).fill(null)
-                                    : todas
-                                ).map((p, i) => (
-                                    <IonCol key={p?.id ?? i} size="12" sizeMd="6" sizeLg="4">
-                                        <SkeletonCard />
-                                    </IonCol>
-                                ))}
-                            </IonRow>
-                        </IonGrid>
+                        <div className="mecates-grid">
+                            {(buscando && !cargando
+                                ? Array(paginaParcelas.items.length || 3).fill(null)
+                                : todas
+                            ).map((p, i) => (
+                                <SkeletonCard key={p?.id ?? i} />
+                            ))}
+                        </div>
                     ) : (
                         <>
                             {/* Ver el porqué largo junto a `.lista-parcelas`
@@ -830,15 +786,11 @@ const MiParcelaPage = () => {
                             <div className={`lista-parcelas${cargando ? ' lista-parcelas--refrescando' : ''}`}>
                                 {cargando && (
                                     <div className="lista-parcelas__esqueleto" aria-hidden="true">
-                                        <IonGrid className="mecates-grid">
-                                            <IonRow>
-                                                {Array(paginaParcelas.items.length || 3).fill(null).map((_, i) => (
-                                                    <IonCol key={i} size="12" sizeMd="6" sizeLg="4">
-                                                        <SkeletonCard />
-                                                    </IonCol>
-                                                ))}
-                                            </IonRow>
-                                        </IonGrid>
+                                        <div className="mecates-grid">
+                                            {Array(paginaParcelas.items.length || 3).fill(null).map((_, i) => (
+                                                <SkeletonCard key={i} />
+                                            ))}
+                                        </div>
                                     </div>
                                 )}
                                 {/* De diez en diez, como el resto de la app. La

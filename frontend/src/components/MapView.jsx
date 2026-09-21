@@ -12,7 +12,7 @@ import {
     CUADROS_POR_SEGUNDO,
 } from '../utils/spritesRiego';
 import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
-import { IonIcon, IonButton, IonSpinner } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import { alertCircleOutline, refreshOutline } from 'ionicons/icons';
 import {
     webglDisponible, webglSoloBasico, marcarSinWebgl, MOTIVO_SIN_MAPA,
@@ -80,6 +80,8 @@ import { estadoCachePersistente } from '../utils/arbolesCachePersistente';
 import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 import { distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng } from '../utils/mecates';
 import { resumenCapacidad, WORKERS_MAPLIBRE, NIVELES_CACHE_TESELAS } from '../utils/capacidadDispositivo';
+import LatticeLoader from './bits/LatticeLoader';
+import Boton from './bits/Boton';
 
 // Antes de crear cualquier mapa: el pool de MapLibre se dimensiona una vez
 // (ver WORKERS_MAPLIBRE en utils/capacidadDispositivo.js).
@@ -7065,7 +7067,7 @@ const MapView = ({
         >
             {estadoLienzo === 'recuperando' ? (
                 <>
-                    <IonSpinner name="crescent" />
+                    <LatticeLoader label="Cargando" />
                     <p>Recuperando el mapa…</p>
                 </>
             ) : (
@@ -7076,16 +7078,12 @@ const MapView = ({
                         mapas abiertos a la vez o la tarjeta de video se
                         reinicia. Los datos de tus parcelas están intactos.
                     </p>
-                    <IonButton
-                        size="small"
-                        fill="outline"
-                        onClick={() => (onReintentar
+                    <Boton variante="secundario" tam="sm" icono={refreshOutline} onClick={() => (onReintentar
                             ? onReintentar()
-                            : window.location.reload())}
-                    >
-                        <IonIcon slot="start" icon={refreshOutline} />
+                            : window.location.reload())}>
+                        
                         Volver a cargar el mapa
-                    </IonButton>
+                    </Boton>
                 </>
             )}
         </div>

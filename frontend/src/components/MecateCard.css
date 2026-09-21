@@ -1,0 +1,228 @@
+/* La tarjeta de una parcela (MecateCard.jsx). Tokens. Una SpotlightCard
+   (bits/) como <article>: miniatura que se afina (RefineFrame), cabecera
+   con botones de bits/Boton, cifras que cuentan (CountUp) y el pie. */
+.mc-tarjeta {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    margin: 0;
+    border-radius: 16px;
+    background: var(--surface-raised);
+    border: 1px solid var(--id-filo, var(--border-light));
+    overflow: hidden;
+    box-shadow: var(--shadow-xs, none);
+}
+
+/* ── La miniatura ─────────────────────────────────────────────────────── */
+.mc-miniatura {
+    position: relative;
+    height: 160px;
+    flex: none;
+}
+
+.mc-miniatura--seleccion {
+    cursor: pointer;
+}
+
+.mc-miniatura__img,
+.mc-miniatura__espera {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.mc-miniatura__img {
+    object-fit: cover;
+    animation: mc-miniatura-entra 0.3s ease-out both;
+}
+
+.mc-miniatura__espera {
+    background: var(--surface-sunken);
+}
+
+@keyframes mc-miniatura-entra {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mc-miniatura__img { animation: none; }
+}
+
+.ax-reduce-motion .mc-miniatura__img {
+    animation: none;
+}
+
+/* Casilla y folio encima de un mapa de cualquier color: fondo oscuro con
+   alfa, no `backdrop-filter` (§1.8). Esquinas contrarias para no
+   amontonarse. */
+.mc-miniatura__casilla {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 3;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: color-mix(in srgb, black 55%, transparent);
+}
+
+.mc-miniatura__folio {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 3;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: color-mix(in srgb, black 60%, transparent);
+    color: white;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+/* ── Cabecera ─────────────────────────────────────────────────────────── */
+.mc-cabecera {
+    display: flex;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 14px 10px 4px 16px;
+}
+
+.mc-cabecera__texto {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.mc-titulo {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--text-strong);
+    overflow-wrap: anywhere;
+}
+
+.mc-lugar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+
+/* ── Cuerpo ───────────────────────────────────────────────────────────── */
+.mc-cuerpo {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 8px 16px 12px;
+    flex: 1 1 auto;
+}
+
+.mc-nota {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+}
+
+.mc-nota__icono {
+    flex: none;
+    margin-top: 1px;
+    font-size: 1.15rem;
+    color: var(--mc-nota-c);
+}
+
+.mc-nota__texto {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.mc-nota__titulo {
+    color: var(--mc-nota-c);
+    font-weight: 600;
+}
+
+/* Dos cifras, del mismo alto aunque una se parta en dos líneas. */
+.mc-cifras {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.mc-cifra {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border-light);
+}
+
+.mc-cifra__rotulo {
+    margin: 0 0 4px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.mc-cifra__valor {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: var(--text-strong);
+}
+
+.mc-cifra__unidad {
+    font-family: var(--ion-font-family, inherit);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+.mc-cifra__falta {
+    font-size: 0.9375rem;
+    color: var(--ion-color-danger);
+}
+
+.mc-pie {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: auto;
+}
+
+.mc-pie__icono {
+    flex: none;
+    font-size: 1.2rem;
+    color: var(--text-muted);
+}
+
+.mc-pie__icono--ok {
+    color: var(--ion-color-success);
+}
+
+.mc-pie__texto {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.9375rem;
+    color: var(--text-strong);
+}
+
+.mc-tenue {
+    color: var(--text-muted);
+}
+
+.ion-palette-high-contrast .mc-tarjeta {
+    border-color: var(--border-strong);
+}

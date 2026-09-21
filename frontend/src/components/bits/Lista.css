@@ -1,0 +1,218 @@
+/* Lista (AnimatedList + SwipeRow de React Bits). Ver Lista.jsx. Tokens.
+   Filas como losetas separadas —el lenguaje de AnimatedList—, no la lista
+   de líneas de Ionic. */
+.lista {
+    position: relative;
+    margin: 0 16px 16px;
+}
+
+.lista__filas {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.lista--con-alto .lista__filas {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px 2px;
+    scrollbar-width: thin;
+}
+
+.lista__item {
+    border-radius: 14px;
+    transition: box-shadow 0.2s ease;
+}
+
+.lista__item--elegida {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ion-color-primary) 35%, transparent);
+}
+
+.lista__degradado {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 40px;
+    pointer-events: none;
+    transition: opacity 0.3s ease;
+}
+
+.lista__degradado--arriba {
+    top: 0;
+    background: linear-gradient(to bottom, var(--ion-background-color, var(--surface-base)), transparent);
+}
+
+.lista__degradado--abajo {
+    bottom: 0;
+    background: linear-gradient(to top, var(--ion-background-color, var(--surface-base)), transparent);
+}
+
+/* ── La fila ──────────────────────────────────────────────────────────── */
+.fila-caja {
+    border-radius: 14px;
+    background: var(--surface-raised);
+    border: 1px solid var(--id-filo, var(--border-light));
+    overflow: hidden;
+}
+
+.fila {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 60px;
+    color: var(--text-strong);
+}
+
+.fila-caja > .fila {
+    padding: 10px 12px;
+}
+
+.fila__principal {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+}
+
+button.fila__principal {
+    cursor: pointer;
+    border-radius: 10px;
+    -webkit-tap-highlight-color: transparent;
+}
+
+button.fila__principal:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: 4px;
+}
+
+button.fila__principal:active {
+    scale: 0.99;
+}
+
+.fila__icono {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--fila-c) 14%, var(--surface-raised));
+    color: var(--fila-c);
+    font-size: 1.2rem;
+}
+
+.fila__texto {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.fila__titulo {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
+
+.fila__titulo-texto {
+    min-width: 0;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.fila__meta {
+    flex: none;
+    margin-inline-start: auto;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+.fila__detalle {
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    color: var(--text-secondary);
+}
+
+.fila__inicio,
+.fila__fin {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+}
+
+.ion-palette-high-contrast .fila-caja {
+    border-color: var(--border-strong);
+}
+
+/* ── La cabecera de una lista ─────────────────────────────────────────── */
+.lista-cabecera {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    /* margin: 22px 16px 10px; */
+    margin: 0px 16px 10px;
+    min-height: 34px;
+}
+
+.lista-cabecera__titulo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ion-color-primary);
+}
+
+.lista-cabecera__cuenta {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg);
+    font-size: 0.75rem;
+    letter-spacing: 0;
+}
+
+/* Las acciones de la cabecera, siempre en una fila: apiladas se leían como
+   parte de la lista y empujaban el título a dos líneas. */
+.lista-cabecera__acciones {
+    display: flex;
+    flex: none;
+    gap: 0;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+}
+
+/* En pantallas angostas, una fila con casilla no lleva además su icono: la
+   casilla ya es el elemento de inicio, y el ancho es para el texto. */
+@media (max-width: 480px) {
+    .fila:has(> .fila__inicio) .fila__icono {
+        display: none;
+    }
+
+    .lista-cabecera__titulo {
+        letter-spacing: 0.02em;
+    }
+}

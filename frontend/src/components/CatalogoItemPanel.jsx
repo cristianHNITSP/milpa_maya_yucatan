@@ -1,14 +1,6 @@
 import { forwardRef, useImperativeHandle, useMemo, useState } from 'react';
-import {
-    IonButton,
-    IonIcon,
-    IonInput,
-    IonSelect,
-    IonSelectOption,
-    IonTextarea,
-    IonToggle,
-    IonNote,
-} from '@ionic/react';
+import { IonIcon } from '@ionic/react';
+import SquishSwitch from './bits/SquishSwitch';
 import { alertCircle, closeOutline, createOutline, timeOutline, refreshOutline } from 'ionicons/icons';
 import { useIonAlert } from '@ionic/react';
 import { avisoOk, avisoError } from '../utils/avisos';
@@ -16,6 +8,9 @@ import { listarVersiones, restaurarVersion, tieneHistorialDeVersiones } from '..
 import { confirmarDescarte } from '../utils/confirmarDescarte';
 import InputNumero from './InputNumero';
 import './CatalogoItemPanel.css';
+import GlideSelect, { Opcion } from './bits/GlideSelect';
+import { Nota, Campo } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 // Cómo se llegó a archivar cada versión, en palabras. 'restauracion' es el
 // estado que había JUSTO ANTES de restaurar otra — se guarda para que
@@ -51,7 +46,7 @@ const MOTIVO_VERSION = {
  * ── Los campos ──────────────────────────────────────────────────────────────
  * No son `IonItem` dentro de `IonList`. Etiqueta arriba en versalitas, valor
  * debajo, y una línea fina que marca dónde se escribe. Los COMPONENTES siguen
- * siendo nativos (el `IonInput` que escribe, el `IonSelect` que despliega); lo
+ * los de siempre (el `IonInput` que escribe, el `GlideSelect` que despliega); lo
  * que cambia es cómo se presenta la información alrededor.
  */
 const CatalogoItemPanel = forwardRef(({
@@ -273,11 +268,13 @@ const CatalogoItemPanel = forwardRef(({
             // El interruptor es la excepción: su etiqueta va al lado, no encima
             // — un conmutador con la etiqueta arriba parece un campo vacío.
             return (
-                <label className="campo campo--toggle" key={clave}>
-                    <IonToggle checked={Boolean(form[clave])} disabled={soloLectura} onIonChange={setToggle(clave)}>
+                // <div> y no <label>: el interruptor ya trae su propia etiqueta
+                // (bits/SquishSwitch.jsx), y dos <label> anidados no son válidos.
+                <div className="campo campo--toggle" key={clave}>
+                    <SquishSwitch checked={Boolean(form[clave])} disabled={soloLectura} onIonChange={setToggle(clave)}>
                         {label}
-                    </IonToggle>
-                </label>
+                    </SquishSwitch>
+                </div>
             );
         }
 
@@ -285,21 +282,19 @@ const CatalogoItemPanel = forwardRef(({
             <label className={`campo${tipo === 'select' ? ' campo--select' : ''}${tipo === 'textarea' ? ' campo--ancho' : ''}`} key={clave}>
                 {etiqueta}
                 {tipo === 'select' ? (
-                    <IonSelect
+                    <GlideSelect
                         value={form[clave] ?? ''}
-                        interface="action-sheet"
-                        cancelText="Cancelar"
                         disabled={soloLectura}
                         placeholder={placeholder ?? 'Elige una opción'}
                         onIonChange={set(clave)}
                     >
                         {opciones.map((o) => (
-                            <IonSelectOption key={o.valor} value={o.valor}>{o.label}</IonSelectOption>
+                            <Opcion key={o.valor} value={o.valor}>{o.label}</Opcion>
                         ))}
-                    </IonSelect>
+                    </GlideSelect>
                 ) : tipo === 'textarea' ? (
-                    <IonTextarea
-                        autoGrow
+                    <Campo
+                        multilinea
                         disabled={soloLectura}
                         value={form[clave] ?? ''}
                         onIonInput={set(clave)}
@@ -314,34 +309,16 @@ const CatalogoItemPanel = forwardRef(({
                         onIonInput={set(clave)}
                     />
                 ) : (
-                    <IonInput
-                        type="text"
-                        // Un campo `derivado` (hoy: `clave` de Cultivo) no se
-                        // toca NUNCA a mano, ni siquiera en modo Editar — su
-                        // valor lo pone `set()` solo, cuando cambia el campo
-                        // del que depende. Reportado: "debe estar disable".
-                        //
-                        // `siempreEditable` es lo contrario: un campo que NO
-                        // espera al botón "Editar" (hoy: agregar un enlace a
-                        // un candidato, ver CandidatosPanel.jsx) — es
-                        // ADITIVO, no corrige un dato que ya estaba bien, así
-                        // que exigir el mismo paso extra que editar marca o
-                        // precio era fricción sin nada que proteger.
-                        // Reportado: "no necesariamente debo darle a editar
-                        // con solo presionarlo [debería poder usarse]".
-                        disabled={(soloLectura && !siempreEditable) || tipo === 'derivado'}
-                        value={form[clave] ?? ''}
-                        onIonInput={set(clave)}
-                    />
+                    <Campo type="text" disabled={(soloLectura && !siempreEditable) || tipo === 'derivado'} value={form[clave] ?? ''} onIonInput={set(clave)} />
                 )}
                 {/* Reportado: "no dice para qué es cada valor". `ayuda` ya
                     existía en catalogoCampos.data.js (se agregó para
                     Tubería) pero este componente nunca la pintaba — se
                     quedaba solo en los datos. */}
                 {(ayuda || tipo === 'derivado') && (
-                    <IonNote className="campo__ayuda">
+                    <Nota className="campo__ayuda">
                         {ayuda ?? 'Se genera solo, a partir de lo que escribas arriba.'}
-                    </IonNote>
+                    </Nota>
                 )}
             </label>
         );
@@ -372,15 +349,7 @@ const CatalogoItemPanel = forwardRef(({
                             <p className="panel-edicion__quien">
                                 {item ? tituloEditar : titulo}
                             </p>
-                            <IonButton
-                                fill="clear"
-                                size="small"
-                                className="sin-medallon"
-                                aria-label="Cerrar el formulario"
-                                onClick={cerrarConAviso}
-                            >
-                                <IonIcon slot="icon-only" icon={closeOutline} />
-                            </IonButton>
+                            <Boton variante="claro" tam="sm" icono={closeOutline} className="sin-medallon" aria-label="Cerrar el formulario" onClick={cerrarConAviso} />
                         </header>
 
                         <div className={`panel-edicion__campos panel-catalogo__campos${soloLectura ? ' panel-edicion__campos--lectura' : ''}`}>
@@ -395,15 +364,15 @@ const CatalogoItemPanel = forwardRef(({
                         )}
 
                         <div className="panel-edicion__pie">
-                            <IonNote className="panel-edicion__nota">
+                            <Nota className="panel-edicion__nota">
                                 {soloLectura
                                     ? 'Solo lectura. Da en Editar para cambiar algo.'
                                     : <>Los campos con <span aria-hidden="true">*</span> son obligatorios.</>}
-                            </IonNote>
+                            </Nota>
                             <div className="panel-edicion__acciones">
                                 {soloLectura ? (
                                     <>
-                                        <IonButton fill="clear" size="small" onClick={cerrarConAviso}>Cerrar</IonButton>
+                                        <Boton variante="claro" tam="sm" onClick={cerrarConAviso}>Cerrar</Boton>
                                         {/* Solo con ítem existente: uno que
                                             todavía no se ha guardado no tiene
                                             historial que enseñar. */}
@@ -416,10 +385,10 @@ const CatalogoItemPanel = forwardRef(({
                                             no existe". Sus cambios quedan en
                                             Auditoría. */}
                                         {item && tieneHistorialDeVersiones(recurso) && (
-                                            <IonButton fill="clear" size="small" onClick={abrirHistorial}>
-                                                <IonIcon slot="start" icon={timeOutline} />
+                                            <Boton variante="claro" tam="sm" icono={timeOutline} onClick={abrirHistorial}>
+                                                
                                                 {versiones ? 'Ocultar historial' : 'Historial'}
-                                            </IonButton>
+                                            </Boton>
                                         )}
                                         {/* Guarda SOLO lo `siempreEditable` (hoy:
                                             un enlace nuevo de candidato) sin pasar
@@ -427,14 +396,14 @@ const CatalogoItemPanel = forwardRef(({
                                             el resto del formulario para quien sí
                                             quiera corregir marca/modelo/precio. */}
                                         {hayCambiosSiempreEditable && (
-                                            <IonButton size="small" disabled={guardando} onClick={guardar}>
+                                            <Boton tam="sm" disabled={guardando} onClick={guardar}>
                                                 {guardando ? 'Agregando…' : 'Agregar'}
-                                            </IonButton>
+                                            </Boton>
                                         )}
-                                        <IonButton size="small" onClick={() => setEditando(true)}>
-                                            <IonIcon slot="start" icon={createOutline} />
+                                        <Boton tam="sm" icono={createOutline} onClick={() => setEditando(true)}>
+                                            
                                             Editar
-                                        </IonButton>
+                                        </Boton>
                                     </>
                                 ) : (
                                     <>
@@ -443,27 +412,16 @@ const CatalogoItemPanel = forwardRef(({
                                             descarta la edición sin perder de vista el
                                             producto. En uno nuevo no hay lectura a la
                                             que volver, así que cierra. */}
-                                        <IonButton
-                                            fill="clear"
-                                            size="small"
-                                            // "Cancelar" con un ítem existente vuelve a LECTURA,
-                                            // así que también descarta lo escrito: pasa por el
-                                            // mismo aviso que cerrar.
-                                            onClick={async () => {
+                                        <Boton variante="claro" tam="sm" onClick={async () => {
                                                 if (hayCambios && !(await confirmarDescarte())) return;
                                                 if (item) { setForm(inicial); setEditando(false); }
                                                 else onCerrar();
-                                            }}
-                                        >
+                                            }}>
                                             Cancelar
-                                        </IonButton>
-                                        <IonButton
-                                            size="small"
-                                            disabled={guardando || requeridosVacios.length > 0}
-                                            onClick={guardar}
-                                        >
+                                        </Boton>
+                                        <Boton tam="sm" disabled={guardando || requeridosVacios.length > 0} onClick={guardar}>
                                             {guardando ? (textoGuardando ?? `${textoGuardar}…`) : textoGuardar}
-                                        </IonButton>
+                                        </Boton>
                                     </>
                                 )}
                             </div>
@@ -473,10 +431,10 @@ const CatalogoItemPanel = forwardRef(({
                             <div className="panel-versiones">
                                 <span className="panel-versiones__titulo">Historial de cambios</span>
                                 {versiones.length === 0 ? (
-                                    <IonNote>
+                                    <Nota>
                                         Sin cambios archivados todavía. A partir de la próxima
                                         edición quedará registro.
-                                    </IonNote>
+                                    </Nota>
                                 ) : versiones.map((v) => (
                                     <div key={v.version} className="panel-versiones__fila">
                                         <span className="panel-versiones__num">v{v.version}</span>
@@ -489,10 +447,10 @@ const CatalogoItemPanel = forwardRef(({
                                                     { day: '2-digit', month: 'short', year: '2-digit' })
                                                 : 'Sin fecha'}
                                         </span>
-                                        <IonButton fill="clear" size="small" onClick={() => volverAVersion(v)}>
-                                            <IonIcon slot="start" icon={refreshOutline} />
+                                        <Boton variante="claro" tam="sm" icono={refreshOutline} onClick={() => volverAVersion(v)}>
+                                            
                                             Volver a esta
-                                        </IonButton>
+                                        </Boton>
                                     </div>
                                 ))}
                             </div>

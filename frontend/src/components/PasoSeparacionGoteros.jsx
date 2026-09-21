@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import {
-    IonList, IonListHeader, IonLabel, IonItem, IonNote,
-    IonRadioGroup, IonRadio, IonSkeletonText,
-} from '@ionic/react';
+import { Hueso } from './LoadingSkeletons';
 import { separacionesPreset } from '../utils/separacionesPreset';
+import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
 
 /**
  * Cada cuánto trae goteros la manguera — el OTRO eje del goteo.
@@ -52,59 +51,59 @@ const PasoSeparacionGoteros = ({ valor, onCambio }) => {
     if (opciones !== null && opciones.length === 0) return null;
 
     return (
-        <IonList className="alta-parcela__lista">
-            <IonListHeader>
-                <IonLabel>¿Cada cuánto trae goteros tu manguera?</IonLabel>
-            </IonListHeader>
-            <IonItem lines="none">
-                <IonLabel className="ion-text-wrap">
-                    <IonNote>
+        <Seccion className="alta-parcela__lista">
+            <SeccionTitulo>
+                <Rotulo>¿Cada cuánto trae goteros tu manguera?</Rotulo>
+            </SeccionTitulo>
+            <Renglon lines="none">
+                <Rotulo className="ion-text-wrap">
+                    <Nota>
                         Cuenta los goteros que hay en un metro de manguera. De
                         esto depende cuánta agua entrega y, con ella, el tamaño
                         de la bomba. Si todavía no la compras, sáltalo.
-                    </IonNote>
-                </IonLabel>
-            </IonItem>
+                    </Nota>
+                </Rotulo>
+            </Renglon>
 
             {opciones === null ? (
-                <IonItem lines="none">
-                    <IonLabel>
-                        <IonSkeletonText animated style={{ width: '45%', height: 14 }} />
-                        <IonSkeletonText animated style={{ width: '80%', height: 11 }} />
-                    </IonLabel>
-                </IonItem>
+                <Renglon lines="none">
+                    <span className="esqueleto__textos">
+                        <Hueso ancho="45%" alto={14} />
+                        <Hueso ancho="80%" alto={11} />
+                    </span>
+                </Renglon>
             ) : (
-                <IonRadioGroup
+                <GrupoRadio
                     value={valor ?? null}
                     onIonChange={(e) => onCambio(e.detail.value)}
                 >
                     {opciones.map((o) => (
-                        <IonItem key={o.id} lines="full">
-                            <IonRadio value={o.id} justify="start" labelPlacement="end">
-                                <IonLabel className="ion-text-wrap">
+                        <Renglon key={o.id} lines="full">
+                            <OpcionRadio value={o.id}>
+                                <Rotulo className="ion-text-wrap">
                                     <h3>{o.nombre}</h3>
-                                    <IonNote>{o.como_se_reconoce}</IonNote>
-                                </IonLabel>
-                            </IonRadio>
-                        </IonItem>
+                                    <Nota>{o.como_se_reconoce}</Nota>
+                                </Rotulo>
+                            </OpcionRadio>
+                        </Renglon>
                     ))}
                     {/* Poder DESDECIRSE. Sin esta opción, el primer toque en
                         un radio es irreversible sin recargar, y quien se
                         equivocó de fila se queda con un dato que no quería. */}
-                    <IonItem lines="none">
-                        <IonRadio value={null} justify="start" labelPlacement="end">
-                            <IonLabel className="ion-text-wrap">
+                    <Renglon lines="none">
+                        <OpcionRadio value={null}>
+                            <Rotulo className="ion-text-wrap">
                                 <h3>Todavía no lo sé</h3>
-                                <IonNote>
+                                <Nota>
                                     Se usa el supuesto de la cinta más común y la
                                     propuesta lo dice.
-                                </IonNote>
-                            </IonLabel>
-                        </IonRadio>
-                    </IonItem>
-                </IonRadioGroup>
+                                </Nota>
+                            </Rotulo>
+                        </OpcionRadio>
+                    </Renglon>
+                </GrupoRadio>
             )}
-        </IonList>
+        </Seccion>
     );
 };
 

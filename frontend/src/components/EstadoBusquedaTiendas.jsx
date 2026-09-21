@@ -39,14 +39,14 @@
  * por dentro es la MISMA búsqueda, y un botón que se comporta de dos
  * maneras según desde dónde se pulse es un botón distinto.
  */
-import {
-    IonButton, IonChip, IonIcon, IonItem, IonLabel, IonList, IonNote, IonProgressBar,
-} from '@ionic/react';
-import {
-    alertCircleOutline, bulbOutline, checkmarkCircleOutline, closeOutline, searchOutline,
-} from 'ionicons/icons';
+import { IonIcon } from '@ionic/react';
+import { bulbOutline, closeOutline } from 'ionicons/icons';
+import CallChip from './bits/CallChip';
+import ProgresoTrabajo from './bits/ProgresoTrabajo';
 
 import './EstadoBusquedaTiendas.css';
+import { Seccion, Renglon, Rotulo, Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 /** Una lista de frases del servidor, con la caja que Ionic ya resuelve.
  *
@@ -54,15 +54,15 @@ import './EstadoBusquedaTiendas.css';
  *  sangrado más el tono de `IonNote` ya separan una frase de la siguiente
  *  sin pintar nada. */
 const Frases = ({ lineas }) => (
-    <IonList lines="none" className="ebt__lista">
+    <Seccion lines="none" className="ebt__lista">
         {lineas.map((linea) => (
-            <IonItem key={linea} lines="none" className="ebt__frase">
-                <IonLabel className="ion-text-wrap">
-                    <IonNote>{linea}</IonNote>
-                </IonLabel>
-            </IonItem>
+            <Renglon key={linea} lines="none" className="ebt__frase">
+                <Rotulo className="ion-text-wrap">
+                    <Nota>{linea}</Nota>
+                </Rotulo>
+            </Renglon>
         ))}
-    </IonList>
+    </Seccion>
 );
 
 const EstadoBusquedaTiendas = ({
@@ -95,84 +95,53 @@ const EstadoBusquedaTiendas = ({
 
     return (
         <div className="ebt lq-enter" role="status" aria-live="polite">
-            {buscando && (
-                <>
-                    <div className="ebt__linea">
-                        <span className="ident-ic ebt__ic" aria-hidden="true">
-                            <IonIcon icon={searchOutline} />
-                        </span>
-                        <IonLabel className="ion-text-wrap">
-                            {/* El paso lo redacta el servidor con el nombre
-                                real de la tienda que está abriendo. */}
-                            <strong>{progreso.paso || 'Buscando'}</strong>
-                        </IonLabel>
-                        {/* El porcentaje sale de la cuenta REAL de páginas,
-                            no de un reloj: una barra que avanza sola miente
-                            en cuanto una página tarda. En mono porque cambia
-                            doce veces por búsqueda y sin ancho tabular baila
-                            de sitio a cada paso (§2.3). */}
-                        <span className="mono ebt__pct">{pct}%</span>
-                    </div>
-                    <IonProgressBar value={pct / 100} />
-                </>
-            )}
+            {/* Una sola "llamada" de principio a fin (bits/CallChip): en
+                curso con su cronómetro, y al acabar, la palomita (con lo que
+                se encontró y cuánto tardó) o el fallo. Cierra a mano una vez
+                terminada — reportado: "los elementos no se cierran una vez
+                sale, no lo puedo cerrar manualmente". */}
+            <div className="ebt__linea">
+                <CallChip
+                    icon="search"
+                    name="Búsqueda"
+                    status={error ? 'error' : diagnostico ? 'done' : 'running'}
+                    argument={error
+                        ? 'no terminó'
+                        : diagnostico
+                            ? (encontrados
+                                ? `${encontrados} ${sustantivo}${encontrados === 1 ? '' : 's'} nuev${oa}${encontrados === 1 ? '' : 's'}`
+                                : `${un} ${sustantivo} nuev${oa}`)
+                            : `${sustantivo}s`}
+                />
+                {!buscando && onCerrar && (
+                    <Boton variante="claro" tam="sm" icono={closeOutline} className="ebt__cerrar" onClick={onCerrar} aria-label="Cerrar" />
+                )}
+            </div>
 
-            {/* Un fallo es un ESTADO, así que va en chip tintado igual que
-                el resto (§13), no en texto rojo. */}
+            {/* Mientras busca: el paso lo redacta el servidor con el nombre
+                real de la tienda que está abriendo, y el porcentaje sale de
+                la cuenta REAL de páginas, no de un reloj. */}
+            {buscando && <ProgresoTrabajo paso={progreso.paso || 'Buscando'} progreso={pct} porOmision="Buscando" />}
+
             {error && (
-                <div className="ebt__linea">
-                    <span className="ident-ic ident-ic--danger ebt__ic" aria-hidden="true">
-                        <IonIcon icon={alertCircleOutline} />
-                    </span>
-                    <IonLabel className="ion-text-wrap">{error}</IonLabel>
-                    {onCerrar && (
-                        <IonButton fill="clear" size="small" className="ebt__cerrar" onClick={onCerrar} aria-label="Cerrar">
-                            <IonIcon slot="icon-only" icon={closeOutline} />
-                        </IonButton>
-                    )}
-                </div>
+                <p className="ebt__detalle">{error}</p>
             )}
 
             {diagnostico && (
                 <>
-                    <div className="ebt__linea">
-                        <span
-                            className={`ident-ic ebt__ic ${encontrados ? 'ident-ic--success' : 'ident-ic--warning'}`}
-                            aria-hidden="true"
-                        >
-                            <IonIcon icon={encontrados ? checkmarkCircleOutline : alertCircleOutline} />
-                        </span>
-                        <IonLabel className="ion-text-wrap">
-                            <IonChip
-                                outline
-                                className={`chip-tint ${encontrados ? 'chip-tint--success' : 'chip-tint--warning'}`}
-                            >
-                                <IonLabel>
-                                    {encontrados
-                                        ? `${encontrados} ${sustantivo}${encontrados === 1 ? '' : 's'} nuev${oa}${encontrados === 1 ? '' : 's'}`
-                                        : `${un} ${sustantivo} nuev${oa}`}
-                                </IonLabel>
-                            </IonChip>
-                            <IonNote>
-                                de {revisadas} página{revisadas === 1 ? '' : 's'}
-                                {' '}revisada{revisadas === 1 ? '' : 's'}
-                                {/* Búsqueda por categoría: una consulta por
-                                    clic. Decir cuál fue y si quedan más es lo
-                                    que evita que "terminó" se lea como "no
-                                    encontró nada más". */}
-                                {typeof diagnostico.quedan === 'number' && (
-                                    diagnostico.quedan > 0
-                                        ? ` · consulta ${diagnostico.consulta} de ${diagnostico.consultas}; toca Buscar para seguir`
-                                        : ` · las ${diagnostico.consultas} consultas hechas; el próximo Buscar empieza otra vuelta`
-                                )}
-                            </IonNote>
-                        </IonLabel>
-                        {onCerrar && (
-                            <IonButton fill="clear" size="small" className="ebt__cerrar" onClick={onCerrar} aria-label="Cerrar">
-                                <IonIcon slot="icon-only" icon={closeOutline} />
-                            </IonButton>
+                    <p className="ebt__detalle">
+                        De {revisadas} página{revisadas === 1 ? '' : 's'}
+                        {' '}revisada{revisadas === 1 ? '' : 's'}
+                        {/* Búsqueda por categoría: una consulta por clic.
+                            Decir cuál fue y si quedan más es lo que evita
+                            que "terminó" se lea como "no encontró nada más". */}
+                        {typeof diagnostico.quedan === 'number' && (
+                            diagnostico.quedan > 0
+                                ? `, consulta ${diagnostico.consulta} de ${diagnostico.consultas}; toca Buscar para seguir`
+                                : `, las ${diagnostico.consultas} consultas hechas; el próximo Buscar empieza otra vuelta`
                         )}
-                    </div>
+                        .
+                    </p>
 
                     {/* Qué pasó con lo que se miró. Va SIEMPRE, aunque haya
                         hallazgos: saber que tres de ocho eran listados dice
@@ -190,9 +159,9 @@ const EstadoBusquedaTiendas = ({
                                 <span className="ident-ic ident-ic--secondary ebt__ic" aria-hidden="true">
                                     <IonIcon icon={bulbOutline} />
                                 </span>
-                                <IonLabel className="ion-text-wrap">
+                                <Rotulo className="ion-text-wrap">
                                     <strong>Cómo mejorar la búsqueda</strong>
-                                </IonLabel>
+                                </Rotulo>
                             </div>
                             <Frases lineas={diagnostico.consejos} />
                         </div>

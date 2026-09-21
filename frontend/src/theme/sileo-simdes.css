@@ -7,8 +7,8 @@
  *     paletas sin tocar nada (§2);
  *   · movimiento solo escala + desenfoque + opacidad, CERO translate (§1.4,
  *     §11); con reducir movimiento, sin animación;
- *   · iOS: material translúcido por alfa (§1.8) y sin elevación marcada;
- *     Material: superficie sólida con elevación.
+ *   · la misma loseta del kit en todas las pieles: superficie mate
+ *     `--surface-raised`, filo claro, radio 14 (AvisosTrabajo.jsx).
  */
 
 /* SIN tocar `--sileo-width`/`--sileo-height`: Sileo dibuja la píldora en un
@@ -16,7 +16,10 @@
  * otra medida el icono y el título quedaban fuera de la píldora (reportado
  * con captura: 384 px de caja contra 350 de dibujo, 17 px de desfase). */
 [data-sileo-viewport] {
-    --simdes-aviso-fondo: var(--surface-solid, #fbfbf8);
+    /* La superficie mate de las losetas del kit (bits/), la misma en todas
+       las pieles: el aviso se lee como parte de la app, no pegado encima. */
+    --simdes-aviso-fondo: var(--surface-raised, #fbfcf9);
+    --simdes-aviso-sombra-drop: 0 6px 18px rgba(18, 26, 28, 0.12);
     font-family: var(--ion-font-family);
 }
 /* Con `:root` delante: Sileo inyecta su CSS en tiempo de ejecución, DESPUÉS de
@@ -39,9 +42,11 @@
 [data-sileo-viewport] [data-sileo-pill],
 [data-sileo-viewport] [data-sileo-body] {
     fill: var(--simdes-aviso-fondo);
-}
-[data-sileo-viewport] [data-sileo-canvas] {
-    filter: drop-shadow(0 0 0.5px var(--border-strong, rgba(0, 0, 0, 0.18)));
+    /* El filo claro de las losetas del kit, dibujado en el propio SVG (antes
+       un halo de `drop-shadow` que en claro se veía sucio). */
+    stroke: var(--border-light);
+    stroke-width: 1px;
+    paint-order: stroke;
 }
 
 /* ── Fuera el filtro *gooey* de fábrica ──────────────────────────────────
@@ -122,7 +127,7 @@
     min-height: 0;
     margin: -0.5rem -0.375rem -0.5rem 0;
     padding: 0;
-    border-radius: var(--radius-sm, 8px);
+    border-radius: 8px;
     background: transparent;
     color: var(--text-muted);
     cursor: pointer;
@@ -150,7 +155,7 @@
     font-weight: 600;
     height: auto;
     min-height: 2.75rem;
-    border-radius: var(--radius-sm, 8px);
+    border-radius: 10px;
 }
 [data-sileo-viewport] [data-sileo-button]:focus-visible {
     outline: 2px solid var(--border-strong);
@@ -176,21 +181,6 @@
 [data-sileo-viewport][data-position^="top"] [data-sileo-toast] { transform-origin: top center; }
 [data-sileo-viewport][data-position^="bottom"] [data-sileo-toast] { transform-origin: bottom center; }
 
-/* ── iOS: material del sistema por ALFA, sin liquid glass ────────────────── */
-html.ios [data-sileo-viewport] {
-    --simdes-aviso-fondo: var(--surface-glass);
-    /* En iOS los avisos del sistema son cápsulas: la tachita y el botón
-       vuelven al radio redondo (§14). El de la PÍLDORA no se toca desde aquí
-       —lo dibuja un SVG— sino con `roundness` en AvisosTrabajo.jsx. */
-    --simdes-aviso-sombra-drop: 0 2px 8px rgba(18, 26, 28, 0.10);
-}
-
-/* ── Material 3: superficie sólida con elevación, radio de la escala MD ─── */
-html.md [data-sileo-viewport] {
-    --simdes-aviso-fondo: var(--surface-solid);
-    --simdes-aviso-sombra-drop: 0 6px 16px rgba(18, 26, 28, 0.16);
-}
-
 /* Oscuro: la sombra se lee como halo; se atenúa. */
 .ion-palette-dark [data-sileo-viewport] {
     --simdes-aviso-sombra-drop: 0 4px 14px rgba(0, 0, 0, 0.35);
@@ -202,10 +192,4 @@ body.ax-reduce-motion [data-sileo-viewport] *::before,
 body.ax-reduce-motion [data-sileo-viewport] *::after {
     animation-duration: 0s !important;
     transition-duration: 0s !important;
-}
-
-/* iOS: cápsula también en los botones del aviso, como el resto de su piel. */
-html.ios [data-sileo-viewport] .aviso-cerrar[data-sileo-button],
-html.ios [data-sileo-viewport] [data-sileo-button]:not(.aviso-cerrar) {
-    border-radius: var(--radius-pill, 999px);
 }

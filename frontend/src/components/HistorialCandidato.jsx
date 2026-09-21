@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { IonNote, IonSpinner } from '@ionic/react';
+import { IonNote } from '@ionic/react';
 import { historialCandidato } from '../utils/catalogoAdmin';
 import { avisoError } from '../utils/avisos';
 import Paginador from './Paginador';
 import './EnlacesProducto.css';
+import LatticeLoader from './bits/LatticeLoader';
 
 // Palabras llanas para cada `tipo` de CandidatoEvento (backend/app/catalogo/
 // models.py) — nadie tiene que saber qué significa 'specs_actualizadas'.
@@ -50,7 +51,7 @@ const HistorialCandidato = ({ candidatoId }) => {
             </div>
 
             {eventos === null ? (
-                <IonSpinner name="dots" aria-label="Cargando historial" />
+                <LatticeLoader soloGlifo cellSize={4} label="Cargando historial" />
             ) : eventos.length === 0 ? (
                 <IonNote className="enlaces__vacio">
                     Sin eventos todavía. La verificación semanal y cualquier edición quedarán aquí.

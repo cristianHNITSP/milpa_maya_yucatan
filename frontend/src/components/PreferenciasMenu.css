@@ -184,8 +184,8 @@ ion-menu ion-item:active::part(native) {
 }
 
 /* El chip de rol vive en la tercera fila: se le quita el alto por defecto de
-   IonChip (32px, pensado para chips sueltos) para que no infle la fila. */
-.prefs-cuenta ion-chip {
+   pastilla (pensada para chips sueltos) para que no infle la fila. */
+.prefs-cuenta .pastilla {
     height: auto;
     min-height: 0;
     margin: 0.25rem 0 0;
@@ -211,12 +211,6 @@ ion-menu ion-item:active::part(native) {
     text-align: center;
     font-size: 0.72rem;
     color: var(--text-subtle);
-}
-
-/* El IonRange con `ticks` y la escala de texto grande se apretaban contra el
-   badge de porcentaje; le damos aire propio. */
-.prefs-content ion-range {
-    padding-inline-end: 0.5rem;
 }
 
 /* ── Cabecera de Accesibilidad ───────────────────────────────────────────────

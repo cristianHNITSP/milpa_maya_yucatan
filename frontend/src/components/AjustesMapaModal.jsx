@@ -1,25 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
-import {
-    IonModal,
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonButtons,
-    IonButton,
-    IonContent,
-    IonList,
-    IonListHeader,
-    IonItem,
-    IonIcon,
-    IonLabel,
-    IonNote,
-    IonToggle,
-    IonRange,
-    IonAccordion,
-    IonAccordionGroup,
-    IonSegment,
-    IonSegmentButton,
-} from '@ionic/react';
+import { useState, useEffect } from 'react';
+import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent, IonIcon } from '@ionic/react';
+import SquishSwitch from './bits/SquishSwitch';
 import { leafOutline, layersOutline, optionsOutline, checkmarkOutline, rainyOutline } from 'ionicons/icons';
 import { ESTILOS_DOSEL } from '../utils/doselEstilo';
 import {
@@ -32,6 +13,10 @@ import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva, onCambi
 import { MODOS_LLUVIA, obtenerLluviaModo, establecerLluviaModo, onCambioLluviaModo } from '../utils/lluviaModo';
 import { doselEstaCaido, onCapaCaida } from '../utils/avisoCapaCaida';
 import './PreferenciasMenu.css';
+import WakeSlider from './bits/WakeSlider';
+import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 // Etiquetas del selector de modo — ver utils/lluviaModo.js para qué
 // significa cada uno. Aparte porque el mismo texto no cabía en el ancho de
@@ -86,118 +71,6 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
     const [doselCaido, setDoselCaido] = useState(doselEstaCaido);
     useEffect(() => onCapaCaida(() => setDoselCaido(doselEstaCaido())), []);
 
-    // Los dos acordeones de abajo (capa de datos, lluvia) van CONTROLADOS
-    // por su interruptor, no por sí mismos — ver el porqué largo junto a
-    // cada uno. `ion-accordion` de fábrica alterna con tocar CUALQUIER
-    // parte de su `slot="header"` (`onClick: () => this.toggleExpanded()`
-    // en accordion.js, en un div DENTRO de su propio shadow root que
-    // envuelve el slot entero), y eso pasa aunque el interruptor esté
-    // apagado. Reportado tal cual, dos veces: "aunque la capa no esté
-    // activa [se puede] extender el acordeón... no está correctamente
-    // validado".
-    //
-    // ── Los DOS intentos que no sirvieron (comprobados con Playwright,
-    // no a ojo — cada uno se dio por bueno una vez y se reportó roto
-    // después) ──────────────────────────────────────────────────────────
-    //
-    //   1. `stopPropagation` en el `onClick` de React del header: no
-    //      sirve porque el div de Ionic que alterna el acordeón vive
-    //      DENTRO de su shadow root, un ANCESTRO real del `slot="header"`
-    //      — React delega sus eventos sintéticos desde la raíz de la app,
-    //      mucho más arriba en el árbol real, así que para cuando React
-    //      llega a despachar nuestro `onClick`, el div de Ionic (que
-    //      escucha el clic NATIVO, en fase de burbuja, mucho antes) ya
-    //      alternó el acordeón.
-    //   2. Revertir `value` a mano en el `ionChange` del grupo (que SÍ se
-    //      dispara, confirmado con logs): entra en carrera con la propia
-    //      animación de Ionic (transición CSS de 300ms en
-    //      `accordion.md.css`) — pedir el colapso mientras la apertura
-    //      sigue en curso deja al acordeón atascado a medio camino
-    //      (`accordion-expanding` para siempre, o resolviendo igual a
-    //      `accordion-expanded`, según cuánto se esperara antes de
-    //      revertir). Ponerle un retraso fijo (350ms) para dejar que la
-    //      apertura TERMINE antes de pedir el colapso tampoco alcanzó:
-    //      Ionic seguía sin completar esa segunda transición
-    //      (`accordion-collapsing` atascado, comprobado hasta 4s
-    //      después) — probablemente porque `collapseAccordion()` calcula
-    //      el alto de partida a partir de un `contentEl.offsetHeight` que
-    //      la transición anterior, interrumpida, había dejado en un
-    //      estado intermedio.
-    //
-    // ── La que sí funciona ───────────────────────────────────────────────
-    //
-    // En vez de reaccionar DESPUÉS de que el clic ya disparó algo, se
-    // corta el clic ANTES de que le llegue al div de Ionic — con un
-    // listener NATIVO (no de React) en fase de CAPTURA, puesto en el
-    // propio `<ion-accordion>` (el host, un ANCESTRO del div de Ionic en
-    // el árbol compuesto). La fase de captura visita a los ancestros de
-    // afuera hacia adentro ANTES de que el evento llegue a su objetivo —
-    // así que un listener de captura en `ion-accordion` corre ANTES de
-    // que el evento entre siquiera a su shadow root, mucho antes del div
-    // que alterna el acordeón (que escucha en burbuja, la fase que viene
-    // después). `stopPropagation()` ahí corta el evento en seco: el div
-    // de Ionic nunca llega a verlo, así que `toggleExpanded()` nunca
-    // corre, y sin eso no hay ninguna animación que revertir ni con la
-    // que pelear.
-    //
-    // OJO: el interruptor está DENTRO del mismo header que se bloquea, así
-    // que `stopPropagation()` en fase de captura también le corta el paso
-    // A ÉL si no se distingue — comprobado: la primera versión de esto
-    // bloqueaba el header entero sin mirar el objetivo, y el interruptor
-    // se quedaba sin ninguna forma de prenderse. Por eso cada listener
-    // primero revisa con `composedPath()` si el clic cayó dentro del
-    // propio `ion-toggle` (ver `cayoEnElInterruptor`) y, si es así, lo
-    // deja pasar igual — solo se corta cuando el clic fue a CUALQUIER
-    // OTRA parte del header.
-    //
-    // Un `useRef` + `useEffect` normal (la primera versión de esto) se
-    // quedó pegado en el elemento SIEMPRE null: `IonModal` sin
-    // `keepContentsMounted` no monta su contenido en el DOM mientras está
-    // cerrado, así que el efecto —que solo corre al montar el componente
-    // o cuando cambia `rasterCapa.activo`— agarraba la ref ANTES de que
-    // el acordeón existiera de verdad, y nunca volvía a correr cuando por
-    // fin se abría el modal. Comprobado con Playwright: el listener nunca
-    // llegó a agregarse.
-    //
-    // Una ref de CALLBACK sí sirve, porque React la llama exactamente
-    // cuando el nodo aparece/desaparece del DOM —sin importar CUÁNDO
-    // pasa eso—, no solo al montar el componente. El "valor más
-    // reciente" de `activo` se guarda aparte (`rasterActivoRef`/
-    // `lluviaActivoRef`) porque el propio callback de la ref solo corre
-    // una vez por aparición del nodo, no en cada render — sin esto, el
-    // listener se quedaría leyendo para siempre el valor de `activo` del
-    // instante en que el acordeón se montó.
-    const rasterActivoRef = useRef(rasterCapa.activo);
-    useEffect(() => { rasterActivoRef.current = rasterCapa.activo; }, [rasterCapa.activo]);
-    const lluviaActivoRef = useRef(lluviaActiva);
-    useEffect(() => { lluviaActivoRef.current = lluviaActiva; }, [lluviaActiva]);
-
-    // El interruptor está DENTRO del mismo header que se bloquea, así que
-    // hace falta distinguir "el clic cayó en el interruptor" (dejarlo
-    // pasar, es la única forma de prender la capa) de "el clic cayó en
-    // cualquier otra parte del header" (bloquearlo). La primera versión de
-    // esto bloqueaba TODO el header sin distinguir, y el interruptor se
-    // quedaba sin forma de prenderse — comprobado con Playwright:
-    // `toggle.click()` ya no cambiaba nada. `composedPath()` trae la ruta
-    // completa del evento, atravesando shadow roots, así que encuentra el
-    // `ion-toggle` aunque el clic haya caído en un nodo de SU PROPIO
-    // interior (el riel, la bolita).
-    const cayoEnElInterruptor = (ev) =>
-        (ev.composedPath?.() ?? [ev.target]).some((n) => n?.tagName === 'ION-TOGGLE');
-
-    const asignarAccordionRaster = (el) => {
-        if (!el) return;
-        el.addEventListener('click', (ev) => {
-            if (!rasterActivoRef.current && !cayoEnElInterruptor(ev)) ev.stopPropagation();
-        }, true);
-    };
-    const asignarAccordionLluvia = (el) => {
-        if (!el) return;
-        el.addEventListener('click', (ev) => {
-            if (!lluviaActivoRef.current && !cayoEnElInterruptor(ev)) ev.stopPropagation();
-        }, true);
-    };
-
     return (
         <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
             <IonHeader>
@@ -207,111 +80,88 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                         {/* "Listo" y no un botón atrás: esto ya no es una
                             pantalla de navegación, es una hoja que se cierra.
                             Es además la misma palabra que cierra Preferencias. */}
-                        <IonButton onClick={onDidDismiss}>Listo</IonButton>
+                        <Boton variante="claro" onClick={onDidDismiss}>Listo</Boton>
                     </IonButtons>
                 </IonToolbar>
             </IonHeader>
 
             <IonContent className="prefs-content">
                 {/* ── Vegetación (mapa) ───────────────────────────────── */}
-                <IonList inset>
-                    <IonListHeader>
-                        <IonLabel>
+                <Seccion>
+                    <SeccionTitulo>
+                        <Rotulo>
                             Vegetación en el mapa
                             {doselCaido && (
-                                <IonNote className="prefs-hint" color="danger">
+                                <Nota className="prefs-hint" color="danger">
                                     No disponible ahora mismo — el servidor no tiene este dato.
-                                </IonNote>
+                                </Nota>
                             )}
-                        </IonLabel>
-                    </IonListHeader>
+                        </Rotulo>
+                    </SeccionTitulo>
 
                     {/* Una sola presentación —árboles 3D— así que esto ya no
                         es un selector: es la fila que dice qué hay y si el
                         servidor lo tiene. Ver ESTILOS_DOSEL. */}
                     {ESTILOS_DOSEL.map((e) => (
-                        <IonItem key={e.valor} lines="none" detail={false} disabled={doselCaido}>
+                        <Renglon key={e.valor} lines="none" detail={false} disabled={doselCaido}>
                             <IonIcon slot="start" icon={leafOutline} color={doselCaido ? 'medium' : 'primary'} aria-hidden="true" />
-                            <IonLabel>
+                            <Rotulo>
                                 {e.label}
-                                <IonNote className="prefs-hint">{e.detalle}</IonNote>
-                            </IonLabel>
+                                <Nota className="prefs-hint">{e.detalle}</Nota>
+                            </Rotulo>
                             {!doselCaido && (
                                 <IonIcon slot="end" icon={checkmarkOutline} color="primary" aria-hidden="true" />
                             )}
-                        </IonItem>
+                        </Renglon>
                     ))}
-                </IonList>
+                </Seccion>
 
                 {/* ── Capas de datos GIS (mapa) ───────────────────────── */}
-                <IonList inset>
-                    <IonListHeader>
-                        <IonLabel>Capas de datos</IonLabel>
-                    </IonListHeader>
+                <Seccion>
+                    <SeccionTitulo>
+                        <Rotulo>Capas de datos</Rotulo>
+                    </SeccionTitulo>
 
-                    {/* IonAccordion y no un `&&` que monta y desmonta: el
-                        control de opacidad aparecía y desaparecía de golpe,
-                        dando un salto en la lista. El acordeón lo despliega con
-                        la animación de la plataforma, que es lo que se espera
-                        cuando un ajuste revela sus opciones.
-
-                        Va CONTROLADO por `rasterCapa.activo`: quien manda es
-                        el interruptor, no el acordeón — ver el porqué largo
-                        (con los dos intentos que no sirvieron) junto a
-                        `useBloqueoAcordeon`, arriba del todo. */}
-                    <IonAccordionGroup value={rasterCapa.activo ? 'opacidad' : undefined}>
-                        <IonAccordion ref={asignarAccordionRaster} value="opacidad">
-                            <IonItem
-                                slot="header"
-                                lines={rasterCapa.activo ? 'full' : 'none'}
-                            >
-                                <IonIcon slot="start" icon={layersOutline} color="medium" aria-hidden="true" />
-                                <IonToggle
-                                    checked={rasterCapa.activo}
-                                    onIonChange={(e) => establecerRasterActivo(e.detail.checked)}
-                                >
-                                    <IonLabel>
-                                        Mostrar capa de datos
-                                        <IonNote className="prefs-hint">
-                                            Pinta datos de clima y suelo sobre el mapa.
-                                        </IonNote>
-                                    </IonLabel>
-                                </IonToggle>
-                            </IonItem>
-
-                            {/* Solo activo/opacidad aquí — QUÉ variable ver ya
-                                se elige desde el propio mapa (botón "Capas de
-                                datos" de la columna de controles). Tenerlo
-                                también aquí era el mismo control por partida
-                                doble. */}
-                            <div slot="content">
-                                <IonItem lines="none">
+                    {/* La opacidad se DESPLIEGA al encender la capa (y se
+                        pliega al apagarla): la manda el interruptor, no un
+                        acordeón. Antes era un IonAccordion con un oyente de
+                        captura para que el encabezado no lo abriera con la
+                        capa apagada — y ese oyente, que buscaba un
+                        `ion-toggle`, acabó cortando también el clic del
+                        interruptor nuevo: la capa no se podía encender desde
+                        aquí. Un panel controlado no tiene nada que bloquear. */}
+                    <Renglon lines={rasterCapa.activo ? 'full' : 'none'}>
+                        <IonIcon slot="start" icon={layersOutline} color="medium" aria-hidden="true" />
+                        <SquishSwitch
+                            checked={rasterCapa.activo}
+                            onIonChange={(e) => establecerRasterActivo(e.detail.checked)}
+                        >
+                            <Rotulo>
+                                Mostrar capa de datos
+                                <Nota className="prefs-hint">
+                                    Pinta datos de clima y suelo sobre el mapa.
+                                </Nota>
+                            </Rotulo>
+                        </SquishSwitch>
+                    </Renglon>
+                    <div className="desplegable" data-abierto={rasterCapa.activo ? '' : undefined} inert={!rasterCapa.activo}>
+                        <div className="desplegable__dentro">
+                                <Renglon lines="none">
                                     <IonIcon slot="start" icon={optionsOutline} color="medium" aria-hidden="true" />
-                                    <IonRange
+                                    <WakeSlider
                                         aria-label="Opacidad de la capa de datos"
                                         min={10}
                                         max={80}
                                         step={5}
-                                        snaps
-                                        /* Sin `pin`: su burbuja es un círculo de
-                                           tamaño fijo en Material y el
-                                           porcentaje se le sale. El valor va en
-                                           la etiqueta de la derecha, siempre
-                                           visible. Ver el comentario largo en
-                                           PreferenciasMenu.jsx. */
                                         value={Math.round(rasterCapa.opacidad * 100)}
                                         onIonInput={(e) => establecerRasterOpacidad(e.detail.value / 100)}
-                                    >
-                                        <IonLabel slot="start" style={{ fontSize: '0.75rem' }}>Opacidad</IonLabel>
-                                        <IonLabel slot="end" className="prefs-escala-valor">
-                                            {Math.round(rasterCapa.opacidad * 100)}%
-                                        </IonLabel>
-                                    </IonRange>
-                                </IonItem>
-                            </div>
-                        </IonAccordion>
-                    </IonAccordionGroup>
-                </IonList>
+                                        izquierda={<span style={{ fontSize: '0.75rem' }}>Opacidad</span>}
+                                        formatValue={(v) => `${v}%`}
+                                    />
+                                </Renglon>
+                        </div>
+                    </div>
+                </Seccion>
 
                 {/* ── Lluvia animada (mapa) ───────────────────────────── */}
                 {/* Descartada — LLUVIA_HABILITADA en utils/lluviaEstilo.js.
@@ -320,58 +170,45 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                     interruptor que enciende algo a medio pulir, la sección
                     entera desaparece: inaccesible desde la UI, no solo
                     apagada por defecto. */}
-                {LLUVIA_HABILITADA && <IonList inset>
-                    <IonListHeader>
-                        <IonLabel>Lluvia animada</IonLabel>
-                    </IonListHeader>
-                    {/* Mismo criterio que la capa de datos de arriba: el
-                        acordeón lo controla el propio interruptor (ver
-                        `useBloqueoAcordeon`, arriba del todo). */}
-                    <IonAccordionGroup value={lluviaActiva ? 'modo' : undefined}>
-                        <IonAccordion ref={asignarAccordionLluvia} value="modo">
-                            <IonItem
-                                slot="header"
-                                lines={lluviaActiva ? 'full' : 'none'}
-                            >
-                                <IonIcon slot="start" icon={rainyOutline} color="medium" aria-hidden="true" />
-                                <IonToggle
-                                    checked={lluviaActiva}
-                                    onIonChange={(e) => establecerLluviaActiva(e.detail.checked)}
-                                >
-                                    <IonLabel>
-                                        Mostrar lluvia
-                                        <IonNote className="prefs-hint">
-                                            Adorno sobre el mapa y las miniaturas de Mis Parcelas, según la
-                                            precipitación de cada zona.
-                                        </IonNote>
-                                    </IonLabel>
-                                </IonToggle>
-                            </IonItem>
-
-                            {/* Dos sistemas conviven a propósito —ondas
-                                sobre el terreno real y partículas en
-                                pantalla, cada uno resolviendo algo distinto
-                                (ver utils/lluviaModo.js)— pero mientras se
-                                decide cuál se queda, este selector deja
-                                comparar los dos en vivo sin tocar código. */}
-                            <div slot="content">
-                                <IonItem lines="none">
-                                    <IonSegment
+                {LLUVIA_HABILITADA && <Seccion>
+                    <SeccionTitulo>
+                        <Rotulo>Lluvia animada</Rotulo>
+                    </SeccionTitulo>
+                    {/* Mismo criterio que la capa de datos de arriba. */}
+                    <Renglon lines={lluviaActiva ? 'full' : 'none'}>
+                        <IonIcon slot="start" icon={rainyOutline} color="medium" aria-hidden="true" />
+                        <SquishSwitch
+                            checked={lluviaActiva}
+                            onIonChange={(e) => establecerLluviaActiva(e.detail.checked)}
+                        >
+                            <Rotulo>
+                                Mostrar lluvia
+                                <Nota className="prefs-hint">
+                                    Adorno sobre el mapa y las miniaturas de Mis Parcelas, según la
+                                    precipitación de cada zona.
+                                </Nota>
+                            </Rotulo>
+                        </SquishSwitch>
+                    </Renglon>
+                    <div className="desplegable" data-abierto={lluviaActiva ? '' : undefined} inert={!lluviaActiva}>
+                        <div className="desplegable__dentro">
+                                <Renglon lines="none">
+                                    {/* Casillas, no un control segmentado: es una opción, no
+                                        una sección (reportado: "usa checks en vez de abusar de
+                                        esa navegación"). */}
+                                    <GrupoRadio
+                                        aria-label="Cómo se ve la lluvia"
                                         value={lluviaModo}
                                         onIonChange={(e) => establecerLluviaModo(e.detail.value)}
-                                        aria-label="Cómo se ve la lluvia"
                                     >
                                         {MODOS_LLUVIA.map((m) => (
-                                            <IonSegmentButton key={m} value={m}>
-                                                <IonLabel>{ETIQUETAS_MODO_LLUVIA[m]}</IonLabel>
-                                            </IonSegmentButton>
+                                            <OpcionRadio key={m} value={m}>{ETIQUETAS_MODO_LLUVIA[m]}</OpcionRadio>
                                         ))}
-                                    </IonSegment>
-                                </IonItem>
-                            </div>
-                        </IonAccordion>
-                    </IonAccordionGroup>
-                </IonList>}
+                                    </GrupoRadio>
+                                </Renglon>
+                        </div>
+                    </div>
+                </Seccion>}
             </IonContent>
         </IonModal>
     );

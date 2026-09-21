@@ -4,7 +4,6 @@ import { Toaster } from 'sileo';
 import '../../theme/sileo-simdes.css';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { onCambioMapaPrincipal } from '../../utils/mapaAbierto';
-import { esModoIOS } from '../../utils/platform';
 
 /**
  * TODOS los avisos de la app (Sileo): los de resultado de `utils/avisos.js`
@@ -51,30 +50,19 @@ export default function AvisosTrabajo() {
     const [enMapa, setEnMapa] = useState(false);
     useEffect(() => onCambioMapaPrincipal(setEnMapa), []);
 
-    // ── Las esquinas, las de la app ─────────────────────────────────────
-    //
-    // Reportado: "siento que los toasts no concuerdan con la app; en Android y
-    // escritorio sus puntas deben ser más puntiagudas".
-    //
-    // Y es literal: Sileo dibuja la píldora con 16 px de radio sobre 40 px de
-    // alto, o sea casi una cápsula. La escala de la app es
-    // `--radius-sm: 8px` / `--radius-md: 12px` / `--radius-lg: 16px`
-    // (theme/variables.css), y en la piel Material las tarjetas y los
-    // controles del mapa viven en 8. Un aviso con el doble de radio que todo
-    // lo que tiene al lado se lee como pegado de otra aplicación.
-    //
-    // iOS se queda en 16: ahí los avisos del sistema SON cápsulas, y §14 dice
-    // que cada piel siga a la suya. Se mira la PIEL (`esModoIOS`), que es el
-    // mismo gancho que usa el CSS (`html.ios`/`html.md`), así que un
-    // escritorio con piel Material entra por la rama de 8 — que es justo lo
-    // que se pidió.
-    const roundness = esModoIOS() ? 16 : 8;
+    // ── Las esquinas, las del kit ───────────────────────────────────────
+    // Radio 14, el de las losetas, el HUD del mapa y los modales (bits/,
+    // theme/overlays-bits.css), igual en todas las pieles. Antes eran 8 en
+    // Material y 16 en iOS: con el resto de la app ya unificado, un aviso
+    // con otro radio se leía como pegado de otra aplicación.
+    const roundness = 14;
 
     const posicion = enMapa ? 'bottom-center' : 'top-center';
-    // Abajo en escritorio no hay barra de pestañas que librar; en móvil sí.
     // Arriba, la cabecera de la app más el área segura del notch.
+    // Abajo, por encima del Dock del teléfono: `--hueco-dock` ya cuenta su
+    // alto y el área segura (theme/desktop-nav.css); en escritorio vale 0.
     const offset = enMapa
-        ? { bottom: isDesktop ? 24 : 'calc(var(--ion-safe-area-bottom, 0px) + 72px)' }
+        ? { bottom: isDesktop ? 24 : 'calc(var(--hueco-dock, 0px) + 12px)' }
         : { top: isDesktop ? 24 : 'calc(var(--ion-safe-area-top, 0px) + 8px)' };
     return createPortal(
         <Toaster position={posicion} offset={offset} options={{ roundness }} />,

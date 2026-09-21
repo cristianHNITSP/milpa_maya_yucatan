@@ -1,0 +1,25 @@
+/* Counter (adaptado de React Bits). Ver Counter.jsx. */
+.contador {
+    position: relative;
+    display: inline-flex;
+    overflow: hidden;
+    height: 1em;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    vertical-align: -0.1em;
+}
+
+.contador__cifra {
+    position: relative;
+    display: inline-block;
+    width: 1ch;
+    height: 1em;
+}
+
+.contador__num {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}

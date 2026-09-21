@@ -1,21 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { presentarAviso, avisoOk, AVISO_DESCARTABLE } from '../utils/avisos';
-import {
-    IonModal,
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonButtons,
-    IonButton,
-    IonIcon,
-    IonContent,
-    IonList,
-    IonListHeader,
-    IonItem,
-    IonLabel,
-    IonNote,
-    IonProgressBar,
-} from '@ionic/react';
+import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent } from '@ionic/react';
 import {
     close,
     cloudDownloadOutline,
@@ -49,6 +34,9 @@ import {
 import { pesoCachePersistente } from '../utils/arbolesCachePersistente';
 import { descargarCapasOffline, estanDescargadasCapas, tamanoCapasOffline, eliminarCapasOffline } from '../utils/rasterOffline';
 import { URL_ESTATAL_POR_CAPA } from '../utils/relieveConfig';
+import StatusMark from './bits/StatusMark';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 // Tamaño remoto REAL (no un número fijo escrito a mano, que se desactualiza
 // en cuanto alguien regenera el archivo — como pasó hace poco con el cambio
@@ -234,37 +222,35 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                 <IonToolbar>
                     <IonTitle>Descargas sin conexión</IonTitle>
                     <IonButtons slot="end">
-                        <IonButton onClick={onDidDismiss}>
-                            <IonIcon slot="icon-only" icon={close} />
-                        </IonButton>
+                        <Boton variante="claro" icono={close} onClick={onDidDismiss} />
                     </IonButtons>
                 </IonToolbar>
             </IonHeader>
 
             <IonContent>
                 {espacio && (
-                    <IonList inset>
-                        <IonItem lines="none">
-                            <IonLabel className="ion-text-wrap">
+                    <Seccion>
+                        <Renglon lines="none">
+                            <Rotulo className="ion-text-wrap">
                                 Espacio para descargas: <span className="mono">{formatoGB(espacio.disponible)}</span>
-                                <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                                <Nota className="ion-text-wrap" style={{ display: 'block' }}>
                                     {`Usado ${formatoGB(espacio.usado)} de ${formatoGB(espacio.cuota)}.`}
                                     {espacio.precargado > 0
                                         && ` El mapa guarda ${formatoMB(espacio.precargado)} de zonas que ya visitaste; se liberan solos si una descarga no cabe o si pasan tres semanas sin usarse.`}
-                                </IonNote>
-                            </IonLabel>
-                        </IonItem>
-                    </IonList>
+                                </Nota>
+                            </Rotulo>
+                        </Renglon>
+                    </Seccion>
                 )}
                 {/* ── El estado COMPLETO, capa por capa ───────────────────
                     El archivo estatal entero, tal cual el mapa ya lo
                     streamea. Se avisa el tamaño real (HEAD, no un número
                     fijo) antes de que el usuario confirme, porque edificios
                     ronda 150 MB. */}
-                <IonList inset>
-                    <IonListHeader>
-                        <IonLabel>El estado completo</IonLabel>
-                    </IonListHeader>
+                <Seccion>
+                    <SeccionTitulo>
+                        <Rotulo>El estado completo</Rotulo>
+                    </SeccionTitulo>
                     {[
                         { capa: 'dosel', icono: leafOutline, titulo: 'Vegetación (dosel y uso de suelo) — todo el estado' },
                         { capa: 'ciudad3d', icono: businessOutline, titulo: 'Ciudad 3D — edificios, calles y agua' },
@@ -281,14 +267,20 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                         const fraccionPausada = pausada && info.pendiente.total
                             ? info.pendiente.bytesRecibidos / info.pendiente.total : 0;
                         return (
-                            <IonItem key={capa} lines={i === arr.length - 1 ? 'none' : undefined}>
+                            <Renglon key={capa} lines={i === arr.length - 1 ? 'none' : undefined}>
                                 <IonIcon slot="start" icon={icono} color={pausada ? 'warning' : 'medium'} aria-hidden="true" />
-                                <IonLabel className="ion-text-wrap">
+                                <Rotulo className="ion-text-wrap">
                                     {titulo}
                                     {descargando ? (
-                                        <IonProgressBar value={info.progreso} className="ion-margin-top" />
+                                        <StatusMark
+                                            className="descarga-progreso"
+                                            status="running"
+                                            progress={info.progreso}
+                                            label={`Descargando, ${Math.round((info.progreso ?? 0) * 100)} %`}
+                                            fontSize={13}
+                                        />
                                     ) : (
-                                        <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                                        <Nota className="ion-text-wrap" style={{ display: 'block' }}>
                                             {info.descargado
                                                 ? viejos.has(`estado:${capa}`)
                                                     ? `Hay una versión nueva (${formatoMB(info.local)} guardado). Bórralo y vuelve a descargarlo, o actualízalo desde Avisos.`
@@ -298,18 +290,11 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                                                     : info.remoto
                                                         ? `${formatoMB(info.remoto)} — se descarga una vez, se actualiza cuando tú lo pidas`
                                                         : 'Calculando tamaño...'}
-                                        </IonNote>
+                                        </Nota>
                                     )}
-                                </IonLabel>
+                                </Rotulo>
                                 {!descargando && (
-                                    <IonButton
-                                        slot="end"
-                                        fill="clear"
-                                        color={info.descargado ? 'danger' : pausada ? 'warning' : 'primary'}
-                                        onClick={() => (info.descargado ? handleEliminarEstado(capa) : handleDescargarEstado(capa))}
-                                    >
-                                        <IonIcon slot="icon-only" icon={info.descargado ? trashOutline : cloudDownloadOutline} />
-                                    </IonButton>
+                                    <Boton variante="claro" tam="sm" icono={info.descargado ? trashOutline : cloudDownloadOutline} slot="end" className={info.descargado ? 'boton--tinta-peligro' : pausada ? 'boton--tinta-aviso' : ''} aria-label={info.descargado ? 'Borrar la descarga' : pausada ? 'Reanudar la descarga' : 'Descargar'} onClick={() => (info.descargado ? handleEliminarEstado(capa) : handleDescargarEstado(capa))} />
                                 )}
                                 {/* Pausada: además de "reanudar" (el botón de arriba),
                                     dejar CANCELAR — borra el archivo parcial y el
@@ -317,53 +302,50 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                                     Sin esto no había forma de deshacerse de una
                                     descarga a medias salvo terminarla. */}
                                 {pausada && !descargando && (
-                                    <IonButton slot="end" fill="clear" color="danger" onClick={() => handleEliminarEstado(capa)}>
-                                        <IonIcon slot="icon-only" icon={trashOutline} />
-                                    </IonButton>
+                                    <Boton variante="claro" tam="sm" icono={trashOutline} slot="end" onClick={() => handleEliminarEstado(capa)} className="boton--tinta-peligro" />
                                 )}
                                 {info.descargado && !descargando && (
                                     <IonIcon icon={checkmarkCircle} color="success" style={{ marginInlineEnd: 4 }} />
                                 )}
-                            </IonItem>
+                            </Renglon>
                         );
                     })}
-                </IonList>
+                </Seccion>
 
                 {/* Capas de datos GIS: paquete ÚNICO y estatal (una sola
                     grilla sobre todo Yucatán — ver utils/gisRasterDatos.js). */}
-                <IonList inset>
-                    <IonListHeader>
-                        <IonLabel>Capas de datos</IonLabel>
-                    </IonListHeader>
-                    <IonItem lines="none">
+                <Seccion>
+                    <SeccionTitulo>
+                        <Rotulo>Capas de datos</Rotulo>
+                    </SeccionTitulo>
+                    <Renglon lines="none">
                         <IonIcon slot="start" icon={layersOutline} color="medium" aria-hidden="true" />
-                        <IonLabel className="ion-text-wrap">
+                        <Rotulo className="ion-text-wrap">
                             Irradiación, precipitación, ET0, evaporación, nivel freático y aptitud
                             {capasProgreso !== null ? (
-                                <IonProgressBar value={capasProgreso} className="ion-margin-top" />
+                                <StatusMark
+                                    className="descarga-progreso"
+                                    status="running"
+                                    progress={capasProgreso}
+                                    label={`Descargando, ${Math.round(capasProgreso * 100)} %`}
+                                    fontSize={13}
+                                />
                             ) : (
-                                <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                                <Nota className="ion-text-wrap" style={{ display: 'block' }}>
                                     {capasDescargadas
                                         ? `Disponibles sin conexión (${formatoKB(capasTamano)})`
                                         : 'Del mes actual, para todo el estado. Para verlas en el mapa sin internet.'}
-                                </IonNote>
+                                </Nota>
                             )}
-                        </IonLabel>
+                        </Rotulo>
                         {capasProgreso === null && (
-                            <IonButton
-                                slot="end"
-                                fill="clear"
-                                color={capasDescargadas ? 'danger' : 'primary'}
-                                onClick={capasDescargadas ? handleEliminarCapas : handleDescargarCapas}
-                            >
-                                <IonIcon slot="icon-only" icon={capasDescargadas ? trashOutline : cloudDownloadOutline} />
-                            </IonButton>
+                            <Boton variante="claro" tam="sm" icono={capasDescargadas ? trashOutline : cloudDownloadOutline} slot="end" className={capasDescargadas ? 'boton--tinta-peligro' : ''} aria-label={capasDescargadas ? 'Borrar las capas descargadas' : 'Descargar las capas'} onClick={capasDescargadas ? handleEliminarCapas : handleDescargarCapas} />
                         )}
                         {capasDescargadas && capasProgreso === null && (
                             <IonIcon icon={checkmarkCircle} color="success" style={{ marginInlineEnd: 4 }} />
                         )}
-                    </IonItem>
-                </IonList>
+                    </Renglon>
+                </Seccion>
             </IonContent>
         </IonModal>
     );

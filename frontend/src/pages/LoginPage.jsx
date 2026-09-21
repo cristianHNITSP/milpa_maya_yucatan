@@ -1,14 +1,7 @@
 import { useEffect, useState } from 'react';
 import { avisoOk } from '../utils/avisos';
-import {
-    IonPage,
-    IonContent,
-    IonInput,
-    IonNote,
-    IonIcon,
-    IonText,
-    IonCheckbox,
-} from '@ionic/react';
+import { IonPage, IonContent, IonIcon } from '@ionic/react';
+import SpringCheck from '../components/bits/SpringCheck';
 import {
     lockClosedOutline,
     eyeOutline,
@@ -16,11 +9,13 @@ import {
     alertCircle,
     personOutline,
 } from 'ionicons/icons';
-import LqBtn from '../components/ui/LqBtn';
+import Boton from '../components/bits/Boton';
+import SpotlightCard from '../components/bits/SpotlightCard';
 import MarcaSimdes from '../components/MarcaSimdes';
 import { useAuth } from '../context/AuthContext';
 import logoCicy from '../assets/logo-cicy.png';
 import './LoginPage.css';
+import { Nota, Campo } from '../components/bits/Seccion';
 
 /**
  * Pantalla de acceso.
@@ -31,9 +26,11 @@ import './LoginPage.css';
  * fuera a quien la abre por primera vez. El invitado navega y usa el mapa; lo
  * que pide cuenta se bloquea con `components/ui/RequiereCuenta`.
  *
- * Las tres pieles salen de tokens + reglas acotadas en LoginPage.css: iOS
- * (campos agrupados en tarjeta, CTA prominente), Material 3 (campos con
- * relleno y CTA de píldora) y escritorio (tarjeta centrada de ancho fijo).
+ * Con el kit (bits/): la tarjeta es una SpotlightCard (la luz sigue al
+ * puntero), los campos son `Campo` con su icono dentro y placeholder, Entrar
+ * es un Boton. Sin animaciones que pasen solas (pedido: "prefiero animaciones
+ * por interacción"): lo que se mueve responde a un gesto. Igual en las tres
+ * pieles, por tokens (LoginPage.css).
  */
 const LoginPage = ({ onRegistro }) => {
     // Aviso de "sesión cerrada" cuando se sale desde el panel de Flask
@@ -106,7 +103,7 @@ const LoginPage = ({ onRegistro }) => {
         <IonPage>
             <IonContent fullscreen>
                 <div className="login">
-                    <form className="login__caja lq-enter" onSubmit={enviar}>
+                    <SpotlightCard as="form" className="login__caja" onSubmit={enviar}>
                         <header className="login__marca">
                             {/* Logo institucional ARRIBA, ocupando el lugar del
                                 icono de marca: el propio logotipo del CICY ya es
@@ -118,47 +115,29 @@ const LoginPage = ({ onRegistro }) => {
                                 alt="Centro de Investigación Científica de Yucatán"
                             />
                             <h1 className="login__titulo"><MarcaSimdes /></h1>
-                            <IonText>
-                                <p className="login__sub">
-                                    Dimensiona tu sistema de riego solar
-                                </p>
-                            </IonText>
+                            <p className="login__sub">Dimensiona tu sistema de riego solar</p>
                         </header>
 
                         <div className="login__campos">
-                            <label className="login__campo">
+                            {/* <div>, no <label>: `Campo` ya trae el suyo, y dos
+                                <label> anidados no son válidos. El icono va
+                                DENTRO del campo (LoginPage.css). */}
+                            <div className="login__campo">
                                 <IonIcon
                                     className="login__campo-ic"
                                     icon={personOutline}
                                     aria-hidden="true"
                                 />
-                                <IonInput
-                                    type="text"
-                                    label="Correo o usuario"
-                                    labelPlacement="floating"
-                                    autocomplete="username"
-                                    autocapitalize="off"
-                                    maxlength={254}
-                                    value={identificador}
-                                    onIonInput={(e) => setIdentificador(e.detail.value ?? '')}
-                                />
-                            </label>
+                                <Campo type="text" label="Correo o usuario" placeholder="tucorreo@ejemplo.com" autoComplete="username" autoCapitalize="off" maxLength={254} value={identificador} onIonInput={(e) => setIdentificador(e.detail.value ?? '')} />
+                            </div>
 
-                            <label className="login__campo">
+                            <div className="login__campo login__campo--ojo">
                                 <IonIcon
                                     className="login__campo-ic"
                                     icon={lockClosedOutline}
                                     aria-hidden="true"
                                 />
-                                <IonInput
-                                    type={verPass ? 'text' : 'password'}
-                                    label="Contraseña"
-                                    labelPlacement="floating"
-                                    autocomplete="current-password"
-                                    maxlength={128}
-                                    value={password}
-                                    onIonInput={(e) => setPassword(e.detail.value ?? '')}
-                                />
+                                <Campo type={verPass ? 'text' : 'password'} label="Contraseña" placeholder="Tu contraseña" autoComplete="current-password" maxLength={128} value={password} onIonInput={(e) => setPassword(e.detail.value ?? '')} />
                                 {/* Botón nativo y no IonButton: dentro de la fila
                                     del campo, IonButton mete su propia caja de
                                     44px y desalinea el input. */}
@@ -170,7 +149,7 @@ const LoginPage = ({ onRegistro }) => {
                                 >
                                     <IonIcon icon={verPass ? eyeOffOutline : eyeOutline} />
                                 </button>
-                            </label>
+                            </div>
                         </div>
 
                         {/* Sin marcar, la sesión dura 1 día y la cookie del
@@ -178,14 +157,14 @@ const LoginPage = ({ onRegistro }) => {
                             backend/app/auth/routes.py) — pensado para un
                             equipo compartido/público. Marcada (el default,
                             mismo comportamiento de siempre) dura 90 días. */}
-                        <IonCheckbox
+                        <SpringCheck
                             className="login__recordar"
                             labelPlacement="end"
                             checked={recordar}
                             onIonChange={(e) => setRecordar(e.detail.checked)}
                         >
                             Mantener sesión iniciada
-                        </IonCheckbox>
+                        </SpringCheck>
 
                         {/* El error se anuncia solo a lectores de pantalla: sin
                             `role="alert"` un usuario de VoiceOver pulsa Entrar y
@@ -197,29 +176,32 @@ const LoginPage = ({ onRegistro }) => {
                             </p>
                         )}
 
-                        <LqBtn
+                        <Boton
                             type="submit"
-                            expand="block"
+                            bloque
+                            tam="lg"
                             className="login__cta"
-                            loading={enviando}
-                            keepLabel
-                            label={enviando ? 'Entrando…' : 'Entrar'}
-                        />
+                            cargando={enviando}
+                        >
+                            {enviando ? 'Entrando…' : 'Entrar'}
+                        </Boton>
 
                         <div className="login__sep" role="presentation">
                             <span>o</span>
                         </div>
 
-                        <LqBtn
+                        <Boton
                             type="button"
-                            expand="block"
-                            fill="outline"
+                            bloque
+                            tam="lg"
+                            variante="secundario"
                             className="login__invitado"
-                            icon={personOutline}
+                            icono={personOutline}
                             disabled={enviando}
                             onClick={pruebaSinCuenta}
-                            label="Entrar sin cuenta"
-                        />
+                        >
+                            Entrar sin cuenta
+                        </Boton>
                         {/* El texto dice lo que de verdad se puede hacer, que
                             cambió: antes era mirar el mapa y nada más, y ahora
                             se puede trazar una parcela y calcular su sistema
@@ -227,20 +209,20 @@ const LoginPage = ({ onRegistro }) => {
                             nombra también el límite —una parcela, y guardar
                             pide cuenta— porque enterarse al final, con el
                             trabajo hecho, se siente a engaño. */}
-                        <IonNote className="login__invitado-nota">
+                        <Nota className="login__invitado-nota">
                             Puedes trazar una parcela y calcular su sistema de
                             riego. Para guardarla y tener más de una necesitas
                             una cuenta, y lo que hayas hecho se conserva.
-                        </IonNote>
+                        </Nota>
 
                         {/* Entrada al registro. Al final y en texto, no como
                             tercer botón: crear cuenta es lo que menos gente hace
                             de las tres cosas que ofrece esta pantalla, y con
                             tres botones apilados ninguna destacaba. */}
-                        <button type="button" className="login__registro" onClick={onRegistro}>
+                        <Boton type="button" variante="claro" tam="sm" className="login__registro" onClick={onRegistro}>
                             ¿No tienes cuenta? <strong>Crear una</strong>
-                        </button>
-                    </form>
+                        </Boton>
+                    </SpotlightCard>
 
                 </div>
             </IonContent>

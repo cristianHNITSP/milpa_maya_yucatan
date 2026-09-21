@@ -3,14 +3,9 @@ import {
     useEffect, useMemo, useRef, useState,
 } from 'react';
 import maplibregl from 'maplibre-gl';
+import { IonIcon, useIonAlert, IonGrid, IonRow, IonCol } from '@ionic/react';
 import {
-    IonButton, IonIcon, IonNote, IonChip, IonLabel, useIonAlert,
-    IonGrid, IonRow, IonCol, IonSegment, IonSegmentButton,
-} from '@ionic/react';
-import {
-    locateOutline, checkmarkCircleOutline, warningOutline, closeCircleOutline,
-    navigateOutline, appsOutline, waterOutline, sunnyOutline, gitCommitOutline,
-    refreshOutline,
+    locateOutline, checkmarkCircleOutline, warningOutline, closeCircleOutline, navigateOutline, appsOutline, waterOutline, sunnyOutline, gitCommitOutline, refreshOutline, gridOutline, cutOutline,
 } from 'ionicons/icons';
 import { pointInFeature, pointInRing } from '../utils/geo';
 import { bordeMasCercano } from '../utils/planTuberia';
@@ -35,6 +30,10 @@ import {
 } from '../utils/zonaLibreEquipo';
 import './CuadriculaPozo.css';
 import IconoCultivo from './IconoCultivo';
+import Pastilla from './bits/Pastilla';
+import JellyRadio from './bits/JellyRadio';
+import { Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 // Mismo criterio que MapView.jsx (§10, §2): nada de hex sueltos aquí. Se lee
 // el token ya calculado y se relee cada vez que hace falta un color —barato,
@@ -1575,56 +1574,57 @@ const CuadriculaPozo = ({
                     es: ver el terreno y tocar dónde está el pozo. */}
                 <div className="cuadricula-pozo__lecturas">
                     {escala && (
-                        <IonChip className="cuadricula-pozo__escala" color="medium">
+                        <Pastilla className="cuadricula-pozo__escala" color="medium">
                             <IonIcon icon={locateOutline} />
-                            <IonLabel>{`Mecate real ≈ ${MECATE_LADO_M} m · aquí ${escala}`}</IonLabel>
-                        </IonChip>
+                            {`Mecate real ≈ ${MECATE_LADO_M} m · aquí ${escala}`}
+                        </Pastilla>
                     )}
                     {tuberiaM != null && (
-                        <IonChip className="cuadricula-pozo__tuberia" color="medium">
+                        <Pastilla className="cuadricula-pozo__tuberia" color="medium">
                             <IonIcon icon={gitCommitOutline} />
-                            <IonLabel>{`Tubería al trazo ≈ ${tuberiaM} m`}</IonLabel>
-                        </IonChip>
+                            {`Tubería al trazo ≈ ${tuberiaM} m`}
+                        </Pastilla>
                     )}
                     {aviso && (
-                        <IonChip
+                        <Pastilla
                             className="cuadricula-pozo__aviso"
                             color={aviso.tono}
                             onClick={() => setAviso(null)}
                         >
                             <IonIcon icon={aviso.tono === 'danger'
                                 ? closeCircleOutline : warningOutline} />
-                            <IonLabel className="ion-text-wrap">{aviso.texto}</IonLabel>
-                        </IonChip>
+                            <span className="pastilla__texto">{aviso.texto}
+                        </span>
+                        </Pastilla>
                     )}
                     {/* "Pozo marcado" ya no es un aviso guardado — se LEE de
                         `puntoEquipo`, la misma prop que dice de qué zona es
                         este dibujo. Así cambia solo al cambiar de zona, sin
                         arrastrar el texto de la zona anterior. */}
                     {pozoLejos && !aviso && (
-                        <IonChip className="cuadricula-pozo__aviso" color="warning">
+                        <Pastilla className="cuadricula-pozo__aviso" color="warning">
                             <IonIcon icon={warningOutline} />
-                            <IonLabel className="ion-text-wrap">
+                            <span className="pastilla__texto">
                                 {`El pozo de la Zona ${numeroZonaActiva} queda a ${hastaCultivoM} m de `
                                     + 'tubería del primer mecate sembrado. Esos metros no riegan nada: '
                                     + 'se compran y le quitan presión a la bomba. Si hay agua más cerca '
                                     + 'del cultivo, el sistema sale más barato.'}
-                            </IonLabel>
-                        </IonChip>
+                        </span>
+                        </Pastilla>
                     )}
                     {puntoEquipo && !aviso && !pozoLejos && (
-                        <IonChip className="cuadricula-pozo__aviso" color="success">
+                        <Pastilla className="cuadricula-pozo__aviso" color="success">
                             <IonIcon icon={checkmarkCircleOutline} />
-                            <IonLabel className="ion-text-wrap">
+                            <span className="pastilla__texto">
                                 Pozo marcado. Se puede ajustar arrastrando el marcador.
-                            </IonLabel>
-                        </IonChip>
+                        </span>
+                        </Pastilla>
                     )}
                     {!puntoEquipo && !aviso && modoToque === 'pozo' && (
-                        <IonNote className="cuadricula-pozo__ayuda">
+                        <Nota className="cuadricula-pozo__ayuda">
                             Toca el mapa donde está tu pozo. Puedes marcarlo
                             dentro o fuera del trazo.
-                        </IonNote>
+                        </Nota>
                     )}
                     {/* "Quitar el punto" JUNTO al estado del pozo, no al
                         final del paso: allí quedaba debajo de la cuadrícula
@@ -1632,20 +1632,14 @@ const CuadriculaPozo = ({
                         quita. Reportado: "el botón de quitar punto está mal
                         ubicado, hasta el final". */}
                     {puntoEquipo && (
-                        <IonButton
-                            fill="clear"
-                            size="small"
-                            color="medium"
-                            className="cuadricula-pozo__quitar"
-                            onClick={() => {
+                        <Boton variante="claro" tam="sm" icono={closeCircleOutline} className="cuadricula-pozo__quitar" onClick={() => {
                                 onCambiarPuntoEquipo(null);
                                 onCambiarOrientacion?.(null);
                                 setAviso(null);
-                            }}
-                        >
-                            <IonIcon slot="start" icon={closeCircleOutline} />
+                            }}>
+                            
                             Quitar el punto
-                        </IonButton>
+                        </Boton>
                     )}
                 </div>
 
@@ -1661,69 +1655,61 @@ const CuadriculaPozo = ({
                     recálculo. */}
                 {(puedeAjustarZonas || puedeQuitarTuberia) && (
                     <div className="cuadricula-pozo__seccion">
-                        <IonSegment
+                        <JellyRadio
+                            etiqueta="Qué hace el toque en la cuadrícula"
                             value={modoToque}
-                            onIonChange={(e) => setModoToque(e.detail.value)}
-                        >
-                            <IonSegmentButton value="pozo">
-                                <IonLabel>Mover el pozo</IonLabel>
-                            </IonSegmentButton>
-                            {puedeAjustarZonas && (
-                                <IonSegmentButton value="zonas">
-                                    <IonLabel>Ajustar mecates</IonLabel>
-                                </IonSegmentButton>
-                            )}
-                            {puedeQuitarTuberia && (
-                                <IonSegmentButton value="tuberia">
-                                    <IonLabel>Quitar tubería</IonLabel>
-                                </IonSegmentButton>
-                            )}
-                        </IonSegment>
+                            onChange={(v) => setModoToque(v)}
+                            items={[
+                                { value: 'pozo', label: 'Mover el pozo', icon: locateOutline },
+                                ...(puedeAjustarZonas ? [{ value: 'zonas', label: 'Ajustar mecates', icon: gridOutline }] : []),
+                                ...(puedeQuitarTuberia ? [{ value: 'tuberia', label: 'Quitar tubería', icon: cutOutline }] : []),
+                            ]}
+                        />
                         {modoToque === 'zonas' && (
-                            <IonNote className="cuadricula-pozo__ayuda">
+                            <Nota className="cuadricula-pozo__ayuda">
                                 {`Toca un mecate para que lo riegue la bomba de la `
                                  + `Zona ${numeroZonaActiva}. Los que muevas a mano `
                                  + `se quedan como los dejes.`}
-                            </IonNote>
+                            </Nota>
                         )}
                         {modoToque === 'tuberia' && (
-                            <IonNote className="cuadricula-pozo__ayuda">
+                            <Nota className="cuadricula-pozo__ayuda">
                                 Toca un mecate para que la tubería no le llegue, y
                                 otra vez para devolvérsela. Lo que quites deja de
                                 contar para esta bomba: se dimensiona para lo que
                                 de verdad riega.
-                            </IonNote>
+                            </Nota>
                         )}
                         {Object.keys(zonasManuales).length > 0 && (
-                            <IonChip
+                            <Pastilla
                                 className="cuadricula-pozo__aviso"
                                 color="medium"
                                 onClick={() => onAsignarZona(null, null)}
                             >
                                 <IonIcon icon={refreshOutline} />
-                                <IonLabel className="ion-text-wrap">
+                                <span className="pastilla__texto">
                                     {Object.keys(zonasManuales).length === 1
                                         ? '1 mecate movido a mano. Toca para volver al reparto automático.'
                                         : `${Object.keys(zonasManuales).length} mecates movidos a mano. `
                                           + 'Toca para volver al reparto automático.'}
-                                </IonLabel>
-                            </IonChip>
+                            </span>
+                            </Pastilla>
                         )}
                         {sinTuberiaSet.size > 0 && (
-                            <IonChip
+                            <Pastilla
                                 className="cuadricula-pozo__aviso"
                                 color="warning"
                                 onClick={() => onQuitarTuberia(null)}
                             >
                                 <IonIcon icon={warningOutline} />
-                                <IonLabel className="ion-text-wrap">
+                                <span className="pastilla__texto">
                                     {sinTuberiaSet.size === 1
                                         ? `1 mecate sin tubería en la Zona ${numeroZonaActiva}: está sembrado y esta `
                                           + 'bomba no lo riega. Toca para volver a tenderla.'
                                         : `${sinTuberiaSet.size} mecates sin tubería en la Zona ${numeroZonaActiva}: `
                                           + 'están sembrados y esta bomba no los riega. Toca para volver a tenderla.'}
-                                </IonLabel>
-                            </IonChip>
+                            </span>
+                            </Pastilla>
                         )}
                     </div>
                 )}
@@ -1739,11 +1725,11 @@ const CuadriculaPozo = ({
                                         <p className="cuadricula-pozo__etiqueta">Riego por cultivo</p>
                                         <div className="cuadricula-pozo__riego">
                                             {resumenRiego.map(({ cultivo, metodo }) => (
-                                                <IonChip key={cultivo} className="cuadricula-pozo__riego-chip" color="medium">
+                                                <Pastilla key={cultivo} className="cuadricula-pozo__riego-chip" color="medium">
                                                     <IconoCultivo nombre={cultivo} tam={16} />
                                                     <IonIcon icon={metodo.clave === 'goteo' ? waterOutline : sunnyOutline} />
-                                                    <IonLabel>{`${cultivo}: ${metodo.nombre}`}</IonLabel>
-                                                </IonChip>
+                                                    {`${cultivo}: ${metodo.nombre}`}
+                                                </Pastilla>
                                             ))}
                                         </div>
                                     </div>
@@ -1775,44 +1761,23 @@ const CuadriculaPozo = ({
                             <IonCol size="12" sizeMd="6" sizeXl="4">
                                 <div className="cuadricula-pozo__seccion">
                                         <p className="cuadricula-pozo__etiqueta">Orientación del equipo</p>
-                                        <IonNote className="cuadricula-pozo__ayuda">
+                                        <Nota className="cuadricula-pozo__ayuda">
                                             {puntoEquipo
                                                 ? '¿Hacia dónde va el equipo desde el pozo?'
                                                 : 'Marca primero el pozo y aquí eliges hacia dónde va el equipo.'}
-                                        </IonNote>
+                                        </Nota>
                                         <div className="cuadricula-pozo__brujula">
-                                            <IonButton
-                                                className="cuadricula-pozo__rumbo"
-                                                style={{ gridColumn: 2, gridRow: 2 }}
-                                                size="small"
-                                                disabled={!puntoEquipo}
-                                                fill={orientacionEquipo == null ? 'solid' : 'outline'}
-                                                aria-label="Automático"
-                                                title="Automático"
-                                                onClick={() => onCambiarOrientacion?.(null)}
-                                            >
-                                                <IonIcon icon={appsOutline} slot="icon-only" />
-                                            </IonButton>
+                                            <Boton tam="sm" icono={appsOutline} variante={orientacionEquipo == null ? 'principal' : 'secundario'} aria-pressed={orientacionEquipo == null} className="cuadricula-pozo__rumbo" style={{ gridColumn: 2, gridRow: 2 }} disabled={!puntoEquipo} aria-label="Automático" title="Automático" onClick={() => onCambiarOrientacion?.(null)} />
                                             {ORIENTACIONES.map((o) => {
                                                 const pos = POSICION_BRUJULA[o.grados];
                                                 return (
-                                                    <IonButton
-                                                        key={o.grados}
-                                                        className="cuadricula-pozo__rumbo"
-                                                        style={{ gridColumn: pos.columna, gridRow: pos.fila }}
-                                                        size="small"
-                                                        disabled={!puntoEquipo}
-                                                        fill={orientacionEquipo === o.grados ? 'solid' : 'outline'}
-                                                        aria-label={o.etiqueta}
-                                                        title={o.etiqueta}
-                                                        onClick={() => onCambiarOrientacion?.(o.grados)}
-                                                    >
+                                                    <Boton tam="sm" key={o.grados} variante={orientacionEquipo === o.grados ? 'principal' : 'secundario'} aria-pressed={orientacionEquipo === o.grados} className="cuadricula-pozo__rumbo" style={{ gridColumn: pos.columna, gridRow: pos.fila }} disabled={!puntoEquipo} aria-label={o.etiqueta} title={o.etiqueta} onClick={() => onCambiarOrientacion?.(o.grados)}>
                                                         <IonIcon
                                                             slot="icon-only"
                                                             icon={navigateOutline}
                                                             style={{ transform: `rotate(${o.grados - SESGO_ICONO_NAVEGAR}deg)` }}
                                                         />
-                                                    </IonButton>
+                                                    </Boton>
                                                 );
                                             })}
                                         </div>
@@ -1830,7 +1795,7 @@ const CuadriculaPozo = ({
                             <IonCol size="12" sizeMd="12" sizeXl="4">
                                 <div className="cuadricula-pozo__seccion">
                                     <p className="cuadricula-pozo__etiqueta">Por qué importa dónde esté</p>
-                                    <IonNote className="cuadricula-pozo__ayuda">
+                                    <Nota className="cuadricula-pozo__ayuda">
                                         {tuberiaM != null ? (
                                             <>
                                                 De aquí al trazo hay unos <strong>{tuberiaM} m</strong> de
@@ -1847,9 +1812,9 @@ const CuadriculaPozo = ({
                                                 puede pedir una bomba de más potencia.
                                             </>
                                         )}
-                                    </IonNote>
+                                    </Nota>
                                     {puntoEquipo && (
-                                        <IonNote className="cuadricula-pozo__ayuda">
+                                        <Nota className="cuadricula-pozo__ayuda">
                                             El recuadro punteado es el sitio que hay que dejar
                                             libre para el equipo: unos <strong>{RECINTO_FONDO_M} × {RECINTO_ANCHO_M} m</strong>,
                                             contando la holgura para poder rodearlo al montarlo.
@@ -1857,7 +1822,7 @@ const CuadriculaPozo = ({
                                             les harían sombra—, así que si el pozo cae sobre
                                             siembra el equipo se corre a la tierra libre más
                                             cercana.
-                                        </IonNote>
+                                        </Nota>
                                     )}
                                 </div>
                             </IonCol>

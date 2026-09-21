@@ -1,174 +1,113 @@
-import {
-    IonCard,
-    IonCardContent,
-    IonGrid,
-    IonRow,
-    IonCol,
-    IonItem,
-    IonLabel,
-    IonList,
-    IonListHeader,
-    IonNote,
-    IonSkeletonText,
-} from '@ionic/react';
-import { kpiColStyle, kpiGridStyle } from '../utils/rejillaKpis';
+import './MecateCard.css';
+import './KpiCard.css';
+import './bits/Seccion.css';
+import './LoadingSkeletons.css';
 
-// Placeholders nativos de Ionic (IonSkeletonText) que imitan la forma del
-// contenido real mientras se "carga" (mock: simula latencia de red).
+// Esqueletos: imitan la forma del contenido real mientras se carga. Se
+// dibujan con las MISMAS piezas que lo que va a llegar —la sección y el
+// renglón del kit (bits/Seccion), la loseta de KpiCard, la tarjeta de
+// MecateCard— para que al llegar los datos no se mueva nada. Antes eran
+// IonList/IonItem/IonCard, con otra forma que la de las pantallas ya
+// migradas (reportado: "los esqueletos siguen al estilo Ionic").
 
-// Fila de una IonList (proyectos, reportes, catálogo, auditoría…).
-//
-// ── Por qué tiene tantas piezas ─────────────────────────────────────────
-//
-// Un esqueleto sirve para que la pantalla no dé un salto al llegar los
-// datos: lo que dibuja tiene que ocupar el sitio de lo que va a venir. Este
-// era un título y una nota, y las listas de verdad llevan casilla de
-// selección, icono, chip de estado y botones de acción — así que al cargar
-// todo se movía y aparecían controles de la nada.
-//
-// Las piezas se piden, no se adivinan: una lista sin selección no debe
-// enseñar el hueco de una casilla que no va a existir.
+// Un hueso: un bloque con brillo que pasa. `quieto` sin brillo (un hueco
+// libre, no algo que se esté cargando).
+export const Hueso = ({ ancho = '100%', alto = 12, radio = 6, quieto = false, style }) => (
+    <span
+        className={`hueso${quieto ? ' hueso--quieto' : ''}`}
+        style={{ width: ancho, height: alto, borderRadius: radio, ...style }}
+        aria-hidden="true"
+    />
+);
+
+// Un renglón de lista. Las piezas se PIDEN, no se adivinan: una lista sin
+// selección no debe enseñar el hueco de una casilla que no va a existir.
+// `lineas`: cuántas líneas de texto tendrá la fila de verdad (2 por
+// omisión; una ficha de candidato trae 5). El esqueleto debe medir lo que
+// va a medir el contenido, si no la pantalla salta al llegar.
 export const SkeletonRow = ({
     seleccionable = false,
     icono = false,
     chip = false,
     acciones = 0,
     ancho = '55%',
+    lineas = 2,
 }) => (
-    <IonItem lines="full">
-        {seleccionable && (
-            <IonSkeletonText
-                slot="start"
-                animated
-                style={{ width: 20, height: 20, borderRadius: 4, margin: 0 }}
-            />
+    <div className="renglon">
+        {(seleccionable || icono) && (
+            <span className="renglon__inicio">
+                {seleccionable && <Hueso ancho={20} alto={20} radio={5} />}
+                {icono && <Hueso ancho={24} alto={24} radio={12} />}
+            </span>
         )}
-        {icono && (
-            <IonSkeletonText
-                slot="start"
-                animated
-                style={{ width: 24, height: 24, borderRadius: '50%', margin: 0 }}
-            />
+        <span className="renglon__cuerpo">
+            <span className="esqueleto__textos">
+                <Hueso ancho={ancho} alto={14} />
+                <Hueso ancho="35%" alto={11} />
+                {Array.from({ length: Math.max(0, lineas - 2) }).map((_, i) => (
+                    <Hueso key={i} ancho={i % 2 ? '48%' : '62%'} alto={11} />
+                ))}
+            </span>
+        </span>
+        {(chip || acciones > 0) && (
+            <span className="renglon__fin">
+                {chip && <Hueso ancho={72} alto={22} radio={11} />}
+                {Array.from({ length: acciones }).map((_, i) => <Hueso key={i} ancho={28} alto={28} radio={14} />)}
+            </span>
         )}
-        <IonLabel>
-            <h3><IonSkeletonText animated style={{ width: ancho }} /></h3>
-            <IonNote><IonSkeletonText animated style={{ width: '35%' }} /></IonNote>
-        </IonLabel>
-        {chip && (
-            <IonSkeletonText
-                slot="end"
-                animated
-                style={{ width: 72, height: 22, borderRadius: 999, margin: 0 }}
-            />
-        )}
-        {Array.from({ length: acciones }).map((_, i) => (
-            <IonSkeletonText
-                key={i}
-                slot="end"
-                animated
-                style={{ width: 28, height: 28, borderRadius: '50%', margin: '0 0 0 6px' }}
-            />
-        ))}
-    </IonItem>
+    </div>
 );
 
-// Lista inset completa con N filas de esqueleto.
-//
-// El ENCABEZADO también se dibuja entero: las listas administrables llevan
-// sus botones ("Todos", "Eliminados") a la derecha del título, y sin ellos
-// la cabecera crecía de golpe al cargar.
-//
-// Y las filas entran ESCALONADAS (`lq-stagger`), como las de verdad. El
-// esqueleto es lo primero que se ve: si aparece de golpe y el contenido
-// real entra de uno en uno, la carga se siente peor que si las dos cosas se
-// mueven igual.
+// Una sección entera con N renglones, con su título y, si la lista tendrá
+// botones en la cabecera ("Todos", "Eliminados"), su hueco — sin él la
+// cabecera crecía de golpe al cargar. Los renglones entran escalonados, como
+// los de verdad.
 export const SkeletonList = ({
     title,
     rows = 3,
-    // Anchos distintos por fila: todas iguales se leen como una tabla vacía,
-    // no como texto que aún no ha llegado.
+    // Anchos distintos por renglón: iguales se leen como una tabla vacía.
     anchos = ['58%', '44%', '66%', '38%', '52%'],
     ...fila
 }) => (
-    <IonList inset>
-        <IonListHeader>
-            <IonLabel>{title}</IonLabel>
-            {(fila.seleccionable || fila.acciones) && (
-                <IonSkeletonText
-                    animated
-                    style={{
-                        width: 92, height: 24, borderRadius: 999,
-                        margin: '0 16px 0 0',
-                    }}
-                />
-            )}
-        </IonListHeader>
+    <section className="seccion" aria-busy="true" aria-label={title ? `Cargando ${title}` : 'Cargando'}>
+        <header className="seccion__titulo">
+            {title}
+            {(fila.seleccionable || fila.acciones) && <Hueso ancho={92} alto={24} radio={12} />}
+        </header>
         <div className="lq-stagger">
             {Array.from({ length: rows }).map((_, i) => (
                 <SkeletonRow key={i} ancho={anchos[i % anchos.length]} {...fila} />
             ))}
         </div>
-    </IonList>
+    </section>
 );
 
-// Tarjeta tipo "mecate/parcela": imagen (mini-mapa) + título/subtítulo.
-//
-// `animated = false` la deja QUIETA: la reutiliza Mecates.jsx para dibujar
-// los espacios de parcela todavía libres (ver el límite del piloto en
-// data/limites.js) — ahí no está "cargando" nada, así que el pulso seguiría
-// prometiendo un dato que nunca llega.
+// La tarjeta de una parcela (la caja de MecateCard). `animated = false` la
+// deja QUIETA: Mecates.jsx la usa para los espacios libres del cupo, donde
+// no se está cargando nada.
 export const SkeletonCard = ({ animated = true }) => (
-    <IonCard>
-        <div style={{ height: 160 }}>
-            <IonSkeletonText animated={animated} style={{ margin: 0, height: '100%' }} />
+    <div className="mc-tarjeta">
+        <div style={{ height: 160, display: 'flex' }}>
+            <Hueso alto="100%" radio={0} quieto={!animated} />
         </div>
-        <IonCardContent>
-            <IonSkeletonText animated={animated} style={{ width: '50%', height: 18 }} />
-            <IonSkeletonText animated={animated} style={{ width: '35%', height: 14, marginTop: 6 }} />
-        </IonCardContent>
-    </IonCard>
+        <div className="mc-cabecera">
+            <div className="mc-cabecera__texto">
+                <Hueso ancho="50%" alto={18} quieto={!animated} />
+                <Hueso ancho="35%" alto={13} quieto={!animated} />
+            </div>
+        </div>
+    </div>
 );
 
-
-// Grid de datos con esqueleto (mismo layout que DatoProyecto —
-// components/DatoProyecto.jsx: IonCol → IonItem con icono + dos líneas,
-// NO la tarjeta de KpiCard). Lo usa MecateDetalleModal.jsx mientras se
-// calcula/recalcula el dimensionamiento, para que la rejilla de resultados
-// no se quede en blanco (primer cálculo) ni con cifras VIEJAS sin avisar
-// (recálculo) mientras llega la respuesta.
-export const SkeletonDatosProyecto = ({ count = 5 }) => (
-    <IonGrid style={kpiGridStyle}>
-        <IonRow>
-            {Array.from({ length: count }).map((_, i) => (
-                <IonCol size="6" key={i} style={kpiColStyle}>
-                    <IonItem lines="none" className="ion-no-padding">
-                        <IonSkeletonText slot="start" animated style={{ width: 22, height: 22, borderRadius: '50%' }} />
-                        <IonLabel>
-                            <IonSkeletonText animated style={{ width: '60%', height: 12 }} />
-                            <IonSkeletonText animated style={{ width: '40%', height: 18, marginTop: 4 }} />
-                        </IonLabel>
-                    </IonItem>
-                </IonCol>
-            ))}
-        </IonRow>
-    </IonGrid>
-);
-
-// Grid de tarjetas KPI con esqueleto (mismo layout que KpiCard).
-export const SkeletonKpis = ({ count = 4, size = '6' }) => (
-    <IonGrid style={kpiGridStyle}>
-        <IonRow>
-            {Array.from({ length: count }).map((_, i) => (
-                <IonCol size={size} key={i} style={kpiColStyle}>
-                    <IonCard className="ion-no-margin" style={{ height: '100%' }}>
-                        <IonCardContent className="ion-no-padding" style={{ padding: 14 }}>
-                            <IonSkeletonText animated style={{ width: 22, height: 22 }} />
-                            <IonSkeletonText animated style={{ width: '60%', height: 22, marginTop: 8 }} />
-                            <IonSkeletonText animated style={{ width: '40%', height: 12, marginTop: 4 }} />
-                        </IonCardContent>
-                    </IonCard>
-                </IonCol>
-            ))}
-        </IonRow>
-    </IonGrid>
+// Una hoja de cifras (la de KpiCard/RejillaKpi), a ras del borde.
+export const SkeletonKpis = ({ count = 4 }) => (
+    <div className="kpi-rejilla" aria-busy="true" aria-label="Cargando cifras">
+        {Array.from({ length: count }).map((_, i) => (
+            <div className="kpi-loseta kpi-loseta--esqueleto" key={i}>
+                <Hueso ancho={36} alto={36} radio={11} />
+                <Hueso ancho="55%" alto={26} style={{ marginTop: 14 }} />
+                <Hueso ancho="40%" alto={12} style={{ marginTop: 8 }} />
+            </div>
+        ))}
+    </div>
 );

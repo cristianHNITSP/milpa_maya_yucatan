@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import {
-    IonList, IonListHeader, IonLabel, IonItem, IonNote, IonIcon,
-    IonSegment, IonSegmentButton, IonChip, IonSkeletonText,
-} from '@ionic/react';
+import { IonIcon } from '@ionic/react';
+import { Hueso } from './LoadingSkeletons';
 import { bulbOutline, waterOutline } from 'ionicons/icons';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 import { cultivoPorNombre } from '../utils/cultivos';
+import Pastilla from './bits/Pastilla';
+import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
 
 /**
  * Con qué se riega cada cultivo — ANTES de dimensionar, no después.
@@ -41,17 +42,17 @@ const PasoRiegoCultivos = ({
 
     if (cargando || !metodos.length) {
         return (
-            <IonList className="alta-parcela__lista">
-                <IonListHeader><IonLabel>Cómo riegas cada cultivo</IonLabel></IonListHeader>
+            <Seccion className="alta-parcela__lista">
+                <SeccionTitulo><Rotulo>Cómo riegas cada cultivo</Rotulo></SeccionTitulo>
                 {grupos.map((g) => (
-                    <IonItem key={g.cultivo}>
-                        <IonLabel>
-                            <IonSkeletonText animated style={{ width: '35%', height: 12 }} />
-                            <IonSkeletonText animated style={{ width: '70%', height: 28 }} />
-                        </IonLabel>
-                    </IonItem>
+                    <Renglon key={g.cultivo}>
+                        <span className="esqueleto__textos">
+                            <Hueso ancho="35%" alto={12} />
+                            <Hueso ancho="70%" alto={28} radio={8} />
+                        </span>
+                    </Renglon>
                 ))}
-            </IonList>
+            </Seccion>
         );
     }
 
@@ -77,21 +78,21 @@ const PasoRiegoCultivos = ({
 
     return (
         <>
-            <IonList className="alta-parcela__lista">
-                <IonListHeader>
-                    <IonLabel>Cómo riegas cada cultivo</IonLabel>
-                </IonListHeader>
-                <IonItem lines="none">
-                    <IonLabel className="ion-text-wrap">
-                        <IonNote>
+            <Seccion className="alta-parcela__lista">
+                <SeccionTitulo>
+                    <Rotulo>Cómo riegas cada cultivo</Rotulo>
+                </SeccionTitulo>
+                <Renglon lines="none">
+                    <Rotulo className="ion-text-wrap">
+                        <Nota>
                             Puedes regar cada cultivo distinto sin dejar de tener
                             un solo sistema: los turnos de riego no mezclan
                             método, así que la bomba entrega la presión que toca
                             en cada uno.
                             {esMixta && ' Con dos métodos el riego tarda más, porque los turnos van uno tras otro.'}
-                        </IonNote>
-                    </IonLabel>
-                </IonItem>
+                        </Nota>
+                    </Rotulo>
+                </Renglon>
 
                 {grupos.map((g) => {
                     const cultivo = cultivoPorNombre(g.cultivo);
@@ -100,60 +101,60 @@ const PasoRiegoCultivos = ({
                     const sug = sugerenciaDe(g.cultivo);
                     const discrepa = sug && sug.id !== elegido;
                     return (
-                        <IonItem key={g.cultivo} lines="full">
-                            <IonLabel className="ion-text-wrap">
+                        <Renglon key={g.cultivo} lines="full">
+                            <Rotulo className="ion-text-wrap">
                                 <h3>{g.cultivo}</h3>
-                                <IonNote>
+                                <Nota>
                                     {g.mecates} mecate{g.mecates === 1 ? '' : 's'}
-                                    {g.areaHa != null && ` · ${g.areaHa.toFixed(3)} ha`}
-                                </IonNote>
-                                <IonSegment
-                                    value={String(elegido ?? '')}
-                                    onIonChange={(e) => onCambio(id, Number(e.detail.value))}
-                                    style={{ marginTop: 8 }}
-                                >
-                                    {metodos.map((m) => (
-                                        <IonSegmentButton key={m.id} value={String(m.id)}>
-                                            <IonLabel>{m.nombre}</IonLabel>
-                                        </IonSegmentButton>
-                                    ))}
-                                </IonSegment>
+                                    {g.areaHa != null && `, ${g.areaHa.toFixed(3)} ha`}
+                                </Nota>
+                                {/* Sin método elegido todavía, el valor es '' y no se
+                                    marca ninguna casilla. */}
+                                <div style={{ marginTop: 8 }}>
+                                    <GrupoRadio
+                                        aria-label={`Método de riego de ${g.nombre ?? 'este cultivo'}`}
+                                        value={String(elegido ?? '')}
+                                        onIonChange={(e) => onCambio(id, Number(e.detail.value))}
+                                    >
+                                        {metodos.map((m) => (
+                                            <OpcionRadio key={m.id} value={String(m.id)}>{m.nombre}</OpcionRadio>
+                                        ))}
+                                    </GrupoRadio>
+                                </div>
                                 {discrepa && (
                                     <p style={{ marginTop: 6 }}>
                                         <IonIcon icon={bulbOutline} color="warning" />{' '}
-                                        <IonNote>
+                                        <Nota>
                                             Le iría mejor por {sug.nombre.toLowerCase()}
                                             {sug.motivo ? `: ${sug.motivo}` : '.'}
-                                        </IonNote>
+                                        </Nota>
                                     </p>
                                 )}
-                            </IonLabel>
-                        </IonItem>
+                            </Rotulo>
+                        </Renglon>
                     );
                 })}
-            </IonList>
+            </Seccion>
 
             {/* Lo que va a quedar, de un vistazo: los mismos distintivos que
                 se ven flotando sobre el mapa en el paso anterior. */}
-            <IonList className="alta-parcela__lista">
-                <IonListHeader><IonLabel>Así queda</IonLabel></IonListHeader>
-                <IonItem lines="none">
+            <Seccion className="alta-parcela__lista">
+                <SeccionTitulo><Rotulo>Así queda</Rotulo></SeccionTitulo>
+                <Renglon lines="none">
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '6px 0' }}>
                         {grupos.map((g) => {
                             const cultivo = cultivoPorNombre(g.cultivo);
                             const elegido = porCultivo[cultivo?.id] ?? metodoParcelaId;
                             return (
-                                <IonChip key={g.cultivo} outline>
+                                <Pastilla key={g.cultivo}>
                                     <IonIcon icon={waterOutline} />
-                                    <IonLabel>
-                                        {g.cultivo}: {nombreDe(elegido).toLowerCase()}
-                                    </IonLabel>
-                                </IonChip>
+                                    {g.cultivo}: {nombreDe(elegido).toLowerCase()}
+                                </Pastilla>
                             );
                         })}
                     </div>
-                </IonItem>
-            </IonList>
+                </Renglon>
+            </Seccion>
         </>
     );
 };

@@ -31,6 +31,7 @@
 13. Checklist antes de dar por buena una pantalla
 14. Dos diseños nativos: iOS y Material 3
 15. Temas (paletas intercambiables): SIMDES Default y SIMDES Deep
+16. Componentes de React Bits (`src/components/bits/`)
 
 ---
 
@@ -52,13 +53,33 @@
    movimiento va SOLO en `scale` + `blur` + opacidad; para "crecer desde un
    borde" se usa `transform-origin` en ese borde, no un `translate`. (Los únicos
    `transform` permitidos: el `rotate` del spinner de carga, que es la propia
-   señal de estado, y el `translateX` de la transición direccional entre
-   pestañas — excepción única y acotada, ver §14.6.)
+   señal de estado, el `translateX` de la transición direccional entre
+   pestañas —ver §14.6— y la **navegación y los gestos**, ver abajo.)
+
+   **Excepción: navegación y gestos** (decidido con el usuario al migrar a
+   React Bits, §16). Se permite `translate` SOLO en:
+   - **Navegación**: el Dock (centrarlo, subir su etiqueta) y la transición
+     entre pasos de un asistente.
+   - **Gestos**: lo que sigue al dedo o representa un desplazamiento físico —
+     el pulgar de `SquishSwitch` y de `RubberSegment`, el pomo de
+     `SlideCommit`, los extremos de `ElasticSlider` al estirarse, la pastilla
+     de `GlideSelect`, el abanico de hojas al abrir un `Folder`.
+
+   Tarjetas, textos, listas, chips e iconos siguen sin `translate`: su
+   movimiento es `scale` + `blur` + opacidad (y altura para cerrar el hueco de
+   una fila que sale). Con reducir movimiento o en gama baja, nada de esto se
+   anima (`utils/movimiento.js`).
 5. **Componentes nativos de Ionic, siempre.** Si Ionic tiene el componente, se usa
    ese (`IonCard`, `IonList`, `IonChip`, `IonBadge`, `IonModal`, `IonSkeletonText`,
    `IonSegment`…). CSS propio solo para: posicionamiento de overlays, ajustes de
    tokens y patrones de §3 que Ionic no cubre. **Nada de `<div class="card">`
    reinventando un `IonCard`.**
+   **Excepción decidida con el usuario:** los controles y la navegación que
+   ahora dan los componentes de React Bits (§16) — `RubberSegment` en lugar de
+   `IonSegment`, `SquishSwitch` en lugar de `IonToggle`, `SpringCheck` en lugar
+   de `IonCheckbox`, el `Dock` en lugar de `IonTabBar` y del raíl, `Stepper` en
+   lugar de `IonProgressBar` en el alta. Ionic sigue siendo el cimiento
+   (router, páginas, cabeceras, listas, modales, botones, formularios).
 6. **Dos diseños nativos, no uno estirado.** La app mantiene **dos pieles**:
    el diseño **iOS** y el diseño **Material 3**. Cuál se usa lo decide la
    constante `MODO_UI` en `main.jsx` (`'ios'` o `'md'`). **Contrato completo en
@@ -526,6 +547,11 @@ ion-card:hover { box-shadow: var(--shadow-sm); }
   interactivo dentro de una card de lista.
 
 ### 5.3 `IonSegment` como toolbar de contenido (grids de KPIs) — **NO TOCAR sin leer esto**
+
+> **Actualización (React Bits, §16):** el segmento de estas pantallas es ahora
+> `RubberSegment` (con `pestanas vertical ancho`, pista a ras del borde) y la
+> rejilla de KPIs es `RejillaKpi` + `KpiCard`. Lo que sigue explica el `IonSegment` anterior y
+> sigue valiendo para el porqué del alto y la alineación del toolbar.
 
 Patrón usado en `MiResumenPage`/`AdminResumenPage` para el segmento que divide
 vistas, y su grid de tarjetas KPI justo debajo. Costó varias vueltas encontrar
@@ -1219,7 +1245,8 @@ Además:
 - [ ] ¿Estados (viable/revisar/error) como chips tintados, no texto gris?
 - [ ] ¿Se ve bien en **claro, oscuro y alto contraste**, probado con el toggle?
 - [ ] ¿Botones de carga con `LqBtn`/`RefreshButton` (icono→spinner, label oculta)?
-- [ ] ¿**Cero `translate`** en toda la pantalla (hover, focus y entradas liquid glass)? El movimiento es solo `scale` + `blur` + opacidad; el hover de cards solo por sombra
+- [ ] ¿**Cero `translate`** fuera de navegación y gestos (§1.4)? El movimiento es solo `scale` + `blur` + opacidad; el hover de cards solo por sombra
+- [ ] ¿Los componentes de `bits/` respetan reducir movimiento y gama baja (§16)?
 - [ ] ¿Layout con `IonGrid` + visibilidad con `ion-hide-*` (no `@media display:none`)?
 - [ ] ¿Móvil: se apila limpio a 360 px, sheets con `IonModal` + breakpoints, safe areas respetadas, táctiles ≥ 44 px?
 - [ ] ¿Escritorio: ancho máximo legible, no una tira estirada?
@@ -1500,3 +1527,135 @@ se impone sobre cualquiera de ellos.
    `--ion-toolbar-background` afecta a **todos** los toolbars, el toolbar de
    segmentos (§5.3) fija su `--background` a `--surface-solid` para no volverse
    navy.
+
+---
+
+## 16. Componentes de React Bits (`src/components/bits/`)
+
+Adaptados de [React Bits](https://reactbits.dev) (variante JS + CSS), decididos
+con el usuario. **De Ionic queda el armazón** —router, páginas y su scroll,
+`IonHeader`/`IonToolbar`/`IonContent`/`IonFooter`, `IonModal`, alertas y hojas
+de acción (con la piel del kit, ver `theme/overlays-bits.css`), `IonIcon`— y
+**todo lo demás es del kit**: listas, filas, botones, campos, selectores,
+cargas y esqueletos. Nada de *liquid glass*, nada de fondos animados.
+
+**Reglas comunes (valen para cualquier componente nuevo de aquí):**
+
+1. **Tokens, cero hex.** Lo que se pinta en `<canvas>` lee su token en
+   ejecución con `colorDeToken` (`utils/movimiento.js`), así sigue al tema.
+2. **Reducir movimiento y gama baja apagan la animación.** En JS,
+   `animacionesActivas()`; en CSS, `.ax-reduce-motion`,
+   `@media (prefers-reduced-motion: reduce)` y `.bits-gama-baja` (la pone
+   `main.jsx` en `<html>`). El componente sigue funcionando, quieto.
+3. **API de Ionic donde sustituye a uno de Ionic** (`checked`,
+   `onIonChange(e)`/`onIonInput(e)` con `e.detail`, `slot`, `aria-label`),
+   para que el cambio en cada pantalla sea de una línea.
+4. **Efectos como capa DENTRO del elemento**, no envolviéndolo: no cambian
+   márgenes ni vuelven a montar lo de dentro.
+5. **`translate` solo en navegación y gestos** (§1.4).
+6. **Mate.** Nada de brillos que sigan al cursor (el filo especular de
+   SpecularButton se quitó a pedido), nada de vidrio ni de reflejos
+   blancuzcos en los iconos, nada de desenfoque en las entradas (la cifra que
+   cuenta se tiene que ver).
+7. **Alto contraste**: sin degradados ni texto a medio tono.
+8. **Gestos**: lo que se arrastra dentro del menú, el Dock o un carrusel corta
+   `touchstart`/`touchmove` nativos (si no, el gesto del menú de Ionic se los
+   lleva). En táctil, elegir es un TOQUE: pasar el dedo por encima no elige.
+
+### 16.1 Qué va dónde
+
+| Necesidad | Componente | Notas |
+|---|---|---|
+| Navegación principal | `Dock` | Parámetros del original (distancia 200, base 50, aumento 70, resorte `{0.1, 150, 12}`). Teléfono: flota abajo, SOLO los destinos (sin «+»: trazar es "Marcar parcela" en el mapa); lupa con ratón o **manteniendo y arrastrando** el dedo; la etiqueta es HIJA del icono. Escritorio: barra lateral con el «+» (más chico que los destinos) y, al pie, Avisos, Preferencias, Mi perfil. Tumbado (poco alto): sin «+» y los iconos se encogen hasta caber |
+| Secciones de una pantalla | `RubberSegment` (`pestanas ancho`) | Indicador elástico que se arrastra; se desliza de lado si no caben; insignia con `EtiquetaSeccion` (`Counter`). **Solo para secciones**, no para elegir opciones |
+| Elegir una entre pocas, corta y visible | `JellyRadio` (pastillas) | Zonas, tema, filtro por proyecto, modo del toque, tipo de cuenta. Se deslizan de lado si no caben |
+| Elegir una opción con nombre (y descripción) | `GrupoRadio` + `OpcionRadio` | Casillas en filas: escenario, método de riego, suelo, goteros, lluvia. **No un control segmentado** |
+| Interruptor / casilla | `SquishSwitch` / `SpringCheck` | |
+| Desplegable | `GlideSelect` (+ `Opcion`) | Con ratón: bajar-recorrer-soltar. Con el dedo: toque. El menú mide su contenido y se ancla por el lado en que cabe |
+| Cifra ajustable | `ScrubField` | Tamaño de texto, separación y ancho mojado, piezas de accesorios. Arrastrar el rótulo o escribir |
+| Valor por pasos con recorrido | `WakeSlider` | Opacidad de la capa: regla de barras finas, pista y perilla |
+| Listas | `Lista` + `Fila` (+ `CabeceraLista`) | Losetas de AnimatedList; con `acciones`, `SwipeRow`. En pantalla angosta, una fila con casilla no lleva además icono |
+| Paneles de datos y formularios | `Seccion`, `SeccionTitulo`, `Renglon`, `Rotulo`, `Nota`, `Campo` | Sustituyen a `IonList`/`IonItem`/`IonLabel`/`IonNote`/`IonInput`/`IonTextarea` con la misma forma (`slot="start"`/`"end"`). El renglón ENVUELVE: el texto nunca baja de 12rem y las acciones del final bajan a otra línea. `Campo` sin `label` es solo el control (para meterlo en el `<label>` de quien lo usa) y con `multilinea` crece con lo escrito |
+| Filas que entran y salen de una lista | `FilaAnimada` / `FilasAnimadas` | Un `Renglon` con alto y opacidad animados |
+| Plegable | `<details class="plegable">` | Nativo, con el renglón del kit. Si lo abre un interruptor, `.desplegable` controlado (no un acordeón que haya que bloquear) |
+| Botones | `Boton` (`LqBtn` es una capa fina encima) | `principal`/`secundario`/`claro`/`peligro`, tintas `--tinta-peligro/-aviso/-exito`; `destacado` = StarBorder, solo si se puede pulsar |
+| Deslizar acciones de una fila | `SwipeRow` | Nunca una acción que pida confirmación (la fila se va antes de que el diálogo conteste) |
+| A la papelera | `FuseButton` | Se deshace mientras arde la mecha |
+| Borrar para siempre | `HoldButton` | Mantener pulsado. Lo que tiene par (parcela ⇄ proyecto) sigue su diálogo (`utils/confirmarBorradoPar.js`) |
+| Un gesto deliberado que manda algo al servidor | `SlideCommit` | Volver a generar un documento, actualizar un producto |
+| Mandar a hacer algo que tarda | `SlingButton` | Generar el documento |
+| Estado de algo | `StatusMark` | Proyecto, documento (con progreso), trazado de la parcela |
+| Trabajo en curso con pasos | `ProgresoTrabajo` (`ThoughtLine` + `StatusMark`), `CallChip` | Documento generándose, búsquedas del bot |
+| Cifras | `KpiCard` en `RejillaKpi` (`SpotlightCard` + `GlassIcon` mate + `CountUp`) | Hoja a ras del borde, rejilla intrínseca |
+| Contador que cambia | `Counter` | Insignias, avisos, paginador |
+| Uno de varios contenidos, de uno en uno | `Carousel` | Consejos de riego |
+| Cargando | `LatticeLoader`; esqueletos de `LoadingSkeletons` (`Hueso`) | Los esqueletos usan las MISMAS piezas que lo que va a llegar |
+| Etiqueta de un botón de solo icono | `WarmTooltip` | Panel de trazado, tarjeta de parcela |
+| Lo seleccionado / nuevo | `BorderGlow` | Filo fijo, sin barrido |
+| Saludo | `BlurText` | |
+| Retroalimentación de un toque | `ClickSpark` (`data-chispa`) | Un lienzo global |
+| Estado vacío | `ListaVacia` (con `Waves`) | |
+| Avisos (toasts) | **Sileo** (`components/ui/AvisosTrabajo.jsx`, `theme/sileo-simdes.css`) | Pedido explícito: se quedan en Sileo, con la piel del kit (superficie mate, filo claro, radio 14) |
+
+### 16.2 Distribución
+
+**Rejillas intrínsecas, no columnas por punto de corte.** Cada bloque dice su
+ancho mínimo legible y caben los que caben:
+`grid-template-columns: repeat(auto-fit | auto-fill, minmax(min(100%, Xrem), 1fr))`
+— tarjetas de parcela 20rem, cifras 10.5rem, secciones de Mi Resumen 26rem —,
+y `columns: 24rem` para las páginas de varias secciones. Así el teléfono, la
+tableta, el escritorio y un monitor ancho salen solos, sin mantener
+`@media` por pantalla. En el teléfono el cromo de arriba es compacto (barra
+de 48 px, saludo en una línea) y el pie de un modal no pasa de dos filas.
+
+### 16.3 El mapa
+
+El HUD es UNA barra de lectura (`.hud-lectura`/`.hud-dato`, filetes entre
+datos, acciones al final) y los controles son celdas con el mismo lenguaje
+(radio 12, filo claro). La franja de arriba (`.map-hud-arriba`) lleva la
+lectura y «Marcar parcela» en la MISMA fila; si la lectura no cabe entera, el
+botón baja a la segunda fila (la del buscador), a la derecha. Las celdas
+bajan a 32/30 px en pantallas bajas. Pedir "nueva parcela" estando ya en el
+mapa se atiende al momento (`onPedidoDibujo`), no solo al entrar a la vista.
+
+**Acceso y registro:** una SpotlightCard con `Campo` (icono dentro,
+placeholder) y `Boton`; sin animaciones que pasen solas (lo que se mueve
+responde a un gesto).
+
+### 16.4 Alineación, filtros y esqueletos
+
+- **Todo lo que va bajo la barra de secciones se alinea a 16 px** del borde
+  y a 16 px de la barra (`.pagina-columnas`). Una fila de pastillas
+  (`.filtro-pildoras` con `JellyRadio`) saca fuera el aire que el grupo se
+  reserva para hincharse (margen negativo con `--jr-pad-x/y`): a ras queda
+  el borde de la pastilla, no el del aire.
+- **Lo que un filtro cambia entra por el lado del que viene**
+  (`components/Filtrado.jsx` + `.filtrado` en `theme/segmentos.css`): las
+  pastillas son una fila, como las pestañas, así que el contenido llega desde
+  la derecha o la izquierda con la misma `seg-entra`. El envoltorio es
+  `display: contents` para no romper las columnas del escritorio; la primera
+  pintura no anima (la pestaña ya entra).
+- **Esqueletos solo con `Hueso`** (`LoadingSkeletons`), nunca
+  `ion-skeleton-text`; varias líneas van en `.esqueleto__textos`, y cada
+  esqueleto tiene la SILUETA de lo que llega (el tablero de Operación reserva
+  su misma rejilla).
+- **Hoja de cifras vs. tarjetas:** `RejillaKpi` a ras del borde es para la
+  CABECERA de una página (Mi Resumen, Administración, clima); en medio del
+  contenido (Mi Perfil, cifras del último proyecto) va `tarjetas`, con su
+  margen y su filo.
+
+### 16.5 El tablero de Operación (`components/graficas/Operacion.jsx`)
+
+Un tablero, no una pizarra de tarjetas iguales: rejilla de 12 columnas por
+**consulta de contenedor** (8 + 4 en escritorio, pares en tableta, apilado en
+teléfono); cabecera con periodo y hora; tres losetas de cifra (icono mate,
+`CountUp`, variación como pastilla con flecha, chispa a lo ancho que se lee
+al apuntar); **Lectura del mes** —hallazgos en frases con tono (aviso / va
+bien / dato), generados de los datos— y **Catálogo y pendientes** con acceso
+a su pestaña; la gráfica grande de altas por mes (serie elegida con
+`JellyRadio`, mes en curso destacado con su cifra); rankings con puesto,
+cuenta, cuota y barra; y la nube superficie/potencia con lectura por
+cercanía (guías a los ejes con su valor). Las gráficas se dibujan **al tamaño
+real del hueco** (ResizeObserver), no con `viewBox` escalado. Todo dato entra
+animado (crecer, trazar, brotar) y se apaga con reducir movimiento. Dataviz:
+magnitud en un tono, identidad solo en los estados, texto en tinta de texto.

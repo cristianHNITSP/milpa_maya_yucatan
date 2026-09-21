@@ -1,20 +1,9 @@
 import { useMemo, useState } from 'react';
-import {
-    IonModal,
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonButtons,
-    IonButton,
-    IonIcon,
-    IonContent,
-    IonSearchbar,
-    IonList,
-    IonItem,
-    IonLabel,
-} from '@ionic/react';
+import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent, IonSearchbar } from '@ionic/react';
 import { close, checkmarkOutline, banOutline } from 'ionicons/icons';
 import { normalizar } from '../utils/buscarLugar';
+import { Seccion, Renglon, Rotulo } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 /**
  * Selector de municipio buscable — reemplaza el `<IonSelect>` plano (lista de
@@ -69,9 +58,7 @@ const MunicipioPickerModal = ({ isOpen, onDidDismiss, municipios, value, onSelec
                 <IonToolbar>
                     <IonTitle>Municipio</IonTitle>
                     <IonButtons slot="end">
-                        <IonButton onClick={onDidDismiss}>
-                            <IonIcon slot="icon-only" icon={close} />
-                        </IonButton>
+                        <Boton variante="claro" icono={close} onClick={onDidDismiss} />
                     </IonButtons>
                 </IonToolbar>
                 <IonToolbar>
@@ -85,29 +72,29 @@ const MunicipioPickerModal = ({ isOpen, onDidDismiss, municipios, value, onSelec
             </IonHeader>
 
             <IonContent>
-                <IonList inset>
+                <Seccion>
                     {/* Quitar el municipio del perfil — mismo lugar donde antes
                         vivía "Sin municipio" implícito al no elegir nada. */}
-                    <IonItem button detail={false} lines="full" onClick={() => elegir('')}>
+                    <Renglon button detail={false} lines="full" onClick={() => elegir('')}>
                         <IonIcon slot="start" icon={banOutline} color="medium" aria-hidden="true" />
-                        <IonLabel color="medium">Sin municipio</IonLabel>
+                        <Rotulo color="medium">Sin municipio</Rotulo>
                         {!value && <IonIcon slot="end" icon={checkmarkOutline} color="primary" aria-hidden="true" />}
-                    </IonItem>
+                    </Renglon>
                     {filtrados.map((m, i) => (
-                        <IonItem
+                        <Renglon
                             key={m.clave}
                             button
                             detail={false}
                             lines={i === filtrados.length - 1 ? 'none' : 'full'}
                             onClick={() => elegir(m.nombre)}
                         >
-                            <IonLabel>{m.nombre}</IonLabel>
+                            <Rotulo>{m.nombre}</Rotulo>
                             {value === m.nombre && (
                                 <IonIcon slot="end" icon={checkmarkOutline} color="primary" aria-hidden="true" />
                             )}
-                        </IonItem>
+                        </Renglon>
                     ))}
-                </IonList>
+                </Seccion>
 
                 {filtrados.length === 0 && (
                     <p className="ion-text-center ion-padding" style={{ color: 'var(--text-muted)' }}>

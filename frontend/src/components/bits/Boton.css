@@ -1,0 +1,168 @@
+/* Boton (StarBorder de React Bits, en CSS). Ver Boton.jsx.
+   Tokens. Las luces que recorren el borde del destacado se desplazan: es el
+   componente (su "estrella" viaja), y se apagan con reducir movimiento. */
+.boton {
+    --boton-fondo: var(--ion-color-primary);
+    --boton-tinta: var(--ion-color-primary-contrast);
+    --boton-filo: color-mix(in srgb, var(--ion-color-primary-shade) 70%, transparent);
+
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    margin: 0;
+    border: 0;
+    border-radius: 14px;
+    background: var(--boton-fondo);
+    color: var(--boton-tinta);
+    font: inherit;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    isolation: isolate;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+    transition: scale 0.15s ease, background-color 0.2s ease, opacity 0.2s ease, box-shadow 0.2s ease;
+    box-shadow: inset 0 0 0 1px var(--boton-filo);
+}
+
+.boton--sm { height: 34px; padding: 0 12px; font-size: 0.8125rem; border-radius: 11px; }
+.boton--md { height: 42px; padding: 0 18px; font-size: 0.9375rem; }
+.boton--lg { height: 50px; padding: 0 24px; font-size: 1rem; border-radius: 16px; }
+.boton--icono { padding: 0; aspect-ratio: 1; }
+.boton--bloque { display: flex; width: 100%; }
+
+.boton--secundario {
+    --boton-fondo: var(--tint-primary);
+    --boton-tinta: var(--tint-primary-fg);
+    --boton-filo: color-mix(in srgb, var(--ion-color-primary) 22%, transparent);
+}
+
+.boton--claro {
+    --boton-fondo: transparent;
+    --boton-tinta: var(--ion-color-primary);
+    --boton-filo: transparent;
+}
+
+.boton--peligro {
+    --boton-fondo: var(--tint-danger);
+    --boton-tinta: var(--tint-danger-fg);
+    --boton-filo: color-mix(in srgb, var(--ion-color-danger) 25%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .boton:not(:disabled):hover {
+        background: color-mix(in srgb, var(--boton-fondo) 90%, var(--text-strong));
+    }
+    .boton--claro:not(:disabled):hover {
+        background: var(--id-toque, var(--tint-primary));
+    }
+}
+
+.boton:not(:disabled):active {
+    scale: 0.97;
+}
+
+.boton:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: 3px;
+}
+
+.boton:disabled {
+    cursor: default;
+}
+
+.boton--cargando:disabled {
+    opacity: 0.85;
+}
+
+.boton__cara {
+    position: relative;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    white-space: nowrap;
+}
+
+.boton__cara ion-icon {
+    font-size: 1.15em;
+    flex: none;
+}
+
+.boton--icono .boton__cara ion-icon {
+    font-size: 1.3em;
+}
+
+/* ── Destacado (StarBorder): dos luces recorren arriba y abajo ─────────── */
+.boton--destacado:not(:disabled) {
+    box-shadow: inset 0 0 0 1px var(--boton-filo), 0 6px 18px -8px color-mix(in srgb, var(--ion-color-primary) 70%, transparent);
+}
+
+.boton__estrella {
+    position: absolute;
+    z-index: 1;
+    width: 300%;
+    height: 50%;
+    border-radius: 50%;
+    opacity: 0.7;
+    pointer-events: none;
+    background: radial-gradient(circle, color-mix(in srgb, white 90%, var(--ion-color-primary-tint)), transparent 10%);
+    animation: 6s linear infinite alternate;
+}
+
+.boton__estrella--abajo {
+    bottom: -12px;
+    right: -250%;
+    animation-name: boton-estrella-abajo;
+}
+
+.boton__estrella--arriba {
+    top: -12px;
+    left: -250%;
+    animation-name: boton-estrella-arriba;
+}
+
+@keyframes boton-estrella-abajo {
+    from { transform: translate(0, 0); opacity: 1; }
+    to { transform: translate(-100%, 0); opacity: 0; }
+}
+
+@keyframes boton-estrella-arriba {
+    from { transform: translate(0, 0); opacity: 1; }
+    to { transform: translate(100%, 0); opacity: 0; }
+}
+
+.ax-reduce-motion .boton__estrella,
+.bits-gama-baja .boton__estrella {
+    animation: none;
+    opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+    .boton__estrella { animation: none; opacity: 0; }
+}
+
+.ion-palette-high-contrast .boton {
+    box-shadow: inset 0 0 0 1.5px var(--border-strong);
+}
+.ion-palette-high-contrast .boton__estrella {
+    display: none;
+}
+
+/* Un botón claro con tinta de peligro (eliminar en una fila). */
+.boton--tinta-peligro {
+    --boton-tinta: var(--ion-color-danger);
+}
+
+/* Un botón claro con tinta de aviso (reanudar una descarga en pausa). */
+.boton--tinta-aviso {
+    --boton-tinta: var(--ion-color-warning-shade, var(--ion-color-warning));
+}
+
+/* Un botón claro con tinta de éxito (aprobar). */
+.boton--tinta-exito {
+    --boton-tinta: var(--ion-color-success);
+}

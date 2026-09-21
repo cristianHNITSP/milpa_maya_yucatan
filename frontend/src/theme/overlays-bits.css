@@ -1,0 +1,325 @@
+/* =============================================================================
+   SIMDES · Modales, alertas, hojas de acción y popovers con el lenguaje del kit
+   -----------------------------------------------------------------------------
+   Ionic conserva lo que hace bien (foco atrapado, Escape, gesto de bajar la
+   hoja, apilado, lector de pantalla); aquí solo cambia cómo se VEN, para que
+   no parezcan de otra app junto a bits/: superficie mate `--surface-raised`,
+   filo claro, radio 16, botones con la forma de bits/Boton (radio 12, 40 px,
+   semibold, sin mayúsculas).
+
+   Alertas y hojas de acción son componentes con estilos ACOTADOS (clases
+   `.sc-ion-*` que Ionic inyecta en <head> al definirlos, a veces después de
+   esta hoja). Para ganarles sin `!important` los selectores llevan `html` y
+   la clase repetida: más específicos que los suyos, sea cual sea el orden.
+   ========================================================================== */
+
+/* ── Modales ─────────────────────────────────────────────────────────────── */
+
+html ion-modal {
+    --border-radius: 16px;
+    --backdrop-opacity: 0.32;
+}
+
+/* Hoja (teléfono): solo las esquinas de arriba se redondean. */
+html ion-modal.modal-sheet {
+    --border-radius: 20px;
+}
+
+/* A pantalla completa (teléfono sin hoja): sin radio, ocupa el borde. */
+@media (max-width: 767px) {
+    html ion-modal:not(.modal-sheet):not(.modal-card) {
+        --border-radius: 0;
+    }
+}
+
+/* La cabecera y el pie de un modal: sin sombra de Material, con un filete
+   de separación; el título con el peso de los títulos del kit. */
+html ion-modal ion-header ion-toolbar {
+    --background: var(--surface-raised);
+    --border-width: 0 0 1px;
+    --border-color: var(--border-light);
+}
+
+html ion-modal ion-header::after,
+html ion-modal ion-footer::before {
+    display: none;
+}
+
+html ion-modal ion-header {
+    box-shadow: none;
+}
+
+html ion-modal ion-footer ion-toolbar {
+    --background: var(--surface-raised);
+    --border-width: 1px 0 0;
+    --border-color: var(--border-light);
+    --padding-start: 12px;
+    --padding-end: 12px;
+}
+
+html ion-modal ion-footer {
+    box-shadow: none;
+}
+
+html ion-modal ion-toolbar ion-title {
+    font-size: 1.0625rem;
+    font-weight: 700;
+    color: var(--text-strong);
+    letter-spacing: 0;
+}
+
+/* ── Alertas ─────────────────────────────────────────────────────────────── */
+
+html ion-alert.alert-md.alert-md,
+html ion-alert.alert-ios.alert-ios {
+    --background: var(--surface-raised);
+    --max-width: min(92vw, 400px);
+    --backdrop-opacity: 0.32;
+}
+
+html ion-alert .alert-wrapper.alert-wrapper {
+    border-radius: 16px;
+    border: 1px solid var(--border-light);
+    box-shadow: 0 18px 50px -12px color-mix(in srgb, black 40%, transparent);
+}
+
+html ion-alert .alert-head.alert-head {
+    padding: 20px 20px 6px;
+    text-align: start;
+}
+
+html ion-alert .alert-title.alert-title {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--text-strong);
+}
+
+html ion-alert .alert-sub-title.alert-sub-title {
+    margin-top: 4px;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+html ion-alert .alert-message.alert-message {
+    padding: 4px 20px 12px;
+    font-size: 0.9375rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    text-align: start;
+}
+
+/* Botones: fila a la derecha, del tamaño de bits/Boton. */
+html ion-alert .alert-button-group.alert-button-group {
+    display: flex;
+    flex-wrap: wrap-reverse;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 8px 16px 16px;
+}
+
+html ion-alert .alert-button.alert-button {
+    flex: 0 1 auto;
+    min-width: 0;
+    height: 40px;
+    margin: 0;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--ion-color-primary);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    text-transform: none;
+    transition: background-color 0.15s ease;
+}
+
+html ion-alert .alert-button.alert-button .alert-button-inner {
+    justify-content: center;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    html ion-alert .alert-button.alert-button:hover {
+        background: var(--tint-primary);
+    }
+}
+
+/* Cancelar: apagado, nunca compite con la acción. */
+html ion-alert .alert-button.alert-button-role-cancel {
+    color: var(--text-secondary);
+}
+
+/* La acción: el último botón que no es cancelar, lleno de marca. */
+html ion-alert .alert-button.alert-button:last-child:not(.alert-button-role-cancel) {
+    background: var(--ion-color-primary);
+    color: var(--ion-color-primary-contrast);
+}
+
+html ion-alert .alert-button.alert-button:last-child:not(.alert-button-role-cancel):hover {
+    background: var(--ion-color-primary-shade);
+}
+
+/* Destructiva: tinte de peligro; llena si además es la acción. */
+html ion-alert .alert-button.alert-button-role-destructive {
+    color: var(--ion-color-danger);
+}
+
+html ion-alert .alert-button.alert-button-role-destructive:hover {
+    background: var(--tint-danger);
+}
+
+html ion-alert .alert-button.alert-button-role-destructive:last-child {
+    background: var(--ion-color-danger);
+    color: var(--ion-color-danger-contrast);
+}
+
+html ion-alert .alert-button.alert-button-role-destructive:last-child:hover {
+    background: var(--ion-color-danger-shade);
+}
+
+html ion-alert .alert-button.alert-button:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: 2px;
+}
+
+/* Opciones (radio/casilla) y campos dentro de una alerta: renglones del kit. */
+html ion-alert .alert-radio-group.alert-radio-group,
+html ion-alert .alert-checkbox-group.alert-checkbox-group {
+    margin: 0 16px;
+    border: 1px solid var(--border-light);
+    border-radius: 12px;
+    overflow: auto;
+}
+
+html ion-alert .alert-tappable.alert-tappable {
+    min-height: 48px;
+    color: var(--text-strong);
+}
+
+html ion-alert .alert-tappable.alert-tappable + .alert-tappable {
+    border-top: 1px solid var(--border-light);
+}
+
+html ion-alert .alert-radio-label.alert-radio-label,
+html ion-alert .alert-checkbox-label.alert-checkbox-label {
+    font-size: 0.9375rem;
+    color: var(--text-strong);
+    white-space: normal;
+}
+
+html ion-alert .alert-input.alert-input {
+    min-height: 40px;
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-sunken);
+    color: var(--text-strong);
+    font-size: 1rem;
+}
+
+html ion-alert .alert-input.alert-input:focus {
+    border-color: var(--ion-color-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ion-color-primary) 22%, transparent);
+}
+
+html ion-alert .alert-input-group.alert-input-group {
+    padding: 4px 20px 8px;
+}
+
+/* ── Hojas de acción ─────────────────────────────────────────────────────── */
+
+html ion-action-sheet.action-sheet-md.action-sheet-md,
+html ion-action-sheet.action-sheet-ios.action-sheet-ios {
+    --background: var(--surface-raised);
+    --backdrop-opacity: 0.32;
+    --button-background-hover: var(--tint-primary);
+    --button-background-activated: var(--tint-primary);
+    --button-background-selected: var(--tint-primary);
+    --button-color: var(--text-strong);
+    --color: var(--text-strong);
+}
+
+html ion-action-sheet .action-sheet-container.action-sheet-container {
+    padding: 0 8px 8px;
+}
+
+html ion-action-sheet .action-sheet-group.action-sheet-group {
+    margin-top: 8px;
+    border-radius: 16px;
+    border: 1px solid var(--border-light);
+    overflow: hidden;
+    box-shadow: 0 -8px 30px -12px color-mix(in srgb, black 35%, transparent);
+}
+
+html ion-action-sheet .action-sheet-title.action-sheet-title {
+    height: auto;
+    min-height: 0;
+    padding: 16px 20px 8px;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ion-color-primary);
+}
+
+html ion-action-sheet .action-sheet-sub-title.action-sheet-sub-title {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+
+html ion-action-sheet .action-sheet-button.action-sheet-button {
+    min-height: 52px;
+    padding: 0 20px;
+    font-size: 0.9375rem;
+    font-weight: 500;
+}
+
+html ion-action-sheet .action-sheet-button.action-sheet-button + .action-sheet-button {
+    border-top: 1px solid var(--border-light);
+}
+
+html ion-action-sheet .action-sheet-icon.action-sheet-icon {
+    margin-inline-end: 16px;
+    font-size: 1.3rem;
+    color: var(--text-secondary);
+}
+
+html ion-action-sheet .action-sheet-destructive.action-sheet-destructive,
+html ion-action-sheet .action-sheet-destructive.action-sheet-destructive .action-sheet-icon {
+    color: var(--ion-color-danger);
+}
+
+/* Cancelar, en su propio bloque (el segundo grupo): centrado y apagado. */
+html ion-action-sheet .action-sheet-group-cancel.action-sheet-group-cancel .action-sheet-button {
+    justify-content: center;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+html ion-action-sheet .action-sheet-group-cancel.action-sheet-group-cancel .action-sheet-button-inner {
+    justify-content: center;
+}
+
+/* ── Popovers ────────────────────────────────────────────────────────────── */
+
+html ion-popover {
+    --background: var(--surface-raised);
+    --box-shadow: 0 14px 40px -12px color-mix(in srgb, black 35%, transparent);
+}
+
+html ion-popover::part(content) {
+    border-radius: 14px;
+    border: 1px solid var(--border-light);
+}
+
+/* ── Alto contraste: filos marcados ─────────────────────────────────────── */
+.ion-palette-high-contrast ion-alert .alert-wrapper,
+.ion-palette-high-contrast ion-action-sheet .action-sheet-group,
+.ion-palette-high-contrast ion-popover::part(content) {
+    border-color: var(--border-strong);
+}

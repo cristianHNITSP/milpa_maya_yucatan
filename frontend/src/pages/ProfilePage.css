@@ -49,36 +49,8 @@
     margin-top: 0.5rem;
 }
 
-/* ── Rejilla de resumen de la cuenta ─────────────────────────────────────── */
-.perfil-resumen {
-    display: grid;
-    /* auto-fit + minmax: 3 columnas en móvil ancho, 2 en pantallas estrechas
-       o con la escala de texto al 140%, sin media queries propias. */
-    grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
-    gap: 0.6rem;
-    margin: 1rem 16px;
-}
-
-.perfil-kpi {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0.85rem 0.5rem;
-    text-align: center;
-}
-
-.perfil-kpi__valor {
-    font-size: 1.35rem;
-    font-weight: 600;
-    line-height: 1.1;
-    color: var(--text-strong);
-}
-
-.perfil-kpi__label {
-    font-size: 0.75rem;
-    color: var(--text-muted);
-}
+/* (El resumen de la cuenta es la hoja de datos de KpiCard.css; los
+   accesos, bits/GlassIcons.css.) */
 
 /* ── Notas legales / ayudas ──────────────────────────────────────────────── */
 .perfil-nota {
@@ -105,7 +77,7 @@
    tengan transform. */
 .perfil-guardar {
     position: sticky;
-    bottom: 0;
+    bottom: var(--hueco-dock, 0px); /* por encima del Dock del teléfono */
     z-index: 10;
     display: flex;
     align-items: center;
@@ -166,11 +138,6 @@
     .perfil-guardar {
         max-width: 720px;
         margin-inline: auto;
-    }
-
-    .perfil-resumen {
-        margin-block: 1rem;
-        margin-inline: 16px;
     }
 }
 

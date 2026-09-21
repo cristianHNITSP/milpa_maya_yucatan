@@ -1,7 +1,6 @@
 import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
-import {
-    IonLabel, IonIcon, IonChip, IonSpinner, IonSkeletonText, useIonActionSheet,
-} from '@ionic/react';
+import { IonIcon, useIonActionSheet } from '@ionic/react';
+import { Hueso } from './LoadingSkeletons';
 import {
     removeCircleOutline, closeOutline, informationCircleOutline, checkmarkCircleOutline,
     cubeOutline, imageOutline, gridOutline,
@@ -28,6 +27,8 @@ import {
 import { pointInRing } from '../utils/geo';
 import './PintorMecates.css';
 import IconoCultivo from './IconoCultivo';
+import Pastilla from './bits/Pastilla';
+import LatticeLoader from './bits/LatticeLoader';
 
 // Icono por preset — un glifo que sugiere el EJE del corte (o el resultado,
 // para cuadrantes/16), no la cantidad exacta de partes: la etiqueta del
@@ -1756,7 +1757,7 @@ const PintorMecates = ({
             <div className="pintor__mapa" ref={contenedorRef}>
                 {cargando && (
                     <div className="pintor__cargando" aria-hidden="true">
-                        <IonSpinner name="crescent" />
+                        <LatticeLoader label="Cargando" />
                     </div>
                 )}
 
@@ -1908,12 +1909,14 @@ const PintorMecates = ({
                     "Quitar" entraba y salía de golpe, sin liquid glass.
 
                     `inert` mientras está fuera: no basta con no verse, no debe
-                    poder pulsarse ni recibir el foco del tabulador. */}
+                    poder pulsarse ni recibir el foco del tabulador. Booleano, no
+                    `''`: en React 19 la cadena vacía es FALSO y el botón quedaba
+                    activo aunque no se viera. */}
                 <button
                     type="button"
                     className={`pintor__control pintor__control--soltar pintor__control--${celdaFijada != null ? 'dentro' : 'fuera'}`}
                     aria-label="Quitar la selección del mecate"
-                    inert={celdaFijada == null ? '' : undefined}
+                    inert={celdaFijada == null}
                     onClick={() => { fijadaRef.current = null; setCeldaFijada(null); setUltimaCelda(null); }}
                 >
                     <IonIcon icon={closeOutline} aria-hidden="true" />
@@ -1924,7 +1927,7 @@ const PintorMecates = ({
                     type="button"
                     className={`pintor__control pintor__control--expandir pintor__control--${puedeExpandirse ? 'dentro' : 'fuera'}`}
                     aria-label="Partir este mecate en mecates más chicos"
-                    inert={puedeExpandirse ? undefined : ''}
+                    inert={!puedeExpandirse}
                     onClick={abrirMenuPartir}
                 >
                     {/* `gridOutline` (cuadrícula 2×2) y no `expandOutline`
@@ -2035,7 +2038,7 @@ const PintorMecates = ({
                 que hay que leer antes de tocar los chips — "qué hacer" viene
                 antes que "qué elegir" (reportado: la guía se perdía metida
                 entre los chips, con poco contraste, un IonNote apagado).
-                `IonChip color="warning"` en vez de texto suelto: color e
+                `Pastilla color="warning"` en vez de texto suelto: color e
                 icono reales de estado, no un tono gris que hay que leer con
                 atención para notar que importa. */}
             {/* SIEMPRE hay un aviso de estado, nunca silencio: antes, en
@@ -2048,22 +2051,20 @@ const PintorMecates = ({
                 caso COMPLETO también dice algo, en verde, en vez de dejar
                 que la ausencia del aviso haga de confirmación. */}
             {grupos.length === 0 && sinUsar === 0 ? (
-                <IonChip color="warning" className="pintor__aviso">
+                <Pastilla color="warning" className="pintor__aviso">
                     <IonIcon icon={informationCircleOutline} aria-hidden="true" />
-                    <IonLabel>
-                        Elige un cultivo abajo y toca o arrastra sobre los cuadros para pintarlo
-                    </IonLabel>
-                </IonChip>
+                    Elige un cultivo abajo y toca o arrastra sobre los cuadros para pintarlo
+                </Pastilla>
             ) : sinAsignar > 0 ? (
-                <IonChip color="warning" className="pintor__aviso">
+                <Pastilla color="warning" className="pintor__aviso">
                     <IonIcon icon={informationCircleOutline} aria-hidden="true" />
-                    <IonLabel>{`Faltan ${sinAsignar} mecates por repartir`}</IonLabel>
-                </IonChip>
+                    {`Faltan ${sinAsignar} mecates por repartir`}
+                </Pastilla>
             ) : (
-                <IonChip color="success" className="pintor__aviso">
+                <Pastilla color="success" className="pintor__aviso">
                     <IonIcon icon={checkmarkCircleOutline} aria-hidden="true" />
-                    <IonLabel>Ya repartiste todos los mecates de tu parcela</IonLabel>
-                </IonChip>
+                    Ya repartiste todos los mecates de tu parcela
+                </Pastilla>
             )}
 
             {/* Cuánta TIERRA es lo ya repartido, no solo cuántos CUADROS
@@ -2103,10 +2104,10 @@ const PintorMecates = ({
                     // un array fijo) — mientras no llega, chips en blanco
                     // en vez de una paleta vacía que se ve rota.
                     Array.from({ length: 6 }, (_, i) => (
-                        <IonChip key={i} className="pintor__pincel pintor__pincel--cargando" disabled>
+                        <Pastilla key={i} className="pintor__pincel pintor__pincel--cargando" disabled>
                             <span className="pintor__muestra pintor__muestra--cargando" aria-hidden="true" />
-                            <IonSkeletonText animated style={{ width: 56, margin: 0 }} />
-                        </IonChip>
+                            <Hueso ancho={56} alto={12} />
+                        </Pastilla>
                     ))
                 ) : opciones.map((o) => {
                     const activo = pincel === o.valor;
@@ -2119,7 +2120,7 @@ const PintorMecates = ({
                     // visual habitual de "vacío a propósito", no un color.
                     const esSinUsar = o.valor === SIN_USAR;
                     return (
-                        <IonChip
+                        <Pastilla
                             key={o.valor}
                             role="radio"
                             aria-checked={activo}
@@ -2154,7 +2155,7 @@ const PintorMecates = ({
                                         <IconoCultivo nombre={o.valor} tam={16} />
                                     </>
                                 )}
-                            <IonLabel>{o.etiqueta}</IonLabel>
+                            {o.etiqueta}
                             {/* Equis DENTRO del chip elegido: es lo que dice
                                 que se puede soltar. Sin ella, que tocar el
                                 activo lo desmarcara era un secreto — no había
@@ -2168,7 +2169,7 @@ const PintorMecates = ({
                                     aria-hidden="true"
                                 />
                             )}
-                        </IonChip>
+                        </Pastilla>
                     );
                 })}
             </div>
@@ -2185,27 +2186,27 @@ const PintorMecates = ({
                 {!(grupos.length === 0 && sinUsar === 0) && (
                     <>
                         {grupos.map((g) => (
-                            <IonChip
+                            <Pastilla
                                 key={g.cultivo}
                                 className="pintor__chip"
                                 onClick={() => borrarGrupo(g.cultivo)}
                                 aria-label={`Quitar ${g.cultivo} de ${g.mecates} mecates`}
                             >
                                 <span className="pintor__muestra" style={{ background: colorDeCultivo(g.cultivo) }} aria-hidden="true" />
-                                <IonLabel>{g.cultivo} {g.mecates}</IonLabel>
+                                {g.cultivo} {g.mecates}
                                 <IonIcon icon={closeOutline} aria-hidden="true" />
-                            </IonChip>
+                            </Pastilla>
                         ))}
                         {sinUsar > 0 && (
-                            <IonChip
+                            <Pastilla
                                 className="pintor__chip"
                                 onClick={() => borrarGrupo(SIN_USAR)}
                                 aria-label={`Quitar "Sin usar" de ${sinUsar} mecates`}
                             >
                                 <span className="pintor__muestra" style={{ background: colorDeCultivo(SIN_USAR) }} aria-hidden="true" />
-                                <IonLabel>Sin usar {sinUsar}</IonLabel>
+                                Sin usar {sinUsar}
                                 <IonIcon icon={closeOutline} aria-hidden="true" />
-                            </IonChip>
+                            </Pastilla>
                         )}
                     </>
                 )}

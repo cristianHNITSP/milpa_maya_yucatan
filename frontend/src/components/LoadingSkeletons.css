@@ -1,0 +1,49 @@
+/* Esqueletos (LoadingSkeletons.jsx). Tokens. El hueso: la superficie
+   hundida con un brillo que la recorre. Sin movimiento con reducir
+   movimiento (queda el bloque quieto). */
+.hueso {
+    display: block;
+    flex: none;
+    max-width: 100%;
+    background:
+        linear-gradient(
+            100deg,
+            transparent 30%,
+            color-mix(in srgb, var(--surface-raised) 70%, transparent) 50%,
+            transparent 70%
+        ) var(--surface-sunken);
+    background-size: 220% 100%;
+    animation: hueso-brillo 1.4s ease-in-out infinite;
+}
+
+.hueso--quieto {
+    animation: none;
+    background: var(--surface-sunken);
+}
+
+@keyframes hueso-brillo {
+    from { background-position: 120% 0; }
+    to { background-position: -120% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hueso { animation: none; }
+}
+
+.ax-reduce-motion .hueso,
+.bits-gama-baja .hueso {
+    animation: none;
+}
+
+.esqueleto__textos {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* La loseta de cifras en espera: sin la entrada animada de las de verdad. */
+.kpi-loseta--esqueleto {
+    animation: none;
+}

@@ -1,13 +1,13 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
-import {
-    IonList, IonListHeader, IonLabel, IonItem, IonNote, IonIcon,
-    IonButton, IonSpinner, IonSelect, IonSelectOption,
-} from '@ionic/react';
-import { waterOutline, bulbOutline, checkmarkCircleOutline, createOutline } from 'ionicons/icons';
+import { IonIcon } from '@ionic/react';
+import Boton from './bits/Boton';
+import { waterOutline, bulbOutline, checkmarkCircleOutline, createOutline, saveOutline } from 'ionicons/icons';
 import { avisoOk, avisoError } from '../utils/avisos';
 import AjusteAsentado from './AjusteAsentado';
 import { actualizarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
+import GlideSelect, { Opcion } from './bits/GlideSelect';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
 
 /**
  * Regar cada cultivo como le conviene, sin dejar de ser un solo sistema.
@@ -223,13 +223,13 @@ const MetodoPorCultivoPanel = forwardRef(({
     // falta para poder usarlo. Se queda, y dice qué falta.
     if (!cultivos.length) {
         return (
-            <IonList inset>
-                <IonListHeader>
-                    <IonLabel>Riego por cultivo</IonLabel>
-                </IonListHeader>
-                <IonItem lines="none">
+            <Seccion>
+                <SeccionTitulo>
+                    <Rotulo>Riego por cultivo</Rotulo>
+                </SeccionTitulo>
+                <Renglon lines="none">
                     <IonIcon slot="start" icon={waterOutline} color="medium" />
-                    <IonLabel className="ion-text-wrap">
+                    <Rotulo className="ion-text-wrap">
                         {/* Sin "toda la parcela se riega por X": la parcela ya no
                             tiene un método propio que reportar, es
                             geometría. Sin mecates pintados no hay a quién
@@ -239,23 +239,23 @@ const MetodoPorCultivoPanel = forwardRef(({
                             asignado, así que no hay a qué asignarle un
                             método de riego.
                         </p>
-                        <IonNote>
+                        <Nota>
                             Para regar cada cultivo distinto —por ejemplo el maíz
                             por aspersión y la calabaza por goteo— primero hay
                             que repartir los mecates: edita la parcela y pinta
                             qué se siembra en cada uno.
-                        </IonNote>
-                    </IonLabel>
-                </IonItem>
-            </IonList>
+                        </Nota>
+                    </Rotulo>
+                </Renglon>
+            </Seccion>
         );
     }
 
     return (
-        <IonList inset>
-            <IonListHeader>
-                <IonLabel>Riego por cultivo</IonLabel>
-            </IonListHeader>
+        <Seccion>
+            <SeccionTitulo>
+                <Rotulo>Riego por cultivo</Rotulo>
+            </SeccionTitulo>
 
             {bloqueado && !soloLectura && (
                 <AjusteAsentado
@@ -264,9 +264,9 @@ const MetodoPorCultivoPanel = forwardRef(({
                 />
             )}
 
-            <IonItem lines="none">
-                <IonLabel className="ion-text-wrap">
-                    <IonNote>
+            <Renglon lines="none">
+                <Rotulo className="ion-text-wrap">
+                    <Nota>
                         Cada cultivo tiene su propio método de riego, el maíz
                         por aspersión y la calabaza por goteo, por ejemplo,
                         sin dejar de ser un solo sistema: se riega por
@@ -274,9 +274,9 @@ const MetodoPorCultivoPanel = forwardRef(({
                         entrega la presión que toca en cada uno.
                         {esMixta && ' Regar por turnos separados tarda más.'}
                         {faltanPorElegir && ' Falta elegir el método de algún cultivo.'}
-                    </IonNote>
-                </IonLabel>
-            </IonItem>
+                    </Nota>
+                </Rotulo>
+            </Renglon>
 
             {/* Dónde el método elegido no le conviene al cultivo, con el
                 motivo. No bloquea nada: es para decidir a sabiendas. */}
@@ -287,33 +287,33 @@ const MetodoPorCultivoPanel = forwardRef(({
                 // (`emisor_sin_presion_en_ficha`). El backend lo aparta y
                 // redacta el mensaje (brain.py::emisores_a_la_presion).
                 ? (
-                    <IonItem key={`presion-${a.producto}`} lines="none">
+                    <Renglon key={`presion-${a.producto}`} lines="none">
                         <IonIcon slot="start" icon={bulbOutline} color="medium" />
-                        <IonLabel className="ion-text-wrap">
+                        <Rotulo className="ion-text-wrap">
                             <p>{a.mensaje}</p>
                             {a.tipo === 'emisor_fuera_de_presion' ? (
-                                <IonNote>
+                                <Nota>
                                     Su ficha pide {a.presion_ficha_m} m; el sistema se dimensiona a{' '}
                                     {a.presion_diseno_m} m, la presión que comparten los demás emisores.
-                                </IonNote>
+                                </Nota>
                             ) : (
-                                <IonNote>
+                                <Nota>
                                     Captura su presión de operación en el catálogo (de la ficha del fabricante) para que vuelva a proponerse.
-                                </IonNote>
+                                </Nota>
                             )}
-                        </IonLabel>
-                    </IonItem>
+                        </Rotulo>
+                    </Renglon>
                 ) : (
-                    <IonItem key={`aviso-${a.cultivo_id}`} lines="none">
+                    <Renglon key={`aviso-${a.cultivo_id}`} lines="none">
                         <IonIcon slot="start" icon={bulbOutline} color="warning" />
-                        <IonLabel className="ion-text-wrap">
+                        <Rotulo className="ion-text-wrap">
                             <p>
                                 <strong>{a.cultivo}</strong> se regaría por{' '}
                                 {a.usa}, y le iría mejor por {a.sugerido}.
                             </p>
-                            {a.motivo && <IonNote>{a.motivo}</IonNote>}
-                        </IonLabel>
-                    </IonItem>
+                            {a.motivo && <Nota>{a.motivo}</Nota>}
+                        </Rotulo>
+                    </Renglon>
                 )
             ))}
 
@@ -329,90 +329,82 @@ const MetodoPorCultivoPanel = forwardRef(({
                 const elegido = porCultivo[clave] ?? null;
                 if (soloLectura) {
                     return (
-                        <IonItem key={clave} lines="none">
+                        <Renglon key={clave} lines="none">
                             <IonIcon slot="start" icon={waterOutline} color="primary" />
-                            <IonLabel className="ion-text-wrap">
+                            <Rotulo className="ion-text-wrap">
                                 <h3>{c.nombre}</h3>
                                 <p>{elegido == null ? 'Sin método elegido' : `Por ${nombreOSinDefinir(elegido)}`}</p>
-                            </IonLabel>
-                            <IonNote slot="end">
+                            </Rotulo>
+                            <Nota slot="end">
                                 {c.area_ha != null ? `${c.area_ha.toFixed(2)} ha` : ''}
-                            </IonNote>
-                        </IonItem>
+                            </Nota>
+                        </Renglon>
                     );
                 }
                 return (
-                    <IonItem key={clave}>
+                    <Renglon key={clave}>
                         <IonIcon slot="start" icon={waterOutline} color="primary" />
-                        <IonSelect
+                        <GlideSelect
                             label={c.nombre}
                             labelPlacement="stacked"
                             disabled={bloqueado}
                             placeholder="Elige un método para este cultivo"
-                            cancelText="Cancelar"
-                            okText="Aceptar"
                             value={elegido}
                             onIonChange={(e) => setPorCultivo((p) => ({
                                 ...p, [clave]: e.detail.value,
                             }))}
                         >
                             {metodosRiego.map((m) => (
-                                <IonSelectOption key={m.id} value={m.id}>
+                                <Opcion key={m.id} value={m.id}>
                                     {m.nombre}
-                                </IonSelectOption>
+                                </Opcion>
                             ))}
-                        </IonSelect>
-                        <IonNote slot="end">
+                        </GlideSelect>
+                        <Nota slot="end">
                             {c.area_ha != null ? `${c.area_ha.toFixed(2)} ha` : ''}
-                        </IonNote>
-                    </IonItem>
+                        </Nota>
+                    </Renglon>
                 );
             })}
 
             {esMixta && (
-                <IonItem lines="none">
+                <Renglon lines="none">
                     <IonIcon slot="start" icon={checkmarkCircleOutline} color="medium" />
-                    <IonLabel className="ion-text-wrap">
-                        <IonNote>
+                    <Rotulo className="ion-text-wrap">
+                        <Nota>
                             Con dos métodos la bomba se dimensiona a la presión
                             mayor y la eficiencia baja a la media de los dos
                             pesada por superficie. Vuelve a dimensionar para ver
                             cuánto cambia.
-                        </IonNote>
-                    </IonLabel>
-                </IonItem>
+                        </Nota>
+                    </Rotulo>
+                </Renglon>
             )}
 
             {soloLectura && onCambiar && (
-                <IonItem lines="none">
-                    <IonButton fill="outline" size="small" onClick={onCambiar}>
-                        <IonIcon slot="start" icon={createOutline} />
+                <Renglon lines="none">
+                    <Boton variante="secundario" tam="sm" icono={createOutline} onClick={onCambiar}>
                         Cambiar en el paso 3 del trazado
-                    </IonButton>
-                    <IonLabel className="ion-text-wrap" style={{ marginInlineStart: 12 }}>
-                        <IonNote>
+                    </Boton>
+                    <Rotulo className="ion-text-wrap">
+                        <Nota>
                             El método se elige con los cultivos delante, en
                             «Cómo riegas». Al cambiarlo hay que volver a
                             dimensionar.
-                        </IonNote>
-                    </IonLabel>
-                </IonItem>
+                        </Nota>
+                    </Rotulo>
+                </Renglon>
             )}
 
             {/* Sin botón propio cuando hay pie. Ver RiegoMedidoPanel. */}
             {!bloqueado && !conPie && (
-                <IonItem lines="none">
-                    <IonButton
-                        slot="end"
-                        size="small"
-                        disabled={!hayCambio || guardando}
-                        onClick={guardar}
-                    >
-                        {guardando ? <IonSpinner name="dots" /> : 'Guardar'}
-                    </IonButton>
-                </IonItem>
+                <Renglon lines="none">
+                    <Boton slot="end" tam="sm" icono={saveOutline} cargando={guardando} disabled={!hayCambio} onClick={guardar}>
+                        Guardar
+                    </Boton>
+                </Renglon>
             )}
-        </IonList>
+        </Seccion>
     );
 });
 

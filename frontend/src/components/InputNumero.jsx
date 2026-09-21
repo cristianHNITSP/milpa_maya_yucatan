@@ -1,9 +1,10 @@
-import { IonInput, IonIcon } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
+import { Campo } from './bits/Seccion';
 import { chevronUp, chevronDown } from 'ionicons/icons';
 import './InputNumero.css';
 
 /**
- * `IonInput type="number"` SIN las flechitas nativas del navegador (que son
+ * Un campo numérico (el `Campo` del kit) SIN las flechitas nativas del navegador (que son
  * diminutas, de otro estilo y salen hasta en los campos deshabilitados) y
  * CON un stepper propio: dos chevrones apilados a la derecha, del tamaño y
  * el tono del resto de la app. Reportado: "esa flecha horrible nativa del
@@ -22,8 +23,10 @@ const num = (v) => {
 
 const InputNumero = ({
     value, onIonInput, onIonChange, disabled,
-    step = 1, min, max, className = '', ...rest
+    step = 1, min, max, className = '', ...resto
 }) => {
+    // `labelPlacement` era de IonInput: no llega al <input>.
+    delete resto.labelPlacement;
     const paso = num(step) ?? 1;
     const tope = num(max);
     const piso = num(min);
@@ -42,9 +45,11 @@ const InputNumero = ({
 
     return (
         <div className={`input-numero ${disabled ? 'input-numero--inerte' : ''} ${className}`.trim()}>
-            <IonInput
+            {/* El campo del kit (bits/Seccion `Campo`), el mismo que el resto de
+                los formularios; `labelPlacement` era de IonInput y ya no aplica. */}
+            <Campo
                 type="number"
-                inputmode="decimal"
+                inputMode="decimal"
                 value={value}
                 disabled={disabled}
                 step={step}
@@ -52,7 +57,7 @@ const InputNumero = ({
                 max={max}
                 onIonInput={onIonInput}
                 onIonChange={onIonChange}
-                {...rest}
+                {...resto}
             />
             {!disabled && (
                 <div className="input-numero__pasos" aria-hidden="true">

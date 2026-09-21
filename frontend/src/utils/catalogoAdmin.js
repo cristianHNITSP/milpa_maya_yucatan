@@ -231,9 +231,12 @@ export async function restaurarVersion(recurso, productoId, version) {
  *  decidió antes. */
 export async function listarCandidatos({
     estado = 'pendiente', tipoProducto = null, enPeninsula = false, completo = false,
-    masDeUnaTienda = false, desde = null, pagina = 1,
+    masDeUnaTienda = false, desde = null, pagina = 1, porPagina = null,
 } = {}) {
     const params = new URLSearchParams({ estado, pagina });
+    // `porPagina`: cuántas filas traer. Para el TOTAL de la insignia basta
+    // con `meta`, así que se pide UNA fila en vez de las diez completas.
+    if (porPagina) params.set('por_pagina', String(porPagina));
     if (tipoProducto) params.set('tipo_producto', tipoProducto);
     // Solo los encontrados a partir de un momento (ISO 8601): "los de ESTA
     // búsqueda", ver `pedirSeccionAdmin` en utils/busquedasEnCurso.js.

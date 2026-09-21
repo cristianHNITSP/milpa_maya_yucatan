@@ -1,0 +1,251 @@
+/* GlideSelect (adaptado de React Bits). Ver GlideSelect.jsx. Tokens.
+   `translateY` en la pastilla: es un gesto (sigue al dedo/cursor), la
+   excepción de §1.4. */
+.glide-select {
+    --gs-ease: cubic-bezier(0.23, 1, 0.32, 1);
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+}
+
+.glide-select--stacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px 0;
+}
+
+.glide-select--start {
+    justify-content: space-between;
+    padding: 6px 0;
+}
+
+.glide-select[data-desactivado] {
+    /* Opacidad y cursor: theme/inerte.css (un solo lenguaje). */
+}
+
+.glide-select__rotulo {
+    color: var(--text-strong);
+    font-size: 0.9375rem;
+}
+
+.glide-select--stacked .glide-select__rotulo {
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+}
+
+.glide-select__disparador {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    height: 40px;
+    margin: 0;
+    padding: 0 10px 0 12px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
+    color: var(--text-strong);
+    font: inherit;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    cursor: pointer;
+    outline: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    transition: background-color 0.1s ease, border-color 0.15s ease, scale 0.16s var(--gs-ease);
+}
+
+.glide-select--stacked .glide-select__disparador,
+.glide-select--solo .glide-select__disparador {
+    width: 100%;
+}
+
+.glide-select--start .glide-select__disparador {
+    max-width: 60%;
+}
+
+.glide-select__disparador:disabled {
+    cursor: default;
+}
+
+.glide-select__disparador:focus-visible {
+    box-shadow: 0 0 0 2px var(--id-foco, var(--ion-color-primary));
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .glide-select__disparador:not(:disabled):hover {
+        border-color: var(--border-strong);
+    }
+}
+
+.glide-select__disparador[aria-expanded='true'] {
+    border-color: var(--ion-color-primary);
+}
+
+.glide-select__disparador:not(:disabled):active {
+    scale: 0.98;
+}
+
+.glide-select__valor {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.glide-select__valor[data-vacio] {
+    color: var(--text-muted);
+}
+
+.glide-select[data-cambio] .glide-select__valor {
+    animation: gs-cambio 0.16s ease;
+}
+
+@keyframes gs-cambio {
+    from { opacity: 0.5; filter: blur(2px); }
+}
+
+.glide-select__flecha {
+    flex: none;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    transition: rotate 0.2s var(--gs-ease);
+}
+
+.glide-select__disparador[aria-expanded='true'] .glide-select__flecha {
+    rotate: 180deg;
+}
+
+/* ── El menú (en el <body>, sobre todo: modales de Ionic incluidos) ───── */
+.glide-select__menu {
+    --gs-ease: cubic-bezier(0.23, 1, 0.32, 1);
+    position: fixed;
+    z-index: 30000;
+    padding: 4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-lg, var(--shadow-md));
+    opacity: 0;
+    scale: 0.95;
+    transition: opacity 0.18s var(--gs-ease), scale 0.18s var(--gs-ease);
+}
+
+.glide-select__menu {
+    width: max-content;
+}
+.glide-select__menu[data-lado='abajo'] { transform-origin: top left; }
+.glide-select__menu[data-lado='arriba'] { transform-origin: bottom left; }
+
+.glide-select__menu[data-estado='abierto'] {
+    opacity: 1;
+    scale: 1;
+}
+
+.glide-select__menu[data-estado='cerrado'] {
+    transition-duration: 0.12s;
+    pointer-events: none;
+}
+
+.glide-select__lista {
+    position: relative;
+    display: grid;
+    gap: 1px;
+    /* El dedo desplaza la lista; elegir es un toque (GlideSelect.jsx). */
+    touch-action: pan-y;
+}
+
+.glide-select__pildora {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 36px;
+    border-radius: var(--radius-sm);
+    background: var(--tint-primary);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.22s var(--gs-ease), opacity 0.15s ease;
+}
+
+.glide-select__opcion {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 8px 0 10px;
+    border-radius: var(--radius-sm);
+    color: var(--text-strong);
+    font-size: 0.9375rem;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.glide-select__opcion[aria-selected='true'] {
+    background: color-mix(in srgb, var(--tint-primary) 55%, transparent);
+    color: var(--tint-primary-fg);
+}
+
+.glide-select__lista[data-vivo] .glide-select__opcion[aria-selected='true'] {
+    background: transparent;
+}
+
+.glide-select__opcion[aria-disabled='true'] {
+    color: var(--text-muted);
+    cursor: default;
+}
+
+.glide-select__nombre {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.glide-select__marca {
+    flex: none;
+    color: var(--ion-color-primary);
+    visibility: hidden;
+}
+
+.glide-select__marca[data-on] {
+    visibility: visible;
+}
+
+.ion-palette-high-contrast .glide-select__disparador,
+.ion-palette-high-contrast .glide-select__menu {
+    border-color: var(--border-strong);
+}
+
+/* Reducir movimiento (sistema o app) y gama baja: solo opacidad. */
+.ax-reduce-motion .glide-select__menu,
+.bits-gama-baja .glide-select__menu {
+    scale: 1 !important;
+    transition: opacity 0.18s ease;
+}
+.ax-reduce-motion .glide-select__pildora,
+.bits-gama-baja .glide-select__pildora {
+    transition: opacity 0.15s ease;
+}
+.ax-reduce-motion .glide-select[data-cambio] .glide-select__valor {
+    animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .glide-select__menu { scale: 1 !important; transition: opacity 0.18s ease; }
+    .glide-select__pildora { transition: opacity 0.15s ease; }
+    .glide-select[data-cambio] .glide-select__valor { animation: none; }
+}

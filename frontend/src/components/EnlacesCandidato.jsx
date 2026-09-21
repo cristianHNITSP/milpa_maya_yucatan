@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { IonButton, IonIcon, IonNote, useIonAlert } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import {
     addOutline, closeOutline, openOutline, pricetagOutline,
     eyeOffOutline, eyeOutline, refreshOutline, timeOutline, trashOutline,
@@ -10,7 +10,11 @@ import {
 } from '../utils/catalogoAdmin';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { confirmarDescarte } from '../utils/confirmarDescarte';
+import HoldButton from './bits/HoldButton';
 import './EnlacesProducto.css';
+import FuseButton from './bits/FuseButton';
+import { Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 const pesos = (n) => `$${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 2 })}`;
 
@@ -38,7 +42,6 @@ const EnlacesCandidato = ({ candidato, onCambio }) => {
     const [procesando, setProcesando] = useState(null); // id de la fuente en curso, o null
     const [verEliminadas, setVerEliminadas] = useState(false);
     const [verHistorial, setVerHistorial] = useState(false);
-    const [presentAlert] = useIonAlert();
     const inicialRef = useRef(VACIO);
 
     const origen = {
@@ -117,29 +120,20 @@ const EnlacesCandidato = ({ candidato, onCambio }) => {
     // ANTES esto no existía: no había forma de sacar un enlace equivocado
     // sin perderlo para siempre. Ahora pasa por "Eliminadas", reversible,
     // igual que las tiendas del catálogo real.
-    const eliminar = (f) => presentAlert({
-        header: 'Eliminar enlace',
-        message: `"${f.tienda}" pasará a "Eliminadas". Se puede restaurar después.`,
-        buttons: [
-            { text: 'Cancelar', role: 'cancel' },
-            {
-                text: 'Eliminar',
-                role: 'destructive',
-                handler: async () => {
-                    setProcesando(f.id);
-                    try {
-                        await eliminarFuenteCandidato(candidato.id, f.id);
-                        onCambio?.();
-                        avisoOk(`${f.tienda} eliminada. Se puede restaurar.`);
-                    } catch (err) {
-                        avisoError(err, 'No se pudo eliminar el enlace.');
-                    } finally {
-                        setProcesando(null);
-                    }
-                },
-            },
-        ],
-    });
+    // A la papelera sin alerta: el botón es de MECHA (bits/FuseButton): se puede
+    // deshacer mientras arde, y esto corre cuando se consume.
+    const eliminar = async (f) => {
+        setProcesando(f.id);
+        try {
+            await eliminarFuenteCandidato(candidato.id, f.id);
+            onCambio?.();
+            avisoOk(`${f.tienda} eliminada. Se puede restaurar.`);
+        } catch (err) {
+            avisoError(err, 'No se pudo eliminar el enlace.');
+        } finally {
+            setProcesando(null);
+        }
+    };
 
     const restaurar = async (f) => {
         setProcesando(f.id);
@@ -154,29 +148,19 @@ const EnlacesCandidato = ({ candidato, onCambio }) => {
         }
     };
 
-    const borrarParaSiempre = (f) => presentAlert({
-        header: 'Borrar para siempre',
-        message: `"${f.tienda}" se borrará y no se podrá recuperar.`,
-        buttons: [
-            { text: 'Cancelar', role: 'cancel' },
-            {
-                text: 'Borrar para siempre',
-                role: 'destructive',
-                handler: async () => {
-                    setProcesando(f.id);
-                    try {
-                        await eliminarFuenteCandidatoPermanente(candidato.id, f.id);
-                        onCambio?.();
-                        avisoOk(`${f.tienda} borrada definitivamente.`);
-                    } catch (err) {
-                        avisoError(err, 'No se pudo borrar el enlace.');
-                    } finally {
-                        setProcesando(null);
-                    }
-                },
-            },
-        ],
-    });
+    // Mantener pulsado = confirmado (bits/HoldButton), sin alerta.
+    const borrarParaSiempre = async (f) => {
+        setProcesando(f.id);
+        try {
+            await eliminarFuenteCandidatoPermanente(candidato.id, f.id);
+            onCambio?.();
+            avisoOk(`${f.tienda} borrada definitivamente.`);
+        } catch (err) {
+            avisoError(err, 'No se pudo borrar el enlace.');
+        } finally {
+            setProcesando(null);
+        }
+    };
 
     const campoTexto = (clave, etiqueta, placeholder = '') => (
         <label className="enlace-campo">
@@ -199,39 +183,43 @@ const EnlacesCandidato = ({ candidato, onCambio }) => {
         <div className="enlaces">
             <div className="enlaces__cabecera">
                 <span className="enlaces__titulo">Tiendas</span>
-                <IonButton fill="clear" size="small" onClick={abrirNuevo}>
-                    <IonIcon slot="start" icon={addOutline} />
+                <Boton variante="claro" tam="sm" icono={addOutline} onClick={abrirNuevo}>
+                    
                     Agregar enlace
-                </IonButton>
-                <IonButton fill="clear" size="small" onClick={() => setVerEliminadas((v) => !v)}>
-                    <IonIcon slot="start" icon={verEliminadas ? eyeOutline : eyeOffOutline} />
+                </Boton>
+                <Boton variante="claro" tam="sm" icono={verEliminadas ? eyeOutline : eyeOffOutline} onClick={() => setVerEliminadas((v) => !v)}>
+                    
                     {verEliminadas ? 'Ocultar eliminadas' : 'Eliminadas'}
-                </IonButton>
-                <IonButton fill="clear" size="small" onClick={() => setVerHistorial((v) => !v)}>
-                    <IonIcon slot="start" icon={timeOutline} />
+                </Boton>
+                <Boton variante="claro" tam="sm" icono={timeOutline} onClick={() => setVerHistorial((v) => !v)}>
+                    
                     {verHistorial ? 'Ocultar historial' : 'Historial'}
-                </IonButton>
+                </Boton>
             </div>
 
             {verEliminadas && (
                 <div className="enlaces__panel">
                     <span className="enlaces__panel-titulo">Enlaces eliminados</span>
                     {eliminadas.length === 0 ? (
-                        <IonNote className="enlaces__vacio">Ninguno. Nada que recuperar.</IonNote>
+                        <Nota className="enlaces__vacio">Ninguno. Nada que recuperar.</Nota>
                     ) : eliminadas.map((f) => (
                         <div key={f.id} className="enlaces__fila-baja">
                             <div className="enlaces__fila-baja-datos">
                                 <span className="enlaces__fila-baja-tienda">{f.tienda}</span>
-                                <IonNote>{f.precio_mxn != null ? pesos(f.precio_mxn) : 'sin precio'}</IonNote>
+                                <Nota>{f.precio_mxn != null ? pesos(f.precio_mxn) : 'sin precio'}</Nota>
                             </div>
-                            <IonButton fill="clear" size="small" disabled={procesando === f.id} onClick={() => restaurar(f)}>
-                                <IonIcon slot="start" icon={refreshOutline} />
+                            <Boton variante="claro" tam="sm" icono={refreshOutline} disabled={procesando === f.id} onClick={() => restaurar(f)}>
+                                
                                 Restaurar
-                            </IonButton>
-                            <IonButton fill="clear" size="small" color="danger" disabled={procesando === f.id}
-                                       onClick={() => borrarParaSiempre(f)}>
-                                <IonIcon slot="icon-only" icon={trashOutline} />
-                            </IonButton>
+                            </Boton>
+                            <HoldButton
+                                soloIcono
+                                size="sm"
+                                disabled={procesando === f.id}
+                                icon={<IonIcon icon={trashOutline} aria-hidden="true" />}
+                                aria-label={`Mantén pulsado para borrar para siempre ${f.tienda}`}
+                                onHold={() => borrarParaSiempre(f)}
+                            />
                         </div>
                     ))}
                 </div>
@@ -254,16 +242,16 @@ const EnlacesCandidato = ({ candidato, onCambio }) => {
                             <span className="enlaces__hist-descuento enlaces__hist-vacio">
                                 {!f.activo ? 'eliminado' : ''}
                             </span>
-                            <IonNote className="enlaces__hist-origen">
+                            <Nota className="enlaces__hist-origen">
                                 {f.origen === 'manual' ? 'a mano' : f.id === null ? 'búsqueda original' : 'rutina'}
-                            </IonNote>
+                            </Nota>
                         </div>
                     ))}
                 </div>
             )}
 
             {activas.length === 0 && !agregando && (
-                <IonNote className="enlaces__vacio">Sin enlaces activos.</IonNote>
+                <Nota className="enlaces__vacio">Sin enlaces activos.</Nota>
             )}
 
             <ul className="enlaces__lista">
@@ -312,10 +300,7 @@ const EnlacesCandidato = ({ candidato, onCambio }) => {
                                 por su cuenta, para eso está "Descartar"
                                 sobre el candidato entero. */}
                             {f.id !== null && (
-                                <IonButton fill="clear" size="small" color="danger" className="sin-medallon"
-                                           disabled={procesando === f.id} aria-label="Quitar enlace" onClick={() => eliminar(f)}>
-                                    <IonIcon slot="icon-only" icon={trashOutline} />
-                                </IonButton>
+                                <FuseButton soloIcono size="sm" disabled={procesando === f.id} aria-label="Quitar enlace" onCommit={() => eliminar(f)} />
                             )}
                         </div>
                     </li>
@@ -331,13 +316,13 @@ const EnlacesCandidato = ({ candidato, onCambio }) => {
                     </div>
                     {error && <p className="enlaces__error" role="alert">{error}</p>}
                     <div className="enlaces__form-acciones">
-                        <IonButton fill="clear" size="small" onClick={cerrarFormulario}>
-                            <IonIcon slot="start" icon={closeOutline} />
+                        <Boton variante="claro" tam="sm" icono={closeOutline} onClick={cerrarFormulario}>
+                            
                             Cancelar
-                        </IonButton>
-                        <IonButton size="small" disabled={guardando} onClick={guardar}>
+                        </Boton>
+                        <Boton tam="sm" disabled={guardando} onClick={guardar}>
                             {guardando ? 'Guardando…' : 'Guardar enlace'}
-                        </IonButton>
+                        </Boton>
                     </div>
                 </div>
             )}

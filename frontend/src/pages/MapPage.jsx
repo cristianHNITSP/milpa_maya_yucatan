@@ -1,7 +1,10 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import maplibregl from 'maplibre-gl';
-import { IonFab, IonFabButton, IonButton, IonIcon, useIonActionSheet, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
-import { water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline, moveOutline, syncOutline, chevronUpOutline, chevronDownOutline } from 'ionicons/icons';
+import Boton from '../components/bits/Boton';
+import { IonFab, IonFabButton, IonIcon, useIonActionSheet, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
+import {
+    water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline, moveOutline, syncOutline, chevronUpOutline, chevronDownOutline, closeOutline, chevronForwardOutline,
+} from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
@@ -13,6 +16,7 @@ import { BASE_LAYERS } from '../components/mapBaseLayers';
 import CreditosMapaModal from '../components/CreditosMapaModal';
 import MapaBuscadorModal from '../components/MapaBuscadorModal';
 import CoordinateChips from '../components/CoordinateChips';
+import { FranjaMapa, PiezaFranja } from '../components/FranjaMapa';
 import LeyendaVegetacion from '../components/LeyendaVegetacion';
 import EstadoCargaMapa from '../components/EstadoCargaMapa';
 import LeyendaRaster from '../components/LeyendaRaster';
@@ -24,7 +28,7 @@ import {
     centroDe, rotarVertices, metrosPorGradoLat, metrosPorGradoLng, anguloDominante,
 } from '../utils/mecates';
 import { useIonRouter } from '@ionic/react';
-import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, consumirModoEdicion, eraRedimensionar, pasoDeEdicion, consumirModoPozo, consumirVerEnMapa, pedirAbrirDetalle, onCambioParcelasTrazadas, recargarParcelasTrazadas } from '../utils/parcelasGuardadas';
+import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, onPedidoDibujo, consumirModoEdicion, eraRedimensionar, pasoDeEdicion, consumirModoPozo, consumirVerEnMapa, pedirAbrirDetalle, onCambioParcelasTrazadas, recargarParcelasTrazadas } from '../utils/parcelasGuardadas';
 import { firmaDeParcela } from '../utils/miniaturasParcela';
 import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaAutoVista, contornosDeParcelas } from '../utils/misParcelasEnMapa';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
@@ -665,7 +669,7 @@ const MapPage = () => {
     // segunda en adelante el botón no haría nada. `useIonViewWillEnter` es el
     // gancho de Ionic que sí se dispara cada vez que la pestaña pasa a estar
     // activa, incluida la primera.
-    useIonViewWillEnter(() => {
+    const atenderPedidos = () => {
         // Las dos banderas se consumen igualmente aunque sea invitado: si no,
         // se quedarían puestas y arrancarían el modo correspondiente al
         // entrar más tarde con una cuenta de verdad, sin que nadie lo hubiera
@@ -791,7 +795,14 @@ const MapPage = () => {
         if (centro && mapaRef.current) {
             mapaRef.current.jumpTo({ center: centro, zoom: 17 });
         }
-    });
+    };
+    useIonViewWillEnter(atenderPedidos);
+    // Y también cuando el pedido llega estando YA en el mapa (el «+» del
+    // Dock con el mapa abierto): ahí no hay "entrar a la vista" que lo
+    // dispare. La ref lleva siempre la versión con el estado actual.
+    const atenderRef = useRef(atenderPedidos);
+    useLayoutEffect(() => { atenderRef.current = atenderPedidos; });
+    useEffect(() => onPedidoDibujo(() => atenderRef.current()), []);
 
     const salirDeDibujo = () => {
         setModoDibujo(false);
@@ -2195,7 +2206,7 @@ const MapPage = () => {
     //
     // ── Opacidad, aquí también ───────────────────────────────────────────
     //
-    // El control DE VERDAD (un `IonRange` deslizable) vive en
+    // El control DE VERDAD (un deslizador, bits/WakeSlider) vive en
     // AjustesMapaModal.jsx — un action sheet nativo es solo una lista de
     // botones de texto, no puede llevar un deslizador. Pedido explícito de
     // todos modos: "me gustaría que ese ajuste de opacidad también esté
@@ -2441,13 +2452,16 @@ const MapPage = () => {
 
             {/* Los chips y el panel de trazado ocupan la MISMA franja
                 inferior, así que se excluyen: en modo dibujo manda el panel. */}
+            {/* La franja de ARRIBA: la lectura y "Marcar parcela" en la MISMA
+                fila; si la lectura no cabe entera al lado, el botón baja a la
+                segunda fila (la del buscador), a la derecha (MapPage.css). */}
             {!modoDibujo && (
+            <FranjaMapa>
                 <CoordinateChips
                     readout={readout}
                     onCopiar={handleCopiar}
                     onCompartir={navigator.share ? handleCompartir : undefined}
                 />
-            )}
 
             {/* Marcar parcela: acción principal del mapa, así que va ARRIBA y
                 con texto, no escondida como un icono más.
@@ -2473,15 +2487,18 @@ const MapPage = () => {
                 cerca de cualquier parcela SIEMPRE hay una, y esconderlo
                 dejaría sin poder trazar la parcela de al lado. La barra de la
                 que se mira va centrada arriba, no en este rincón. */}
-            {!modoDibujo && (
-                <IonButton
-                    className="map-accion-crear"
-                    onClick={entrarEnDibujo}
-                    size="small"
-                >
-                    <IonIcon slot="start" icon={createOutline} />
-                    Marcar parcela
-                </IonButton>
+                <PiezaFranja className="map-accion-crear-caja">
+                    <Boton
+                        className="map-accion-crear"
+                        tam="sm"
+                        icono={createOutline}
+                        data-chispa
+                        onClick={entrarEnDibujo}
+                    >
+                        Marcar parcela
+                    </Boton>
+                </PiezaFranja>
+            </FranjaMapa>
             )}
 
             {/* ── La parcela que se está mirando ─────────────────────────
@@ -2498,16 +2515,14 @@ const MapPage = () => {
                     <div className="map-parcela-vista__nombre">
                         <IonIcon icon={mapOutline} aria-hidden="true" />
                         <span>{parcelaVista.nombre}</span>
-                        <IonButton
+                        <Boton
                             className="map-parcela-vista__cerrar"
-                            size="small"
-                            fill="clear"
-                            color="medium"
+                            variante="claro"
+                            tam="sm"
+                            icono={closeOutline}
                             aria-label="Cerrar"
                             onClick={() => setTarjetaAbierta(false)}
-                        >
-                            <IonIcon slot="icon-only" icon={closeCircleOutline} />
-                        </IonButton>
+                        />
                     </div>
                     {/* ── Y si no hay nada que dibujar, decirlo ──────────
                         Reportado: "sale puntos, pero no sale geometría, o sea
@@ -2526,16 +2541,16 @@ const MapPage = () => {
                         </p>
                     )}
                     <div className="map-parcela-vista__acciones">
-                        <IonButton
-                            size="small"
-                            fill="solid"
+                        <Boton
+                            tam="sm"
+                            iconoFin={chevronForwardOutline}
                             onClick={() => {
                                 pedirAbrirDetalle(String(parcelaVista.id).split('-').pop());
                                 router.push('/Parcelas', 'back');
                             }}
                         >
                             Ver más información
-                        </IonButton>
+                        </Boton>
                     </div>
                 </div>
             )}

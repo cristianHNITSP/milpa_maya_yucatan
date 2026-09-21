@@ -1,15 +1,15 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { IonIcon } from '@ionic/react';
+import Boton from './bits/Boton';
+import ScrubField from './bits/ScrubField';
 import {
-    IonList, IonListHeader, IonLabel, IonItem, IonNote, IonIcon, IonButton,
-    IonSpinner, IonRadioGroup, IonRadio, IonAccordionGroup, IonAccordion,
-    IonInput,
-} from '@ionic/react';
-import {
-    gitCommitOutline, checkmarkCircleOutline, optionsOutline, informationCircleOutline,
-} from 'ionicons/icons';
+    gitCommitOutline, checkmarkCircleOutline, optionsOutline, informationCircleOutline, saveOutline, chevronDown } from 'ionicons/icons';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { actualizarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { accesoriosPreset } from '../utils/accesoriosPreset';
+import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import LatticeLoader from './bits/LatticeLoader';
 
 /**
  * Qué lleva la tubería del pozo a la parcela — tés, codos, válvulas.
@@ -132,29 +132,29 @@ const AccesoriosPresetPanel = forwardRef(({ parcela, onGuardado, conPie = false 
     }), [hayCambio, manual, preset, cantidades]);
 
     return (
-        <IonList inset>
-            <IonListHeader>
-                <IonLabel>Accesorios de la tubería</IonLabel>
-            </IonListHeader>
+        <Seccion>
+            <SeccionTitulo>
+                <Rotulo>Accesorios de la tubería</Rotulo>
+            </SeccionTitulo>
 
             {!manual && (
                 <>
-                    <IonItem lines="none">
-                        <IonLabel className="ion-text-wrap">
+                    <Renglon lines="none">
+                        <Rotulo className="ion-text-wrap">
                             <h3>¿Cómo va la tubería del pozo a la parcela?</h3>
-                            <IonNote>
+                            <Nota>
                                 Cada vuelta o válvula frena un poco el agua, y eso
                                 cambia cuánta potencia necesita la bomba.
-                            </IonNote>
-                        </IonLabel>
-                    </IonItem>
+                            </Nota>
+                        </Rotulo>
+                    </Renglon>
                     {presets.length === 0 ? (
-                        <IonItem lines="none">
-                            <IonSpinner name="dots" slot="start" />
-                            <IonNote>Cargando…</IonNote>
-                        </IonItem>
+                        <Renglon lines="none">
+                            <LatticeLoader soloGlifo cellSize={4} slot="start" />
+                            <Nota>Cargando…</Nota>
+                        </Renglon>
                     ) : (
-                        <IonRadioGroup
+                        <GrupoRadio
                             // El dato GUARDADO, no la selección en curso.
                             // Con el estado local la key cambiaba en cada
                             // clic, React desmontaba y volvía a montar el
@@ -167,27 +167,22 @@ const AccesoriosPresetPanel = forwardRef(({ parcela, onGuardado, conPie = false 
                             onIonChange={(e) => setPreset(e.detail.value)}
                         >
                             {presets.map((p) => (
-                                <IonItem key={p.id}>
-                                    <IonRadio
-                                        value={p.id}
-                                        labelPlacement="end"
-                                        justify="start"
-                                        className="ion-text-wrap"
-                                    >
-                                        <IonLabel className="ion-text-wrap">
+                                <Renglon key={p.id}>
+                                    <OpcionRadio value={p.id}>
+                                        <Rotulo className="ion-text-wrap">
                                             <h3>{p.nombre}</h3>
-                                            <IonNote>{p.como_se_reconoce}</IonNote>
-                                        </IonLabel>
-                                    </IonRadio>
-                                </IonItem>
+                                            <Nota>{p.como_se_reconoce}</Nota>
+                                        </Rotulo>
+                                    </OpcionRadio>
+                                </Renglon>
                             ))}
-                        </IonRadioGroup>
+                        </GrupoRadio>
                     )}
 
                     {presetElegido ? (
-                        <IonItem lines="none">
+                        <Renglon lines="none">
                             <IonIcon slot="start" icon={checkmarkCircleOutline} color="success" />
-                            <IonLabel className="ion-text-wrap">
+                            <Rotulo className="ion-text-wrap">
                                 {/* Antes esto solo decía "es una estimación",
                                     sin decir DE QUÉ — para ver las piezas
                                     reales había que adivinar que "Más
@@ -198,7 +193,7 @@ const AccesoriosPresetPanel = forwardRef(({ parcela, onGuardado, conPie = false 
                                     [...] decir qué valores serán [los que
                                     se usan]". */}
                                 <p>
-                                    <IonNote>
+                                    <Nota>
                                         {Object.entries(presetElegido.accesorios ?? {})
                                             .filter(([, cantidad]) => cantidad > 0)
                                             .map(([clave, cantidad]) => (
@@ -207,76 +202,79 @@ const AccesoriosPresetPanel = forwardRef(({ parcela, onGuardado, conPie = false 
                                                     ?? clave).toLowerCase()}`
                                             ))
                                             .join(', ')}
-                                    </IonNote>
+                                    </Nota>
                                 </p>
                                 <p>
-                                    <IonNote>
+                                    <Nota>
                                         Es una estimación de instalación típica, no una
                                         medida. Si conoces tu tendido exacto, ábrelo abajo.
-                                    </IonNote>
+                                    </Nota>
                                 </p>
-                            </IonLabel>
-                        </IonItem>
+                            </Rotulo>
+                        </Renglon>
                     ) : (
                         // Sin nada elegido no se calcula (ver
                         // `datosFaltantes`, clave 'accesorios'): antes caía
                         // a un supuesto fijo de una Te y dejaba calcular.
-                        <IonItem lines="none">
+                        <Renglon lines="none">
                             <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
-                            <IonLabel className="ion-text-wrap">
-                                <IonNote>
+                            <Rotulo className="ion-text-wrap">
+                                <Nota>
                                     Elige el que más se parezca a tu caso y
                                     guárdalo: sin esto no se puede calcular la
                                     bomba.
-                                </IonNote>
-                            </IonLabel>
-                        </IonItem>
+                                </Nota>
+                            </Rotulo>
+                        </Renglon>
                     )}
                 </>
             )}
 
-            <IonAccordionGroup
-                value={manual ? 'manual' : undefined}
-                onIonChange={(e) => setManual(e.detail.value === 'manual')}
+            {/* Un <details> nativo en vez de IonAccordion (mismo
+                plegable que "Cómo se calculó", MecateDetalleModal.css). */}
+            <details
+                className="plegable"
+                open={manual}
+                onToggle={(e) => setManual(e.currentTarget.open)}
             >
-                <IonAccordion value="manual">
-                    <IonItem slot="header" lines="none">
-                        <IonIcon slot="start" icon={optionsOutline} color="medium" />
-                        <IonLabel>Más opciones: contar mis propios accesorios</IonLabel>
-                    </IonItem>
-                    <div slot="content">
-                        {TIPOS_ACCESORIO.map((t) => (
-                            <IonItem key={t.clave}>
-                                <IonIcon slot="start" icon={gitCommitOutline} color="medium" />
-                                <IonInput
-                                    type="number" inputMode="numeric" min="0" max="50" step="1"
-                                    label={t.etiqueta}
-                                    labelPlacement="stacked"
-                                    placeholder="0"
-                                    value={comoTexto(cantidades[t.clave])}
-                                    onIonInput={(e) => setCantidades((prev) => ({
-                                        ...prev, [t.clave]: e.detail.value,
-                                    }))}
-                                />
-                                <IonNote slot="end">piezas</IonNote>
-                            </IonItem>
-                        ))}
-                    </div>
-                </IonAccordion>
-            </IonAccordionGroup>
+                <summary className="renglon renglon--sin-linea plegable__cabecera">
+                    <span className="renglon__inicio">
+                        <IonIcon icon={optionsOutline} color="medium" />
+                    </span>
+                    <span className="renglon__cuerpo">
+                        <Rotulo>Más opciones: contar mis propios accesorios</Rotulo>
+                    </span>
+                    <IonIcon className="plegable__flecha" icon={chevronDown} aria-hidden="true" />
+                </summary>
+                {TIPOS_ACCESORIO.map((t) => (
+                    <Renglon key={t.clave}>
+                        <IonIcon slot="start" icon={gitCommitOutline} color="medium" />
+                        {/* ScrubField (bits/): arrastrar o escribir. */}
+                        <ScrubField
+                            min={0} max={50} step={1} unidad=" piezas"
+                            label={t.etiqueta}
+                            value={comoTexto(cantidades[t.clave])}
+                            onIonInput={(e) => setCantidades((prev) => ({
+                                ...prev, [t.clave]: e.detail.value,
+                            }))}
+                        />
+                    </Renglon>
+                ))}
+            </details>
 
             {!conPie && (
-                <IonItem lines="none">
-                    <IonButton
-                        slot="end" size="small"
-                        disabled={guardando || (!manual && preset == null)}
+                <Renglon lines="none">
+                    <Boton
+                        slot="end" tam="sm" icono={saveOutline}
+                        cargando={guardando}
+                        disabled={!manual && preset == null}
                         onClick={guardar}
                     >
-                        {guardando ? <IonSpinner name="dots" /> : 'Guardar'}
-                    </IonButton>
-                </IonItem>
+                        Guardar
+                    </Boton>
+                </Renglon>
             )}
-        </IonList>
+        </Seccion>
     );
 });
 

@@ -1,7 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import {
-    IonButton, IonIcon, IonSpinner,
-} from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import { locateOutline, closeOutline, informationCircleOutline } from 'ionicons/icons';
 import usePermisoUbicacion from '../hooks/usePermisoUbicacion';
 import { instruccionesParaActivar, ESTADO, esNativo } from '../utils/permisoUbicacion';
@@ -13,6 +11,8 @@ import { useAuth } from '../context/AuthContext';
 import './AvisoUbicacion.css';
 import { useLocation } from 'react-router-dom';
 import { useIonRouter } from '@ionic/react';
+import LatticeLoader from './bits/LatticeLoader';
+import Boton from './bits/Boton';
 
 /**
  * Pide la ubicación cuando hace falta, y explica cómo activarla si ya se dijo
@@ -213,34 +213,25 @@ const AvisoUbicacion = () => {
                                 mirar el PERMISO, que ya estaba dado, así que
                                 no cambiaba nada y el botón parecía roto. Lo
                                 que hay que reintentar es la POSICIÓN. */}
-                            <IonButton
-                                size="small"
-                                fill="outline"
-                                disabled={trabajando}
-                                onClick={reintentar}
-                            >
+                            <Boton variante="secundario" tam="sm" icono={locateOutline} disabled={trabajando} onClick={reintentar}>
                                 {trabajando
-                                    ? <IonSpinner name="dots" />
+                                    ? <LatticeLoader soloGlifo cellSize={4} label="Cargando" />
                                     : (
                                         <>
-                                            <IonIcon slot="start" icon={locateOutline} />
+                                            
                                             Intentar otra vez
                                         </>
                                     )}
-                            </IonButton>
+                            </Boton>
                             {/* Y la salida que no había: elegirlo a mano. Sin
                                 esto, quien no consigue señal se queda sin
                                 municipio y sin camino para ponerlo. */}
-                            <IonButton
-                                size="small"
-                                fill="clear"
-                                onClick={() => router.push('/perfil', 'forward')}
-                            >
+                            <Boton variante="claro" tam="sm" onClick={() => router.push('/perfil', 'forward')}>
                                 Elegir mi municipio
-                            </IonButton>
-                            <IonButton size="small" fill="clear" onClick={posponer}>
+                            </Boton>
+                            <Boton variante="claro" tam="sm" onClick={posponer}>
                                 Ahora no
-                            </IonButton>
+                            </Boton>
                         </div>
                     </div>
                 </div>
@@ -287,14 +278,14 @@ const AvisoUbicacion = () => {
                             ))}
                         </ol>
                         <div className="aviso-ubicacion__acciones">
-                            <IonButton size="small" fill="outline" onClick={revisar}>
-                                <IonIcon slot="start" icon={locateOutline} />
+                            <Boton variante="secundario" tam="sm" icono={locateOutline} onClick={revisar}>
+                                
                                 Ya lo activé
-                            </IonButton>
-                            <IonButton size="small" fill="clear" onClick={posponer}>
-                                <IonIcon slot="start" icon={closeOutline} />
+                            </Boton>
+                            <Boton variante="claro" tam="sm" icono={closeOutline} onClick={posponer}>
+                                
                                 Ahora no
-                            </IonButton>
+                            </Boton>
                         </div>
                     </div>
                 </div>
@@ -317,18 +308,14 @@ const AvisoUbicacion = () => {
                         te enseñamos los datos climatológicos.
                     </p>
                     <div className="aviso-ubicacion__acciones">
-                        <IonButton
-                            size="small"
-                            disabled={trabajando}
-                            onClick={pedirUbicacion}
-                        >
+                        <Boton tam="sm" icono={locateOutline} disabled={trabajando} onClick={pedirUbicacion}>
                             {trabajando
-                                ? <IonSpinner name="dots" />
-                                : <><IonIcon slot="start" icon={locateOutline} />Usar mi ubicación</>}
-                        </IonButton>
-                        <IonButton size="small" fill="clear" onClick={posponer}>
+                                ? <LatticeLoader soloGlifo cellSize={4} label="Cargando" />
+                                : <>Usar mi ubicación</>}
+                        </Boton>
+                        <Boton variante="claro" tam="sm" onClick={posponer}>
                             Ahora no
-                        </IonButton>
+                        </Boton>
                     </div>
                     <p className="aviso-ubicacion__pie">
                         <IonIcon icon={informationCircleOutline} aria-hidden="true" />

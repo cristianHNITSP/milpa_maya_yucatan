@@ -82,10 +82,17 @@
 
 .tabla-comparativa__pie {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
     margin-top: 0.75rem;
     padding-top: 0.5rem;
     border-top: 1px solid var(--border-light);
+}
+
+/* El deslizador de confirmar (SlideCommit) ocupa lo que quede de la fila, y
+   baja entero bajo la nota si no cabe al lado. */
+.tabla-comparativa__pie .slide-commit-caja {
+    flex: 1 1 260px;
 }

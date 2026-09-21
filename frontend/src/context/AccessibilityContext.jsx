@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 
 const AccessibilityContext = createContext(null);
 
@@ -63,16 +63,78 @@ const cargar = () => {
 // reportó. Iguales las dos, ninguna sorprende a la otra.
 const reducirMovimientoAlArrancar = cargar().reducirMovimiento;
 
+// ── Cambiar el tamaño de texto sin que la pantalla "se vaya" ──────────────
+// Todo se mide en rem: al cambiar el tamaño raíz, lo que hay encima del
+// control que se está tocando crece o encoge, y el control se desplaza dentro
+// de su scroll — reportado: "se redimensiona todo y me mueve hacia abajo".
+// Antes de aplicar el cambio se apunta dónde está en pantalla el ANCLA (lo
+// que tiene el foco, o lo último que se tocó) y, aplicado, se corrige el
+// scroll de su contenedor por la diferencia: el control se queda bajo el dedo.
+let ultimoToque = null;
+if (typeof document !== 'undefined') {
+    document.addEventListener('pointerdown', (e) => { ultimoToque = e.target; }, true);
+}
+const elAncla = () => {
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected) return a;
+    return ultimoToque?.isConnected ? ultimoToque : null;
+};
+// El contenedor que desplaza al ancla, cruzando shadow DOM (el scroll de
+// `ion-content` vive en su raíz de sombra, detrás de un <slot>).
+const scrollDe = (el) => {
+    let n = el;
+    while (n) {
+        n = n.assignedSlot || n.parentElement || n.getRootNode?.().host || null;
+        if (n instanceof Element) {
+            const oy = getComputedStyle(n).overflowY;
+            if ((oy === 'auto' || oy === 'scroll') && n.scrollHeight > n.clientHeight) return n;
+        }
+    }
+    return document.scrollingElement;
+};
+
 export const AccessibilityProvider = ({ children }) => {
     const guardado = cargar();
-    const [escalaTexto, setEscalaTexto] = useState(guardado.escalaTexto);
+    const [escalaTexto, setEscalaTextoCrudo] = useState(() => {
+        const v = Number(guardado.escalaTexto);
+        return Number.isFinite(v) ? Math.min(ESCALA_MAX, Math.max(ESCALA_MIN, v)) : A11Y_DEFAULTS.escalaTexto;
+    });
+    const anclaRef = useRef(null);
+    const setEscalaTexto = useCallback((v) => {
+        // Siempre dentro de los límites y en su paso, venga de donde venga
+        // (un control que se pase, un valor guardado viejo): llegó a
+        // aplicarse un 165.7 % (reportado con captura).
+        const pasos = Math.round((Number(v) - ESCALA_MIN) / ESCALA_PASO);
+        const limpio = Math.min(ESCALA_MAX, Math.max(ESCALA_MIN, ESCALA_MIN + pasos * ESCALA_PASO));
+        const valor = Number.isFinite(limpio) ? Number(limpio.toFixed(2)) : A11Y_DEFAULTS.escalaTexto;
+        const el = elAncla();
+        anclaRef.current = el ? { el, top: el.getBoundingClientRect().top } : null;
+        setEscalaTextoCrudo(valor);
+    }, []);
     const [altoContraste, setAltoContraste] = useState(guardado.altoContraste);
     const [negrita, setNegrita] = useState(guardado.negrita);
     const [reducirMovimiento, setReducirMovimiento] = useState(guardado.reducirMovimiento);
 
     // Escala tipográfica: Ionic 8 usa rem, así que el tamaño raíz reescala la UI.
-    useEffect(() => {
+    // De layout (antes de pintar): la corrección del scroll entra en el mismo
+    // cuadro que el cambio de tamaño, sin un salto visible entre los dos.
+    useLayoutEffect(() => {
         document.documentElement.style.fontSize = `${BASE_FONT_PX * escalaTexto}px`;
+        const ancla = anclaRef.current;
+        anclaRef.current = null;
+        if (!ancla?.el.isConnected) return undefined;
+        const corregir = () => {
+            if (!ancla.el.isConnected) return;
+            const delta = ancla.el.getBoundingClientRect().top - ancla.top;
+            if (Math.abs(delta) > 0.5) scrollDe(ancla.el).scrollTop += delta;
+        };
+        corregir();
+        // Y otra vez en los dos cuadros siguientes: Ionic recalcula DESPUÉS
+        // el alto de cabeceras y barras (también en rem), y eso volvía a
+        // empujar el contenido (medido: 22 px de más en el primer paso).
+        let r2 = 0;
+        const r1 = requestAnimationFrame(() => { corregir(); r2 = requestAnimationFrame(corregir); });
+        return () => { cancelAnimationFrame(r1); cancelAnimationFrame(r2); };
     }, [escalaTexto]);
 
     // Alto contraste: paletas nativas de Ionic (clase en el <html>).
@@ -104,7 +166,7 @@ export const AccessibilityProvider = ({ children }) => {
         setAltoContraste(A11Y_DEFAULTS.altoContraste);
         setNegrita(A11Y_DEFAULTS.negrita);
         setReducirMovimiento(A11Y_DEFAULTS.reducirMovimiento);
-    }, []);
+    }, [setEscalaTexto]);
 
     const actual = { escalaTexto, altoContraste, negrita, reducirMovimiento };
     const enDefecto = Object.keys(A11Y_DEFAULTS).every((k) => actual[k] === A11Y_DEFAULTS[k]);
@@ -129,7 +191,7 @@ export const AccessibilityProvider = ({ children }) => {
             enDefecto,
             reinicioPendiente,
         }),
-        [escalaTexto, altoContraste, negrita, reducirMovimiento, restablecer, enDefecto, reinicioPendiente],
+        [escalaTexto, setEscalaTexto, altoContraste, negrita, reducirMovimiento, restablecer, enDefecto, reinicioPendiente],
     );
 
     return (

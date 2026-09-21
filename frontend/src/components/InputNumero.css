@@ -7,9 +7,20 @@
     display: block;
 }
 
-.input-numero ion-input {
+.input-numero .campo__entrada {
     /* Sitio para los chevrones sin que el texto se meta debajo. */
-    --padding-end: 1.6rem;
+    padding-inline-end: 1.8rem;
+}
+
+/* Sin las flechitas nativas del navegador: el stepper es el propio. */
+.input-numero .campo__entrada::-webkit-outer-spin-button,
+.input-numero .campo__entrada::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.input-numero .campo__entrada[type='number'] {
+    -moz-appearance: textfield;
 }
 
 .input-numero__pasos {
@@ -55,6 +66,6 @@
 
 /* Campo deshabilitado: sin stepper (ya no se renderiza) y sin reservar su
    hueco — el valor se lee de corrido. */
-.input-numero--inerte ion-input {
-    --padding-end: 0;
+.input-numero--inerte .campo__entrada {
+    padding-inline-end: 12px;
 }

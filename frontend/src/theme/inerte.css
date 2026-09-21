@@ -1,0 +1,114 @@
+/* =============================================================================
+   SIMDES · Lo desactivado, con UN lenguaje en todo el kit
+   -----------------------------------------------------------------------------
+   Cada componente resolvía "desactivado" a su manera (0.35, 0.4, 0.5, 0.55;
+   con y sin `not-allowed`), los campos de texto no tenían estado propio —se
+   veían editables— y en los compuestos la opacidad se aplicaba DOS veces
+   (grupo y pieza). Reportado: "no están correctamente diseñados sus
+   disable". Aquí, al final de la cascada:
+
+     · Controles (botones, casillas, interruptores, pastillas, selectores,
+       deslizadores): una sola opacidad, algo de desaturación, sin hover, y el
+       cursor lo dice.
+     · Campos de texto y número: sin fondo, filo DISCONTINUO y tinta apagada —
+       se lee "aquí no se escribe" sin perder el valor. (Solo lectura es otra
+       cosa: filo discontinuo pero el texto legible, Seccion.css.)
+     · Nunca dos veces: si el GRUPO está desactivado, sus piezas no se apagan
+       otra vez.
+   ========================================================================== */
+
+:root {
+    --inerte-opacidad: 0.45;
+    --inerte-filtro: saturate(0.55);
+}
+
+/* ── Controles ─────────────────────────────────────────────────────────── */
+.boton:disabled:not(.boton--cargando),
+.hold-button:disabled,
+.spring-check:disabled,
+.jelly-fila:disabled,
+.jelly-radio:not([data-desactivado]) .jelly-radio__chip:disabled,
+.jelly-radio[data-desactivado],
+.glide-select[data-desactivado],
+.scrub-field[data-disabled='true'],
+.wake-slider[aria-disabled='true'],
+.squish-switch[aria-disabled='true'],
+.rubber-segment[aria-disabled='true'],
+.slide-commit[data-disabled],
+.swipe-row[data-disabled],
+.bell-toggle[data-disabled],
+.fuse-button[data-phase='idle']:has(.fuse-button__idle:disabled),
+.sling-button:has(.sling-button__pad[aria-disabled='true']) {
+    opacity: var(--inerte-opacidad);
+    filter: var(--inerte-filtro);
+    box-shadow: none;
+}
+
+/* El cursor lo dice. Donde el grupo corta los punteros (`pointer-events:
+   none`), el cursor se pone en su contenedor, que sí los recibe. */
+.boton:disabled,
+.hold-button:disabled,
+.spring-check:disabled,
+.jelly-fila:disabled,
+.jelly-radio__chip:disabled,
+.glide-select__disparador:disabled,
+.bell-toggle__button:disabled,
+.fuse-button__idle:disabled,
+.renglon__boton:disabled,
+.campo__entrada:disabled,
+.squish-switch[aria-disabled='true'],
+.scrub-field[data-disabled='true'],
+.sling-button__pad[aria-disabled='true'] {
+    cursor: not-allowed;
+}
+
+:has(> .jelly-radio[data-desactivado]),
+:has(> .wake-slider[aria-disabled='true']),
+:has(> .rubber-segment[aria-disabled='true']),
+:has(> .slide-commit[data-disabled]) {
+    cursor: not-allowed;
+}
+
+/* ── Campos ────────────────────────────────────────────────────────────── */
+.campo__entrada:disabled {
+    background: transparent;
+    border-style: dashed;
+    border-color: var(--border);
+    color: var(--text-muted);
+    -webkit-text-fill-color: var(--text-muted);
+    opacity: 1;
+    box-shadow: none;
+}
+
+.campo:has(.campo__entrada:disabled) .campo__rotulo {
+    color: var(--text-muted);
+}
+
+.glide-select__disparador:disabled {
+    background: transparent;
+    border-style: dashed;
+    color: var(--text-muted);
+}
+
+.input-numero--inerte .input-numero__pasos {
+    display: none;
+}
+
+/* ── Renglones tocables desactivados ───────────────────────────────────── */
+.renglon--pulsable:has(.renglon__boton:disabled) {
+    cursor: not-allowed;
+}
+
+.renglon--pulsable:has(.renglon__boton:disabled) > :not(.renglon__boton) {
+    opacity: var(--inerte-opacidad);
+}
+
+/* Alto contraste: sin desaturar (el contraste manda) y con el filo firme. */
+.ion-palette-high-contrast .campo__entrada:disabled,
+.ion-palette-high-contrast .glide-select__disparador:disabled {
+    border-color: var(--border-strong);
+}
+
+.ion-palette-high-contrast {
+    --inerte-filtro: none;
+}

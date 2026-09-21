@@ -1,20 +1,4 @@
-import {
-    IonModal,
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonButtons,
-    IonButton,
-    IonIcon,
-    IonContent,
-    IonList,
-    IonListHeader,
-    IonItem,
-    IonLabel,
-    IonNote,
-    IonText,
-    IonAvatar,
-} from '@ionic/react';
+import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent, IonText, IonAvatar } from '@ionic/react';
 import {
     close,
     leafOutline,
@@ -24,6 +8,8 @@ import {
 } from 'ionicons/icons';
 import MarcaSimdes from './MarcaSimdes';
 import './AcercaDeModal.css';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 const APP = {
     subtitulo: 'Milpa Maya Yucatán',
@@ -43,9 +29,7 @@ const AcercaDeModal = ({ isOpen, onDidDismiss }) => (
             <IonToolbar>
                 <IonTitle>Acerca de</IonTitle>
                 <IonButtons slot="end">
-                    <IonButton onClick={onDidDismiss}>
-                        <IonIcon slot="icon-only" icon={close} />
-                    </IonButton>
+                    <Boton variante="claro" icono={close} onClick={onDidDismiss} />
                 </IonButtons>
             </IonToolbar>
         </IonHeader>
@@ -91,28 +75,28 @@ const AcercaDeModal = ({ isOpen, onDidDismiss }) => (
             </div>
 
             {/* Descripción */}
-            <IonList inset>
-                <IonListHeader>
-                    <IonLabel>Qué es</IonLabel>
-                </IonListHeader>
-                <IonItem lines="none">
-                    <IonLabel className="ion-text-wrap">
+            <Seccion>
+                <SeccionTitulo>
+                    <Rotulo>Qué es</Rotulo>
+                </SeccionTitulo>
+                <Renglon lines="none">
+                    <Rotulo className="ion-text-wrap">
                         <p>{APP.descripcion}</p>
-                    </IonLabel>
-                </IonItem>
-            </IonList>
+                    </Rotulo>
+                </Renglon>
+            </Seccion>
 
             {/* Contacto */}
-            <IonList inset>
-                <IonListHeader>
-                    <IonLabel>Contacto</IonLabel>
-                </IonListHeader>
-                <IonItem className="acerca-de__fila" button detail href={`mailto:${APP.contacto}`}>
+            <Seccion>
+                <SeccionTitulo>
+                    <Rotulo>Contacto</Rotulo>
+                </SeccionTitulo>
+                <Renglon className="acerca-de__fila" button detail href={`mailto:${APP.contacto}`}>
                     <IonIcon slot="start" icon={mailOutline} color="primary" />
-                    <IonLabel>Soporte</IonLabel>
-                    <IonNote slot="end">{APP.contacto}</IonNote>
-                </IonItem>
-                <IonItem
+                    <Rotulo>Soporte</Rotulo>
+                    <Nota slot="end">{APP.contacto}</Nota>
+                </Renglon>
+                <Renglon
                     className="acerca-de__fila"
                     button
                     detail
@@ -121,20 +105,20 @@ const AcercaDeModal = ({ isOpen, onDidDismiss }) => (
                     target="_blank"
                 >
                     <IonIcon slot="start" icon={globeOutline} color="primary" />
-                    <IonLabel>Sitio web</IonLabel>
-                    <IonNote slot="end">{APP.sitio}</IonNote>
-                </IonItem>
-            </IonList>
+                    <Rotulo>Sitio web</Rotulo>
+                    <Nota slot="end">{APP.sitio}</Nota>
+                </Renglon>
+            </Seccion>
 
             {/* Legal */}
-            <IonList inset>
-                <IonItem lines="none">
+            <Seccion>
+                <Renglon lines="none">
                     <IonIcon slot="start" icon={shieldCheckmarkOutline} color="medium" />
-                    <IonLabel className="ion-text-wrap">
+                    <Rotulo className="ion-text-wrap">
                         <p>© 2026 <MarcaSimdes />. Todos los derechos reservados.</p>
-                    </IonLabel>
-                </IonItem>
-            </IonList>
+                    </Rotulo>
+                </Renglon>
+            </Seccion>
         </IonContent>
     </IonModal>
 );

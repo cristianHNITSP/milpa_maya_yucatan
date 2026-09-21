@@ -19,16 +19,18 @@
  * cerrado (ver el porqué largo en DiagramaRiego.jsx).
  */
 import { useEffect, useMemo, useState } from 'react';
+import { IonIcon } from '@ionic/react';
+import { Hueso } from './LoadingSkeletons';
+import Boton from './bits/Boton';
 import {
-    IonButton, IonIcon, IonItem, IonLabel, IonList, IonListHeader, IonNote,
-    IonSegment, IonSegmentButton, IonSelect, IonSelectOption, IonSkeletonText,
-} from '@ionic/react';
-import {
-    alertCircleOutline, leafOutline, powerOutline, rainyOutline, sunnyOutline, timeOutline,
-    waterOutline,
+    alertCircleOutline, leafOutline, powerOutline, rainyOutline, sunnyOutline, timeOutline, waterOutline, bulbOutline,
 } from 'ionicons/icons';
 import { claveDeDetalle, pedirHorario } from '../utils/calculoZonas';
 import './HorarioRiego.css';
+import GlideSelect, { Opcion } from './bits/GlideSelect';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import JellyRadio from './bits/JellyRadio';
+import Carousel from './bits/Carousel';
 
 const W = 640;
 const H = 220;
@@ -197,14 +199,14 @@ function TarjetaZona({ zona, mesNum, conVarias, resaltada = false }) {
     const titulo = conVarias ? `Zona ${zona.numero}` : 'Tu bomba';
     if (!h) {
         return (
-            <IonList inset className="horario__zona">
-                <IonListHeader><IonLabel>{titulo}</IonLabel></IonListHeader>
-                <IonItem lines="none">
-                    <IonLabel className="ion-text-wrap">
-                        <IonNote>Sin ubicación o sin potencia calculada no hay con qué armar el horario de esta zona.</IonNote>
-                    </IonLabel>
-                </IonItem>
-            </IonList>
+            <Seccion className="horario__zona">
+                <SeccionTitulo><Rotulo>{titulo}</Rotulo></SeccionTitulo>
+                <Renglon lines="none">
+                    <Rotulo className="ion-text-wrap">
+                        <Nota>Sin ubicación o sin potencia calculada no hay con qué armar el horario de esta zona.</Nota>
+                    </Rotulo>
+                </Renglon>
+            </Seccion>
         );
     }
     const mes = h.meses.find((m) => m.mes === mesNum) ?? h.meses[0];
@@ -212,36 +214,36 @@ function TarjetaZona({ zona, mesNum, conVarias, resaltada = false }) {
     const conAspersion = h.metodo === 'aspersion';
     const deZona = conVarias ? ` de la Zona ${zona.numero}` : '';
     return (
-        <IonList inset className={`horario__zona${resaltada && conVarias ? ' horario__zona--vista' : ''}`}>
-            <IonListHeader>
-                <IonLabel>{`${titulo} · riego por ${METODO[h.metodo] ?? h.metodo}`}</IonLabel>
-            </IonListHeader>
+        <Seccion className={`horario__zona${resaltada && conVarias ? ' horario__zona--vista' : ''}`}>
+            <SeccionTitulo>
+                <Rotulo>{`${titulo} · riego por ${METODO[h.metodo] ?? h.metodo}`}</Rotulo>
+            </SeccionTitulo>
             {mes.sin_riego ? (
-                <IonItem lines="none">
+                <Renglon lines="none">
                     <IonIcon slot="start" icon={leafOutline} color="success" />
-                    <IonLabel className="ion-text-wrap">
+                    <Rotulo className="ion-text-wrap">
                         {`En ${mes.nombre} la lluvia cubre lo que pide el cultivo${deZona}. No prendas esta bomba.`}
-                    </IonLabel>
-                </IonItem>
+                    </Rotulo>
+                </Renglon>
             ) : (
                 <>
-                    <IonItem lines="full">
+                    <Renglon lines="full">
                         <IonIcon slot="start" icon={powerOutline} color="success" />
-                        <IonLabel className="ion-text-wrap">
+                        <Rotulo className="ion-text-wrap">
                             {`Prende la bomba${deZona}`}
-                            <IonNote>
+                            <Nota>
                                 {mes.desde_primera_agua
                                     ? ' en cuanto saque agua: este mes hace falta todo el sol del día, y lo primero sale con poca fuerza'
                                     : (conAspersion
                                         ? ' cuando el sol le da para que el aspersor lance su chorro'
                                         : ' cuando el sol le da para que la cinta reparta parejo')}
-                            </IonNote>
-                        </IonLabel>
-                        <IonNote slot="end" className="mono horario__hora">{mes.arranque ?? mes.salida_sol}</IonNote>
-                    </IonItem>
-                    <IonItem lines="full">
+                            </Nota>
+                        </Rotulo>
+                        <Nota slot="end" className="mono horario__hora">{mes.arranque ?? mes.salida_sol}</Nota>
+                    </Renglon>
+                    <Renglon lines="full">
                         <IonIcon slot="start" icon={timeOutline} color="danger" />
-                        <IonLabel className="ion-text-wrap">
+                        <Rotulo className="ion-text-wrap">
                             {`Apágala`}
                             {/* ── En qué se MIRA, no en qué se calcula ──────
                                 Decía "al completar 6.7 m³, aunque siga
@@ -265,7 +267,7 @@ function TarjetaZona({ zona, mesNum, conVarias, resaltada = false }) {
                                 la hora alternativa. Aquí solo se enlaza
                                 para que las dos se lean como una sola
                                 instrucción. */}
-                            <IonNote>
+                            <Nota>
                                 {mes.apagado
                                     ? ' a esa hora ya cayó toda el agua del día. Aunque el sol siga'
                                       + ' alto, no la dejes más: de ahí en adelante solo encharca y'
@@ -274,19 +276,19 @@ function TarjetaZona({ zona, mesNum, conVarias, resaltada = false }) {
                                 {mes.apagado && mes.no_regar_si_llueve_mm
                                     ? '. Y antes de prenderla, mira el cielo: si llovió, abajo dice cuánto cambia'
                                     : ''}
-                            </IonNote>
-                        </IonLabel>
-                        <IonNote slot="end" className="mono horario__hora">{mes.apagado ?? mes.puesta_sol}</IonNote>
-                    </IonItem>
+                            </Nota>
+                        </Rotulo>
+                        <Nota slot="end" className="mono horario__hora">{mes.apagado ?? mes.puesta_sol}</Nota>
+                    </Renglon>
                     {mes.horas_bombeo != null && (
-                        <IonItem lines="full">
+                        <Renglon lines="full">
                             <IonIcon slot="start" icon={waterOutline} color="primary" />
-                            <IonLabel className="ion-text-wrap">
+                            <Rotulo className="ion-text-wrap">
                                 Tiempo de riego
-                                <IonNote>{mes.turnos > 1 ? `, repartido en ${mes.turnos} turnos` : ', todo de una vez'}</IonNote>
-                            </IonLabel>
-                            <IonNote slot="end" className="mono horario__hora">{`${num(mes.horas_bombeo, 1)} h`}</IonNote>
-                        </IonItem>
+                                <Nota>{mes.turnos > 1 ? `, repartido en ${mes.turnos} turnos` : ', todo de una vez'}</Nota>
+                            </Rotulo>
+                            <Nota slot="end" className="mono horario__hora">{`${num(mes.horas_bombeo, 1)} h`}</Nota>
+                        </Renglon>
                     )}
                     {mes.horario_turnos?.length > 1 && (
                         <div className="horario__turnos" role="table" aria-label={`Turnos${deZona} en ${mes.nombre}`}>
@@ -304,17 +306,17 @@ function TarjetaZona({ zona, mesNum, conVarias, resaltada = false }) {
                                     <span role="cell" className="mono">{`${t.minutos} min`}</span>
                                 </div>
                             ))}
-                            <IonNote className="horario__pie ion-text-wrap">
+                            <Nota className="horario__pie ion-text-wrap">
                                 {`Cada turno riega ${num(mes.horario_turnos[0].m3, 2)} m³. Los primeros duran más porque a esa hora el sol da menos.`}
-                            </IonNote>
+                            </Nota>
                         </div>
                     )}
-                    <IonItem lines="none" className="horario__lluvia">
+                    <Renglon lines="none" className="horario__lluvia">
                         <IonIcon slot="start" icon={rainyOutline} color="primary" />
-                        <IonLabel className="ion-text-wrap">
+                        <Rotulo className="ion-text-wrap">
                             <strong>{`Si llovió ${num(mes.no_regar_si_llueve_mm)} mm o más`}</strong>
                             {' en las últimas 24 horas, no prendas esta bomba hoy. '}
-                            <IonNote>
+                            <Nota>
                                 {`Son ${num(mes.lluvia_litros_m2)} litros por cada metro cuadrado`}
                                 {mes.lluvia_pone_m3 ? `: sobre lo sembrado${deZona}, unos ${num(mes.lluvia_pone_m3)} m³ que ya dejó la lluvia` : ''}
                                 {'. '}
@@ -327,9 +329,9 @@ function TarjetaZona({ zona, mesNum, conVarias, resaltada = false }) {
                                     aparato. */}
                                 {'Para medirlos basta un vaso recto de boca ancha al descubierto: '}
                                 {'los milímetros que junte en el fondo son los milímetros de lluvia.'}
-                            </IonNote>
-                        </IonLabel>
-                    </IonItem>
+                            </Nota>
+                        </Rotulo>
+                    </Renglon>
                 </>
             )}
 
@@ -350,18 +352,18 @@ function TarjetaZona({ zona, mesNum, conVarias, resaltada = false }) {
                 <div className="horario__lamina">
                     <p className="horario__titulo">{`Agua del día y hora de apagar${conVarias ? ` · Zona ${zona.numero}` : ''}`}</p>
                     <DiagramaAgua mes={mes} numero={zona.numero} />
-                    <IonNote className="horario__pie ion-text-wrap">
+                    <Nota className="horario__pie ion-text-wrap">
                         La línea azul es el agua que lleva sacada la bomba. Donde toca la línea verde
                         de arriba se completa el día y se apaga; la de en medio es la mitad, para un
                         día en que ya llovió algo.
                         {mes.agua_sin_presion_m3 > 0 && (mes.desde_primera_agua
                             ? ` De esa agua, ${num(mes.agua_sin_presion_m3)} m³ salen al principio con poca fuerza.`
                             : ` Antes de prenderla, la bomba ya podría sacar ${num(mes.agua_sin_presion_m3)} m³ sin fuerza: si tienes tanque, llénalo en ese rato.`)}
-                    </IonNote>
+                    </Nota>
                 </div>
             )}
 
-            <IonListHeader><IonLabel>{`Todo el año${deZona}`}</IonLabel></IonListHeader>
+            <SeccionTitulo><Rotulo>{`Todo el año${deZona}`}</Rotulo></SeccionTitulo>
             <div className="horario__anio" role="table" aria-label={`Horario de todo el año${deZona}`}>
                 <div className="horario__fila horario__fila--cabeza" role="row">
                     <span role="columnheader">Mes</span>
@@ -381,7 +383,7 @@ function TarjetaZona({ zona, mesNum, conVarias, resaltada = false }) {
                     </div>
                 ))}
             </div>
-        </IonList>
+        </Seccion>
     );
 }
 
@@ -414,74 +416,75 @@ const HorarioRiego = ({ resumen, escenario = 'neutro', mesCritico = null, zonaVi
 
     if (error) {
         return (
-            <IonItem lines="none">
+            <Renglon lines="none">
                 <IonIcon slot="start" icon={alertCircleOutline} color="danger" />
-                <IonLabel className="ion-text-wrap"><IonNote color="danger">{error}</IonNote></IonLabel>
-            </IonItem>
+                <Rotulo className="ion-text-wrap"><Nota color="danger">{error}</Nota></Rotulo>
+            </Renglon>
         );
     }
     if (!datos) {
         return (
-            <IonItem lines="none">
-                <IonLabel>
-                    <IonSkeletonText animated style={{ width: '60%' }} />
-                    <IonSkeletonText animated style={{ width: '85%' }} />
-                </IonLabel>
-            </IonItem>
+            <Renglon lines="none">
+                <span className="esqueleto__textos">
+                    <Hueso ancho="60%" alto={14} />
+                    <Hueso ancho="85%" alto={11} />
+                </span>
+            </Renglon>
         );
     }
     const visibles = soloZona === 'todas' ? zonas : zonas.filter((z) => String(z.numero) === soloZona);
 
     return (
         <div className="horario">
-            <IonItem lines="none">
-                <IonSelect label="Mes" labelPlacement="stacked" interface="popover" value={mesNum}
+            <Renglon lines="none">
+                <GlideSelect label="Mes" labelPlacement="stacked" value={mesNum}
                            onIonChange={(e) => setMesElegido(Number(e.detail.value))}>
                     {(datos.sol ?? []).map((m) => (
-                        <IonSelectOption key={m.mes} value={m.mes}>
+                        <Opcion key={m.mes} value={m.mes}>
                             {Mayus(m.nombre)}
                             {m.mes === mesHoy ? ' (este mes)' : ''}
                             {m.mes === mesCritico ? ' (el que más pide)' : ''}
-                        </IonSelectOption>
+                        </Opcion>
                     ))}
-                </IonSelect>
-            </IonItem>
+                </GlideSelect>
+            </Renglon>
 
             {sol && (
                 <div className="horario__lamina">
                     <p className="horario__titulo">{`El sol de tu parcela en ${sol.nombre}${conVarias ? ' · igual para todas las zonas' : ''}`}</p>
                     <DiagramaSolParcela sol={sol} />
-                    <IonNote className="horario__pie ion-text-wrap">
+                    <Nota className="horario__pie ion-text-wrap">
                         {`Sale a las ${sol.salida_sol} y se pone a las ${sol.puesta_sol}. Da más fuerte de ${sol.pico_desde} a ${sol.pico_hasta}: `}
                         {`son ${num(sol.hsp)} horas de sol pleno contadas juntas. Es un día claro típico, no un pronóstico: nublado, todo se corre más tarde.`}
-                    </IonNote>
+                    </Nota>
                 </div>
             )}
 
             {conVarias && todo && (
-                <IonList inset>
-                    <IonItem lines="full">
+                <Seccion>
+                    <Renglon lines="full">
                         <IonIcon slot="start" icon={sunnyOutline} color="warning" />
-                        <IonLabel className="ion-text-wrap">
+                        <Rotulo className="ion-text-wrap">
                             {`Toda la parcela en ${sol?.nombre ?? ''}`}
-                            <IonNote>
+                            <Nota>
                                 {todo.primera
                                     ? ` La primera bomba en prender es la de la Zona ${todo.primera_zona} (${todo.primera}); la última en apagarse, la de la Zona ${todo.ultima_zona} (${todo.ultima}). Después de las ${todo.ultima} todo queda apagado.`
                                     : ' Este mes ninguna zona necesita riego.'}
-                            </IonNote>
-                        </IonLabel>
-                    </IonItem>
-                    <IonItem lines="none">
-                        <IonSegment value={soloZona} onIonChange={(e) => setSoloZona(String(e.detail.value))}>
-                            <IonSegmentButton value="todas"><IonLabel>Todas</IonLabel></IonSegmentButton>
-                            {zonas.map((z) => (
-                                <IonSegmentButton key={z.numero} value={String(z.numero)}>
-                                    <IonLabel>{`Zona ${z.numero}`}</IonLabel>
-                                </IonSegmentButton>
-                            ))}
-                        </IonSegment>
-                    </IonItem>
-                </IonList>
+                            </Nota>
+                        </Rotulo>
+                    </Renglon>
+                    <Renglon lines="none">
+                        <JellyRadio
+                            etiqueta="Zona del horario"
+                            value={soloZona}
+                            onChange={(v) => setSoloZona(String(v))}
+                            items={[
+                                { value: 'todas', label: 'Todas' },
+                                ...zonas.map((z) => ({ value: String(z.numero), label: `Zona ${z.numero}` })),
+                            ]}
+                        />
+                    </Renglon>
+                </Seccion>
             )}
 
             {visibles.map((z) => (
@@ -489,22 +492,24 @@ const HorarioRiego = ({ resumen, escenario = 'neutro', mesCritico = null, zonaVi
                              resaltada={z.numero === zonaVista} />
             ))}
 
+            {/* Los consejos, uno por tarjeta (bits/Carousel): se leen de uno
+                en uno y no hace falta verlos juntos; en lista eran un bloque
+                de texto al final que nadie terminaba de leer. */}
             {(zonas[0]?.horario?.consejos ?? []).length > 0 && (
-                <IonList inset>
-                    <IonListHeader><IonLabel>Consejos</IonLabel></IonListHeader>
-                    {zonas[0].horario.consejos.map((c) => (
-                        <IonItem key={c} lines="none">
-                            <IonLabel className="ion-text-wrap"><IonNote>{c}</IonNote></IonLabel>
-                        </IonItem>
-                    ))}
-                </IonList>
+                <section className="horario__consejos" aria-label="Consejos">
+                    <p className="horario__consejos-titulo">Consejos</p>
+                    <Carousel
+                        etiqueta="Consejos de riego"
+                        items={zonas[0].horario.consejos.map((c, i) => ({ id: i, description: c, icon: bulbOutline }))}
+                    />
+                </section>
             )}
 
             {/* Sin "Lo que ahorras regando con sol" (kWh, CO₂ frente a la
                 red): el servidor ya no manda `ecologico` — se retiró con la
                 sección del documento, ver calculos/horario_riego.py. */}
             {conVarias && soloZona !== 'todas' && (
-                <IonButton fill="clear" size="small" onClick={() => setSoloZona('todas')}>Ver todas las zonas</IonButton>
+                <Boton variante="claro" tam="sm" onClick={() => setSoloZona('todas')}>Ver todas las zonas</Boton>
             )}
         </div>
     );

@@ -1,4 +1,3 @@
-import { IonGrid, IonRow, IonCol } from '@ionic/react';
 import MecateCard from './MecateCard';
 import { SkeletonCard } from './LoadingSkeletons';
 import './Mecates.css';
@@ -21,14 +20,11 @@ const Mecates = ({
     idAAbrir = null,
     onDetalleCerrado,
 }) => (
-    // Columnas nativas de Ionic (§8 del sistema de diseño): 1 en móvil,
-    // 2 en tablet, 3 en desktop/tablet horizontal. `.lq-stagger` va en el
-    // IonRow (no en el IonGrid) para que anime cada IonCol individual, no
-    // el row completo de un tirón.
-    <IonGrid className="mecates-grid">
-        <IonRow className="lq-stagger">
+    // Tantas columnas como quepan (Mecates.css, rejilla intrínseca).
+    // `.lq-stagger` escalona la entrada de cada tarjeta.
+    <div className="mecates-grid lq-stagger">
             {parcelas.map((p, i) => (
-                <IonCol key={p?.id ?? `hueco-${i}`} size="12" sizeMd="6" sizeLg="4">
+                <div key={p?.id ?? `hueco-${i}`} className="mecates-grid__celda">
                     {p ? (
                         <MecateCard
                             parcela={p}
@@ -48,10 +44,9 @@ const Mecates = ({
                             <span className="mecates-hueco__texto">Espacio disponible</span>
                         </div>
                     )}
-                </IonCol>
+                </div>
             ))}
-        </IonRow>
-    </IonGrid>
+    </div>
 );
 
 export default Mecates;

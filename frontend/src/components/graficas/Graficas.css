@@ -25,63 +25,6 @@
     color: var(--ion-color-medium);
 }
 
-/* ── Barras horizontales ─────────────────────────────────────────────── */
-
-.barras-lista {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-}
-
-.barras-lista li {
-    display: grid;
-    /* La etiqueta ocupa un ancho FIJO y la pista el resto: si la columna se
-     * dimensionara por contenido, cada gráfica alinearía sus barras en un
-     * sitio distinto según el municipio de nombre más largo, y comparar dos
-     * gráficas una debajo de otra sería imposible. */
-    grid-template-columns: 5.75rem 1fr auto;
-    align-items: center;
-    gap: 10px;
-}
-
-.barra-etiqueta {
-    font-size: 0.75rem;
-    color: var(--ion-color-medium-shade, var(--ion-color-medium));
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.barra-pista {
-    height: 9px;
-    border-radius: 5px;
-    background: var(--ion-color-step-100, rgba(128, 128, 128, 0.14));
-    overflow: hidden;
-}
-
-.barra-relleno {
-    display: block;
-    height: 100%;
-    /* Extremo del DATO redondeado, arranque recto contra la línea base. Es la
-       forma que dice "esto crece desde aquí"; redondeada por los dos lados, la
-       barra flota y su origen deja de leerse. */
-    border-radius: 0 5px 5px 0;
-    min-width: 3px; /* una categoría con 1 de 900 debe seguir viéndose */
-    transition: width 240ms ease;
-}
-
-.barra-valor {
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--ion-text-color);
-    /* Los dígitos ocupan lo mismo: sin esto la columna de valores baila al
-     * actualizarse y parece que la gráfica entera se mueve. */
-    font-variant-numeric: tabular-nums;
-}
-
 /* ── Dona ────────────────────────────────────────────────────────────── */
 
 .dona-fila {
@@ -156,9 +99,8 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* ── Tendencia y dispersión ──────────────────────────────────────────── */
+/* ── Dispersión ──────────────────────────────────────────────────────── */
 
-.tendencia,
 .dispersion {
     width: 100%;
     height: auto;
@@ -207,13 +149,6 @@
     fill: var(--ion-color-medium);
 }
 
-.linea {
-    fill: none;
-    stroke-width: 2;
-    stroke-linejoin: round;
-    stroke-linecap: round;
-}
-
 .recta {
     stroke-width: 1.6;
     /* Más tenue que los puntos a propósito: los puntos son proyectos que
@@ -238,12 +173,6 @@
 
 .nota-debil {
     font-style: italic;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .barra-relleno {
-        transition: none;
-    }
 }
 
 
@@ -322,29 +251,24 @@
     position: relative;
 }
 
-/* Las filas de barras y de leyenda son BLANCOS de lectura: se les da la señal
+/* Las filas de leyenda son BLANCOS de lectura: se les da la señal
    de que responden al apuntar, y foco visible para quien va con teclado. */
-.barras-lista li,
 .leyenda li {
     border-radius: var(--radius-sm, 8px);
     transition: background-color 160ms ease;
 }
 
-.barras-lista li:hover,
 .leyenda li:hover,
-.barras-lista li:focus-visible,
 .leyenda li:focus-visible {
     background: var(--tint-primary, rgba(128, 128, 128, 0.08));
     outline: none;
 }
 
-.barras-lista li:focus-visible,
 .leyenda li:focus-visible {
     box-shadow: 0 0 0 2px var(--ion-color-primary);
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .barras-lista li,
     .leyenda li {
         transition: none;
     }
@@ -370,22 +294,9 @@
     stroke-width: 12;
 }
 
-.grafica--esqueleto .barra-pista ion-skeleton-text {
-    --border-radius: 0;
-}
-
 /* El esqueleto no responde al puntero: no hay nada que leer todavía. */
-.grafica--esqueleto .barras-lista li:hover,
 .grafica--esqueleto .leyenda li:hover {
     background: none;
-}
-
-/* ── Línea guía de la gráfica de tendencia ───────────────────────────────────
-   Marca el mes que se está leyendo. Un paso por encima de la rejilla y por
-   debajo de los datos: tiene que verse dónde estás sin taparte lo que miras. */
-.guia {
-    stroke: var(--ion-color-step-250, rgba(128, 128, 128, 0.3));
-    stroke-width: 1;
 }
 
 /* ── Lectura de varias series a la vez ───────────────────────────────────────

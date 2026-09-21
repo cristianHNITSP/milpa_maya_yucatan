@@ -1,23 +1,10 @@
 /* Alta de parcela por etapas (NuevaParcelaModal.jsx).
 
-   ── Progreso: un HILO, no una franja ────────────────────────────────────────
-   En iOS el progreso bajo una barra de navegación es una línea fina y discreta
-   —dice en qué punto vas sin competir con el título—. Con el alto por defecto
-   de Ionic y el color de marca a plena saturación se leía como una franja
-   decorativa pegada al toolbar, que es parte de lo que hacía que la pantalla
-   no pareciera iOS.
+   ── Progreso ───────────────────────────────────────────────────────────────
+   Los pasos de bits/Stepper, bajo el toolbar (antes un IonProgressBar). */
 
-   Acotado a `html.ios`: en Material la barra de progreso con peso propio SÍ es
-   su vocabulario (§14) y se queda como está. */
-html.ios .alta-parcela ion-progress-bar {
-    height: 2px;
-    /* Canal casi invisible: en iOS lo que informa es la parte llena, no el
-       riel. Un riel marcado convierte la línea en un elemento más. */
-    --background: var(--border-light);
-}
-
-/* El contenido arranca separado del hilo de progreso: pegado, la primera
-   tarjeta parecía colgar de la barra. */
+/* El contenido arranca separado de los pasos: pegado, la primera tarjeta
+   parecía colgar de la barra. */
 html.ios .alta-parcela ion-content {
     --padding-top: 0.35rem;
 }

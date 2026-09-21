@@ -1,0 +1,344 @@
+/* Secciones de renglones (Seccion.jsx). Tokens. La misma loseta que
+   bits/Lista (`.fila-caja`): superficie elevada, filo claro, radio 14. */
+.seccion {
+    margin: 0 16px 16px;
+    border-radius: 14px;
+    background: var(--surface-raised);
+    border: 1px solid var(--id-filo, var(--border-light));
+    overflow: hidden;
+}
+
+.seccion__titulo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    padding: 10px 16px 4px;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ion-color-primary);
+}
+
+/* Lo que venía en un IonLabel dentro del título: sin su tamaño propio, y
+   el título NUNCA se parte en letras: conserva su ancho y los botones de
+   la cabecera bajan a otra línea si no caben. */
+.seccion__titulo {
+    flex-wrap: wrap;
+}
+
+.seccion__titulo .renglon__texto {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 0 auto;
+    font: inherit;
+    color: inherit;
+    white-space: nowrap;
+    overflow-wrap: normal;
+}
+
+.renglon {
+    display: flex;
+    align-items: center;
+    /* Si las acciones del final no caben junto al texto (que pide 12rem),
+       bajan a su propia línea, a la derecha — nunca aprietan el texto a una
+       letra de ancho (reportado en Catálogo, Candidatos y Usuarios). */
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    width: 100%;
+    min-height: 48px;
+    margin: 0;
+    padding: 10px 16px;
+    border: 0;
+    border-bottom: 1px solid var(--border-light);
+    background: none;
+    color: var(--text-strong);
+    font: inherit;
+    text-align: start;
+}
+
+.renglon:last-child,
+.renglon--sin-linea {
+    border-bottom: 0;
+}
+
+/* Renglón tocable: el <button> es una capa transparente que cubre TODA la
+   fila por debajo (se pinta primero); el texto no posicionado queda por
+   debajo de él (los toques en el texto caen en el botón), y lo interactivo
+   —inicio, fin, y enlaces o botones dentro del texto— sube encima. */
+.renglon--pulsable {
+    position: relative;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.15s ease;
+}
+
+.renglon__boton {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    outline: none;
+}
+
+.renglon--pulsable > .renglon__inicio,
+.renglon--pulsable > .renglon__fin,
+.renglon--pulsable .renglon__cuerpo a,
+.renglon--pulsable .renglon__cuerpo button {
+    position: relative;
+    z-index: 1;
+}
+
+/* Lo que solo se ve (iconos, notas) deja pasar el toque a la fila. */
+.renglon--pulsable > .renglon__inicio > ion-icon,
+.renglon--pulsable > .renglon__inicio > .ident-ic,
+.renglon--pulsable > .renglon__fin > ion-icon,
+.renglon--pulsable > .renglon__fin > .renglon__nota {
+    pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .renglon--pulsable:has(.renglon__boton:not(:disabled):hover) {
+        background: var(--id-toque, var(--tint-primary));
+    }
+}
+
+.renglon--pulsable:has(.renglon__boton:not(:disabled):active) {
+    background: var(--tint-primary);
+}
+
+.renglon--pulsable:has(.renglon__boton:focus-visible) {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: -2px;
+}
+
+.renglon__inicio,
+.renglon__fin {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+}
+
+.renglon__fin {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-inline-start: auto;
+}
+
+.renglon__inicio > ion-icon {
+    font-size: 1.3rem;
+    color: var(--text-muted);
+}
+
+/* `color="…"` de IonIcon pone .ion-color-X: que mande sobre el apagado. */
+.renglon__inicio > ion-icon.ion-color {
+    color: var(--ion-color-base);
+}
+
+.renglon__cuerpo {
+    display: flex;
+    align-items: center;
+    /* Si el renglón trae un control junto al texto (un botón, un campo) y no
+       caben, el texto baja debajo en vez de quedarse en una columna de una
+       letra de ancho (reportado con captura en "Cambiar en el paso 3"). */
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    /* Pide 12rem: por debajo de eso, lo que tenga al lado (las acciones del
+       final) baja a otra línea en vez de apretarlo. */
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.renglon__texto {
+    /* Nunca más angosto que 12rem: por debajo, pasa a su propia línea. */
+    flex: 1 1 12rem;
+    min-width: 0;
+    font-size: 0.9375rem;
+    line-height: 1.35;
+    color: var(--text-strong);
+    overflow-wrap: anywhere;
+}
+
+.renglon__texto h2,
+.renglon__texto h3 {
+    margin: 0;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--text-strong);
+}
+
+.renglon__texto h2 {
+    font-size: 1rem;
+}
+
+.renglon__texto p {
+    margin: 2px 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.renglon__nota {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--text-muted);
+}
+
+.renglon__fin > .renglon__nota {
+    text-align: end;
+}
+
+.renglon__flecha {
+    flex: none;
+    font-size: 1.1rem;
+    color: var(--text-muted);
+}
+
+.ion-palette-high-contrast .seccion {
+    border-color: var(--border-strong);
+}
+
+/* Un plegable: <details class="plegable"> con un <summary class="renglon
+   plegable__cabecera">. Nativo (teclado, lector de pantalla y buscar en la
+   página gratis) en vez de IonAccordion. */
+.plegable__cabecera {
+    cursor: pointer;
+    list-style: none;
+}
+
+.plegable__cabecera::-webkit-details-marker {
+    display: none;
+}
+
+.plegable__flecha {
+    flex: none;
+    font-size: 1.1rem;
+    color: var(--text-muted);
+    transition: rotate 0.2s ease;
+}
+
+.plegable[open] > .plegable__cabecera .plegable__flecha {
+    rotate: 180deg;
+}
+
+.plegable[open] > .plegable__cabecera {
+    border-bottom: 1px solid var(--border-light);
+}
+
+.plegable__cabecera:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: -2px;
+}
+
+/* Campo de texto (Seccion.jsx, `Campo`). */
+.campo {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.campo__rotulo {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.campo__entrada {
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-sunken);
+    color: var(--text-strong);
+    font: inherit;
+    font-size: 1rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.campo__entrada::placeholder {
+    color: var(--text-muted);
+}
+
+.campo__entrada:focus-visible {
+    outline: none;
+    border-color: var(--ion-color-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ion-color-primary) 22%, transparent);
+}
+
+.campo__entrada[readonly] {
+    background: transparent;
+    border-style: dashed;
+    color: var(--text-secondary);
+}
+
+.campo__ayuda {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+/* Con error: el mensaje en peligro y el filo del control igual. */
+.campo__ayuda--error {
+    color: var(--ion-color-danger);
+}
+
+.campo__entrada[aria-invalid='true'] {
+    border-color: var(--ion-color-danger);
+}
+
+.campo__entrada[aria-invalid='true']:focus-visible {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ion-color-danger) 22%, transparent);
+}
+
+/* Un panel que se despliega y pliega según un control (el interruptor de su
+   renglón): `grid-template-rows` 0fr → 1fr anima al alto real sin medirlo.
+   Cerrado va `inert` (en el JSX): ni foco ni lector de pantalla. */
+.desplegable {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.desplegable[data-abierto] {
+    grid-template-rows: 1fr;
+}
+
+.desplegable__dentro {
+    min-height: 0;
+    overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .desplegable { transition: none; }
+}
+
+.ax-reduce-motion .desplegable {
+    transition: none;
+}
+
+/* Campo de varias líneas (antes IonTextarea): crece con lo escrito. */
+.campo__entrada--multilinea {
+    min-height: 76px;
+    resize: vertical;
+    line-height: 1.45;
+    overflow: hidden;
+}
+
+/* La envoltura animada de FilaAnimada (bits/ListaAnimada). */
+.fila-animada + .fila-animada > .renglon,
+.fila-animada:not(:last-child) > .renglon {
+    border-bottom: 1px solid var(--border-light);
+}

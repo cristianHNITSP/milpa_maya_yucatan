@@ -51,11 +51,17 @@ import './theme/material.css'
    `html.ios`; en Material no aplica. */
 import './theme/ios-overlays.css'
 
+/* Modales, alertas, hojas de acción y popovers con el lenguaje del kit
+   (bits/). Después de las dos pieles: es la capa que las unifica. */
+import './theme/overlays-bits.css'
+
+/* Lo desactivado, con un solo lenguaje en todo el kit. El último. */
+import './theme/inerte.css'
+
 /* Barra de pestañas flotante de cristal, solo iOS. Va DESPUÉS de
    desktop-nav.css y material.css: en escritorio aquella la oculta con
    `display: none` dentro de una media query (que gana por especificidad de
    contexto), y en Material no aplica nada de este archivo. */
-import './theme/ios-tabbar.css'
 
 /* Controles de formulario con los colores fijos del sistema iOS (switch verde,
    slider azul). Solo `html.ios`; en Material conservan el color de marca, que
@@ -82,6 +88,13 @@ import { AuthProvider } from './context/AuthContext.jsx'
 import { ParticlesProvider } from '@tsparticles/react'
 import { loadSlim } from '@tsparticles/slim'
 import { LLUVIA_HABILITADA } from './utils/lluviaEstilo.js'
+import { GAMA_BAJA } from './utils/movimiento';
+
+// Lo que los componentes de React Bits animan SOLO con CSS (brillos,
+// entradas de texto, la luz de las tarjetas) no puede preguntar por la gama
+// del equipo: se lo dice esta clase, igual que `.ax-reduce-motion` les dice
+// lo de reducir movimiento (components/bits/bits.css).
+if (GAMA_BAJA) document.documentElement.classList.add('bits-gama-baja');
 
 // Preferencia de accesibilidad guardada: si "reducir movimiento" está activo,
 // arrancamos con las animaciones globales de Ionic desactivadas (modales,

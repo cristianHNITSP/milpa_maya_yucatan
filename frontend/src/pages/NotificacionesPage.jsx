@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { IonList, IonListHeader, IonLabel, useIonRouter } from '@ionic/react';
+import { useIonRouter } from '@ionic/react';
 import { notificationsOffOutline } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import AvisoDocumento from '../components/AvisoDocumento';
@@ -8,11 +8,13 @@ import { useAvisosBusquedas } from '../hooks/useAvisosBusquedas';
 import ListaVacia from '../components/ListaVacia';
 import Paginador from '../components/Paginador';
 import { SkeletonList } from '../components/LoadingSkeletons';
+import Cargado from '../components/bits/Cargado';
 import { apiFetch } from '../utils/apiCliente';
 import { avisoError } from '../utils/avisos';
 import { suscribir, iniciarHub, RECONECTADO } from '../utils/hubSocket';
 import { conTiempoMinimo } from '../utils/tiempoMinimo';
 import '../components/NotificacionesModal.css';
+import { Seccion, SeccionTitulo, Rotulo } from '../components/bits/Seccion';
 
 /**
  * Todas las notificaciones, paginadas.
@@ -168,10 +170,10 @@ const NotificacionesPage = () => {
             }}
         >
             {(busquedas.vivas.length > 0 || busquedas.terminadas.length > 0) && (
-                <IonList inset>
-                    <IonListHeader>
-                        <IonLabel>Búsquedas del bot</IonLabel>
-                    </IonListHeader>
+                <Seccion>
+                    <SeccionTitulo>
+                        <Rotulo>Búsquedas del bot</Rotulo>
+                    </SeccionTitulo>
                     <div className="avisos__lista lq-stagger">
                         {[...busquedas.vivas, ...busquedas.terminadas].map((b) => (
                             <AvisoBusqueda
@@ -182,15 +184,13 @@ const NotificacionesPage = () => {
                             />
                         ))}
                     </div>
-                </IonList>
+                </Seccion>
             )}
-            {(cargando || refrescando) ? (
-                <SkeletonList title="Notificaciones" rows={6} icono chip />
-            ) : (
-                <IonList inset>
-                    <IonListHeader>
-                        <IonLabel>Documentos</IonLabel>
-                    </IonListHeader>
+            <Cargado cargando={cargando || refrescando} esqueleto={<SkeletonList title="Notificaciones" rows={6} icono chip />}>
+<Seccion>
+                    <SeccionTitulo>
+                        <Rotulo>Documentos</Rotulo>
+                    </SeccionTitulo>
 
                     {lista.length === 0 ? (
                         <ListaVacia
@@ -216,8 +216,8 @@ const NotificacionesPage = () => {
                         onPagina={setPagina}
                         etiqueta="notificaciones"
                     />
-                </IonList>
-            )}
+                </Seccion>
+</Cargado>
         </AppLayout>
     );
 };

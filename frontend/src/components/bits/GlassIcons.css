@@ -1,0 +1,73 @@
+/* GlassIcons (adaptado de React Bits). Ver GlassIcons.jsx. Tokens.
+
+   SIN `backdrop-filter` y SIN 3D (perspective/preserve-3d/translateZ) del
+   original: juntos, Chrome deja de pintar el frente al recomponer capas
+   —pasar por el Dock, abrir un tooltip— y el icono "desaparecía" o salía
+   un filo blanco (reportado con capturas). MATE, a petición del usuario
+   ("no me gusta ese efecto glass o blancuzco, prefiero más mates"): color
+   liso, sin brillo, sin halo; la animación es 2D. */
+.cristal {
+    position: relative;
+    display: inline-block;
+    flex: none;
+    width: var(--cristal-tam);
+    height: var(--cristal-tam);
+    isolation: isolate;
+}
+
+.cristal__atras,
+.cristal__frente {
+    position: absolute;
+    inset: 0;
+    border-radius: 30%;
+    transition: rotate 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), scale 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), translate 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.cristal__atras {
+    background: var(--cristal-c2);
+    rotate: 15deg;
+    transform-origin: 100% 100%;
+}
+
+.cristal__frente {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    /* Liso y opaco: el color de la loseta, sin brillo ni filo. */
+    background: var(--cristal-c);
+    color: var(--cristal-tinta);
+    transform-origin: 80% 50%;
+}
+
+.cristal__frente ion-icon {
+    width: 48%;
+    height: 48%;
+}
+
+/* El gesto del original, en 2D: la loseta de atrás gira un poco más y el
+   frente crece hacia quien mira. */
+@media (hover: hover) and (pointer: fine) {
+    .kpi-loseta:hover .cristal__atras {
+        rotate: 25deg;
+    }
+    .kpi-loseta:hover .cristal__frente {
+        scale: 1.08;
+    }
+}
+.kpi-loseta:active .cristal__frente {
+    scale: 0.94;
+}
+
+.ax-reduce-motion .cristal *,
+.bits-gama-baja .cristal * {
+    transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .cristal * { transition: none; }
+}
+
+/* Alto contraste: color plano, sin brillo. */
+.ion-palette-high-contrast .cristal__frente {
+    background: var(--cristal-c2);
+}

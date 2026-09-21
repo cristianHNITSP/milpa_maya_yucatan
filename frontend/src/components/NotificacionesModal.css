@@ -27,28 +27,6 @@
     padding: 2rem 1.5rem 1.5rem;
 }
 
-.avisos__vacio ion-icon {
-    font-size: 2.5rem;
-    color: var(--text-muted);
-    opacity: 0.55;
-}
-
-.avisos__vacio-titulo {
-    margin: 0.75rem 0 0.25rem;
-    font-size: 1rem;
-    font-weight: 600;
-    color: var(--text-strong);
-}
-
-.avisos__vacio-sub {
-    display: block;
-    max-width: 22rem;
-    font-size: 0.8rem;
-    line-height: 1.4;
-    color: var(--text-muted);
-    white-space: normal;
-}
-
 /* Rótulo de sección, en el mismo tono que las cabeceras de lista del sistema:
    pequeño, en versalitas y separado de lo que encabeza. */
 .avisos__etiqueta {
@@ -337,28 +315,12 @@ html.md .aviso__ic {
     margin-top: 0.55rem;
 }
 
-.aviso__accion {
-    margin: 0.55rem 0 0;
-    --border-radius: var(--radius-md);
-    text-transform: none;
-    letter-spacing: 0;
-    font-weight: 600;
-}
-
-.aviso__acciones .aviso__accion {
-    margin-top: 0;
-}
-
 /* "Ver todas las notificaciones", al final del panel.
  *
  * El panel enseña solo lo reciente; el historial vive en /notificaciones. Va
  * al final y en `clear`: es una salida, no la acción principal de la hoja. */
 .avisos__ver-todas {
     margin-top: 0.5rem;
-    --border-radius: var(--radius-md);
-    text-transform: none;
-    letter-spacing: 0;
-    font-weight: 600;
 }
 
 /* Las dos acciones de un documento: descargar y volver a pedirlo.
@@ -374,9 +336,10 @@ html.md .aviso__ic {
     margin-top: 10px;
 }
 
-/* El margen lo pone ahora el contenedor. */
-.aviso__accion {
-    margin: 0;
+/* "Desliza para volver a generar" (bits/SlideCommit): la fila entera, que
+   el recorrido del deslizador sea cómodo con el pulgar. */
+.aviso__deslizar {
+    flex: 1 1 100%;
 }
 
 /* La versión de un documento: "v2", "v3".
@@ -413,4 +376,32 @@ html.md .aviso__ic {
     font-size: 0.7rem;
     font-weight: 600;
     color: var(--text-secondary, var(--ion-color-medium));
+}
+
+/* Cuántos avisos hay y si quieres recibirlos: la fila de arriba del panel
+   (bits/Counter + bits/BellToggle). */
+.avisos__estado {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0 16px 12px;
+    padding: 8px 8px 8px 14px;
+    border-radius: 14px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border-light);
+}
+
+.avisos__cuenta {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+.avisos__cuenta-cifra {
+    font-size: 1.125rem;
+    font-weight: 700;
+    color: var(--text-strong);
 }

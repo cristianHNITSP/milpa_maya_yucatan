@@ -170,79 +170,6 @@ html.md ion-toolbar.toolbar-segment ion-segment-button ion-label {
   white-space: nowrap;
 }
 
-/* ── La insignia de una pestaña con pendientes (`.seg-icono`/`.seg-insignia`) ─
-   Sobre el icono y no junto al texto: en una barra de varias pestañas no hay
-   sitio para ensanchar una sola, y la esquina superior derecha del icono es
-   donde se busca un contador — es lo que hacen la campana de avisos y las
-   pestañas del sistema. Usado en MiResumenPage.jsx y AdminResumenPage.jsx.
-
-   El hueco de arriba es PARA la insignia.
-
-   Antes la insignia se salía por arriba (`top: -4px`) y había que ir
-   destapando recortes de Ionic uno por uno para que se viera. Eso no se podía
-   ganar del todo: `ion-toolbar` recorta en `.toolbar-container`, que vive
-   dentro de su shadow DOM y NO expone `part`, así que no hay selector externo
-   que lo alcance. Mientras la insignia necesitara salirse, siempre iba a
-   depender de un recorte que no controlamos.
-
-   Con el hueco reservado aquí, la insignia cabe DENTRO de la caja del icono y
-   ya no se sale de nada. El icono baja esos 5 px, que en un botón de segmento
-   con el icono arriba ni se nota. */
-.seg-icono {
-  position: relative;
-  display: inline-flex;
-  padding-top: 5px;
-}
-
-.seg-insignia {
-  position: absolute;
-  top: 0;
-  inset-inline-start: 100%;
-  transform: translateX(-40%);
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--ion-color-danger);
-  color: var(--ion-color-danger-contrast, #fff);
-  font-size: 0.65rem;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ── Y que la pestaña no se la coma ──────────────────────────────────────────
-   Aunque ya no se sale por ARRIBA (ver el hueco de `.seg-icono`), la insignia
-   sí sobresale por el LADO: se coloca al 100 % del icono y vuelve un 40 %, así
-   que en la última pestaña asoma cerca del borde del segmento. Y toda la
-   cadena de Ionic recorta:
-
-     · `ion-segment-button::part(native)` → `overflow: hidden` + `contain: content`
-     · `ion-segment`                      → `contain: paint`
-     · `ion-toolbar`                      → `contain: content`
-
-   Hacen falta LAS DOS anulaciones en cada uno. Con solo `overflow: visible` no
-   basta: `contain` implica `paint`, que recorta el pintado a la caja pase lo
-   que pase con el overflow. Es lo que diferencia este caso del de la campana
-   (`ion-header .header-avisos::part(native)`, más abajo), donde el botón no
-   contiene nada y bastó el overflow.
-
-   Los tres son shadow DOM, pero un selector externo sobre el ELEMENTO gana a
-   su propia regla `:host`, así que estos tres sí se alcanzan. El que no se
-   alcanza es `.toolbar-container` (dentro del shadow de `ion-toolbar`, sin
-   `part` expuesto) — por eso el arreglo de verdad es el hueco reservado, y
-   esto es solo el refuerzo lateral.
-
-   `:has(.seg-insignia)` lo limita a lo que DE VERDAD lleva contador: el resto
-   conserva su recorte —y con él el confinamiento del ripple— igual que antes. */
-ion-toolbar:has(.seg-insignia),
-ion-segment:has(.seg-insignia),
-ion-segment-button:has(.seg-insignia)::part(native) {
-  overflow: visible;
-  contain: none;
-}
-
 h1,
 h2 {
   font-family: var(--heading);
@@ -292,8 +219,28 @@ ion-modal ion-content::part(scroll) {
 
    Se destapa SOLO en este botón, no en todos: en el resto ese recorte está
    haciendo su trabajo. Es icon-only, así que no hay destello que se salga. */
-ion-header .header-avisos::part(native) {
+/* La insignia de la campana (AppHeader.jsx), colgada de la esquina del
+   icono. bits/Boton recorta con `overflow: hidden` (para su brillo), así que
+   en este botón se abre. */
+.boton.header-avisos {
   overflow: visible;
+}
+
+.header-avisos__insignia {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ion-color-danger);
+  color: var(--ion-color-danger-contrast);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
 }
 
 /* ── Las notas, legibles en las tres paletas ─────────────────────────────────
@@ -336,4 +283,45 @@ input[type='number']::-webkit-inner-spin-button {
 input[type='number'] {
   -moz-appearance: textfield;
   appearance: textfield;
+}
+
+/* "Mi perfil" en la cabecera del teléfono (AppHeader.jsx): un icono como la
+   campana y el menú; de color de marca estando en Mi perfil. */
+.app-header .boton.header-perfil--activo {
+    --boton-tinta: var(--ion-color-primary);
+}
+
+/* Los iconos de la barra superior: del tamaño de los de Ionic (24 px). */
+.app-header .boton--claro {
+  --boton-tinta: var(--ion-toolbar-color, var(--text-strong));
+}
+
+.app-header .boton--icono .boton__cara ion-icon {
+  font-size: 1.5rem;
+}
+
+/* ── El cromo de arriba, compacto en el teléfono ─────────────────────────────
+   La barra superior de Material mide 56 px con títulos de 1.25rem: en un
+   teléfono, sumada al saludo y a la barra de segmentos, dejaba poco sitio al
+   contenido (reportado con captura sobre `.toolbar-container`). 48 px es el
+   mínimo cómodo para tocar sus iconos. */
+@media (max-width: 767px) {
+  .app-header ion-toolbar {
+    --min-height: 48px;
+    --padding-top: 0;
+    --padding-bottom: 0;
+    --padding-start: 4px;
+    --padding-end: 4px;
+  }
+  .app-header ion-title {
+    padding-inline: 12px;
+    font-size: 1.125rem;
+  }
+  .app-header .boton--icono {
+    height: 44px;
+  }
+  ion-toolbar.toolbar-segment {
+    --padding-top: 4px;
+    --padding-bottom: 4px;
+  }
 }

@@ -59,10 +59,9 @@
     border-top: 1px solid var(--id-filo, var(--border-light));
 }
 
-.campo--toggle ion-toggle {
-    --padding-start: 0;
-    --padding-end: 0;
-    width: 100%;
+/* El interruptor es el SquishSwitch de components/bits/ (antes IonToggle):
+   ya ocupa todo el ancho con la etiqueta a la izquierda. */
+.campo--toggle .squish-switch-fila {
     font-size: 0.9rem;
 }
 
