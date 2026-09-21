@@ -437,6 +437,15 @@ const MapPage = () => {
     // usuario también debe verse en el mapa grande […] para que él vea su
     // parcela en acción en el mapa".
     const [parcelaVista, setParcelaVista] = useState(null);
+    // Cuándo ENCUADRAR la parcela vista (fitBounds instantáneo en MapView):
+    // solo cuando se viene de otra pantalla con «Ver en el mapa». Antes se
+    // encuadraba con CUALQUIER cambio de `parcelaVista`, y la vista se elige
+    // sola desde la cámara en cada `moveend` (`elegirVistaDesdeCamara`) o al
+    // tocar una chincheta: la cámara se "teletransportaba" a la parcela en
+    // mitad del paneo, y al tocar la chincheta el `flyTo` se cortaba por el
+    // salto. Reportado tal cual. Un contador y no un booleano: pedir ver la
+    // MISMA parcela dos veces debe encuadrar las dos.
+    const [encuadre, setEncuadre] = useState({ id: null, n: 0 });
     const parcelaVistaRef = useRef(parcelaVista);
     parcelaVistaRef.current = parcelaVista;
     // La TARJETA ("Ver más información") es aparte de la vista: la parcela se
@@ -678,6 +687,7 @@ const MapPage = () => {
             setParcelaEnEdicion(null);
             setPozoAMover(null);
             setParcelaVista(aVer);
+            setEncuadre((e) => ({ id: aVer.id, n: e.n + 1 }));
             return;
         }
 
@@ -1203,6 +1213,16 @@ const MapPage = () => {
 
     const handleClick = (e, map) => {
         const { lng, lat } = e.lngLat;
+
+        // Un toque sobre una chincheta o un racimo de "Mis parcelas" ya lo
+        // atendió MapView (abre la parcela / acerca el racimo): aquí no se
+        // valida el punto. Se validaba, y una parcela pegada a la costa —
+        // cuya chincheta cae fuera de la frontera de INEGI por metros —
+        // contestaba "Fuera de Yucatán" al tocarla. Reportado con captura.
+        if (map?.getLayer?.('mis-parcelas-icono') && map.queryRenderedFeatures(e.point, {
+            layers: ['mis-parcelas-icono', 'mis-parcelas-racimo', 'mis-parcelas-racimo-n', 'mis-parcelas-rotulo']
+                .filter((id) => map.getLayer(id)),
+        }).length) return;
 
         // Tocar la parcela que se está mirando abre (o cierra) su tarjeta;
         // tocar fuera la cierra. Solo mirando, no trazando.
@@ -2357,7 +2377,8 @@ const MapPage = () => {
                 // se aplica una sola vez, cuando la caja ya tiene tamaño de
                 // verdad (ver MapView.jsx), así que no pelea con el paneo
                 // del usuario después.
-                encuadrarA={!modoDibujo ? verticesVista : null}
+                encuadrarA={!modoDibujo && encuadre.id === parcelaVista?.id ? verticesVista : null}
+                encuadreClave={encuadre.n}
                 encuadreMargen={0.35}
                 encuadreZoomMax={19}
                 // Todo lo calculado de esa parcela, encima: tubería, pozo,
